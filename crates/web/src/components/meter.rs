@@ -386,6 +386,7 @@ pub(crate) struct Meter {
     core: MeterCore,
     class: Classes,
     stops: AttrValue,
+    channel: Option<AttrValue>,
 }
 
 impl Component for Meter {
@@ -399,6 +400,7 @@ impl Component for Meter {
             stops: meter_stops(core.config.headroom, core.config.silence),
             core,
             class: meter_class(ctx.props()),
+            channel: channel_attr(ctx.props().channel),
         }
     }
 
@@ -411,6 +413,10 @@ impl Component for Meter {
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         if ctx.props().class != old.class || ctx.props().midi != old.midi {
             self.class = meter_class(ctx.props());
+        }
+
+        if ctx.props().channel != old.channel {
+            self.channel = channel_attr(ctx.props().channel);
         }
 
         true
@@ -454,8 +460,8 @@ impl Component for Meter {
             <section
                 class={&self.class}
                 style={&self.stops}
-                data-midi={ctx.props().midi.to_string()}
-                data-channel={ctx.props().channel.map(|c| c.to_string())}
+                data-midi={said(ctx.props().midi)}
+                data-channel={self.channel.clone()}
                 data-level={(bar.round() as i32).to_string()}
             >
                 <section class="meter-cover" style={format!("height: {cover}%")}></section>
@@ -485,10 +491,22 @@ pub(crate) struct LineMeterProps {
     pub(crate) class: Classes,
 }
 
+/// A boolean as an attribute spells it, without the `String` a `to_string`
+/// would allocate on every meter frame.
+fn said(yes: bool) -> &'static str {
+    if yes { "true" } else { "false" }
+}
+
+/// A channel as the attribute spells it, or nothing where there is no channel.
+fn channel_attr(channel: Option<usize>) -> Option<AttrValue> {
+    channel.map(|channel| AttrValue::from(channel.to_string()))
+}
+
 /// The horizontal bar that sits beside a name in the routing matrix.
 pub(crate) struct LineMeter {
     core: MeterCore,
     stops: AttrValue,
+    channel: Option<AttrValue>,
 }
 
 impl Component for LineMeter {
@@ -501,6 +519,7 @@ impl Component for LineMeter {
         Self {
             stops: meter_stops(core.config.headroom, core.config.silence),
             core,
+            channel: channel_attr(ctx.props().channel),
         }
     }
 
@@ -508,6 +527,14 @@ impl Component for LineMeter {
         let redraw = self.core.update(msg);
         self.stops = meter_stops(self.core.config.headroom, self.core.config.silence);
         redraw
+    }
+
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        if ctx.props().channel != old.channel {
+            self.channel = channel_attr(ctx.props().channel);
+        }
+
+        true
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -551,8 +578,8 @@ impl Component for LineMeter {
             <line-meter
                 class={classes!(ctx.props().midi.then_some("midi"), ctx.props().class.clone())}
                 style={&self.stops}
-                data-midi={ctx.props().midi.to_string()}
-                data-channel={ctx.props().channel.map(|c| c.to_string())}
+                data-midi={said(ctx.props().midi)}
+                data-channel={self.channel.clone()}
                 data-level={(bar.round() as i32).to_string()}>
                 <section class="cover" style={format!("left: {bar}%; right: 0px;")}></section>
 

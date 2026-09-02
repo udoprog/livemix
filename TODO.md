@@ -133,154 +133,14 @@ change covers every caller.
 
 ## Unverified work already on main
 
-**DONE 2026-09-02.** Both halves - the suite was run unfiltered and the frames
-were looked at. What it found became **D10** (three selectors pinning a menu row
-as a button), **D11** (`lane-menu-import` at 25px), and **D12** (the DSP panel's
-values clipping). The tree below is no longer unchecked, which was the point.
-**Prune this section once D10-D12 land**; it is kept for now only so the
-findings can be traced back to the run that produced them.
+**Pruned 2026-09-03, on this section's own instruction.** It said to go once
+D10, D11 and D12 had landed, and all three have; D1, the last thing in it still
+open, closed the same day. What it recorded is in `git log` and the durable half
+is under *Decisions kept*. The one line worth carrying forward: **the run that
+produced a failure list is part of the finding**, because a list read a day
+later describes a tree that no longer exists. That cost the better part of a
+session here.
 
-Four commits landed between 2026-08-31 and 2026-09-02 with **no e2e run and
-nothing seen rendered**: `9acc5e56` (the `<toggle>` element), `5d0d4144` (the
-type scale), `c94dac53` (the strip menu on a right-click) and `94a44a90` (the
-spacing sweep). Each says so in its own write-up. This was above everything else
-on the list because every item below it was being built on an unchecked tree.
-
-**The verdict on those four: no new test failures, one real layout regression,
-and a second found only by looking.** Every failing test traces to a cause that
-predates them or to a selector they invalidated; nothing they did broke a test
-that was passing. **D12 is a live defect and was invisible to the suite entirely**, which is the
-argument for the "look at it" half being a real step rather than a courtesy.
-
-**D11 is not theirs, and an earlier reading of this section said it was.**
-`lane-menu-import` has sat in a bare `<menu-group>` since `60926e88`
-(2026-08-16) and the test that catches it dates to `f1e5d887` (2026-08-18), both
-well before these four. The open-decisions entry had already recorded it as
-confirmed failing across four commits including `0f543fa6`, before the geometry
-work began. So the correct verdict on the four is **one live defect introduced
-(D12), one long-standing defect they did not cause (D11), and three selector
-breakages they did** - not two regressions.
-
-- **Run the menu-touching e2e.** `menu-item` stopped being a `<button>`, so a
-  stale selector now matches nothing and passes vacuously - `mixer.rs` and
-  `settings.rs` were the two files needing updates, so anything else pinning a
-  menu row is by definition not yet known about. About twenty sites moved from
-  click to right-click; `TestDriver::context_press_nth` is how the suite reaches
-  a strip menu now. Two assertions in
-  `a_strips_settings_are_behind_its_menu` were rewritten and never run: polarity
-  now asserts centring rather than alignment with the trim knob's left edge, and
-  its `menu-label` list grew from three headings to six. Three tests asserting a
-  titlebar's height against a tab's were not re-measured.
-- **Look at it.** `E2E_SHOTS`-driven screenshots from
-  `a_strips_settings_are_behind_its_menu` (a strip's context menu, which is
-  `menu-item`, `menu-hint` and `menu-note` in one frame),
-  `the_desk_can_be_read_in_daylight` (the whole desk) and
-  `a_scrolled_mixer_keeps_its_inset`. **What to look at specifically**, because
-  these are where a ratio now compounds against a container rather than standing
-  at a fixed pixel size: a menu row's hint and note, the matrix filter names, a
-  rotary's label, the plugin params rail, and the entity tables in settings. The
-  `<toggle>` element also changed how every form toggle lays its children out -
-  flex with a gap, where a button centred them itself.
-- **The suite's selectors themselves are sound, checked 2026-09-02 - so the
-  risk here is layout, not stale selectors.** All 347 distinct `data-test`
-  values the e2e crate selects on were resolved against what `crates/web/src`
-  can render. Nine did not match a literal. **Eight are derived names** and are
-  fine: a component takes a `test="..."` base and builds the suffix itself -
-  `{test}-reset` (`text_input.rs:80`), `{test}-toggle` (`expander.rs:39`),
-  `{test}-menu` and `{test}-row` (`address_menu.rs:80,119`), `{test}-custom`
-  (`number_select.rs:61`), `{test}-port`/`-row`/`-none`/`-menu`
-  (`midi_devices.rs:479,499,517`). **Any future audit has to account for those
-  suffixes** or it will report the same eight.
-
-  **The ninth, `midi-devices-add`, genuinely matches nothing - deliberately.**
-  `midi.rs:1117` says so: *"The press that used to name a device from this
-  window. Asserted absent now."* `the_traffic_window_lists_the_ports_it_listens_
-  on` ends on `wait_count(TRAFFIC_ADD, 0)` to pin that the control stays gone.
-  That is the legitimate use of a count-zero check and not a defect.
-
-  It is worth knowing what it can and cannot catch, though, because
-  `AGENTS.md`'s *a count that can only ever be zero proves nothing* applies with
-  one qualification here: the assertion is sound against the control **coming
-  back under the same name**, and blind to it coming back under any other. An
-  absence assertion is only ever as strong as the name it names, and unlike the
-  usual case there is no positive assertion available to pair it with, because
-  the thing is meant to stay gone. Nothing to do; worth not mistaking for
-  coverage.
-
-  This does not clear the work - a selector that resolves can still be waiting
-  on something that no longer happens, which is exactly the shape of the `help`
-  failures in D1. It narrows it: what remains unchecked is whether the desk
-  still *reads*, not whether the suite can still find things.
-
-- **Expect `slider::the_scale_stands_where_the_taper_puts_it` to fail.** It is
-  the user's own in-flight edit to `slider.rs`, confirmed, and not caused by any
-  of the four. **It is a `crates/web` unit test, not an e2e one**, so the suite
-  run below says nothing about it either way.
-
-**THE SUITE WAS RUN, 2026-09-02, unfiltered against `623d8ec0`: 239 passed, 24
-failed** in 349s, with `E2E_SHOTS` set. This closes the "run it" half of this
-item. The failures fall into three groups and **none of them is new breakage
-from the four commits** as far as the messages go:
-
-- ~~**Seventeen `help::` tests, all failing identically**~~ **D1, CLOSED
-  2026-09-03: `help::` is 18/18 green.** Nothing was wrong with the tree by the
-  time anybody looked. `d3d6c246` gave Help's search-jump and scroll-into-view
-  hooks to every render - a hook below the early return is the abort - and
-  `498308c0` made `ondone` close the overlay the way `onclose` does. **Both
-  landed after the run that produced this entry**, so the diagnosis was a
-  fortnight-old photograph of a tree that had already been fixed. The lesson is
-  the cheap one: re-run before re-diagnosing. Original text follows.
-
-- **Seventeen `help::` tests, all failing identically** - timed out waiting for
-  `[data-test='help']` to match **0** nodes, i.e. the help window never closes.
-  That is **D1**, which already says "17 of about 19 fail the same way", now
-  confirmed as literally one cause rather than a family.
-- **Two `midi::` tests, both stale selectors.**
-  `a_knobs_range_is_edited_on_a_ring_around_it` waits for `menu .rotary` to
-  match 1 and never sees it; `a_range_is_edited_only_when_it_is_asked_for`
-  waits for `[data-test='range-strip'][data-editing='true']` to reach 0.
-- **Five more, diagnosed by a targeted re-run** (`mixer:: sessions:: tracks::`,
-  80 passed / 5 failed). Three of them - the two `sessions::` on
-  `[data-test='mixers-open']` reading `["Mixer"]`, and `midi::a_range_is_edited_
-  only_when_it_is_asked_for` - are **already written up in D1** and are not new.
-  The other two are, and they are different from each other:
-
-  - **`mixer::every_channel_shows_what_it_sends_to_and_what_feeds_it` is the
-    predicted `menu-item` breakage, caught in the act.** It waits for
-    `[data-test='receives'][disabled]` to match 1 node. `disabled` is an
-    attribute only a `<button>` (or a handful of other elements) carries, and
-    this item's own first bullet says `menu-item` stopped being one. So the
-    selector cannot match whatever the row is now. This is exactly the "anything
-    else pinning a menu row is by definition not yet known about" case, and
-    `mixer.rs` is one of the two files that bullet already named.
-    `mixer::hiding_a_strip_shows_on_the_controller_that_asked`
-    (`[data-test='strip-shown'].strip-hidden`) and
-    `midi::a_knobs_range_is_edited_on_a_ring_around_it` (`menu .rotary`) are the
-    same shape. **Note these fail loudly rather than vacuously** - they wait for
-    1 node, not 0 - which is the only reason they were found.
-
-  - **`tracks::a_named_button_takes_the_room_the_glyph_beside_it_does_not` is a
-    real layout defect, not a selector.** It reports: *"lane-menu-import" is 25px
-    where the buttons around it are 32px*. That is a live regression in the
-    spacing work, found by an assertion that can genuinely go red, and it is the
-    single most valuable thing this run produced.
-
-**The "selectors are sound" claim above needs one qualification**, and the two
-`midi::` failures are the proof: that audit resolved **347 `data-test` values**,
-and `menu .rotary` is neither - it is an element-plus-class selector. So the
-audit's scope was `data-test` attributes, not every selector the suite uses, and
-the stale-selector risk it was taken to have retired is only retired for the
-kind it actually checked.
-
-**Looked at, which was the other half of this item.** The routing filter bar
-renders correctly - `Dev / Audio / MIDI / In / Bus / Out / Ctrl / Fbk` all
-legible at full size on both rows, so the specific worry about "the matrix filter
-names" compounding against their container **did not happen**. The strip context
-menu is also sound: headings, rows, hints and notes all at sensible sizes. One
-thing left for the user rather than decided here: the mixer's group tabs render
-as `I…` and `B…`, which across shots looks like deliberate behaviour (the
-selected group shows its full label, unselected collapse to icon-plus-initial)
-rather than the ratio-against-container fault this item was watching for.
 
 ## Phases, and who has what
 
@@ -302,11 +162,11 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | Phase | worker 1 (browser) | worker 2 (server + wire) |
 |---|---|---|
 | ~~1. The rules become true~~ | ~~**A1**~~ landed | ~~**A2**~~ landed |
-| **2. Tests that cannot fail** | **D8** *(in progress)* then **D9** | ~~**C4**~~, ~~**C3**~~ landed |
-| **3. Enforce, and stop re-rendering** | ~~**A4**~~ landed | **C1** *(in progress)* |
-| **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed, then **C2** | **B1** split `shared.rs` |
-| **5. Frame cost, and one seam** | **A3** the per-frame views | **B5** then **D2** |
-| **6. The rest** | ~~**B3**~~, ~~**B4**~~ landed; **B2** *(clusters landed, second pass open)* | ~~**D7**~~, ~~**D3**~~, ~~**D1**~~ all landed |
+| **2. Tests that cannot fail** | ~~**D8**~~ landed; **D9** *(six positive cases left)* | ~~**C4**~~, ~~**C3**~~ landed |
+| **3. Enforce, and stop re-rendering** | ~~**A4**~~ landed | ~~**C1**~~ landed |
+| **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed; **C2** open | ~~**B1**~~ landed |
+| **5. Frame cost, and one seam** | **A3** *(`meter.rs` done, rest open)* | ~~**B5**~~ landed; **D2** |
+| **6. The rest** | ~~**B3**~~, ~~**B4**~~, ~~**B2**~~ all landed | ~~**D7**~~, ~~**D3**~~, ~~**D1**~~ all landed |
 
 **D6 landed 2026-09-02 (worker 3)** and is pruned. It grew one finding worth
 keeping: `within` as written only caught an absolute-path override, because
@@ -340,8 +200,9 @@ workers at once: `crates/web/src/components/tracks.rs` (A3 and ~~B4~~, both work
 
 **Not assigned to anybody, and why.** The four open decisions above are the
 user's. **D5** is a model change that wants one of those decisions first.
-**Unverified work already on main** is the lead's: it needs an unfiltered e2e
-run and screenshots from the main checkout, which is not a worker's to run.
+**The e2e suite is the lead's**, and it is now green: 266 passed, 0 failed as of
+2026-09-03. It still wants the main checkout - a worktree has no submodules, so
+`trunk build` fails there and the suite cannot run at all.
 
 ## Live state
 
@@ -442,152 +303,21 @@ browser disagreed.
 
 ## Design work the user has asked for
 
-Asked for on 2026-09-02 and vetted by the lead against the tree at `690d9f00`.
-This is one design, and the parts below are lettered because they are separable
-work, **not** because they can ship separately in any order - see the note on
-E1b. Nobody is on it.
+**E1 is done and this section is pruned, 2026-09-03.** All six parts landed on
+2026-09-02 - `b78ad8bd` (E1b, the rename), `112ed8c5` (E1c, E1d and E1a
+together), `69b599d9` (E1e) and `c3085615` (E1f) - and the section was simply
+never struck through, so it went on reading *"ready to be picked up as
+written"* for a day after it had been written.
 
-- **E1 (original text follows).** *(unowned, large -
-  whoever takes it splits it into its lettered parts and does them as separate
-  commits on one branch)*
+Checked against the tree before pruning rather than taken from the commit
+subjects: `edit_bar` no longer has either of the two early returns the item was
+aimed at, and now builds a `filter-bar` container holding E1d's showing-row and
+a toggles-row gated on `bar_hidden`, which is E1f's *visible by default and
+hideable*. `mix_view`'s global `sends_view` is gone and `feeding` is keyed by
+`MixViewId`, which is E1e.
 
-  Today these views are a mixer-shaped window aimed at one strip, and every part
-  of the ask below is a way of saying they should be a *section of a mixer*
-  instead. That is the through-line; the individual points fall out of it.
+Nothing is open here. A new design ask starts a new section.
 
-  - **E1a. Stop hiding the strips that do not take part; filter instead.**
-    Going into a feeds or fed-by view currently shows only the strips on the far
-    end of a live route. Show them all, and put a filter at the top that decides
-    what is shown, worded and styled like the routing matrix's filter.
-    **This is smaller than it looks**: `mix.rs:457` already reads `editing ||
-    bus.inputs.get(&p.id).is_some_and(|input| input.enabled)`, so "show
-    everything" is already the behaviour while the surface is unlocked. The work
-    is replacing that `editing ||` with a filter setting, not building a new way
-    to enumerate strips.
-
-  - ~~**E1b. Rename, and understand what the rename costs.**~~ **Done
-    2026-09-02**, merged as `efdbb111`. `strip-sends-name` is *Sends*,
-    `strip-receives-name` is *Feeds*, `window-mix-sends`/`receives` and
-    `mix-group-sends` follow. Three things came out of it worth keeping.
-
-    **`Flow::Sends`/`Flow::Receives` stay, and the enum now says why.** Before the
-    rename each variant was reached from a button that matched neither variant's
-    name but collided with neither either; now `Receives` is reached from a button
-    reading *Feeds*, which collides with its sibling. It is left alone
-    deliberately: the enum names a direction of audio flow, which does not change
-    when a label does, and renaming it to chase the current wording would trade a
-    known mismatch for the next one.
-
-    **The l10n regression test caught the change and was rewritten, not
-    weakened.** `a_route_is_described_with_one_verb_wherever_it_is_described`
-    enforced exactly the shared-vocabulary decision this item overturns. It now
-    checks each direction's own vocabulary instead of one shared word - which is
-    the right response to a guard that fires on a deliberate change.
-
-    **This item's premise about the manual was wrong.** It said the rename wanted
-    a sweep of the help pages. All ten were read: the manual never names *Feeds*
-    or *Fed by* as button text, only uses "feeds" and "sends" as ordinary verbs
-    about routing. Nothing to change.
-
-  - ~~**E1b (original text, kept for the reasoning)**~~ "Feeds" (the items
-    and the page) becomes **"Sends"**; the "Fed by" page becomes **"Feeds"**.
-    **The word `Feeds` changes direction**: today it means *what this strip
-    feeds* (outgoing, `Flow::Sends`); afterwards it means *what feeds this strip*
-    (incoming, `Flow::Receives`). Anyone's muscle memory, every screenshot, and
-    the help prose read backwards across that change, so it wants doing in one
-    commit that also sweeps the manual - not left half-applied. Do E1b before
-    E1c and E1d, so the layout flip and the banner are written in the words they
-    will keep.
-
-    Two further consequences, both real:
-
-    - It **half-fixes and half-breaks** the label-to-code correspondence.
-      `Flow::Sends`/`Flow::Receives` already exist, so "Feeds" -> "Sends" brings
-      the outgoing label into agreement with `Flow::Sends`. But "Fed by" ->
-      "Feeds" then sits the label "Feeds" on `Flow::Receives`. Either rename the
-      enum to match or leave it and accept the mismatch, but decide it once and
-      write the decision down rather than discovering it twice.
-    - It **overturns a recorded l10n decision.** `en-US.ftl:219-223` and
-      `:497-500` say the two directions are deliberately one question asked both
-      ways round "and in no other words", precisely so a run headed one way is
-      not reached from a button worded another. "Sends" and "Feeds" are two
-      nouns rather than two spellings of one question, so `mix-group-sends`
-      (*What { $name } feeds*) and `mix-group-receives` (*What feeds { $name }*)
-      must be rewritten to match the new buttons - otherwise the muddle that
-      comment was written to prevent comes back, inverted.
-
-  - **E1c. On the feeds page, the fed strip goes to the right.** The strip the
-    section is about is currently drawn first, so it stands leftmost:
-    `route_strips` (`mix.rs:495`) puts `subject_strip` (`:485`) at the head and extends
-    with the far strips. For the incoming direction it should be appended
-    instead, so the things feeding it stand to its left and the signal reads
-    left-to-right into it. The outgoing direction keeps the subject on the left,
-    for the same reason.
-
-  - **E1d. The filter bar says what is being shown, and can be cleared.**
-    "Showing sends for ..." or "Showing feeds for ...", with a control that
-    clears it and returns the mixer to its ordinary strips.
-
-  - **E1e. One such view per mixer, using the mixer's pagination.** Two distinct
-    changes, and the first is the architectural one:
-
-    - **Per-mixer, not global.** `MixConfigs::sends()` (`mix_view.rs:538`) is a
-      *global* singleton - it takes the lowest-id view whose `feeding` is set -
-      and `sends_view()` (`:762`) re-aims that one view rather than making
-      another. Note there are three `sends` in that file and only the middle one
-      is this: `MixConfig::sends` (`:354`) is a constructor, and `MixView::sends`
-      (`:756`) forwards to `MixConfigs::sends`. So there is one routes view in the whole
-      app today. The ask is one per mixer instance, which means `feeding` stops
-      being "the one special view" and becomes a property of a mixer's own
-      layout. That is what makes it configurable as permanent, and it is the
-      bulk of E1.
-    - **Pagination.** The feeding branch returns early at `mix.rs:247`
-      without ever calling `page_of`, so these strips are unpaginated today.
-      They should page like any other run.
-
-  - **E1f. The mixer's bar is visible by default and hideable.** `edit_bar`
-    (`mix.rs:677`) is documented as "offered only while the surface is unlocked"
-    and returns nothing unless editing (`:678`) - and returns nothing at all when
-    `feeding.is_some()`, which is the second early-return at `:682`. It should
-    stand permanently at the top of the mixer page in the routing filter's
-    style, be hideable, and when hidden fall back to the present
-    editing-only behaviour. **Visible by default.** Note the feeding
-    early-return has to go: under this design the bar is what carries E1d's
-    banner, so it must draw in exactly the case it currently refuses.
-
-  **Verified while vetting, and re-pinned after the merge:** the hiding is at
-  `mix.rs:457`; the subject-first ordering is `route_strips` at `mix.rs:495`; the
-  missing pagination is the early return at `mix.rs:247`; the global singleton is
-  `mix_view.rs:538` with `sends_view` at `:762`; the bar's two early returns are
-  `mix.rs:678` and `:682`. The routing filter to copy is `filter_bar`
-  (`routing.rs:2748`) over `RoutingFilter { from, to, effect }`, built by
-  `filter()` (`:943`).
-
-  **What the routing filter bar actually looks like**, from the `routing-filters`
-  shot taken 2026-09-02, so E1f is not designed from the source alone: a single
-  rounded container standing above the matrix, holding **two labelled rows** -
-  `From` and `To` - each a run of pill toggles reading `Dev`, `Audio`, `MIDI`,
-  then a second group `In`, `Bus`, `Out`, `Ctrl`, and `Fbk` on the `From` row
-  only. Active pills are filled, and every label sits at full size with no
-  truncation even on the narrower `To` row. That is the shape to match: a
-  container, a row label, and pills - not a dropdown and not a menu.
-
-  Two things follow for E1d. The banner ("Showing sends for ...") wants to live
-  **in that container**, since the container is what the mixer gains and the
-  bar is otherwise just toggles. And the `To` row proves a row may carry fewer
-  pills than its neighbour without looking broken, which is what a sends/feeds
-  bar will need - the two directions do not offer the same filters.
-
-  **Re-checked against `948948a9` and still current** - `mix.rs`, `mix_view.rs`
-  and `routing.rs` were untouched by the day's later merges, so unlike most of
-  this file E1's citations have not drifted since they were re-pinned. **This
-  item is ready to be picked up as written.**
-
-  **These numbers were written before A1 landed and were all wrong by roughly
-  eight lines**; they are corrected above against `623d8ec0`. One was wrong in a
-  worse way and is worth naming: `routing.rs:1331` was `filter_bar`'s *call
-  site*, not its definition. Re-grep rather than trusting any line number in
-  this file that predates the merge - see the note under Group A.
 
 ## Refactoring
 
@@ -768,6 +498,35 @@ number does not.
   **This is the one item here where a measurement is worth taking before and
   after**, per `AGENTS.md`'s *Measure before you fix, when the fix is large*. A
   browser profile over a metering desk, not a guess.
+
+  **`meter.rs` done 2026-09-03, the worked example the item asked for.** Both
+  metering components now hold what does not change instead of rebuilding it on
+  every frame:
+
+  - **`data-midi` needed no cache at all, which the item's framing missed.** It
+    is a `bool`, and `to_string()` on one allocates a `String` to say "true".
+    A `&'static str` says the same thing for nothing, so there is no field and
+    no `changed` arm to keep in step - `said(bool)` is the whole fix. **Reach for
+    a static before reaching for a cache**; a cache is what you need when the
+    value is genuinely computed.
+  - **`data-channel` is cached**, as `Option<AttrValue>` on the component,
+    rebuilt in `changed` only when `props.channel` moves. That follows the file's
+    own idiom rather than inventing one: `class` and `stops` were already held
+    exactly this way.
+  - `LineMeter` gained a `changed` to do it, having had none.
+
+  So a `Meter` view went from **four allocations a frame to two**, and the two
+  that remain (`data-level`, and the `format!` for the cover's height) genuinely
+  vary. The output is byte-identical - `bool::to_string` is "true"/"false" and
+  `usize::to_string` is what it was - so nothing in the suite could see the
+  change, and `cargo test -p e2e` is 266 passed, 0 failed on the result.
+
+  **The rounding suggestion above is deliberately not done.** Rounding `cover`
+  and `peak` would shorten the strings and cut how often the attribute changes,
+  but it also changes what is drawn, and a meter's smoothness is the sort of
+  thing a person notices and nobody wrote down. That is a question for the user,
+  not a free win. The remaining files are unchanged and the frame-rate order
+  above still holds: `rta.rs`, `tracks/takes.rs`, `plugins.rs` next.
 
 - **A4. Function components rebuild every callback, and take their children
   down with them.** *(unowned, medium, the largest single view cost found)*
