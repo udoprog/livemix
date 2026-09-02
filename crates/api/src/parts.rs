@@ -30,6 +30,22 @@ pub fn len(parts: &[SnippetPart]) -> u64 {
     parts.iter().map(SnippetPart::end).max().unwrap_or(0)
 }
 
+/// The recording the take begins in, which for a take of one part is the only
+/// one it plays.
+#[inline]
+pub fn recording_id(parts: &[SnippetPart]) -> crate::RecordingId {
+    parts
+        .first()
+        .map(|part| part.recording_id)
+        .unwrap_or_default()
+}
+
+/// Where the take begins inside the recording it begins in.
+#[inline]
+pub fn offset(parts: &[SnippetPart]) -> u64 {
+    parts.first().map(|part| part.offset).unwrap_or(0)
+}
+
 /// **Where two parts cross**, as `(the later part, from, to)` in frames from the
 /// take's start, one for every seam that overlaps.
 pub fn crossings(parts: &[SnippetPart]) -> impl Iterator<Item = (usize, u64, u64)> + '_ {
