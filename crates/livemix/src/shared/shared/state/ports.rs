@@ -2,7 +2,7 @@ use super::super::*;
 
 /// Shared access to input and output ports.
 pub struct SharedPorts<'a> {
-    pub(crate) ports: MutexGuard<'a, HashMap<PortId, Port>>,
+    ports: MutexGuard<'a, HashMap<PortId, Port>>,
 }
 
 impl SharedPorts<'_> {
@@ -79,7 +79,7 @@ pub struct Port {
 
 impl Port {
     #[inline]
-    pub(crate) fn new(
+    fn new(
         direction: Direction,
         id: PortId,
         order: u32,
@@ -202,5 +202,476 @@ impl Port {
         };
 
         Some(Value::from(value))
+    }
+}
+
+impl<'a> SharedState<'a> {
+    /// Get ports.
+    #[inline]
+    pub(crate) fn ports(&self) -> &Mutex<HashMap<PortId, Port>> {
+        &self.inner.ports
+    }
+
+    /// Lock and return information on input ports.
+    #[inline]
+    pub(crate) fn shared_ports(&self) -> SharedPorts<'_> {
+        let ports = self.inner.ports.lock();
+        SharedPorts { ports }
+    }
+
+    /// Add a port, named after the side it is on.
+    pub(crate) fn add_port(&self, direction: api::Direction, kind: Kind, signal: Signal) -> PortId {
+        let mut ports = self.inner.ports.lock();
+
+        let taken = ports
+            .values()
+            .filter(|p| p.direction == direction)
+            .map(|p| p.name.as_str())
+            .collect::<std::collections::HashSet<_>>();
+
+        let name = next_name(direction.port_name(), &taken);
+
+        let port_id = PortId::random();
+        let order = ports.len() as u32;
+        ports.insert(
+            port_id,
+            Port::new(
+                direction,
+                port_id,
+                order,
+                name,
+                Channel::Mono,
+                if signal.is_midi() { Kind::Mono } else { kind },
+                signal,
+                Style::seeded(port_id.get()),
+            ),
+        );
+
+        drop(ports);
+
+        self.notify_created(ClientEvent::PortUpdated(port_id));
+
+        for field in ConfigField::PORT {
+            self.notify_created(ClientEvent::PortConfigChanged(port_id, field.key()));
+        }
+
+        port_id
+    }
+
+    /// Add a port under an identifier the caller chose.
+    pub(crate) fn add_port_with_id(
+        &self,
+        id: PortId,
+        direction: api::Direction,
+        signal: Signal,
+    ) -> PortId {
+        let mut ports = self.inner.ports.lock();
+
+        let taken = ports
+            .values()
+            .filter(|p| p.direction == direction)
+            .map(|p| p.name.as_str())
+            .collect::<std::collections::HashSet<_>>();
+
+        let name = next_name(direction.port_name(), &taken);
+        let order = ports.len() as u32;
+
+        ports.insert(
+            id,
+            Port::new(
+                direction,
+                id,
+                order,
+                name,
+                Channel::Mono,
+                Kind::Mono,
+                signal,
+                Style::seeded(id.get()),
+            ),
+        );
+
+        drop(ports);
+        self.notify_created(ClientEvent::PortUpdated(id));
+
+        for field in ConfigField::PORT {
+            self.notify_created(ClientEvent::PortConfigChanged(id, field.key()));
+        }
+
+        id
+    }
+
+    /// Store one of a port's configuration values.
+    pub(crate) fn set_port_config(&self, port_id: PortId, key: ConfigKey, value: Value) {
+        self.set_port_config_inner(port_id, key, value, self.origin);
+    }
+
+    /// Store one the desk decided on, and tell everybody; the port-shaped half of
+    /// [`SharedState::restate_config`]. A controller's ports are named after it,
+    /// and the browser that renamed it must not be the one place the name does
+    /// not land.
+    pub(crate) fn restate_port_config(&self, port_id: PortId, key: ConfigKey, value: Value) {
+        self.set_port_config_inner(port_id, key, value, ChannelId::NONE);
+    }
+
+    fn set_port_config_inner(
+        &self,
+        port_id: PortId,
+        key: ConfigKey,
+        value: Value,
+        origin: ChannelId,
+    ) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if !port.set_config(key, &value) {
+                return;
+            }
+        }
+
+        self.inner
+            .notify(origin, ClientEvent::PortConfigChanged(port_id, key));
+    }
+
+    /// Set a port's channel layout.
+    pub(crate) fn set_port_kind(&self, port_id: PortId, kind: Kind) {
+        self.update_port(port_id, |port| {
+            if port.kind == kind {
+                return false;
+            }
+
+            port.kind = kind;
+            true
+        });
+    }
+
+    /// Remove the given port, on behalf of the client that asked.
+    pub(crate) fn remove_port(&self, port_id: PortId) {
+        if !self.controllers_of(port_id).is_empty() {
+            return;
+        }
+
+        self.remove_port_inner(port_id, self.origin);
+    }
+
+    /// Remove a port the *desk* decided to remove, and tell everybody.
+    pub(crate) fn retire_port(&self, port_id: PortId) {
+        self.remove_port_inner(port_id, ChannelId::NONE);
+    }
+
+    fn remove_port_inner(&self, port_id: PortId, origin: ChannelId) {
+        let mut ports = self.inner.ports.lock();
+
+        if ports.remove(&port_id).is_some() {
+            for port in ports.values_mut() {
+                port.outputs.remove(&port_id);
+            }
+
+            drop(ports);
+
+            self.forget_midi_source(port_id);
+
+            self.restate_arrangement(&ClientEvent::PortRemoved(port_id));
+            self.inner.notify(origin, ClientEvent::PortRemoved(port_id));
+
+            let removed = {
+                let mut graph_links = self.inner.graph_links.lock();
+                let removed = graph_links
+                    .iter()
+                    .filter(|(_, gl)| gl.port == port_id)
+                    .map(|(&id, _)| id)
+                    .collect::<Vec<_>>();
+
+                for id in &removed {
+                    graph_links.remove(id);
+                }
+
+                removed
+            };
+
+            for id in removed {
+                self.notify_created(ClientEvent::GraphLinkRemoved(port_id, id));
+            }
+
+            {
+                let mut buses = self.inner.buses.lock();
+
+                for bus in buses.values_mut() {
+                    bus.inputs.remove(&port_id);
+                    bus.outputs.remove(&port_id);
+                }
+            }
+
+            {
+                let mut plugins = self.inner.plugins.lock();
+
+                for chain in plugins.values_mut() {
+                    for plugin in chain.iter_mut() {
+                        plugin.taps.retain(|tap| tap.port != port_id);
+                    }
+                }
+            }
+
+            self.drop_dca_assignments(DcaTarget::Port { id: port_id });
+            self.drop_tracks(TrackTarget::Port { id: port_id });
+            self.drop_chain(ChainHost::Port { id: port_id });
+        }
+    }
+
+    /// Edit a port, reporting it if the edit changed anything.
+    pub(crate) fn update_port(&self, port_id: PortId, edit: impl FnOnce(&mut Port) -> bool) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if !edit(port) {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::PortUpdated(port_id));
+    }
+
+    /// Enable or disable spectrum analysis for a port.
+    pub(crate) fn set_port_analyze(&self, port_id: PortId, analyze: bool) {
+        let mut ports = self.inner.ports.lock();
+
+        let Some(port) = ports.get_mut(&port_id) else {
+            return;
+        };
+
+        if port.analyze == analyze {
+            return;
+        }
+
+        port.analyze = analyze;
+        drop(ports);
+        self.notify(ClientEvent::PortUpdated(port_id));
+    }
+
+    /// Set where a port's meter (and analyzer) taps its signal.
+    pub(crate) fn set_port_meter_insertion(&self, port_id: PortId, meter: Insertion) {
+        let mut ports = self.inner.ports.lock();
+
+        let Some(port) = ports.get_mut(&port_id) else {
+            return;
+        };
+
+        if port.meter_insertion == meter {
+            return;
+        }
+
+        port.meter_insertion = meter;
+        drop(ports);
+        self.notify(ClientEvent::PortUpdated(port_id));
+    }
+
+    /// Set the input trim of a port.
+    pub(crate) fn set_port_trim(&self, port_id: PortId, trim: f32) {
+        let trim = api::clamp_trim(trim);
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if port.direction != Direction::Input || port.trim == trim {
+                return;
+            }
+
+            port.trim = trim;
+            port.trim_control.store(trim);
+        }
+
+        self.mark_state_dirty();
+    }
+
+    /// Set which of a port's channels are inverted.
+    pub(crate) fn set_port_polarity(&self, port_id: PortId, polarity: Polarity) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if port.direction != Direction::Input || port.polarity == polarity {
+                return;
+            }
+
+            port.polarity = polarity;
+            port.polarity_control.store(polarity);
+        }
+
+        self.mark_state_dirty();
+    }
+
+    /// Set the balance of a port.
+    pub(crate) fn set_port_balance(&self, port_id: PortId, balance: f32) {
+        let balance = api::clamp_balance(balance);
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if !port.kind.is_stereo() || port.balance == balance {
+                return;
+            }
+
+            port.balance = balance;
+            port.balance_control.store(balance);
+        }
+
+        self.mark_state_dirty();
+    }
+
+    /// Reorder the given port.
+    pub(crate) fn reorder_port(&self, port_id: PortId, delta: i32) {
+        let Ok(delta) = isize::try_from(delta) else {
+            return;
+        };
+
+        let owned = self.controller_ports();
+
+        let mut ports = self.inner.ports.lock();
+
+        let Some(direction) = ports.get(&port_id).map(|p| p.direction) else {
+            return;
+        };
+
+        let mut sort = ports
+            .values()
+            .filter(|p| p.direction == direction && !owned.contains(&p.id))
+            .map(|p| (p.order, p.id))
+            .collect::<Vec<_>>();
+
+        sort.sort();
+
+        let Some((current, new)) = sort
+            .iter()
+            .position(|(_, id)| *id == port_id)
+            .map(|o| (o, o.saturating_add_signed(delta)))
+        else {
+            return;
+        };
+
+        let value = sort.remove(current);
+        sort.insert(new.min(sort.len()), value);
+
+        let mut changed = false;
+
+        for (new_order, (order, id)) in sort.into_iter().enumerate() {
+            let new_order = new_order as u32;
+
+            if order != new_order
+                && let Some(p) = ports.get_mut(&id)
+            {
+                p.order = new_order;
+                changed = true;
+            }
+        }
+
+        if changed {
+            self.notify(ClientEvent::PortsReordered);
+        }
+    }
+
+    /// Designate an output port as somewhere the solo cue is heard, or stop it
+    /// being one.
+    pub(crate) fn set_port_monitor(&self, port_id: PortId, monitor: bool) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if port.direction != Direction::Output || port.monitor == monitor {
+                return;
+            }
+
+            port.monitor = monitor;
+        }
+
+        self.notify(ClientEvent::PortUpdated(port_id));
+    }
+
+    /// Set which source channels feed which channels of an output port
+    /// directly, with no bus in between.
+    pub(crate) fn set_port_output_channels(
+        &self,
+        from_port: PortId,
+        to_port: PortId,
+        channels: ChannelMap,
+    ) {
+        if !self.signals_agree(self.port_signal(from_port), self.port_signal(to_port)) {
+            return;
+        }
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            if ports.get(&to_port).map(|p| p.direction) != Some(Direction::Output) {
+                return;
+            }
+
+            let Some(from) = ports
+                .get_mut(&from_port)
+                .filter(|p| p.direction == Direction::Input)
+            else {
+                return;
+            };
+
+            from.outputs.entry(to_port).or_default().channels = channels;
+        }
+
+        self.notify(ClientEvent::PortOutputUpdated(from_port, to_port));
+    }
+
+    /// Set where a direct out reads the source strip.
+    pub(crate) fn set_port_output_insertion(
+        &self,
+        from_port: PortId,
+        to_port: PortId,
+        insertion: Insertion,
+    ) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            if ports.get(&to_port).map(|p| p.direction) != Some(Direction::Output) {
+                return;
+            }
+
+            let Some(from) = ports
+                .get_mut(&from_port)
+                .filter(|p| p.direction == Direction::Input)
+            else {
+                return;
+            };
+
+            let output = from.outputs.entry(to_port).or_insert(PortOutput {
+                channels: ChannelMap::NONE,
+                insertion,
+            });
+
+            if output.insertion == insertion {
+                return;
+            }
+
+            output.insertion = insertion;
+        }
+
+        self.notify(ClientEvent::PortOutputUpdated(from_port, to_port));
     }
 }
