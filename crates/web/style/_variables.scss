@@ -4,17 +4,17 @@ $fader-inset: 7%;
 
 $padding-xs: 2px;
 $padding-sm: 4px;
-$padding: 8px;
-$padding-lg: 12px;
-$padding-xl: 16px;
+$padding: 6px;
+$padding-lg: 10px;
+$padding-xl: 14px;
 
 $text-gap-xs: 0.125em;
 $text-gap-sm: 0.25em;
 $text-gap: 0.5em;
 
-$border-radius-sm: 2px;
-$border-radius: 5px;
-$border-radius-lg: 8px;
+$border-radius-sm: 1px;
+$border-radius: 3px;
+$border-radius-lg: 6px;
 
 $ring-width: 1px;
 
@@ -96,7 +96,7 @@ $layer-bubble: 1200;
 $transition-fast: 80ms;
 $transition-slow: 300ms;
 
-$font-stack: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+$font-stack: 'Inter', system-ui, sans-serif;
 
 $font-size: 18px;
 $font-size-sm: 12px;
@@ -105,20 +105,19 @@ $line-height: 1.4;
 $line-height-heading: 1.2;
 $line-height-prose: 1.55;
 
-$font-size-detail: 14.04px;
-$font-size-note: 15.3px;
+$font-size-detail: 14px;
+$font-size-note: 15px;
 
-$font-size-lg: 21.6px;
-$font-size-xl: 28.8px;
+$font-size-lg: 22px;
+$font-size-xl: 29px;
 
 $font-size-xs: 8px;
-$monospace-font: "Fira Code", "Fira Mono", monospace;
+$monospace-font: 'Fira Code', monospace;
 
 $glyph-advance: 0.55;
 
 $input-height: 32px;
 $control-min-width: 2.25rem;
-$input-height-touch: 48px;
 
 $field-width: 10em;
 $field-width-sm: 6em;
@@ -152,5 +151,3 @@ $fader-height-min: 64px;
 
 $range-strip-size: 3px;
 $range-strip-reach: 5px;
-
-$mobile: 768px;

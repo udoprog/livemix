@@ -130,7 +130,7 @@
         $hint: #979ba1,
         $strong-text: #f8f9fb,
         $on-accent: #101010,
-        $primary: #79bec5,
+        $primary: color.scale(#79bec5, $saturation: 20%, $lightness: -8%),
         $danger: #f55b56,
         $warning: #d9a300,
         $success: #87e475,

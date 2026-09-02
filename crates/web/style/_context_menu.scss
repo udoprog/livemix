@@ -149,10 +149,6 @@ separator {
     text-align: left;
     font-size: 0.9em;
 
-    @include on-mobile {
-        padding-block: $padding-sm;
-    }
-
     > .icon,
     > .flag,
     > .tap {

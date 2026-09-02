@@ -124,10 +124,6 @@ strip {
             height: math.div($input-height, 2);
             border-radius: 0;
 
-            @include on-mobile {
-                height: math.div($input-height-touch, 2);
-            }
-
             &:first-child {
                 border-top-left-radius: $border-radius;
                 border-top-right-radius: $border-radius;

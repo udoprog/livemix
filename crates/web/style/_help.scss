@@ -107,11 +107,6 @@ help-content {
     flex-direction: row;
     gap: $padding-xl;
     min-height: 0;
-
-    @include on-mobile {
-        flex-direction: column;
-        gap: $padding;
-    }
 }
 
 help-nav {
@@ -121,10 +116,6 @@ help-nav {
     gap: $padding;
     width: 13rem;
     min-height: 0;
-
-    @include on-mobile {
-        width: auto;
-    }
 }
 
 help-rail {
@@ -134,10 +125,6 @@ help-rail {
     gap: $padding-xs;
     min-height: 0;
     overflow-y: auto;
-
-    @include on-mobile {
-        display: none;
-    }
 }
 
 .help-page {
