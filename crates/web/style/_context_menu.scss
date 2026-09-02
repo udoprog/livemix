@@ -43,8 +43,8 @@ menu-header {
     gap: $text-gap-sm;
     align-items: center;
 
-    margin: 0 (-$padding-sm);
-    padding: $padding-xs ($padding + $padding-sm) $padding-sm;
+    margin-inline: -$padding-sm;
+    padding: $padding-sm $padding-lg;
     border-bottom: $ring-width solid $border-color;
     color: $light-text-color;
     font-size: $text-note;
@@ -94,7 +94,7 @@ menu-item.menu-offer {
 
 menu-label {
     display: block;
-    padding: $padding-sm $padding $padding-xs;
+    padding: $padding-sm $padding;
     color: $hint-color;
     font-size: $text-sm;
     font-weight: 600;

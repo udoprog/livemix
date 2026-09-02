@@ -56,7 +56,7 @@
 }
 
 .tracks-empty {
-    padding: $padding * 4;
+    padding: $padding-xl;
     text-align: center;
     color: $hint-color;
 }
@@ -75,9 +75,9 @@
     bottom: 0;
     font-size: $text-sm;
     color: $hint-color;
-    transform: translateX(2px);
-    border-left: 1px solid $border-color;
-    padding-left: 2px;
+    transform: translateX($padding-xs);
+    border-left: $ring-width solid $border-color;
+    padding-inline-start: $padding-xs;
     pointer-events: none;
     white-space: nowrap;
 
@@ -228,9 +228,9 @@ span.tracks-name {
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 1px;
+    gap: $padding-xxs;
 
-    padding: $padding-sm * 0.5 $padding-sm;
+    padding: $padding-xs $padding-sm;
     border-radius: $border-radius;
     overflow: hidden;
 
@@ -242,7 +242,7 @@ span.tracks-name {
 %tracks-band-line {
     width: 100%;
     margin: 0;
-    padding: 1px 2px;
+    padding: $padding-xs;
     background: transparent;
     border: 0;
     border-radius: $border-radius-sm;
@@ -331,7 +331,7 @@ span.tracks-name {
 .tracks-buttons {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: $padding-xxs;
 }
 
 .tracks-source {

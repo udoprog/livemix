@@ -144,7 +144,8 @@
     flex-direction: column;
     gap: $padding;
     margin-left: $padding-sm;
-    padding: $padding-xs 0 $padding $padding-lg;
+    padding-block: $padding-sm;
+    padding-inline-start: $padding-lg;
     border-left: $ring-width solid $border-color;
     min-width: 0;
 }

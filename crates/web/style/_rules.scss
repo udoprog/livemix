@@ -46,9 +46,11 @@
     padding: $padding 0;
 }
 
+// The caret lines up under a bordered field beside it, so its inset is that
+// field's padding plus the ring it wears, not a spacing choice of its own.
 .rules-marker {
     margin: 0;
-    padding: 0 calc(#{$padding} + #{$ring-width});
+    padding-inline: calc(#{$padding} + #{$ring-width});
     overflow: hidden;
     font-family: $monospace-font;
     font-size: $text-sm;
@@ -64,7 +66,8 @@
 
 .rules-matches {
     gap: $padding;
-    padding: $padding-sm 0 $padding-sm $padding-lg;
+    padding-block: $padding-sm;
+    padding-inline-start: $padding-lg;
     border-left: $ring-width solid $border-color;
 }
 
