@@ -73,42 +73,8 @@ row {
     }
 }
 
-@mixin row-fitted {
-    > block {
-        flex: 0 0 auto;
-
-        @include control-height($property: width);
-    }
-
-    > block.fill {
-        flex: 1 1 0;
-        width: auto;
-        min-width: 0;
-    }
-}
-
 row:has(> block.fill) {
     @include row-fitted;
-}
-
-menu row {
-    @include row-fitted;
-
-    justify-content: start;
-}
-
-menu row > .rotary {
-    flex: 0 0 auto;
-}
-
-menu menu-group > block,
-menu menu-group > block.fill {
-    flex: 0 0 auto;
-}
-
-menu block.fill {
-    gap: $text-gap;
-    padding: 0 $padding;
 }
 
 block.menu,

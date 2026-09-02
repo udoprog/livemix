@@ -169,21 +169,19 @@
     }
 }
 
-.plugin-source-menu {
-    .plugin-sources {
-        gap: $padding-sm;
-    }
+.plugin-sources {
+    gap: $padding-sm;
+}
 
-    .plugin-source > .fill {
-        flex: 1;
-        text-align: left;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
+.plugin-source > .fill {
+    flex: 1;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 
-    .plugin-source:not(.plugin-source-none) {
-        @include port-colour;
-    }
+.plugin-source:not(.plugin-source-none) {
+    @include port-colour;
 }
 
 .plugin-params {

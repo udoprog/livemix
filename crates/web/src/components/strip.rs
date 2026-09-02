@@ -11,7 +11,7 @@ use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
     MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
-    StripControl, StripKey, TapSelect, channel_name, name_length, row,
+    StripControl, StripKey, TapSelect, channel_name, menu_row, name_length, row,
 };
 use crate::gain;
 use crate::knob::Knob;
@@ -1888,7 +1888,7 @@ impl Component for Strip {
             });
 
             html! {
-                <row>
+                <row class="menu-row">
                     {meter}
                     <TapSelect
                         current={source}
@@ -2309,7 +2309,7 @@ impl Component for Strip {
                     <menu-group>
                         <button
                             type="button"
-                            class="btn btn-danger"
+                            class="menu-item danger"
                             data-test="plugin-menu-remove"
                             onclick={onremove}
                         >
@@ -2342,7 +2342,7 @@ impl Component for Strip {
 
                     if look.polarity.is_some() {
                         <menu-label>{self.l10n.text("strip-polarity-title")}</menu-label>
-                        {row(polarity)}
+                        {menu_row(polarity)}
                     }
 
                     if knobs.is_some() {

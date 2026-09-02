@@ -535,7 +535,7 @@ impl ControlMenu {
                                 >
                                     <button
                                         type="button"
-                                        class="menu-item"
+                                        class="menu-item menu-lead"
                                         data-test="control-midi-controller"
                                         title={self.l10n.text("control-midi-controller-hint")}
                                         onclick={link.callback(move |_: MouseEvent| {

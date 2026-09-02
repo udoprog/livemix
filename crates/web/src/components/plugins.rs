@@ -943,7 +943,6 @@ impl Plugins {
                     <ContextMenu
                         icon="arrow-turn-down-right"
                         prompt={self.l10n.text("fx-sidechain-prompt")}
-                        class="plugin-source-menu"
                         anchor={self.sidechain_anchor.clone()}
                         on_close={link.callback(|()| Msg::ToggleSidechain(false))}
                     >

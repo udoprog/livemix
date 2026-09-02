@@ -481,7 +481,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                     disabled={onclick.is_none()}
                     onclick={onclick.unwrap_or_else(Callback::noop)}
                 >
-                    <span>{offer.label.clone()}</span>
+                    <span class="menu-lead">{offer.label.clone()}</span>
                     if let Some(device) = offer.device.clone() {
                         <menu-note>{device}</menu-note>
                     }

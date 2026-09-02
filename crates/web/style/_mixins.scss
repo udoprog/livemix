@@ -24,6 +24,20 @@
     }
 }
 
+@mixin row-fitted {
+    > block {
+        flex: 0 0 auto;
+
+        @include control-height($property: width);
+    }
+
+    > block.fill {
+        flex: 1 1 0;
+        width: auto;
+        min-width: 0;
+    }
+}
+
 @mixin bare-button {
     padding: 0;
     border: 0;

@@ -174,6 +174,16 @@ impl Block {
 
 /// A run of blocks across one line.
 pub(crate) fn row(blocks: impl IntoIterator<Item = Block>) -> Html {
+    row_of(blocks, Classes::new())
+}
+
+/// A run of blocks across one line, sized to their own content rather than
+/// split evenly, for a row standing inside a context menu.
+pub(crate) fn menu_row(blocks: impl IntoIterator<Item = Block>) -> Html {
+    row_of(blocks, classes!("menu-row"))
+}
+
+fn row_of(blocks: impl IntoIterator<Item = Block>, class: Classes) -> Html {
     let blocks = blocks.into_iter().map(Block::render).collect::<Vec<_>>();
 
     if blocks.is_empty() {
@@ -181,6 +191,6 @@ pub(crate) fn row(blocks: impl IntoIterator<Item = Block>) -> Html {
     }
 
     html! {
-        <row>{for blocks}</row>
+        <row {class}>{for blocks}</row>
     }
 }

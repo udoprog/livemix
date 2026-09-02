@@ -36,7 +36,7 @@ pub(crate) fn Confirm(props: &Props) -> Html {
 
             <button
                 type="button"
-                class="btn btn-danger"
+                class="menu-item danger"
                 data-test={props.test.clone()}
                 title={l10n.text("confirm-hint")}
                 onclick={onconfirm}
