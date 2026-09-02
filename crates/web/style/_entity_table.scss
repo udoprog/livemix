@@ -76,7 +76,7 @@
     color: var(--port-color, #{$heading-color});
 }
 
-.midi-group .controller-meters {
+.controller-meters.stacked {
     flex-direction: column;
     align-items: stretch;
 

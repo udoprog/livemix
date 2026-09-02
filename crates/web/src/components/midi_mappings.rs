@@ -393,7 +393,7 @@ impl Component for MidiMappings {
                             )))
                         })}
                     />
-                    <controllers::ControllerMeters {controller} line=true />
+                    <controllers::ControllerMeters {controller} line=true class="stacked" />
                 </span>
             };
 

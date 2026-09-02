@@ -553,6 +553,8 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     #[prop_or_default]
+    pub(crate) floating: bool,
+    #[prop_or_default]
     pub(crate) target: Option<SampleTarget>,
     #[prop_or_default]
     pub(crate) insertion: Insertion,
@@ -1504,7 +1506,11 @@ impl Component for Rta {
         });
 
         html! {
-            <div class={classes!("rta", ctx.props().target.is_some().then_some("rta-embedded"))}>
+            <div class={classes!(
+                "rta",
+                ctx.props().target.is_some().then_some("rta-embedded"),
+                ctx.props().floating.then_some("floating"),
+            )}>
                 <div class="rta-toolbar">
                     { view_controls }
                 </div>
