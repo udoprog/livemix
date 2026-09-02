@@ -41,11 +41,48 @@ pub(crate) fn Help(props: &Props) -> Html {
         help::owed(&props.config)
     };
 
+    // Every hook below has to run on every render, closed or not, empty pages
+    // or not - a hook that only sometimes runs is what Help used to be, and
+    // it is what yew::functional::HookContext::assert_hook_context exists to
+    // catch. Pressing Done tripped it: the config write it makes empties
+    // `pages` and re-renders more than once in a row, which a single X press
+    // never does, and it was the second early-return render that went red.
+    let hits = if props.asked {
+        help::search(&query)
+    } else {
+        Vec::new()
+    };
+    let current = hits.get((*hit).min(hits.len().saturating_sub(1))).copied();
+
+    {
+        let at = at.clone();
+
+        use_effect_with(current, move |current| {
+            if let Some(found) = *current {
+                at.set(found.page);
+            }
+        });
+    }
+
+    let index = (!pages.is_empty()).then(|| (*at).min(pages.len() - 1));
+
+    {
+        let found = found.clone();
+
+        use_effect_with((current, index), move |_| {
+            if let Some(element) = found.cast::<web_sys::Element>() {
+                let options = ScrollIntoViewOptions::new();
+                options.set_block(ScrollLogicalPosition::Center);
+                element.scroll_into_view_with_scroll_into_view_options(&options);
+            }
+        });
+    }
+
     if (*closed && !props.asked) || pages.is_empty() {
         return Html::default();
     }
 
-    let index = (*at).min(pages.len() - 1);
+    let index = index.unwrap_or_default();
     let page = pages[index];
 
     let onclose = {
@@ -100,23 +137,6 @@ pub(crate) fn Help(props: &Props) -> Html {
         demo: &crate::components::demo,
     };
 
-    let hits = if props.asked {
-        help::search(&query)
-    } else {
-        Vec::new()
-    };
-    let current = hits.get((*hit).min(hits.len().saturating_sub(1))).copied();
-
-    {
-        let at = at.clone();
-
-        use_effect_with(current, move |current| {
-            if let Some(found) = *current {
-                at.set(found.page);
-            }
-        });
-    }
-
     let seen = Cell::new(0usize);
 
     let highlight = current
@@ -127,18 +147,6 @@ pub(crate) fn Help(props: &Props) -> Html {
             anchor: &found,
             seen: &seen,
         });
-
-    {
-        let found = found.clone();
-
-        use_effect_with((current, index), move |_| {
-            if let Some(element) = found.cast::<web_sys::Element>() {
-                let options = ScrollIntoViewOptions::new();
-                options.set_block(ScrollLogicalPosition::Center);
-                element.scroll_into_view_with_scroll_into_view_options(&options);
-            }
-        });
-    }
 
     let search = props.asked.then(|| {
         let jump = |to: usize| {

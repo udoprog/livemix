@@ -622,7 +622,7 @@ impl TestDriver {
                  const inject = document.createElement('script'); \
                  inject.textContent = `\
                      const say = what => document.body.setAttribute( \
-                         'data-threw', String(what).slice(0, 300)); \
+                         'data-threw', String(what).slice(0, 6000)); \
                      window.addEventListener('error', e => say( \
                          (e.error && e.error.stack) || e.message)); \
                      window.addEventListener('unhandledrejection', e => say(e.reason)); \
