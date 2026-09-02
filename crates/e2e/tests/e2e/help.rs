@@ -206,6 +206,13 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
         .await?;
 
     driver.wait_count(CURRENT, 1).await?;
+
+    let marks = driver.find_all(By::Css(MARKS)).await?;
+    ensure!(
+        !marks.is_empty(),
+        "the current occurrence is marked but none of them are"
+    );
+
     driver.snapshot("help-search").await?;
 
     let landed = driver.find_one_by(TITLE).await?.text().await?;

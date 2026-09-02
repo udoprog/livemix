@@ -1178,6 +1178,7 @@ impl Session {
 
         const FAULT_AT: u64 = WINDOWS - 20;
         const DISK_FAULT_AT: u64 = WINDOWS - 10;
+        const CLOCK_FAULT_AT: u64 = WINDOWS - 30;
 
         let device = |name: &str, role, at: u64| api::DeviceWindow {
             device: name.to_owned(),
@@ -1203,6 +1204,7 @@ impl Session {
                 health: api::HealthEvent {
                     output_xruns: u64::from(at == FAULT_AT),
                     track_overruns: u64::from(at == DISK_FAULT_AT),
+                    drift_dropped: u64::from(at == CLOCK_FAULT_AT),
                     ..api::HealthEvent::default()
                 },
                 devices: vec![

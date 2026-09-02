@@ -152,6 +152,7 @@ pub async fn the_level_reaches_the_server_and_is_remembered(
     driver.wait_texts(LOGS_LEVEL, ["Debug"]).await?;
 
     wait_for_line(driver, "over the floor", async || Ok(())).await?;
+    driver.wait_count(DEBUG_LINE, 1).await?;
 
     choose_level(driver, LEVEL_INFO).await?;
 

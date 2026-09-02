@@ -189,7 +189,7 @@ e2e::harness! {
         a_narrowed_matrix_offers_the_way_back_in_its_filter_run,
         a_column_switch_says_when_the_rows_can_no_longer_reach_it,
         a_controller_is_made_empty_and_given_its_ports,
-        a_controllers_told_port_comes_and_goes_with_its_motors,
+        a_controllers_told_port_comes_and_goes_with_its_motors(controllers),
         a_bus_head_narrows_only_the_axis_it_stands_on,
         each_axis_keeps_its_own_narrowing,
         a_narrowing_is_stored_and_comes_back_on_a_reload,

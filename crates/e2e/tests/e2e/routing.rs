@@ -1223,6 +1223,12 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
 /// **Switching a controller's motors on and off makes and unmakes its output
 /// port**, which is what the switch *is*: there is no flag anywhere else that
 /// could disagree about whether a controller has them.
+///
+/// Starts from a seeded controller whose control port is already wired, to
+/// show `CONFIG_CONTROL_PORT` as the joined `Channel` it draws once something
+/// is on the other end -- the single config window then retargets to the
+/// fresh, unwired controller this test goes on to make, which is where every
+/// other assertion here is about the ghost that offers to wire one instead.
 #[tracing::instrument(skip_all)]
 pub async fn a_controllers_told_port_comes_and_goes_with_its_motors(
     driver: &mut TestDriver,
@@ -1232,6 +1238,16 @@ pub async fn a_controllers_told_port_comes_and_goes_with_its_motors(
     driver.open_window("toolbar-controllers").await?;
 
     let before = driver.find_all(By::Css(CONTROLLER)).await?.len();
+
+    ensure!(
+        before > 0,
+        "the seeded controllers are gone, so there is no wired one to check \
+         a joined port against"
+    );
+
+    driver.press_nth(CONTROLLER_CONFIG, 0).await?;
+    driver.wait_count(CONFIG_CONTROL_PORT, 1).await?;
+
     driver.press_nth(CONTROLLER_ADD, 0).await?;
     driver.wait_count(CONTROLLER, before + 1).await?;
 
@@ -1694,6 +1710,15 @@ pub async fn an_inputs_two_presses_ask_the_machine_then_the_desk(
     switch(driver, TO_AUDIO, false).await?;
     switch(driver, FROM_INPUTS, true).await?;
 
+    driver.press_nth(TO_DEVICES, 0).await?;
+    switch(driver, TO_DEVICES, true).await?;
+
+    driver
+        .wait_until("a device to show on the feed axis", async || {
+            Ok(!driver.find_all(By::Css(TO_DEVICE_LINE)).await?.is_empty())
+        })
+        .await?;
+
     Ok(())
 }
 
@@ -1729,6 +1754,15 @@ pub async fn an_outputs_two_presses_are_the_mirror_of_an_inputs(
     switch(driver, FROM_MIDI, false).await?;
     switch(driver, FROM_AUDIO, false).await?;
     switch(driver, TO_OUTPUTS, true).await?;
+
+    driver.press_nth(FROM_DEVICES, 0).await?;
+    switch(driver, FROM_DEVICES, true).await?;
+
+    driver
+        .wait_until("a device to show on the source axis", async || {
+            Ok(!driver.find_all(By::Css(FROM_DEVICE_LINE)).await?.is_empty())
+        })
+        .await?;
 
     driver.press_nth(ROUTING_CLOSE, 0).await?;
     driver.wait_count(MATRIX, 0).await?;

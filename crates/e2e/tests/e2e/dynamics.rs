@@ -27,10 +27,10 @@ const RATIO_VALUE: &str = ".plugin-param[data-control$='/ratio'] .plugin-param-v
 /// `aria-valuenow` and what says it is out of play is `aria-disabled`.
 const RATIO_SLIDER: &str = ".plugin-param[data-control$='/ratio'] fader";
 
-/// The press beside that slider, and the row a gate would have had if it were
-/// one.
+/// The press beside that slider. Only an expander's params carry a gate at
+/// all, and `plugins.rs` draws it as this chip rather than folding it into
+/// the generic parameter rows, so a compressor never has one to find.
 const GATE: &str = "[data-test='plugin-gate']";
-const GATE_ROW: &str = ".plugin-param[data-control$='/gate']";
 
 /// How deep the gate goes, which is the other thing about an expander that has
 /// an end past which there is no number worth printing.
@@ -90,6 +90,8 @@ pub async fn a_plugins_meters_stand_together_beside_its_curve(
 ) -> Result<()> {
     open_compressor(driver).await?;
 
+    driver.wait_count(GATE, 0).await?;
+
     driver.wait_count(READOUT, 1).await?;
     driver.wait_count(BAR, 3).await?;
 
@@ -136,8 +138,6 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
 
     driver.wait_count(RATIO, 1).await?;
     driver.wait_count(GATE, 1).await?;
-
-    driver.wait_count(GATE_ROW, 0).await?;
 
     driver.wait_texts(RATIO_VALUE, ["2.0:1"]).await?;
 
