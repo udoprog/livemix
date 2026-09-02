@@ -117,6 +117,9 @@ impl Builder<'_> {
     fn open(&mut self, tag: &'static str) -> &mut VTag {
         self.stack.push(Frame::Tag(VTag::new(tag)));
 
+        // Exempt from the panic ban: proven, not assumed - the line above just
+        // pushed exactly this variant onto `self.stack` and nothing runs
+        // between the two that could touch the stack.
         let Some(Frame::Tag(tag)) = self.stack.last_mut() else {
             unreachable!("just pushed a tag")
         };
