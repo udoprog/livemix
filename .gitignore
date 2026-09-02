@@ -5,8 +5,6 @@
 /livemix.json
 /Cargo.lock
 /*.db*
-TODO*.md
 /.claude
-AGENTS.md
 AGENTS.md.bak-*
 BUGS.md
