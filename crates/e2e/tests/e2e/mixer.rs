@@ -22,18 +22,16 @@ const BUS_STRIPS: &str = "strip[data-target-type='bus']";
 const BUS_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
 const SENDS_TITLE: &str = "[data-test='sends-title']";
 
-/// The Edit toggle of the mixer showing a bus's sends, and its close button,
-/// both named through the window they are in.
+/// The Edit toggle of the mixer showing a bus's sends, named through the
+/// section it stands over rather than through a window's identity - there is
+/// only ever the one mixer these tests give its inputs section over to.
 const SENDS_EDIT: &str =
     "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='mix-edit']";
 
-const SENDS_CLOSE: &str =
-    "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='window-close']";
-
-/// The Edit toggle of the mixer showing what *feeds* a strip, told from the one
-/// showing what it feeds by its heading rather than by its identifier, which is
-/// drawn at random. Two mixers of routes can be up at once, one per direction,
-/// which is exactly what has to be told apart.
+/// The Edit toggle while the inputs section has been given over to what
+/// *feeds* a strip, told from that state by its heading rather than by
+/// asserting the direction some other way - the same mixer takes on either
+/// direction in turn, never both at once.
 const RECEIVES_EDIT: &str = "//*[@data-window][.//*[@data-test='sends-title']\
      [starts-with(text(),'What feeds ')]]//*[@data-test='mix-edit']";
 
@@ -103,17 +101,23 @@ const PAGE_ACTIVE: &str = "[data-test='mix-page'].active";
 const PORT_TOOLS: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 const SEND_TOOLS: &str = "strip[data-target-type='bus-input'] [data-test='strip-menu']";
 
-/// Locked, a mixer is faders: the row that says what this view shows — its name,
-/// the group toggles, the page size — belongs to the arrangement rather than to
-/// the mix, so it appears with the edit lock and goes with it.
+/// The row that says what this view shows — its name, the group toggles, the
+/// page size — stands by default whether the controller is locked or not.
+/// Hiding it is offered from inside itself, so it has to stay reachable while
+/// unlocked regardless of the setting it is about to change; only once the
+/// controller is locked again does hiding it take visible effect, which is the
+/// fallback to the bar's old editing-only behaviour.
 #[tracing::instrument(skip_all)]
-pub async fn what_a_view_shows_is_said_only_while_unlocked(
+pub async fn hiding_the_bar_falls_back_to_showing_it_only_while_unlocked(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
+    const HIDE: &str = "[data-test='mix-bar-name']";
+
     driver.wait_page("page-mix").await?;
 
-    driver.wait_count(EDIT_BAR, 0).await?;
+    // Shown by default, locked or not.
+    driver.wait_count(EDIT_BAR, 1).await?;
 
     driver.context_press_nth(BUS_MENU, 0).await?;
     driver.wait_count(STRIP_SHOWN, 1).await?;
@@ -134,6 +138,20 @@ pub async fn what_a_view_shows_is_said_only_while_unlocked(
     driver.wait_count("[data-test='strip-remove']", 1).await?;
     driver.close_menu().await?;
 
+    // Asking to hide it does not hide it yet: unlocked, the bar (and the
+    // toggle that hides it) stays up regardless of the setting.
+    driver.find_one_by(HIDE).await?.click().await?;
+    driver.wait_count(EDIT_BAR, 1).await?;
+
+    // Locking is what makes it take effect.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(EDIT_BAR, 0).await?;
+
+    // Unlocking again falls back to showing it - the old editing-only
+    // behaviour, now reached by asking for it rather than by default.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(EDIT_BAR, 1).await?;
+
     driver.find_one_by(EDIT).await?.click().await?;
     driver.wait_count(EDIT_BAR, 0).await?;
     Ok(())
@@ -149,7 +167,9 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    driver.wait_count(EDIT_BAR, 0).await?;
+    // Shown by default, locked or not - only hiding it falls back to the
+    // editing-only behaviour this test is actually about.
+    driver.wait_count(EDIT_BAR, 1).await?;
     driver.wait_count(STRIP_BANDS, 6).await?;
     driver.wait_count(STRIP_HANDLES, 6).await?;
 
@@ -157,7 +177,7 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
     driver.wait_count(EDIT_BAR, 1).await?;
     driver.wait_count(STRIP_HANDLES, 6).await?;
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 0).await?;
+    driver.wait_count(EDIT_BAR, 1).await?;
 
     driver
         .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "sends")
@@ -172,12 +192,12 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
     Ok(())
 }
 
-/// Send to fader: pressing a bus's sources button opens a mixer of its own,
-/// showing the sends feeding that bus and saying whose they are. Unlocked, every
-/// input is there whether or not it is routed, each with the button that makes
-/// the route.
+/// Send to fader: pressing a bus's sources button gives that mixer's own
+/// inputs section over to the sends feeding it, in place, and says whose they
+/// are. Unlocked, every input is there whether or not it is routed, each with
+/// the button that makes the route. Clearing the bar is the way back.
 #[tracing::instrument(skip_all)]
-pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
+pub async fn receives_give_the_inputs_section_over_and_are_wired_up_in_place(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -242,18 +262,16 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
     driver.wait_count(INPUT_STRIPS, 1).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
-    driver.raise_tab("Mixer").await?;
+    // Clearing the bar's own way back is the only way back, now that there is
+    // no second window to close instead: it gives the inputs section back to
+    // the desk, in the one window there was ever going to be.
     driver
-        .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "receives")
+        .find_one_by("[data-test='mix-showing-clear']")
+        .await?
+        .click()
         .await?;
-    driver.wait_count(SENDS_TITLE, 1).await?;
-
-    driver.raise_tab("Mixer").await?;
-    driver.wait_count(INPUT_PORTS, 1).await?;
-
-    driver.raise_tab("Feeds: main").await?;
-    driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
     driver.wait_count(SENDS_TITLE, 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
     Ok(())
 }
 
@@ -354,7 +372,16 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         .await?;
 
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
-    driver.raise_tab("Mixer").await?;
+
+    // The bar's own way back, now that there is one window rather than two:
+    // it has to be given back before another strip can be given it instead.
+    driver
+        .find_one_by("[data-test='mix-showing-clear']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(SENDS_TITLE, 0).await?;
+
     driver
         .strip_menu(By::XPath(PORT_MENUS), 1, "receives")
         .await?;
@@ -367,8 +394,10 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         .wait_count("strip[data-target-type='direct']", 1)
         .await?;
 
+    // Visible while locked too, the same as every other far side: showing
+    // every candidate rather than only the live ones is the filter's default.
     driver
-        .wait_count("strip[data-target-type='bus-output']", 0)
+        .wait_count("strip[data-target-type='bus-output']", 1)
         .await?;
 
     driver.press_nth(By::XPath(RECEIVES_EDIT), 0).await?;
@@ -392,7 +421,13 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
 
     driver.press_nth(By::XPath(RECEIVES_EDIT), 0).await?;
 
-    driver.raise_tab("Mixer").await?;
+    driver
+        .find_one_by("[data-test='mix-showing-clear']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(SENDS_TITLE, 0).await?;
+
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
 
     driver
@@ -444,13 +479,17 @@ pub async fn an_input_ports_sends_survive_the_lock(
     Ok(())
 }
 
-/// **One routes mixer, aimed somewhere else.**
+/// **One mixer, whichever routes it is aimed at.** Asking a different strip
+/// for its routes re-aims the same mixer in place, and its title follows -
+/// there is never a second one to open instead.
 #[tracing::instrument(skip_all)]
 pub async fn one_mixer_shows_whichever_routes_were_asked_for(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const ACTIVE_TAB: &str = ".window-tabs .tab.active .tab-text";
+    // Solo, a window carries its own title rather than a tab's: [`MIX_TABS`]
+    // stays 0 throughout, since re-aiming the one mixer never opens another.
+    const TITLE: &str = ".window-title-text";
 
     driver.wait_page("page-mix").await?;
 
@@ -464,18 +503,26 @@ pub async fn one_mixer_shows_whichever_routes_were_asked_for(
     driver.wait_count(MIX_TABS, 0).await?;
 
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
-    driver.wait_texts(ACTIVE_TAB, ["Sends: input1"]).await?;
-    driver.wait_count(MIX_TABS, 2).await?;
+    driver.wait_texts(TITLE, ["Sends: input1"]).await?;
+    driver.wait_count(MIX_TABS, 0).await?;
 
-    driver.raise_tab("Mixer").await?;
+    driver
+        .find_one_by("[data-test='mix-showing-clear']")
+        .await?
+        .click()
+        .await?;
+
     driver.strip_menu(By::XPath(PORT_MENUS), 1, "sends").await?;
-    driver.wait_texts(ACTIVE_TAB, ["Sends: input2"]).await?;
-    driver.wait_count(MIX_TABS, 2).await?;
+    driver.wait_texts(TITLE, ["Sends: input2"]).await?;
 
-    driver.raise_tab("Mixer").await?;
+    driver
+        .find_one_by("[data-test='mix-showing-clear']")
+        .await?
+        .click()
+        .await?;
+
     driver.strip_menu(BUS_MENU, 0, "receives").await?;
-    driver.wait_texts(ACTIVE_TAB, ["Feeds: main"]).await?;
-    driver.wait_count(MIX_TABS, 2).await?;
+    driver.wait_texts(TITLE, ["Feeds: main"]).await?;
     Ok(())
 }
 
@@ -551,7 +598,13 @@ pub async fn a_route_says_where_it_is_taken_from(
         .wait_count(&format!("{DIRECT_SOURCE} .tap.pre"), 1)
         .await?;
 
-    driver.raise_tab("Mixer").await?;
+    driver
+        .find_one_by("[data-test='mix-showing-clear']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(SENDS_TITLE, 0).await?;
+
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
     driver
         .wait_texts(SENDS_TITLE, ["What main sends to"])
@@ -802,51 +855,6 @@ pub async fn a_strips_menu_opens_its_own_rules(
     Ok(())
 }
 
-/// **A mixer given over to a run of routes is that run and nothing else.**
-#[tracing::instrument(skip_all)]
-pub async fn a_routes_mixer_is_one_run_and_nothing_else(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.press_nth("[data-test='add-input']", 0).await?;
-    driver.wait_count(INPUT_PORTS, 1).await?;
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count("[data-test='add-bus']", 1).await?;
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
-    driver.wait_count(SENDS_TITLE, 1).await?;
-
-    const ROUTES_GROUPS: &str = "//*[@data-window][.//*[@data-test='sends-title']]//group";
-
-    driver.wait_count(By::XPath(ROUTES_GROUPS), 1).await?;
-
-    const ROUTES_BAR: &str = "//*[@data-window][.//*[@data-test='sends-title']]//mix-edit-bar";
-
-    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
-
-    driver.wait_count(By::XPath(ROUTES_BAR), 0).await?;
-    driver
-        .wait_count(
-            By::XPath("//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='add-bus']"),
-            0,
-        )
-        .await?;
-
-    driver.wait_count(By::XPath(ROUTES_GROUPS), 1).await?;
-    driver.wait_count(INPUT_STRIPS, 1).await?;
-    driver
-        .wait_count(&format!("{INPUT_STRIPS} {STRIP_LINK}"), 1)
-        .await?;
-
-    Ok(())
-}
-
 /// **A DCA's own strip stands at the head of what it connects to, so the
 /// column is never narrower than a strip even when nothing is connected yet —
 /// and an output port or a bus can be connected exactly as a port can.**
@@ -951,8 +959,9 @@ pub async fn removing_a_strip_is_asked_about_from_its_menu(
 
 /// A paged group says which strips are on each page and is turned by pressing
 /// one, beside the strips rather than in the heading above them. The buttons are
-/// a way *between* pages rather than part of the arrangement, so unlike the edit
-/// bar they stay once the controller is locked again.
+/// a way *between* pages rather than part of the arrangement, so they always
+/// stay once the controller is locked again - unlike the edit bar, which only
+/// defaults to staying and can be hidden.
 #[tracing::instrument(skip_all)]
 pub async fn a_paged_group_names_its_pages_beside_the_strips(
     driver: &mut TestDriver,
@@ -988,7 +997,7 @@ pub async fn a_paged_group_names_its_pages_beside_the_strips(
     driver.wait_count(INPUT_PORTS, 1).await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 0).await?;
+    driver.wait_count(EDIT_BAR, 1).await?;
     driver.wait_count(PAGE, 2).await?;
 
     driver.find_all(By::Css(PAGE)).await?[0].click().await?;
@@ -1076,12 +1085,13 @@ pub async fn send_to_fader_is_remembered_across_a_reload(
 
     driver.wait_count(SENDS_TITLE, 1).await?;
 
-    driver.raise_tab("Mixer").await?;
-    driver.wait_count(INPUT_PORTS, 1).await?;
-
-    driver.raise_tab("Feeds: main").await?;
-    driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
+    driver
+        .find_one_by("[data-test='mix-showing-clear']")
+        .await?
+        .click()
+        .await?;
     driver.wait_count(SENDS_TITLE, 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
 
     driver.reload().await?;
     driver.wait_page("page-mix").await?;

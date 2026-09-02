@@ -18,17 +18,19 @@ const BUS_NAMES: &str = "strip[data-target-type='bus'] channel > span:not(.icon)
 /// answer for.
 const PORT_BANDS: &str = "strip[data-target-type='port'] channel";
 
-/// The menu button on a port strip of the desk, and on the bus. Scoped away from
-/// a routes window for the reason `mixer.rs` scopes them: such a window draws the
-/// strip it is about at the head of its own run, so once one is up every plain
-/// strip selector matches in two places at once.
+/// The menu button on a port strip of the desk, and on the bus. Scoped away
+/// from a mixer whose inputs section has been given over to routes, for the
+/// reason `mixer.rs` scopes them: such a section draws the strip it is about
+/// at the head of its own run, so once one is up every plain strip selector
+/// matches in two places at once.
 const PORT_MENUS: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
      //strip[@data-target-type='port']//*[@data-test='strip-menu']";
 
 const BUS_MENU: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
      //strip[@data-target-type='bus']//*[@data-test='strip-menu']";
 
-/// The heading of the routes window, and what every strip in it is called.
+/// The heading of a mixer's inputs section once given over to routes, and
+/// what every strip in that section is called.
 const SENDS_TITLE: &str = "[data-test='sends-title']";
 
 const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
@@ -89,7 +91,13 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
         .wait_count("strip[data-target-type='bus-input']", 1)
         .await?;
 
-    driver.raise_tab("Mixer").await?;
+    driver
+        .find_one_by("[data-test='mix-showing-clear']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(SENDS_TITLE, 0).await?;
+
     driver.strip_menu(By::XPath(BUS_MENU), 0, "sends").await?;
 
     driver
