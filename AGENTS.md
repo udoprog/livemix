@@ -1586,6 +1586,17 @@ Amortize to the greatest degree possible. What that means in practice:
   renders" - and if it does, that thing belongs in the deps.
   **The unit tests cannot see it and neither can a reading that only checks the
   deps are "right"** - the deps were empty and the closure looked pure.
+- **A dock's rendered width and its hit band are one number, written twice.**
+  `dock_target_at` decides which dock a drag is offering itself to by measuring
+  a band in from the row's edge, and that band is meant to *be* the dock's own
+  width. So a floor applied to one has to be applied to the other: D15 gave the
+  render `min-width: MIN_DOCK_WIDTH` and left the band computed from the share
+  alone, and a 20% share on a 1280px viewport is 256px against a dock drawn at
+  320px. The 64px of dock outside its own hit band is live: a pointer there is
+  over the drop region and the code says it has left the dock, so the preview is
+  withdrawn under the cursor. Nothing goes red until a test aims at the region's
+  far edge, which is what `mixer::a_drop_region_stands_where_the_window_would_land`
+  does.
 - **Subscribe narrowly.** `Global` is an `Rc` with a listener per entity
   (`on_ports`, `on_buses`, `on_dcas`) precisely so a component re-renders for
   its own changes and not for every change. Listening to more than you draw is

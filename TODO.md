@@ -222,6 +222,15 @@ failed** in 349s, with `E2E_SHOTS` set. This closes the "run it" half of this
 item. The failures fall into three groups and **none of them is new breakage
 from the four commits** as far as the messages go:
 
+- ~~**Seventeen `help::` tests, all failing identically**~~ **D1, CLOSED
+  2026-09-03: `help::` is 18/18 green.** Nothing was wrong with the tree by the
+  time anybody looked. `d3d6c246` gave Help's search-jump and scroll-into-view
+  hooks to every render - a hook below the early return is the abort - and
+  `498308c0` made `ondone` close the overlay the way `onclose` does. **Both
+  landed after the run that produced this entry**, so the diagnosis was a
+  fortnight-old photograph of a tree that had already been fixed. The lesson is
+  the cheap one: re-run before re-diagnosing. Original text follows.
+
 - **Seventeen `help::` tests, all failing identically** - timed out waiting for
   `[data-test='help']` to match **0** nodes, i.e. the help window never closes.
   That is **D1**, which already says "17 of about 19 fail the same way", now
@@ -297,7 +306,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ landed | **C1** *(in progress)* |
 | **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed, then **C2** | **B1** split `shared.rs` |
 | **5. Frame cost, and one seam** | **A3** the per-frame views | **B5** then **D2** |
-| **6. The rest** | ~~**B3**~~, ~~**B4**~~ landed; **B2** *(clusters landed, second pass open)* | ~~**D7**~~, ~~**D3**~~ landed; **D1** |
+| **6. The rest** | ~~**B3**~~, ~~**B4**~~ landed; **B2** *(clusters landed, second pass open)* | ~~**D7**~~, ~~**D3**~~, ~~**D1**~~ all landed |
 
 **D6 landed 2026-09-02 (worker 3)** and is pruned. It grew one finding worth
 keeping: `within` as written only caught an absolute-path override, because
@@ -342,11 +351,11 @@ below has been diagnosed, and everything outside one cluster is fixed:
 
 | cluster | this morning | now | what happened |
 |---|---|---|---|
-| `help::` | 17 | **17** | one cause, a wasm abort - see D1, still open |
+| `help::` | 17 | **0** | D1, closed 2026-09-03 - the fixes had already landed and nothing had re-run them |
 | `mixer::` | 2 | **0** | D10's selectors, plus E1b's renamed title |
 | `tracks::` | 1 | **0** | D11, a real layout defect |
-| `midi::` | 2 | **1** | D10 fixed the rotary; `a_range` remains |
-| `sessions::` | 2 | **2** | `[data-test='mixers-open']`, undiagnosed |
+| `midi::` | 2 | **0** | D10 fixed the rotary; `a_range` went with D18 |
+| `sessions::` | 2 | **0** | `[data-test='mixers-open']`, fixed without ever being written up |
 | `defaults::` | 0 | **0** | briefly broken by E1b's rename, fixed same day |
 
 **D9's own additions broke four tests and all four are resolved** - two dropped
@@ -412,6 +421,24 @@ Landed since: **D4** (`db3ee929`), which closes phase 4's browser half. `cargo
 test -p web` is 250 passing, `cargo fmt --check` is quiet. **The e2e suite has
 still not been re-run** and remains the lead's to run - D4's own changes are
 rendering-neutral by construction, but the backlog above predates that.
+
+**The suite is green, 2026-09-03: `cargo test -p e2e` is 266 passed, 0 failed.**
+The first unfiltered run since 2026-09-02's 239/24, and the first time it has
+been all green. What closed the gap was mostly *running it*: of the 24, the 17
+`help::` failures (D1) and the `midi::` and `sessions::` ones had all been fixed
+by commits that landed after the run which recorded them, and nobody had asked
+the suite since. **A stale failure list reads exactly like a live one**, which is
+the argument for re-running before re-diagnosing rather than for any particular
+fix.
+
+One was real and new: `mixer::a_drop_region_stands_where_the_window_would_land`,
+which D15 broke and which is fixed in D15's own commit rather than after it. A
+dock's rendered width and its hit band are the same number written in two
+places, and D15 floored only the render - so the outer 64px of a previewed dock
+sat outside the band that keeps the preview up, and a pointer there withdrew the
+thing it was aimed at. Written into `AGENTS.md`. **This is the case for the "look
+at it" half of a run**: the arithmetic was defensible on both sides and only the
+browser disagreed.
 
 ## Design work the user has asked for
 
