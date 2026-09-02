@@ -497,7 +497,10 @@ impl RangeStrip {
                 .target()
                 .and_then(|target| target.dyn_into::<web_sys::Node>().ok());
 
-            if node.get().is_some_and(|root| root.contains(target.as_ref())) {
+            if node
+                .get()
+                .is_some_and(|root| root.contains(target.as_ref()))
+            {
                 return;
             }
 
