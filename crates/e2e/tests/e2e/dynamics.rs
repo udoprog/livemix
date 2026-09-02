@@ -199,3 +199,53 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
 
     Ok(())
 }
+
+/// **A reset parameter's slider lands where its reading says, not where the
+/// slider's own blank reset would have put it.** A double-click on the row hits
+/// the slider itself first, whose own built-in reset knows nothing about a
+/// parameter's default and used to snap to zero -- so the number read the
+/// default while the thumb stayed behind, stuck there for good because the
+/// slider's optimistic position never agreed with what the server confirmed.
+#[tracing::instrument(skip_all)]
+pub async fn a_reset_parameter_lands_its_slider_back_where_it_started(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_compressor(driver).await?;
+
+    driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
+
+    let held = driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    driver.find_one_by(RATIO_SLIDER).await?.click().await?;
+    driver.press_key(Key::End).await?;
+    driver.wait_texts(RATIO_VALUE, ["20.0:1"]).await?;
+
+    let moved = driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    ensure!(moved != held, "the slider did not actually move off its default");
+
+    driver.find_one_by(RATIO_SLIDER).await?.double_click().await?;
+    driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
+
+    let after = driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    ensure!(
+        after == held,
+        "the reading says 3.0:1 but the slider sits at {after}, not back at {held}"
+    );
+
+    Ok(())
+}
