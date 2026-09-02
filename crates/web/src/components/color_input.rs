@@ -30,17 +30,13 @@ const UNCHOSEN: Color = Color::new(0, 0, 0, 0xff);
 #[function_component]
 pub(crate) fn ColorInput(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
-    let onchange = {
-        let onchange = props.onchange.clone();
+    let onchange = use_callback(props.onchange.clone(), move |e: Event, onchange| {
+        let input: HtmlInputElement = e.target_unchecked_into();
 
-        Callback::from(move |e: Event| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-
-            if let Ok(color) = input.value().parse() {
-                onchange.emit(color);
-            }
-        })
-    };
+        if let Ok(color) = input.value().parse() {
+            onchange.emit(color);
+        }
+    });
 
     let empty = props.value == Color::EMPTY;
 
@@ -50,39 +46,35 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
         (false, _) => props.value,
     };
 
-    let onopen = {
-        let onchange = props.onchange.clone();
-
-        Callback::from(move |_: MouseEvent| {
-            if empty {
-                onchange.emit(shown);
+    let onopen = use_callback(
+        (props.onchange.clone(), empty, shown),
+        move |_: MouseEvent, (onchange, empty, shown)| {
+            if *empty {
+                onchange.emit(*shown);
             }
-        })
-    };
+        },
+    );
 
-    let onroll = {
-        let onchange = props.onchange.clone();
-        let onroll = props.onroll.clone();
-
-        Callback::from(move |_: MouseEvent| {
+    let onroll = use_callback(
+        (props.onchange.clone(), props.onroll.clone()),
+        move |_: MouseEvent, (onchange, onroll)| {
             let style = Style::seeded(random_u64());
 
-            match &onroll {
+            match onroll {
                 Some(onroll) => onroll.emit(style),
                 None => onchange.emit(style.color),
             }
-        })
-    };
+        },
+    );
 
-    let onclear = {
-        let onchange = props.onchange.clone();
-
-        Callback::from(move |_: MouseEvent| {
-            if !empty {
+    let onclear = use_callback(
+        (props.onchange.clone(), empty),
+        move |_: MouseEvent, (onchange, empty)| {
+            if !*empty {
                 onchange.emit(Color::EMPTY);
             }
-        })
-    };
+        },
+    );
 
     let (clear_class, clear_title) = if empty {
         (classes!("btn", "disabled"), "colour-none")

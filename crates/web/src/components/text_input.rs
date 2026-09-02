@@ -35,23 +35,15 @@ pub(crate) struct Props {
 pub(crate) fn TextInput(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
 
-    let oninput = {
-        let oninput = props.oninput.clone();
+    let oninput = use_callback(props.oninput.clone(), move |e: InputEvent, oninput| {
+        let input: HtmlInputElement = e.target_unchecked_into();
+        oninput.emit(input.value());
+    });
 
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            oninput.emit(input.value());
-        })
-    };
-
-    let onchange = {
-        let onchange = props.onchange.clone();
-
-        Callback::from(move |e: Event| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            onchange.emit(input.value());
-        })
-    };
+    let onchange = use_callback(props.onchange.clone(), move |e: Event, onchange| {
+        let input: HtmlInputElement = e.target_unchecked_into();
+        onchange.emit(input.value());
+    });
 
     let onblur = props.onblur.reform(|_: FocusEvent| ());
     let onkeydown = props.onkeydown.clone();

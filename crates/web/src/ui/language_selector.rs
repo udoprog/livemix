@@ -29,12 +29,12 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
 
     let on_toggle = {
         let open = open.clone();
-        Callback::from(move |_| open.set(!*open))
+        use_callback(*open, move |_: MouseEvent, now| open.set(!*now))
     };
 
     let on_close = {
         let open = open.clone();
-        Callback::from(move |()| open.set(false))
+        use_callback((), move |(), ()| open.set(false))
     };
 
     let current = props.current;

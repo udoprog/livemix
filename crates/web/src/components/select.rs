@@ -100,12 +100,21 @@ where
 
     let onclick = {
         let open = open.clone();
-        Callback::from(move |_: MouseEvent| open.set(true))
+        use_callback((), move |_: MouseEvent, ()| open.set(true))
     };
 
     let on_close = {
         let open = open.clone();
-        Callback::from(move |()| open.set(false))
+        use_callback((), move |(), ()| open.set(false))
+    };
+
+    let on_choose = {
+        let open = open.clone();
+
+        use_callback(props.onchange.clone(), move |value, onchange| {
+            open.set(false);
+            onchange.emit(value);
+        })
     };
 
     let current = props
@@ -113,15 +122,7 @@ where
         .iter()
         .find(|choice| choice.value == props.current);
 
-    let rows = choices(&props.current, &props.options, {
-        let open = open.clone();
-        let onchange = props.onchange.clone();
-
-        Callback::from(move |value| {
-            open.set(false);
-            onchange.emit(value);
-        })
-    });
+    let rows = choices(&props.current, &props.options, on_choose);
 
     let button = match &props.button {
         Some(draw) => draw.emit(Face {

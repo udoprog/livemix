@@ -1576,6 +1576,14 @@ Amortize to the greatest degree possible. What that means in practice:
   it: the Windows button opened its menu and could never close it, and it read
   as correct because every other way out of that menu sets `false` rather than
   toggling, so only the one press was dead.
+
+  **The handle is only the loudest case; the rule is every captured value.** A
+  memoized closure freezes *everything* it captures at the deps it was built
+  with, so a plain `let empty = props.value == Color::EMPTY;` computed in the
+  body goes stale in exactly the same way. `color_input.rs` puts `empty` and
+  `shown` in its deps for that reason. The question to ask of each conversion is
+  not "does this read a hook" but "does this read anything that changes between
+  renders" - and if it does, that thing belongs in the deps.
   **The unit tests cannot see it and neither can a reading that only checks the
   deps are "right"** - the deps were empty and the closure looked pure.
 - **Subscribe narrowly.** `Global` is an `Rc` with a listener per entity
