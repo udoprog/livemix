@@ -13,29 +13,19 @@ const ADD_OUTPUT: &str = "[data-test='add-output']";
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
 
-/// One effect's own window, which a press on a slot opens. Not what a strip's
-/// FX button opens: that is the rail, and the two are separate windows so that
-/// a chain nobody is reading is not taking a column beside the controls.
+/// One effect's own window, which a press on a slot opens -- separate from the
+/// strip's own inline chain rail, which the FX button toggles into add/remove
+/// mode directly.
 const EDITOR: &str = "[data-test='plugin-editor']";
-
-/// Adding a builtin is three presses: Add, which shows the chain where an
-/// effect could go; the gap to put it in; then the kind. Nothing is listed
-/// beside the chain any more, so there is nothing to click until each press has
-/// produced the next thing.
-const ADD: &str = "[data-test='plugin-add']";
-
-/// The tab that raises the chain rail, named the way every window is named on
-/// its own chrome. A prefix match because the rail's key carries the host it
-/// belongs to, which the test has no reason to know.
-const CHAIN_TAB: &str = "[data-tab^='plugins:']";
 
 /// One effect editor's tab. A window behind another is still open; this is the
 /// only thing on screen that says so.
 const EDITOR_TAB: &str = "[data-tab^='plugin:']";
 
-/// The gaps, once Add has revealed them. `.adding` is the chain's own class for
-/// being in add mode, which is what tells a revealed gap from a resting one.
-const GAP: &str = ".plugin-chains.adding [data-test='plugin-drop-zone']";
+/// The gaps, once the FX button has put the rail in add mode. `.adding` is the
+/// chain's own class for that, which is what tells a revealed gap from a
+/// resting one.
+const GAP: &str = "chain.adding [data-test='plugin-drop-zone']";
 
 /// The kinds these tests reach for, as the stable strings a slot and a menu
 /// entry are both marked with. One name each rather than a selector each: what
@@ -123,23 +113,13 @@ async fn open_link(driver: &mut TestDriver) -> Result<()> {
     Ok(())
 }
 
-/// Press Add, take the first gap it reveals, then pick a kind from the menu.
+/// Take the first gap the rail's add mode reveals, then pick a kind from the
+/// menu. Assumes `press_effects` has already put the rail in add mode.
 async fn add_plugin(driver: &mut TestDriver, kind: &str) -> Result<()> {
     let pick = pick(kind);
-    raise_chain(driver).await?;
-    driver.find_one_by(ADD).await?.click().await?;
     driver.press_nth(GAP, 0).await?;
     driver.wait_count(&pick, 1).await?;
     driver.find_one_by(&pick).await?.click().await?;
-    Ok(())
-}
-
-/// Bring the chain rail back to the front of the box it is in.
-async fn raise_chain(driver: &mut TestDriver) -> Result<()> {
-    for tab in driver.find_all(By::Css(CHAIN_TAB)).await? {
-        tab.click().await?;
-    }
-
     Ok(())
 }
 
@@ -413,12 +393,9 @@ pub async fn only_a_plugin_with_several_outputs_chooses_one(
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
 
-    raise_chain(driver).await?;
-    driver
-        .find_one_by("[data-test='plugin-slot'][data-kind='builtin:reverb']")
-        .await?
-        .click()
-        .await?;
+    let slot = "[data-test='plugin-slot'][data-kind='builtin:reverb']";
+    driver.wait_count(slot, 1).await?;
+    driver.find_one_by(slot).await?.click().await?;
 
     driver
         .wait_until("the stored output to come back", async || {
@@ -537,7 +514,6 @@ pub async fn an_effect_is_taken_out_of_its_chain_from_its_own_window(
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
 
-    raise_chain(driver).await?;
     open_plugin(driver, COMPRESSOR).await?;
 
     driver

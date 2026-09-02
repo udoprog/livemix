@@ -555,6 +555,16 @@ chain-slot {
             --icon-color: #{$primary-color};
         }
     }
+
+    .chain-remove {
+        @include bare-button;
+
+        flex: 0 0 auto;
+
+        &:hover {
+            --icon-color: #{$danger-color};
+        }
+    }
 }
 
 workspace {

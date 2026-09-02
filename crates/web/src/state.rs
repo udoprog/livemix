@@ -833,17 +833,6 @@ impl Plugins {
             .filter(|plugin| plugin.enabled)
             .count()
     }
-
-    /// A host's chain at one insertion point.
-    pub(crate) fn at(
-        &self,
-        host: ChainHost,
-        insertion: Insertion,
-    ) -> impl Iterator<Item = &Plugin> {
-        self.chain(host)
-            .iter()
-            .filter(move |p| p.insertion.is_post_fader() == insertion.is_post_fader())
-    }
 }
 
 /// A persistent link between a livemix port and an external PipeWire port.

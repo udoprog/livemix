@@ -358,6 +358,10 @@ pub(crate) enum Msg {
     ConfirmRemove,
     OpenMenu(bool),
     ToggleMenu,
+    OpenPluginMenu(Option<PluginId>),
+    ArmRemovePlugin(PluginId),
+    DismissRemovePlugin,
+    ConfirmRemovePlugin,
     SetSource(Insertion),
 }
 
@@ -428,10 +432,10 @@ impl Look {
     /// draws is not there.
     fn of(
         global: &Global,
-        windows: &OpenWindows,
         view: &MixView,
         id: MixViewId,
         target: StripTarget,
+        chain_editing: bool,
     ) -> Option<Self> {
         let editing = view.editing(id);
         let feeding = view.feeding(id);
@@ -706,7 +710,7 @@ impl Look {
         if let Some(host) = target.host() {
             let plugins = global.plugins().borrow();
 
-            look.plugins_open = windows.is_open(host);
+            look.plugins_open = chain_editing;
             look.enabled_plugins = plugins.enabled_count(host);
             look.chain = plugins
                 .chain(host)
@@ -749,6 +753,11 @@ pub(crate) struct Strip {
     remove_anchor: NodeRef,
     menu_open: bool,
     menu_anchor: NodeRef,
+    chain_editing: bool,
+    plugin_menu: Option<PluginId>,
+    plugin_menu_anchor: NodeRef,
+    confirm_remove_plugin: Option<PluginId>,
+    remove_plugin_anchor: NodeRef,
     presses: Presses,
 }
 
@@ -787,6 +796,9 @@ struct Presses {
     chain_drag_end: Callback<DragEvent>,
     add: Callback<PluginKind>,
     close_add: Callback<()>,
+    close_plugin_menu: Callback<()>,
+    dismiss_remove_plugin: Callback<()>,
+    confirm_remove_plugin: Callback<()>,
 }
 
 impl Presses {
@@ -843,6 +855,9 @@ impl Presses {
             chain_drag_end: link.callback(|_: DragEvent| Msg::ChainDragEnd),
             add: link.callback(Msg::Add),
             close_add: link.callback(|()| Msg::OpenAdd(None)),
+            close_plugin_menu: link.callback(|()| Msg::OpenPluginMenu(None)),
+            dismiss_remove_plugin: link.callback(|()| Msg::DismissRemovePlugin),
+            confirm_remove_plugin: link.callback(|()| Msg::ConfirmRemovePlugin),
         }
     }
 }
@@ -883,10 +898,10 @@ impl Strip {
     fn reread(&mut self, ctx: &Context<Self>) -> bool {
         let look = Look::of(
             &self.global,
-            &self.windows,
             &self.view,
             ctx.props().view,
             ctx.props().target,
+            self.chain_editing,
         );
 
         let moved = look
@@ -999,12 +1014,14 @@ impl Component for Strip {
         let _plugins = global.on_plugins(link.callback(Msg::PluginsChanged));
         let _midi_learn = global.on_midi_learn(link.callback(|()| Msg::MidiLearnChanged));
 
+        let chain_editing = false;
+
         let look = Look::of(
             &global,
-            &windows,
             &view,
             ctx.props().view,
             ctx.props().target,
+            chain_editing,
         );
 
         let initial = look
@@ -1037,6 +1054,11 @@ impl Component for Strip {
             remove_anchor: NodeRef::default(),
             menu_open: false,
             menu_anchor: NodeRef::default(),
+            chain_editing,
+            plugin_menu: None,
+            plugin_menu_anchor: NodeRef::default(),
+            confirm_remove_plugin: None,
+            remove_plugin_anchor: NodeRef::default(),
             presses: Presses::new(link),
         }
     }
@@ -1346,11 +1368,15 @@ impl Component for Strip {
                 };
 
                 match focus {
-                    Some(plugin_id) => self.windows.open_at(host, plugin_id),
-                    None => self.windows.toggle(host),
+                    Some(plugin_id) => {
+                        self.windows.open_at(host, plugin_id);
+                        false
+                    }
+                    None => {
+                        self.chain_editing = !self.chain_editing;
+                        self.reread(ctx)
+                    }
                 }
-
-                false
             }
             Msg::TogglePluginEnabled(plugin_id) => {
                 let Some(host) = target.host() else {
@@ -1485,6 +1511,31 @@ impl Component for Strip {
             }
             Msg::ToggleMenu => {
                 self.menu_open = !self.menu_open;
+                true
+            }
+            Msg::OpenPluginMenu(plugin_id) => {
+                self.plugin_menu = plugin_id;
+                true
+            }
+            Msg::ArmRemovePlugin(plugin_id) => {
+                self.plugin_menu = None;
+                self.confirm_remove_plugin = Some(plugin_id);
+                true
+            }
+            Msg::DismissRemovePlugin => {
+                self.confirm_remove_plugin = None;
+                true
+            }
+            Msg::ConfirmRemovePlugin => {
+                let Some(plugin_id) = self.confirm_remove_plugin.take() else {
+                    return false;
+                };
+
+                let Some(host) = target.host() else {
+                    return false;
+                };
+
+                self.global.remove_plugin(host, plugin_id);
                 true
             }
             Msg::SetSource(insertion) => {
@@ -1853,6 +1904,8 @@ impl Component for Strip {
             let carried = self.carry.get();
             let lifted = carried.filter(|c| c.from == host).map(|c| c.plugin_id);
 
+            let adding = look.editing || look.plugins_open;
+
             let slot = |plugin: &ChainSlot| {
                 let id = plugin.id;
                 let enabled = plugin.enabled;
@@ -1863,6 +1916,17 @@ impl Component for Strip {
                 });
 
                 let onopen = link.callback(move |_: MouseEvent| Msg::TogglePlugins(Some(id)));
+
+                let onremove = link.callback(move |e: MouseEvent| {
+                    e.stop_propagation();
+                    Msg::ArmRemovePlugin(id)
+                });
+
+                let oncontextmenu = link.callback(move |e: MouseEvent| {
+                    e.prevent_default();
+                    e.stop_propagation();
+                    Msg::OpenPluginMenu(Some(id))
+                });
 
                 let title = self.l10n.msg(
                     if enabled {
@@ -1896,6 +1960,14 @@ impl Component for Strip {
                     control: api::PluginControl::Enabled,
                 };
 
+                let anchor = if self.plugin_menu == Some(id) {
+                    self.plugin_menu_anchor.clone()
+                } else if self.confirm_remove_plugin == Some(id) {
+                    self.remove_plugin_anchor.clone()
+                } else {
+                    NodeRef::default()
+                };
+
                 html! {
                     <chain-slot
                         key={format!("{id}")}
@@ -1907,8 +1979,12 @@ impl Component for Strip {
                         {title}
                         draggable="true"
                         onclick={onopen}
+                        {oncontextmenu}
+                        ref={anchor}
                         {ondragstart}
                         {ondragend}
+                        data-test="plugin-slot"
+                        data-kind={plugin.kind.short()}
                     >
                         <button
                             type="button"
@@ -1917,11 +1993,18 @@ impl Component for Strip {
                             onclick={onpower}
                         />
                         <span class="chain-name">{plugin.kind.tag()}</span>
+                        if adding {
+                            <button
+                                type="button"
+                                class="chain-remove icon trash"
+                                data-test="plugin-remove"
+                                title={self.l10n.text("config-remove")}
+                                onclick={onremove}
+                            />
+                        }
                     </chain-slot>
                 }
             };
-
-            let adding = look.editing;
 
             let zone = |insertion: Insertion, position: u32| {
                 let ondragover = link.callback(move |event: DragEvent| {
@@ -1975,6 +2058,7 @@ impl Component for Strip {
                         {ondragleave}
                         {ondrop}
                         onclick={onclick.unwrap_or_default()}
+                        data-test="plugin-drop-zone"
                     >
                         if adding {
                             <span class="icon plus chain-add" aria-hidden="true" />
@@ -2193,6 +2277,50 @@ impl Component for Strip {
             }
         });
 
+        let plugin_confirm = self.confirm_remove_plugin.and_then(|id| {
+            let plugin = look.chain.iter().find(|p| p.id == id)?;
+
+            Some(html! {
+                <Confirm
+                    prompt={self.l10n.text("fx-remove-prompt")}
+                    cost={self.l10n.msg(
+                        "fx-remove-cost",
+                        &args([("effect", plugin.kind.label())]),
+                    )}
+                    action={self.l10n.text("fx-remove")}
+                    anchor={self.remove_plugin_anchor.clone()}
+                    onconfirm={presses.confirm_remove_plugin.clone()}
+                    oncancel={presses.dismiss_remove_plugin.clone()}
+                    test="plugin-remove-confirm"
+                />
+            })
+        });
+
+        let plugin_menu = self.plugin_menu.map(|id| {
+            let onremove = link.callback(move |_: MouseEvent| Msg::ArmRemovePlugin(id));
+
+            html! {
+                <ContextMenu
+                    icon="puzzle-piece"
+                    prompt={self.l10n.text("fx-slot-menu")}
+                    anchor={self.plugin_menu_anchor.clone()}
+                    on_close={presses.close_plugin_menu.clone()}
+                >
+                    <menu-group>
+                        <button
+                            type="button"
+                            class="btn btn-danger"
+                            data-test="plugin-menu-remove"
+                            onclick={onremove}
+                        >
+                            <span class="icon trash" />
+                            <span>{self.l10n.text("fx-remove")}</span>
+                        </button>
+                    </menu-group>
+                </ContextMenu>
+            }
+        });
+
         let strip_menu = self.menu_open.then(|| {
             html! {
                 <ContextMenu
@@ -2331,6 +2459,8 @@ impl Component for Strip {
 
             {confirm}
             {strip_menu}
+            {plugin_menu}
+            {plugin_confirm}
             </>
         }
     }

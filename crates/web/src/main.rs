@@ -365,13 +365,12 @@ impl App {
         changed
     }
 
-    /// Close a host's chain window, and every effect window of that chain, when
-    /// the host no longer exists. Reports whether there was anything to close.
+    /// Close every effect window of a host's chain, when the host no longer
+    /// exists. Reports whether there was anything to close.
     fn close_plugin_window(&mut self, host: api::ChainHost) -> bool {
         let mut open = (*self.open_windows).clone();
         let before = open.len();
 
-        open.remove(&WindowKind::Plugins(host));
         open.retain(|id| !matches!(id, WindowKind::Plugin(owner, _) if *owner == host));
 
         if open.len() == before {

@@ -598,25 +598,20 @@ const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([ari
 const SHOW_FX_TO: &str = "[data-axis='to'] [data-test='routing-fx']:not([aria-disabled])";
 
 /// Add `kind` to the chain of the `index`th port strip, from that strip's own
-/// effects rail.
+/// effects rail. Closes the rail again on the way out, so that two strips
+/// worked on in a row never both sit in add mode at once -- which would leave
+/// nothing to say whose gap `[data-test='plugin-drop-zone']` matches first.
 async fn add_plugin(driver: &TestDriver, index: usize, kind: &str) -> Result<()> {
+    let fx = "strip[data-target-type='port'] [data-test='plugins']";
+
+    driver.press_nth(fx, index).await?;
     driver
-        .press_nth(
-            "strip[data-target-type='port'] [data-test='plugins']",
-            index,
-        )
-        .await?;
-    driver
-        .find_one_by("[data-test='plugin-add']")
-        .await?
-        .click()
-        .await?;
-    driver
-        .press_nth(".plugin-chains.adding [data-test='plugin-drop-zone']", 0)
+        .press_nth("chain.adding [data-test='plugin-drop-zone']", 0)
         .await?;
     driver
         .press_nth(&format!("[data-test='plugin-pick'][data-kind='{kind}']"), 0)
         .await?;
+    driver.press_nth(fx, index).await?;
 
     Ok(())
 }

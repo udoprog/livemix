@@ -10,9 +10,9 @@ const PORT_STRIPS: &str = "strip[data-target-type='port']";
 /// The first input port's FX button, which opens its chain rail.
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
 
-/// Adding a builtin is three presses: Add, the gap to put it in, then the kind.
-const ADD: &str = "[data-test='plugin-add']";
-const GAP: &str = ".plugin-chains.adding [data-test='plugin-drop-zone']";
+/// Adding a builtin, once the FX button has put the rail in add mode, is two
+/// presses: the gap to put it in, then the kind.
+const GAP: &str = "chain.adding [data-test='plugin-drop-zone']";
 const EQ: &str = "builtin:eq";
 
 /// The handle of the section being worked on.
@@ -81,11 +81,11 @@ async fn add_input(driver: &mut TestDriver) -> Result<()> {
     Ok(())
 }
 
-/// Press Add, take the first gap it reveals, then pick the equalizer.
+/// Take the first gap the rail's add mode reveals, then pick the equalizer.
+/// Assumes the FX button has already been pressed.
 async fn add_eq(driver: &mut TestDriver) -> Result<()> {
     let pick = format!("[data-test='plugin-pick'][data-kind='{EQ}']");
 
-    driver.find_one_by(ADD).await?.click().await?;
     driver.press_nth(GAP, 0).await?;
     driver.wait_count(&pick, 1).await?;
     driver.find_one_by(&pick).await?.click().await?;

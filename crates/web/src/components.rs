@@ -99,13 +99,13 @@ pub(crate) use self::rta::{
 mod plugin_curve;
 
 mod plugin_picker;
-pub(crate) use self::plugin_picker::{PluginPicker, plugin_icon};
+pub(crate) use self::plugin_picker::PluginPicker;
 
 mod eq;
 pub(crate) use self::eq::Section;
 
 mod plugins;
-pub(crate) use self::plugins::{Plugins, PluginsMode};
+pub(crate) use self::plugins::Plugins;
 
 mod dcas;
 pub(crate) use self::dcas::{DcaConnect, Dcas};

@@ -9,8 +9,7 @@ const PORT_STRIP: &str = "strip[data-target-type='port']";
 
 /// The chain rail, the gap an effect is dropped into, and the compressor.
 const PLUGINS: &str = "strip[data-target-type='port'] [data-test='plugins']";
-const ADD: &str = "[data-test='plugin-add']";
-const GAP: &str = ".plugin-chains.adding [data-test='plugin-drop-zone']";
+const GAP: &str = "chain.adding [data-test='plugin-drop-zone']";
 const PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:compressor']";
 const SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:compressor']";
 
@@ -45,14 +44,20 @@ const BAR: &str = ".transfer-level";
 const VALUE: &str = ".transfer-readout-value";
 const UNIT: &str = ".transfer-readout-unit";
 
-/// Put a compressor on a fresh input and open its own window, which is what a
-/// press on its slot in the rail does.
+/// The slot's own trash button, only drawn while the rail is in add/remove
+/// mode; the same button a right-click's menu reaches by another door.
+const REMOVE_BUTTON: &str =
+    "[data-test='plugin-slot'][data-kind='builtin:compressor'] [data-test='plugin-remove']";
+const MENU_REMOVE: &str = "[data-test='plugin-menu-remove']";
+const REMOVE_CONFIRM: &str = "[data-test='plugin-remove-confirm']";
+
+/// Put a compressor on a fresh input and open its own editor window, which is
+/// what a press on its slot in the rail does.
 async fn open_compressor(driver: &TestDriver) -> Result<()> {
     open_dynamics(driver, PICK, SLOT).await
 }
 
-/// The same for an expander, which is the same window with a different curve
-/// and two more controls in it.
+/// The same for an expander, with a different curve and two more controls.
 async fn open_expander(driver: &TestDriver) -> Result<()> {
     open_dynamics(driver, PICK_EXPANDER, SLOT_EXPANDER).await
 }
@@ -66,7 +71,6 @@ async fn open_dynamics(driver: &TestDriver, pick: &str, slot: &str) -> Result<()
     driver.find_one_by(EDIT).await?.click().await?;
 
     driver.press_nth(PLUGINS, 0).await?;
-    driver.find_one_by(ADD).await?.click().await?;
     driver.press_nth(GAP, 0).await?;
     driver.wait_count(pick, 1).await?;
     driver.find_one_by(pick).await?.click().await?;
@@ -231,9 +235,16 @@ pub async fn a_reset_parameter_lands_its_slider_back_where_it_started(
         .attr("aria-valuenow")
         .await?;
 
-    ensure!(moved != held, "the slider did not actually move off its default");
+    ensure!(
+        moved != held,
+        "the slider did not actually move off its default"
+    );
 
-    driver.find_one_by(RATIO_SLIDER).await?.double_click().await?;
+    driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .double_click()
+        .await?;
     driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
 
     let after = driver
@@ -246,6 +257,35 @@ pub async fn a_reset_parameter_lands_its_slider_back_where_it_started(
         after == held,
         "the reading says 3.0:1 but the slider sits at {after}, not back at {held}"
     );
+
+    Ok(())
+}
+
+/// **A plugin comes out of the chain only once a Confirm says so, however
+/// removal was asked for.** The slot's own trash button and a right-click's
+/// menu both arm the same Confirm rather than removing outright.
+#[tracing::instrument(skip_all)]
+pub async fn a_plugin_is_removed_from_the_strip_through_confirm(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_compressor(driver).await?;
+    driver.wait_count(SLOT, 1).await?;
+
+    driver.find_one_by(SLOT).await?.context_click().await?;
+    driver.wait_count(MENU_REMOVE, 1).await?;
+    driver.find_one_by(MENU_REMOVE).await?.click().await?;
+    driver.wait_count(REMOVE_CONFIRM, 1).await?;
+
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(REMOVE_CONFIRM, 0).await?;
+    driver.wait_count(SLOT, 1).await?;
+
+    driver.find_one_by(REMOVE_BUTTON).await?.click().await?;
+    driver.wait_count(REMOVE_CONFIRM, 1).await?;
+    driver.find_one_by(REMOVE_CONFIRM).await?.click().await?;
+
+    driver.wait_count(SLOT, 0).await?;
 
     Ok(())
 }
