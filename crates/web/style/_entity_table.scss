@@ -188,6 +188,16 @@
     }
 }
 
+.controller-grip {
+    @include row-action;
+
+    cursor: grab;
+
+    &:active {
+        cursor: grabbing;
+    }
+}
+
 .midi-hit {
     grid-column: 1 / -1;
     display: block;

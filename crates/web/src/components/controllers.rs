@@ -682,7 +682,7 @@ impl Controllers {
                 })}
             >
                 <span
-                    class="plugin-grip"
+                    class="controller-grip"
                     data-test="controller-grip"
                     draggable="true"
                     aria-hidden="true"
