@@ -295,7 +295,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | ~~1. The rules become true~~ | ~~**A1**~~ landed | ~~**A2**~~ landed |
 | **2. Tests that cannot fail** | **D8** *(in progress)* then **D9** | ~~**C4**~~, ~~**C3**~~ landed |
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ landed | **C1** *(in progress)* |
-| **4. Stylesheet integrity, and the big split** | **D4** then **C2** | **B1** split `shared.rs` |
+| **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed, then **C2** | **B1** split `shared.rs` |
 | **5. Frame cost, and one seam** | **A3** the per-frame views | **B5** then **D2** |
 | **6. The rest** | **B3**, **B2** *(clusters landed, second pass open)*, **B4** | **D7**, **D1**, **D3** |
 
@@ -1026,150 +1026,6 @@ done and would be cheap to pick up.
 
   `web/Cargo.toml` gained the `Node` web-sys feature for `contains`.
 
-- **D4. Fifteen class names in the markup match no stylesheet rule.**
-  *(unowned, small to audit, unknown to fix)* Found 2026-09-02 by reading, while
-  checking a house rule that cited one of them. Every `class="..."` literal and
-  `classes!()` string argument in `crates/web/src` was resolved against
-  `crates/web/style`, accounting for `&-suffix` nesting, the `$variants` loop
-  behind `.btn-primary`/`.btn-danger`, and the generated icon, tap and flag name
-  lists. 507 literals used, 601 selectors defined, and these fifteen have nothing
-  behind them:
-
-  | class | where |
-  |---|---|
-  | `plugin-grip` | `controllers.rs` - **done, now `controller-grip`** |
-  | `error-box` | `ui/error_box.rs` |
-  | `tracks-tools` | `tracks/transport.rs` (moved by B4) |
-  | `control-menu` | `control_menu.rs` |
-  | `dsp-health-bar` | `dsp.rs` |
-  | `midi-devices`, `midi-devices-head` | `midi_monitor.rs` |
-  | `matrix-open-void`, `matrix-filter-set-internal` | `routing.rs` |
-  | `form-actions` | `settings.rs` |
-  | `address-field` | `address_field.rs` |
-  | `columns-center` | `midi_monitor.rs`, `rules.rs` |
-  | `demo-band` | `demo.rs` (`.demo-bands`, plural, *is* styled) |
-  | `transfer-level` | `plugin_curve.rs` (`-group` and `-prominent` are styled) |
-  | `btn-bare` | `midi_mappings.rs` (`bare` is not in `$variants`) |
-
-  **Not all fifteen are defects, and that is the point of doing this by hand.**
-  Some are deliberate selector hooks the browser suite reads - `.dsp-health-bar`
-  is `dsp.rs:25-27`, `menu.control-menu` is `surface.rs:649`. A class carrying no
-  style so a test can name a thing is legitimate; it is `data-test` spelled
-  differently, and the two should probably be reconciled, but neither is broken.
-
-  **Audited 2026-09-02 by the lead, which sorts the fifteen into three buckets
-  and turns "unknown to fix" into a disposition.** Each was checked against the
-  stylesheet, against the e2e suite **as a class reference rather than a
-  substring** (`midi-devices` and `address-field` look used and are not - the
-  hits are `data-test` names containing them), and against runtime
-  `query_selector`/`closest`/`matches` in `crates/web/src`.
-
-  - **Keep, load-bearing as test hooks (3):** `dsp-health-bar` (3 class
-    references), `control-menu` (2), and **`error-box` (1) - which became
-    load-bearing today**, since D8's new dismissal step selects `.error-box .btn`.
-    Deleting any of these breaks the suite. They want documenting as hooks, not
-    removing.
-  - **Dead in every sense (9):** `plugin-grip`, `tracks-tools`, `midi-devices`,
-    `midi-devices-head`, `matrix-open-void`, `matrix-filter-set-internal`,
-    `form-actions`, `address-field`, `columns-center`. No rule, no class
-    reference in the suite, no runtime query. `columns-center` is the clearest -
-    `.columns` already sets `align-items: center` (`_flow.scss:14`), so the extra
-    class is redundant rather than merely unstyled.
-  - **Near-misses of a name that is styled (3), and all three turn out to be dead
-    weight rather than defects.** Checked 2026-09-02, since "the markup is asking
-    for styling it does not get" would have made them the interesting ones:
-
-    `transfer-level` (`plugin_curve.rs:546`) sits on an element that already
-    carries `"meter"`, which is what gives it size; `.transfer-level-prominent`
-    only *overrides* the width. So a non-prominent level is styled correctly by
-    `.meter` and the base class does nothing.
-
-    `demo-band` is a child of `.demo-bands`, which is styled as a flex column
-    (`_help.scss:300`); the children lay out from the container and the singular
-    class carries nothing.
-
-    `btn-bare` sits on an element that also has `.btn`, so it is a variant name
-    that was never added to `$variants` rather than a rule that went missing.
-
-    **So D4 is twelve dead class names and three test hooks.** Keep the three.
-    But "delete the twelve" is not uniformly mechanical, and the difference was
-    checked line by line 2026-09-02:
-
-    **Nine are a spare token beside a live one** and come out cleanly -
-    `matrix-open matrix-open-void`, `matrix-filter-set matrix-filter-set-internal`,
-    `columns columns-center`, `btn btn-bare`, `segmented address-field`,
-    `segmented ... tracks-tools`, `columns ... midi-devices-head`, `meter ...
-    transfer-level`, and `midi-devices`.
-
-    **Three are the element's only class**, so removing the name removes the
-    element's identity rather than a spare word: `form-actions`
-    (`settings.rs:2285`), `demo-band` (`demo.rs:610`), and `plugin-grip`
-    (`controllers.rs:685`). Deleting those leaves `class=""`, which is worse than
-    a dead name - it removes the hook anything would use later.
-
-    **`plugin-grip` was the one to think about rather than delete, and is now
-    done** - see below. The other two are fine either kept or given a rule; they
-    simply are not deletions.
-
-  **`plugin-grip` DONE 2026-09-02, styled as a grip on the user's instruction -
-  and the diagnosis in this item was wrong in its particulars.** It said the span
-  was empty and therefore had no box. It is not empty: it holds
-  `<span class="icon bars-3" />`. The real cause is one step further in, and is
-  worth knowing because it applies to every icon in the tree - **`.icon` sizes
-  itself from its parent**: `_icons.scss` gives it `height: 100%` with
-  `aspect-ratio: 1`, so an icon inside an unstyled inline parent resolves to no
-  height and collapses. The handle was unhittable because its *parent* had no
-  rule, not because it had no child. An unstyled container is enough to make a
-  perfectly good icon disappear.
-
-  The conclusion held even though the reasoning did not: the row carries
-  `ondragover`/`ondrop`, so the drop half worked and only the grab was dead,
-  which is why nothing went red.
-
-  Fixed by `@include row-action` in `_entity_table.scss` rather than by copying
-  `_tracks.scss` as this item suggested. `.tracks-grip` and `.tracks-head-grip`
-  are *resize* handles - absolutely positioned edge strips with `ns-resize` and
-  `ew-resize` - which is a different control from a drag handle. `row-action` is
-  what the sibling controls in the same entity row already use, and it carries
-  the `.icon { height: 0.9em }` that gives the icon its box, plus the padding and
-  hover affordance. The rule adds only `cursor: grab` and `:active` `grabbing`.
-
-  Renamed to `controller-grip` at the same time: it was the only use of
-  `plugin-grip` anywhere in the tree, it sits on a controller row rather than a
-  plugin row, and `data-test="controller-grip"` beside it already said so.
-  Nothing in the suite named the old class. `aria-hidden="true"` is left as it
-  was - no assistive path reaches the handle, which is a separate question from
-  whether it has a box.
-
-  Work the rest one at a time and decide per class: a missing rule, a test hook
-  that should be `data-test`, or a leftover to delete.
-
-  **The other direction is nearly clean**, which is worth knowing before anybody
-  goes looking: of 601 hand-written class selectors, exactly one is never named
-  by any Rust string - `.btn-input` (`style.scss:301`, the `&-input` nested under
-  `.btn`), a single `background-color` declaration. Twelve others looked orphaned
-  and were not: `window-resize-*` is built by `format!("window-resize-{edge}")`
-  at `window.rs:3951`, `form-mistake-bubble` and `form-conflict-bubble` by
-  `format!("{}-bubble", kind.class())` at `ui/help.rs:87`, and `gloss` and
-  `alpha` are Sass functions rather than classes at all. So the stylesheet is not
-  carrying dead weight; the gap is all in the other direction.
-
-  **Then keep the check, and copy it from `l10n.rs` rather than inventing it.**
-  `l10n::tests::every_key_is_one_something_asks_for` is exactly this audit for
-  message keys: it reads the crate's own sources at test time, scans them, and
-  asserts that nothing in the `.ftl` goes unasked-for, with an allowance list for
-  derived suffixes (`-hint`, `-detail`, `-device`) that is the direct counterpart
-  of the five `test=` suffixes above. It also carries the guard the class audit
-  will need - `assert!(names.len() > 100, "the scan found N keys, which means it
-  stopped working rather than that the application stopped having any")` - which
-  is what stops an audit from silently passing once its own parsing breaks.
-
-  So this belongs as a `#[test]` in `crates/web`, beside that one, not as a
-  script in somebody's scratch directory. **`crates/web` already has the pattern
-  and the stylesheet simply never got it**, which is the whole of why
-  `AGENTS.md`'s *Nothing gates what a stylesheet means* has been true for as long
-  as it has.
-
 - **D5. What names a retired take.** *(unowned, large, model change)* The last
   open one of the six ways a recording could go missing. A removed take is named
   by an undo step and by nothing else, so **its lifetime is a history depth**:
@@ -1307,6 +1163,44 @@ done and would be cheap to pick up.
   away. That is what turns an absence check into a check that can go red.
 
 ## Decisions kept, so nobody re-litigates them
+
+- **The stylesheet now has a check, and reading SCSS by hand had missed eight
+  live rules.** D4, closed 2026-09-03. `crates/web/src/classes.rs` is the class
+  audit, built the way `l10n.rs`'s key audit already was: it reads the crate's
+  own sources and stylesheets at test time and asserts that every class the
+  markup writes statically resolves to a rule, a generated name list, or an
+  allowance entry carrying a written reason. It runs as one `#[test]` in `web`.
+
+  **The hand audit's fifteen were not the real fifteen.** Written down as a
+  scanner, the first run named thirteen, and eight of those were the scanner
+  being wrong rather than the markup. Two traps, both worth knowing before
+  anybody writes another SCSS reader:
+
+  - **A parent has to keep its leading dot.** Storing `.window` as `window` and
+    then expanding `&-floating` against it yields `window-floating`, a bare word
+    with no dot, which a scanner looking for `.name` never sees. That alone hid
+    `window-floating`, `window-maximized`, `window-dock-drop-region`,
+    `chip-dashed`, `form-range-input`, `form-range-value`, `meter-cover` and
+    `rta-readout-idle` - every one of them properly styled.
+  - **The braces of `#{...}` are not the braces of a rule.** A walk that counts
+    `{` and `}` to track nesting tears
+    `.window-drag-catcher.window-resizing-#{$edge}` in half at the `{` inside the
+    interpolation, and both halves are nonsense. Interpolations are masked to a
+    single character before the walk, and a `#{$var}` is then expanded against
+    the keys of the maps its own file defines, which is what accounts for
+    `window-resizing-south` and `window-resizing-west`.
+
+  **So three classes were genuinely unaccounted for**, and the hand audit had
+  all three right. `midi-devices` was deleted: it was its element's only class
+  and `data-test="midi-devices"` sat beside it saying the same thing, which is
+  the reconciliation the original item asked for. `form-actions` and `demo-band`
+  are on the allowance list, because each is its element's only class and
+  removing the name leaves the element with no identity at all. All three
+  changes are rendering-neutral by construction, since nothing matched them.
+
+  **The allowance list is the thing to watch.** It now holds two kinds of entry -
+  a test hook, and an element's only class - and it is only useful while it stays
+  short. Adding to it is the last resort, after a rule and after deletion.
 
 - **`crates/dsp` has no reachable panics, and its "38 sites" were never real.**
   A2c, closed 2026-09-02 with the user's permission to edit `dsp` in hand and

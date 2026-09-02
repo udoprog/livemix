@@ -778,7 +778,7 @@ impl MidiMonitor {
         let empty = ports.is_empty();
 
         html! {
-            <div class="midi-devices" data-test="midi-devices">
+            <div data-test="midi-devices">
                 <div class="columns">
                     <h3 class="form-heading fill">{self.l10n.text("midi-devices-title")}</h3>
 

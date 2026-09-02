@@ -1,4 +1,5 @@
 mod app;
+mod classes;
 mod components;
 mod ctx;
 mod e2e;

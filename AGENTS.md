@@ -2554,6 +2554,14 @@ round, and both look like the feature was never written:
   intercepted. Give the glyph a height of its own and `aspect-ratio` turns it
   into a width, which is what `.menu-glyph` already does.
 
+**One direction is now gated, as of D4 (2026-09-03).**
+`crates/web/src/classes.rs` asserts that every class the markup writes
+statically has a rule, a generated name, or an allowance entry behind it, so a
+class name that never lands anywhere goes red in `cargo test -p web`. What is
+still ungated is everything above: a rule that matches nothing, a `:has()`
+reaching through a portal, and any class built at runtime by `format!`, all of
+which are invisible to a scanner reading literals.
+
 ### "Patchbay" in `_matrix.scss` does not mean dead
 
 The patchbay was folded into the routing matrix, and `_matrix.scss` still
