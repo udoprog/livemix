@@ -53,6 +53,7 @@ pub(crate) enum Msg {
     DragOverPage(Group, usize),
     DragLeavePage(Group, usize),
     DropOnPage(Group, usize),
+    ClearFeeding,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -189,6 +190,10 @@ impl Component for Mix {
                 source.reorder(&self.global, delta);
                 false
             }
+            Msg::ClearFeeding => {
+                self.view.clear_feeding(ctx.props().view);
+                false
+            }
         }
     }
 
@@ -313,9 +318,10 @@ impl Component for Mix {
         let mut inner = VList::default();
         inner.extend(direction_strips(Direction::Input));
 
-        if feeding.is_some() {
+        if let Some(feeding) = feeding {
             return html! {
                 <workspace>
+                    {self.showing_bar(ctx, &config, feeding)}
                     <groups>{inner}</groups>
                 </workspace>
             };
@@ -447,14 +453,14 @@ impl Mix {
 
     /// The sends feeding one bus, drawn where the input strips would be.
     fn send_strips(&self, ctx: &Context<Self>, bus: &crate::state::Bus) -> Vec<Html> {
-        let editing = self.view.editing(ctx.props().view);
+        let show_all = self.view.config(ctx.props().view).show_all_routes;
         let ports = self.global.ports().borrow();
         let owned = controllers::owned_ports(&self.global);
 
         let mut sending = ports
             .values()
             .filter(|p| p.direction == Direction::Input && !owned.contains(&p.id))
-            .filter(|p| editing || bus.inputs.get(&p.id).is_some_and(|input| input.enabled))
+            .filter(|p| show_all || bus.inputs.get(&p.id).is_some_and(|input| input.enabled))
             .collect::<Vec<_>>();
 
         sending.sort_by_key(|p| (p.order, p.id));
@@ -481,6 +487,78 @@ impl Mix {
         })
     }
 
+    /// What this mixer's inputs section has been given over to, said once at
+    /// the top of it: a control that shows every strip on the far side rather
+    /// than only the ones with a live route, where that distinction means
+    /// anything, and a control that gives the section back.
+    fn showing_bar(&self, ctx: &Context<Self>, config: &MixConfig, feeding: Feeding) -> Html {
+        let text = match feeding {
+            Feeding::Dca(dca_id) => {
+                let dcas = self.global.dcas().borrow();
+
+                dcas.get(&dca_id).map(|dca| {
+                    self.l10n
+                        .msg("mix-showing-connect", &args([("dca", dca.name.as_str())]))
+                })
+            }
+            Feeding::Routes(key, flow) => self.route_head(key).map(|(name, _)| {
+                self.l10n.msg(
+                    match flow {
+                        Flow::Receives => "mix-showing-receives",
+                        Flow::Sends => "mix-showing-sends",
+                    },
+                    &args([("name", name.as_str())]),
+                )
+            }),
+        };
+
+        let Some(text) = text else {
+            return Html::default();
+        };
+
+        let show_all_toggle = matches!(feeding, Feeding::Routes(..)).then(|| {
+            let show_all = config.show_all_routes;
+            let next = config.with_show_all_routes(!show_all);
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!("matrix-filter", show_all.then_some("active"))}
+                    data-test="mix-showing-all"
+                    aria-pressed={show_all.to_string()}
+                    title={self.l10n.text("mix-showing-all-hint")}
+                    {onclick}
+                >
+                    <span class="icon eye" aria-hidden="true" />
+                    <span class="matrix-filter-name">{self.l10n.text("mix-showing-all-name")}</span>
+                </button>
+            }
+        });
+
+        let onclick = ctx.link().callback(|_: MouseEvent| Msg::ClearFeeding);
+
+        html! {
+            <div class="filter-bar filter-bar-line" data-test="mix-showing-bar">
+                <span data-test="mix-showing-text">{text}</span>
+
+                {show_all_toggle}
+
+                <button
+                    type="button"
+                    class="btn"
+                    data-test="mix-showing-clear"
+                    title={self.l10n.text("window-clear-filter")}
+                    {onclick}
+                >
+                    <span class="icon backspace" aria-hidden="true" />
+                </button>
+            </div>
+        }
+    }
+
     /// The strip a route section is *about*, drawn at the head of its own run.
     fn subject_strip(&self, ctx: &Context<Self>, key: StripKey) -> Option<Html> {
         Some(match key {
@@ -491,11 +569,17 @@ impl Mix {
     }
 
     /// The strips on the other end of one strip's routes, drawn where the input
-    /// strips would be.
+    /// strips would be. The subject stands leftmost sending out, so the signal
+    /// reads left-to-right away from it; it stands rightmost coming in, so the
+    /// signal reads left-to-right into it.
     fn route_strips(&self, ctx: &Context<Self>, key: StripKey, flow: Flow) -> Vec<Html> {
-        let mut out = self.subject_strip(ctx, key).into_iter().collect::<Vec<_>>();
-        out.extend(self.route_far_strips(ctx, key, flow));
-        out
+        let subject = self.subject_strip(ctx, key);
+        let far = self.route_far_strips(ctx, key, flow);
+
+        match flow {
+            Flow::Sends => subject.into_iter().chain(far).collect(),
+            Flow::Receives => far.into_iter().chain(subject).collect(),
+        }
     }
 
     /// The far end of each of one strip's routes, which is the run itself.
@@ -526,7 +610,7 @@ impl Mix {
                 .collect()
             }
             (StripKey::Port(Direction::Input, from_id), Flow::Sends) => {
-                let editing = self.view.editing(ctx.props().view);
+                let show_all = self.view.config(ctx.props().view).show_all_routes;
                 let buses = self.global.buses().borrow();
                 let ports = self.global.ports().borrow();
 
@@ -537,7 +621,7 @@ impl Mix {
                 let mut into = buses
                     .values()
                     .filter(|b| {
-                        editing
+                        show_all
                             || !b
                                 .input_delivery(from)
                                 .is_empty(from.kind.channels(), b.kind.channels())
@@ -565,7 +649,7 @@ impl Mix {
                 out
             }
             (StripKey::Port(Direction::Output, to_id), Flow::Receives) => {
-                let editing = self.view.editing(ctx.props().view);
+                let show_all = self.view.config(ctx.props().view).show_all_routes;
                 let buses = self.global.buses().borrow();
                 let ports = self.global.ports().borrow();
 
@@ -576,7 +660,7 @@ impl Mix {
                 let mut from_buses = buses
                     .values()
                     .filter(|b| {
-                        editing
+                        show_all
                             || !b
                                 .output_delivery(to)
                                 .is_empty(b.kind.channels(), to.kind.channels())
@@ -607,22 +691,22 @@ impl Mix {
         }
     }
 
-    /// The ports of one side, in surface order, filtered to those that are wired
-    /// while the surface is locked and all of them while it is not.
+    /// The ports of one side, in surface order, filtered to those that are
+    /// wired unless the routes filter is showing everything.
     fn port_strips(
         &self,
         ctx: &Context<Self>,
         direction: Direction,
         wired: impl Fn(&Port) -> bool,
     ) -> Vec<PortId> {
-        let editing = self.view.editing(ctx.props().view);
+        let show_all = self.view.config(ctx.props().view).show_all_routes;
         let ports = self.global.ports().borrow();
         let owned = controllers::owned_ports(&self.global);
 
         let mut of_direction = ports
             .values()
             .filter(|p| p.direction == direction && !owned.contains(&p.id))
-            .filter(|p| editing || wired(p))
+            .filter(|p| show_all || wired(p))
             .map(|p| (p.order, p.id))
             .collect::<Vec<_>>();
 

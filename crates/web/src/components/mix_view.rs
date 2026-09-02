@@ -313,6 +313,8 @@ struct StoredView {
     feeding: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     pages: BTreeMap<String, usize>,
+    #[musli(default = shown, skip_encoding_if = is_shown)]
+    show_all_routes: bool,
 }
 
 /// Which groups of strips one mixer is showing, which of them it hides, and how
@@ -329,6 +331,10 @@ pub(crate) struct MixConfig {
     pub(crate) hidden: BTreeSet<StripKey>,
     pub(crate) feeding: Option<Feeding>,
     pub(crate) pages: BTreeMap<Group, usize>,
+    /// Whether a mixer given over to routes shows every strip on the far side,
+    /// which is the default, or only the ones with a live route. Filtering
+    /// down is the ask; hiding by default was never it.
+    pub(crate) show_all_routes: bool,
 }
 
 impl Default for MixConfig {
@@ -345,6 +351,7 @@ impl Default for MixConfig {
             hidden: BTreeSet::new(),
             feeding: None,
             pages: BTreeMap::new(),
+            show_all_routes: true,
         }
     }
 }
@@ -405,6 +412,25 @@ impl MixConfig {
         Self {
             feeding: Some(feeding),
             pages: BTreeMap::new(),
+            ..self.clone()
+        }
+    }
+
+    /// The same view with its inputs section given back, showing its own
+    /// strips again rather than another strip's routes.
+    pub(crate) fn without_feeding(&self) -> Self {
+        Self {
+            feeding: None,
+            pages: BTreeMap::new(),
+            ..self.clone()
+        }
+    }
+
+    /// The same view showing every strip on the far side of its routes, or
+    /// only the ones with a live route.
+    pub(crate) fn with_show_all_routes(&self, show_all_routes: bool) -> Self {
+        Self {
+            show_all_routes,
             ..self.clone()
         }
     }
@@ -482,6 +508,7 @@ impl MixConfig {
                 .iter()
                 .map(|(&group, &page)| (group.to_token().to_owned(), page))
                 .collect(),
+            show_all_routes: self.show_all_routes,
         }
     }
 
@@ -505,6 +532,7 @@ impl MixConfig {
                 .into_iter()
                 .filter_map(|(token, page)| Some((Group::from_token(&token)?, page)))
                 .collect(),
+            show_all_routes: stored.show_all_routes,
         }
     }
 }
@@ -743,6 +771,12 @@ impl MixView {
     #[inline]
     pub(crate) fn feeding(&self, id: MixViewId) -> Option<Feeding> {
         self.configs.get(id).feeding
+    }
+
+    /// Give one view's inputs section back, so it shows its own strips again.
+    #[inline]
+    pub(crate) fn clear_feeding(&self, id: MixViewId) {
+        self.set_config(id, self.configs.get(id).without_feeding());
     }
 
     /// Turn one run of strips to a page, in one view.

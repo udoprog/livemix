@@ -226,6 +226,18 @@ mix-group-buses = Buses
 mix-group-sends = What { $name } sends to
 mix-group-receives = What feeds { $name }
 mix-group-connect = What { $dca } connects to
+# Said once, at the top of a mixer whose inputs section has been given over to
+# one of these, rather than repeated in the group's own title below it: this is
+# the "you are here" line the filter bar carries, and the clear button beside
+# it is the way back.
+mix-showing-sends = Showing sends for { $name }
+mix-showing-receives = Showing feeds for { $name }
+mix-showing-connect = Showing { $dca }'s connections
+# The switch from only the far end of a live route to every strip that could
+# take one. Worded and styled like the routing matrix's own filters, since it
+# is the same question - which strips are on show - asked over a smaller run.
+mix-showing-all-name = All
+mix-showing-all-hint = Show every strip on the far side, not just the ones already routed
 mix-name-hint = What this mixer is called, which is what tells one tab from another
 mix-name-reset = Give the name up, so the tab is called after nothing but its colour again
 mix-group-dcas = DCAs
