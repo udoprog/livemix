@@ -1175,6 +1175,47 @@ done and would be cheap to pick up.
   in the same test - drive the state that makes it appear, then assert it goes
   away. That is what turns an absence check into a check that can go red.
 
+  **Audited mechanically 2026-09-03, which turns "what remains is writing" into
+  a list of eleven.** Every one of the 26 names was read out of
+  `crates/e2e/tests/e2e/*.rs` and scored on whether anything anywhere asserts it
+  at a non-zero count or reaches for it with `find_all`/`find_one_by`/
+  `wait_texts`. **Fifteen now have a positive counterpart** and are done:
+  `CLOCK_BAR`, `TRAFFIC_ROW`, `DROP_REGION`, `SOURCE_TAP`, `LINK_ON`, `MARKS`,
+  `DEBUG_LINE`, `BUS_LINES`, `DEVICE_LINES`, `FROM_HEAD`, `IN_LINES`, `TO_HEAD`,
+  `FROM_DEVICE_LINE`, `TO_DEVICE_LINE`, `GHOST`.
+
+  **Eleven are still asserted only at zero, and four of those are right to be.**
+
+  - `TRAFFIC_ADD` - deliberate and documented, as this item already said.
+  - `FROM_DEVICES` and `TO_DEVICES` - **not the defect this item recorded them
+    as.** They are the claim that the devices *switch* is gone, and the positive
+    counterpart is asserted three lines away in the same test:
+    `the_signal_switches_stay_on_the_bar` reads `DEV_LABEL` at 2 and the two
+    signal switches at 1. The pairing is on a different selector, which is what
+    the mechanical audit cannot see and a reader can. Re-checked against the
+    tree: `RoutingKind::test` is still only reached from the map at
+    `routing.rs:2735`, which filters `RoutingKind::Devices` out, so the finding
+    that they cannot render holds - it is the *conclusion* that was wrong.
+  - `AXIS_IN_BAR` and `BAR_IN_MATRIX` - the same shape. They say the filter bar
+    did not stay inside the grid and the axis word did not ride up out of it,
+    and `AXIS_ON_GRID` and `FILTER_BAR` carry the positive halves.
+
+  **So the actual remaining work is six**, each wanting a browser to drive the
+  state that makes it appear: `CONTROL_MAPPINGS` (`midi.rs`), `JOINING`
+  (`mixer.rs`, asserted at zero three times), `CONFIG_CONTROL_PORT` and
+  `CONFIG_FEEDBACK_PORT` (`routing.rs`), and `RETIRED_REMOVE_ALL` and
+  `RETIRED_ROW` (`settings.rs`, which want a retired take and so are really D5's
+  to unblock).
+
+  **How it was scored, so it can be redone rather than re-argued.** For each
+  const name, read every `wait_count(<anything containing the name>, N)` out of
+  the test sources and collect the `N`s, then separately look for the name under
+  `find_all`, `find_one_by`, `wait_texts` and friends. Zero-only means the first
+  set is `{0}` and the second is empty. That is a throwaway twenty lines and is
+  not worth keeping in the tree; what is worth keeping is the warning that **it
+  cannot see a pairing written on a neighbouring selector**, which is exactly
+  what it got wrong about the four above.
+
 ## Decisions kept, so nobody re-litigates them
 
 - **A press on something that cannot take focus raises no `blur`.** D18, closed
