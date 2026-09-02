@@ -128,7 +128,7 @@ fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
             rate,
             freq,
             plugin.at(eq::HIGHPASS_Q),
-            eq::stages(plugin.at(eq::HIGHPASS_SLOPE)),
+            eq::stages(plugin.count_at(eq::HIGHPASS_SLOPE)),
             &mut window,
         ));
     }
@@ -142,12 +142,12 @@ fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
             rate,
             freq,
             plugin.at(eq::LOWPASS_Q),
-            eq::stages(plugin.at(eq::LOWPASS_SLOPE)),
+            eq::stages(plugin.count_at(eq::LOWPASS_SLOPE)),
             &mut window,
         ));
     }
 
-    for band in 0..eq::bands(plugin.at(eq::BAND_COUNT)) {
+    for band in 0..eq::bands(plugin.count_at(eq::BAND_COUNT)) {
         if !plugin.flag(eq::band(band, eq::BAND_ENABLED)) {
             continue;
         }
@@ -161,7 +161,7 @@ fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
         corners.push(f64::from(freq) * half_width);
 
         sections.push(Coeffs::band(
-            BandShape::from_index(plugin.at(eq::band(band, eq::BAND_TYPE))),
+            BandShape::from_index(plugin.count_at(eq::band(band, eq::BAND_TYPE))),
             rate,
             freq,
             q,
@@ -274,7 +274,7 @@ fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
             rate,
             corner,
             plugin.at(q_of),
-            eq::stages(plugin.at(slope_of)),
+            eq::stages(plugin.count_at(slope_of)),
             &mut window,
         );
 
@@ -424,7 +424,7 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
         PluginKind::Expander => {
             let (threshold, ratio, knee, range) = (
                 plugin.at(exp::THRESHOLD),
-                exp::ratio_of(plugin.at(exp::RATIO), plugin.at(exp::GATE) >= 0.5),
+                exp::ratio_of(plugin.at(exp::RATIO), plugin.flag(exp::GATE)),
                 plugin.at(exp::KNEE),
                 plugin.at(exp::RANGE),
             );

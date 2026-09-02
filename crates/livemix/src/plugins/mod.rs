@@ -19,6 +19,23 @@ pub(crate) use api::ConfigKey;
 
 use api::{MAX_CHANNELS, PluginKind, Value};
 
+/// The stored value of one descriptor field, if anything has been stored.
+#[inline]
+fn stored<'a>(
+    kind: PluginKind,
+    settings: &'a BTreeMap<ConfigKey, Value>,
+    index: usize,
+) -> Option<(&'static dsp::ParamDesc, Option<&'a Value>)> {
+    let param = dsp::descriptor(kind).param(index)?;
+
+    let value = settings
+        .iter()
+        .find(|(key, _)| key.matches(param.key))
+        .map(|(_, value)| value);
+
+    Some((param, value))
+}
+
 /// Decode one descriptor field from canonical persisted settings.
 #[inline]
 pub(crate) fn setting(
@@ -26,14 +43,48 @@ pub(crate) fn setting(
     settings: &BTreeMap<ConfigKey, Value>,
     index: usize,
 ) -> f32 {
-    let Some(param) = dsp::descriptor(kind).param(index) else {
+    let Some((param, value)) = stored(kind, settings, index) else {
         return 0.0;
     };
-    settings
-        .iter()
-        .find(|(key, _)| key.matches(param.key))
-        .map(|(_, value)| param.decode(value))
-        .unwrap_or(param.default)
+
+    match value {
+        Some(value) => param.decode(value),
+        None => param.default_f32(),
+    }
+}
+
+/// The same, for a parameter that counts rather than measures.
+#[inline]
+pub(crate) fn setting_i64(
+    kind: PluginKind,
+    settings: &BTreeMap<ConfigKey, Value>,
+    index: usize,
+) -> i64 {
+    let Some((param, value)) = stored(kind, settings, index) else {
+        return 0;
+    };
+
+    match value {
+        Some(value) => param.decode_i64(value),
+        None => param.default_i64(),
+    }
+}
+
+/// The same, for a switch.
+#[inline]
+pub(crate) fn setting_bool(
+    kind: PluginKind,
+    settings: &BTreeMap<ConfigKey, Value>,
+    index: usize,
+) -> bool {
+    let Some((param, value)) = stored(kind, settings, index) else {
+        return false;
+    };
+
+    match value {
+        Some(value) => param.decode_bool(value),
+        None => param.default_bool(),
+    }
 }
 
 /// How long a continuous parameter takes to arrive where it has been put, in

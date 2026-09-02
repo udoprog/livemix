@@ -7,7 +7,9 @@ use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::eq;
 use dsp::{BandShape, Biquad, Coeffs, Pass};
 
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
+use super::{
+    Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting, setting_bool, setting_i64,
+};
 
 /// Where the high-pass's sections sit.
 const HIGHPASS: usize = 0;
@@ -46,11 +48,13 @@ impl Plugin for Eq {
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let previously_active = self.coeffs.map(|coeffs| coeffs != Coeffs::BYPASS);
         let get = |index| setting(PluginKind::Eq, settings, index);
+        let get_i64 = |index| setting_i64(PluginKind::Eq, settings, index);
+        let get_bool = |index| setting_bool(PluginKind::Eq, settings, index);
         let rate = ctx.rate.max(1.0);
 
         let stages = |enabled, slope| {
-            if get(enabled) >= 0.5 {
-                eq::stages(get(slope))
+            if get_bool(enabled) {
+                eq::stages(get_i64(slope))
             } else {
                 0
             }
@@ -74,14 +78,16 @@ impl Plugin for Eq {
             &mut self.coeffs[LOWPASS..LOWPASS + eq::MAX_STAGES],
         );
 
-        let bands = eq::bands(get(eq::BAND_COUNT));
+        let bands = eq::bands(get_i64(eq::BAND_COUNT));
 
         for band in 0..eq::MAX_BANDS {
             let field = |field: usize| get(eq::band(band, field));
+            let field_i64 = |field: usize| get_i64(eq::band(band, field));
+            let field_bool = |field: usize| get_bool(eq::band(band, field));
 
-            self.coeffs[BANDS + band] = if band < bands && field(eq::BAND_ENABLED) >= 0.5 {
+            self.coeffs[BANDS + band] = if band < bands && field_bool(eq::BAND_ENABLED) {
                 Coeffs::band(
-                    BandShape::from_index(field(eq::BAND_TYPE)),
+                    BandShape::from_index(field_i64(eq::BAND_TYPE)),
                     rate,
                     field(eq::BAND_FREQ),
                     field(eq::BAND_Q),

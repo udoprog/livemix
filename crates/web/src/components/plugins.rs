@@ -337,7 +337,7 @@ impl Component for Plugins {
                     let value = match (field, position) {
                         (eq::BAND_FREQ, Some(position)) => position.freq,
                         (eq::BAND_GAIN, Some(position)) => position.gain,
-                        _ => param.default,
+                        _ => param.default_f32(),
                     };
                     self.set_param(ctx, plugin_id, param, value);
                 }
@@ -484,7 +484,7 @@ impl Plugins {
             PluginKind::Eq => self.equalizer(ctx, plugin, rate),
             PluginKind::Compressor | PluginKind::Expander => {
                 let gated = matches!(plugin.kind, PluginKind::Expander)
-                    .then(|| plugin.at(expander::GATE) >= 0.5);
+                    .then(|| plugin.flag(expander::GATE));
 
                 let controls = plugin
                     .params()
@@ -522,7 +522,7 @@ impl Plugins {
                 }
             }
             PluginKind::Generator => {
-                let waveform = plugin.at(generator::WAVEFORM).round().max(0.0) as usize;
+                let waveform = plugin.count_at(generator::WAVEFORM).max(0) as usize;
                 let tonal = generator::is_tonal(waveform);
 
                 let controls = plugin
@@ -1034,7 +1034,7 @@ impl Plugins {
         let taken = extra.taken.is_some();
         let onreset = link.callback(move |event: MouseEvent| {
             event.prevent_default();
-            Msg::SetParam(id, param, param.default)
+            Msg::SetParam(id, param, param.default_f32())
         });
 
         let body = match param.unit {
@@ -1043,11 +1043,11 @@ impl Plugins {
                     .callback(move |on: bool| Msg::SetParam(id, param, if on { 1.0 } else { 0.0 }));
 
                 html! {
-                    <Switch check=true on={value >= 0.5} test={param.key} {onchange} />
+                    <Switch check=true on={plugin.is_on(param)} test={param.key} {onchange} />
                 }
             }
             Unit::Choice(names) => {
-                let selected = value.round().max(0.0) as usize;
+                let selected = plugin.count(param).max(0) as usize;
 
                 let options = names
                     .iter()
@@ -1067,15 +1067,13 @@ impl Plugins {
                 }
             }
             Unit::Count => {
-                let count = value.round();
-
                 html! {
                     <Slider
                         horizontal=true
-                        value={count as i32}
-                        min={param.min as i32}
-                        max={param.max as i32}
-                        detent={param.default as i32}
+                        value={plugin.count(param) as i32}
+                        min={param.min_i64() as i32}
+                        max={param.max_i64() as i32}
+                        detent={param.default_i64() as i32}
                         notch={COUNT_NOTCH}
                         address={self.param_address(ctx, param, id)}
                         title={AttrValue::from(name.clone())}
@@ -1093,7 +1091,7 @@ impl Plugins {
                         value={position as i32}
                         min=0
                         max={STEPS as i32}
-                        detent={to_slider(param, param.default) as i32}
+                        detent={to_slider(param, param.default_f32()) as i32}
                         notch={NOTCH}
                         disabled={taken}
                         address={self.param_address(ctx, param, id)}

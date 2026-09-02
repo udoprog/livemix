@@ -216,8 +216,8 @@ pub enum BandShape {
 impl BandShape {
     /// The shape a stored `type` parameter selects.
     #[inline]
-    pub fn from_index(index: f32) -> Self {
-        match index.round() as i32 {
+    pub fn from_index(index: i64) -> Self {
+        match index {
             1 => Self::LowShelf,
             2 => Self::HighShelf,
             _ => Self::Bell,

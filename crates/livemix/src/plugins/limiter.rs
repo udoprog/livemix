@@ -6,7 +6,7 @@ use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::limiter as param;
 
 use super::delay_line::{Delay, delay_samples, memory_for};
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
+use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting, setting_bool};
 
 /// Everything decoded from the limiter's parameters.
 #[derive(Debug, Clone, Copy)]
@@ -124,6 +124,7 @@ impl Default for Limiter {
 impl Plugin for Limiter {
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Limiter, settings, index);
+        let get_bool = |index| setting_bool(PluginKind::Limiter, settings, index);
 
         let lookahead = delay_samples(get(param::LOOKAHEAD), ctx.rate, self.lines[0].longest());
 
@@ -135,7 +136,7 @@ impl Plugin for Limiter {
             ceiling: dsp::from_db(get(param::CEILING)),
             lookahead,
             release: dsp::dynamics::time_coeff(get(param::RELEASE), ctx.rate),
-            linked: get(param::STEREO_LINK) >= 0.5,
+            linked: get_bool(param::STEREO_LINK),
         };
     }
 
@@ -272,7 +273,7 @@ mod tests {
                 .iter()
                 .find(|(at, _)| *at == index)
                 .map(|(_, value)| *value)
-                .unwrap_or(desc.default);
+                .unwrap_or(desc.default_f32());
 
             settings.insert(desc.key.parse().unwrap(), desc.encode(value));
         }
@@ -411,7 +412,7 @@ mod tests {
             .collect();
 
         for (index, p) in descriptor.params.iter().enumerate() {
-            for value in [p.min, p.default, p.max] {
+            for value in [p.min_f32(), p.default_f32(), p.max_f32()] {
                 let mut limiter = configured(&[(index, value)]);
                 let out = run(&mut limiter, &input);
 

@@ -221,7 +221,7 @@ mod tests {
                 .iter()
                 .find(|(at, _)| *at == index)
                 .map(|(_, value)| *value)
-                .unwrap_or(desc.default);
+                .unwrap_or(desc.default_f32());
 
             settings.insert(desc.key.parse().unwrap(), desc.encode(value));
         }
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn feedback_decays_rather_than_accumulating() {
         let descriptor = dsp::descriptor(PluginKind::Delay);
-        let most = descriptor.params[param::FEEDBACK].max;
+        let most = descriptor.params[param::FEEDBACK].max_f32();
 
         let mut delay = configured(&[
             (param::TIME, 1.0),
@@ -325,7 +325,7 @@ mod tests {
         let input = vec![0.5f32; 128];
 
         for (index, p) in descriptor.params.iter().enumerate() {
-            for value in [p.min, p.default, p.max] {
+            for value in [p.min_f32(), p.default_f32(), p.max_f32()] {
                 let mut delay = configured(&[(index, value)]);
                 let out = run(&mut delay, &input);
 

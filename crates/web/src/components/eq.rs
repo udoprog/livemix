@@ -115,7 +115,7 @@ impl Section {
 
 /// How many bands an equalizer currently has.
 pub(crate) fn bands(plugin: &Plugin) -> usize {
-    eq::bands(plugin.at(eq::BAND_COUNT))
+    eq::bands(plugin.count_at(eq::BAND_COUNT))
 }
 
 /// One of the equalizer's parameters, by descriptor index.
@@ -364,7 +364,7 @@ impl Component for EqPlot {
 
 /// A value as the parameter it belongs to will store it.
 fn clamp(param: &ParamDesc, value: f32) -> f32 {
-    value.clamp(param.min, param.max)
+    value.clamp(param.min_f32(), param.max_f32())
 }
 
 /// Clamp a backdrop point to the next band's actual parameter ranges.
@@ -620,11 +620,11 @@ mod tests {
         let clamped = new_band_at(&plugin, f64::MAX, f64::MAX).unwrap();
         assert_eq!(
             clamped.freq,
-            param(eq::band(eq::DEFAULT_BANDS, eq::BAND_FREQ)).max
+            param(eq::band(eq::DEFAULT_BANDS, eq::BAND_FREQ)).max_f32()
         );
         assert_eq!(
             clamped.gain,
-            param(eq::band(eq::DEFAULT_BANDS, eq::BAND_GAIN)).max
+            param(eq::band(eq::DEFAULT_BANDS, eq::BAND_GAIN)).max_f32()
         );
 
         plugin
