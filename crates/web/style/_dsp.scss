@@ -171,6 +171,8 @@
     align-items: center;
     gap: $padding;
     min-width: 0;
+    background: $plot-background-color;
+    border-radius: $border-radius;
 }
 
 .dsp-family-mix {
