@@ -21,7 +21,7 @@ use crate::components::controllers;
 use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, FIRST_VIEW,
     Feeding, Flow, Inspector, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix,
-    MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section,
+    MixView, MixViewId, Plugins, Raw, Release, Routing, Rta, RtaView, Rules, Section,
     SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks, Wired,
     nodes,
 };
@@ -40,7 +40,6 @@ pub(crate) enum WindowKind {
     Surface(SurfaceId),
     Tracks,
     Rta,
-    Plugins(ChainHost),
     Plugin(ChainHost, PluginId),
     Routing(RoutingFilter),
     Settings,
@@ -993,12 +992,6 @@ impl OpenWindows {
         self.press.emit((id, Press::Close));
     }
 
-    /// Open the window for a host, or close it if it is already open.
-    #[inline]
-    pub(crate) fn toggle(&self, host: ChainHost) {
-        self.toggle_window(WindowKind::Plugins(host));
-    }
-
     /// Open one effect's own window.
     #[inline]
     pub(crate) fn open_at(&self, host: ChainHost, plugin_id: PluginId) {
@@ -1076,11 +1069,6 @@ impl OpenWindows {
     }
 
     #[inline]
-    pub(crate) fn is_open(&self, host: ChainHost) -> bool {
-        self.open.contains(&WindowKind::Plugins(host))
-    }
-
-    #[inline]
     pub(crate) fn contains(&self, id: WindowKind) -> bool {
         self.open.contains(&id)
     }
@@ -1123,7 +1111,6 @@ impl WindowKind {
             WindowKind::Raw(_) => (672.0, 720.0),
             WindowKind::Rta => (672.0, 608.0),
             WindowKind::Tracks => (1024.0, 480.0),
-            WindowKind::Plugins(_) => (272.0, 608.0),
             WindowKind::Plugin(..) => (560.0, 608.0),
         };
 
@@ -1165,12 +1152,6 @@ impl WindowKind {
             WindowKind::Dsp => AttrValue::Static("dsp"),
             WindowKind::Routing(filter) => {
                 AttrValue::from(format!("routing:{}:{}", filter.from, filter.to))
-            }
-            WindowKind::Plugins(ChainHost::Port { id }) => {
-                AttrValue::from(format!("plugins:port:{id}"))
-            }
-            WindowKind::Plugins(ChainHost::Bus { id }) => {
-                AttrValue::from(format!("plugins:bus:{id}"))
             }
             WindowKind::Plugin(ChainHost::Port { id }, plugin) => {
                 AttrValue::from(format!("plugin:port:{id}:{plugin}"))
@@ -1248,7 +1229,7 @@ impl WindowKind {
             WindowKind::MidiMonitor(..) => "signal",
             WindowKind::Controllers(..) => "adjustments-horizontal",
             WindowKind::Raw(_) => "circle-stack",
-            WindowKind::Plugins(_) | WindowKind::Plugin(..) => "puzzle-piece",
+            WindowKind::Plugin(..) => "puzzle-piece",
             WindowKind::Routing(_) => "arrows-right-left",
             WindowKind::Settings => "cog-6-tooth",
         }
@@ -1365,22 +1346,6 @@ impl WindowKind {
                     &args([("direction", direction.port_name()), ("name", name)]),
                 ))
             }
-            WindowKind::Plugins(ChainHost::Port { id }) => {
-                let ports = global.ports().borrow();
-                let direction = ports.get(&id).map(|p| p.direction.long()).unwrap_or("?");
-                let name = ports.get(&id).map(|p| p.name.as_str()).unwrap_or("?");
-
-                AttrValue::from(l10n.msg(
-                    "window-fx-port",
-                    &args([("direction", direction), ("name", name)]),
-                ))
-            }
-            WindowKind::Plugins(ChainHost::Bus { id }) => {
-                let buses = global.buses().borrow();
-                let name = buses.get(&id).map(|b| b.name.as_str()).unwrap_or("?");
-
-                AttrValue::from(l10n.msg("window-fx-bus", &args([("name", name)])))
-            }
             WindowKind::Plugin(host, plugin_id) => {
                 let plugins = global.plugins().borrow();
 
@@ -1424,7 +1389,6 @@ struct WinUi {
     dock_order: u32,
     z: u32,
     arranged: bool,
-    selected: Option<PluginId>,
     section: Option<Section>,
     toggled: BTreeSet<GlobalId>,
     settings_tab: SettingsTab,
@@ -1457,7 +1421,6 @@ impl Default for WinUi {
             dock_order: 0,
             z: 0,
             arranged: false,
-            selected: None,
             section: None,
             toggled: BTreeSet::new(),
             settings_tab: SettingsTab::default(),
@@ -1749,8 +1712,6 @@ struct StoredWindow {
     #[musli(default, skip_encoding_if = is_default)]
     arranged: bool,
     #[musli(default, skip_encoding_if = is_default)]
-    selected: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
     section: Option<StoredSection>,
     #[musli(default, skip_encoding_if = is_default)]
     toggled: Vec<u32>,
@@ -1868,12 +1829,6 @@ impl StoredWindow {
                 filter = (!is_default(&stored)).then_some(stored);
                 (StoredWindowKind::Routing, None)
             }
-            WindowKind::Plugins(ChainHost::Port { id }) => {
-                (StoredWindowKind::PortPlugins, Some(id.to_string()))
-            }
-            WindowKind::Plugins(ChainHost::Bus { id }) => {
-                (StoredWindowKind::BusPlugins, Some(id.to_string()))
-            }
             WindowKind::Plugin(host, id) => {
                 plugin = Some(id.to_string());
 
@@ -1907,7 +1862,6 @@ impl StoredWindow {
             dock_order: ui.dock_order,
             z: ui.z,
             arranged: ui.arranged,
-            selected: ui.selected.map(|plugin| plugin.to_string()),
             section: ui.section.map(StoredSection::from_section),
             toggled: ui.toggled.iter().map(|id| id.get()).collect(),
             settings_tab: ui.settings_tab,
@@ -1980,14 +1934,7 @@ impl StoredWindow {
             StoredWindowKind::Routing => {
                 WindowKind::Routing(self.filter.unwrap_or_default().into_filter())
             }
-            StoredWindowKind::PortPlugins => {
-                let id = self.view?.parse().ok()?;
-                WindowKind::Plugins(ChainHost::Port { id })
-            }
-            StoredWindowKind::BusPlugins => {
-                let id = self.view?.parse().ok()?;
-                WindowKind::Plugins(ChainHost::Bus { id })
-            }
+            StoredWindowKind::PortPlugins | StoredWindowKind::BusPlugins => return None,
             StoredWindowKind::PortPlugin => {
                 let id = self.view.as_deref()?.parse().ok()?;
                 let plugin = self.plugin.as_deref()?.parse().ok()?;
@@ -2023,7 +1970,6 @@ impl StoredWindow {
                     dock_order: self.dock_order,
                     z: self.z,
                     arranged: self.arranged,
-                    selected: self.selected.and_then(|plugin| plugin.parse().ok()),
                     section: self.section.map(StoredSection::into_section),
                     toggled: self.toggled.into_iter().map(GlobalId::new).collect(),
                     settings_tab: self.settings_tab,
@@ -2674,7 +2620,6 @@ pub(crate) enum Msg {
     SetSurfaceEditing(SurfaceId, bool),
     SetEditing(MixViewId, bool),
     SetSettingsTab(SettingsTab),
-    SelectPlugin(ChainHost, Option<PluginId>),
     SelectSection(WindowKind, Option<Section>),
     SetToggled(api::WindowId, Rc<BTreeSet<GlobalId>>),
     SetRoutingKinds(api::WindowId, RoutingKinds),
@@ -2769,7 +2714,6 @@ pub(crate) struct WindowManager {
     window_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     tab_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     title_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
-    plugin_selects: RefCell<HashMap<ChainHost, Callback<Option<PluginId>>>>,
     plugin_sections: RefCell<HashMap<WindowKind, Callback<Option<Section>>>>,
     window_toggled: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<GlobalId>>>>>,
     window_routing_open: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<Opened>>>>>,
@@ -2927,21 +2871,8 @@ impl WindowManager {
             .clone()
     }
 
-    /// One host's plugin editor's selection callback, made once. Memoised so a
-    /// render hands down the same thing it did last time; see `plugin_selects`.
-    fn plugin_select(&self, ctx: &Context<Self>, host: ChainHost) -> Callback<Option<PluginId>> {
-        self.plugin_selects
-            .borrow_mut()
-            .entry(host)
-            .or_insert_with(|| {
-                ctx.link()
-                    .callback(move |plugin| Msg::SelectPlugin(host, plugin))
-            })
-            .clone()
-    }
-
-    /// The same for the section that editor is showing. See
-    /// [`Self::plugin_select`].
+    /// One plugin editor's selected section, per window. Memoised so a render
+    /// hands down the same callback it did last time.
     fn plugin_section(&self, ctx: &Context<Self>, kind: WindowKind) -> Callback<Option<Section>> {
         self.plugin_sections
             .borrow_mut()
@@ -3655,8 +3586,6 @@ impl WindowManager {
             .iter()
             .filter(|(_, window)| !window.open)
             .filter(|(_, window)| match window.kind {
-                WindowKind::Plugins(ChainHost::Port { id }) => ports.get(&id).is_none(),
-                WindowKind::Plugins(ChainHost::Bus { id }) => buses.get(&id).is_none(),
                 WindowKind::Plugin(host, plugin) => {
                     let hosted = match host {
                         ChainHost::Port { id } => ports.get(&id).is_some(),
@@ -3964,26 +3893,11 @@ impl WindowManager {
                     onresetlayout={self.on_reset_layout.clone()}
                 />
             },
-            WindowKind::Plugins(host) => {
-                let focus = ui.selected;
-                let section = ui.section;
-                let onselect = self.plugin_select(ctx, host);
-                let onsection = self.plugin_section(ctx, WindowKind::Plugins(host));
-                html! {
-                    <Plugins mode={PluginsMode::Chain} {host} {focus} {section} {onselect} {onsection} />
-                }
-            }
             WindowKind::Plugin(host, plugin) => {
                 let section = ui.section;
                 let onsection = self.plugin_section(ctx, WindowKind::Plugin(host, plugin));
                 html! {
-                    <Plugins
-                        mode={PluginsMode::Editor}
-                        {host}
-                        focus={Some(plugin)}
-                        {section}
-                        {onsection}
-                    />
+                    <Plugins {host} focus={plugin} {section} {onsection} />
                 }
             }
             WindowKind::Config => match self.config_aim() {
@@ -4916,7 +4830,6 @@ impl Component for WindowManager {
             window_refs: RefCell::new(HashMap::new()),
             tab_refs: RefCell::new(HashMap::new()),
             title_refs: RefCell::new(HashMap::new()),
-            plugin_selects: RefCell::new(HashMap::new()),
             plugin_sections: RefCell::new(HashMap::new()),
             window_toggled: RefCell::new(HashMap::new()),
             window_routing_open: RefCell::new(HashMap::new()),
@@ -5239,20 +5152,6 @@ impl Component for WindowManager {
             Msg::Retarget(from, to) => {
                 self.open_windows.retarget(from, to);
                 false
-            }
-            Msg::SelectPlugin(host, plugin) => {
-                let window = self.find_or_create(WindowKind::Plugins(host));
-                let Some(ui) = self.ui_mut(window) else {
-                    return false;
-                };
-
-                if ui.selected == plugin {
-                    return false;
-                }
-
-                ui.selected = plugin;
-                self.persist_dirty();
-                true
             }
             Msg::SelectSection(kind, section) => {
                 let window = self.find_or_create(kind);
@@ -6314,8 +6213,8 @@ mod tests {
                 ChainHost::Bus { id: BusId::new(2) },
                 PluginId::new(21),
             )),
-            WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
-            WindowKind::Plugins(ChainHost::Bus { id: BusId::new(8) }),
+            WindowKind::Plugin(ChainHost::Port { id: PortId::new(7) }, PluginId::new(7)),
+            WindowKind::Plugin(ChainHost::Bus { id: BusId::new(8) }, PluginId::new(8)),
         ] {
             let stored = roundtrip(&Window {
                 kind,
@@ -6330,7 +6229,7 @@ mod tests {
     #[test]
     fn a_window_row_keeps_geometry_placement_and_order() {
         let stored = roundtrip(&Window {
-            kind: WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+            kind: WindowKind::Plugin(ChainHost::Port { id: PortId::new(7) }, PluginId::new(7)),
             ui: WinUi {
                 floating: false,
                 dock: DockSide::Left,
@@ -6374,7 +6273,6 @@ mod tests {
                 },
                 rta_attack: Attack::Slow,
                 rta_release: Release::Fast,
-                selected: Some(PluginId::new(21)),
                 section: Some(Section::Band(2)),
                 ..window()
             },
@@ -6396,7 +6294,6 @@ mod tests {
         );
         assert_eq!(stored.ui.rta_attack, Attack::Slow);
         assert_eq!(stored.ui.rta_release, Release::Fast);
-        assert_eq!(stored.ui.selected, Some(PluginId::new(21)));
         assert_eq!(stored.ui.section, Some(Section::Band(2)));
     }
 
@@ -6985,7 +6882,7 @@ mod tests {
             placed(1, WindowKind::Rta, WinUi { z: 100, ..window() }),
             placed(
                 2,
-                WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+                WindowKind::Plugin(ChainHost::Port { id: PortId::new(7) }, PluginId::new(7)),
                 WinUi { z: 200, ..window() },
             ),
         ]);
@@ -7011,7 +6908,7 @@ mod tests {
         let mut present = vec![
             placed(
                 2,
-                WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+                WindowKind::Plugin(ChainHost::Port { id: PortId::new(7) }, PluginId::new(7)),
                 WinUi {
                     dock_order: 0,
                     z: 10,
@@ -7049,12 +6946,12 @@ mod tests {
             placed(1, WindowKind::Rta, WinUi { ..window() }),
             placed(
                 2,
-                WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+                WindowKind::Plugin(ChainHost::Port { id: PortId::new(7) }, PluginId::new(7)),
                 WinUi { ..window() },
             ),
             placed(
                 3,
-                WindowKind::Plugins(ChainHost::Port { id: PortId::new(8) }),
+                WindowKind::Plugin(ChainHost::Port { id: PortId::new(8) }, PluginId::new(8)),
                 WinUi { ..window() },
             ),
         ]);
@@ -7086,7 +6983,7 @@ mod tests {
             placed(1, WindowKind::Rta, WinUi { ..window() }),
             placed(
                 2,
-                WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+                WindowKind::Plugin(ChainHost::Port { id: PortId::new(7) }, PluginId::new(7)),
                 WinUi { ..window() },
             ),
         ]);
@@ -7122,7 +7019,7 @@ mod tests {
             ),
             placed(
                 2,
-                WindowKind::Plugins(ChainHost::Port { id: PortId::new(7) }),
+                WindowKind::Plugin(ChainHost::Port { id: PortId::new(7) }, PluginId::new(7)),
                 WinUi {
                     floating: true,
                     dock_order: 30,
@@ -7131,7 +7028,7 @@ mod tests {
             ),
             placed(
                 3,
-                WindowKind::Plugins(ChainHost::Port { id: PortId::new(8) }),
+                WindowKind::Plugin(ChainHost::Port { id: PortId::new(8) }, PluginId::new(8)),
                 WinUi {
                     floating: false,
                     dock_order: 40,

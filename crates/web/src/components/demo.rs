@@ -51,7 +51,7 @@ use yew::prelude::*;
 
 use crate::components::{
     Channel, ClearSolo, Drag, FIRST_VIEW, Inspector, MixConfigs, MixView, MixViewId, Plugins,
-    PluginsMode, Routing, Rules, SampleSource, Strip, StripTarget,
+    Routing, Rules, SampleSource, Strip, StripTarget,
 };
 use crate::error::ErrorSink;
 use crate::state::{Entry, Fader, Global, GlobalSamples, Plugin, Port};
@@ -65,7 +65,6 @@ pub(crate) fn demo(name: &str) -> Option<Html> {
         "solo" => Some(html! { <SoloDemo /> }),
         "midi" => Some(html! { <MidiDemo /> }),
         "midi-channel" => Some(html! { <MidiBandsDemo /> }),
-        "effects" => Some(html! { <EffectsDemo /> }),
         "compressor" => Some(html! { <CompressorDemo /> }),
         _ => None,
     }
@@ -621,26 +620,13 @@ fn MidiBandsDemo() -> Html {
     }
 }
 
-/// A chain with something in it, on both sides of the fader.
-#[function_component]
-fn EffectsDemo() -> Html {
-    html! {
-        <Bench desk={Desk::Effects}>
-            <Plugins host={EFFECTS_HOST} mode={PluginsMode::Chain} />
-        </Bench>
-    }
-}
-
 /// The compressor out of that chain, opened: its parameters and the transfer
 /// curve they add up to.
 #[function_component]
 fn CompressorDemo() -> Html {
     html! {
         <Bench desk={Desk::Effects}>
-            <Plugins
-                host={EFFECTS_HOST}
-                mode={PluginsMode::Editor}
-                focus={COMPRESSOR} />
+            <Plugins host={EFFECTS_HOST} focus={COMPRESSOR} />
         </Bench>
     }
 }

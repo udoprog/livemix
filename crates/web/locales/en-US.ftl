@@ -1084,23 +1084,21 @@ colour-random = Draw a colour at random
 # said for the fields whose default needs no explaining of its own.
 input-reset-none = Nothing to give up: this is already at its default
 input-reset = Give this up and go back to the default
-cancel = Cancel
 # The field beside the offered numbers in a `NumberSelect`, for the one that is
 # not on the list.
 number-custom = Or type one
 
-## Plugin chains and the equalizer (plugins.rs, eq.rs)
+## Plugin chains and the equalizer (strip.rs, plugins.rs, eq.rs)
 
-fx-add = Add
-fx-add-hint = Show where an effect can go
-fx-add-cancel-hint = Stop showing where an effect can go
 fx-add-here = Add an effect here
 fx-add-title = Add an effect: { $side }
-fx-fader = Fader
 fx-gone = This effect has been removed.
-fx-slot-hint = Drag to reorder or move across the fader
 fx-bypass = Bypass
 fx-engage = Engage
+fx-slot-menu = Effect
+fx-remove-prompt = Remove this effect?
+fx-remove-cost = { $effect } comes out of the chain for good.
+fx-remove = Remove
 # The press beside an expander's ratio, which takes the slope away and leaves a
 # gate. It says the ratio it becomes, because the reading beside it is a ratio.
 fx-gate = ∞:1
@@ -1403,8 +1401,6 @@ controllers-drive-hint = Also tell this controller where the controls it drives 
 controllers-drive-taken = Another machine is driving this controller. Only one can.
 window-session = Session
 window-session-target = Session: { $name }
-window-fx-port = { $direction }: { $name }
-window-fx-bus = { $name }
 window-fx-plugin = { $kind }: { $name }
 window-fx-plugin-gone = Effect
 window-clear-filter = Show everything

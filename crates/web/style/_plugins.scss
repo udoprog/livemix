@@ -5,214 +5,12 @@
 
 .plugin-window {
     display: grid;
-    grid-template-columns: minmax(12rem, 16rem) minmax(22rem, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     gap: $padding-lg;
     min-width: 0;
     height: 100%;
     min-height: 0;
-}
-
-.plugin-window.plugin-chain-only,
-.plugin-window.plugin-editor-only {
-    grid-template-columns: minmax(0, 1fr);
-}
-
-.plugin-window.plugin-narrow {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-
-    .plugin-chains {
-        overflow: visible;
-    }
-}
-
-.plugin-chains {
-    display: flex;
-    flex-direction: column;
-    gap: $padding;
-    min-width: 0;
-    min-height: 0;
-    overflow: auto;
-}
-
-.plugin-slots {
-    display: flex;
-    flex-direction: column;
-    list-style: none;
-}
-
-.plugin-drop-zone {
-    position: relative;
-    flex: 0 0 $padding-sm;
-    border-radius: $border-radius;
-    transition:
-        flex-basis $transition-fast ease,
-        background $transition-fast ease,
-        outline-color $transition-fast ease;
-
-    @include dashed-ring(transparent);
-}
-
-.plugin-drop-add {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    translate: -50% -50%;
-    height: 78%;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity $transition-fast ease;
-}
-
-.plugin-chains.adding .plugin-drop-zone,
-.plugin-chains.dragging .plugin-drop-zone {
-    flex-basis: 1.1rem;
-
-    .plugin-drop-add {
-        opacity: 0.55;
-    }
-
-    &.pre-fader {
-        outline-color: theme.alpha($danger-color, 50%);
-        background: theme.alpha($danger-color, 18%);
-    }
-
-    &.post-fader {
-        outline-color: theme.alpha($success-color, 50%);
-        background: theme.alpha($success-color, 18%);
-    }
-}
-
-.plugin-chains.adding .plugin-drop-zone:hover,
-.plugin-chains.adding .plugin-drop-zone.picking,
-.plugin-chains.dragging .plugin-drop-zone.target {
-    cursor: pointer;
-
-    .plugin-drop-add {
-        opacity: 1;
-    }
-
-    &.pre-fader {
-        outline-color: $danger-color;
-        background: theme.alpha($danger-color, 45%);
-    }
-
-    &.post-fader {
-        outline-color: $success-color;
-        background: theme.alpha($success-color, 45%);
-    }
-}
-
-.plugin-slot {
-    display: grid;
-    grid-template-columns: 1.2rem 1.75rem minmax(0, 1fr) 1.5rem;
-    align-items: center;
-    padding: $padding-sm;
-    border-radius: $border-radius;
-    cursor: grab;
-
-    @include ring($border-color);
-
-    &:hover,
-    &.selected {
-        background: $raised-color;
-    }
-
-    &.selected {
-        @include ring($link-color);
-    }
-
-    &.bypassed {
-        opacity: 0.55;
-    }
-
-    &.dragging {
-        @include carried;
-    }
-
-    &.pre-fader {
-        background: theme.alpha($danger-color, 8%);
-    }
-
-    &.post-fader {
-        background: theme.alpha($success-color, 8%);
-    }
-
-    &.pre-fader:hover,
-    &.pre-fader.selected {
-        background: theme.alpha($danger-color, 16%);
-    }
-
-    &.post-fader:hover,
-    &.post-fader.selected {
-        background: theme.alpha($success-color, 16%);
-    }
-
-    &:active {
-        cursor: grabbing;
-    }
-}
-
-.plugin-grip {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: grab;
-    user-select: none;
-
-    .icon {
-        height: 1em;
-        --icon-color: #{theme.sink($heading-color, 30%)};
-    }
-}
-
-.plugin-fader {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    align-items: center;
-    gap: $padding-sm;
-    color: $heading-color;
-
-    @include control-height($property: min-height);
-
-    font-size: $font-size-sm;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-}
-
-.plugin-fader-line {
-    height: 2px;
-    background: theme.alpha($heading-color, 55%);
-}
-
-.plugin-fader-label {
-    display: flex;
-    align-items: center;
-    gap: $padding-sm;
-
-    .icon {
-        height: 1em;
-    }
-}
-
-.plugin-name {
-    display: flex;
-    align-items: center;
-    gap: $padding-sm;
-    min-width: 0;
-}
-
-.plugin-kind-icon {
-    flex: 0 0 auto;
-    height: 1em;
-}
-
-.plugin-name-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .plugin-power,
@@ -253,35 +51,6 @@
     --icon-color: #{$danger-color};
 }
 
-.plugin-adds {
-    display: flex;
-    gap: $padding-sm;
-}
-
-.btn.plugin-add {
-    flex: 1 1 auto;
-    padding: $padding-sm $padding;
-    font-size: $font-size-detail;
-
-    .icon {
-        flex: 0 0 auto;
-        height: 50%;
-    }
-}
-
-.plugin-add {
-    &.active {
-        background: theme.alpha($primary-color, 22%);
-        color: $primary-color;
-
-        @include ring($primary-color);
-
-        .icon {
-            --icon-color: #{$primary-color};
-        }
-    }
-}
-
 .plugin-picker {
     min-width: 11rem;
 }
@@ -304,20 +73,6 @@
     flex-direction: column;
     gap: $padding;
     min-width: 0;
-}
-
-.plugin-editor-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: $padding;
-}
-
-.plugin-editor-head h5 {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .plugin-sidechain {
@@ -650,10 +405,6 @@
 }
 
 @media (max-width: 42rem) {
-    .plugin-window {
-        grid-template-columns: 1fr;
-    }
-
     .transfer {
         grid-template-columns: minmax(0, 1fr);
         row-gap: $padding;
@@ -668,11 +419,4 @@
         margin-left: 0;
         justify-self: center;
     }
-}
-
-.plugin-chains.dragging .plugin-drop-zone.target.copying {
-    outline-style: solid;
-    outline-color: $primary-color;
-
-    @include ring($primary-color);
 }

@@ -1,4 +1,5 @@
-//! The plugin window: a host's signal-flow chain, and the controls of one slot.
+//! One plugin's own editor: its parameters and whatever it has to show for
+//! itself. The chain rail that puts a plugin here lives on the strip itself.
 
 use api::{
     ChainHost, Direction, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain, Style,
@@ -11,14 +12,14 @@ use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
-    Channel, Choice, ControlAddress, PluginOutsWatch, PluginPicker, SampleSource, Select, Slider,
-    Switch, TapSelect, plugin_curve, plugin_icon, tap_glyph,
+    Channel, Choice, ControlAddress, PluginOutsWatch, SampleSource, Select, Slider, Switch,
+    TapSelect, plugin_curve, tap_glyph,
 };
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{Carry, ContextMenu, OpenWindows, Over, RoutingFilter, SizeWatch};
+use crate::ui::{ContextMenu, OpenWindows, RoutingFilter};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -53,29 +54,10 @@ struct Listeners {
     pointerdown: Closure<dyn FnMut(PointerEvent)>,
 }
 
-/// How narrow the window has to get before the chain goes on top. What is left
-/// of a squeezed settings column is not a slot you can work on, and the slot is
-/// what the window is open for.
-const NARROW_BELOW: f64 = 34.0 * 16.0;
-
 pub(crate) enum Msg {
     Changed,
     SetL10n(L10n),
-    SetNarrow(bool),
     SetSamples(GlobalSamples),
-    Select(PluginId),
-    ToggleAddMode,
-    OpenAdd(Insertion, u32),
-    CloseAdd,
-    Add(PluginKind),
-    Remove(PluginId),
-    BeginDrag(PluginId),
-    EndDrag,
-    HoverDrop(Over),
-    LeaveDrop(Insertion, u32),
-    Drop(Over),
-    SetCarry(Carry),
-    SetEnabled(PluginId, bool),
     SetParam(PluginId, &'static ParamDesc, f32),
     SetSidechain(PluginId, Sidechain),
     SetSidechainTap(PluginId, Insertion),
@@ -94,14 +76,6 @@ pub(crate) enum Msg {
     SetOpenWindows(OpenWindows),
 }
 
-/// Which half of a host's chain a window is showing.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PluginsMode {
-    #[default]
-    Chain,
-    Editor,
-}
-
 /// What a parameter's row carries beyond the parameter itself.
 #[derive(Default)]
 struct Extra {
@@ -111,13 +85,8 @@ struct Extra {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    #[prop_or_default]
-    pub(crate) mode: PluginsMode,
     pub(crate) host: ChainHost,
-    #[prop_or_default]
-    pub(crate) focus: Option<PluginId>,
-    #[prop_or_default]
-    pub(crate) onselect: Callback<Option<PluginId>>,
+    pub(crate) focus: PluginId,
     #[prop_or_default]
     pub(crate) section: Option<Section>,
     #[prop_or_default]
@@ -132,21 +101,13 @@ pub(crate) struct Plugins {
     _l10n_handle: ContextHandle<L10n>,
     samples: GlobalSamples,
     _samples_handle: ContextHandle<GlobalSamples>,
-    selected: Option<PluginId>,
-    carry: Carry,
-    _carry_handle: ContextHandle<Carry>,
+    selected: PluginId,
     windows: OpenWindows,
     _windows_handle: ContextHandle<OpenWindows>,
-    drop_target: Option<Over>,
-    add_mode: bool,
-    adding: Option<(Insertion, u32)>,
-    add_anchor: NodeRef,
     section: Section,
     sidechain_open: bool,
     sidechain_anchor: NodeRef,
     root: NodeRef,
-    width: SizeWatch,
-    narrow: bool,
     active: bool,
     listeners: Option<Listeners>,
 }
@@ -173,11 +134,6 @@ impl Component for Plugins {
             .context(ctx.link().callback(Msg::SetSamples))
             .expect_throw("missing global samples");
 
-        let (carry, _carry_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetCarry))
-            .expect_throw("missing carry");
-
         let (windows, _windows_handle) = ctx
             .link()
             .context(ctx.link().callback(Msg::SetOpenWindows))
@@ -192,34 +148,24 @@ impl Component for Plugins {
             samples,
             _samples_handle,
             selected: ctx.props().focus,
-            carry,
-            _carry_handle,
             windows,
             _windows_handle,
-            drop_target: None,
-            add_mode: false,
-            adding: None,
-            add_anchor: NodeRef::default(),
             section: ctx.props().section.unwrap_or(Section::HighPass),
             sidechain_open: false,
             sidechain_anchor: NodeRef::default(),
             root: NodeRef::default(),
-            width: SizeWatch::new(),
-            narrow: false,
             active: false,
             listeners: None,
         }
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        if ctx.props().focus != old.focus
-            && let Some(plugin_id) = ctx.props().focus
-        {
-            if self.selected != Some(plugin_id) {
+        if ctx.props().focus != old.focus {
+            if self.selected != ctx.props().focus {
                 self.set_section(ctx, ctx.props().section.unwrap_or(Section::HighPass));
             }
 
-            self.selected = Some(plugin_id);
+            self.selected = ctx.props().focus;
         }
 
         if ctx.props().section != old.section
@@ -232,12 +178,6 @@ impl Component for Plugins {
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
-        self.width.observe(
-            &self.root,
-            NARROW_BELOW,
-            ctx.link().callback(Msg::SetNarrow),
-        );
-
         if !first_render {
             return;
         }
@@ -272,8 +212,6 @@ impl Component for Plugins {
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
-        self.width.disconnect();
-
         let (Some(listeners), Some(document)) = (self.listeners.take(), document()) else {
             return;
         };
@@ -298,125 +236,13 @@ impl Component for Plugins {
                 self.l10n = l10n;
                 true
             }
-            Msg::SetNarrow(narrow) => {
-                if self.narrow == narrow {
-                    return false;
-                }
-
-                self.narrow = narrow;
-                true
-            }
             Msg::SetSamples(samples) => {
                 self.samples = samples;
-                true
-            }
-            Msg::Select(plugin_id) => {
-                if self.selected != Some(plugin_id) {
-                    self.set_section(ctx, Section::HighPass);
-                }
-
-                self.selected = Some(plugin_id);
-                self.active = true;
-                ctx.props().onselect.emit(self.selected);
-
-                self.windows.open_at(host, plugin_id);
                 true
             }
             Msg::SetOpenWindows(windows) => {
                 self.windows = windows;
                 false
-            }
-            Msg::ToggleAddMode => {
-                self.add_mode = !self.add_mode;
-                self.adding = None;
-                true
-            }
-            Msg::OpenAdd(insertion, position) => {
-                self.adding = Some((insertion.to_chain(), position));
-                true
-            }
-            Msg::CloseAdd => self.adding.take().is_some(),
-            Msg::Add(kind) => {
-                let Some((insertion, position)) = self.adding.take() else {
-                    return false;
-                };
-
-                self.add_mode = false;
-                self.global.add_plugin(host, kind, insertion, position);
-                true
-            }
-            Msg::Remove(plugin_id) => {
-                if self.selected == Some(plugin_id) {
-                    self.selected = None;
-                    ctx.props().onselect.emit(None);
-                }
-
-                self.global.remove_plugin(host, plugin_id);
-                true
-            }
-            Msg::SetCarry(carry) => {
-                if !carry.is_carrying() {
-                    self.drop_target = None;
-                }
-
-                self.carry = carry;
-                true
-            }
-            Msg::BeginDrag(plugin_id) => {
-                self.drop_target = None;
-                self.carry.take_up(host, plugin_id);
-                false
-            }
-            Msg::EndDrag => {
-                self.drop_target = None;
-                self.carry.put_down();
-                false
-            }
-            Msg::HoverDrop(over) => {
-                if !self.carry.is_carrying() {
-                    return false;
-                }
-
-                if self.drop_target == Some(over) {
-                    return false;
-                }
-
-                self.drop_target = Some(over);
-                true
-            }
-            Msg::LeaveDrop(insertion, position) => {
-                let left = self
-                    .drop_target
-                    .is_some_and(|over| over.is_at(insertion, position));
-
-                if !left {
-                    return false;
-                }
-
-                self.drop_target = None;
-                true
-            }
-            Msg::Drop(over) => {
-                let Some(carried) = self.carry.get() else {
-                    return false;
-                };
-
-                self.drop_target = None;
-                self.carry.put_down();
-
-                self.global.place_plugin(
-                    carried.from,
-                    carried.plugin_id,
-                    host,
-                    over.insertion,
-                    over.position,
-                    over.transfer,
-                );
-                true
-            }
-            Msg::SetEnabled(plugin_id, enabled) => {
-                self.global.set_plugin_enabled(host, plugin_id, enabled);
-                true
             }
             Msg::SetParam(plugin_id, param, value) => {
                 self.set_param(ctx, plugin_id, param, value);
@@ -539,13 +365,6 @@ impl Component for Plugins {
                     return false;
                 }
 
-                if event.key() == "Escape" && self.add_mode {
-                    event.prevent_default();
-                    self.add_mode = false;
-                    self.adding = None;
-                    return true;
-                }
-
                 let Some(plugin) = self.editing(ctx, host) else {
                     return false;
                 };
@@ -567,93 +386,16 @@ impl Component for Plugins {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let host = ctx.props().host;
-        let plugins = self.global.plugins().borrow();
         let selected = self.editing(ctx, host);
 
-        if let PluginsMode::Editor = ctx.props().mode {
-            return html! {
-                <div
-                    class={classes!("plugin-window", "plugin-editor-only",
-                        self.narrow.then_some("plugin-narrow"))}
-                    ref={self.root.clone()}
-                >
-                    { match selected.as_ref() {
-                        Some(plugin) => self.editor(ctx, plugin),
-                        None => html! {
-                            <div class="plugin-empty">{self.l10n.text("fx-gone")}</div>
-                        },
-                    } }
-                </div>
-            };
-        }
-
-        let side = |insertion: Insertion| {
-            let mut nodes = vec![self.drop_zone(ctx, insertion, 0)];
-
-            for (index, plugin) in plugins.at(host, insertion).enumerate() {
-                nodes.push(self.slot(ctx, plugin, selected.as_ref()));
-                nodes.push(self.drop_zone(ctx, insertion, (index + 1) as u32));
-            }
-
-            nodes
-        };
-
-        let add = html! {
-            <button
-                class={classes!("btn", "plugin-add", self.add_mode.then_some("active"))}
-                data-test="plugin-add"
-                aria-pressed={self.add_mode.to_string()}
-                onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleAddMode)}
-                title={self.l10n.text(if self.add_mode {
-                    "fx-add-cancel-hint"
-                } else {
-                    "fx-add-hint"
-                })}
-            >
-                <span class={classes!("icon", if self.add_mode { "x-mark" } else { "plus" })}
-                    aria-hidden="true" />
-                <span>{self.l10n.text(if self.add_mode { "cancel" } else { "fx-add" })}</span>
-            </button>
-        };
-
-        let picker = self.adding.map(|(insertion, _)| {
-            html! {
-                <PluginPicker
-                    anchor={self.add_anchor.clone()}
-                    l10n={self.l10n.clone()}
-                    {insertion}
-                    on_close={ctx.link().callback(|()| Msg::CloseAdd)}
-                    on_pick={ctx.link().callback(Msg::Add)}
-                />
-            }
-        });
-
         html! {
-            <div
-                class={classes!("plugin-window", "plugin-chain-only",
-                    self.narrow.then_some("plugin-narrow"))}
-                ref={self.root.clone()}
-            >
-                <div class={classes!(
-                    "plugin-chains",
-                    self.carry.is_carrying().then_some("dragging"),
-                    self.add_mode.then_some("adding"),
-                )}>
-                    <ol class="plugin-slots">
-                        { for side(Insertion::PreFader) }
-                        <li class="plugin-fader" aria-label="Fader">
-                            <span class="plugin-fader-line" />
-                            <span class="plugin-fader-label">
-                                <span class="icon adjustments-vertical" aria-hidden="true" />
-                                {self.l10n.text("fx-fader")}
-                            </span>
-                            <span class="plugin-fader-line" />
-                        </li>
-                        { for side(Insertion::PostFader) }
-                    </ol>
-                    <div class="plugin-adds">{add}</div>
-                    {picker}
-                </div>
+            <div class="plugin-window" ref={self.root.clone()}>
+                { match selected.as_ref() {
+                    Some(plugin) => self.editor(ctx, plugin),
+                    None => html! {
+                        <div class="plugin-empty">{self.l10n.text("fx-gone")}</div>
+                    },
+                } }
             </div>
         }
     }
@@ -673,22 +415,12 @@ impl Plugins {
 
     /// The plugin whose controls are on screen.
     fn editing(&self, ctx: &Context<Self>, host: ChainHost) -> Option<Plugin> {
-        let plugins = self.global.plugins().borrow();
-
-        if let PluginsMode::Editor = ctx.props().mode {
-            return plugins
-                .chain(host)
-                .iter()
-                .find(|p| Some(p.id) == ctx.props().focus)
-                .cloned();
-        }
-
-        plugins
+        self.global
+            .plugins()
+            .borrow()
             .chain(host)
             .iter()
-            .find(|p| Some(p.id) == self.selected)
-            .or_else(|| plugins.at(host, Insertion::PreFader).next())
-            .or_else(|| plugins.at(host, Insertion::PostFader).next())
+            .find(|p| p.id == ctx.props().focus)
             .cloned()
     }
 
@@ -737,147 +469,6 @@ impl Plugins {
 }
 
 impl Plugins {
-    /// One addressable gap in a side of the signal-flow chain.
-    fn drop_zone(&self, ctx: &Context<Self>, insertion: Insertion, position: u32) -> Html {
-        let target = (insertion.to_chain(), position);
-        let ondragover = ctx.link().callback(move |event: DragEvent| {
-            event.prevent_default();
-
-            let over = Over::of(&event, insertion, position);
-
-            if let Some(data) = event.data_transfer() {
-                data.set_drop_effect(over.drop_effect());
-            }
-
-            Msg::HoverDrop(over)
-        });
-        let ondragleave = ctx
-            .link()
-            .callback(move |_: DragEvent| Msg::LeaveDrop(insertion, position));
-        let ondrop = ctx.link().callback(move |event: DragEvent| {
-            event.prevent_default();
-            event.stop_propagation();
-            Msg::Drop(Over::of(&event, insertion, position))
-        });
-
-        let picking = self.adding == Some(target);
-        let aimed = self
-            .drop_target
-            .filter(|over| over.is_at(insertion, position));
-        let onclick = ctx
-            .link()
-            .callback(move |_: MouseEvent| Msg::OpenAdd(insertion, position));
-
-        html! {
-            <li
-                class={classes!(
-                    "plugin-drop-zone",
-                    insertion.is_post_fader().then_some("post-fader"),
-                    (!insertion.is_post_fader()).then_some("pre-fader"),
-                    aimed.map(|_| "target"),
-                    aimed
-                        .filter(|over| over.transfer == api::Transfer::Copy)
-                        .map(|_| "copying"),
-                    picking.then_some("picking"),
-                )}
-                ref={if picking { self.add_anchor.clone() } else { Default::default() }}
-                {ondragover}
-                {ondragleave}
-                {ondrop}
-                {onclick}
-                data-test="plugin-drop-zone"
-                title={self.l10n.text("fx-add-here")}
-            >
-                <span class="icon plus plugin-drop-add" aria-hidden="true" />
-            </li>
-        }
-    }
-
-    /// One row in a chain: its name, whether it is engaged, and how to move it.
-    fn slot(&self, ctx: &Context<Self>, plugin: &Plugin, selected: Option<&Plugin>) -> Html {
-        let id = plugin.id;
-        let link = ctx.link();
-
-        let is_selected = selected.is_some_and(|s| s.id == id);
-        let enabled = plugin.enabled;
-
-        let lifted = self
-            .carry
-            .get()
-            .filter(|c| c.from == ctx.props().host)
-            .map(|c| c.plugin_id);
-
-        let post_fader = plugin.insertion.is_post_fader();
-        let class = classes!(
-            "plugin-slot",
-            post_fader.then_some("post-fader"),
-            (!post_fader).then_some("pre-fader"),
-            is_selected.then_some("selected"),
-            (!enabled).then_some("bypassed"),
-            (lifted == Some(id)).then_some("dragging"),
-        );
-
-        let onselect = link.callback(move |_: MouseEvent| Msg::Select(id));
-        let ondragstart = link.callback(move |event: DragEvent| {
-            if let Some(transfer) = event.data_transfer() {
-                transfer.set_effect_allowed("copyMove");
-                let _ = transfer.set_data("text/plain", "effect");
-            }
-
-            Msg::BeginDrag(id)
-        });
-        let ondragend = link.callback(|_: DragEvent| Msg::EndDrag);
-        let ontoggle = link.callback(move |e: MouseEvent| {
-            e.stop_propagation();
-            Msg::SetEnabled(id, !enabled)
-        });
-        let onremove = link.callback(move |e: MouseEvent| {
-            e.stop_propagation();
-            Msg::Remove(id)
-        });
-
-        let power = ControlAddress::Plugin {
-            host: ctx.props().host,
-            plugin: id,
-            control: api::PluginControl::Enabled,
-        };
-
-        html! {
-            <li
-                {class}
-                onclick={onselect}
-                draggable="true"
-                {ondragstart}
-                {ondragend}
-                data-test="plugin-slot"
-                data-kind={plugin.kind.short()}
-                title={self.l10n.text("fx-slot-hint")}
-            >
-                <span class="plugin-grip" aria-hidden="true">
-                    <span class="icon bars-3" />
-                </span>
-                <button
-                    class="plugin-power"
-                    onclick={ontoggle}
-                    data-control={power.to_string()}
-                    title={self.l10n.text(if enabled { "fx-bypass" } else { "fx-engage" })}
-                >
-                    <span class="icon power" />
-                </button>
-                <span class="plugin-name">
-                    <span
-                        class={classes!("icon", "plugin-kind-icon", plugin_icon(plugin.kind))}
-                        aria-hidden="true"
-                    />
-                    <span class="plugin-name-text">{plugin.kind.label()}</span>
-                </span>
-                <button class="plugin-remove" onclick={onremove} title={self.l10n.text("config-remove")}>
-                    <span class="icon trash" />
-                </button>
-            </li>
-        }
-    }
-
     /// The controls for one plugin, plus whatever it has to show for itself.
     fn editor(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
         let id = plugin.id;
@@ -951,17 +542,8 @@ impl Plugins {
             }
         };
 
-        let head = matches!(ctx.props().mode, PluginsMode::Chain).then(|| {
-            html! {
-                <header class="plugin-editor-head">
-                    <h5>{plugin.kind.label()}</h5>
-                </header>
-            }
-        });
-
         html! {
             <div class="plugin-editor" data-test="plugin-editor">
-                {head}
                 {self.chain_output(ctx, plugin)}
                 {body}
                 {self.outs_panel(ctx, plugin)}
