@@ -454,7 +454,7 @@ pub(crate) fn AddressField(props: &Props) -> Html {
     let anchor = use_node_ref();
 
     html! {
-        <span class="segmented address-field">
+        <span class="segmented">
             <input
                 type="text"
                 class={classes!(

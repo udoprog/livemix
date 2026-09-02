@@ -443,7 +443,7 @@ impl Component for MidiMappings {
                         if let Some(why) = self.deaf(&mapping) {
                             <button
                                 type="button"
-                                class="btn btn-bare"
+                                class="btn"
                                 data-test="midi-deaf"
                                 title={self.l10n.text(why)}
                                 onclick={link.callback(|_: MouseEvent| Msg::ShowController)}

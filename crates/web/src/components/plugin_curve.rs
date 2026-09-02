@@ -545,7 +545,6 @@ struct DynamicsLevelProps {
 fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     let class = classes!(
         "meter",
-        "transfer-level",
         props.reverse.then_some("reverse"),
         props.prominent.then_some("transfer-level-prominent"),
     );

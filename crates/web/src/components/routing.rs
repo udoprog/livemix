@@ -437,7 +437,7 @@ fn side_name(side: Direction) -> &'static str {
 /// on its head, and an effect's line beside it does carry one, so a cell without
 /// the room is a different shape from its neighbour.
 fn ellipsis_void() -> Html {
-    html! { <span class="matrix-open matrix-open-void" aria-hidden="true" /> }
+    html! { <span class="matrix-open" aria-hidden="true" /> }
 }
 
 /// An empty cell in the column of run heads, and one in the column of names.
@@ -2728,7 +2728,7 @@ impl Routing {
                     </span>
                     {signals()}
                 </div>
-                <div class="matrix-filter-set matrix-filter-set-internal">
+                <div class="matrix-filter-set">
                     {for RoutingKind::ALL
                         .into_iter()
                         .filter(|&which| {

@@ -601,7 +601,7 @@ impl MidiMonitor {
                 data-subject={subject_key(device)}
                 key={subject_key(device)}
             >
-                <div class="columns columns-center">
+                <div class="columns">
                     <button
                         type="button"
                         class={classes!("midi-source-head", "fill", only.then_some("active"))}
@@ -766,7 +766,7 @@ impl MidiMonitor {
                         key={id.to_string()}
                     >
                         {label}
-                        <span class="form-value columns columns-center">
+                        <span class="form-value columns">
                             <span class="form-hint fill">{self.l10n.text(hint)}</span>
                             {detach}
                         </span>
@@ -779,7 +779,7 @@ impl MidiMonitor {
 
         html! {
             <div class="midi-devices" data-test="midi-devices">
-                <div class="columns midi-devices-head">
+                <div class="columns">
                     <h3 class="form-heading fill">{self.l10n.text("midi-devices-title")}</h3>
 
                 </div>

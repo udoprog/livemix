@@ -170,7 +170,7 @@ impl Tracks {
         let config = self.global.tracks_config();
 
         let tools = html! {
-            <span class="segmented tracks-tools" data-test="tracks-tools">
+            <span class="segmented" data-test="tracks-tools">
                 {for [
                     (Tool::Hand, "tool-hand", "hand-raised", "tracks-tool-hand"),
                     (Tool::Cut, "tool-cut", "scissors", "tracks-tool-cut"),

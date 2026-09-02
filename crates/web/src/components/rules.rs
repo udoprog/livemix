@@ -385,7 +385,7 @@ impl Rules {
 
         html! {
             <div class={classes!("rows", "rules-section", (!present).then_some("absent"))}>
-                <div class="columns columns-center">
+                <div class="columns">
                     <Channel
                         class="rules-port"
                         {style}
@@ -500,7 +500,7 @@ impl Rules {
 
         html! {
             <div class="rows rules-rule">
-                <div class="columns columns-center">
+                <div class="columns">
                     <input
                         class={classes!("input-text", "input-rule", parsed.is_err().then_some("invalid"))}
                         type="text"
