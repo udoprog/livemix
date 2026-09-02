@@ -1482,11 +1482,17 @@ done and would be cheap to pick up.
   |---|---|---|
   | `worktree-cut-tool` | 2 | *Cut takes with a razor rather than only at the playhead*, *Let the razor cut from the ruler too* |
   | `worktree-routing-tweaks` | 2 | *Say what a line carries, and reach a rule from the line it holds*, *Stand a turned line's press at the foot of its band* |
-  | `help-watch-midi` | 1 | *Say how to watch a channel's MIDI traffic* - the `help` worktree sits on it |
+  | ~~`help-watch-midi`~~ | - | **Merged and deleted 2026-09-03**; its one commit was already on main as `52a61d56` |
 
   Last touched three to four days ago. **This is the user's to settle, not a
   worker's**: whether each is finished and wants merging, abandoned, or still
   in progress.
+
+  **Checked again 2026-09-03, and only `worktree-routing-tweaks` is still a
+  live question.** `help-watch-midi` is gone with the worktrees. `worktree-cut-tool`
+  is settled below as superseded and wants deleting rather than merging. Both
+  survivors read **2 ahead, 207 behind**, so whatever is done with them is a
+  replay onto a tree that has moved a long way, not a merge.
 
   **All three already conflict with `main`, and it is not the day's merges that
   did it** - checked both ways, they conflicted against `690d9f00` before any of
