@@ -19,6 +19,13 @@ use protocol::id;
 use slab::Slab;
 use tracing::Level;
 
+/// Mappings [`File::drop`] has released. An address cannot answer this: the
+/// moment one is unmapped another thread may map the same page, which is what
+/// made asking `/proc/self/maps` flake.
+#[cfg(test)]
+pub(crate) static UNMAPPED: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(0);
+
 #[derive(Debug)]
 #[allow(unused)]
 pub(crate) struct File {
@@ -43,6 +50,11 @@ impl Drop for File {
         // SAFETY: the base mapping `Memory::insert` made, dropped only once
         // `users` says every view derived from it has gone.
         let failed = unsafe { libc::munmap(region.ptr.as_ptr().cast(), region.size) == -1 };
+
+        #[cfg(test)]
+        if !failed {
+            UNMAPPED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
 
         if failed {
             tracing::error!(
@@ -632,38 +644,19 @@ mod tests {
     use std::io;
     use std::os::fd::{FromRawFd, OwnedFd};
     use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
 
     use protocol::{flags, id};
 
-    use super::Memory;
+    use super::{Memory, UNMAPPED};
 
-    /// `/proc/self/maps` is process-wide and the kernel builds its snapshot a
-    /// piece at a time, so a map or unmap on another thread can drop lines from
-    /// it. Anything reading it takes this first.
-    static MAPS: Mutex<()> = Mutex::new(());
+    /// [`UNMAPPED`] counts the whole process, so a test reading it either side
+    /// of an operation has to be the only one doing so.
+    static COUNTING: Mutex<()> = Mutex::new(());
 
-    /// Whether this process still has `addr` mapped.
-    fn is_mapped(addr: usize) -> bool {
-        let maps = std::fs::read_to_string("/proc/self/maps").expect("reading /proc/self/maps");
-
-        maps.lines().any(|line| {
-            let Some((range, _)) = line.split_once(' ') else {
-                return false;
-            };
-
-            let Some((start, end)) = range.split_once('-') else {
-                return false;
-            };
-
-            let (Ok(start), Ok(end)) = (
-                usize::from_str_radix(start, 16),
-                usize::from_str_radix(end, 16),
-            ) else {
-                return false;
-            };
-
-            (start..end).contains(&addr)
-        })
+    /// How many mappings have been released so far.
+    fn unmapped() -> usize {
+        UNMAPPED.load(Ordering::Relaxed)
     }
 
     /// A memfd of `size` bytes, as the server would hand one over.
@@ -680,7 +673,7 @@ mod tests {
     /// unmapped until this landed, so every `AddMem` leaked its whole mapping.
     #[test]
     fn freeing_a_region_unmaps_it() {
-        let _maps = MAPS.lock().unwrap_or_else(|e| e.into_inner());
+        let _counting = COUNTING.lock().unwrap_or_else(|e| e.into_inner());
         let mut memory = Memory::new();
 
         memory
@@ -693,21 +686,24 @@ mod tests {
             .unwrap();
 
         let region = memory.map(1, 0, 4096).unwrap();
-        let addr = region.as_ptr() as usize;
 
-        assert!(is_mapped(addr));
+        let before = unmapped();
 
         memory.remove(1);
         memory.free(region);
 
-        assert!(!is_mapped(addr), "still mapped after its last user went");
+        assert_eq!(
+            unmapped(),
+            before + 1,
+            "the last user went and nothing was unmapped"
+        );
     }
 
     /// **A mapping outlives every view of it**, which is what keeps the audio
     /// thread from reading a region that has gone out from under it.
     #[test]
     fn a_mapping_waits_for_its_last_user() {
-        let _maps = MAPS.lock().unwrap_or_else(|e| e.into_inner());
+        let _counting = COUNTING.lock().unwrap_or_else(|e| e.into_inner());
         let mut memory = Memory::new();
 
         memory
@@ -721,15 +717,16 @@ mod tests {
 
         let a = memory.map(1, 0, 1024).unwrap();
         let b = memory.map(1, 1024, 1024).unwrap();
-        let addr = a.as_ptr() as usize;
+
+        let before = unmapped();
 
         memory.remove(1);
         memory.free(a);
 
-        assert!(is_mapped(addr), "unmapped while a view was still held");
+        assert_eq!(unmapped(), before, "unmapped while a view was still held");
 
         memory.free(b);
 
-        assert!(!is_mapped(addr));
+        assert_eq!(unmapped(), before + 1, "the last view went and it stayed");
     }
 }
