@@ -8,7 +8,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::midi_devices::{self};
-use crate::components::{ControllerMenu, controllers, mcu, midi_mappings};
+use crate::components::{ControllerMenu, Toggle, controllers, mcu, midi_mappings};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{OpenWindows, Ticker, WindowKind};
@@ -404,65 +404,67 @@ impl Component for MidiMonitor {
                     <span class="form-hint" data-test="midi-monitor-count">{count}</span>
                     {missed}
 
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", self.raw.then_some("active"))}
-                        data-test="midi-monitor-raw"
-                        aria-pressed={self.raw.to_string()}
+                    <Toggle
+                        class="toggle-bar"
+                        active={self.raw}
+                        pressed={self.raw}
                         disabled={speaking.is_empty()}
+                        test="midi-monitor-raw"
                         title={self.l10n.text("midi-monitor-raw-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::ToggleRaw)}
                     >
                         {self.l10n.text("midi-monitor-raw")}
-                    </button>
+                    </Toggle>
 
-                    <button
-                        type="button"
-                        class="form-toggle"
-                        data-test="midi-monitor-all"
+                    <Toggle
+                        class="toggle-bar"
                         disabled={self.only.is_none()}
+                        test="midi-monitor-all"
                         title={self.l10n.text("midi-monitor-all-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::Only(None))}
                     >
                         {self.l10n.text("midi-monitor-all")}
-                    </button>
+                    </Toggle>
 
-                    <button
-                        type="button"
-                        class="form-toggle"
-                        data-test="midi-monitor-clear"
+                    <Toggle
+                        class="toggle-bar"
                         disabled={self.events.is_empty()}
+                        test="midi-monitor-clear"
                         title={self.l10n.text("midi-monitor-clear-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::Clear)}
                     >
                         {self.l10n.text("midi-monitor-clear")}
-                    </button>
+                    </Toggle>
 
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", self.logging().then_some("active"))}
-                        data-test="midi-monitor-logging"
-                        aria-pressed={self.logging().to_string()}
+                    <Toggle
+                        class="toggle-bar"
+                        active={self.logging()}
+                        pressed={self.logging()}
+                        test="midi-monitor-logging"
                         title={self.l10n.text("midi-monitor-logging-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::ToggleLogging)}
                     >
                         {self.l10n.text("midi-monitor-logging")}
-                    </button>
+                    </Toggle>
 
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", self.follow.then_some("active"))}
-                        data-test="midi-monitor-follow"
-                        aria-pressed={self.follow.to_string()}
+                    <Toggle
+                        class="toggle-bar"
+                        active={self.follow}
+                        pressed={self.follow}
+                        test="midi-monitor-follow"
                         title={self.l10n.text("midi-monitor-follow-hint")}
                         onclick={link.callback({
                             let follow = self.follow;
                             move |_: MouseEvent| Msg::SetFollow(!follow)
                         })}
                     >
-                        <span class={classes!("icon", if self.follow { "pause" } else { "play" })} />
+                        <span class={classes!(
+                            "icon",
+                            "toggle-glyph",
+                            if self.follow { "pause" } else { "play" },
+                        )} />
                         <span>{self.l10n.text("midi-monitor-follow")}</span>
-                    </button>
+                    </Toggle>
                 </div>
 
                 <div

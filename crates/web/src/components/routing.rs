@@ -13,8 +13,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
-    ConfigTarget, Confirm, LineMeter, Meter, PluginOutsWatch, SampleSource, Toggle, controllers,
-    nodes,
+    ConfigTarget, Confirm, LineMeter, LinkToggle, Meter, PluginOutsWatch, SampleSource,
+    controllers, nodes,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
@@ -1816,7 +1816,7 @@ impl Routing {
                         data-test={cell.test()}
                         data-control={address(cell)}
                     >
-                        <Toggle
+                        <LinkToggle
                             {checked}
                             {by_rule}
                             {unadopted}
@@ -1833,7 +1833,7 @@ impl Routing {
                         data-test={cell.test()}
                         data-control={address(cell)}
                     >
-                        <Toggle {checked} onclick={self.press(ctx, cell)} />
+                        <LinkToggle {checked} onclick={self.press(ctx, cell)} />
                     </section>
                 }
             }

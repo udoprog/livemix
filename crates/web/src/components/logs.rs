@@ -10,7 +10,7 @@ use yew::prelude::*;
 use api::ConfigKey;
 
 use crate::Global;
-use crate::components::{Choice, Note, Select, TextInput};
+use crate::components::{Choice, Note, Select, TextInput, Toggle};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::Ticker;
@@ -286,20 +286,24 @@ impl Component for Logs {
                         onreset={link.callback(|()| Msg::SetSearch(String::new()))}
                     />
 
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", self.follow.then_some("active"))}
-                        data-test="logs-follow"
-                        aria-pressed={self.follow.to_string()}
+                    <Toggle
+                        class="toggle-bar"
+                        active={self.follow}
+                        pressed={self.follow}
+                        test="logs-follow"
                         title={self.l10n.text("logs-follow-hint")}
                         onclick={link.callback({
                             let follow = self.follow;
                             move |_: MouseEvent| Msg::SetFollow(!follow)
                         })}
                     >
-                        <span class={classes!("icon", if self.follow { "pause" } else { "play" })} />
+                        <span class={classes!(
+                            "icon",
+                            "toggle-glyph",
+                            if self.follow { "pause" } else { "play" },
+                        )} />
                         <span>{self.l10n.text("logs-follow")}</span>
-                    </button>
+                    </Toggle>
 
                     {self.folder(ctx)}
                 </div>
@@ -381,16 +385,15 @@ impl Logs {
         };
 
         html! {
-            <button
-                type="button"
-                class="form-toggle"
-                data-test="logs-folder"
+            <Toggle
+                class="toggle-bar"
+                test="logs-folder"
                 title={format!("{}\n{path}", self.l10n.text("logs-folder-hint"))}
                 onclick={ctx.link().callback(|_: MouseEvent| Msg::OpenFolder)}
             >
-                <span class="icon folder-open" aria-hidden="true" />
+                <span class="icon toggle-glyph folder-open" aria-hidden="true" />
                 <span>{self.l10n.text("logs-folder")}</span>
-            </button>
+            </Toggle>
         }
     }
 

@@ -137,18 +137,6 @@
     align-items: center;
     gap: $padding;
     flex: 0 0 auto;
-
-    .form-toggle {
-        flex: 0 0 auto;
-        display: inline-flex;
-        align-items: center;
-        gap: $text-gap-sm;
-        padding: 0 $padding;
-
-        .icon {
-            height: 1em;
-        }
-    }
 }
 
 @mixin row-action($primary: false) {

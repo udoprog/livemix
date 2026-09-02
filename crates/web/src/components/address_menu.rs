@@ -2,6 +2,7 @@
 
 use yew::prelude::*;
 
+use crate::components::Toggle;
 use crate::l10n::L10n;
 use crate::ui::ContextMenu;
 
@@ -72,16 +73,16 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
         let active = !*custom && address == props.host;
 
         html! {
-            <button
-                type="button"
-                class={classes!("form-toggle", active.then_some("active"))}
-                data-test={format!("{}-row", props.test)}
-                aria-pressed={active.to_string()}
+            <Toggle
+                class="segmented-row"
+                {active}
+                pressed={active}
+                test={format!("{}-row", props.test)}
                 onclick={pick(address.clone())}
             >
                 <span class="choice-lead">{name}</span>
                 <span>{address}</span>
-            </button>
+            </Toggle>
         }
     });
 
@@ -118,23 +119,27 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
             <div class="segmented-column segmented-table" data-test={format!("{}-menu", props.test)}>
                 { for choices }
 
-                <div class={classes!("form-toggle", custom.then_some("active"))}>
+                <toggle class={classes!(
+                    "toggle-field",
+                    "segmented-row",
+                    custom.then_some("active"),
+                )}>
                     <button
                         type="button"
-                        class="form-toggle-label"
+                        class="toggle-label"
                         aria-pressed={custom.to_string()}
                         onclick={oncustom}
                     >
                         {l10n.text("address-custom")}
                     </button>
                     <input
-                        class="input-text"
+                        class="input-text segmented-field"
                         type="text"
                         data-test={format!("{}-custom", props.test)}
                         {value}
                         onchange={ontype}
                     />
-                </div>
+                </toggle>
             </div>
         </ContextMenu>
     }

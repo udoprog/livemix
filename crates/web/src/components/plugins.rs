@@ -13,7 +13,7 @@ use yew::prelude::*;
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
     Channel, Choice, ControlAddress, PluginOutsWatch, SampleSource, Select, Slider, Switch,
-    TapSelect, plugin_curve, tap_glyph,
+    TapSelect, Toggle, plugin_curve, tap_glyph,
 };
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
@@ -656,16 +656,16 @@ impl Plugins {
                 let onclick = link.callback(move |_: MouseEvent| Msg::SetOutput(id, output));
 
                 html! {
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", active.then_some("active"))}
-                        aria-pressed={active.to_string()}
-                        data-test="plugin-output"
-                        data-output={output.to_string()}
+                    <Toggle
+                        class="segmented-item"
+                        {active}
+                        pressed={active}
+                        test="plugin-output"
+                        output={output.to_string()}
                         {onclick}
                     >
                         {out.name}
-                    </button>
+                    </Toggle>
                 }
             });
 
@@ -687,11 +687,10 @@ impl Plugins {
         html! {
             <div class="plugin-output">
                 {choice}
-                <button
-                    type="button"
-                    class={classes!("form-toggle", in_chain.then_some("active"))}
-                    data-test="plugin-in-chain"
-                    aria-pressed={in_chain.to_string()}
+                <Toggle
+                    active={in_chain}
+                    pressed={in_chain}
+                    test="plugin-in-chain"
                     title={self.l10n.text("routing-in-chain-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::ToggleInChain(id))}
                 >
@@ -701,7 +700,7 @@ impl Plugins {
                         "arrow-turn-down-right"
                     })} />
                     <span>{self.l10n.text("routing-in-chain")}</span>
-                </button>
+                </Toggle>
             </div>
         }
     }

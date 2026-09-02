@@ -3,7 +3,7 @@
 use yew::prelude::*;
 
 use crate::components::ControlAddress;
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, MenuItem};
 
 /// One answer a [`Select`] offers.
 #[derive(Clone, PartialEq)]
@@ -195,29 +195,26 @@ where
         let on_change = on_change.clone();
 
         html! {
-            <button
-                type="button"
+            <MenuItem
                 class={classes!(
-                    "form-toggle",
-                    choice.glyph.is_some().then_some("form-toggle-choice"),
-                    active.then_some("active"),
+                    choice.glyph.is_some().then_some("menu-choice"),
                     choice.live.then_some("live"),
                 )}
-                data-test="select-option"
-                data-choice={choice.key.clone()}
-                data-live={choice.live.then(|| "true".to_string())}
+                {active}
+                pressed={active}
+                test="select-option"
+                choice={choice.key.clone()}
                 title={choice.hint.clone()}
-                aria-pressed={active.to_string()}
-                onclick={move |_: MouseEvent| on_change.emit(value.clone())}
+                onclick={Callback::from(move |_: MouseEvent| on_change.emit(value.clone()))}
             >
                 {choice.glyph.clone()}
                 <span>{choice.label.clone()}</span>
-            </button>
+            </MenuItem>
         }
     };
 
     html! {
-        <div class="segmented-column">{ for options.iter().map(row) }</div>
+        <menu-group>{ for options.iter().map(row) }</menu-group>
     }
 }
 

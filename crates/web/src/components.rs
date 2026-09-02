@@ -67,8 +67,8 @@ pub(crate) mod nodes;
 /// What both matrices read the graph through; see the module's own note.
 pub(crate) mod graph;
 
-mod toggle;
-pub(crate) use self::toggle::Toggle;
+mod link_toggle;
+pub(crate) use self::link_toggle::LinkToggle;
 
 mod channel;
 pub(crate) use self::channel::{Channel, name_length};
@@ -118,7 +118,7 @@ pub(crate) use self::inspector::Inspector;
 
 mod config;
 pub(crate) use self::config::{
-    Config, ConfigTarget, insertion_choices, insertion_toggle, tap_glyph,
+    Config, ConfigTarget, insertion_choices, insertion_toggle, menu_tap_glyph, tap_glyph,
 };
 
 mod clock;
@@ -176,6 +176,9 @@ pub(crate) use self::swatch::Swatch;
 
 mod switch;
 pub(crate) use self::switch::Switch;
+
+mod toggle;
+pub(crate) use self::toggle::Toggle;
 
 mod select;
 pub(crate) use self::select::{Choice, Face, Select, choices, include_current};

@@ -1,50 +1,56 @@
+//! A press in a form that says whether something is on.
+
 use yew::prelude::*;
 
-use crate::l10n::L10n;
+use crate::ui::{press, said};
 
-/// An icon-based connection toggle used in the routing matrix in place of a
-/// native checkbox. A connected cell shows a link glyph in the primary colour;
-/// an empty cell shows a faint plus that brightens on hover.
 #[derive(Properties, PartialEq)]
-pub(crate) struct ToggleProps {
-    pub(crate) checked: bool,
-    pub(crate) onclick: Callback<()>,
+pub(crate) struct Props {
+    #[prop_or_default]
+    pub(crate) node_ref: NodeRef,
+    #[prop_or_default]
+    pub(crate) class: Classes,
+    #[prop_or_default]
+    pub(crate) active: bool,
+    #[prop_or_default]
+    pub(crate) disabled: bool,
+    #[prop_or_default]
+    pub(crate) pressed: Option<bool>,
+    #[prop_or_default]
+    pub(crate) test: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) title: Option<AttrValue>,
     #[prop_or_default]
-    pub(crate) by_rule: bool,
+    pub(crate) output: Option<AttrValue>,
     #[prop_or_default]
-    pub(crate) unadopted: bool,
+    pub(crate) onclick: Callback<MouseEvent>,
+    pub(crate) children: Html,
 }
 
+/// It is a `<toggle>` rather than a button so its text sizes against the form
+/// around it; the press, the focus stop and the keyboard activation a button
+/// gave for free are supplied here instead.
 #[function_component(Toggle)]
-pub(crate) fn toggle(props: &ToggleProps) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
-
-    let onclick = {
-        let onclick = props.onclick.clone();
-        Callback::from(move |_: MouseEvent| onclick.emit(()))
-    };
-
-    let (class, icon, default_title) = match (props.checked, props.by_rule, props.unadopted) {
-        (true, true, _) => ("link-toggle on by-rule", "icon bolt", "toggle-by-rule"),
-        (true, false, _) => ("link-toggle on", "icon link", "toggle-connected"),
-        (false, _, true) => (
-            "link-toggle unadopted",
-            "icon question-mark-circle",
-            "toggle-unadopted",
-        ),
-        (false, _, false) => ("link-toggle off", "icon plus", "toggle-disconnected"),
-    };
-
-    let title = props
-        .title
-        .clone()
-        .unwrap_or_else(|| AttrValue::from(l10n.text(default_title)));
+pub(crate) fn toggle(props: &Props) -> Html {
+    let live = !props.disabled;
 
     html! {
-        <div {class} {onclick} {title}>
-            <span class={icon} />
-        </div>
+        <toggle
+            ref={props.node_ref.clone()}
+            class={classes!(
+                props.class.clone(),
+                props.active.then_some("active"),
+                props.disabled.then_some("disabled"),
+            )}
+            tabindex="0"
+            data-test={props.test.clone()}
+            data-output={props.output.clone()}
+            title={props.title.clone()}
+            aria-pressed={props.pressed.map(said)}
+            onclick={live.then(|| props.onclick.clone())}
+            onkeydown={live.then(press)}
+        >
+            { props.children.clone() }
+        </toggle>
     }
 }

@@ -203,13 +203,13 @@ impl Component for ContextMenu {
                             if let Some(glyph) = &props.glyph {
                                 {glyph.clone()}
                             } else if let Some(ref icon) = props.icon {
-                                <span class={classes!("icon", icon)} />
+                                <span class={classes!("icon", "menu-glyph", icon)} />
                             }
 
-                            <span>{prompt}</span>
+                            <span class="menu-prompt">{prompt}</span>
 
                             if let Some(ref label) = props.label {
-                                <span>
+                                <span class="menu-prompt">
                                     <span class="focus">{label}</span>
                                     <span>{"?"}</span>
                                 </span>

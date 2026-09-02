@@ -8,7 +8,7 @@ use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
     ColorInput, Feeding, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey,
-    StripTarget, TextInput, controllers,
+    StripTarget, TextInput, Toggle, controllers,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
@@ -698,16 +698,20 @@ impl Mix {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
 
             html! {
-                <button
-                    type="button"
-                    class={classes!("form-toggle", shown.then_some("active"))}
-                    data-test={label}
-                    aria-pressed={shown.to_string()}
+                <Toggle
+                    class="toggle-bar"
+                    active={shown}
+                    pressed={shown}
+                    test={label}
                     {onclick}
                 >
-                    <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />
+                    <span class={classes!(
+                        "icon",
+                        "toggle-glyph",
+                        if shown { "eye" } else { "eye-slash" },
+                    )} />
                     <span>{self.l10n.text(label)}</span>
-                </button>
+                </Toggle>
             }
         };
 
@@ -723,15 +727,15 @@ impl Mix {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
 
             html! {
-                <button
-                    type="button"
-                    data-test={format!("page-size-{size}")}
-                    class={classes!("form-toggle", (config.page_size == size).then_some("active"))}
-                    aria-pressed={(config.page_size == size).to_string()}
+                <Toggle
+                    class="toggle-bar"
+                    test={format!("page-size-{size}")}
+                    active={config.page_size == size}
+                    pressed={config.page_size == size}
                     {onclick}
                 >
                     {label}
-                </button>
+                </Toggle>
             }
         });
 

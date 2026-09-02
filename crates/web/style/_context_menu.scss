@@ -49,19 +49,14 @@ menu-header {
     color: $light-text-color;
     font-size: $text-note;
 
-    > .icon,
-    > .tap {
-        height: 1.1em;
-    }
-
-    > span {
-        min-width: 0;
-        overflow-wrap: break-word;
-    }
-
     .focus {
         font-weight: bold;
     }
+}
+
+.menu-prompt {
+    min-width: 0;
+    overflow-wrap: break-word;
 }
 
 menu-group {
@@ -176,9 +171,32 @@ menu-item.menu-lead {
     flex: 1 1 auto;
 }
 
-.menu-glyph {
+menu-item.menu-choice {
+    gap: $text-gap-sm;
+    padding: $padding;
+
+    --menu-glyph: 1.5em;
+}
+
+// The answer that is happening now, which is not the same as the one the menu
+// is set to: a mapping may be reading a value nobody chose.
+menu-item.live {
+    outline: 2px solid $meter-midi-color;
+    outline-offset: -2px;
+}
+
+
+// How tall a glyph stands is the row's business, not the glyph's, and a menu
+// draws the same tap picture at two sizes. The row says which through a
+// property it hands down, so nothing here has to reach for a descendant.
+.menu-glyph,
+.menu-tap {
     flex: 0 0 auto;
-    height: 1.1em;
+    height: var(--menu-glyph, 1.1em);
+}
+
+.menu-tap {
+    --icon-color: currentColor;
 }
 
 menu-hint {
