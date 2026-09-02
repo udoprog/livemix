@@ -75,7 +75,9 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
 
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
 
-    driver.wait_texts(SENDS_TITLE, ["What Ch 1 feeds"]).await?;
+    driver
+        .wait_texts(SENDS_TITLE, ["What Ch 1 sends to"])
+        .await?;
     driver
         .wait_texts(By::XPath(ROUTE_NAMES), ["Ch 1", "main"])
         .await?;
@@ -87,7 +89,9 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(By::XPath(BUS_MENU), 0, "sends").await?;
 
-    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
+    driver
+        .wait_texts(SENDS_TITLE, ["What main sends to"])
+        .await?;
     driver
         .wait_count("strip[data-target-type='bus-output']", 1)
         .await?;
