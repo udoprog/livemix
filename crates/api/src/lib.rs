@@ -376,12 +376,6 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    pub type SetPluginInsertion;
-    impl Endpoint for SetPluginInsertion {
-        impl Request for SetPluginInsertionRequest;
-        type Response<'de> = Empty;
-    }
-
     pub type SetPluginSetting;
     impl Endpoint for SetPluginSetting {
         impl<'de> Request for SetPluginSettingRequest<'de>;
