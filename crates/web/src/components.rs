@@ -1,3 +1,6 @@
+mod toolbar;
+pub(crate) use self::toolbar::Toolbar;
+
 mod strip;
 pub(crate) use self::strip::{Flow, Strip, StripTarget, Wired};
 

@@ -1,0 +1,1863 @@
+//! The application root: the `App` component that owns the global state
+//! wiring and renders the workspace, and the messages that drive it.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
+
+use api::{BusId, ConfigKey, PortId, SessionId, TutorialConfig};
+use musli_web::web03::prelude::*;
+use yew::prelude::*;
+
+use crate::error::{Error, ErrorSink, Message, RcError};
+use crate::l10n::{L10n, Locale};
+use crate::state::{Change, Entry, GlobalTimings, Listener};
+use crate::theme::ThemeConfig;
+use crate::ui::{
+    Carried, Carry, OpenWindows, PortalHost, Press, Ticker, WindowKind, WindowManager,
+};
+
+use crate::components::Toolbar;
+use crate::components::{
+    AnalyzerConfig, ConfigTarget, ControlMenu, Drag, Feeding, Flow, Help, MeterConfig, MixConfigs,
+    MixView, MixViewId, StripKey, SurfaceConfigs, SurfaceId, SurfaceView,
+};
+
+use crate::{Fader, Global, GlobalSamples, Port};
+
+pub(crate) enum Msg {
+    WebSocketError(ws::Error),
+    ConnectionUpdate(ws::State),
+    StateUpdate(Result<ws::Packet<api::State>, ws::Error>),
+    OutputSamples(Result<ws::Packet<api::Samples>, ws::Error>),
+    Spectra(Result<ws::Packet<api::Spectra>, ws::Error>),
+    Error(Error),
+    ClearError,
+    SetLang(Locale),
+    SetCarried(Option<Carried>),
+    ShowTutorial(bool),
+    PressWindow((WindowKind, Press)),
+    SetOpenWindows(Rc<BTreeSet<WindowKind>>),
+    ConfigChanged,
+    MidiLearnChanged,
+    MidiLearnLapsed,
+    SetMixConfig(MixConfigs),
+    SetEditing(MixViewId, bool),
+    SetSurfaceConfig(SurfaceConfigs),
+    SetSurfaceEditing(SurfaceId, bool),
+    SetDrag(Option<Drag>),
+    JoinSession(SessionId),
+    ChannelOpen(Result<ws::Channel, ws::Error>),
+}
+
+impl From<ws::Error> for Msg {
+    #[inline]
+    fn from(error: ws::Error) -> Self {
+        Msg::WebSocketError(error)
+    }
+}
+
+/// Which part of the model an event touches.
+enum Changed {
+    Everything,
+    Port(Change<PortId>),
+    Order,
+    Bus(Change<BusId>),
+    Dca(Change<api::DcaId>),
+    Plugins(Change<api::ChainHost>),
+    Graph,
+    Sessions,
+    Joined,
+    Config(Change<ConfigKey>),
+    Clock,
+    Autostart,
+    Server,
+    Timings,
+    Track(Change<api::TrackId>),
+    Transport,
+    MidiLearn,
+    Peers,
+    SharedDevices,
+}
+
+impl Changed {
+    fn of(event: &api::StateEvent) -> Self {
+        match event {
+            api::StateEvent::Connected
+            | api::StateEvent::Started
+            | api::StateEvent::SessionStated => Changed::Everything,
+            api::StateEvent::PortUpdated(e) => Changed::Port(Change::One(e.port_id)),
+            api::StateEvent::RecordingUpdated(_) | api::StateEvent::RecordingRemoved(_) => {
+                Changed::Track(Change::All)
+            }
+            api::StateEvent::PortRemoved(e) => Changed::Port(Change::One(e.port_id)),
+            api::StateEvent::PortConfigUpdated(e) => Changed::Port(Change::One(e.port_id)),
+            api::StateEvent::BusUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
+            api::StateEvent::BusRemoved(e) => Changed::Bus(Change::One(e.bus_id)),
+            api::StateEvent::BusConfigUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
+            api::StateEvent::BusInputUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
+            api::StateEvent::BusOutputUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
+            api::StateEvent::PortOutputUpdated(e) => Changed::Port(Change::One(e.from_port)),
+            api::StateEvent::DcaUpdated(e) => Changed::Dca(Change::One(e.dca_id)),
+            api::StateEvent::DcaRemoved(e) => Changed::Dca(Change::One(e.dca_id)),
+            api::StateEvent::DcaConfigUpdated(e) => Changed::Dca(Change::One(e.dca_id)),
+            api::StateEvent::DcaAssigned(e) => Changed::Dca(Change::One(e.dca_id)),
+            api::StateEvent::PortsOrdered(..)
+            | api::StateEvent::BusesOrdered(..)
+            | api::StateEvent::DcasOrdered(..) => Changed::Order,
+            api::StateEvent::PluginUpdated(e) => Changed::Plugins(Change::One(e.host)),
+            api::StateEvent::PluginRemoved(e) => Changed::Plugins(Change::One(e.host)),
+            api::StateEvent::ConfigUpdated(e) => Changed::Config(Change::One(e.key)),
+            api::StateEvent::ConfigRemoved(e) => Changed::Config(Change::One(e.key)),
+            api::StateEvent::SessionUpdated(..)
+            | api::StateEvent::SessionConfigUpdated(..)
+            | api::StateEvent::SessionRemoved(..)
+            | api::StateEvent::SessionsPresence(..) => Changed::Sessions,
+            api::StateEvent::SessionJoined(..) => Changed::Joined,
+            api::StateEvent::GraphLinkUpdated(..)
+            | api::StateEvent::GraphLinkRemoved(..)
+            | api::StateEvent::GraphNodeUpdated(..)
+            | api::StateEvent::GraphNodeRemoved(..)
+            | api::StateEvent::GraphPortUpdated(..)
+            | api::StateEvent::GraphPortRemoved(..)
+            | api::StateEvent::ForeignLinksUpdated(..) => Changed::Graph,
+            api::StateEvent::MidiLearn(..) => Changed::MidiLearn,
+            api::StateEvent::Peers(..) => Changed::Peers,
+            api::StateEvent::SharedDevicesUpdated(..) => Changed::SharedDevices,
+            api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
+            api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
+            api::StateEvent::ServerUpdated(..) => Changed::Server,
+            api::StateEvent::TimingsUpdated(..)
+            | api::StateEvent::TimingsHistory(..)
+            | api::StateEvent::TimingsWindows(..)
+            | api::StateEvent::DevicesHealthUpdated(..) => Changed::Timings,
+            api::StateEvent::TrackUpdated(e) => Changed::Track(Change::One(e.track_id)),
+            api::StateEvent::TrackRemoved(e) => Changed::Track(Change::One(e.track_id)),
+            api::StateEvent::TrackConfigUpdated(e) => Changed::Track(Change::One(e.track_id)),
+            api::StateEvent::SnippetUpdated(e) => Changed::Track(Change::One(e.track_id)),
+            api::StateEvent::SnippetRemoved(e) => Changed::Track(Change::One(e.track_id)),
+            api::StateEvent::TracksOrdered(..) => Changed::Track(Change::All),
+            api::StateEvent::TransportUpdated(..) => Changed::Transport,
+        }
+    }
+
+    /// Wake whoever is watching the part that moved.
+    fn emit(self, global: &Global) {
+        match self {
+            Changed::Everything => {
+                global.port_changed(Change::All);
+                global.order_changed();
+                global.bus_changed(Change::All);
+                global.dca_changed(Change::All);
+                global.plugins_changed(Change::All);
+                global.graph_changed();
+                global.sessions_changed();
+                global.config_changed(Change::All);
+                global.clock_changed();
+                global.autostart_changed();
+                global.server_changed();
+                global.timings_changed();
+                global.track_changed(Change::All);
+                global.transport_changed();
+            }
+            Changed::Track(change) => global.track_changed(change),
+            Changed::Transport => global.transport_changed(),
+            Changed::Port(change) => global.port_changed(change),
+            Changed::Order => global.order_changed(),
+            Changed::Bus(change) => global.bus_changed(change),
+            Changed::Dca(change) => global.dca_changed(change),
+            Changed::Plugins(change) => global.plugins_changed(change),
+            Changed::Graph => global.graph_changed(),
+            Changed::Sessions => global.sessions_changed(),
+            Changed::Joined => {
+                global.sessions_changed();
+                global.config_changed(Change::All);
+            }
+            Changed::Config(change) => global.config_changed(change),
+            Changed::Clock => global.clock_changed(),
+            Changed::Autostart => global.autostart_changed(),
+            Changed::Server => global.server_changed(),
+            Changed::Timings => global.timings_changed(),
+            Changed::MidiLearn => global.midi_learn_changed(),
+            Changed::Peers => global.peers_changed(),
+            Changed::SharedDevices => global.shared_devices_changed(),
+        }
+    }
+}
+
+pub(crate) struct App {
+    service: ws::Service,
+    open_channel: ws::Request,
+    #[expect(dead_code, reason = "held so the connection state keeps arriving")]
+    state_listener: ws::StateListener,
+    #[expect(dead_code, reason = "held so the state broadcast keeps arriving")]
+    state_update: ws::Listener,
+    #[expect(dead_code, reason = "held so the output samples keep arriving")]
+    output_samples: ws::Listener,
+    #[expect(dead_code, reason = "held so the spectra keep arriving")]
+    spectra: ws::Listener,
+    #[expect(dead_code, reason = "held so config changes keep arriving")]
+    config: Listener<Change<ConfigKey>>,
+    #[expect(dead_code, reason = "held so MIDI learn changes keep arriving")]
+    midi_learn: Listener<()>,
+    midi_lapse: Option<Ticker>,
+    open: bool,
+    started: bool,
+    stated: bool,
+    ever_ready: bool,
+    bump_when_ready: bool,
+    error: Option<RcError>,
+    global: Global,
+    samples: GlobalSamples,
+    l10n: L10n,
+    errors: ErrorSink,
+    portal: PortalHost,
+    onclearerror: Callback<()>,
+    onsetlang: Callback<Locale>,
+    onwebsocketerror: Callback<ws::Error>,
+    onjoinsession: Callback<SessionId>,
+    onpresswindow: Callback<(WindowKind, Press)>,
+    onsetopenwindows: Callback<Rc<BTreeSet<WindowKind>>>,
+    onsetmixconfig: Callback<MixConfigs>,
+    onsetediting: Callback<(MixViewId, bool)>,
+    onsetsurfaceconfig: Callback<SurfaceConfigs>,
+    onsetsurfaceediting: Callback<(SurfaceId, bool)>,
+    onsetdrag: Callback<Option<Drag>>,
+    onsetcarried: Callback<Option<Carried>>,
+    onshowtutorial: Callback<()>,
+    onclosetutorial: Callback<()>,
+    open_windows: Rc<BTreeSet<WindowKind>>,
+    open_windows_revision: u64,
+    carried: Option<Carried>,
+    config_target: Option<ConfigTarget>,
+    session_target: Option<SessionId>,
+    inspect: Option<(crate::ui::Inspecting, u64)>,
+    settings_device: Option<Rc<str>>,
+    retarget: Option<Rc<(WindowKind, WindowKind)>>,
+    shown: Option<WindowKind>,
+    meters: MeterConfig,
+    analyzer: AnalyzerConfig,
+    graph: api::GraphConfig,
+    solo: api::SoloConfig,
+    server: api::ServerConfig,
+    tracks: api::TracksConfig,
+    tutorial: TutorialConfig,
+    theme: ThemeConfig,
+    tutorial_asked: bool,
+    mix: Rc<MixConfigs>,
+    editing: Rc<BTreeSet<MixViewId>>,
+    surfaces: Rc<SurfaceConfigs>,
+    surface_editing: Rc<BTreeSet<SurfaceId>>,
+    drag: Option<Drag>,
+    session: SessionId,
+}
+
+impl App {
+    /// Whether the server has finished stating everything this browser is
+    /// looking at.
+    #[inline]
+    fn ready(&self) -> bool {
+        self.started && self.stated
+    }
+
+    /// Ask to look through a session.
+    fn join(&mut self, session_id: SessionId) {
+        self.global.join_session(session_id);
+    }
+
+    /// Re-read the application settings this component keeps decoded, reporting
+    /// whether any of them moved.
+    fn reload_configs(&mut self) -> bool {
+        let (meters, analyzer, graph, solo, server, tracks, tutorial) = {
+            let configs = self.global.configs().borrow();
+
+            (
+                configs
+                    .get(&MeterConfig::KEY)
+                    .and_then(MeterConfig::decode)
+                    .unwrap_or_default(),
+                configs
+                    .get(&AnalyzerConfig::KEY)
+                    .and_then(AnalyzerConfig::decode)
+                    .unwrap_or_default(),
+                configs
+                    .get(&api::GraphConfig::KEY)
+                    .and_then(api::GraphConfig::decode)
+                    .unwrap_or_default(),
+                configs
+                    .get(&api::SoloConfig::KEY)
+                    .and_then(api::SoloConfig::decode)
+                    .unwrap_or_default(),
+                configs
+                    .get(&api::ServerConfig::KEY)
+                    .and_then(api::ServerConfig::decode)
+                    .unwrap_or_default(),
+                configs
+                    .get(&api::TracksConfig::KEY)
+                    .and_then(api::TracksConfig::decode)
+                    .unwrap_or_default(),
+                configs
+                    .get(&TutorialConfig::KEY)
+                    .and_then(TutorialConfig::decode)
+                    .unwrap_or_default(),
+            )
+        };
+
+        let theme = self
+            .global
+            .session_configs()
+            .borrow()
+            .get(&ThemeConfig::KEY)
+            .and_then(ThemeConfig::decode)
+            .unwrap_or_default();
+
+        if self.theme != theme {
+            crate::theme::apply(theme.theme);
+        }
+
+        let mix =
+            MixConfigs::from_rows(self.global.session_configs().borrow().iter().filter_map(
+                |(key, payload)| Some((api::mix_of(key)?, MixConfigs::decode(payload)?)),
+            ));
+
+        let surfaces =
+            SurfaceConfigs::from_rows(self.global.session_configs().borrow().iter().filter_map(
+                |(key, payload)| Some((api::surface_of(key)?, SurfaceConfigs::decode(payload)?)),
+            ));
+
+        let changed = self.meters != meters
+            || self.analyzer != analyzer
+            || self.graph != graph
+            || self.solo != solo
+            || self.server != server
+            || self.tracks != tracks
+            || self.tutorial != tutorial
+            || self.theme != theme
+            || *self.mix != mix
+            || *self.surfaces != surfaces;
+
+        self.meters = meters;
+        self.analyzer = analyzer;
+        self.graph = graph;
+        self.solo = solo;
+        self.server = server;
+        self.tracks = tracks;
+        self.tutorial = tutorial;
+        self.theme = theme;
+        self.mix = Rc::new(mix);
+        self.surfaces = Rc::new(surfaces);
+        changed
+    }
+
+    /// Close every effect window of a host's chain, when the host no longer
+    /// exists. Reports whether there was anything to close.
+    fn close_plugin_window(&mut self, host: api::ChainHost) -> bool {
+        let mut open = (*self.open_windows).clone();
+        let before = open.len();
+
+        open.retain(|id| !matches!(id, WindowKind::Plugin(owner, _) if *owner == host));
+
+        if open.len() == before {
+            return false;
+        }
+
+        self.open_windows = Rc::new(open);
+        self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
+        true
+    }
+
+    /// Give every mixer's inputs section back, on every mixer it has been
+    /// given over to `feeding`, when what it was aimed at is no longer there.
+    /// The mixer itself stays open: only its inputs section changes back.
+    fn close_sends(&mut self, ctx: &Context<Self>, feeding: Feeding) -> bool {
+        let mut mix = (*self.mix).clone();
+        let mut changed = false;
+
+        for id in self.mix.ids() {
+            if self.mix.get(id).feeding != Some(feeding) {
+                continue;
+            }
+
+            mix = mix.with(id, mix.get(id).without_feeding());
+            changed = true;
+        }
+
+        if !changed {
+            return false;
+        }
+
+        ctx.link().send_message(Msg::SetMixConfig(mix));
+        true
+    }
+
+    /// The same, for one effect that has been removed from a chain that is
+    /// otherwise still there.
+    fn close_plugin(&mut self, host: api::ChainHost, plugin_id: api::PluginId) -> bool {
+        let mut open = (*self.open_windows).clone();
+
+        if !open.remove(&WindowKind::Plugin(host, plugin_id)) {
+            return false;
+        }
+
+        self.open_windows = Rc::new(open);
+        self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
+        true
+    }
+}
+
+impl Component for App {
+    type Message = Msg;
+    type Properties = ();
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let service = ws::connect(ws::Connect::location("ws"))
+            .format(crate::query::format())
+            .on_error(ctx.link().callback(Msg::WebSocketError))
+            .build();
+
+        service.open();
+
+        let state_update = service
+            .handle()
+            .on_broadcast(ctx.link().callback(Msg::StateUpdate));
+
+        let output_samples = service
+            .handle()
+            .on_broadcast(ctx.link().callback(Msg::OutputSamples));
+
+        let spectra = service
+            .handle()
+            .on_broadcast(ctx.link().callback(Msg::Spectra));
+
+        let (state_current, state_listener) = service
+            .handle()
+            .on_state_change(ctx.link().callback(Msg::ConnectionUpdate));
+
+        let link = ctx.link();
+
+        let errors = ErrorSink::new(link.callback(Msg::Error));
+
+        let global = Global::new(errors.clone());
+
+        let config = global.on_config(link.callback(|_| Msg::ConfigChanged));
+        let midi_learn = global.on_midi_learn(link.callback(|()| Msg::MidiLearnChanged));
+
+        Self {
+            service,
+            open_channel: ws::Request::default(),
+            state_listener,
+            state_update,
+            output_samples,
+            spectra,
+            config,
+            midi_learn,
+            midi_lapse: None,
+            open: matches!(state_current, ws::State::Open),
+            started: false,
+            stated: false,
+            ever_ready: false,
+            bump_when_ready: false,
+            error: None,
+            global,
+            samples: GlobalSamples::new(),
+            l10n: L10n::new(crate::l10n::load()),
+            errors,
+            portal: PortalHost::body(),
+            onclearerror: link.callback(|()| Msg::ClearError),
+            onsetlang: link.callback(Msg::SetLang),
+            onwebsocketerror: link.callback(Msg::WebSocketError),
+            onjoinsession: link.callback(Msg::JoinSession),
+            onpresswindow: link.callback(Msg::PressWindow),
+            onsetopenwindows: link.callback(Msg::SetOpenWindows),
+            onsetmixconfig: link.callback(Msg::SetMixConfig),
+            onsetediting: link.callback(|(view, editing)| Msg::SetEditing(view, editing)),
+            onsetsurfaceconfig: link.callback(Msg::SetSurfaceConfig),
+            onsetsurfaceediting: link.callback(|(id, editing)| Msg::SetSurfaceEditing(id, editing)),
+            onsetdrag: link.callback(Msg::SetDrag),
+            onsetcarried: link.callback(Msg::SetCarried),
+            onshowtutorial: link.callback(|()| Msg::ShowTutorial(true)),
+            onclosetutorial: link.callback(|()| Msg::ShowTutorial(false)),
+            open_windows: Rc::new(BTreeSet::new()),
+            open_windows_revision: 0,
+            carried: None,
+            config_target: None,
+            session_target: None,
+            inspect: None,
+            settings_device: None,
+            retarget: None,
+            shown: None,
+            meters: MeterConfig::default(),
+            analyzer: AnalyzerConfig::default(),
+            graph: api::GraphConfig::default(),
+            solo: api::SoloConfig::default(),
+            server: api::ServerConfig::default(),
+            tracks: api::TracksConfig::default(),
+            tutorial: TutorialConfig::default(),
+            theme: ThemeConfig::default(),
+            tutorial_asked: false,
+            mix: Rc::new(MixConfigs::default()),
+            editing: Rc::new(BTreeSet::new()),
+            surfaces: Rc::new(SurfaceConfigs::default()),
+            surface_editing: Rc::new(BTreeSet::new()),
+            drag: None,
+            session: crate::session::load(),
+        }
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+        match msg {
+            Msg::WebSocketError(error) => {
+                self.error = Some(RcError::from(Error::from(error)));
+                true
+            }
+            Msg::ConnectionUpdate(state) => {
+                self.open = matches!(state, ws::State::Open);
+
+                if matches!(state, ws::State::Closed) {
+                    self.started = false;
+                    self.stated = false;
+                }
+
+                if self.open {
+                    self.open_channel = self
+                        .service
+                        .handle()
+                        .channel()
+                        .on_open(ctx.link().callback(Msg::ChannelOpen))
+                        .send();
+                } else {
+                    self.global.set_channel(ws::Channel::default());
+                }
+
+                true
+            }
+            Msg::ChannelOpen(Err(error)) => {
+                self.error = Some(RcError::from(Error::from(error)));
+                true
+            }
+            Msg::ChannelOpen(Ok(channel)) => {
+                self.global.set_channel(channel);
+                true
+            }
+            Msg::StateUpdate(Err(error)) => {
+                self.error = Some(RcError::from(Error::from(error)));
+                true
+            }
+            Msg::StateUpdate(Ok(packet)) => {
+                let channel = self.global.channel();
+
+                if channel != ws::ChannelId::NONE && packet.channel() == channel {
+                    return false;
+                }
+
+                let event = match packet.decode_event() {
+                    Ok(event) => event,
+                    Err(error) => {
+                        self.error = Some(RcError::from(Error::new(Message::DecodingState, error)));
+                        return true;
+                    }
+                };
+
+                let mut redraw = false;
+
+                let changed = Changed::of(&event);
+
+                match event {
+                    api::StateEvent::Connected => {
+                        self.global.configs().borrow_mut().clear();
+                        self.global.session_configs().borrow_mut().clear();
+                        self.global.sessions().borrow_mut().clear();
+                        self.global.session_presence().borrow_mut().clear();
+                        self.global.ports().borrow_mut().clear();
+                        self.global.dcas().borrow_mut().clear();
+                        self.global.graph_links().borrow_mut().clear();
+                        self.global.graph_nodes().borrow_mut().clear();
+                        self.global.graph_ports().borrow_mut().clear();
+                        self.global.foreign_links().borrow_mut().clear();
+                        self.global.plugins().borrow_mut().clear();
+                        self.open_windows = Rc::new(BTreeSet::new());
+                        self.started = false;
+                        self.stated = false;
+                        redraw = true;
+
+                        self.join(self.session);
+                    }
+                    api::StateEvent::Started => {
+                        self.started = true;
+                        redraw = true;
+
+                        if self.ready() {
+                            self.ever_ready = true;
+
+                            if self.bump_when_ready {
+                                self.samples.bump();
+                            }
+                        }
+                    }
+                    api::StateEvent::SessionStated => {
+                        self.stated = true;
+                        redraw = true;
+
+                        if self.ready() {
+                            self.ever_ready = true;
+
+                            if self.bump_when_ready {
+                                self.samples.bump();
+                            }
+                        }
+                    }
+                    api::StateEvent::PortRemoved(api::PortRemovedEvent { port_id }) => {
+                        self.global.ports().borrow_mut().remove(&port_id);
+
+                        for bus in self.global.buses().borrow_mut().values_mut() {
+                            bus.inputs.remove(&port_id);
+                            bus.outputs.remove(&port_id);
+                        }
+
+                        for port in self.global.ports().borrow_mut().values_mut() {
+                            port.outputs.remove(&port_id);
+                        }
+
+                        for dca in self.global.dcas().borrow_mut().values_mut() {
+                            dca.targets.remove(&api::DcaTarget::Port { id: port_id });
+                        }
+
+                        for direction in [api::Direction::Input, api::Direction::Output] {
+                            for flow in [Flow::Receives, Flow::Sends] {
+                                let key = StripKey::Port(direction, port_id);
+                                redraw |= self.close_sends(ctx, Feeding::Routes(key, flow));
+                            }
+                        }
+
+                        let host = api::ChainHost::Port { id: port_id };
+                        self.global.plugins().borrow_mut().remove_host(host);
+                        redraw |= self.close_plugin_window(host);
+                    }
+                    api::StateEvent::PortUpdated(api::PortUpdatedEvent {
+                        direction,
+                        port_id,
+                        order,
+                        kind,
+                        signal,
+                        gain,
+                        trim,
+                        polarity,
+                        balance,
+                        mute,
+                        solo,
+                        solo_safe,
+                        analyze,
+                        meter,
+                        monitor,
+                        record,
+                    }) => {
+                        let mut ports = self.global.ports().borrow_mut();
+
+                        let moved = match ports.entry(port_id) {
+                            Entry::Occupied(e) => {
+                                let port = e.into_mut();
+
+                                if port.direction == direction
+                                    && port.order == order
+                                    && port.kind == kind
+                                    && port.analyze == analyze
+                                    && port.meter == meter
+                                    && port.trim == trim
+                                    && port.polarity == polarity
+                                    && port.balance == balance
+                                    && port.monitor == monitor
+                                    && port.solo_safe == solo_safe
+                                    && port.record == record
+                                    && port.fader == (Fader { gain, mute, solo })
+                                {
+                                    return false;
+                                }
+
+                                let moved = port.order != order;
+
+                                port.direction = direction;
+                                port.order = order;
+                                port.kind = kind;
+                                port.analyze = analyze;
+                                port.meter = meter;
+                                port.trim = trim;
+                                port.polarity = polarity;
+                                port.balance = balance;
+                                port.monitor = monitor;
+                                port.solo_safe = solo_safe;
+                                port.record = record;
+                                port.fader = Fader { gain, mute, solo };
+                                moved
+                            }
+                            Entry::Vacant(e) => {
+                                e.insert(Port {
+                                    direction,
+                                    id: port_id,
+                                    order,
+                                    name: String::new(),
+                                    channel: api::Channel::default(),
+                                    kind,
+                                    signal,
+                                    style: api::Style::default(),
+                                    analyze,
+                                    meter,
+                                    trim,
+                                    polarity,
+                                    balance,
+                                    monitor,
+                                    solo_safe,
+                                    record,
+                                    fader: Fader { gain, mute, solo },
+                                    desktop: false,
+                                    device: false,
+                                    midi: api::MidiMeter::Auto,
+                                    outputs: HashMap::new(),
+                                });
+
+                                false
+                            }
+                        };
+
+                        if moved {
+                            ports.sort();
+                        }
+                    }
+                    api::StateEvent::BusUpdated(api::BusUpdatedEvent {
+                        bus_id,
+                        order,
+                        kind,
+                        signal,
+                        gain,
+                        balance,
+                        mute,
+                        solo,
+                        solo_safe,
+                        meter,
+                        analyze,
+                        record,
+                    }) => {
+                        let mut buses = self.global.buses().borrow_mut();
+
+                        let moved = match buses.entry(bus_id) {
+                            Entry::Occupied(e) => {
+                                let b = e.into_mut();
+
+                                if b.fader == (Fader { gain, mute, solo })
+                                    && b.order == order
+                                    && b.kind == kind
+                                    && b.balance == balance
+                                    && b.meter == meter
+                                    && b.analyze == analyze
+                                    && b.solo_safe == solo_safe
+                                    && b.record == record
+                                {
+                                    return false;
+                                }
+
+                                let moved = b.order != order;
+
+                                b.kind = kind;
+                                b.order = order;
+                                b.balance = balance;
+                                b.meter = meter;
+                                b.analyze = analyze;
+                                b.solo_safe = solo_safe;
+                                b.record = record;
+                                b.fader = Fader { gain, mute, solo };
+                                moved
+                            }
+                            Entry::Vacant(e) => {
+                                e.insert(crate::state::Bus {
+                                    id: bus_id,
+                                    order,
+                                    name: String::new(),
+                                    style: api::Style::default(),
+                                    kind,
+                                    signal,
+                                    meter,
+                                    analyze,
+                                    balance,
+                                    solo_safe,
+                                    record,
+                                    desktop: false,
+                                    midi: api::MidiMeter::Auto,
+                                    fader: Fader { gain, mute, solo },
+                                    inputs: HashMap::new(),
+                                    outputs: HashMap::new(),
+                                });
+
+                                false
+                            }
+                        };
+
+                        if moved {
+                            buses.sort();
+                        }
+                    }
+                    api::StateEvent::PortConfigUpdated(api::PortConfigUpdatedEvent {
+                        port_id,
+                        key,
+                        value,
+                    }) => {
+                        let mut ports = self.global.ports().borrow_mut();
+
+                        let Some(port) = ports.get_mut(&port_id) else {
+                            return false;
+                        };
+
+                        if !port.set_config(key, &value) {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::BusConfigUpdated(api::BusConfigUpdatedEvent {
+                        bus_id,
+                        key,
+                        value,
+                    }) => {
+                        let mut buses = self.global.buses().borrow_mut();
+
+                        let Some(bus) = buses.get_mut(&bus_id) else {
+                            return false;
+                        };
+
+                        if !bus.set_config(key, &value) {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::BusRemoved(api::BusRemovedEvent { bus_id }) => {
+                        _ = self.global.buses().borrow_mut().remove(&bus_id).is_some();
+                        for dca in self.global.dcas().borrow_mut().values_mut() {
+                            dca.targets.remove(&api::DcaTarget::Bus { id: bus_id });
+                        }
+                        let host = api::ChainHost::Bus { id: bus_id };
+                        self.global.plugins().borrow_mut().remove_host(host);
+                        redraw |= self.close_plugin_window(host);
+                        for flow in [Flow::Receives, Flow::Sends] {
+                            let feeding = Feeding::Routes(StripKey::Bus(bus_id), flow);
+                            redraw |= self.close_sends(ctx, feeding);
+                        }
+                    }
+                    api::StateEvent::DcaUpdated(api::DcaUpdatedEvent {
+                        dca_id,
+                        order,
+                        gain,
+                        mute,
+                        solo,
+                        solo_safe,
+                    }) => {
+                        let mut dcas = self.global.dcas().borrow_mut();
+
+                        let moved = match dcas.entry(dca_id) {
+                            Entry::Occupied(e) => {
+                                let d = e.into_mut();
+
+                                if d.order == order
+                                    && d.solo_safe == solo_safe
+                                    && d.fader == (Fader { gain, mute, solo })
+                                {
+                                    return false;
+                                }
+
+                                let moved = d.order != order;
+
+                                d.order = order;
+                                d.solo_safe = solo_safe;
+                                d.fader = Fader { gain, mute, solo };
+                                moved
+                            }
+                            Entry::Vacant(e) => {
+                                e.insert(crate::state::Dca {
+                                    id: dca_id,
+                                    order,
+                                    name: String::new(),
+                                    style: api::Style::default(),
+                                    targets: BTreeSet::new(),
+                                    solo_safe,
+                                    desktop: false,
+                                    fader: Fader { gain, mute, solo },
+                                });
+
+                                false
+                            }
+                        };
+
+                        if moved {
+                            dcas.sort();
+                        }
+                    }
+                    api::StateEvent::DcaConfigUpdated(api::DcaConfigUpdatedEvent {
+                        dca_id,
+                        key,
+                        value,
+                    }) => {
+                        let mut dcas = self.global.dcas().borrow_mut();
+
+                        let Some(dca) = dcas.get_mut(&dca_id) else {
+                            return false;
+                        };
+
+                        if !dca.set_config(key, &value) {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::DcaRemoved(api::DcaRemovedEvent { dca_id }) => {
+                        _ = self.global.dcas().borrow_mut().remove(&dca_id);
+                        redraw |= self.close_sends(ctx, Feeding::Dca(dca_id));
+                    }
+                    api::StateEvent::DcaAssigned(api::DcaAssignedEvent {
+                        dca_id,
+                        target,
+                        assigned,
+                    }) => {
+                        let mut dcas = self.global.dcas().borrow_mut();
+
+                        let Some(dca) = dcas.get_mut(&dca_id) else {
+                            return false;
+                        };
+
+                        let changed = if assigned {
+                            dca.targets.insert(target)
+                        } else {
+                            dca.targets.remove(&target)
+                        };
+
+                        if !changed {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::DcasOrdered(api::DcasOrderedEvent { orders }) => {
+                        let mut dcas = self.global.dcas().borrow_mut();
+
+                        for (dca_id, order) in orders {
+                            if let Some(d) = dcas.get_mut(&dca_id) {
+                                d.order = order;
+                            }
+                        }
+
+                        dcas.sort();
+                    }
+                    api::StateEvent::PluginUpdated(api::PluginUpdatedEvent {
+                        host,
+                        id,
+                        kind,
+                        insertion,
+                        order,
+                        enabled,
+                        settings,
+                        sidechain,
+                        output,
+                        in_chain,
+                        taps,
+                    }) => {
+                        if !self.global.plugins().borrow_mut().update(
+                            host,
+                            crate::state::Plugin {
+                                id,
+                                kind,
+                                insertion,
+                                order,
+                                enabled,
+                                settings: settings.into_iter().collect(),
+                                sidechain,
+                                output,
+                                in_chain,
+                                taps,
+                            },
+                        ) {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::PluginRemoved(api::PluginRemovedEvent { host, id }) => {
+                        if !self.global.plugins().borrow_mut().remove(host, id) {
+                            return false;
+                        }
+
+                        redraw |= self.close_plugin(host, id);
+                    }
+                    api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent {
+                        key,
+                        value,
+                        scope,
+                    }) => {
+                        match scope {
+                            api::ConfigScope::Global => {
+                                self.global.configs().borrow_mut().insert(key, value);
+                            }
+                            api::ConfigScope::Session => {
+                                self.global
+                                    .session_configs()
+                                    .borrow_mut()
+                                    .insert(key, value);
+                            }
+                        }
+
+                        redraw |= self.reload_configs();
+                    }
+                    api::StateEvent::ConfigRemoved(api::ConfigRemovedEvent { key, scope }) => {
+                        let removed = match scope {
+                            api::ConfigScope::Global => {
+                                self.global.configs().borrow_mut().remove(&key).is_some()
+                            }
+                            api::ConfigScope::Session => self
+                                .global
+                                .session_configs()
+                                .borrow_mut()
+                                .remove(&key)
+                                .is_some(),
+                        };
+
+                        if !removed {
+                            return false;
+                        }
+
+                        redraw |= self.reload_configs();
+                    }
+                    api::StateEvent::SessionUpdated(api::SessionUpdatedEvent { session_id }) => {
+                        self.global
+                            .sessions()
+                            .borrow_mut()
+                            .entry(session_id)
+                            .or_insert_with(|| crate::state::Session::new(session_id));
+                    }
+                    api::StateEvent::SessionConfigUpdated(api::SessionConfigUpdatedEvent {
+                        session_id,
+                        key,
+                        value,
+                    }) => {
+                        let mut sessions = self.global.sessions().borrow_mut();
+
+                        let Some(session) = sessions.get_mut(&session_id) else {
+                            return false;
+                        };
+
+                        if !session.set_config(key, &value) {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::SessionRemoved(api::SessionRemovedEvent { session_id }) => {
+                        self.global.sessions().borrow_mut().remove(&session_id);
+                        self.global
+                            .session_presence()
+                            .borrow_mut()
+                            .remove(&session_id);
+                    }
+                    api::StateEvent::SessionJoined(api::SessionJoinedEvent { session_id }) => {
+                        self.stated = false;
+
+                        if self.session != session_id {
+                            self.global.session_configs().borrow_mut().clear();
+
+                            _ = self.reload_configs();
+
+                            self.editing = Rc::new(BTreeSet::new());
+
+                            self.open_windows = Rc::new(BTreeSet::new());
+                            self.shown = None;
+                            self.config_target = None;
+                            self.session_target = None;
+
+                            self.session = session_id;
+                            crate::session::store(session_id);
+                        }
+
+                        redraw = true;
+                    }
+                    api::StateEvent::SessionsPresence(api::SessionsPresenceEvent { counts }) => {
+                        *self.global.session_presence().borrow_mut() = counts.into_iter().collect();
+                    }
+                    api::StateEvent::BusInputUpdated(api::BusInputUpdatedEvent {
+                        bus_id,
+                        from_port,
+                        enabled,
+                        gain,
+                        balance,
+                        mute,
+                        solo,
+                        solo_safe,
+                        analyze,
+                        meter,
+                        insertion,
+                        channels,
+                    }) => {
+                        let mut buses = self.global.buses().borrow_mut();
+
+                        let Some(bus) = buses.get_mut(&bus_id) else {
+                            return false;
+                        };
+
+                        let input = crate::state::BusInput {
+                            enabled,
+                            fader: Fader { gain, mute, solo },
+                            solo_safe,
+                            balance,
+                            analyze,
+                            meter,
+                            insertion,
+                            channels,
+                        };
+
+                        if bus.inputs.get(&from_port) == Some(&input) {
+                            return false;
+                        }
+
+                        bus.inputs.insert(from_port, input);
+                    }
+                    api::StateEvent::BusOutputUpdated(api::BusOutputUpdatedEvent {
+                        bus_id,
+                        to_port,
+                        channels,
+                    }) => {
+                        let mut buses = self.global.buses().borrow_mut();
+
+                        let Some(bus) = buses.get_mut(&bus_id) else {
+                            return false;
+                        };
+
+                        if bus.outputs.get(&to_port).map(|o| o.channels) == Some(channels) {
+                            return false;
+                        }
+
+                        bus.outputs
+                            .insert(to_port, crate::state::BusOutput { channels });
+                    }
+                    api::StateEvent::PortOutputUpdated(api::PortOutputUpdatedEvent {
+                        from_port,
+                        to_port,
+                        channels,
+                        insertion,
+                    }) => {
+                        let mut ports = self.global.ports().borrow_mut();
+
+                        let Some(port) = ports.get_mut(&from_port) else {
+                            return false;
+                        };
+
+                        let output = crate::state::PortOutput {
+                            channels,
+                            insertion,
+                        };
+
+                        if port.outputs.get(&to_port) == Some(&output) {
+                            return false;
+                        }
+
+                        port.outputs.insert(to_port, output);
+                    }
+                    api::StateEvent::PortsOrdered(api::PortsOrderedEvent { orders }) => {
+                        let mut ports = self.global.ports().borrow_mut();
+
+                        for (port_id, order) in orders {
+                            if let Some(port) = ports.get_mut(&port_id) {
+                                port.order = order;
+                            }
+                        }
+
+                        ports.sort();
+                    }
+                    api::StateEvent::BusesOrdered(api::BusesOrderedEvent { orders }) => {
+                        let mut buses = self.global.buses().borrow_mut();
+
+                        for (bus_id, order) in orders {
+                            if let Some(bus) = buses.get_mut(&bus_id) {
+                                bus.order = order;
+                            }
+                        }
+
+                        buses.sort();
+                    }
+                    api::StateEvent::TimingsUpdated(api::TimingsEvent {
+                        sum,
+                        sum_squares,
+                        count,
+                        min,
+                        max,
+                        health,
+                    }) => {
+                        *self.global.timings().borrow_mut() = GlobalTimings {
+                            sum,
+                            sum_squares,
+                            count,
+                            min,
+                            max,
+                            health,
+                        };
+                    }
+                    api::StateEvent::DevicesHealthUpdated(api::DevicesHealthEvent { devices }) => {
+                        *self.global.device_health().borrow_mut() = devices;
+                    }
+                    api::StateEvent::TimingsHistory(api::TimingsHistoryEvent {
+                        first,
+                        samples,
+                    }) => {
+                        self.global.set_timings_history(first, samples);
+                    }
+                    api::StateEvent::TimingsWindows(api::TimingsWindowsEvent {
+                        first,
+                        samples,
+                    }) => {
+                        self.global.push_timings(first, samples);
+                    }
+                    api::StateEvent::GraphClockUpdated(clock) => {
+                        *self.global.clock().borrow_mut() = clock;
+                    }
+                    api::StateEvent::MidiLearn(api::MidiLearnEvent { control }) => {
+                        *self.global.midi_learn().borrow_mut() = control;
+                    }
+                    api::StateEvent::Peers(api::PeersEvent { peers }) => {
+                        *self.global.peers().borrow_mut() = peers;
+                    }
+                    api::StateEvent::SharedDevicesUpdated(api::SharedDevicesEvent { devices }) => {
+                        *self.global.shared_devices().borrow_mut() = devices;
+                    }
+                    api::StateEvent::ServerUpdated(server) => {
+                        *self.global.server().borrow_mut() = server;
+                    }
+                    api::StateEvent::TrackUpdated(api::TrackUpdatedEvent {
+                        track_id,
+                        order,
+                        target,
+                        insertion,
+                        channels,
+                        feed,
+                        fold,
+                        armed,
+                        gain,
+                        muted,
+                        soloed,
+                    }) => {
+                        let mut tracks = self.global.tracks().borrow_mut();
+
+                        let moved = match tracks.entry(track_id) {
+                            Entry::Occupied(e) => {
+                                let t = e.into_mut();
+
+                                if t.order == order
+                                    && t.target == target
+                                    && t.insertion == insertion
+                                    && t.channels == channels
+                                    && t.feed == feed
+                                    && t.fold == fold
+                                    && t.armed == armed
+                                    && t.gain == gain
+                                    && t.muted == muted
+                                    && t.soloed == soloed
+                                {
+                                    return false;
+                                }
+
+                                let moved = t.order != order;
+
+                                t.order = order;
+                                t.target = target;
+                                t.insertion = insertion;
+                                t.channels = channels;
+                                t.feed = feed;
+                                t.fold = fold;
+                                t.armed = armed;
+                                t.gain = gain;
+                                t.muted = muted;
+                                t.soloed = soloed;
+                                moved
+                            }
+                            Entry::Vacant(e) => {
+                                e.insert(crate::state::Track {
+                                    id: track_id,
+                                    order,
+                                    name: String::new(),
+                                    style: api::Style::default(),
+                                    height: 0,
+                                    target,
+                                    insertion,
+                                    channels,
+                                    feed,
+                                    fold,
+                                    armed,
+                                    gain,
+                                    muted,
+                                    soloed,
+                                    snippets: BTreeMap::new(),
+                                });
+
+                                false
+                            }
+                        };
+
+                        if moved {
+                            tracks.sort();
+                        }
+                    }
+                    api::StateEvent::TrackConfigUpdated(api::TrackConfigUpdatedEvent {
+                        track_id,
+                        key,
+                        value,
+                    }) => {
+                        let mut tracks = self.global.tracks().borrow_mut();
+
+                        let Some(track) = tracks.get_mut(&track_id) else {
+                            return false;
+                        };
+
+                        if !track.set_config(key, &value) {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::TrackRemoved(api::TrackRemovedEvent { track_id }) => {
+                        self.global.tracks().borrow_mut().remove(&track_id);
+                    }
+                    api::StateEvent::TracksOrdered(api::TracksOrderedEvent { orders }) => {
+                        let mut tracks = self.global.tracks().borrow_mut();
+
+                        for (track_id, order) in orders {
+                            if let Some(track) = tracks.get_mut(&track_id) {
+                                track.order = order;
+                            }
+                        }
+
+                        tracks.sort();
+                    }
+                    api::StateEvent::SnippetUpdated(api::SnippetUpdatedEvent {
+                        snippet_id,
+                        track_id,
+                        at,
+                        ord,
+                        recording,
+                        muted,
+                        parts,
+                    }) => {
+                        let mut tracks = self.global.tracks().borrow_mut();
+
+                        let Some(track) = tracks.get_mut(&track_id) else {
+                            return false;
+                        };
+
+                        let snippet = crate::state::Snippet {
+                            id: snippet_id,
+                            at,
+                            ord,
+                            recording,
+                            muted,
+                            parts,
+                        };
+
+                        if track.snippets.get(&snippet_id) == Some(&snippet) {
+                            return false;
+                        }
+
+                        track.snippets.insert(snippet_id, snippet);
+
+                        for track in tracks.values_mut() {
+                            if track.id != track_id {
+                                track.snippets.remove(&snippet_id);
+                            }
+                        }
+                    }
+                    api::StateEvent::SnippetRemoved(api::SnippetRemovedEvent {
+                        snippet_id,
+                        track_id,
+                    }) => {
+                        let mut tracks = self.global.tracks().borrow_mut();
+
+                        let Some(track) = tracks.get_mut(&track_id) else {
+                            return false;
+                        };
+
+                        if track.snippets.remove(&snippet_id).is_none() {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::RecordingUpdated(api::RecordingUpdatedEvent {
+                        recording_id,
+                        file,
+                        rate,
+                        channels,
+                        format,
+                        frames,
+                    }) => {
+                        let recording = crate::state::Recording {
+                            id: recording_id,
+                            file,
+                            rate,
+                            channels,
+                            format,
+                            frames,
+                        };
+
+                        let mut recordings = self.global.recordings().borrow_mut();
+
+                        if recordings.get(&recording_id) == Some(&recording) {
+                            return false;
+                        }
+
+                        recordings.insert(recording_id, recording);
+                    }
+                    api::StateEvent::RecordingRemoved(api::RecordingRemovedEvent {
+                        recording_id,
+                    }) => {
+                        if self
+                            .global
+                            .recordings()
+                            .borrow_mut()
+                            .remove(&recording_id)
+                            .is_none()
+                        {
+                            return false;
+                        }
+                    }
+                    api::StateEvent::TransportUpdated(api::TransportEvent {
+                        transport,
+                        directory,
+                    }) => {
+                        let mut current = self.global.transport().borrow_mut();
+
+                        let position = current.transport.position;
+
+                        current.transport = transport;
+                        current.transport.position = position;
+                        current.directory = directory;
+                    }
+                    api::StateEvent::AutostartUpdated(autostart) => {
+                        *self.global.autostart().borrow_mut() = autostart;
+                    }
+                    api::StateEvent::GraphLinkUpdated(api::GraphLinkUpdatedEvent {
+                        id,
+                        port,
+                        channel,
+                        direction: _,
+                        rule,
+                        enabled,
+                    }) => {
+                        self.global.graph_links().borrow_mut().insert(
+                            id,
+                            crate::state::GraphLink {
+                                port,
+                                channel,
+                                rule,
+                                enabled,
+                            },
+                        );
+                    }
+                    api::StateEvent::GraphLinkRemoved(api::GraphLinkRemovedEvent { id }) => {
+                        self.global.graph_links().borrow_mut().remove(&id);
+                    }
+                    api::StateEvent::GraphNodeUpdated(node) => {
+                        self.global.graph_nodes().borrow_mut().insert(node.id, node);
+                    }
+                    api::StateEvent::GraphNodeRemoved(api::GraphObjectRemovedEvent { id }) => {
+                        self.global.graph_nodes().borrow_mut().remove(&id);
+                    }
+                    api::StateEvent::GraphPortUpdated(port) => {
+                        self.global.graph_ports().borrow_mut().insert(port.id, port);
+                    }
+                    api::StateEvent::GraphPortRemoved(api::GraphObjectRemovedEvent { id }) => {
+                        self.global.graph_ports().borrow_mut().remove(&id);
+                    }
+                    api::StateEvent::ForeignLinksUpdated(api::ForeignLinksEvent { links }) => {
+                        *self.global.foreign_links().borrow_mut() = links
+                            .into_iter()
+                            .map(|fl| ((fl.port, fl.channel, fl.peer), fl.id))
+                            .collect();
+                    }
+                }
+
+                if self.ready() {
+                    changed.emit(&self.global);
+                }
+
+                redraw
+            }
+            Msg::OutputSamples(Err(error)) => {
+                self.error = Some(RcError::from(Error::from(error)));
+                true
+            }
+            Msg::OutputSamples(Ok(packet)) => {
+                let api::SamplesBody {
+                    samples,
+                    plugins,
+                    transport,
+                } = match packet.decode_event() {
+                    Ok(body) => body,
+                    Err(error) => {
+                        self.error =
+                            Some(RcError::from(Error::new(Message::DecodingSamples, error)));
+                        return true;
+                    }
+                };
+
+                {
+                    let mut borrow = self.samples.samples().borrow_mut();
+                    borrow.replace(&samples);
+                    borrow.replace_plugins(&plugins);
+                }
+
+                self.global.transport().borrow_mut().absorb(transport);
+
+                if self.ready() {
+                    self.samples.bump();
+                    true
+                } else {
+                    self.bump_when_ready = true;
+                    false
+                }
+            }
+            Msg::Spectra(Err(error)) => {
+                self.error = Some(RcError::from(Error::from(error)));
+                true
+            }
+            Msg::Spectra(Ok(packet)) => {
+                let api::SpectraBody {
+                    sample_rate,
+                    bands,
+                    spectra,
+                } = match packet.decode_event() {
+                    Ok(body) => body,
+                    Err(error) => {
+                        self.error =
+                            Some(RcError::from(Error::new(Message::DecodingSamples, error)));
+                        return true;
+                    }
+                };
+
+                self.samples
+                    .samples()
+                    .borrow_mut()
+                    .replace_spectra(sample_rate, &bands, &spectra);
+
+                if self.ready() {
+                    self.samples.bump();
+                    true
+                } else {
+                    self.bump_when_ready = true;
+                    false
+                }
+            }
+            Msg::Error(error) => {
+                self.error = Some(RcError::from(error));
+                true
+            }
+            Msg::ClearError => {
+                self.error = None;
+                true
+            }
+            Msg::SetLang(lang) => {
+                if self.l10n.lang() == lang {
+                    return false;
+                }
+
+                self.l10n = self.l10n.with_lang(lang);
+                crate::l10n::store(lang);
+                true
+            }
+            Msg::SetCarried(carried) => {
+                if self.carried == carried {
+                    return false;
+                }
+
+                self.carried = carried;
+                true
+            }
+            Msg::ShowTutorial(asked) => {
+                if self.tutorial_asked == asked {
+                    return false;
+                }
+
+                self.tutorial_asked = asked;
+                true
+            }
+            Msg::PressWindow((id, press)) => {
+                let mut open = (*self.open_windows).clone();
+
+                match &press {
+                    Press::Toggle => {
+                        if !open.remove(&id) {
+                            open.insert(id);
+                        }
+                    }
+                    Press::Show
+                    | Press::ShowConfig(_)
+                    | Press::ShowSession(_)
+                    | Press::ShowDevice(_)
+                    | Press::Inspect(_) => {
+                        open.insert(id);
+                    }
+                    Press::Close => {
+                        open.remove(&id);
+                    }
+                    Press::Retarget(to) => {
+                        open.remove(&id);
+                        open.insert(*to);
+                    }
+                }
+
+                self.retarget = match &press {
+                    Press::Retarget(to) => Some(Rc::new((id, *to))),
+                    _ => None,
+                };
+
+                self.shown = match &press {
+                    Press::Retarget(to) => Some(*to),
+                    Press::Close => None,
+                    Press::Toggle if !open.contains(&id) => None,
+                    _ => Some(id),
+                };
+
+                if let Press::ShowConfig(target) = &press {
+                    self.config_target = Some(*target);
+                }
+
+                if let Press::ShowSession(session_id) = &press {
+                    self.session_target = Some(*session_id);
+                }
+
+                if let Press::ShowDevice(device) = &press {
+                    self.settings_device = Some(device.clone());
+                }
+
+                self.open_windows = Rc::new(open);
+                self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
+
+                if let Press::Inspect(aim) = &press {
+                    self.inspect = Some((aim.clone(), self.open_windows_revision));
+                }
+
+                true
+            }
+            Msg::SetOpenWindows(open) => {
+                if self.open_windows == open {
+                    return false;
+                }
+
+                self.open_windows = open;
+                true
+            }
+            Msg::ConfigChanged => self.reload_configs(),
+            Msg::MidiLearnChanged => {
+                let armed = self.global.midi_learn().borrow().is_some();
+
+                self.midi_lapse = armed.then(|| {
+                    Ticker::every(ctx, api::MIDI_LEARN_TIMEOUT_MS as i32, || {
+                        Msg::MidiLearnLapsed
+                    })
+                });
+
+                false
+            }
+            Msg::MidiLearnLapsed => {
+                if self.global.midi_learn().borrow().is_some() {
+                    *self.global.midi_learn().borrow_mut() = None;
+                    self.global.midi_learn_changed();
+                }
+
+                false
+            }
+            Msg::SetMixConfig(mix) => {
+                if *self.mix == mix {
+                    return false;
+                }
+
+                for id in mix.ids() {
+                    if self.mix.ids().contains(&id) && self.mix.get(id) == mix.get(id) {
+                        continue;
+                    }
+
+                    if let Some(value) = mix.encode(id) {
+                        self.global
+                            .set_config(api::mix_key(id), value, MixConfigs::SCOPE);
+                    }
+                }
+
+                for id in self.mix.ids() {
+                    if !mix.ids().contains(&id) {
+                        self.global
+                            .remove_config(api::mix_key(id), MixConfigs::SCOPE);
+                    }
+                }
+
+                self.mix = Rc::new(mix);
+                true
+            }
+            Msg::SetEditing(view, editing) => {
+                if self.editing.contains(&view) == editing {
+                    return false;
+                }
+
+                let unlocked = Rc::make_mut(&mut self.editing);
+
+                if editing {
+                    unlocked.insert(view);
+                } else {
+                    unlocked.remove(&view);
+                }
+
+                true
+            }
+            Msg::SetSurfaceConfig(surfaces) => {
+                if *self.surfaces == surfaces {
+                    return false;
+                }
+
+                for id in surfaces.ids() {
+                    if self.surfaces.ids().contains(&id)
+                        && self.surfaces.get(id) == surfaces.get(id)
+                    {
+                        continue;
+                    }
+
+                    if let Some(value) = surfaces.encode(id) {
+                        self.global
+                            .set_config(api::surface_key(id), value, SurfaceConfigs::SCOPE);
+                    }
+                }
+
+                for id in self.surfaces.ids() {
+                    if !surfaces.ids().contains(&id) {
+                        self.global
+                            .remove_config(api::surface_key(id), SurfaceConfigs::SCOPE);
+                    }
+                }
+
+                self.surfaces = Rc::new(surfaces);
+                true
+            }
+            Msg::SetSurfaceEditing(id, editing) => {
+                if self.surface_editing.contains(&id) == editing {
+                    return false;
+                }
+
+                let unlocked = Rc::make_mut(&mut self.surface_editing);
+
+                if editing {
+                    unlocked.insert(id);
+                } else {
+                    unlocked.remove(&id);
+                }
+
+                true
+            }
+            Msg::SetDrag(drag) => {
+                if self.drag == drag {
+                    return false;
+                }
+
+                self.drag = drag;
+                true
+            }
+            Msg::JoinSession(session_id) => {
+                if self.session == session_id {
+                    return false;
+                }
+
+                crate::session::store(session_id);
+                self.join(session_id);
+                false
+            }
+        }
+    }
+
+    fn view(&self, _: &Context<Self>) -> Html {
+        let ready = self.ready();
+
+        let open_windows = OpenWindows::new(
+            self.open_windows.clone(),
+            self.open_windows_revision,
+            self.config_target,
+            self.session_target,
+            self.inspect.clone(),
+            self.settings_device.clone(),
+            self.retarget.clone(),
+            self.shown,
+            self.onpresswindow.clone(),
+            self.onsetopenwindows.clone(),
+        );
+
+        let mix_view = MixView::new(
+            self.mix.clone(),
+            self.session,
+            self.editing.clone(),
+            self.drag,
+            self.onsetmixconfig.clone(),
+            self.onsetediting.clone(),
+            self.onsetdrag.clone(),
+        );
+
+        let surface_view = SurfaceView::new(
+            self.surfaces.clone(),
+            self.surface_editing.clone(),
+            self.onsetsurfaceconfig.clone(),
+            self.onsetsurfaceediting.clone(),
+        );
+
+        let carry = Carry::new(self.carried, self.onsetcarried.clone());
+
+        html! {
+            <ContextProvider<Global> context={self.global.clone()}>
+                <ContextProvider<GlobalSamples> context={self.samples.clone()}>
+                    <ContextProvider<MeterConfig> context={self.meters}>
+                    <ContextProvider<AnalyzerConfig> context={self.analyzer}>
+                    <ContextProvider<ErrorSink> context={self.errors.clone()}>
+                    <ContextProvider<PortalHost> context={self.portal.clone()}>
+                    <ContextProvider<MixView> context={mix_view}>
+                    <ContextProvider<SurfaceView> context={surface_view}>
+                    <ContextProvider<OpenWindows> context={open_windows}>
+                    <ContextProvider<Carry> context={carry}>
+                    <ContextProvider<L10n> context={self.l10n.clone()}>
+                        <section class="container">
+                            <Toolbar
+                                key="toolbar"
+                                connected={self.open}
+                                format={self.service.handle().format()}
+                                {ready}
+                                error={self.error.clone()}
+                                onclearerror={self.onclearerror.clone()}
+                                lang={self.l10n.lang()}
+                                onsetlang={self.onsetlang.clone()}
+                                onshowtutorial={self.onshowtutorial.clone()}
+                                graph={self.graph}
+                                session={self.session}
+                                onsetsession={self.onjoinsession.clone()}
+                            />
+
+                            if ready || self.ever_ready {
+                                <WindowManager
+                                    key="window-manager"
+                                    meters={self.meters}
+                                    analyzer={self.analyzer}
+                                    graph={self.graph}
+                                    solo={self.solo}
+                                    server={self.server.clone()}
+                                    tracks={self.tracks.clone()}
+                                    theme={self.theme}
+                                    session={self.session}
+                                    {ready}
+                                    onwebsocketerror={self.onwebsocketerror.clone()}
+                                />
+                            } else {
+                                <div key="workspace-loading" class="workspace-loading">
+                                    <span class="icon arrow-path" aria-hidden="true" />
+                                    <span>{self.l10n.text("loading")}</span>
+                                </div>
+                            }
+
+                            <ControlMenu key="control-menu" />
+
+                            if ready || self.ever_ready {
+                                <Help
+                                    key="help"
+                                    config={self.tutorial}
+                                    asked={self.tutorial_asked}
+                                    onclose={self.onclosetutorial.clone()}
+                                />
+                            }
+                        </section>
+                    </ContextProvider<L10n>>
+                    </ContextProvider<Carry>>
+                    </ContextProvider<OpenWindows>>
+                    </ContextProvider<SurfaceView>>
+                    </ContextProvider<MixView>>
+                    </ContextProvider<PortalHost>>
+                    </ContextProvider<ErrorSink>>
+                    </ContextProvider<AnalyzerConfig>>
+                    </ContextProvider<MeterConfig>>
+                </ContextProvider<GlobalSamples>>
+            </ContextProvider<Global>>
+        }
+    }
+}

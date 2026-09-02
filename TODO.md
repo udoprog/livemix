@@ -1205,48 +1205,6 @@ done and would be cheap to pick up.
   startup pass would only set it aside again. The other recording in `removed/`
   (`20260829T210118-Y3aaN85oOhc.*`) is untouched.
 
-- **D15. `MIN_DOCK_WIDTH` is enforced on drag but never at layout.** *(unowned,
-  small)* Found while measuring D12, and it is why that panel was narrow enough
-  to clip at all. At a 1400px viewport the DSP dock's default 20% share is
-  278px, under the 320px floor - because the floor is applied only by
-  `resized_dock` during an interactive drag, never at layout time against a
-  stored or default percentage. **So a plain narrow viewport reaches a dock width
-  that dragging cannot produce.** D12's wrap fix makes the contents survive it;
-  this is the reason they were asked to.
-
-  **Confirmed independently by the lead 2026-09-02.** `MIN_DOCK_WIDTH` appears
-  exactly twice in `crates/web/src`: its declaration (`ui/window.rs:2212`) and one
-  use (`:2250`), inside `resized_dock`, whose own doc comment says it computes a
-  dock's share *"after dragging its inner edge"*. There is no other reader, so
-  nothing applies the floor to a stored or default percentage at layout time and
-  the finding stands.
-
-  One wrinkle for whoever takes it: even on the drag path the floor is
-  `(MIN_DOCK_WIDTH / width * 100).min(maximum).min(DEFAULT_DOCK_PERCENT)`, capped
-  at the default share. Whatever enforces this at layout should agree with that,
-  or a drag and a fresh layout will disagree about the same window - which is the
-  shape of bug this item already is.
-
-  **The layout path was traced 2026-09-02 and here is where it goes wrong.**
-  `dock_width` (`ui/window.rs:2940`) returns the stored percent untouched, and
-  the render at `:5967` writes it straight into
-  `flex: 0 0 {percent}%; width: {percent}%`. Nothing between them applies the
-  floor. And `.window-dock` sets **`min-width: 0`** (`_window.scss:31`), which is
-  what permits the shrink below 320px in the first place.
-
-  **The likely fix is CSS rather than Rust**: the render path does not know the
-  viewport and the browser does, so a `min-width` on the side docks
-  (`_window.scss`'s `&-left, &-right` block, overriding the `min-width: 0`) floors
-  it without the manager needing to measure anything. **But `min-width: 0` is
-  there for a reason** - it is the standard guard against a flex child refusing to
-  shrink and blowing out its row - so check what removing it does to a dock whose
-  content is wider than the floor before settling on this.
-
-  **Not attempted by the lead deliberately.** Three layout diagnoses were made
-  from source today and two were wrong (D3's `flex-shrink`, D12's ratio theory),
-  both corrected by someone measuring computed styles in a browser. This one
-  wants the same treatment rather than another confident reading.
-
 - **D9. Twenty-eight selectors are only ever asserted at count zero.** *(unowned,
   medium, a reading pass)* D8 is one of them, found by checking them. The suite
   has been green-by-accident this way twice before, which is why `AGENTS.md`

@@ -1,0 +1,1149 @@
+//! The toolbar: the desk's global row of controls - the tutorial, the
+//! session and surface selectors, the tool toggles - as one function
+//! component under the workspace.
+
+use api::SessionId;
+use yew::prelude::*;
+
+use crate::ctx::use_ctx;
+use crate::error::RcError;
+use crate::l10n::{L10n, Locale, args};
+use crate::state::use_changes;
+use crate::ui::{
+    ContextMenu, ErrorBox, LanguageSelector, MenuItem, OpenWindows, RoutingFilter, RulesFilter,
+    SessionSelector, WindowKind,
+};
+
+use super::{
+    Band, ClearSolo, ClockStatus, ColorInput, Confirm, FIRST_VIEW, Load, MixView, MixViewId,
+    SurfaceId, SurfaceView, Swatch, TransportBar,
+};
+
+use crate::Global;
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct ToolbarProps {
+    pub(crate) connected: bool,
+    pub(crate) format: musli_web::api::Format,
+    pub(crate) ready: bool,
+    pub(crate) error: Option<RcError>,
+    pub(crate) onclearerror: Callback<()>,
+    pub(crate) lang: Locale,
+    pub(crate) onsetlang: Callback<Locale>,
+    pub(crate) graph: api::GraphConfig,
+    pub(crate) session: SessionId,
+    pub(crate) onsetsession: Callback<SessionId>,
+    pub(crate) onshowtutorial: Callback<()>,
+}
+
+/// Which face of the windows menu is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pane {
+    Root,
+    Mixers,
+    Surfaces,
+    SendTo(Made),
+}
+
+/// One thing somebody *made*: a mixer, a control surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Made {
+    Mix(MixViewId),
+    Surface(SurfaceId),
+}
+
+impl Made {
+    /// The row this stands for, as the server names it: what crosses when it is
+    /// sent to another session.
+    fn item(self) -> api::SessionItem {
+        match self {
+            Self::Mix(id) => api::SessionItem::Mix { id },
+            Self::Surface(id) => api::SessionItem::Surface { id },
+        }
+    }
+
+    /// The run it is listed in, which is where a pane about one goes back to.
+    fn pane(self) -> Pane {
+        match self {
+            Self::Mix(_) => Pane::Mixers,
+            Self::Surface(_) => Pane::Surfaces,
+        }
+    }
+
+    /// The window it is drawn in, which is where its picture comes from: what
+    /// you press and what appears wear the same one.
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Mix(id) => WindowKind::Mix(id).icon(),
+            Self::Surface(id) => WindowKind::Surface(id).icon(),
+        }
+    }
+
+    /// Everything the two runs say differently, in one place.
+    fn words(self) -> Words {
+        match self {
+            Self::Mix(_) => Words {
+                open_hint: "mixers-open-hint",
+                open_test: "mixers-open",
+                color_title: "mix-color",
+                send_hint: "mixers-send-hint",
+                send_test: "mixers-send",
+                send_title: "mixers-send-title",
+                back_hint: "toolbar-mixers-back",
+                forget_hint: "mixers-forget-hint",
+                forget_test: "mixers-forget",
+                forget_prompt: "mixers-forget-prompt",
+                forget_cascade: "mixers-forget-cascade",
+                forget_confirm: "mixers-forget-confirm",
+            },
+            Self::Surface(_) => Words {
+                open_hint: "surfaces-open-hint",
+                open_test: "surfaces-open",
+                color_title: "surface-color",
+                send_hint: "surfaces-send-hint",
+                send_test: "surfaces-send",
+                send_title: "surfaces-send-title",
+                back_hint: "toolbar-surfaces-back",
+                forget_hint: "surfaces-forget-hint",
+                forget_test: "surfaces-forget",
+                forget_prompt: "surfaces-forget-prompt",
+                forget_cascade: "surfaces-forget-cascade",
+                forget_confirm: "surfaces-forget-confirm",
+            },
+        }
+    }
+}
+
+/// The message keys one kind of made thing answers to.
+struct Words {
+    open_hint: &'static str,
+    open_test: &'static str,
+    color_title: &'static str,
+    send_hint: &'static str,
+    send_test: &'static str,
+    send_title: &'static str,
+    back_hint: &'static str,
+    forget_hint: &'static str,
+    forget_test: &'static str,
+    forget_prompt: &'static str,
+    forget_cascade: &'static str,
+    forget_confirm: &'static str,
+}
+
+#[function_component]
+pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
+    let l10n = use_ctx::<L10n>();
+    let global = use_ctx::<Global>();
+
+    use_changes(|on| global.on_timings(on));
+    use_changes(|on| global.on_clock(on));
+
+    let open = use_state(|| false);
+    let anchor = use_node_ref();
+
+    let on_open = {
+        let open = open.clone();
+        use_callback((), move |_, ()| open.set(true))
+    };
+
+    let on_close = {
+        let open = open.clone();
+        use_callback((), move |(), ()| open.set(false))
+    };
+
+    let on_clear = {
+        let open = open.clone();
+
+        use_callback(props.onclearerror.clone(), move |(), onclearerror| {
+            open.set(false);
+            onclearerror.emit(());
+        })
+    };
+
+    let windows = use_ctx::<OpenWindows>();
+
+    let windows_open = use_state(|| false);
+    let windows_anchor = use_node_ref();
+
+    let pane = use_state(|| Pane::Root);
+
+    let sent = use_state(|| Option::<(Made, SessionId)>::None);
+
+    let on_windows = {
+        let windows_open = windows_open.clone();
+        let pane = pane.clone();
+        let sent = sent.clone();
+
+        use_callback(*windows_open, move |_: MouseEvent, open| {
+            pane.set(Pane::Root);
+            sent.set(None);
+            windows_open.set(!*open);
+        })
+    };
+
+    let on_windows_close = {
+        let windows_open = windows_open.clone();
+        let pane = pane.clone();
+        let sent = sent.clone();
+
+        use_callback((), move |(), ()| {
+            pane.set(Pane::Root);
+            sent.set(None);
+            windows_open.set(false);
+        })
+    };
+
+    let forget = use_state(|| Option::<Made>::None);
+    let forget_anchor = use_node_ref();
+
+    let on_show_tutorial = {
+        let windows_open = windows_open.clone();
+
+        use_callback(
+            props.onshowtutorial.clone(),
+            move |_: MouseEvent, onshowtutorial| {
+                windows_open.set(false);
+                onshowtutorial.emit(());
+            },
+        )
+    };
+
+    let mix_view = use_ctx::<MixView>();
+    let surface_view = use_ctx::<SurfaceView>();
+
+    let on_add_mix = {
+        let windows_open = windows_open.clone();
+
+        use_callback(
+            (windows.clone(), mix_view.clone()),
+            move |_: MouseEvent, (windows, mix_view)| {
+                windows_open.set(false);
+                windows.show(WindowKind::Mix(mix_view.add_view()));
+            },
+        )
+    };
+
+    let on_add_surface = {
+        let windows_open = windows_open.clone();
+
+        use_callback(
+            (windows.clone(), surface_view.clone()),
+            move |_: MouseEvent, (windows, surface_view)| {
+                windows_open.set(false);
+                windows.show(WindowKind::Surface(surface_view.add_surface()));
+            },
+        )
+    };
+
+    let unmake = use_callback(
+        (windows.clone(), mix_view.clone(), surface_view.clone()),
+        move |made: Made, (windows, mix_view, surface_view)| match made {
+            Made::Mix(id) => {
+                windows.close(WindowKind::Mix(id));
+                mix_view.remove_view(id);
+            }
+            Made::Surface(id) => {
+                windows.close(WindowKind::Surface(id));
+                surface_view.remove_surface(id);
+            }
+        },
+    );
+
+    // Deliberately not memoized: `Confirm`'s anchor popover only measures itself
+    // in `rendered()` when its props compare unequal to the last render, and the
+    // very first measurement can race the anchor's ref being attached. A fresh
+    // `Callback` identity every render is what gives it another try.
+    let on_forget = {
+        let forget = forget.clone();
+        let unmake = unmake.clone();
+
+        Callback::from(move |(): ()| {
+            if let Some(&made) = forget.as_ref() {
+                unmake.emit(made);
+            }
+
+            forget.set(None);
+        })
+    };
+
+    let on_forget_cancel = {
+        let forget = forget.clone();
+        Callback::from(move |(): ()| forget.set(None))
+    };
+
+    let window_row = |icon: &'static str,
+                      label: &'static str,
+                      hint: &'static str,
+                      active: bool,
+                      onclick: Callback<MouseEvent>| {
+        html! {
+            <MenuItem
+                {active}
+                pressed={active}
+                title={l10n.text(hint)}
+                test={hint}
+                {onclick}
+            >
+                <span class={classes!("icon", "menu-glyph", icon)} />
+                <span class="fill">{l10n.text(label)}</span>
+            </MenuItem>
+        }
+    };
+
+    let help_row = {
+        let on_show_tutorial = on_show_tutorial.clone();
+        use_memo(on_show_tutorial.clone(), move |on_show_tutorial| {
+            window_row(
+                "book-open",
+                "windows-help",
+                "toolbar-help",
+                false,
+                on_show_tutorial.clone(),
+            )
+        })
+    };
+
+    // A window's row is memoized on its own onclick and open state, not just
+    // built fresh: MenuItem's `children: Html` carries a fresh NodeRef every
+    // render, so it can never compare equal on its own - stabilizing the
+    // callback alone changes nothing unless the row's whole Html is memoized
+    // against it, the way each `use_memo` below does. A hook has to be called
+    // directly in the component body for the same reason a loop or an `if`
+    // cannot hold one - a local macro's expansion is invisible to
+    // `#[function_component]`'s own scan for them, so each entry is written
+    // out rather than generated.
+    let entry_tracks = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Tracks);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Tracks);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Tracks.icon(),
+                "window-tracks",
+                "toolbar-tracks",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_routing = {
+        let id = WindowKind::Routing(RoutingFilter::default());
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-routing",
+                "toolbar-routing",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_rules = {
+        let id = WindowKind::Rules(RulesFilter::All);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-rules",
+                "toolbar-rules",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_controllers = {
+        let id = WindowKind::Controllers(None);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-controllers",
+                "toolbar-controllers",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_midi = {
+        let id = WindowKind::Midi(None);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-midi",
+                "toolbar-midi",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_midi_monitor = {
+        let id = WindowKind::MidiMonitor(None);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-midi-monitor",
+                "toolbar-midi-monitor",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_inspector = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Inspector);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Inspector);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Inspector.icon(),
+                "window-inspector",
+                "toolbar-inspector",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_raw = {
+        let id = WindowKind::Raw(api::RawTarget::Global);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-raw",
+                "toolbar-raw",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_logs = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Logs);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Logs);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Logs.icon(),
+                "window-logs",
+                "toolbar-logs",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_settings = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Settings);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Settings);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Settings.icon(),
+                "window-settings",
+                "toolbar-settings",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let made_row = |made: Made,
+                    color: api::Color,
+                    chosen: api::Color,
+                    name: AttrValue,
+                    armed: bool,
+                    onopen: Callback<MouseEvent>,
+                    oncolor: Callback<api::Color>,
+                    onsend: Callback<MouseEvent>,
+                    onforget: Callback<MouseEvent>| {
+        let words = made.words();
+
+        html! {
+            <menu-identity>
+                <MenuItem
+                    class="fill"
+                    test={words.open_test}
+                    title={l10n.text(words.open_hint)}
+                    onclick={onopen}
+                >
+                    <span class={classes!("icon", "menu-glyph", made.icon())} />
+                    <Swatch color={color} label={name.clone()} />
+                    <span class="fill">{name}</span>
+                </MenuItem>
+                <ColorInput
+                    value={chosen}
+                    auto={color}
+                    title={l10n.text(words.color_title)}
+                    onchange={oncolor} />
+                <button
+                    type="button"
+                    class="btn"
+                    data-test={words.send_test}
+                    title={l10n.text(words.send_hint)}
+                    aria-haspopup="menu"
+                    onclick={onsend}
+                >
+                    <span class="icon arrow-right-on-rectangle" />
+                </button>
+                <button
+                    ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
+                    type="button"
+                    class="btn btn-danger"
+                    data-test={words.forget_test}
+                    title={l10n.text(words.forget_hint)}
+                    onclick={onforget}
+                >
+                    <span class="icon trash" />
+                </button>
+            </menu-identity>
+        }
+    };
+
+    let back_row = |to: Pane, hint: &'static str| {
+        let pane = pane.clone();
+        let forget = forget.clone();
+
+        window_row(
+            "arrow-left",
+            "windows-back",
+            hint,
+            false,
+            Callback::from(move |_: MouseEvent| {
+                forget.set(None);
+                pane.set(to);
+            }),
+        )
+    };
+
+    let mixers_pane = || {
+        let rows = mix_view.listed().into_iter().map(|id| {
+            let made = Made::Mix(id);
+
+            let onopen = {
+                let windows = windows.clone();
+                let windows_open = windows_open.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    windows_open.set(false);
+                    windows.show(WindowKind::Mix(id));
+                })
+            };
+
+            let oncolor = {
+                let mix_view = mix_view.clone();
+                Callback::from(move |color| mix_view.set_color(id, color))
+            };
+
+            let onsend = {
+                let pane = pane.clone();
+                let forget = forget.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    forget.set(None);
+                    pane.set(Pane::SendTo(made));
+                })
+            };
+
+            let onforget = {
+                let forget = forget.clone();
+                Callback::from(move |_: MouseEvent| forget.set(Some(made)))
+            };
+
+            made_row(
+                made,
+                mix_view.color_of(id),
+                mix_view.chosen_color(id),
+                mix_view.name_of(id, &l10n),
+                *forget == Some(made),
+                onopen,
+                oncolor,
+                onsend,
+                onforget,
+            )
+        });
+
+        let list = if mix_view.listed().is_empty() {
+            html! { <menu-note>{l10n.text("mixers-none")}</menu-note> }
+        } else {
+            html! { <menu-group>{for rows}</menu-group> }
+        };
+
+        html! {
+            <>
+                <menu-group>{back_row(Pane::Root, "toolbar-windows-back")}</menu-group>
+                <separator />
+                {list}
+
+                <separator />
+                <menu-group>
+                    {window_row(
+                        "plus",
+                        "mixers-add-action",
+                        "toolbar-add-mix",
+                        false,
+                        on_add_mix.clone(),
+                    )}
+                </menu-group>
+            </>
+        }
+    };
+
+    let surfaces_pane = || {
+        let rows = surface_view.ids().into_iter().map(|id| {
+            let made = Made::Surface(id);
+
+            let onopen = {
+                let windows = windows.clone();
+                let windows_open = windows_open.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    windows_open.set(false);
+                    windows.show(WindowKind::Surface(id));
+                })
+            };
+
+            let oncolor = {
+                let surface_view = surface_view.clone();
+                Callback::from(move |color| surface_view.set_color(id, color))
+            };
+
+            let onsend = {
+                let pane = pane.clone();
+                let forget = forget.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    forget.set(None);
+                    pane.set(Pane::SendTo(made));
+                })
+            };
+
+            let onforget = {
+                let forget = forget.clone();
+                Callback::from(move |_: MouseEvent| forget.set(Some(made)))
+            };
+
+            made_row(
+                made,
+                surface_view.color_of(id),
+                surface_view.chosen_color(id),
+                surface_view.name_of(id, &l10n),
+                *forget == Some(made),
+                onopen,
+                oncolor,
+                onsend,
+                onforget,
+            )
+        });
+
+        let list = if surface_view.ids().is_empty() {
+            html! { <menu-note>{l10n.text("surfaces-none")}</menu-note> }
+        } else {
+            html! { <menu-group>{for rows}</menu-group> }
+        };
+
+        html! {
+            <>
+                <menu-group>{back_row(Pane::Root, "toolbar-windows-back")}</menu-group>
+                <separator />
+                {list}
+
+                <separator />
+                <menu-group>
+                    {window_row(
+                        "plus",
+                        "surfaces-add-action",
+                        "toolbar-add-surface",
+                        false,
+                        on_add_surface.clone(),
+                    )}
+                </menu-group>
+            </>
+        }
+    };
+
+    let send_pane = |made: Made| {
+        let words = made.words();
+
+        let value = match made {
+            Made::Mix(id) => mix_view.encode(id),
+            Made::Surface(id) => surface_view.encode(id),
+        };
+
+        let rows = global
+            .sessions_ordered()
+            .into_iter()
+            .filter(|session| session.id != props.session)
+            .map(|session| {
+                let session_id = session.id;
+
+                let name = if session.name.is_empty() {
+                    l10n.text("session-unnamed")
+                } else {
+                    AttrValue::from(session.name.clone())
+                };
+
+                let sending = value.clone();
+
+                let onsend = |keep: bool| {
+                    let Some(value) = sending.clone() else {
+                        return Callback::noop();
+                    };
+
+                    let global = global.clone();
+                    let unmake = unmake.clone();
+                    let pane = pane.clone();
+                    let sent = sent.clone();
+
+                    Callback::from(move |_: MouseEvent| {
+                        let unmake = unmake.clone();
+                        let pane = pane.clone();
+                        let sent = sent.clone();
+
+                        let on_landed = Callback::from(move |landed: bool| {
+                            if !landed {
+                                return;
+                            }
+
+                            if keep {
+                                sent.set(Some((made, session_id)));
+                                return;
+                            }
+
+                            unmake.emit(made);
+                            pane.set(made.pane());
+                        });
+
+                        global.send_to_session(session_id, made.item(), value.clone(), on_landed);
+                    })
+                };
+
+                let landed = *sent == Some((made, session_id));
+
+                let dead = value.is_none().then_some("disabled");
+
+                html! {
+                    <menu-identity key={session_id}>
+                        <span class="fill session-identity" style={session.style.port_style()}>
+                            <Swatch color={session.style.color} label={name.clone()} />
+                            <span class="fill">{name.clone()}</span>
+                        </span>
+                        <button
+                            type="button"
+                            class={classes!("btn", dead, landed.then_some("btn-primary"))}
+                            data-test="session-copy-here"
+                            title={l10n.msg(
+                                if landed { "send-copied" } else { "send-copy" },
+                                &args([("session", name.to_string())]),
+                            )}
+                            onclick={onsend(true)}
+                        >
+                            <span class={classes!(
+                                "icon",
+                                if landed { "check" } else { "document-duplicate" },
+                            )} />
+                        </button>
+                        <button
+                            type="button"
+                            class={classes!("btn", dead)}
+                            data-test="session-move-here"
+                            title={l10n.msg("send-move", &args([("session", name.to_string())]))}
+                            onclick={onsend(false)}
+                        >
+                            <span class="icon arrow-right-on-rectangle" />
+                        </button>
+                    </menu-identity>
+                }
+            })
+            .collect::<Vec<_>>();
+
+        let list = if rows.is_empty() {
+            html! { <menu-note>{l10n.text("send-none")}</menu-note> }
+        } else {
+            html! { <menu-group>{for rows}</menu-group> }
+        };
+
+        html! {
+            <>
+                <menu-group>{back_row(made.pane(), words.back_hint)}</menu-group>
+                <separator />
+                <menu-note>{l10n.text("send-hint")}</menu-note>
+                {list}
+            </>
+        }
+    };
+
+    let run_row = |icon: &'static str,
+                   label: &'static str,
+                   hint: &'static str,
+                   onclick: Callback<MouseEvent>| {
+        html! {
+            <MenuItem
+                title={l10n.text(hint)}
+                test={hint}
+                opens=true
+                {onclick}
+            >
+                <span class={classes!("icon", "menu-glyph", icon)} />
+                <span class="fill">{l10n.text(label)}</span>
+                <span class="icon menu-glyph chevron-right" />
+            </MenuItem>
+        }
+    };
+
+    let entry_run_mixers = {
+        let onclick = {
+            let pane = pane.clone();
+            use_callback((), move |_: MouseEvent, ()| pane.set(Pane::Mixers))
+        };
+
+        use_memo(onclick.clone(), move |onclick| {
+            run_row(
+                WindowKind::Mix(FIRST_VIEW).icon(),
+                "windows-mix",
+                "toolbar-mixers",
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_run_surfaces = {
+        let onclick = {
+            let pane = pane.clone();
+            use_callback((), move |_: MouseEvent, ()| pane.set(Pane::Surfaces))
+        };
+
+        use_memo(onclick.clone(), move |onclick| {
+            run_row(
+                WindowKind::Surface(SurfaceId::EMPTY).icon(),
+                "windows-surface",
+                "toolbar-surfaces",
+                onclick.clone(),
+            )
+        })
+    };
+
+    let (menu_icon, menu_prompt, menu_help, menu_body) = match *pane {
+        Pane::Mixers => (
+            WindowKind::Mix(FIRST_VIEW).icon(),
+            l10n.text("mixers-title"),
+            l10n.text("mixers-hint"),
+            mixers_pane(),
+        ),
+        Pane::Surfaces => (
+            WindowKind::Surface(SurfaceId::EMPTY).icon(),
+            l10n.text("surfaces-title"),
+            l10n.text("surfaces-hint"),
+            surfaces_pane(),
+        ),
+        Pane::SendTo(made) => (
+            made.icon(),
+            AttrValue::from(l10n.msg(
+                made.words().send_title,
+                &args([(
+                    "name",
+                    match made {
+                        Made::Mix(id) => mix_view.name_of(id, &l10n).to_string(),
+                        Made::Surface(id) => surface_view.name_of(id, &l10n).to_string(),
+                    },
+                )]),
+            )),
+            l10n.text("send-help"),
+            send_pane(made),
+        ),
+        Pane::Root => (
+            "bars-3",
+            l10n.text("windows-prompt"),
+            l10n.text("windows-hint"),
+            html! {
+                <>
+                    <menu-label>{l10n.text("windows-desk")}</menu-label>
+                    <menu-group>
+                        {(*entry_run_mixers).clone()}
+                        {(*entry_run_surfaces).clone()}
+                        {(*entry_tracks).clone()}
+                    </menu-group>
+                    <menu-label>{l10n.text("windows-routing")}</menu-label>
+                    <menu-group>
+                        {(*entry_routing).clone()}
+                        {(*entry_rules).clone()}
+                    </menu-group>
+                    <menu-label>{l10n.text("windows-control")}</menu-label>
+                    <menu-group>
+                        {(*entry_controllers).clone()}
+                        {(*entry_midi).clone()}
+                        {(*entry_midi_monitor).clone()}
+                    </menu-group>
+                    <menu-label>{l10n.text("windows-underneath")}</menu-label>
+                    <menu-group>
+                        {(*entry_inspector).clone()}
+                        {(*entry_raw).clone()}
+                        {(*entry_logs).clone()}
+                    </menu-group>
+                    <menu-label>{l10n.text("windows-about")}</menu-label>
+                    <menu-group>
+                        {(*entry_settings).clone()}
+                        {(*help_row).clone()}
+                    </menu-group>
+                </>
+            },
+        ),
+    };
+
+    let (icon, icon_color, title) = if props.connected {
+        ("signal", "success", l10n.text("toolbar-connected"))
+    } else {
+        ("signal-slash", "danger", l10n.text("toolbar-disconnected"))
+    };
+
+    let dsp = props.ready.then(|| {
+        let t = global.timings().borrow();
+
+        let total = t.health.total();
+
+        let load = Load::new(&t, &global.clock().borrow());
+
+        let (color, title) = match (load, total) {
+            (Some(load), _) if load.band() == Band::Over => (
+                Band::Over.text(),
+                AttrValue::from(l10n.msg(
+                    "toolbar-dsp-over",
+                    &args([("percent", load.percent()), ("budget", load.budget())]),
+                )),
+            ),
+            (_, 1..) => (
+                "text-danger",
+                AttrValue::from(l10n.msg(
+                    "toolbar-dsp-glitches",
+                    &args([("count", total.to_string())]),
+                )),
+            ),
+            (Some(load), _) if load.band() == Band::Tight => (
+                Band::Tight.text(),
+                AttrValue::from(l10n.msg(
+                    "toolbar-dsp-tight",
+                    &args([("percent", load.percent()), ("budget", load.budget())]),
+                )),
+            ),
+            _ => ("text-success", l10n.text("toolbar-dsp-open")),
+        };
+
+        let ondsp = {
+            let windows = windows.clone();
+            Callback::from(move |_: MouseEvent| windows.toggle_window(WindowKind::Dsp))
+        };
+
+        html! {
+            <span
+                class={classes!("toolbar-item", "clickable", color)}
+                {title}
+                data-test="toolbar-dsp"
+                aria-pressed={windows.contains(WindowKind::Dsp).to_string()}
+                onclick={ondsp}
+            >
+                <span class={classes!("icon", WindowKind::Dsp.icon())} />
+                if total > 0 {
+                    <span class="toolbar-count">{total.to_string()}</span>
+                }
+            </span>
+        }
+    });
+
+    html! {
+        <toolbar>
+            <span class={classes!("icon", icon, icon_color)} {title} />
+            if props.format != musli_web::api::Format::Descriptive {
+                <span class="text">{"/"}</span>
+                <span
+                    class="chip"
+                    data-test="toolbar-format"
+                    title={l10n.msg("toolbar-format", &args([("format", props.format.name())]))}
+                >
+                    {props.format.name()}
+                </span>
+            }
+
+            if let Some(error) = &props.error {
+                <span class="text">{"/"}</span>
+                <span
+                    ref={anchor.clone()}
+                    class="icon exclamation-triangle danger clickable"
+                    title={l10n.text(error.message.key())}
+                    onclick={on_open}
+                />
+                if *open {
+                    <ContextMenu
+                        icon="exclamation-triangle"
+                        prompt={l10n.text("toolbar-error")}
+                        anchor={anchor.clone()}
+                        {on_close}
+                    >
+                        <ErrorBox error={error.clone()} onclearerror={on_clear} />
+                    </ContextMenu>
+                }
+            }
+
+            <ClockStatus config={props.graph} />
+            {dsp}
+
+            <TransportBar ready={props.ready} class="toolbar-transport" shortcuts={true} />
+            <span
+                ref={windows_anchor.clone()}
+                class="icon clickable bars-3"
+                title={l10n.text("windows-open")}
+                data-test="toolbar-windows"
+                aria-haspopup="menu"
+                aria-expanded={(*windows_open).to_string()}
+                onclick={on_windows}
+            />
+            if *windows_open {
+                <ContextMenu
+                    icon={menu_icon}
+                    prompt={menu_prompt}
+                    help={menu_help}
+                    anchor={windows_anchor.clone()}
+                    on_close={on_windows_close}
+                >
+                    {menu_body}
+                </ContextMenu>
+            }
+
+            if let Some(what) = *forget {
+                <Confirm
+                    prompt={l10n.text(what.words().forget_prompt)}
+                    cost={l10n.text(what.words().forget_cascade)}
+                    action={l10n.text("config-remove")}
+                    anchor={forget_anchor.clone()}
+                    onconfirm={on_forget}
+                    oncancel={on_forget_cancel}
+                    test={what.words().forget_confirm}
+                />
+            }
+
+            <span class="toolbar-end">
+                <ClearSolo ready={props.ready} />
+                <SessionSelector
+                    current={props.session}
+                    ready={props.ready}
+                    onselect={props.onsetsession.clone()} />
+                <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
+            </span>
+        </toolbar>
+    }
+}
