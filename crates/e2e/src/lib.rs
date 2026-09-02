@@ -609,7 +609,8 @@ impl TestDriver {
                  inject.textContent = `\
                      const say = what => document.body.setAttribute( \
                          'data-threw', String(what).slice(0, 300)); \
-                     window.addEventListener('error', e => say(e.message)); \
+                     window.addEventListener('error', e => say( \
+                         (e.error && e.error.stack) || e.message)); \
                      window.addEventListener('unhandledrejection', e => say(e.reason)); \
                      const was = console.error; \
                      console.error = (...a) => { say(a.join(' ')); was(...a); }; \

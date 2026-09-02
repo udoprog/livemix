@@ -61,9 +61,11 @@ pub(crate) fn Help(props: &Props) -> Html {
     let ondone = {
         let global = global.clone();
         let config = props.config;
+        let closed = closed.clone();
         let asked = props.onclose.clone();
 
         Callback::from(move |_: MouseEvent| {
+            closed.set(true);
             asked.emit(());
 
             let Some(payload) = help::read_everything(&config).encode() else {
