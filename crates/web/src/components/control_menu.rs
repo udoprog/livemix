@@ -10,7 +10,7 @@ use crate::components::{
     controllers, midi_mappings, named,
 };
 use crate::l10n::{L10n, args};
-use crate::ui::{ContextMenu, OpenWindows, WindowKind, copy};
+use crate::ui::{ContextMenu, MenuItem, OpenWindows, WindowKind, copy};
 
 /// What the menu is aimed at, and where the pointer was when it was asked for.
 #[derive(Debug, Clone, PartialEq)]
@@ -358,12 +358,12 @@ impl ControlMenu {
             let onclick = link.callback(move |_: MouseEvent| Msg::Add(id));
 
             html! {
-                <button class="menu-item" data-test="control-add" {onclick}>
+                <MenuItem test="control-add" {onclick}>
                     <Swatch color={self.view.color_of(id)} />
                     <span class="fill">
                         {self.l10n.msg("control-add-to", &args([("name", name.to_string())]))}
                     </span>
-                </button>
+                </MenuItem>
             }
         });
 
@@ -372,12 +372,12 @@ impl ControlMenu {
             let onclick = link.callback(move |_: MouseEvent| Msg::Remove(id));
 
             html! {
-                <button class="menu-item danger" data-test="control-remove" {onclick}>
+                <MenuItem danger=true test="control-remove" {onclick}>
                     <Swatch color={self.view.color_of(id)} />
                     <span class="fill">
                         {self.l10n.msg("control-remove-from", &args([("name", name.to_string())]))}
                     </span>
-                </button>
+                </MenuItem>
             }
         });
 
@@ -433,15 +433,14 @@ impl ControlMenu {
                             )}</menu-note>
                         }
 
-                        <button
-                            class="menu-item"
-                            data-test="control-midi-range-done"
+                        <MenuItem
+                            test="control-midi-range-done"
                             title={self.l10n.text("control-midi-range-done-hint")}
                             onclick={link.callback(|_: MouseEvent| Msg::EditRange(None))}
                         >
-                            <span class="icon arrows-pointing-out" aria-hidden="true" />
+                            <span class="icon menu-glyph arrows-pointing-out" aria-hidden="true" />
                             <span>{self.l10n.text("control-midi-range-done")}</span>
-                        </button>
+                        </MenuItem>
                     </menu-group>
                 </ContextMenu>
             };
@@ -462,15 +461,14 @@ impl ControlMenu {
                 <menu-group data-test="control-menu">
                     {for add}
 
-                    <button
-                        class="menu-item"
-                        data-test="control-add-new"
+                    <MenuItem
+                        test="control-add-new"
                         title={self.l10n.text("control-add-to-new-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::AddToNew)}
                     >
-                        <span class="icon squares-plus" aria-hidden="true" />
+                        <span class="icon menu-glyph squares-plus" aria-hidden="true" />
                         <span>{self.l10n.text("control-add-to-new")}</span>
-                    </button>
+                    </MenuItem>
 
                     {for remove}
                 </menu-group>
@@ -497,10 +495,10 @@ impl ControlMenu {
                     <menu-label>{self.l10n.text("control-midi")}</menu-label>
 
                     <menu-group>
-                        <button
-                            class={classes!("menu-item", armed.then_some("active"))}
-                            aria-pressed={armed.to_string()}
-                            data-test="control-midi-learn"
+                        <MenuItem
+                            active={armed}
+                            pressed={armed}
+                            test="control-midi-learn"
                             title={self.l10n.text(if armed {
                                 "control-midi-learn-cancel-hint"
                             } else {
@@ -508,13 +506,13 @@ impl ControlMenu {
                             })}
                             onclick={link.callback(move |_: MouseEvent| Msg::Learn(armed))}
                         >
-                            <span class="icon signal" aria-hidden="true" />
+                            <span class="icon menu-glyph signal" aria-hidden="true" />
                             <span>{self.l10n.text(if armed {
                                 "control-midi-learn-cancel"
                             } else {
                                 "control-midi-learn"
                             })}</span>
-                        </button>
+                        </MenuItem>
                     </menu-group>
                 }
 
@@ -533,16 +531,15 @@ impl ControlMenu {
                                     key={id.to_string()}
                                     data-test="control-midi-mapping"
                                 >
-                                    <button
-                                        type="button"
-                                        class="menu-item menu-lead"
-                                        data-test="control-midi-controller"
+                                    <MenuItem
+                                        lead=true
+                                        test="control-midi-controller"
                                         title={self.l10n.text("control-midi-controller-hint")}
                                         onclick={link.callback(move |_: MouseEvent| {
                                             Msg::OpenController(controller)
                                         })}
                                     >
-                                        <span class="icon signal" aria-hidden="true" />
+                                        <span class="icon menu-glyph signal" aria-hidden="true" />
                                         <controllers::ControllerName
                                             {controller}
                                             class="fill"
@@ -550,7 +547,7 @@ impl ControlMenu {
                                                 self.l10n.text("control-midi-mapping-orphan")
                                             }
                                         />
-                                    </button>
+                                    </MenuItem>
 
                                     <span class="segmented">
                                         <button
@@ -607,26 +604,24 @@ impl ControlMenu {
 
                 <menu-group>
                     if reading.is_some() {
-                        <button
-                            class="menu-item"
-                            data-test="control-reset"
+                        <MenuItem
+                            test="control-reset"
                             title={self.l10n.text("control-reset-hint")}
                             onclick={link.callback(|_: MouseEvent| Msg::Reset)}
                         >
-                            <span class="icon arrow-path" aria-hidden="true" />
+                            <span class="icon menu-glyph arrow-path" aria-hidden="true" />
                             <span>{self.l10n.text("control-reset")}</span>
-                        </button>
+                        </MenuItem>
                     }
 
-                    <button
-                        class="menu-item"
+                    <MenuItem
                         title={address.to_string()}
-                        data-test="control-copy-address"
+                        test="control-copy-address"
                         onclick={link.callback(|_: MouseEvent| Msg::Copy)}
                     >
-                        <span class="icon clipboard" aria-hidden="true" />
+                        <span class="icon menu-glyph clipboard" aria-hidden="true" />
                         <span>{self.l10n.text("control-copy-address")}</span>
-                    </button>
+                    </MenuItem>
                 </menu-group>
 
                 if let Some(doomed) = arming {

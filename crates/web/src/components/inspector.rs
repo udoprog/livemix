@@ -13,7 +13,7 @@ use crate::Global;
 use crate::components::{Note, Swatch, Switch};
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::{ContextMenu, Help, Inspecting, OpenWindows, WindowKind};
+use crate::ui::{ContextMenu, Help, Inspecting, MenuItem, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
@@ -398,25 +398,23 @@ impl Inspector {
                             });
 
                             let mark = if self.wired == Some((id, 0)) {
-                                html! { <span class="icon check" /> }
+                                html! { <span class="icon menu-glyph check" /> }
                             } else if channels > 1 {
-                                html! { <span class="icon chevron-right" /> }
+                                html! { <span class="icon menu-glyph chevron-right" /> }
                             } else {
                                 Html::default()
                             };
 
                             html! {
-                                <button
+                                <MenuItem
                                     key={id.to_string()}
-                                    type="button"
-                                    class="menu-item"
-                                    data-test="inspector-wire-strip"
+                                    test="inspector-wire-strip"
                                     {onclick}
                                 >
                                     {swatch}
                                     <span class="fill">{port.name.clone()}</span>
                                     {mark}
-                                </button>
+                                </MenuItem>
                             }
                         })
                         .collect::<Html>();
@@ -449,21 +447,19 @@ impl Inspector {
                         let onclick = link.callback(move |_: MouseEvent| Msg::Attach(id, channel));
 
                         let mark = (self.wired == Some((id, channel)))
-                            .then(|| html! { <span class="icon check" /> });
+                            .then(|| html! { <span class="icon menu-glyph check" /> });
 
                         html! {
-                            <button
+                            <MenuItem
                                 key={channel}
-                                type="button"
-                                class="menu-item"
-                                data-test="inspector-wire-side"
+                                test="inspector-wire-side"
                                 {onclick}
                             >
                                 <span class="fill">
                                     {port.channel_side(channel as usize)}
                                 </span>
                                 {mark}
-                            </button>
+                            </MenuItem>
                         }
                     })
                     .collect::<Html>();
@@ -471,18 +467,16 @@ impl Inspector {
                 html! {
                     <>
                         <menu-group>
-                            <button
-                                type="button"
-                                class="menu-item"
+                            <MenuItem
                                 title={self.l10n.text("inspector-wire-back")}
-                                data-test="inspector-wire-back"
+                                test="inspector-wire-back"
                                 onclick={link.callback(|_: MouseEvent| {
                                     Msg::Pick(Some(Picking::Strip))
                                 })}
                             >
-                                <span class="icon arrow-left" />
+                                <span class="icon menu-glyph arrow-left" />
                                 <span class="fill">{self.l10n.text("windows-back")}</span>
-                            </button>
+                            </MenuItem>
                         </menu-group>
 
                         <separator />

@@ -119,10 +119,10 @@ pub async fn what_a_view_shows_is_said_only_while_unlocked(
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver.wait_count("[data-test='strip-remove']", 1).await?;
     driver
-        .wait_count("menu .menu-item[data-test='strip-shown']", 1)
+        .wait_count("menu menu-item[data-test='strip-shown']", 1)
         .await?;
     driver
-        .wait_count("menu .menu-item[data-test='strip-remove']", 1)
+        .wait_count("menu menu-item[data-test='strip-remove']", 1)
         .await?;
     driver.close_menu().await?;
 
@@ -1245,7 +1245,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
 
     driver
         .wait_texts(
-            "menu .menu-item",
+            "menu menu-item",
             [
                 "Mixer",
                 "Surface",
@@ -1264,7 +1264,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
         )
         .await?;
 
-    driver.wait_count("menu .menu-item.active", 0).await?;
+    driver.wait_count("menu menu-item.active", 0).await?;
 
     driver.press_nth("[data-test='toolbar-routing']", 0).await?;
 
@@ -1273,7 +1273,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
 
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
-        .wait_texts("menu .menu-item.active", ["Routing"])
+        .wait_texts("menu menu-item.active", ["Routing"])
         .await?;
 
     Ok(())
@@ -1747,7 +1747,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
 
 /// **Every block in the open menu is drawn as a button.**
 async fn every_block_is_a_button(driver: &TestDriver) -> Result<()> {
-    let rows = driver.find_all(By::Css("menu .menu-item")).await?;
+    let rows = driver.find_all(By::Css("menu menu-item")).await?;
     ensure!(!rows.is_empty(), "the menu is not open");
 
     let blocks = driver.find_all(By::Css("menu block")).await?;

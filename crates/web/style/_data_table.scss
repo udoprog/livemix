@@ -19,7 +19,7 @@
     min-width: 0;
     color: $heading-color;
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .data-value {
@@ -27,7 +27,7 @@
     min-width: 0;
     overflow-wrap: anywhere;
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     color: $text-color;
 }
 
@@ -47,7 +47,7 @@
 .data-heading {
     color: $heading-color;
     font-weight: bold;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 
     @include helped;
 
@@ -58,7 +58,7 @@
 
 .data-empty {
     color: $hint-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .data-table.actionable {
@@ -132,7 +132,7 @@
     flex: none;
     color: $hint-color;
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .data-open.revealed .data-open-name {

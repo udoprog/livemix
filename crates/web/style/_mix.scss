@@ -171,7 +171,7 @@ group {
         width: 0;
         min-width: 100%;
 
-        font-size: $font-size;
+        font-size: 1em;
         font-family: $monospace-font;
         display: flex;
         flex-direction: row;
@@ -223,7 +223,7 @@ page {
     white-space: nowrap;
 
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     font-weight: bold;
     border-radius: $border-radius;
     cursor: pointer;
@@ -247,7 +247,7 @@ add-strip {
     min-height: 6em;
 
     border-radius: $border-radius;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     user-select: none;
 }
 

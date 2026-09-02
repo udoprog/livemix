@@ -10,7 +10,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{ConfigTarget, controllers};
 use crate::l10n::L10n;
-use crate::ui::{ContextMenu, OpenWindows, WindowKind};
+use crate::ui::{ContextMenu, MenuItem, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     Controllers,
@@ -127,10 +127,10 @@ impl Component for ControllerMenu {
                    label: &'static str,
                    on: Callback<MouseEvent>| {
             html! {
-                <button type="button" class="menu-item" data-test={test} onclick={on}>
-                    <span class={classes!("icon", icon)} aria-hidden="true" />
+                <MenuItem {test} onclick={on}>
+                    <span class={classes!("icon", "menu-glyph", icon)} aria-hidden="true" />
                     <span>{self.l10n.text(label)}</span>
-                </button>
+                </MenuItem>
             }
         };
 

@@ -30,7 +30,7 @@ use crate::l10n::{L10n, args};
 use crate::state::{Change, Global, Listener};
 use crate::stored::is_default;
 use crate::theme::ThemeConfig;
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, MenuItem};
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
 /// content in [`WindowManager::view`]) to host another panel.
@@ -3127,10 +3127,10 @@ impl WindowManager {
                     link.batch_callback(move |_: MouseEvent| vec![msg(aim), Msg::HideWindowMenu]);
 
                 html! {
-                    <button type="button" class="menu-item" data-test={test} {onclick}>
-                        <span class={classes!("icon", icon)} aria-hidden="true" />
+                    <MenuItem {test} {onclick}>
+                        <span class={classes!("icon", "menu-glyph", icon)} aria-hidden="true" />
                         <span>{label}</span>
-                    </button>
+                    </MenuItem>
                 }
             };
 

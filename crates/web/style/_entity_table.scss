@@ -50,7 +50,7 @@
     grid-column: 1 / -1;
     min-width: 0;
     color: $hint-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .entity-heading {
@@ -58,7 +58,7 @@
     min-width: 0;
     color: $heading-color;
     font-weight: bold;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 
     @include helped;
 
@@ -72,7 +72,7 @@
     flex-direction: column;
     align-items: stretch;
     gap: $text-gap-xs;
-    font-size: $font-size;
+    font-size: 1em;
     color: var(--port-color, #{$heading-color});
 }
 
@@ -114,14 +114,14 @@
     min-width: 0;
     color: $heading-color;
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .entity-cell {
     min-width: 0;
     overflow-wrap: anywhere;
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     color: $text-color;
 }
 
@@ -148,7 +148,7 @@
     background: transparent;
     color: $text-color;
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: 1em;
 
     &:hover {
         background: $hover-background-color;

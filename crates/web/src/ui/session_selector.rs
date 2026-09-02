@@ -8,7 +8,7 @@ use yew::prelude::*;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
 use crate::state::{Global, Session};
-use crate::ui::{ContextMenu, OpenWindows, WindowKind};
+use crate::ui::{ContextMenu, MenuItem, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     Changed,
@@ -161,30 +161,28 @@ impl Component for SessionSelector {
                 .callback(move |_: MouseEvent| Msg::Configure(session_id));
 
             html! {
-                <menu-identity class="session-option" key={session_id} style={session.style.port_style()}>
-                    <button
-                        type="button"
-                        class={classes!(
-                            "menu-item",
-                            "menu-lead",
-                            "session-item",
-                            "session-join",
-                            active.then_some("active"),
-                        )}
+                <menu-identity
+                    class={classes!("session-option", active.then_some("active"))}
+                    key={session_id}
+                    style={session.style.port_style()}
+                >
+                    <MenuItem
+                        class={classes!("session-item", "session-join")}
+                        lead=true
+                        {active}
                         onclick={onjoin}
                     >
-                        <span class="session-name">{name(session)}</span>
+                        <span class="session-name session-join-name">{name(session)}</span>
                         {self.people(presence.get(&session_id).copied().unwrap_or(0))}
-                    </button>
-                    <button
-                        type="button"
-                        class="menu-item session-item session-configure"
-                        data-test="session-configure"
+                    </MenuItem>
+                    <MenuItem
+                        class={classes!("session-item", "session-configure")}
+                        test="session-configure"
                         title={self.l10n.msg("session-configure-hint", &args([("name", name(session).to_string())]))}
                         onclick={onconfigure}
                     >
-                        <span class={classes!("icon", WindowKind::Session.icon())} />
-                    </button>
+                        <span class={classes!("icon", "menu-glyph", WindowKind::Session.icon())} />
+                    </MenuItem>
                 </menu-identity>
             }
         });
@@ -225,16 +223,15 @@ impl Component for SessionSelector {
                         <separator />
 
                         <menu-group>
-                            <button
-                                type="button"
-                                class="menu-item session-add"
+                            <MenuItem
+                                class="session-add"
                                 title={self.l10n.text("session-add-hint")}
-                                data-test="session-add"
+                                test="session-add"
                                 onclick={ctx.link().callback(|_: MouseEvent| Msg::Add)}
                             >
-                                <span class="icon plus" />
+                                <span class="icon menu-glyph session-add-glyph plus" />
                                 <span>{self.l10n.text("session-add")}</span>
-                            </button>
+                            </MenuItem>
                         </menu-group>
                     </ContextMenu>
                 }
@@ -257,7 +254,7 @@ impl SessionSelector {
                 class="session-people"
                 title={self.l10n.msg("session-people", &args([("count", count)]))}
             >
-                <span class="icon users" />
+                <span class="icon menu-glyph users" />
                 <span>{count.to_string()}</span>
             </span>
         }

@@ -26,7 +26,7 @@ use web_sys::HtmlInputElement;
 
 use crate::components::{Confirm, Format};
 use crate::error::{Error, ErrorSink, Message};
-use crate::ui::{ContextMenu, SizeWatch, is_typing};
+use crate::ui::{ContextMenu, MenuItem, SizeWatch, is_typing};
 
 /// How much of the timeline is on screen, in seconds, before anything is
 /// zoomed.
@@ -2858,29 +2858,23 @@ impl Tracks {
         let detached = match picking {
             Picking::Add => Some(html! {
                 <menu-group>
-                    <button
-                        type="button"
-                        class="menu-item"
-                        data-test="track-pick-none"
+                    <MenuItem
+                        test="track-pick-none"
                         onclick={link.callback(|_: MouseEvent| Msg::AddDetached)}
                     >
                         {self.l10n.text("tracks-source-none")}
-                    </button>
+                    </MenuItem>
                 </menu-group>
             }),
             Picking::Feed(track_id) => Some(html! {
                 <menu-group>
-                    <button
-                        type="button"
-                        class={classes!(
-                            "menu-item",
-                            current.is_none().then_some("active"),
-                        )}
-                        data-test="track-feed-tap"
+                    <MenuItem
+                        active={current.is_none()}
+                        test="track-feed-tap"
                         onclick={link.callback(move |_: MouseEvent| Msg::Feed(track_id, None))}
                     >
                         {self.l10n.text("tracks-feed-tap")}
-                    </button>
+                    </MenuItem>
                 </menu-group>
             }),
             Picking::Strip(_) => None,
@@ -2900,20 +2894,18 @@ impl Tracks {
                         Picking::Feed(track_id) => Msg::Feed(track_id, Some(target)),
                     });
 
+                    let key = name.clone();
+
                     html! {
-                        <button
-                            key={name.clone()}
-                            type="button"
-                            class={classes!(
-                                "menu-item",
-                                (current == Some(target)).then_some("active"),
-                            )}
-                            data-test="track-pick"
+                        <MenuItem
+                            {key}
+                            active={current == Some(target)}
+                            test="track-pick"
                             {onclick}
                         >
                             {self.strip_swatch(Some(target))}
                             <span class="fill">{name}</span>
-                        </button>
+                        </MenuItem>
                     }
                 })
                 .collect::<Html>();
@@ -3746,19 +3738,18 @@ impl Tracks {
             let on = held == Some(shape);
 
             html! {
-                <button
+                <MenuItem
                     key={shape.key()}
-                    type="button"
-                    class={classes!("menu-item", on.then_some("active"))}
-                    data-test="crossing-shape"
-                    data-shape={shape.key()}
-                    aria-pressed={on.to_string()}
+                    active={on}
+                    pressed={on}
+                    test="crossing-shape"
+                    shape={shape.key()}
                     onclick={link.callback(move |_: MouseEvent| {
                         Msg::SetShape(snippet_id, part, shape, false)
                     })}
                 >
                     {self.l10n.text(shape_key(shape))}
-                </button>
+                </MenuItem>
             }
         });
 
@@ -3798,19 +3789,18 @@ impl Tracks {
             let on = shape == choice;
 
             html! {
-                <button
+                <MenuItem
                     key={choice.key()}
-                    type="button"
-                    class={classes!("menu-item", on.then_some("active"))}
-                    data-test="fade-shape"
-                    data-shape={choice.key()}
-                    aria-pressed={on.to_string()}
+                    active={on}
+                    pressed={on}
+                    test="fade-shape"
+                    shape={choice.key()}
                     onclick={link.callback(move |_: MouseEvent| {
                         Msg::SetShape(snippet_id, part, choice, true)
                     })}
                 >
                     {self.l10n.text(shape_key(choice))}
-                </button>
+                </MenuItem>
             }
         });
 
@@ -3825,16 +3815,14 @@ impl Tracks {
                 on_close={link.callback(|()| Msg::FadeMenu(None))}
             >
                 <menu-group>
-                    <button
-                        type="button"
-                        class="menu-item"
-                        data-test="fade-reset"
+                    <MenuItem
+                        test="fade-reset"
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::ResetFade(snippet_id, part, tail)
                         })}
                     >
                         {self.l10n.text("tracks-fade-reset")}
-                    </button>
+                    </MenuItem>
                 </menu-group>
 
                 <menu-label>{self.l10n.text("tracks-fade-shape")}</menu-label>
@@ -3857,17 +3845,17 @@ impl Tracks {
         let stops = ZOOM_STOPS.into_iter().map(|span| {
             let label = span_label(span);
             let on = label == showing;
+            let key = label.clone();
 
             html! {
-                <button
-                    key={label.clone()}
-                    type="button"
-                    class={classes!("menu-item", on.then_some("active"))}
-                    data-test="zoom-stop"
+                <MenuItem
+                    {key}
+                    active={on}
+                    test="zoom-stop"
                     onclick={link.callback(move |_: MouseEvent| Msg::SetSpan(span))}
                 >
                     {label}
-                </button>
+                </MenuItem>
             }
         });
 
@@ -3880,16 +3868,15 @@ impl Tracks {
             };
 
             html! {
-                <button
+                <MenuItem
                     key={key}
-                    type="button"
-                    class={classes!("menu-item", on.then_some("active"))}
-                    data-test="zoom-focus"
-                    data-choice={key}
+                    active={on}
+                    test="zoom-focus"
+                    choice={key}
                     onclick={link.callback(move |_: MouseEvent| Msg::SetZoomFocus(choice))}
                 >
                     {self.l10n.text(key)}
-                </button>
+                </MenuItem>
             }
         });
 
@@ -3904,14 +3891,12 @@ impl Tracks {
                 <menu-group>
                     {for stops}
 
-                    <button
-                        type="button"
-                        class="menu-item"
-                        data-test="zoom-fit"
+                    <MenuItem
+                        test="zoom-fit"
                         onclick={link.callback(|_: MouseEvent| Msg::ZoomToFit)}
                     >
                         {self.l10n.text("tracks-zoom-fit")}
-                    </button>
+                    </MenuItem>
                 </menu-group>
 
                 <menu-label>{self.l10n.text("tracks-zoom-focus")}</menu-label>

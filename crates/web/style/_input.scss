@@ -126,7 +126,7 @@ input[type='range']::-moz-range-thumb {
     &.input-rule {
         flex: 1;
         font-family: $monospace-font;
-        font-size: $font-size-sm;
+        font-size: $text-sm;
     }
 
     &.invalid {
@@ -197,7 +197,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .form-heading {
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     font-weight: bold;
     color: $heading-color;
     text-transform: uppercase;
@@ -224,7 +224,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .form-hint {
-    font-size: $font-size-detail;
+    font-size: $text-detail;
     color: $hint-color;
 
     > .form-help {
@@ -374,7 +374,7 @@ input[type='range']::-moz-range-thumb {
     background: $hover-background-color;
     color: $text-color;
     font: inherit;
-    font-size: $font-size-note;
+    font-size: $text-note;
     text-align: center;
     white-space: nowrap;
     cursor: pointer;

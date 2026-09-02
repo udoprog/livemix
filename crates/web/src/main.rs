@@ -29,8 +29,8 @@ use crate::l10n::{L10n, Locale, args};
 use crate::state::{Change, Entry, GlobalTimings, Listener, use_changes};
 use crate::theme::ThemeConfig;
 use crate::ui::{
-    Carried, Carry, ContextMenu, ErrorBox, LanguageSelector, OpenWindows, PortalHost, Press,
-    RoutingFilter, RulesFilter, SessionSelector, Ticker, WindowKind, WindowManager,
+    Carried, Carry, ContextMenu, ErrorBox, LanguageSelector, MenuItem, OpenWindows, PortalHost,
+    Press, RoutingFilter, RulesFilter, SessionSelector, Ticker, WindowKind, WindowManager,
 };
 
 use self::components::{
@@ -2130,17 +2130,16 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                       active: bool,
                       onclick: Callback<MouseEvent>| {
         html! {
-            <button
-                type="button"
-                class={classes!("menu-item", active.then_some("active"))}
+            <MenuItem
+                {active}
+                pressed={active}
                 title={l10n.text(hint)}
-                aria-pressed={active.to_string()}
-                data-test={hint}
+                test={hint}
                 {onclick}
             >
-                <span class={classes!("icon", icon)} />
+                <span class={classes!("icon", "menu-glyph", icon)} />
                 <span class="fill">{l10n.text(label)}</span>
-            </button>
+            </MenuItem>
         }
     };
 
@@ -2173,17 +2172,16 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
         html! {
             <menu-identity>
-                <button
-                    type="button"
-                    class="menu-item fill"
-                    data-test={words.open_test}
+                <MenuItem
+                    class="fill"
+                    test={words.open_test}
                     title={l10n.text(words.open_hint)}
                     onclick={onopen}
                 >
-                    <span class={classes!("icon", made.icon())} />
+                    <span class={classes!("icon", "menu-glyph", made.icon())} />
                     <Swatch color={color} label={name.clone()} />
                     <span class="fill">{name}</span>
-                </button>
+                </MenuItem>
                 <ColorInput
                     value={chosen}
                     auto={color}
@@ -2493,18 +2491,16 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         };
 
         html! {
-            <button
-                type="button"
-                class="menu-item"
+            <MenuItem
                 title={l10n.text(hint)}
-                data-test={hint}
-                aria-haspopup="menu"
+                test={hint}
+                opens=true
                 {onclick}
             >
-                <span class={classes!("icon", icon)} />
+                <span class={classes!("icon", "menu-glyph", icon)} />
                 <span class="fill">{l10n.text(label)}</span>
-                <span class="icon chevron-right" />
-            </button>
+                <span class="icon menu-glyph chevron-right" />
+            </MenuItem>
         }
     };
 

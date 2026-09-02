@@ -98,20 +98,28 @@ $transition-slow: 300ms;
 
 $font-stack: 'Inter', system-ui, sans-serif;
 
+// An element that sets the size of everything under it names one of these; the
+// seven that do are `body`, `menu`, `strip`, `.matrix`, `.rotary`, `help-body`
+// and `.form-help-bubble`.
 $font-size: 18px;
 $font-size-sm: 12px;
+$font-size-detail: 14px;
+$font-size-xs: 8px;
 
 $line-height: 1.4;
 $line-height-heading: 1.2;
 $line-height-prose: 1.55;
 
-$font-size-detail: 14px;
-$font-size-note: 15px;
-
-$font-size-lg: 22px;
-$font-size-xl: 29px;
-
-$font-size-xs: 8px;
+// Everything standing inside one of those names a ratio of it instead, so text
+// follows the box it is in rather than fixing itself. The numbers are the old
+// pixel scale over the 18px base; a ratio against something other than the base
+// is written out where it stands.
+$text-xs: 0.45em;
+$text-sm: 0.67em;
+$text-detail: 0.78em;
+$text-note: 0.83em;
+$text-lg: 1.22em;
+$text-xl: 1.6em;
 $monospace-font: 'Fira Code', monospace;
 
 $glyph-advance: 0.55;

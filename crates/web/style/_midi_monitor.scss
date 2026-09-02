@@ -55,7 +55,7 @@
 
 .midi-source-count {
     color: $hint-color;
-    font-size: $font-size-xs;
+    font-size: $text-xs;
     white-space: nowrap;
 }
 
@@ -74,7 +74,7 @@
     border-radius: $border-radius-sm;
 
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 
     &:nth-child(even) {
         background: $hover-color;
@@ -152,7 +152,7 @@
     border-radius: $border-radius-sm;
 
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     color: $text-color;
 
     &:nth-child(even) {
@@ -231,7 +231,7 @@
 
 .midi-ear {
     color: $hint-color;
-    font-size: $font-size-xs;
+    font-size: $text-sm;
     white-space: nowrap;
     max-width: 10em;
     overflow: hidden;
@@ -275,7 +275,7 @@
     @include truncate;
     color: $hint-color;
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .midi-reading {
@@ -288,7 +288,7 @@
 
 .midi-narrowed {
     color: $primary-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .midi-switch {
@@ -316,14 +316,14 @@
     border-radius: $border-radius-sm;
     background: rgba($primary-color, 0.12);
     color: $primary-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .midi-listens {
     min-width: 0;
     overflow: hidden;
     color: $hint-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     text-overflow: ellipsis;
     white-space: nowrap;
 }

@@ -55,7 +55,7 @@
 
 .rta-ballistics-label {
     color: $hint-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .rta-plot-wrap {
@@ -92,7 +92,7 @@
     align-items: center;
     gap: $text-gap-sm;
     flex: 0 0 auto;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     color: $hint-color;
 }
 
@@ -127,7 +127,7 @@
 .rta-axis-label {
     position: absolute;
     color: $plot-rule-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     line-height: 1;
     white-space: nowrap;
     pointer-events: none;
@@ -187,7 +187,7 @@
 
     background: $scrim-color;
     border-radius: $border-radius;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     pointer-events: none;
 
     color: $plot-rule-color;
@@ -241,7 +241,7 @@
     gap: $padding-xs;
     padding-top: $padding;
     border-top: $ring-width solid $border-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .rta-sources-empty {

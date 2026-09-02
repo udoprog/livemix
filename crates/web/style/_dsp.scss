@@ -4,7 +4,7 @@
 @use 'mixins' as *;
 
 .dsp-headroom-value {
-    font-size: $font-size-xl;
+    font-size: $text-xl;
     line-height: 1;
 }
 
@@ -16,7 +16,7 @@
 
 .dsp-timing-share {
     font-variant-numeric: tabular-nums;
-    font-size: $font-size-note;
+    font-size: $text-note;
 }
 
 .dsp-bar {
@@ -66,7 +66,7 @@
     position: absolute;
     right: $padding-sm;
     color: $plot-rule-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     font-variant-numeric: tabular-nums;
     line-height: 1;
     pointer-events: none;
@@ -198,7 +198,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: $padding-sm $padding;
-    font-size: $font-size-detail;
+    font-size: $text-detail;
     color: $hint-color;
 }
 

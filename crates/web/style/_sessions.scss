@@ -37,11 +37,7 @@
     gap: $text-gap-sm;
     opacity: 0.75;
     font-weight: normal;
-    font-size: $font-size-sm;
-
-    > .icon {
-        height: 1.1em;
-    }
+    font-size: 0.75em;
 }
 
 .session-menu {
@@ -56,10 +52,10 @@
 .session-join {
     flex: 1 1 auto;
     min-width: 0;
+}
 
-    > .session-name {
-        flex: 1 1 auto;
-    }
+.session-join-name {
+    flex: 1 1 auto;
 }
 
 .session-configure {
@@ -67,7 +63,7 @@
     padding: $padding-sm;
 }
 
-.menu-item.session-item {
+menu-item.session-item {
     &,
     &.active {
         color: inherit;
@@ -78,19 +74,19 @@
     }
 }
 
-.session-option:has(> .active) {
+.session-option.active {
     @include ring(var(--port-text-color, #{$light-text-color}));
 }
 
 .session-add {
     font-weight: bold;
-
-    > .icon {
-        --icon-color: #{$primary-color};
-    }
 }
 
-.menu-item.session-add:hover {
+.session-add-glyph {
+    --icon-color: #{$primary-color};
+}
+
+menu-item.session-add:hover {
     background: theme.wash($primary-color, 18%);
 }
 

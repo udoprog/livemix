@@ -73,7 +73,7 @@
 .tracks-tick {
     position: absolute;
     bottom: 0;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     color: $hint-color;
     transform: translateX(2px);
     border-left: 1px solid $border-color;
@@ -118,7 +118,7 @@
     border-radius: $border-radius-sm;
     background: $link-color;
     color: $dark-text-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     font-variant-numeric: tabular-nums;
     font-family: $monospace-font;
     white-space: nowrap;
@@ -324,7 +324,7 @@ span.tracks-name {
 
     > .lane-item-label {
         color: $hint-color;
-        font-size: $font-size-sm;
+        font-size: $text-sm;
     }
 }
 
@@ -339,7 +339,7 @@ span.tracks-name {
     align-items: baseline;
     gap: $padding-sm;
     min-width: 0;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     color: inherit;
     text-align: left;
 
