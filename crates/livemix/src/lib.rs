@@ -14,6 +14,9 @@ mod audio_math;
 
 mod mixer;
 
+#[cfg(test)]
+mod panic_ban;
+
 /// The synthetic transport, for benchmarks that link this crate externally.
 #[cfg(feature = "bench")]
 #[doc(hidden)]
