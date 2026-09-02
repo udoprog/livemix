@@ -47,7 +47,10 @@ impl Default for Cache {
 }
 
 impl Cache {
-    /// The stretch of a take's waveform a lane asked for.
+    /// The stretch of a take's waveform a lane asked for. `from` and `to` are
+    /// counted in buckets of `want`, not of the coarser bucket a decimated
+    /// take's own summary may hold -- reading them as the same thing lands
+    /// past the end of the data instead of on the frames asked for.
     pub(crate) async fn window(
         &self,
         storage: Arc<dyn Storage>,
@@ -71,25 +74,29 @@ impl Cache {
             .await?;
 
         let level = peaks.level_for(want);
-        let stride = peaks.bucket_at(level);
-        let bucket = u64::from(stride.max(1));
+        let bucket = peaks.bucket_at(level);
+        let stride = u64::from(bucket.max(1));
 
-        let start = (placement.offset / bucket) as usize;
-        let end = (placement.offset + placement.len).div_ceil(bucket) as usize;
+        let want = u64::from(want.max(1));
 
-        let clamp = placement
+        let from_frames = placement
             .offset
-            .saturating_add((to as u64).saturating_mul(bucket))
-            .div_ceil(bucket) as usize;
+            .saturating_add((from as u64).saturating_mul(want));
 
-        let end = end.min(clamp);
+        let to_frames = placement
+            .offset
+            .saturating_add((to as u64).saturating_mul(want))
+            .min(placement.offset.saturating_add(placement.len));
 
-        let (min, max) = peaks.slice(level, start + from, end);
+        let start = (from_frames / stride) as usize;
+        let end = to_frames.div_ceil(stride) as usize;
 
-        let origin = (start + from) as u64 * bucket;
+        let (min, max) = peaks.slice(level, start, end);
+
+        let origin = start as u64 * stride;
 
         Some(Window {
-            bucket: stride,
+            bucket,
             channels: peaks.channels,
             origin,
             min: min.to_vec(),
@@ -307,6 +314,61 @@ mod tests {
                 (offset + len).saturating_sub(covered)
             );
         }
+    }
+
+    /// **A decimated take still answers about its second half.** A recording
+    /// long enough to have crossed `LIVE_MAX_BUCKETS` once while it was being
+    /// written has a finest bucket of 128 frames, not `PEAK_BUCKET`'s 64 -- but
+    /// a lane asking about it has no way to know that in advance, and always
+    /// counts `from`/`to` in the resolution it asked for. Indexing the slice as
+    /// though `from`/`to` were already counted in the take's *actual* bucket
+    /// lands on or past the end of the data for anything but the first ask, and
+    /// answers empty rather than the frames that were asked for.
+    #[tokio::test]
+    async fn a_decimated_take_still_answers_its_second_half() {
+        use crate::storage::{Memory, Storage};
+        use crate::tracks::file::{self, Level, Peaks};
+
+        const DIRECTORY: &str = "/takes";
+        const STEM: &str = "20260901T090000-3f";
+
+        let peaks = Peaks {
+            bucket: 128,
+            channels: 1,
+            levels: vec![Level {
+                min: vec![0.0; 50],
+                max: vec![0.0; 50],
+            }],
+        };
+
+        let memory = Memory::new();
+        let directory = Path::new(DIRECTORY);
+
+        file::store_peaks(&memory, directory, STEM, &peaks).expect("a summary");
+
+        let storage: Arc<dyn Storage> = Arc::new(memory);
+        let cache = Cache::default();
+
+        let placement = crate::shared::Placement {
+            file: file::wav_name(STEM),
+            format: api::SampleFormat::Float32,
+            offset: 0,
+            len: 6_400,
+            recording: false,
+        };
+
+        let want = 64u32;
+
+        let window = cache
+            .window(storage, directory, &placement, want, 50, 100)
+            .await
+            .expect("a window");
+
+        assert!(
+            !window.min.is_empty(),
+            "the back half of a decimated take answered with nothing, which \
+             draws flat and never redraws"
+        );
     }
 
     /// A cache holding `bytes` of summary. Small, so the tests are about the
