@@ -200,6 +200,48 @@ pub async fn a_device_leads_to_the_page_that_configures_it(
 /// until a container this narrow makes wrapping insufficient and a word gets
 /// cut instead.
 #[tracing::instrument(skip_all)]
+/// **The chart's own corner readings stay inside the chart.** They are absolutely
+/// positioned against `.dsp-chart-wrap` and anchored by `right:`, with no width
+/// of their own, so they cannot escape it by the mechanism a `.form-value`
+/// escapes its column - which is why the wrap fix that stopped values being cut
+/// says nothing about these. Measured rather than looked at: a screenshot cannot
+/// tell a label touching the edge from one losing a pixel to it. Left at the
+/// default window size on purpose - the chart is not drawn at all in a dock as
+/// narrow as the one D12's own check uses, so a resize here would prove nothing.
+#[tracing::instrument(skip_all)]
+pub async fn a_charts_corner_readings_stay_inside_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_dsp(driver).await?;
+
+    driver.wait_count(CYCLE_CHART, 1).await?;
+
+    let wrap = driver.find_one_by(".dsp-chart-wrap").await?;
+    let wrap_rect = wrap.rect().await?;
+
+    let labels = driver.find_all(By::Css(".dsp-chart-label")).await?;
+
+    ensure!(
+        !labels.is_empty(),
+        "no chart labels on screen -- this check would pass by finding nothing"
+    );
+
+    for label in labels {
+        let rect = label.rect().await?;
+        let right = rect.x + rect.width;
+        let edge = wrap_rect.x + wrap_rect.width;
+
+        ensure!(
+            right <= edge + 1.0,
+            "{:?} reaches {right}px where its chart ends at {edge}px",
+            label.text().await?
+        );
+    }
+
+    Ok(())
+}
+
 pub async fn a_narrow_panels_values_stay_inside_it(
     driver: &mut TestDriver,
     _: &mut Session,
