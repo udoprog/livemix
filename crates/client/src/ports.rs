@@ -969,13 +969,8 @@ impl Ports {
         true
     }
 
-    /// Let a destroyed port's id be handed out again.
-    ///
-    /// **An id is only free once its destruction has actually been sent and its
-    /// memory given back.** Recycling it at [`Ports::remove`] made a
-    /// remove-then-add inside one pass hand the same id straight back out, so
-    /// the flush that came after destroyed the port the caller had just been
-    /// given and freed the regions under it.
+    /// Let a destroyed port's id be handed out again, once its destruction has
+    /// been sent and its memory given back.
     pub fn recycle(&mut self, direction: Direction, id: PortId) {
         by_dir!(self, direction, &mut recycled).push_back(id);
     }
@@ -1115,9 +1110,7 @@ mod tests {
     use super::Ports;
 
     /// **A port id is not free until its destruction has been sent.** Removing
-    /// and adding inside one pass used to hand the same id straight back out,
-    /// so the flush that came after destroyed the port the caller had just been
-    /// given and freed its regions under it.
+    /// and adding inside one pass used to hand the same id straight back out.
     #[test]
     fn a_removed_port_id_waits_for_the_flush() {
         let mut ports = Ports::new();

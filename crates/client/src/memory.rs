@@ -40,9 +40,8 @@ impl Drop for File {
             return;
         }
 
-        // SAFETY: this is the base mapping `Memory::insert` made and kept to
-        // itself. Every region derived from it is a non-owning view counted in
-        // `users`, and a file is only dropped once that count reaches zero.
+        // SAFETY: the base mapping `Memory::insert` made, dropped only once
+        // `users` says every view derived from it has gone.
         let failed = unsafe { libc::munmap(region.ptr.as_ptr().cast(), region.size) == -1 };
 
         if failed {
@@ -604,11 +603,8 @@ impl Memory {
         Ok(region)
     }
 
-    /// Let one user of a file go, unmapping it once the last one has.
-    ///
-    /// **An unbalanced free leaks rather than unmaps.** Freeing more often than
-    /// taking would wrap the count and, now that dropping a [`File`] unmaps it,
-    /// tear a mapping out from under whoever still holds a view of it.
+    /// Let one user of a file go, unmapping it once the last one has. An
+    /// unbalanced free leaks the file rather than unmapping it under a reader.
     #[tracing::instrument(skip(self), ret(level = Level::TRACE))]
     fn free_file(&mut self, file: usize) -> bool {
         let Some(fd) = self.files.get_mut(file) else {
@@ -675,10 +671,7 @@ mod tests {
     }
 
     /// **A region that is let go is unmapped, not merely forgotten.** Nothing
-    /// unmapped at all until this landed, so a session that churned buffers
-    /// walked toward `vm.max_map_count` and took the audio thread down with it
-    /// when `mmap` finally refused — permanently, since restarting the thread
-    /// does not give a process its address space back.
+    /// unmapped until this landed, so every `AddMem` leaked its whole mapping.
     #[test]
     fn freeing_a_region_unmaps_it() {
         let mut memory = Memory::new();
@@ -698,10 +691,8 @@ mod tests {
         assert!(!is_mapped(addr), "still mapped after its last user went");
     }
 
-    /// **A mapping outlives every view of it.** `map` hands out non-owning
-    /// views counted alongside the insert, so unmapping waits for the last of
-    /// them — which is what keeps the audio thread from reading a region that
-    /// has gone out from under it.
+    /// **A mapping outlives every view of it**, which is what keeps the audio
+    /// thread from reading a region that has gone out from under it.
     #[test]
     fn a_mapping_waits_for_its_last_user() {
         let mut memory = Memory::new();
