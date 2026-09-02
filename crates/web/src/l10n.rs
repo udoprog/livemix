@@ -414,22 +414,34 @@ mod tests {
         );
     }
 
-    /// **One question is asked in one vocabulary.**
+    /// **Sends and Feeds are two nouns, and each is described in its own
+    /// vocabulary** - not the one shared verb this pair used before the
+    /// Sends/Feeds rename, which is exactly the muddle that rename was for.
     #[test]
-    fn a_route_is_described_with_one_verb_wherever_it_is_described() {
+    fn a_route_is_described_with_one_verb_for_its_own_direction() {
         let l10n = L10n::new(Locale::EN_US);
         let args = args([("name", "X"), ("dca", "X")]);
 
         for key in [
             "strip-sends-name",
-            "strip-receives-name",
             "strip-sends-show",
-            "strip-receives-show",
             "strip-sends-none",
-            "strip-receives-none",
             "window-mix-sends",
-            "window-mix-receives",
             "mix-group-sends",
+        ] {
+            let text = l10n.msg(key, &args).to_lowercase();
+
+            assert!(
+                text.contains("send"),
+                "{key} does not describe a route as sending: {text}"
+            );
+        }
+
+        for key in [
+            "strip-receives-name",
+            "strip-receives-show",
+            "strip-receives-none",
+            "window-mix-receives",
             "mix-group-receives",
             "strip-link-hint",
             "strip-unlink-hint",

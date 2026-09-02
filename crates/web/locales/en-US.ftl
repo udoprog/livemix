@@ -216,12 +216,14 @@ mix-page-all = All
 mix-group-inputs = Inputs
 mix-group-outputs = Outputs
 mix-group-buses = Buses
-# The two directions a channel is looked along, in the words the buttons that
-# open them use: `strip-sends-name` and `strip-receives-name`. One question asked
-# both ways round, so it is worded both ways round and in no other words — a run
-# headed "X sends to" reached from a button saying "Feeds" is two vocabularies
-# for one thing, and the reader is left to work out that they are the same.
-mix-group-sends = What { $name } feeds
+# The two directions a channel is looked along, named after the buttons that
+# open them: `strip-sends-name` (Sends) and `strip-receives-name` (Feeds).
+# Sends and Feeds are two nouns now, not two spellings of one question, so each
+# is worded after its own button rather than mirrored against the other's —
+# mirroring them the way this pair once was is exactly how a run headed "What X
+# sends to" ended up reached from a button saying "Feeds": one word standing for
+# two different directions depending on which run you were reading.
+mix-group-sends = What { $name } sends to
 mix-group-receives = What feeds { $name }
 mix-group-connect = What { $dca } connects to
 mix-name-hint = What this mixer is called, which is what tells one tab from another
@@ -263,8 +265,8 @@ mixers-add-action = Add a mixer
 # A mixer opened onto one strip's routes, or one DCA's assignments, which is a
 # panel beside the controller rather than another view of it. Titled with the word
 # on the button that opened it; see `mix-group-sends`.
-window-mix-sends = Feeds: { $name }
-window-mix-receives = Fed by: { $name }
+window-mix-sends = Sends: { $name }
+window-mix-receives = Feeds: { $name }
 window-mix-connect = Connect: { $name }
 
 ## Controller (controller.rs, control.rs, control_menu.rs)
@@ -424,8 +426,8 @@ strip-menu = { " " }(right-click for everything else)
 # it.
 #
 # **Wiring and Mixers were one unheaded run of six rows, and it read as a
-# muddle.** "Route in" and "Fed by" both answer *what feeds this strip*; so do
-# "Route out" and "Feeds". Nothing on the row said that the first pair draws the
+# muddle.** "Route in" and "Feeds" both answer *what feeds this strip*; so do
+# "Route out" and "Sends". Nothing on the row said that the first pair draws the
 # wiring and the second opens a mixer of the strips themselves. The headings say
 # it now, and the rows say *links* where they mean the matrix, so the two pairs
 # no longer read as four ways of asking one thing.
@@ -493,22 +495,24 @@ strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the controller
 strip-remove-cascade = Removing { $name } takes its routes and its plugin chain with it.
-# The two directions a strip is looked along, which is one question asked twice
-# and is therefore worded once: a mixer of what feeds this, and a mixer of what
-# this feeds. A DCA is neither fed nor feeding — what it has is the strips it
-# connects to — so it says that in the same shape rather than being called a bus.
-strip-receives-name = Fed by
-strip-sends-name = Feeds
+# The two directions a strip is looked along: what feeds it, named Feeds, and
+# what it sends, named Sends. Not one question worded twice any longer — each
+# is its own word, chosen to read on its own rather than paired against the
+# other. A DCA is neither fed nor feeding — what it has is the strips it
+# connects to — so it keeps its own word, Connect, rather than being called a
+# bus.
+strip-receives-name = Feeds
+strip-sends-name = Sends
 strip-connect-name = Connect
 strip-receives-show = Open a mixer of the strips that feed this one
-strip-sends-show = Open a mixer of the strips this one feeds
+strip-sends-show = Open a mixer of the strips this one sends to
 strip-connect-show = Open a mixer of the strips this DCA connects to
 # The same three where that side has nothing on it, drawn and not pressable so
 # that every strip is the same shape. What is on the far side there is the
 # graph, which the patchbay shows — said the same way round as the pair above,
 # so the two refusals read as one rule seen from either end.
 strip-receives-none = Nothing inside livemix feeds an input; what feeds this one is in the patchbay
-strip-sends-none = An output feeds nothing inside livemix; what this one feeds is in the patchbay
+strip-sends-none = An output sends nothing inside livemix; what this one sends is in the patchbay
 strip-sends-none-dca = A DCA feeds nothing: what it has is the strips it connects to
 strip-fx = Plugin chain: { $count ->
         [one] { $count } enabled effect
@@ -563,7 +567,7 @@ strip-peak = The loudest this has been in dB, which is where the marker floating
 strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the controller is unlocked.
 strip-show-hint = Show this strip in this mixer again
 # Wiring one of the routes in a run, said in the run's own words: this is the
-# button that makes what "Feeds" and "Fed by" list.
+# button that makes what "Sends" and "Feeds" list.
 strip-link-hint = Feed this into the bus, wired straight across: left to left, right to right, mono to both sides
 strip-unlink-hint = Stop feeding this into the bus
 
