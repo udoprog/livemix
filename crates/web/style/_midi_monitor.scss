@@ -62,7 +62,7 @@
 .midi-controls {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: $padding-xxs;
 }
 
 .midi-control {
@@ -70,7 +70,7 @@
     grid-template-columns: minmax(0, 1fr) 3.5em minmax(4em, 6em);
     align-items: center;
     gap: $padding-sm;
-    padding: 2px $padding-sm;
+    padding: $padding-xs $padding-sm;
     border-radius: $border-radius-sm;
 
     font-family: $monospace-font;
