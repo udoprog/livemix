@@ -208,17 +208,17 @@ impl Changed {
 struct App {
     service: ws::Service,
     open_channel: ws::Request,
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "held so the connection state keeps arriving")]
     state_listener: ws::StateListener,
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "held so the state broadcast keeps arriving")]
     state_update: ws::Listener,
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "held so the output samples keep arriving")]
     output_samples: ws::Listener,
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "held so the spectra keep arriving")]
     spectra: ws::Listener,
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "held so config changes keep arriving")]
     config: Listener<Change<ConfigKey>>,
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "held so MIDI learn changes keep arriving")]
     midi_learn: Listener<()>,
     midi_lapse: Option<Ticker>,
     open: bool,
