@@ -31,7 +31,15 @@ impl Config {
     /// The least a configuration can be: the session that always exists, and the
     /// `main` bus everything is eventually mixed into.
     pub(crate) fn new() -> Self {
-        let mut config = Self {
+        let mut config = Self::empty();
+        let main = Self::main_bus();
+        config.buses.insert(main.id, main);
+        config
+    }
+
+    /// A configuration with no bus of any kind, not even `main`.
+    fn empty() -> Self {
+        Self {
             config: BTreeMap::new(),
             sessions: BTreeMap::from([(SessionId::DEFAULT, Session::default_session())]),
             session_config: BTreeMap::new(),
@@ -42,12 +50,14 @@ impl Config {
             plugins: BTreeMap::new(),
             tracks: BTreeMap::new(),
             recordings: BTreeMap::new(),
-        };
+        }
+    }
 
-        let main_bus_id = BusId::random();
-
-        let main = Bus {
-            id: main_bus_id,
+    /// The bus everything is eventually mixed into, freshly made and not yet
+    /// inserted anywhere.
+    fn main_bus() -> Bus {
+        Bus {
+            id: BusId::random(),
             name: String::from("main"),
             style: Style::default(),
             order: 0,
@@ -64,23 +74,16 @@ impl Config {
             midi: MidiMeter::Auto,
             inputs: BTreeMap::new(),
             outputs: BTreeMap::new(),
-        };
-
-        config.buses.insert(main_bus_id, main);
-        config
+        }
     }
 
     /// The desk a freshly initialised livemix comes up with: four mono input
     /// channels, each in a colour of its own, summed into the `main` bus and
     /// delivered from there to a stereo `main` output.
     pub(crate) fn default_desk() -> Self {
-        let mut config = Self::new();
-
-        let main = config
-            .buses
-            .values_mut()
-            .next()
-            .expect("`Config::new` puts the main bus there");
+        let mut config = Self::empty();
+        let mut main = Self::main_bus();
+        let main_bus_id = main.id;
 
         let main_out_id = PortId::random();
 
@@ -162,6 +165,7 @@ impl Config {
             },
         );
 
+        config.buses.insert(main_bus_id, main);
         config.ports = ports;
         config
     }

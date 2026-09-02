@@ -1165,16 +1165,15 @@ impl Processor {
             return false;
         }
 
-        let events = match self.told.iter_mut().find(|(held, _)| *held == port) {
-            Some((_, events)) => events,
+        let index = match self.told.iter().position(|(held, _)| *held == port) {
+            Some(index) => index,
             None => {
                 self.told.push((port, Events::default()));
-                let (_, events) = self.told.last_mut().expect("just pushed");
-                events
+                self.told.len() - 1
             }
         };
 
-        events.push(super::ear::told(data))
+        self.told[index].1.push(super::ear::told(data))
     }
 
     /// Hand what every ear heard to the control plane.

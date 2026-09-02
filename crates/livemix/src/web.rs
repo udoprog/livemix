@@ -233,7 +233,9 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
     let mut rendered = rendered;
 
     if rendered.len() == 1 {
-        let first = rendered.pop().expect("one rendered take");
+        let Some(first) = rendered.pop() else {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
+        };
 
         return (
             [

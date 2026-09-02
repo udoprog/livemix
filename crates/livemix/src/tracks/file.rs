@@ -191,7 +191,9 @@ impl Peaks {
         self.levels.truncate(1);
 
         while self.levels() < PEAK_LEVELS {
-            let below = self.levels.last().expect("a level to fold");
+            let Some(below) = self.levels.last() else {
+                break;
+            };
             let len = below.min.len() / channels;
             let pairs = len.div_ceil(2);
 
@@ -262,7 +264,12 @@ impl PeakWriter {
     /// Close the bucket in progress and start a new one.
     fn close(&mut self) {
         let channels = usize::from(self.peaks.channels).max(1);
-        let level = self.peaks.levels.first_mut().expect("the finest level");
+
+        if self.peaks.levels.is_empty() {
+            self.peaks.levels.push(Level::default());
+        }
+
+        let level = &mut self.peaks.levels[0];
 
         for channel in 0..channels {
             let (min, max) = if self.frames == 0 {

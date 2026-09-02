@@ -535,12 +535,6 @@ impl SpectrumRing {
             .get_or_insert_with(|| Box::new(FilterState::default()));
     }
 
-    #[cold]
-    #[inline(never)]
-    fn reserve_missing(&mut self) {
-        self.reserve();
-    }
-
     fn configure(&mut self, config: &SpectrumConfig) {
         let bands = config
             .bands
@@ -554,11 +548,10 @@ impl SpectrumRing {
         self.bands = bands;
         self.since_hop = 0;
         self.dc = DcBlocker::with_coefficient(config.coeffs.dc_r);
-        if self.filters.is_none() {
-            self.reserve_missing();
-        }
 
-        let filters = self.filters.as_mut().expect("filter bank was reserved");
+        let filters = self
+            .filters
+            .get_or_insert_with(|| Box::new(FilterState::default()));
         filters.clear();
     }
 
