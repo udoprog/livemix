@@ -386,28 +386,27 @@ impl App {
         true
     }
 
-    /// Close the routes mixer, and forget the view it was showing, when what it
-    /// is aimed at is no longer there.
+    /// Give every mixer's inputs section back, on every mixer it has been
+    /// given over to `feeding`, when what it was aimed at is no longer there.
+    /// The mixer itself stays open: only its inputs section changes back.
     fn close_sends(&mut self, ctx: &Context<Self>, feeding: Feeding) -> bool {
-        let Some(view) = self.mix.sends() else {
-            return false;
-        };
+        let mut mix = (*self.mix).clone();
+        let mut changed = false;
 
-        if self.mix.get(view).feeding != Some(feeding) {
+        for id in self.mix.ids() {
+            if self.mix.get(id).feeding != Some(feeding) {
+                continue;
+            }
+
+            mix = mix.with(id, mix.get(id).without_feeding());
+            changed = true;
+        }
+
+        if !changed {
             return false;
         }
 
-        ctx.link()
-            .send_message(Msg::SetMixConfig(self.mix.without(view)));
-
-        let mut open = (*self.open_windows).clone();
-
-        if !open.remove(&WindowKind::Mix(view)) {
-            return false;
-        }
-
-        self.open_windows = Rc::new(open);
-        self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
+        ctx.link().send_message(Msg::SetMixConfig(mix));
         true
     }
 
