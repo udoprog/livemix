@@ -1119,7 +1119,10 @@ mod tests {
         assert!(ports.remove(Direction::Input, first));
 
         let second = ports.insert(Direction::Input).unwrap().id;
-        assert_ne!(second, first, "the id was handed out again before the flush");
+        assert_ne!(
+            second, first,
+            "the id was handed out again before the flush"
+        );
 
         let drained = ports.removed().collect::<Vec<_>>();
         assert_eq!(drained, [(Direction::Input, first)]);

@@ -631,10 +631,16 @@ impl Memory {
 mod tests {
     use std::io;
     use std::os::fd::{FromRawFd, OwnedFd};
+    use std::sync::Mutex;
 
     use protocol::{flags, id};
 
     use super::Memory;
+
+    /// `/proc/self/maps` is process-wide and the kernel builds its snapshot a
+    /// piece at a time, so a map or unmap on another thread can drop lines from
+    /// it. Anything reading it takes this first.
+    static MAPS: Mutex<()> = Mutex::new(());
 
     /// Whether this process still has `addr` mapped.
     fn is_mapped(addr: usize) -> bool {
@@ -674,10 +680,16 @@ mod tests {
     /// unmapped until this landed, so every `AddMem` leaked its whole mapping.
     #[test]
     fn freeing_a_region_unmaps_it() {
+        let _maps = MAPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut memory = Memory::new();
 
         memory
-            .insert(1, id::DataType::MEM_FD, memfd(4096), flags::MemBlock::READWRITE)
+            .insert(
+                1,
+                id::DataType::MEM_FD,
+                memfd(4096),
+                flags::MemBlock::READWRITE,
+            )
             .unwrap();
 
         let region = memory.map(1, 0, 4096).unwrap();
@@ -695,10 +707,16 @@ mod tests {
     /// thread from reading a region that has gone out from under it.
     #[test]
     fn a_mapping_waits_for_its_last_user() {
+        let _maps = MAPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut memory = Memory::new();
 
         memory
-            .insert(1, id::DataType::MEM_FD, memfd(4096), flags::MemBlock::READWRITE)
+            .insert(
+                1,
+                id::DataType::MEM_FD,
+                memfd(4096),
+                flags::MemBlock::READWRITE,
+            )
             .unwrap();
 
         let a = memory.map(1, 0, 1024).unwrap();
