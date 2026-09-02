@@ -32,7 +32,7 @@ impl GainSmoother {
 
     /// Set the smoothing time constant in nanoseconds.
     #[inline]
-    #[allow(unused)]
+    #[allow(dead_code, reason = "driven by this module's own tests")]
     pub(crate) fn set_smoothing_nanos(&mut self, tau_nanos: u64) {
         self.tau_nanos = tau_nanos as f32;
     }

@@ -185,7 +185,6 @@ impl<T> CustomContext<T> for Option<T> {
 impl Error {
     /// An error with a detail line of our own, for the cases where the failure is
     /// something we noticed rather than something a call handed us.
-    #[allow(unused)]
     pub(crate) fn new(message: Message, detail: impl fmt::Display) -> Self {
         Error {
             message,
@@ -239,7 +238,7 @@ impl From<ws::Error> for Error {
 enum Source {
     Web(ws::Error),
     Detail(Detail),
-    #[allow(unused)]
+    #[expect(dead_code, reason = "carried for the Debug rendering, never read back")]
     JsValue(JsValue),
 }
 
