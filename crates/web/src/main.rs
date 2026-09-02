@@ -6,6 +6,8 @@ mod gain;
 mod help;
 mod knob;
 mod l10n;
+#[cfg(test)]
+mod panic_ban;
 mod param;
 mod query;
 mod session;

@@ -123,6 +123,15 @@ pub(crate) fn bands(plugin: &Plugin) -> usize {
 pub(crate) fn param(index: usize) -> &'static ParamDesc {
     descriptor(PluginKind::Eq)
         .param(index)
+        // Exempt from the panic ban: proven, not assumed. Every `index` that
+        // reaches here is either one of the named constants (< BAND_BASE) or
+        // `eq::band(band, field)` for a `band` bounded above by `MAX_BANDS` -
+        // `Section::all` only ever builds `0..bands(plugin)`, and the one
+        // place a stale, persisted `Section::Band` is read back
+        // (`Plugins::section_of`) falls back to `HighPass` once its index no
+        // longer fits the plugin's current band count. The descriptor
+        // declares `PARAMS` slots, enough for every field of every band up to
+        // `MAX_BANDS`, so no reachable index can miss.
         .expect("equalizer parameter index must name a parameter")
 }
 
