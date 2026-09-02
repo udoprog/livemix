@@ -2,26 +2,12 @@
 @use 'theme';
 @use 'variables' as *;
 
-@mixin on-mobile {
-    @media screen and (max-width: $mobile) {
-        @content;
-    }
-}
-
 @mixin control-min-width($property: min-width) {
     #{$property}: $control-min-width;
-
-    @include on-mobile {
-        #{$property}: $input-height-touch;
-    }
 }
 
 @mixin control-height($property: height) {
     #{$property}: $input-height;
-
-    @include on-mobile {
-        #{$property}: $input-height-touch;
-    }
 }
 
 @mixin square-control {
