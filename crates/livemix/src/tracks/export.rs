@@ -1,7 +1,7 @@
 //! Getting takes back out of livemix.
 
 use std::io::{Seek, Write};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
 use api::{SnippetId, TrackId};
@@ -103,6 +103,11 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
 
                 let path = files.directory().join(name);
 
+                if !within(files.directory(), &path) {
+                    tracing::warn!(?path, "Skipping a take outside the tracks directory");
+                    continue;
+                }
+
                 let mut reader = match file::open(files.storage(), &path) {
                     Ok(reader) => reader,
                     Err(error) => {
@@ -156,6 +161,11 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
 
     let width = usize::from(channels.max(1));
     let path = files.directory().join(&file);
+
+    if !within(files.directory(), &path) {
+        tracing::warn!(?path, "Take's file is outside the tracks directory");
+        return Ok(None);
+    }
 
     let mut reader = match file::open(files.storage(), &path) {
         Ok(reader) => reader,
@@ -307,14 +317,37 @@ fn sanitize(name: &str) -> String {
 
 /// Whether `path` is inside `directory`, which is what stops a stored filename
 /// from naming something outside the tracks directory.
-#[allow(dead_code)]
 pub(crate) fn within(directory: &Path, path: &Path) -> bool {
-    path.starts_with(directory)
+    normalize(path).starts_with(normalize(directory))
+}
+
+/// Resolve `.` and `..` components lexically, without touching the filesystem.
+///
+/// `Path::starts_with` compares components literally, so a joined path still
+/// carrying `..` reads as a prefix match even once it has walked back out of
+/// `directory`; normalizing first is what lets the comparison in [`within`]
+/// catch that.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+
+    out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Rendered, crc32, sanitize, zip};
+    use std::path::Path;
+
+    use super::{Rendered, crc32, sanitize, within, zip};
 
     /// The standard check value for CRC-32.
     #[test]
@@ -355,5 +388,27 @@ mod tests {
         let end = out.len() - 22;
         assert_eq!(&out[end..end + 4], b"PK\x05\x06");
         assert_eq!(u16::from_le_bytes([out[end + 10], out[end + 11]]), 2);
+    }
+
+    #[test]
+    fn a_name_inside_the_directory_is_within_it() {
+        let dir = Path::new("/tracks");
+        assert!(within(dir, &dir.join("foo.wav")));
+        assert!(within(dir, &dir.join("sub/foo.wav")));
+        assert!(within(dir, &dir.join("sub/../foo.wav")));
+    }
+
+    #[test]
+    fn a_dotdot_that_walks_out_is_not_within_it() {
+        let dir = Path::new("/tracks");
+        assert!(!within(dir, &dir.join("../etc/passwd")));
+        assert!(!within(dir, &dir.join("../../etc/passwd")));
+        assert!(!within(dir, &dir.join("sub/../../etc/passwd")));
+    }
+
+    #[test]
+    fn an_absolute_override_is_not_within_it() {
+        let dir = Path::new("/tracks");
+        assert!(!within(dir, &dir.join("/etc/passwd")));
     }
 }
