@@ -77,12 +77,12 @@ pub(crate) enum Undo {
 /// back.
 #[derive(Debug, Clone, Encode, Decode)]
 pub(crate) struct StoredTrack {
-    pub(crate) id: TrackId,
+    id: TrackId,
     order: u32,
     name: String,
     color: [u8; 4],
     text_color: [u8; 4],
-    pub(crate) target: Option<TrackTarget>,
+    target: Option<TrackTarget>,
     insertion: Insertion,
     channels: ChannelMap,
     feed: Option<api::TrackFeed>,
@@ -107,7 +107,7 @@ fn colour_of([r, g, b, a]: [u8; 4]) -> api::Color {
 }
 
 impl StoredTrack {
-    pub(crate) fn of(track: &Track) -> Self {
+    fn of(track: &Track) -> Self {
         Self {
             id: track.id,
             order: track.order,
@@ -128,7 +128,7 @@ impl StoredTrack {
         }
     }
 
-    pub(crate) fn into_track(self) -> Track {
+    fn into_track(self) -> Track {
         Track::from_state(
             self.id,
             self.order,
@@ -160,7 +160,7 @@ pub(crate) struct History {
 
 impl History {
     /// Every recording the history could still bring back.
-    pub(crate) fn recordings(&self, into: &mut std::collections::HashSet<RecordingId>) {
+    fn recordings(&self, into: &mut std::collections::HashSet<RecordingId>) {
         fn walk(step: &Undo, into: &mut std::collections::HashSet<RecordingId>) {
             match step {
                 Undo::RestoreSnippet { snippet, .. } => {
@@ -187,12 +187,12 @@ impl History {
 
     /// Whether there is a step either way.
     #[inline]
-    pub(crate) fn can_undo(&self) -> bool {
+    fn can_undo(&self) -> bool {
         self.at > 0
     }
 
     #[inline]
-    pub(crate) fn can_redo(&self) -> bool {
+    fn can_redo(&self) -> bool {
         self.at < self.steps.len()
     }
 }
@@ -513,6 +513,1856 @@ impl AtomicTrack {
             armed: bits & ARMED_BIT != 0,
             muted: bits & TRACK_MUTED_BIT != 0,
             soloed: bits & TRACK_SOLOED_BIT != 0,
+        }
+    }
+}
+
+impl<'a> SharedState<'a> {
+    /// Get the recording tracks.
+    #[inline]
+    pub(crate) fn tracks(&self) -> &Mutex<HashMap<TrackId, Track>> {
+        &self.inner.tracks
+    }
+
+    /// The playhead every track shares.
+    #[inline]
+    pub(crate) fn transport(&self) -> &Arc<Transport> {
+        &self.inner.transport
+    }
+
+    /// Where the audio thread and the disk side hand each other ring buffers.
+    #[inline]
+    pub(crate) fn exchange(&self) -> &Arc<crate::tracks::Exchange> {
+        &self.inner.exchange
+    }
+
+    /// Where takes are written.
+    #[inline]
+    pub(crate) fn tracks_directory(&self) -> std::path::PathBuf {
+        self.inner.tracks_directory.lock().clone()
+    }
+
+    /// Say where takes are written, once the server has worked it out.
+    #[inline]
+    pub(crate) fn set_tracks_directory(&self, directory: std::path::PathBuf) {
+        *self.inner.tracks_directory.lock() = directory;
+    }
+
+    /// Where recordings are kept: the directory a take is named in, and what
+    /// that name means.
+    #[inline]
+    pub(crate) fn track_files(&self) -> crate::tracks::Files {
+        crate::tracks::Files {
+            directory: self.inner.tracks_directory.lock().clone(),
+            storage: self.inner.storage.lock().clone(),
+        }
+    }
+
+    /// Say how takes are kept. Called once, before anything can record, exactly
+    /// as [`SharedState::set_tracks_directory`] is.
+    #[inline]
+    pub(crate) fn set_storage(&self, storage: Arc<dyn crate::Storage>) {
+        *self.inner.storage.lock() = storage;
+    }
+
+    /// Disconnect every lane tapping a strip that has gone.
+    pub(crate) fn drop_tracks(&self, target: TrackTarget) {
+        let detached = {
+            let mut tracks = self.inner.tracks.lock();
+
+            tracks
+                .values_mut()
+                .filter(|t| t.target == Some(target) || t.feed.is_some_and(|f| f.target == target))
+                .map(|t| {
+                    if t.target == Some(target) {
+                        t.target = None;
+                    }
+
+                    if t.feed.is_some_and(|f| f.target == target) {
+                        t.feed = None;
+                    }
+
+                    t.id
+                })
+                .collect::<Vec<_>>()
+        };
+
+        for id in detached {
+            self.notify(ClientEvent::TrackUpdated(id));
+        }
+    }
+
+    /// Arm a strip for recording, or disarm it.
+    pub(crate) fn set_strip_record(&self, target: TrackTarget, record: bool) {
+        let tracks: Vec<TrackId> = self
+            .inner
+            .tracks
+            .lock()
+            .values()
+            .filter(|t| t.target == Some(target))
+            .map(|t| t.id)
+            .collect();
+
+        for track_id in tracks {
+            self.set_track_arm(track_id, record);
+        }
+
+        if record
+            && !self
+                .inner
+                .tracks
+                .lock()
+                .values()
+                .any(|t| t.target == Some(target))
+            && let Some(track_id) = self.add_track(Some(target), Insertion::Unknown)
+        {
+            self.set_track_arm(track_id, true);
+        }
+
+        self.write_strip_record(target, record);
+    }
+
+    /// Write the strip's own arm and report it.
+    fn write_strip_record(&self, target: TrackTarget, record: bool) {
+        let event = match target {
+            TrackTarget::Port { id } => {
+                let mut ports = self.inner.ports.lock();
+
+                let Some(port) = ports.get_mut(&id) else {
+                    return;
+                };
+
+                if port.record == record {
+                    return;
+                }
+
+                port.record = record;
+                ClientEvent::PortUpdated(id)
+            }
+            TrackTarget::Bus { id } => {
+                let mut buses = self.inner.buses.lock();
+
+                let Some(bus) = buses.get_mut(&id) else {
+                    return;
+                };
+
+                if bus.record == record {
+                    return;
+                }
+
+                bus.record = record;
+                ClientEvent::BusUpdated(id)
+            }
+        };
+
+        self.notify(event);
+    }
+
+    /// The lock-free arm of one strip, for a track bound to it to read.
+    pub(crate) fn add_track(
+        &self,
+        target: Option<TrackTarget>,
+        insertion: Insertion,
+    ) -> Option<TrackId> {
+        if let Some(target) = target {
+            self.strip_name(target)?;
+        }
+
+        let track_id = TrackId::random();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let order = tracks.len() as u32;
+
+            let insertion = match (insertion, target) {
+                (Insertion::Unknown, Some(target)) => self.default_insertion(target),
+                (Insertion::Unknown, None) => Insertion::default(),
+                (insertion, _) => insertion,
+            };
+
+            tracks.insert(
+                track_id,
+                Track::new(track_id, order, String::new(), target, insertion),
+            );
+        }
+
+        self.notify_created(ClientEvent::TrackUpdated(track_id));
+
+        for field in ConfigField::TRACK {
+            self.notify_created(ClientEvent::TrackConfigChanged(track_id, field.key()));
+        }
+
+        Some(track_id)
+    }
+
+    /// What a strip is called, or `None` if it is not there.
+    fn strip_name(&self, target: TrackTarget) -> Option<String> {
+        match target {
+            TrackTarget::Port { id } => Some(self.inner.ports.lock().get(&id)?.name.clone()),
+            TrackTarget::Bus { id } => Some(self.inner.buses.lock().get(&id)?.name.clone()),
+        }
+    }
+
+    /// What a track is *called*: its own name, or the strip it records.
+    pub(crate) fn track_name(&self, track_id: TrackId) -> Option<String> {
+        let (name, target) = {
+            let tracks = self.inner.tracks.lock();
+            let track = tracks.get(&track_id)?;
+            (track.name.clone(), track.target)
+        };
+
+        if !name.is_empty() {
+            return Some(name);
+        }
+
+        self.strip_name(target?)
+    }
+
+    /// Where a new track taps, when nothing has said.
+    fn default_insertion(&self, target: TrackTarget) -> Insertion {
+        match target {
+            TrackTarget::Bus { .. } => Insertion::PreFader,
+            TrackTarget::Port { id } => match self.inner.ports.lock().get(&id) {
+                Some(port) if port.direction == api::Direction::Output => {
+                    Insertion::PostFaderEffects
+                }
+                Some(_) => Insertion::PreFader,
+                None => Insertion::default(),
+            },
+        }
+    }
+
+    /// Every track bound to one strip, in identifier order.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn tracks_on(&self, target: TrackTarget) -> Vec<TrackId> {
+        let tracks = self.inner.tracks.lock();
+
+        let mut found = tracks
+            .values()
+            .filter(|t| t.target == Some(target))
+            .map(|t| t.id)
+            .collect::<Vec<_>>();
+
+        found.sort_unstable();
+        found
+    }
+
+    /// Store one of a track's configuration values.
+    pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: Value) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if !track.set_config(key, &value) {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::TrackConfigChanged(track_id, key));
+    }
+
+    /// Point a track at a different strip, or a different point on one.
+    pub(crate) fn set_track_tap(
+        &self,
+        track_id: TrackId,
+        target: Option<TrackTarget>,
+        insertion: Insertion,
+        channels: ChannelMap,
+    ) {
+        let was = {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if track.target == target && track.insertion == insertion && track.channels == channels
+            {
+                return;
+            }
+
+            let was = track.target;
+
+            track.target = target;
+            track.insertion = insertion;
+            track.channels = channels;
+            was
+        };
+
+        self.notify(ClientEvent::TrackUpdated(track_id));
+
+        if was != target {
+            if let Some(was) = was {
+                self.sync_strip_record(was);
+            }
+
+            if let Some(target) = target {
+                self.sync_strip_record(target);
+            }
+        }
+    }
+
+    /// Point a track's playback somewhere other than the strip it taps.
+    pub(crate) fn set_track_feed(&self, track_id: TrackId, feed: Option<api::TrackFeed>) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if track.feed == feed {
+                return;
+            }
+
+            track.feed = feed;
+        }
+
+        self.notify(ClientEvent::TrackUpdated(track_id));
+    }
+
+    /// Say what a track does with a take that does not fit where it feeds.
+    pub(crate) fn set_track_fold(&self, track_id: TrackId, fold: api::Fold) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if track.fold == fold {
+                return;
+            }
+
+            track.fold = fold;
+        }
+
+        self.notify(ClientEvent::TrackUpdated(track_id));
+    }
+
+    /// Arm a track, or disarm it.
+    pub(crate) fn set_track_arm(&self, track_id: TrackId, armed: bool) {
+        let target = {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if track.state.armed == armed {
+                return;
+            }
+
+            track.state.armed = armed;
+            track.control.store(track.state);
+            track.target
+        };
+
+        self.notify(ClientEvent::TrackUpdated(track_id));
+
+        if let Some(target) = target {
+            self.sync_strip_record(target);
+        }
+    }
+
+    /// Make the strip's record button agree with the lanes tapping it.
+    fn sync_strip_record(&self, target: TrackTarget) {
+        let armed = self
+            .inner
+            .tracks
+            .lock()
+            .values()
+            .any(|t| t.target == Some(target) && t.state.armed);
+
+        self.write_strip_record(target, armed);
+    }
+
+    /// Move a track's playback trim, mute it, or solo it.
+    pub(crate) fn set_track_state(&self, track_id: TrackId, gain: f32, muted: bool, soloed: bool) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            let state = TrackState {
+                armed: track.state.armed,
+                gain,
+                muted,
+                soloed,
+            };
+
+            if track.state == state {
+                return;
+            }
+
+            track.state = state;
+            track.control.store(state);
+        }
+
+        self.mark_state_dirty();
+    }
+
+    /// Remove a track, and every take on it.
+    pub(crate) fn remove_track(&self, track_id: TrackId) {
+        let Some(track) = self.inner.tracks.lock().remove(&track_id) else {
+            return;
+        };
+
+        self.remember(Undo::RestoreTrack {
+            track: Box::new(StoredTrack::of(&track)),
+        });
+
+        self.notify(ClientEvent::TrackRemoved(track_id));
+
+        if let Some(target) = track.target {
+            self.sync_strip_record(target);
+        }
+    }
+
+    /// Reorder the given track.
+    pub(crate) fn reorder_track(&self, track_id: TrackId, delta: i32) {
+        let Ok(delta) = isize::try_from(delta) else {
+            return;
+        };
+
+        let mut tracks = self.inner.tracks.lock();
+
+        let mut sort = tracks.values().map(|t| (t.order, t.id)).collect::<Vec<_>>();
+        sort.sort();
+
+        let Some((current, new)) = sort
+            .iter()
+            .position(|(_, id)| *id == track_id)
+            .map(|o| (o, o.saturating_add_signed(delta)))
+        else {
+            return;
+        };
+
+        let value = sort.remove(current);
+        sort.insert(new.min(sort.len()), value);
+
+        let mut changed = false;
+
+        for (new_order, &(order, id)) in sort.iter().enumerate() {
+            let new_order = new_order as u32;
+
+            if order != new_order
+                && let Some(t) = tracks.get_mut(&id)
+            {
+                t.order = new_order;
+                changed = true;
+            }
+        }
+
+        drop(tracks);
+
+        if changed {
+            self.notify(ClientEvent::TracksReordered);
+        }
+    }
+
+    /// Which track a snippet is on.
+    pub(crate) fn track_of(
+        tracks: &HashMap<TrackId, Track>,
+        snippet_id: SnippetId,
+    ) -> Option<TrackId> {
+        tracks
+            .values()
+            .find(|t| t.snippets.contains_key(&snippet_id))
+            .map(|t| t.id)
+    }
+
+    /// Start a recording, and the take that plays it.
+    pub(crate) fn begin_recording(
+        &self,
+        track_id: TrackId,
+        at: u64,
+        rate: u32,
+        channels: u8,
+        started: u64,
+    ) -> Option<(RecordingId, SnippetId)> {
+        let recording_id = RecordingId::random();
+        let snippet_id = SnippetId::random();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+            let track = tracks.get_mut(&track_id)?;
+
+            let ord = track
+                .snippets
+                .values()
+                .map(|s| s.ord)
+                .max()
+                .map(|top| top.saturating_add(1))
+                .unwrap_or(0);
+
+            track.snippets.insert(
+                snippet_id,
+                Snippet::one(snippet_id, recording_id, at, 0, 0, ord, true),
+            );
+        }
+
+        self.inner.recordings.lock().insert(
+            recording_id,
+            Recording {
+                id: recording_id,
+                file: String::new(),
+                rate,
+                channels,
+                format: api::SampleFormat::Float32,
+                frames: 0,
+                started,
+            },
+        );
+
+        self.notify_created(ClientEvent::RecordingUpdated(recording_id));
+        self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+        Some((recording_id, snippet_id))
+    }
+
+    /// Take a file livemix did not record into a lane, as a finished take.
+    pub(crate) fn import_recording(
+        &self,
+        recording_id: RecordingId,
+        track_id: TrackId,
+        at: u64,
+        imported: &crate::tracks::import::Imported,
+        started: u64,
+    ) -> Option<SnippetId> {
+        let snippet_id = SnippetId::random();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+            let track = tracks.get_mut(&track_id)?;
+
+            let ord = track
+                .snippets
+                .values()
+                .map(|s| s.ord)
+                .max()
+                .map(|top| top.saturating_add(1))
+                .unwrap_or(0);
+
+            track.snippets.insert(
+                snippet_id,
+                Snippet::one(snippet_id, recording_id, at, 0, imported.frames, ord, false),
+            );
+        }
+
+        self.inner.recordings.lock().insert(
+            recording_id,
+            Recording {
+                id: recording_id,
+                file: crate::tracks::file::wav_name(&crate::tracks::file::stem(
+                    started,
+                    recording_id,
+                )),
+                rate: imported.rate,
+                channels: imported.channels,
+                format: imported.format,
+                frames: imported.frames,
+                started,
+            },
+        );
+
+        self.notify_created(ClientEvent::RecordingUpdated(recording_id));
+        self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+        Some(snippet_id)
+    }
+
+    /// Say which file a recording was written into.
+    pub(crate) fn name_recording(&self, recording_id: RecordingId, file: String) {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return;
+            };
+
+            recording.file = file;
+        }
+
+        self.notify(ClientEvent::RecordingUpdated(recording_id));
+    }
+
+    /// Say how much has been written, and whether it is still being written.
+    pub(crate) fn extend_take(
+        &self,
+        recording_id: RecordingId,
+        snippet_id: SnippetId,
+        frames: u64,
+        writing: bool,
+    ) {
+        let grew = {
+            let mut recordings = self.inner.recordings.lock();
+
+            match recordings.get_mut(&recording_id) {
+                Some(recording) if recording.frames != frames => {
+                    recording.frames = frames;
+                    true
+                }
+                _ => false,
+            }
+        };
+
+        if grew {
+            self.notify(ClientEvent::RecordingUpdated(recording_id));
+        }
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            if snippet.len() == frames && snippet.recording == writing {
+                return;
+            }
+
+            snippet.set_recorded_len(frames);
+            snippet.recording = writing;
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// Pull one edge of a take in or out.
+    pub(crate) fn resize_snippet(&self, snippet_id: SnippetId, at: u64, offset: u64, len: u64) {
+        let step = self.placed(snippet_id);
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            if snippet.recording {
+                return;
+            }
+
+            let recording_id = snippet.recording_id();
+
+            let (want_at, want_offset, want_len) = (at, offset, len);
+
+            drop(tracks);
+
+            let Some(frames) = self
+                .inner
+                .recordings
+                .lock()
+                .get(&recording_id)
+                .map(|r| r.frames)
+            else {
+                return;
+            };
+
+            let offset = want_offset.min(frames);
+            let len = want_len.min(frames.saturating_sub(offset));
+
+            if len == 0 {
+                return;
+            }
+
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            if snippet.at == want_at && snippet.offset() == offset && snippet.len() == len {
+                return;
+            }
+
+            snippet.at = want_at;
+            snippet.set_stretch(offset, len);
+        }
+
+        if let Some(step) = step {
+            self.remember(step);
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// Copy a take, leaving the audio alone.
+    pub(crate) fn copy_snippet(
+        &self,
+        snippet_id: SnippetId,
+        at: u64,
+        to: Option<TrackId>,
+    ) -> Option<SnippetId> {
+        let copy_id = SnippetId::random();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+            let track_id = Self::track_of(&tracks, snippet_id)?;
+
+            let to = to.filter(|to| tracks.contains_key(to)).unwrap_or(track_id);
+
+            let snippet = tracks.get(&track_id)?.snippets.get(&snippet_id)?;
+
+            if snippet.recording {
+                return None;
+            }
+
+            let copy = Snippet {
+                id: copy_id,
+                at,
+                ord: snippet.ord.saturating_add(1),
+                recording: false,
+                muted: snippet.muted,
+                parts: snippet.parts.clone(),
+            };
+
+            tracks.get_mut(&to)?.snippets.insert(copy_id, copy);
+        }
+
+        self.remember(Undo::DropSnippet {
+            snippet_id: copy_id,
+        });
+
+        self.notify_created(ClientEvent::SnippetUpdated(copy_id));
+        Some(copy_id)
+    }
+
+    /// The history, encoded for the `cache` row it is stored in.
+    pub(crate) fn history_blob(&self) -> Result<Vec<u8>> {
+        Ok(musli::storage::to_vec(&*self.inner.undo.lock())?)
+    }
+
+    /// Put a stored history back.
+    pub(crate) fn restore_history(&self, history: History) {
+        *self.inner.undo.lock() = history;
+    }
+
+    /// Say the history moved, so it is written down.
+    #[inline]
+    fn mark_history_dirty(&self) {
+        self.notify(ClientEvent::HistoryChanged);
+    }
+
+    /// Remember one step, and give up whatever was ahead.
+    pub(crate) fn remember(&self, step: Undo) {
+        {
+            let mut undo = self.inner.undo.lock();
+
+            let at = undo.at;
+            undo.steps.truncate(at);
+            undo.steps.push(step);
+
+            if undo.steps.len() > UNDO_DEPTH {
+                let dropped = undo.steps.remove(0);
+                self.report_forgotten(&dropped);
+            }
+
+            undo.at = undo.steps.len();
+        }
+
+        self.mark_history_dirty();
+    }
+
+    /// **Name what a step falling out of the history takes with it.**
+    fn report_forgotten(&self, dropped: &Undo) {
+        fn walk(step: &Undo, out: &mut Vec<(SnippetId, RecordingId)>) {
+            match step {
+                Undo::RestoreSnippet { snippet, .. } => {
+                    for part in &snippet.parts {
+                        out.push((snippet.id, part.recording_id));
+                    }
+                }
+                Undo::Batch(steps) => {
+                    for step in steps {
+                        walk(step, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut forgotten = Vec::new();
+        walk(dropped, &mut forgotten);
+
+        if forgotten.is_empty() {
+            return;
+        }
+
+        let played = {
+            let tracks = self.inner.tracks.lock();
+
+            tracks
+                .values()
+                .flat_map(|track| track.snippets.values())
+                .flat_map(|snippet| snippet.parts.iter().map(|part| part.recording_id))
+                .collect::<HashSet<_>>()
+        };
+
+        for (snippet_id, recording_id) in forgotten {
+            if played.contains(&recording_id) {
+                continue;
+            }
+
+            tracing::warn!(
+                ?snippet_id,
+                ?recording_id,
+                "The undo step that could have restored this take has fallen out \
+                 of the history, so nothing names its recording any more. The \
+                 audio is untouched; the next start will set it aside rather than \
+                 delete it, and it will be listed under removed takes."
+            );
+        }
+    }
+
+    /// What a take is now, as the step that would put it back.
+    fn placed(&self, snippet_id: SnippetId) -> Option<Undo> {
+        let tracks = self.inner.tracks.lock();
+        let track_id = Self::track_of(&tracks, snippet_id)?;
+        let snippet = tracks.get(&track_id)?.snippets.get(&snippet_id)?;
+
+        Some(Undo::PlaceSnippet {
+            track_id,
+            snippet_id,
+            at: snippet.at,
+            ord: snippet.ord,
+            parts: snippet.parts.clone(),
+            muted: snippet.muted,
+        })
+    }
+
+    /// Take one step back, if there is one.
+    pub(crate) fn undo(&self) -> bool {
+        let Some((index, step)) = ({
+            let undo = self.inner.undo.lock();
+
+            undo.can_undo().then(|| {
+                let index = undo.at - 1;
+                (index, undo.steps[index].clone())
+            })
+        }) else {
+            return false;
+        };
+
+        let Some(back) = self.apply_undo(step) else {
+            return false;
+        };
+
+        {
+            let mut undo = self.inner.undo.lock();
+            undo.steps[index] = back;
+            undo.at = index;
+        }
+
+        self.mark_history_dirty();
+        true
+    }
+
+    /// Take one step forward, if one was given up.
+    pub(crate) fn redo(&self) -> bool {
+        let Some((index, step)) = ({
+            let undo = self.inner.undo.lock();
+            undo.can_redo()
+                .then(|| (undo.at, undo.steps[undo.at].clone()))
+        }) else {
+            return false;
+        };
+
+        let Some(back) = self.apply_undo(step) else {
+            return false;
+        };
+
+        {
+            let mut undo = self.inner.undo.lock();
+            undo.steps[index] = back;
+            undo.at = index + 1;
+        }
+
+        self.mark_history_dirty();
+        true
+    }
+
+    /// Apply one step, and answer the step that would put *that* back.
+    fn apply_undo(&self, step: Undo) -> Option<Undo> {
+        match step {
+            Undo::Batch(steps) => {
+                let mut back = Vec::with_capacity(steps.len());
+
+                for step in steps.into_iter().rev() {
+                    back.extend(self.apply_undo(step));
+                }
+
+                back.reverse();
+                Some(Undo::Batch(back))
+            }
+            Undo::RestoreSnippet { track_id, snippet } => {
+                let snippet_id = snippet.id;
+
+                {
+                    let mut tracks = self.inner.tracks.lock();
+
+                    let track = tracks.get_mut(&track_id)?;
+                    track.snippets.insert(snippet_id, *snippet);
+                }
+
+                self.restate_lane(track_id);
+                self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+                Some(Undo::DropSnippet { snippet_id })
+            }
+            Undo::PlaceSnippet {
+                track_id,
+                snippet_id,
+                at,
+                ord,
+                parts,
+                muted,
+            } => {
+                let back = self.placed(snippet_id)?;
+
+                let from = {
+                    let mut tracks = self.inner.tracks.lock();
+                    let from = Self::track_of(&tracks, snippet_id)?;
+
+                    let mut snippet = tracks.get_mut(&from)?.snippets.remove(&snippet_id)?;
+
+                    snippet.at = at;
+                    snippet.ord = ord;
+                    snippet.parts = parts;
+                    snippet.muted = muted;
+
+                    let onto = if tracks.contains_key(&track_id) {
+                        track_id
+                    } else {
+                        from
+                    };
+
+                    if let Some(track) = tracks.get_mut(&onto) {
+                        track.snippets.insert(snippet_id, snippet);
+                    }
+
+                    from
+                };
+
+                self.restate_lane(from);
+                self.restate_lane(track_id);
+                self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+                Some(back)
+            }
+            Undo::DropSnippet { snippet_id } => {
+                let (track_id, snippet) = {
+                    let mut tracks = self.inner.tracks.lock();
+                    let track_id = Self::track_of(&tracks, snippet_id)?;
+                    let snippet = tracks.get_mut(&track_id)?.snippets.remove(&snippet_id)?;
+                    (track_id, snippet)
+                };
+
+                self.restate_lane(track_id);
+                self.notify_created(ClientEvent::SnippetRemoved(track_id, snippet_id));
+
+                Some(Undo::RestoreSnippet {
+                    track_id,
+                    snippet: Box::new(snippet),
+                })
+            }
+            Undo::RestoreTrack { track } => {
+                let track_id = track.id;
+                let target = track.target;
+
+                self.inner
+                    .tracks
+                    .lock()
+                    .insert(track_id, track.into_track());
+                self.restate_lane(track_id);
+                self.notify_created(ClientEvent::TrackUpdated(track_id));
+
+                for field in ConfigField::TRACK {
+                    self.notify_created(ClientEvent::TrackConfigChanged(track_id, field.key()));
+                }
+
+                let snippets = self
+                    .inner
+                    .tracks
+                    .lock()
+                    .get(&track_id)
+                    .map(|t| t.snippets.keys().copied().collect::<Vec<_>>())
+                    .unwrap_or_default();
+
+                for snippet_id in snippets {
+                    self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+                }
+
+                if let Some(target) = target {
+                    self.sync_strip_record(target);
+                }
+
+                Some(Undo::DropTrack { track_id })
+            }
+            Undo::DropTrack { track_id } => {
+                let track = self.inner.tracks.lock().remove(&track_id)?;
+                let target = track.target;
+
+                self.notify_created(ClientEvent::TrackRemoved(track_id));
+
+                if let Some(target) = target {
+                    self.sync_strip_record(target);
+                }
+
+                Some(Undo::RestoreTrack {
+                    track: Box::new(StoredTrack::of(&track)),
+                })
+            }
+        }
+    }
+
+    /// Slide a take along its lane, and across to another.
+    pub(crate) fn move_snippet(&self, snippet_id: SnippetId, at: u64, to: Option<TrackId>) {
+        let step = self.placed(snippet_id);
+
+        let mut crossed = None;
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let to = to.filter(|to| tracks.contains_key(to)).unwrap_or(track_id);
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            if snippet.recording || (snippet.at == at && to == track_id) {
+                return;
+            }
+
+            snippet.at = at;
+
+            if to != track_id {
+                let Some(snippet) = tracks
+                    .get_mut(&track_id)
+                    .and_then(|t| t.snippets.remove(&snippet_id))
+                else {
+                    return;
+                };
+
+                let Some(track) = tracks.get_mut(&to) else {
+                    return;
+                };
+
+                track.snippets.insert(snippet_id, snippet);
+                crossed = Some(track_id);
+            }
+        }
+
+        if let Some(from) = crossed {
+            self.restate_lane(from);
+        }
+
+        if let Some(step) = step {
+            self.remember(step);
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// Silence one take, or let it play again.
+    pub(crate) fn set_snippet_mute(&self, snippet_id: SnippetId, muted: bool) {
+        let step = self.placed(snippet_id);
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            if snippet.muted == muted {
+                return;
+            }
+
+            snippet.muted = muted;
+        }
+
+        if let Some(step) = step {
+            self.remember(step);
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// **Join two takes into one, crossfading where they overlap.**
+    pub(crate) fn join_run(&self, snippets: &[SnippetId], shape: api::FadeShape) {
+        let mut ordered = snippets.to_vec();
+
+        ordered.sort_by_key(|id| {
+            let tracks = self.inner.tracks.lock();
+
+            let at = tracks
+                .values()
+                .find_map(|t| t.snippets.get(id))
+                .map(|s| s.at);
+
+            (at, *id)
+        });
+
+        let Some((&first, rest)) = ordered.split_first() else {
+            return;
+        };
+
+        for &next in rest {
+            self.join_snippets(next, first, shape);
+        }
+    }
+
+    pub(crate) fn join_snippets(
+        &self,
+        snippet_id: SnippetId,
+        onto: SnippetId,
+        shape: api::FadeShape,
+    ) -> Option<SnippetId> {
+        if snippet_id == onto {
+            return None;
+        }
+
+        let steps = vec![self.placed(snippet_id)?, self.placed(onto)?];
+
+        let (kept, dropped, track_id) = {
+            let mut tracks = self.inner.tracks.lock();
+
+            let track_id = Self::track_of(&tracks, snippet_id)?;
+
+            if Self::track_of(&tracks, onto)? != track_id {
+                return None;
+            }
+
+            let track = tracks.get_mut(&track_id)?;
+
+            let a = track.snippets.get(&snippet_id)?;
+            let b = track.snippets.get(&onto)?;
+
+            if a.recording || b.recording {
+                return None;
+            }
+
+            let (first, second) = match (a.at, a.id) <= (b.at, b.id) {
+                true => (snippet_id, onto),
+                false => (onto, snippet_id),
+            };
+
+            let taken = track.snippets.remove(&second)?;
+            let kept = track.snippets.get_mut(&first)?;
+
+            let Some(start) = taken.at.checked_sub(kept.at) else {
+                track.snippets.insert(second, taken);
+                return None;
+            };
+
+            if start > kept.len() {
+                track.snippets.insert(second, taken);
+                return None;
+            }
+
+            for (at, mut part) in taken.parts.into_iter().enumerate() {
+                part.start = part.start.saturating_add(start);
+                part.fade_in = 0;
+
+                if at == 0 {
+                    part.shape = shape;
+                }
+
+                kept.parts.push(part);
+            }
+
+            kept.parts.sort_by_key(|part| part.start);
+            (first, second, track_id)
+        };
+
+        self.remember(Undo::Batch(steps));
+        self.restate_lane(track_id);
+
+        self.notify_created(ClientEvent::SnippetRemoved(track_id, dropped));
+        self.notify_created(ClientEvent::SnippetUpdated(kept));
+        Some(kept)
+    }
+
+    /// **Take a crossfaded take apart**, leaving one take where each part
+    /// played. The take keeps its identity for its first part; the rest are
+    /// minted, as a cut mints the half it makes.
+    pub(crate) fn part_snippet(&self, snippet_id: SnippetId) -> Option<Vec<SnippetId>> {
+        let step = self.placed(snippet_id)?;
+
+        let (made, track_id) = {
+            let mut tracks = self.inner.tracks.lock();
+            let track_id = Self::track_of(&tracks, snippet_id)?;
+            let track = tracks.get_mut(&track_id)?;
+            let snippet = track.snippets.get_mut(&snippet_id)?;
+
+            if snippet.parts.len() < 2 {
+                return None;
+            }
+
+            let at = snippet.at;
+            let ord = snippet.ord;
+            let muted = snippet.muted;
+
+            let rest = snippet.parts.split_off(1);
+
+            if let Some(part) = snippet.parts.first_mut() {
+                part.fade_out = 0;
+            }
+
+            let mut made = vec![snippet_id];
+
+            for mut part in rest {
+                let id = SnippetId::random();
+                let start = part.start;
+
+                part.start = 0;
+                part.fade_in = 0;
+                part.fade_out = 0;
+
+                track.snippets.insert(
+                    id,
+                    Snippet {
+                        id,
+                        at: at.saturating_add(start),
+                        ord,
+                        recording: false,
+                        muted,
+                        parts: vec![part],
+                    },
+                );
+
+                made.push(id);
+            }
+
+            (made, track_id)
+        };
+
+        self.remember(step);
+        self.restate_lane(track_id);
+
+        for id in &made {
+            self.notify_created(ClientEvent::SnippetUpdated(*id));
+        }
+
+        Some(made)
+    }
+
+    /// How a fade travels, on one seam of one take.
+    pub(crate) fn shape_snippet(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+        shape: api::FadeShape,
+        fade: bool,
+    ) {
+        let step = self.placed(snippet_id);
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(part) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+                .and_then(|s| s.parts.get_mut(part))
+            else {
+                return;
+            };
+
+            let held = match fade {
+                true => &mut part.fade_shape,
+                false => &mut part.shape,
+            };
+
+            if *held == shape {
+                return;
+            }
+
+            *held = shape;
+        }
+
+        if let Some(step) = step {
+            self.remember(step);
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// **How long the fade at one end of a take is.** Only for a fade with
+    /// nothing to cross into; a crossfade takes its length from the overlap, and
+    /// is changed by sliding the parts.
+    pub(crate) fn fade_snippet(&self, snippet_id: SnippetId, part: usize, tail: bool, frames: u64) {
+        let step = self.placed(snippet_id);
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(part) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+                .and_then(|s| s.parts.get_mut(part))
+            else {
+                return;
+            };
+
+            let frames = frames.min(part.len);
+
+            let was = match tail {
+                true => &mut part.fade_out,
+                false => &mut part.fade_in,
+            };
+
+            if *was == frames {
+                return;
+            }
+
+            *was = frames;
+        }
+
+        if let Some(step) = step {
+            self.remember(step);
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// **Where one part sits inside its take**, which is what dragging a
+    /// crossfade's control points moves: sliding the later part against the
+    /// earlier is how the overlap, and so the crossfade, is lengthened.
+    pub(crate) fn slide_part(&self, snippet_id: SnippetId, part: usize, start: u64) {
+        if part == 0 {
+            return;
+        }
+
+        let step = self.placed(snippet_id);
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            let after = snippet.parts.get(part.saturating_sub(1)).map(|p| p.start);
+            let before = snippet.parts.get(part + 1).map(|p| p.start);
+
+            let Some(held) = snippet.parts.get_mut(part) else {
+                return;
+            };
+
+            let start = start
+                .max(after.map(|at| at.saturating_add(1)).unwrap_or(0))
+                .min(before.unwrap_or(u64::MAX));
+
+            if held.start == start {
+                return;
+            }
+
+            held.start = start;
+        }
+
+        if let Some(step) = step {
+            self.remember(step);
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// Cut a take in two at a point on the transport.
+    pub(crate) fn cut_snippet(&self, snippet_id: SnippetId, at: u64) -> Option<SnippetId> {
+        let tail_id = SnippetId::random();
+        let step = self.placed(snippet_id);
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+            let track_id = Self::track_of(&tracks, snippet_id)?;
+            let track = tracks.get_mut(&track_id)?;
+            let snippet = track.snippets.get_mut(&snippet_id)?;
+
+            if snippet.recording {
+                return None;
+            }
+
+            if !snippet.covers(at) || at == snippet.at {
+                return None;
+            }
+
+            let head = at - snippet.at;
+
+            let tail = Snippet {
+                id: tail_id,
+                at,
+                ord: snippet.ord,
+                recording: false,
+                muted: snippet.muted,
+                parts: snippet.split_parts(head),
+            };
+
+            track.snippets.insert(tail_id, tail);
+        }
+
+        if let Some(step) = step {
+            self.remember(Undo::Batch(vec![
+                step,
+                Undo::DropSnippet {
+                    snippet_id: tail_id,
+                },
+            ]));
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+        self.notify_created(ClientEvent::SnippetUpdated(tail_id));
+        Some(tail_id)
+    }
+
+    /// Remove a take.
+    pub(crate) fn remove_snippet(&self, snippet_id: SnippetId) {
+        let (track_id, removed) = {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            match track.snippets.get(&snippet_id) {
+                Some(snippet) if snippet.recording => return,
+                Some(_) => {}
+                None => return,
+            }
+
+            let Some(removed) = track.snippets.remove(&snippet_id) else {
+                return;
+            };
+
+            (track_id, removed)
+        };
+
+        self.remember(Undo::RestoreSnippet {
+            track_id,
+            snippet: Box::new(removed),
+        });
+
+        self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
+    }
+
+    /// Append what a take being written has added to its waveform.
+    pub(crate) fn extend_peaks(
+        &self,
+        snippet_id: SnippetId,
+        bucket: u32,
+        channels: u8,
+        min: &[f32],
+        max: &[f32],
+    ) {
+        if min.is_empty() {
+            return;
+        }
+
+        let mut live = self.inner.live_peaks.lock();
+
+        let peaks = live
+            .entry(snippet_id)
+            .or_insert_with(|| crate::tracks::file::Peaks::new(bucket, channels));
+
+        if peaks.bucket != bucket || peaks.channels != channels {
+            *peaks = crate::tracks::file::Peaks::new(bucket, channels);
+        }
+
+        if let Some(level) = peaks.levels.first_mut() {
+            level.min.extend_from_slice(min);
+            level.max.extend_from_slice(max);
+        }
+    }
+
+    /// A stretch of the waveform of a take that is still being written, at
+    /// whatever resolution the asker can use.
+    pub(crate) fn live_peaks(
+        &self,
+        snippet_id: SnippetId,
+        want: u32,
+        from: usize,
+        to: usize,
+    ) -> Option<(u32, u8, Vec<f32>, Vec<f32>)> {
+        let live = self.inner.live_peaks.lock();
+        let peaks = live.get(&snippet_id)?;
+
+        let level = crate::tracks::file::level_for(peaks.bucket, want);
+        let (min, max) = peaks.fold_from(level, from, to);
+
+        Some((peaks.bucket_at(level), peaks.channels, min, max))
+    }
+
+    /// Forget a take's live waveform, which the file beside it now holds.
+    #[inline]
+    pub(crate) fn forget_live_peaks(&self, snippet_id: SnippetId) {
+        self.inner.live_peaks.lock().remove(&snippet_id);
+    }
+
+    /// Where a take sits in the recording it names, and whether it is still
+    /// being written.
+    /// **Where one recording's audio is, without asking any take about it.**
+    pub(crate) fn recording_placement(
+        &self,
+        recording_id: RecordingId,
+        offset: u64,
+        len: u64,
+    ) -> Option<Placement> {
+        let recordings = self.inner.recordings.lock();
+        let recording = recordings.get(&recording_id)?;
+
+        Some(Placement {
+            file: recording.file.clone(),
+            format: recording.format,
+            offset,
+            len,
+            recording: false,
+        })
+    }
+
+    pub(crate) fn snippet_placement(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+    ) -> Option<Placement> {
+        let (recording_id, offset, len, writing) = {
+            let tracks = self.inner.tracks.lock();
+            let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id))?;
+
+            let held = snippet.parts.get(part)?;
+
+            (held.recording_id, held.offset, held.len, snippet.recording)
+        };
+
+        let (file, format) = {
+            let recordings = self.inner.recordings.lock();
+            let recording = recordings.get(&recording_id)?;
+            (recording.file.clone(), recording.format)
+        };
+
+        Some(Placement {
+            file,
+            format,
+            offset,
+            len,
+            recording: writing,
+        })
+    }
+
+    /// Everything an export needs about one take: what to call it, and which
+    /// stretch of which recording it is.
+    pub(crate) fn snippet_export(
+        &self,
+        snippet_id: SnippetId,
+    ) -> Option<(String, String, u64, u64, u32, u8, api::SampleFormat)> {
+        let (track_id, index, recording_id, offset, len) = {
+            let tracks = self.inner.tracks.lock();
+
+            let (track, snippet) = tracks
+                .values()
+                .find_map(|t| t.snippets.get(&snippet_id).map(|s| (t, s)))?;
+
+            if snippet.recording {
+                return None;
+            }
+
+            let mut ordered = track.snippets.values().collect::<Vec<_>>();
+            ordered.sort_by_key(|s| (s.at, s.id));
+
+            let index = ordered
+                .iter()
+                .position(|s| s.id == snippet_id)
+                .unwrap_or_default();
+
+            (
+                track.id,
+                index,
+                snippet.recording_id(),
+                snippet.offset(),
+                snippet.len(),
+            )
+        };
+
+        let name = self.track_name(track_id)?;
+
+        let (file, rate, channels, format) = {
+            let recordings = self.inner.recordings.lock();
+            let recording = recordings.get(&recording_id)?;
+
+            (
+                recording.file.clone(),
+                recording.rate,
+                recording.channels,
+                recording.format,
+            )
+        };
+
+        Some((
+            format!("{name} {}", index + 1),
+            file,
+            offset,
+            len,
+            rate,
+            channels,
+            format,
+        ))
+    }
+
+    /// Move a take up or down its lane's stack.
+    pub(crate) fn reorder_snippet(&self, snippet_id: SnippetId, delta: i32) {
+        let step = self.placed(snippet_id);
+
+        let (track_id, restacked) = {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks
+                .values_mut()
+                .find(|t| t.snippets.contains_key(&snippet_id))
+            else {
+                return;
+            };
+
+            let mut order: Vec<SnippetId> = track.snippets.values().map(|s| s.id).collect();
+            order.sort_by_key(|id| {
+                track
+                    .snippets
+                    .get(id)
+                    .map(|s| (s.ord, s.at, s.id))
+                    .unwrap_or_default()
+            });
+
+            let Some(from) = order.iter().position(|id| *id == snippet_id) else {
+                return;
+            };
+
+            let to = (from as i64 + i64::from(delta)).clamp(0, order.len() as i64 - 1) as usize;
+
+            if to == from {
+                return;
+            }
+
+            let moved = order.remove(from);
+            order.insert(to, moved);
+
+            let mut restacked = Vec::with_capacity(order.len());
+
+            for (ord, id) in order.into_iter().enumerate() {
+                if let Some(snippet) = track.snippets.get_mut(&id) {
+                    let ord = ord as u32;
+
+                    if snippet.ord != ord {
+                        snippet.ord = ord;
+                        restacked.push(id);
+                    }
+                }
+            }
+
+            (track.id, restacked)
+        };
+
+        if let Some(step) = step {
+            let mut steps = vec![step];
+
+            steps.extend(
+                self.inner
+                    .tracks
+                    .lock()
+                    .get(&track_id)
+                    .into_iter()
+                    .flat_map(|t| t.snippets.values())
+                    .filter(|s| s.id != snippet_id)
+                    .map(|s| Undo::PlaceSnippet {
+                        track_id,
+                        snippet_id: s.id,
+                        at: s.at,
+                        ord: s.ord,
+                        parts: s.parts.clone(),
+                        muted: s.muted,
+                    }),
+            );
+
+            self.remember(Undo::Batch(steps));
+        }
+
+        for snippet_id in restacked {
+            self.notify(ClientEvent::SnippetUpdated(snippet_id));
+        }
+    }
+
+    /// Whether any file under the tracks directory is still named by a take.
+    pub(crate) fn snippet_files(&self) -> std::collections::HashSet<String> {
+        let mut named: std::collections::HashSet<RecordingId> = {
+            let tracks = self.inner.tracks.lock();
+
+            tracks
+                .values()
+                .flat_map(|t| t.snippets.values())
+                .map(|s| s.recording_id())
+                .collect()
+        };
+
+        self.inner.undo.lock().recordings(&mut named);
+
+        self.inner
+            .recordings
+            .lock()
+            .values()
+            .filter(|r| named.contains(&r.id))
+            .map(|r| r.file.clone())
+            .collect()
+    }
+
+    /// Every recording no take names any more, with the file each one is.
+    pub(crate) fn orphaned_recordings(&self) -> Vec<(RecordingId, String)> {
+        let mut named: std::collections::HashSet<RecordingId> = {
+            let tracks = self.inner.tracks.lock();
+
+            tracks
+                .values()
+                .flat_map(|t| t.snippets.values())
+                .map(|s| s.recording_id())
+                .collect()
+        };
+
+        self.inner.undo.lock().recordings(&mut named);
+
+        self.inner
+            .recordings
+            .lock()
+            .values()
+            .filter(|r| !named.contains(&r.id) && !r.file.is_empty())
+            .map(|r| (r.id, r.file.clone()))
+            .collect()
+    }
+
+    /// Forget a recording, once nothing names it and its file has gone.
+    pub(crate) fn remove_recording(&self, recording_id: RecordingId) {
+        if self.inner.recordings.lock().remove(&recording_id).is_none() {
+            return;
+        }
+
+        self.notify(ClientEvent::RecordingRemoved(recording_id));
+    }
+
+    /// What a recording is: its file, and what that file holds.
+    pub(crate) fn recording(&self, recording_id: RecordingId) -> Option<Recording> {
+        self.inner.recordings.lock().get(&recording_id).cloned()
+    }
+
+    /// Every recording, for a bulk re-sync and for persistence.
+    pub(crate) fn recordings(&self) -> &Mutex<HashMap<RecordingId, Recording>> {
+        &self.inner.recordings
+    }
+
+    /// The tracks settings, as stored.
+    pub(crate) fn tracks_config(&self) -> api::TracksConfig {
+        self.inner
+            .config
+            .lock()
+            .get(&api::TracksConfig::KEY)
+            .and_then(api::TracksConfig::decode)
+            .unwrap_or_default()
+    }
+
+    /// Play, stop, record or seek.
+    pub(crate) fn set_transport(&self, command: api::TransportCommand) {
+        let _commanding = self.inner.commanding.lock();
+
+        let transport = &self.inner.transport;
+        let before = transport.load();
+
+        match command {
+            api::TransportCommand::Play => {
+                if !before.playing {
+                    transport.mark(before.position);
+                }
+
+                transport.set_running(true, before.armed);
+            }
+            api::TransportCommand::Stop => {
+                transport.set_running(false, false);
+
+                if before.playing && self.tracks_config().return_on_stop {
+                    transport.seek(transport.load().mark);
+                }
+            }
+            api::TransportCommand::Record => {
+                let armed = !before.armed;
+                transport.set_armed(armed);
+
+                if before.playing {
+                    transport.set_running(true, armed);
+                }
+            }
+            api::TransportCommand::Seek { position } => {
+                if before.recording {
+                    transport.set_running(before.playing, false);
+                }
+
+                transport.seek(position);
+
+                transport.mark(position);
+            }
+        }
+
+        let after = transport.load();
+
+        if before != after {
+            self.notify(ClientEvent::TransportChanged);
         }
     }
 }

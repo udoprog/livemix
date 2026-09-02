@@ -2,7 +2,7 @@ use super::super::*;
 
 /// Shared collection of buses.
 pub struct SharedBuses<'a> {
-    pub(crate) buses: MutexGuard<'a, HashMap<BusId, Bus>>,
+    buses: MutexGuard<'a, HashMap<BusId, Bus>>,
 }
 
 impl SharedBuses<'_> {
@@ -111,7 +111,7 @@ pub struct Bus {
 
 impl Bus {
     #[inline]
-    pub(crate) fn new(id: BusId, order: u32, name: String, kind: Kind, signal: Signal) -> Self {
+    fn new(id: BusId, order: u32, name: String, kind: Kind, signal: Signal) -> Self {
         Self::from_state(
             id,
             order,
@@ -195,5 +195,334 @@ impl Bus {
             meter: AtomicMeter::shared(MeterLevels::default()),
             spectra: std::array::from_fn(|_| AtomicSpectrum::shared()),
         }
+    }
+}
+
+impl<'a> SharedState<'a> {
+    /// Get buses.
+    #[inline]
+    pub(crate) fn buses(&self) -> &Mutex<HashMap<BusId, Bus>> {
+        &self.inner.buses
+    }
+
+    /// Lock and return information on buses.
+    #[inline]
+    pub(crate) fn shared_buses(&self) -> SharedBuses<'_> {
+        let buses = self.inner.buses.lock();
+        SharedBuses { buses }
+    }
+
+    /// Enable or disable spectrum analysis for one source feeding a bus.
+    pub(crate) fn set_bus_input_analyze(&self, bus_id: BusId, port: PortId, analyze: bool) {
+        let changed = {
+            let buses = self.inner.buses.lock();
+
+            buses
+                .get(&bus_id)
+                .and_then(|b| b.inputs.get(&port))
+                .is_some_and(|bi| bi.analyze != analyze)
+        };
+
+        if !changed {
+            return;
+        }
+
+        self.update_bus_input(bus_id, port, |l| l.analyze = analyze);
+    }
+
+    /// Enable or disable spectrum analysis for a bus.
+    pub(crate) fn set_bus_analyze(&self, bus_id: BusId, analyze: bool) {
+        let mut buses = self.inner.buses.lock();
+
+        let Some(bus) = buses.get_mut(&bus_id) else {
+            return;
+        };
+
+        if bus.analyze == analyze {
+            return;
+        }
+
+        bus.analyze = analyze;
+        drop(buses);
+        self.notify(ClientEvent::BusUpdated(bus_id));
+    }
+
+    /// Set the balance of a bus, across its own channels.
+    pub(crate) fn set_bus_balance(&self, bus_id: BusId, balance: f32) {
+        let balance = api::clamp_balance(balance);
+
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(bus) = buses.get_mut(&bus_id) else {
+                return;
+            };
+
+            if !bus.kind.is_stereo() || bus.balance == balance {
+                return;
+            }
+
+            bus.balance = balance;
+            bus.balance_control.store(balance);
+        }
+
+        self.mark_state_dirty();
+    }
+
+    /// Set the balance of one source feeding a bus.
+    pub(crate) fn set_bus_input_balance(&self, bus_id: BusId, port: PortId, balance: f32) {
+        let balance = api::clamp_balance(balance);
+
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(input) = buses.get_mut(&bus_id).and_then(|b| b.inputs.get_mut(&port)) else {
+                return;
+            };
+
+            if input.balance == balance {
+                return;
+            }
+
+            input.balance = balance;
+            input.balance_control.store(balance);
+        }
+
+        self.mark_state_dirty();
+    }
+
+    /// Set the volume for a port.
+    pub(crate) fn add_bus(&self, kind: Kind, signal: Signal) {
+        let mut buses = self.inner.buses.lock();
+
+        let taken = buses
+            .values()
+            .map(|b| b.name.as_str())
+            .collect::<std::collections::HashSet<_>>();
+
+        let name = next_name("bus", &taken);
+
+        let bus_id = BusId::random();
+        let order = buses.len() as u32;
+        buses.insert(
+            bus_id,
+            Bus::new(
+                bus_id,
+                order,
+                name,
+                if signal.is_midi() { Kind::Mono } else { kind },
+                signal,
+            ),
+        );
+
+        drop(buses);
+
+        self.notify_created(ClientEvent::BusUpdated(bus_id));
+
+        for field in ConfigField::BUS {
+            self.notify_created(ClientEvent::BusConfigChanged(bus_id, field.key()));
+        }
+    }
+
+    /// Store one of a bus's configuration values.
+    pub(crate) fn set_bus_config(&self, bus_id: BusId, key: ConfigKey, value: Value) {
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(bus) = buses.get_mut(&bus_id) else {
+                return;
+            };
+
+            if !bus.set_config(key, &value) {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::BusConfigChanged(bus_id, key));
+    }
+
+    /// Set a bus's channel layout: how wide the mix is.
+    pub(crate) fn set_bus_kind(&self, bus_id: BusId, kind: Kind) {
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(bus) = buses.get_mut(&bus_id) else {
+                return;
+            };
+
+            if bus.kind == kind {
+                return;
+            }
+
+            bus.kind = kind;
+        }
+
+        self.notify(ClientEvent::BusUpdated(bus_id));
+    }
+
+    /// Remove the given bus.
+    pub(crate) fn remove_bus(&self, bus_id: BusId) {
+        let mut buses = self.inner.buses.lock();
+
+        if buses.remove(&bus_id).is_some() {
+            drop(buses);
+            self.notify(ClientEvent::BusRemoved(bus_id));
+            self.drop_dca_assignments(DcaTarget::Bus { id: bus_id });
+            self.drop_tracks(TrackTarget::Bus { id: bus_id });
+            self.drop_chain(ChainHost::Bus { id: bus_id });
+        }
+    }
+
+    /// Reorder the given bus.
+    pub(crate) fn reorder_bus(&self, bus_id: BusId, delta: i32) {
+        let Ok(delta) = isize::try_from(delta) else {
+            return;
+        };
+
+        let mut buses = self.inner.buses.lock();
+
+        let mut sort = buses.values().map(|p| (p.order, p.id)).collect::<Vec<_>>();
+        sort.sort();
+
+        let Some((current, new)) = sort
+            .iter()
+            .position(|(_, id)| *id == bus_id)
+            .map(|o| (o, o.saturating_add_signed(delta)))
+        else {
+            return;
+        };
+
+        let value = sort.remove(current);
+        sort.insert(new.min(sort.len()), value);
+
+        let mut changed = false;
+
+        for (new_order, (order, id)) in sort.into_iter().enumerate() {
+            let new_order = new_order as u32;
+
+            if order != new_order
+                && let Some(p) = buses.get_mut(&id)
+            {
+                p.order = new_order;
+                changed = true;
+            }
+        }
+
+        if changed {
+            self.notify(ClientEvent::BusesReordered);
+        }
+    }
+
+    /// Edit one source feeding a bus, creating it if this is the first thing
+    /// said about it.
+    pub(crate) fn update_bus_input(
+        &self,
+        bus_id: BusId,
+        port: PortId,
+        f: impl FnOnce(&mut BusInput),
+    ) {
+        let mut buses = self.buses().lock();
+
+        let Some(entry) = buses.get_mut(&bus_id) else {
+            return;
+        };
+
+        let data = match entry.inputs.entry(port) {
+            Entry::Vacant(e) => e.insert(BusInput::default()),
+            Entry::Occupied(e) => e.into_mut(),
+        };
+
+        f(data);
+        data.control.store(data.state);
+
+        self.notify(ClientEvent::BusInputUpdated(bus_id, port));
+    }
+
+    /// Set where a bus input's meter (and analyzer) taps its signal.
+    pub(crate) fn set_bus_input_meter_insertion(
+        &self,
+        bus_id: BusId,
+        port: PortId,
+        meter: Insertion,
+    ) {
+        self.update_bus_input(bus_id, port, |l| l.meter_insertion = meter);
+    }
+
+    /// Set where a bus input reads the source signal, relative to the source
+    /// fader.
+    pub(crate) fn set_bus_input_insertion(
+        &self,
+        bus_id: BusId,
+        port: PortId,
+        insertion: Insertion,
+    ) {
+        self.update_bus_input(bus_id, port, |l| l.insertion = insertion);
+    }
+
+    /// Set which source channels feed which channels of the bus.
+    pub(crate) fn set_bus_input_channels(&self, bus_id: BusId, port: PortId, channels: ChannelMap) {
+        if !self.signals_agree(self.port_signal(port), self.bus_signal(bus_id)) {
+            return;
+        }
+
+        let from = self
+            .inner
+            .ports
+            .lock()
+            .get(&port)
+            .map_or(1, |p| p.kind.channels());
+
+        let to = self
+            .inner
+            .buses
+            .lock()
+            .get(&bus_id)
+            .map_or(1, |b| b.kind.channels());
+
+        self.update_bus_input(bus_id, port, |l| {
+            l.channels = channels;
+            l.enabled = !channels.resolve(from, to).is_empty(from, to);
+        });
+    }
+
+    /// Set which bus channels feed which channels of a destination port.
+    pub(crate) fn set_bus_output_channels(
+        &self,
+        bus_id: BusId,
+        port: PortId,
+        channels: ChannelMap,
+    ) {
+        if !self.signals_agree(self.bus_signal(bus_id), self.port_signal(port)) {
+            return;
+        }
+
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(bus) = buses.get_mut(&bus_id) else {
+                return;
+            };
+
+            bus.outputs.insert(port, BusOutput { channels });
+        }
+
+        self.notify(ClientEvent::BusOutputUpdated(bus_id, port));
+    }
+
+    /// Set where a bus's meter (and analyzer) taps its signal.
+    pub(crate) fn set_bus_meter_insertion(&self, bus_id: BusId, meter: Insertion) {
+        let mut buses = self.inner.buses.lock();
+
+        let Some(bus) = buses.get_mut(&bus_id) else {
+            return;
+        };
+
+        if bus.meter_insertion == meter {
+            return;
+        }
+
+        bus.meter_insertion = meter;
+        drop(buses);
+        self.notify(ClientEvent::BusUpdated(bus_id));
     }
 }
