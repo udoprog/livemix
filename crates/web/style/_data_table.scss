@@ -61,17 +61,6 @@
     font-size: $font-size-sm;
 }
 
-.data-subheading {
-    grid-column: 1 / -1;
-    min-width: 0;
-    margin-top: $padding-xs;
-    padding-left: $padding-sm;
-    border-left: $ring-width solid $border-color;
-    color: $text-color;
-    font-size: $font-size-sm;
-    font-weight: bold;
-}
-
 .data-table.actionable {
     grid-template-columns: auto minmax(0, 1fr) auto;
 }
@@ -80,11 +69,6 @@
     grid-column: 3;
 
     @include row-action;
-
-    &.data-action-primary:not([disabled]) {
-        color: $primary-color;
-        opacity: 1;
-    }
 }
 
 .data-elsewhere {
@@ -139,9 +123,7 @@
 .data-open-name {
     flex: 1;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
     font-weight: bold;
     color: $heading-color;
 }

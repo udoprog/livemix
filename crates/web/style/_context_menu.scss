@@ -214,9 +214,7 @@ menu-identity {
 
     .fill {
         min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        @include truncate;
     }
 
     > .fill {
@@ -255,9 +253,7 @@ menu-identity {
 
 data {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
     font-family: $monospace-font;
     font-size: $font-size-note;
     color: $light-text-color;

@@ -5,9 +5,7 @@
 
 .workspace-loading {
     grid-area: workspace;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    @include center;
     gap: $text-gap;
     min-height: 0;
     color: $hint-color;
@@ -222,9 +220,7 @@
     opacity: 0.7;
 
     @include pressable;
-
-    @include control-height;
-    @include control-height($property: width);
+    @include square-control;
 
     .icon {
         height: 50%;

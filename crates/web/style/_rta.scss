@@ -221,9 +221,7 @@
 
 .rta-readout-name {
     flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
 }
 
 .rta-readout-db {
@@ -231,9 +229,7 @@
 }
 
 .rta-empty {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    @include center;
     height: 100%;
     color: $plot-rule-color;
 }
@@ -279,9 +275,7 @@
 .rta-source-name {
     flex: 1;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
 }
 
 .rta-source-hidden {
@@ -291,9 +285,7 @@
 }
 
 .rta-source-remove {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    @include center;
     flex: none;
     aspect-ratio: 1;
     padding: 0;

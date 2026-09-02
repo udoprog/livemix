@@ -7,9 +7,7 @@ help-overlay {
     inset: 0;
     z-index: $layer-overlay;
 
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    @include center;
     padding: $padding-xl;
 
     background: $scrim-color;
@@ -162,9 +160,7 @@ help-rail {
     }
 
     > .fill {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        @include truncate;
     }
 
     &:hover {

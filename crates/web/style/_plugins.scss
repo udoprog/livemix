@@ -15,9 +15,7 @@
 
 .plugin-power,
 .plugin-remove {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    @include center;
     height: 100%;
     aspect-ratio: 1;
     padding: 0;
@@ -202,9 +200,7 @@
 
 .plugin-param-value {
     min-width: 4.7rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
     text-align: right;
     font-variant-numeric: tabular-nums;
     color: theme.sink($text-color, 20%);
@@ -238,9 +234,7 @@
 
 .eq-section-title {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
     font-size: $font-size-note;
     color: $heading-color;
 }

@@ -24,6 +24,11 @@
     }
 }
 
+@mixin square-control {
+    @include control-height;
+    @include control-height($property: width);
+}
+
 @mixin row-fitted {
     > block {
         flex: 0 0 auto;
@@ -36,6 +41,18 @@
         width: auto;
         min-width: 0;
     }
+}
+
+@mixin center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+@mixin truncate {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 @mixin bare-button {

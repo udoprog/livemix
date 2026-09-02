@@ -123,9 +123,7 @@ $surface-handle: 20px;
 }
 
 .control-missing {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  @include center;
   height: 100%;
   padding: $padding-sm;
   font-size: $font-size-sm;
