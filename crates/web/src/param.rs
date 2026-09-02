@@ -4,7 +4,7 @@ use dsp::{ParamDesc, Setting, Unit};
 
 /// How many steps a continuous parameter's slider has. Fine enough that a drag
 /// feels smooth on a frequency control spanning three decades.
-pub(crate) const STEPS: f64 = 1000.0;
+pub(crate) const STEPS: f64 = 1200.0;
 
 /// The share of a deep gain slider's travel spent below [`dsp::DEEP_CUT_DB`].
 pub(crate) const DEEP_SHARE: f64 = 0.25;

@@ -21,8 +21,8 @@ const TRAVEL_INSET: f64 = 0.07;
 const THUMB_OF_HEIGHT: f64 = TRAVEL_INSET * 2.0;
 
 /// And how tall it stands against the width it is drawn at, which is what it
-/// does everywhere there is room: at the mixer's own proportions the two answers
-/// meet, which is where the numbers come from.
+/// does everywhere there is room: at the mixer's own proportions the two
+/// answers meet, which is where the numbers come from.
 const THUMB_OF_WIDTH: f64 = 1.08;
 
 /// How wide the thumb stands against its own height.
@@ -46,9 +46,9 @@ const MARK_GAP: f64 = 6.0;
 const LABEL_GAP: f64 = 1.35;
 
 /// The label column, as a share of the width, and the two tick lengths.
-const LABEL_COLUMN: f64 = 0.28;
-const MAJOR_LENGTH: f64 = 0.43;
-const MINOR_LENGTH: f64 = 0.57;
+const LABEL_COLUMN: f64 = 0.30;
+const MAJOR_LENGTH: f64 = 0.25;
+const MINOR_LENGTH: f64 = 0.60;
 
 /// How a number on the scale is sized: a share of the width, because the column
 /// it has to fit in is the only thing that constrains how big it may be set.
@@ -56,8 +56,8 @@ const LABEL_OF_WIDTH: f64 = 0.19;
 const LABEL_MIN: f64 = 6.5;
 const LABEL_MAX: f64 = 18.0;
 
-/// How thick a mark is drawn, as a share of the height, and the floor that keeps
-/// one visible on a short fader.
+/// How thick a mark is drawn, as a share of the height, and the floor that
+/// keeps one visible on a short fader.
 const MAJOR_THICKNESS: f64 = 0.008;
 const MINOR_THICKNESS: f64 = 0.005;
 const THICKNESS_MIN: f64 = 1.0;
@@ -70,26 +70,23 @@ const THICKNESS_STEP: f64 = 0.5;
 /// The numbers a fader's scale carries, and how readily each is given up as
 /// there is less room for them.
 const LADDER: &[(f32, &str, u8)] = &[
+    (12.0, "12", 0),
     (0.0, "0", 0),
-    (10.0, "10", 1),
-    (f32::NEG_INFINITY, "-∞", 1),
-    (-10.0, "-10", 2),
-    (-20.0, "-20", 2),
-    (-30.0, "-30", 2),
-    (-40.0, "-40", 2),
-    (-50.0, "-50", 2),
-    (-60.0, "-60", 2),
-    (5.0, "5", 3),
-    (-5.0, "-5", 3),
+    (-12.0, "-12", 0),
+    (-24.0, "-24", 0),
+    (-36.0, "-36", 0),
+    (-48.0, "-48", 0),
+    (-72.0, "-72", 0),
+    (f32::NEG_INFINITY, "-∞", 0),
 ];
 
 /// The unnumbered marks between them: a stretch of the scale and the step it is
 /// divided by, finest over the region a fader is actually ridden in.
 const MINORS: &[(f32, f32, f32)] = &[
-    (-10.0, 10.0, 1.0),
-    (-30.0, -10.0, 2.0),
-    (-60.0, -30.0, 2.5),
-    (api::fader::FADER_SILENCE_DB, -60.0, 12.0),
+    (-12.0, 12.0, 1.0),
+    (-48.0, -12.0, 2.0),
+    (-72.0, -48.0, 3.0),
+    (api::fader::FADER_SILENCE_DB, -72.0, 12.0),
 ];
 
 /// The rank every unnumbered mark carries: last to be drawn, first to go.
@@ -850,7 +847,8 @@ mod tests {
     /// How much of a drag has to cost nothing.
     const AT_MOST: usize = 4;
 
-    /// Count the drawings a drag across `from..to` in whole pixels works out to.
+    /// Count the drawings a drag across `from..to` in whole pixels works out
+    /// to.
     fn drags(marks: &[super::Mark], from: usize, to: usize, vertical: bool) -> (usize, usize) {
         let mut seen: Vec<Drawn> = Vec::new();
         let mut rebuilds = 0;
