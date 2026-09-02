@@ -754,7 +754,7 @@ pub async fn a_range_is_edited_only_when_it_is_asked_for(
 
     driver.snapshot("midi-range-editing").await?;
 
-    driver.find_one_by(PORT_STRIP).await?.click().await?;
+    driver.find_one_by(PORT_NAME).await?.click().await?;
     driver.wait_count(RANGE_EDITING, 0).await?;
 
     driver.wait_count(RANGE_STRIP, 0).await?;
@@ -765,6 +765,11 @@ pub async fn a_range_is_edited_only_when_it_is_asked_for(
 /// The menu row that hands the strip over, and a strip that has been handed it.
 const CONTROL_RANGE: &str = "[data-test='control-midi-range']";
 const RANGE_EDITING: &str = "[data-test='range-strip'][data-editing='true']";
+
+/// The strip's name band, which is the press that ends an edit: the range is
+/// drawn *inside* the port strip, so pressing the strip itself lands on the very
+/// control being edited.
+const PORT_NAME: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 
 /// The strip a range is drawn as, and the fader it is drawn on.
 const RANGE_STRIP: &str = "[data-test='range-strip']";

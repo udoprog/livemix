@@ -2,6 +2,7 @@
 //! control.**
 
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 use web_sys::{Element, PointerEvent, WheelEvent};
 use yew::prelude::*;
 
@@ -136,6 +137,7 @@ pub(crate) struct RangeStrip {
     editing: Option<api::MidiBindingId>,
     node: NodeRef,
     drag: Option<Drag>,
+    outside: Option<Closure<dyn FnMut(PointerEvent)>>,
 }
 
 impl Component for RangeStrip {
@@ -165,6 +167,7 @@ impl Component for RangeStrip {
             editing,
             node: NodeRef::default(),
             drag: None,
+            outside: None,
         }
     }
 
@@ -172,6 +175,8 @@ impl Component for RangeStrip {
     /// of the edit. A strip that has to be aimed at and clicked before the wheel
     /// worked would be two presses to open one that the menu already opened.
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        self.watch_outside(ctx);
+
         if !self.armed(ctx) {
             return;
         }
@@ -185,6 +190,10 @@ impl Component for RangeStrip {
         {
             let _ = element.focus();
         }
+    }
+
+    fn destroy(&mut self, _: &Context<Self>) {
+        self.unwatch();
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
@@ -462,6 +471,59 @@ impl Component for RangeStrip {
 }
 
 impl RangeStrip {
+    /// **A press outside ends the edit too.** Losing focus is the ordinary way
+    /// out, but a press on something that cannot take focus moves no focus and
+    /// fires no blur, which left the strip armed until a press happened to land
+    /// on something focusable.
+    fn watch_outside(&mut self, ctx: &Context<Self>) {
+        if ctx.props().always || self.editing.is_none() {
+            self.unwatch();
+            return;
+        }
+
+        if self.outside.is_some() {
+            return;
+        }
+
+        let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
+
+        let link = ctx.link().clone();
+        let node = self.node.clone();
+
+        let closure = Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {
+            let target = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+
+            if node.get().is_some_and(|root| root.contains(target.as_ref())) {
+                return;
+            }
+
+            link.send_message(Msg::Done);
+        });
+
+        let _ = document
+            .add_event_listener_with_callback("pointerdown", closure.as_ref().unchecked_ref());
+
+        self.outside = Some(closure);
+    }
+
+    /// Give the listener up, which is held only while an edit is open.
+    fn unwatch(&mut self) {
+        let Some(closure) = self.outside.take() else {
+            return;
+        };
+
+        let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
+
+        let _ = document
+            .remove_event_listener_with_callback("pointerdown", closure.as_ref().unchecked_ref());
+    }
+
     /// Whether this strip answers gestures.
     fn armed(&self, ctx: &Context<Self>) -> bool {
         ctx.props().always || self.editing.is_some()

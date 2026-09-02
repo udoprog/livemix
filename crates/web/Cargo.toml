@@ -73,6 +73,7 @@ features = [
     "Location",
     "MouseEvent",
     "Navigator",
+    "Node",
     # The fader owns its own pointer rather than being an `<input type="range">`;
     # see `components::Slider`. Capture is what lets a drag run off the end of a
     # strip and go on moving the fader it started on.
