@@ -153,6 +153,13 @@ pub async fn the_level_reaches_the_server_and_is_remembered(
 
     wait_for_line(driver, "over the floor", async || Ok(())).await?;
 
+    let debug_lines = driver.find_all(By::Css(DEBUG_LINE)).await?;
+    ensure!(
+        !debug_lines.is_empty(),
+        "the line just waited for has a message but not the level it was \
+         logged at"
+    );
+
     choose_level(driver, LEVEL_INFO).await?;
 
     driver.wait_count(DEBUG_LINE, 0).await?;

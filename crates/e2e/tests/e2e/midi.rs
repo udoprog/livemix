@@ -1668,6 +1668,7 @@ pub async fn a_midi_channel_is_watched_from_its_own_menu(
     driver.wait_count(TRAFFIC_WINDOW, 1).await?;
 
     driver.wait_count(WATCHED_ROW, 1).await?;
+    driver.wait_count(TRAFFIC_ROW, 1).await?;
     driver.wait_count(TRAFFIC_NONE, 0).await?;
     driver.wait_count(DETACH, 1).await?;
 
@@ -1689,6 +1690,7 @@ pub async fn a_midi_channel_is_watched_from_its_own_menu(
 
     driver.press_nth(DETACH, 0).await?;
     driver.wait_count(WATCHED_ROW, 0).await?;
+    driver.wait_count(TRAFFIC_ROW, 0).await?;
     driver.wait_count(DETACH, 0).await?;
     driver.wait_count(TRAFFIC_NONE, 1).await?;
 

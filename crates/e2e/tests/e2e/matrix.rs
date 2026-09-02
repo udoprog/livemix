@@ -245,6 +245,12 @@ pub async fn a_device_is_wired_to_this_desk_from_the_matrix(
 
     driver.snapshot("matrix-device-link").await?;
 
+    driver.press_nth(LINK_CELL, 0).await?;
+    driver.wait_count(LINK_ON, 1).await?;
+
+    driver.press_nth(LINK_CELL, 0).await?;
+    driver.wait_count(LINK_ON, 0).await?;
+
     Ok(())
 }
 

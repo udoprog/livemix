@@ -20,7 +20,7 @@ const HEALTH_CHART: &str = ".dsp-health-plot";
 /// which kind of trouble each band is.
 const HEALTH_LANE: &str = ".dsp-health-lane";
 
-/// The two families the seeded history puts on the chart, as the stylesheet
+/// The three families the seeded history puts on the chart, as the stylesheet
 /// bands them — which is what a test can name without knowing the language.
 const MIX_BAR: &str = ".dsp-health-bar.dsp-family-mix";
 const DISK_BAR: &str = ".dsp-health-bar.dsp-family-disk";
@@ -73,7 +73,7 @@ pub async fn the_health_counters_are_a_chart_beside_the_cycle_times(
 
     driver.wait_count(MIX_BAR, 1).await?;
     driver.wait_count(DISK_BAR, 1).await?;
-    driver.wait_count(CLOCK_BAR, 0).await?;
+    driver.wait_count(CLOCK_BAR, 1).await?;
 
     Ok(())
 }
