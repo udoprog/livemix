@@ -545,6 +545,9 @@ struct DynamicsLevelProps {
 fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     let class = classes!(
         "meter",
+        // Carries no style - `meter` does that - but `dynamics.rs`'s BAR selects
+        // on it, so it is a test hook and not dead weight.
+        "transfer-level",
         props.reverse.then_some("reverse"),
         props.prominent.then_some("transfer-level-prominent"),
     );
