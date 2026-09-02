@@ -23,7 +23,7 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, Confirm,
-    Note, NumberField, Select, Switch, TapSelect, TextInput, form, include_current,
+    Note, NumberField, Select, Switch, TapSelect, TextInput, Toggle, form, include_current,
 };
 use wasm_bindgen::JsValue;
 
@@ -1006,6 +1006,7 @@ impl Settings {
                 self.choice(
                     self.l10n.text(&format!("clock-backend-{}", kind.name())),
                     wanted == Some(kind),
+                    false,
                     link.callback(move |()| Msg::SetBackend(Some(kind))),
                 )
             })
@@ -1819,7 +1820,7 @@ impl Settings {
 
         let port_field = html! {
             <input
-                class="input-text input-short"
+                class="input-text input-short segmented-field"
                 type="number"
                 min="1"
                 max="65535"
@@ -1942,6 +1943,7 @@ impl Settings {
                         {self.choice(
                             self.l10n.text("server-port-auto"),
                             auto,
+                            true,
                             link.callback(|()| Msg::SetPort(None)),
                         )}
                         {self.choice_field(
@@ -2459,19 +2461,27 @@ impl Settings {
     /// A button per choice, with the current one marked. The same shape the
     /// insertion toggles on the per-strip dialog have, so every page in the
     /// application reads alike.
-    fn choice(&self, label: impl Into<Html>, active: bool, on_pick: Callback<()>) -> Html {
+    /// One answer among several. `row` says it stands in a segmented table,
+    /// which takes its columns from the table rather than laying itself out.
+    fn choice(
+        &self,
+        label: impl Into<Html>,
+        active: bool,
+        row: bool,
+        on_pick: Callback<()>,
+    ) -> Html {
         let label = label.into();
         let onclick = on_pick.reform(|_: MouseEvent| ());
 
         html! {
-            <button
-                type="button"
-                class={classes!("form-toggle", active.then_some("active"))}
-                aria-pressed={active.to_string()}
+            <Toggle
+                class={classes!(row.then_some("segmented-row"))}
+                {active}
+                pressed={active}
                 {onclick}
             >
                 {label}
-            </button>
+            </Toggle>
         }
     }
 
@@ -2543,17 +2553,21 @@ impl Settings {
         let onclick = on_pick.reform(|_: MouseEvent| ());
 
         html! {
-            <div class={classes!("form-toggle", active.then_some("active"))}>
+            <toggle class={classes!(
+                "toggle-field",
+                "segmented-row",
+                active.then_some("active"),
+            )}>
                 <button
                     type="button"
-                    class="form-toggle-label"
+                    class="toggle-label"
                     aria-pressed={active.to_string()}
                     {onclick}
                 >
                     {label}
                 </button>
                 {field}
-            </div>
+            </toggle>
         }
     }
 

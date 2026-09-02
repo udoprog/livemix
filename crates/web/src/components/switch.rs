@@ -1,5 +1,6 @@
 use yew::prelude::*;
 
+use crate::components::Toggle;
 use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
@@ -61,22 +62,20 @@ pub(crate) fn Switch(props: &Props) -> Html {
     };
 
     html! {
-        <button
-            type="button"
+        <Toggle
             class={classes!(
-                "form-toggle",
                 "form-switch",
                 props.check.then_some("form-switch-check"),
                 (props.check && props.label.is_none()).then_some("form-switch-bare"),
-                on.then_some("active"),
             )}
-            aria-pressed={on.to_string()}
+            active={on}
+            pressed={on}
             disabled={props.disabled}
-            data-test={props.test.clone()}
+            test={props.test.clone()}
             title={props.title.clone()}
             {onclick}
         >
             {body}
-        </button>
+        </Toggle>
     }
 }

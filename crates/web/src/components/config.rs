@@ -9,7 +9,7 @@ use yew::prelude::*;
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, MidiSelect,
-    ProtocolSelect, SampleSource, TapSelect, choices, controllers, nodes,
+    ProtocolSelect, SampleSource, TapSelect, Toggle, choices, controllers, nodes,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -440,16 +440,15 @@ impl Component for Config {
                         "config-monitor",
                         self.l10n.text("config-monitor-hint"),
                         html! {
-                            <button
-                                type="button"
-                                class={classes!("form-toggle", monitor.then_some("active"))}
-                                data-test="config-monitor"
-                                aria-pressed={monitor.to_string()}
+                            <Toggle
+                                active={monitor}
+                                pressed={monitor}
+                                test="config-monitor"
                                 {onclick}
                             >
                                 <span class={classes!("icon", if monitor { "speaker-wave" } else { "speaker-x-mark" })} />
                                 <span>{self.l10n.text(if monitor { "config-monitor-on" } else { "config-monitor-off" })}</span>
-                            </button>
+                            </Toggle>
                         },
                         ctx.link().callback(|()| Msg::SetMonitor(false)),
                     )
@@ -535,11 +534,10 @@ impl Component for Config {
                 "config-feedback",
                 self.l10n.text("config-feedback-hint"),
                 html! {
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", feedback.then_some("active"))}
-                        data-test="config-feedback"
-                        aria-pressed={feedback.to_string()}
+                    <Toggle
+                        active={feedback}
+                        pressed={feedback}
+                        test="config-feedback"
                         onclick={ctx.link().callback(move |_: MouseEvent| {
                             Msg::SetFeedback(!feedback)
                         })}
@@ -554,7 +552,7 @@ impl Component for Config {
                         } else {
                             "config-feedback-off"
                         })}</span>
-                    </button>
+                    </Toggle>
                 },
                 ctx.link().callback(|()| Msg::SetFeedback(false)),
             );
@@ -565,11 +563,10 @@ impl Component for Config {
                 "config-advertise",
                 self.l10n.text("config-advertise-hint"),
                 html! {
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", advertise.then_some("active"))}
-                        data-test="config-advertise"
-                        aria-pressed={advertise.to_string()}
+                    <Toggle
+                        active={advertise}
+                        pressed={advertise}
+                        test="config-advertise"
                         onclick={ctx.link().callback(move |_: MouseEvent| {
                             Msg::SetAdvertise(!advertise)
                         })}
@@ -584,7 +581,7 @@ impl Component for Config {
                         } else {
                             "config-advertise-off"
                         })}</span>
-                    </button>
+                    </Toggle>
                 },
                 ctx.link().callback(|()| Msg::SetAdvertise(false)),
             );
@@ -709,16 +706,15 @@ impl Component for Config {
                 "config-solo-safe",
                 self.l10n.text("config-solo-safe-hint"),
                 html! {
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", solo_safe.then_some("active"))}
-                        data-test="config-solo-safe"
-                        aria-pressed={solo_safe.to_string()}
+                    <Toggle
+                        active={solo_safe}
+                        pressed={solo_safe}
+                        test="config-solo-safe"
                         {onclick}
                     >
                         <span class={classes!("icon", if solo_safe { "lock-closed" } else { "lock-open" })} />
                         <span>{self.l10n.text(if solo_safe { "config-solo-safe-on" } else { "config-solo-safe-off" })}</span>
-                    </button>
+                    </Toggle>
                 },
                 ctx.link().callback(|()| Msg::SetSoloSafe(false)),
             )
@@ -733,16 +729,15 @@ impl Component for Config {
                 "config-desktop",
                 self.l10n.text("config-desktop-hint"),
                 html! {
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", desktop.then_some("active"))}
-                        data-test="config-desktop"
-                        aria-pressed={desktop.to_string()}
+                    <Toggle
+                        active={desktop}
+                        pressed={desktop}
+                        test="config-desktop"
                         {onclick}
                     >
                         <span class={classes!("icon", if desktop { "computer-desktop" } else { "no-symbol" })} />
                         <span>{self.l10n.text(if desktop { "config-desktop-on" } else { "config-desktop-off" })}</span>
-                    </button>
+                    </Toggle>
                 },
                 ctx.link().callback(|()| Msg::SetDesktop(false)),
             )
@@ -774,17 +769,16 @@ impl Component for Config {
                 "config-device",
                 hint,
                 html! {
-                    <button
-                        type="button"
-                        class={classes!("form-toggle", device.then_some("active"))}
-                        data-test="config-device"
-                        aria-pressed={device.to_string()}
+                    <Toggle
+                        active={device}
+                        pressed={device}
                         disabled={!publishes_devices}
+                        test="config-device"
                         {onclick}
                     >
                         <span class={classes!("icon", if device { "microphone" } else { "no-symbol" })} />
                         <span>{self.l10n.text(if device { "config-device-on" } else { "config-device-off" })}</span>
-                    </button>
+                    </Toggle>
                 },
                 ctx.link().callback(|()| Msg::SetDevice(false)),
             )
@@ -1211,6 +1205,14 @@ pub(crate) fn insertion_toggle(current: Insertion, on_change: Callback<Insertion
     choices(&current, &insertion_choices(Insertion::ALL), on_change)
 }
 
+/// The same glyph as [`tap_glyph`], as a menu wears it: how tall it stands is
+/// the row or header it is in, said through `--menu-glyph`.
+pub(crate) fn menu_tap_glyph(insertion: Insertion) -> Html {
+    let name = Insertion::from_tap_index(insertion.tap_index()).short();
+
+    html! { <span class={classes!("tap", "menu-tap", name)} /> }
+}
+
 /// The tap points `all` names, each drawn with its own glyph.
 pub(crate) fn insertion_choices(
     all: impl IntoIterator<Item = Insertion>,
@@ -1218,7 +1220,7 @@ pub(crate) fn insertion_choices(
     all.into_iter()
         .map(|insertion| {
             Choice::new(insertion, insertion.label().to_owned())
-                .glyph(tap_glyph(insertion))
+                .glyph(menu_tap_glyph(insertion))
                 .key(insertion.short())
         })
         .collect()

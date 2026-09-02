@@ -14,8 +14,8 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, ControlAddress, GridMenu, Readout, Rotary, Swatch, TextInput, TransportBar, Waveform,
-    insertion_toggle, menu_row, row, tap_glyph, timecode,
+    Block, ControlAddress, GridMenu, Readout, Rotary, Swatch, TextInput, Toggle, TransportBar,
+    Waveform, insertion_toggle, menu_row, menu_tap_glyph, row, tap_glyph, timecode,
 };
 use crate::gain;
 use crate::l10n::{L10n, args};
@@ -2299,16 +2299,16 @@ impl Tracks {
                     let active = self.tool == tool;
 
                     html! {
-                        <button
-                            type="button"
-                            class={classes!("form-toggle", active.then_some("active"))}
-                            data-test={test}
+                        <Toggle
+                            class={classes!("toggle-bar", "segmented-item")}
+                            {active}
+                            pressed={active}
+                            {test}
                             title={self.l10n.text(title)}
-                            aria-pressed={active.to_string()}
                             onclick={link.callback(move |_: MouseEvent| Msg::SetTool(tool))}
                         >
-                            <span class={classes!("icon", icon)} />
-                        </button>
+                            <span class={classes!("icon", "toggle-glyph", icon)} />
+                        </Toggle>
                     }
                 })}
             </span>
@@ -3017,7 +3017,7 @@ impl Tracks {
 
         html! {
             <ContextMenu
-                glyph={tap_glyph(current)}
+                glyph={menu_tap_glyph(current)}
                 prompt={self.l10n.text(match point {
                     Point::Tap => "tracks-tap-prompt",
                     Point::Feed => "tracks-feed-prompt-at",

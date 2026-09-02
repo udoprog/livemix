@@ -52,9 +52,9 @@ const RETURN: &str = "[data-test='tracks-return']";
 /// the whole claim is that the menu is not on the page until it is asked for.
 const SOLO_TAP: &str = "[data-test='solo-tap']";
 const CONFIG_METER: &str = "[data-test='config-meter']";
-const TAP_POINTS: &str = ".form-toggle-choice";
-const TAP_POINT_ACTIVE: &str = ".form-toggle-choice.active";
-const TAP_POINT_OTHER: &str = ".form-toggle-choice:not(.active)";
+const TAP_POINTS: &str = ".menu-choice";
+const TAP_POINT_ACTIVE: &str = ".menu-choice.active";
+const TAP_POINT_OTHER: &str = ".menu-choice:not(.active)";
 
 /// The mixer's Edit toggle and what it reveals, for the one test here that
 /// needs a strip to open an edit window on.

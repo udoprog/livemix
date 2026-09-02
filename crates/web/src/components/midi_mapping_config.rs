@@ -6,7 +6,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     AddressField, Choice, Confirm, ControlAddress, ControlAddressExt, NumberField, RangeStrip,
-    Select, Switch, controllers, mcu, midi_mappings, named,
+    Select, Switch, Toggle, controllers, mcu, midi_mappings, named,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -406,11 +406,10 @@ impl MidiMappingConfig {
                     {self.l10n.text("midi-config-learn")}
                     <Help text={self.l10n.text("midi-config-learn-hint")} />
                 </span>
-                <button
-                    type="button"
-                    class={classes!("form-toggle", learning.then_some("active"))}
-                    data-test="midi-config-learn"
-                    aria-pressed={learning.to_string()}
+                <Toggle
+                    active={learning}
+                    pressed={learning}
+                    test="midi-config-learn"
                     title={self.l10n.text("midi-config-learn-hint")}
                     onclick={link.callback(|_: MouseEvent| Msg::Learn)}
                 >
@@ -419,7 +418,7 @@ impl MidiMappingConfig {
                         true => "midi-config-learn-waiting",
                         false => "midi-config-learn-press",
                     })}</span>
-                </button>
+                </Toggle>
             </div>
 
             <div class="form-field">

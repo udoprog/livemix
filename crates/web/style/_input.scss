@@ -327,8 +327,13 @@ input[type='range']::-moz-range-thumb {
     gap: $padding-sm;
 }
 
-.form-toggle {
+// A button laid its children out inline and centred them itself; an element of
+// our own has to say so.
+toggle {
+    @include center;
+
     flex: 1;
+    gap: $text-gap-sm;
     padding: 0 $padding-lg;
 
     @include control-height($property: min-height);
@@ -340,7 +345,7 @@ input[type='range']::-moz-range-thumb {
     cursor: pointer;
     user-select: none;
 
-    &:not(:disabled):hover {
+    &:not(.disabled):hover {
         background: $raised-color;
     }
 
@@ -349,7 +354,7 @@ input[type='range']::-moz-range-thumb {
         color: $dark-text-color;
     }
 
-    &:disabled {
+    &.disabled {
         opacity: 0.5;
         cursor: default;
     }
@@ -362,8 +367,16 @@ input[type='range']::-moz-range-thumb {
     @include pressable;
 }
 
-.segmented-column > .form-toggle {
-    text-align: start;
+// A toggle standing in a toolbar takes its own width rather than sharing the
+// row out, and is packed tighter than one standing in a form.
+toggle.toggle-bar {
+    flex: 0 0 auto;
+    padding: 0 $padding;
+}
+
+.toggle-glyph {
+    flex: 0 0 auto;
+    height: 1em;
 }
 
 .cycle {
@@ -426,11 +439,6 @@ input[type='range']::-moz-range-thumb {
         flex: 0 0 auto;
         height: 1em;
     }
-}
-
-.form-toggle.live {
-    outline: 2px solid $meter-midi-color;
-    outline-offset: -2px;
 }
 
 .form-switch-check {
@@ -520,34 +528,42 @@ input[type='range']::-moz-range-thumb {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     column-gap: $padding;
+}
 
-    > .form-toggle {
-        display: grid;
-        grid-column: 1 / -1;
-        grid-template-columns: subgrid;
-        align-items: center;
-        padding-block: $padding-sm;
+// One row of a segmented table, taking its columns from the table it stands in.
+toggle.segmented-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    padding-block: $padding-sm;
+    text-align: start;
+
+    --lead-edge: #{$border-color};
+
+    &.active {
+        --lead-edge: #{theme.alpha($dark-text-color, 25%)};
     }
 
-    > .form-toggle > .choice-lead {
-        padding-inline-end: $padding;
-        border-inline-end: $ring-width solid $border-color;
-    }
-
-    > .form-toggle.active > .choice-lead {
-        border-inline-end-color: theme.alpha($dark-text-color, 25%);
-    }
-
-    > .form-toggle > .input-text {
-        height: auto;
-        align-self: stretch;
-        min-width: 0;
-
-        background-color: $background-color;
+    &:not(:last-child) {
+        border-bottom-width: 0;
     }
 }
 
-.form-toggle-label {
+.choice-lead {
+    padding-inline-end: $padding;
+    border-inline-end: $ring-width solid var(--lead-edge);
+}
+
+.segmented-field {
+    height: auto;
+    align-self: stretch;
+    min-width: 0;
+
+    background-color: $background-color;
+}
+
+.toggle-label {
     border: 0;
     padding: 0;
     background: none;
@@ -557,30 +573,13 @@ input[type='range']::-moz-range-thumb {
     cursor: pointer;
 }
 
-.form-toggle:has(> .form-toggle-label) {
+// A toggle that holds a field is not itself the press; the label inside it is.
+toggle.toggle-field {
     cursor: default;
 }
 
-.segmented > .form-toggle:not(:last-child) {
+toggle.segmented-item:not(:last-child) {
     border-right-width: 0;
-}
-
-.segmented-column > .form-toggle:not(:last-child) {
-    border-bottom-width: 0;
-}
-
-.form-toggle-choice {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: start;
-    gap: $text-gap-sm;
-    padding: $padding;
-
-    .tap {
-        height: 1.5em;
-        --icon-color: currentColor;
-    }
 }
 
 .btn.value-select {

@@ -2,9 +2,9 @@
 //! sizes against the menu around it, which means the press, the focus stop and
 //! the keyboard activation a button gave for free are given here instead.
 
-use wasm_bindgen::JsCast;
-use web_sys::HtmlElement;
 use yew::prelude::*;
+
+use crate::ui::{press, said};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -76,28 +76,4 @@ pub(crate) fn menu_item(props: &Props) -> Html {
             { props.children.clone() }
         </menu-item>
     }
-}
-
-/// Enter or space over a focused row presses it, which is the half of a button
-/// that a plain element does not come with.
-fn press() -> Callback<KeyboardEvent> {
-    Callback::from(|e: KeyboardEvent| {
-        if !matches!(e.key().as_str(), "Enter" | " ") {
-            return;
-        }
-
-        let Some(row) = e
-            .target()
-            .and_then(|target| target.dyn_into::<HtmlElement>().ok())
-        else {
-            return;
-        };
-
-        e.prevent_default();
-        row.click();
-    })
-}
-
-fn said(on: bool) -> AttrValue {
-    AttrValue::from(if on { "true" } else { "false" })
 }
