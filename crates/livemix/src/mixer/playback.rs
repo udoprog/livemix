@@ -274,6 +274,26 @@ impl Playbacks {
     pub(crate) fn points_at(&self, target: TrackTarget) -> bool {
         self.tracks.iter().any(|p| p.target == target)
     }
+
+    /// Sum every track playing into a port at one point.
+    pub(crate) fn play_channels(
+        &self,
+        track: TrackTarget,
+        channels: &mut [PortChannel],
+        at: Insertion,
+        scale: f32,
+    ) {
+        for playback in self.at(track, at) {
+            playback.inject_channels(channels, scale);
+        }
+    }
+
+    /// Sum every track playing into the bus at one point.
+    pub(crate) fn play_at(&self, track: TrackTarget, scratch: &mut Scratch, at: Insertion) {
+        for playback in self.at(track, at) {
+            playback.inject_scratch(scratch, 1.0);
+        }
+    }
 }
 
 /// One track's playback, as the control plane declares it.

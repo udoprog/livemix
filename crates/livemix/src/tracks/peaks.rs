@@ -147,13 +147,13 @@ impl Cache {
 
     /// Keep a summary, giving up the oldest until what is held fits.
     fn put(&self, file: String, peaks: Arc<Peaks>) {
-        let bytes = weight(&peaks);
+        let bytes = peaks.weight();
         let mut held = self.held.lock();
 
         if let Some(at) = held.entries.iter().position(|(name, _)| *name == file)
             && let Some((_, existing)) = held.entries.remove(at)
         {
-            held.bytes = held.bytes.saturating_sub(weight(&existing));
+            held.bytes = held.bytes.saturating_sub(existing.weight());
         }
 
         held.entries.push_back((file, peaks));
@@ -164,18 +164,9 @@ impl Cache {
                 break;
             };
 
-            held.bytes = held.bytes.saturating_sub(weight(&evicted));
+            held.bytes = held.bytes.saturating_sub(evicted.weight());
         }
     }
-}
-
-/// About how much memory one summary is holding.
-fn weight(peaks: &Peaks) -> usize {
-    peaks
-        .levels
-        .iter()
-        .map(|level| (level.min.len() + level.max.len()) * size_of::<f32>())
-        .sum()
 }
 
 #[cfg(test)]
@@ -185,7 +176,7 @@ mod tests {
 
     use parking_lot::Mutex;
 
-    use super::{Cache, Held, Peaks, weight};
+    use super::{Cache, Held, Peaks};
 
     /// **A take drawn over a stretch of a recording carries audio all the way
     /// across it**, whatever its offset.
@@ -426,7 +417,7 @@ mod tests {
         let held = cache.held.lock();
 
         assert_eq!(held.entries.len(), 1);
-        assert_eq!(held.bytes, weight(&peaks(20)));
+        assert_eq!(held.bytes, peaks(20).weight());
     }
 
     /// **One summary larger than the whole cache is still kept.** It is the one
