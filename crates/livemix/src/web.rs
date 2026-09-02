@@ -2745,6 +2745,99 @@ mod tests {
         );
     }
 
+    /// **A well-formed ask made before the tracks directory is set answers
+    /// empty, at the bucket it was asked at** -- the same shape an answer
+    /// takes when a lane's own ask genuinely has nothing to it, which is
+    /// exactly the ambiguity `Tracks::resolved` (see `web/src/components/
+    /// tracks.rs`) exists to read past by retrying rather than trusting it.
+    #[tokio::test]
+    async fn an_ask_made_before_the_directory_is_set_answers_empty_not_broken() {
+        use crate::shared::Shared;
+        use crate::storage::Memory;
+        use crate::tracks::file::{self, PeakWriter};
+        use crate::tracks::peaks::Cache;
+
+        const RATE: u64 = 44_100;
+        const BUCKET: u32 = 64;
+        const DIRECTORY: &str = "/takes";
+
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let memory = std::sync::Arc::new(Memory::new());
+        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
+
+        state.set_storage(storage);
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let mut writer = PeakWriter::new(1);
+
+        for frame in 0..RATE {
+            let ramp = ((frame % 2_000) as f32 / 1_000.0) - 1.0;
+            writer.push(&[ramp]);
+        }
+
+        let peaks = writer.finish();
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane to put it on");
+
+        let recording_id = api::RecordingId::random();
+        let started = 0;
+
+        let imported = crate::tracks::import::Imported {
+            rate: RATE as u32,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: RATE,
+        };
+
+        let snippet_id = state
+            .import_recording(recording_id, track_id, 0, &imported, started)
+            .expect("a take on the lane");
+
+        file::store_peaks(
+            &*memory,
+            std::path::Path::new(DIRECTORY),
+            &file::stem(started, recording_id),
+            &peaks,
+        )
+        .expect("a summary on the disk");
+
+        // The database's own tracks and recordings are read before the
+        // config that names their directory finishes loading -- this is
+        // that window, made durable rather than raced for.
+        state.set_tracks_directory(std::path::PathBuf::new());
+
+        let request = api::SnippetPeaksRequest {
+            snippet_id,
+            part: 0,
+            recording_id,
+            offset: 0,
+            len: RATE,
+            from: 0,
+            to: (RATE / u64::from(BUCKET)) as u32,
+            bucket: BUCKET,
+        };
+
+        let cache = Cache::default();
+        let answer = super::snippet_peaks(&state, &cache, &request).await;
+
+        assert!(
+            answer.min.is_empty() && answer.max.is_empty(),
+            "a directory-less ask answered with data from somewhere"
+        );
+
+        assert_eq!(
+            answer.bucket, BUCKET,
+            "the empty answer still names the bucket it was asked at, which is \
+             what tells a client this is the surprising case worth retrying \
+             rather than the file's real, coarser answer"
+        );
+    }
+
     /// **Both parts of a crossfade answer with their own waveform.**
     #[tokio::test]
     async fn both_parts_of_a_crossfade_answer_with_their_own_waveform() {

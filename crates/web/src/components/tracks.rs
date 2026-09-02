@@ -271,6 +271,29 @@ fn continues(was: &Ask, ask: &Ask) -> bool {
         && was.to <= ask.to
 }
 
+/// How many times in a row the same ask may come back with nothing before it is
+/// trusted anyway. A backstop against a well-formed ask this cannot prove is
+/// unanswerable, not the ordinary path -- see [`resolved`].
+const MAX_EMPTY_RETRIES: u32 = 5;
+
+/// **Whether an answer settles the ask it is for**, so it is safe to stop
+/// asking rather than a reason to ask again.
+///
+/// An answer at a different bucket than the ask is `Cache::window` legitimately
+/// resolving at a coarser resolution than the one asked for -- carrying no
+/// samples there is the file's real answer, not a gap, and asking again on the
+/// same terms would ask the same question forever. An answer at the *asked*
+/// bucket that carries none is the surprising case: a well-formed ask should
+/// have something to show at its own resolution, so this is retried instead --
+/// up to `tries` times, in case it turns out not to be as surprising as it
+/// looks.
+fn resolved(ask: &Ask, tail: &PeaksTail, tries: u32) -> bool {
+    let matches = tail.bucket == ask.bucket;
+    let empty = tail.min.is_empty();
+
+    !(empty && matches) || tries >= MAX_EMPTY_RETRIES
+}
+
 /// One item of a menu: the button a head wears, carrying its glyph and a word
 /// for what it does.
 fn menu_item(
@@ -567,6 +590,7 @@ pub(crate) struct Tracks {
     peaks: HashMap<(SnippetId, usize), Rc<Peaks>>,
     asking: HashMap<(SnippetId, usize), ws::Request>,
     drawn: HashMap<(SnippetId, usize), Ask>,
+    retried: HashMap<(SnippetId, usize), u32>,
 }
 
 impl Component for Tracks {
@@ -646,6 +670,7 @@ impl Component for Tracks {
             peaks: HashMap::new(),
             asking: HashMap::new(),
             drawn: HashMap::new(),
+            retried: HashMap::new(),
         }
     }
 
@@ -1837,8 +1862,23 @@ impl Component for Tracks {
 
                 let Some(tail) = tail else {
                     self.drawn.remove(&key);
+                    self.retried.remove(&key);
                     return false;
                 };
+
+                let Some(&ask) = self.drawn.get(&key) else {
+                    return false;
+                };
+
+                let tries = self.retried.get(&key).copied().unwrap_or(0);
+
+                if !resolved(&ask, &tail, tries) {
+                    self.drawn.remove(&key);
+                    self.retried.insert(key, tries + 1);
+                    return false;
+                }
+
+                self.retried.remove(&key);
 
                 let peaks = Rc::make_mut(self.peaks.entry(key).or_default());
 
@@ -2546,6 +2586,109 @@ mod tests {
         assert!(!continues(&base, &Ask { from: 4, ..base }));
 
         assert!(continues(&base, &base));
+    }
+
+    /// **A well-formed ask answered empty at its own bucket is a surprise, not
+    /// an answer** -- it is retried, not trusted, short of the retry cap.
+    #[test]
+    fn an_empty_answer_at_the_asked_bucket_is_retried_up_to_the_cap() {
+        use super::{Ask, MAX_EMPTY_RETRIES, PeaksTail, resolved};
+
+        let ask = Ask {
+            recording_id: api::RecordingId::new(1),
+            offset: 0,
+            len: 670_976,
+            bucket: 64,
+            from: 0,
+            to: 100,
+        };
+
+        let empty = PeaksTail {
+            first: 0,
+            bucket: 64,
+            channels: 1,
+            origin: 0,
+            min: Vec::new(),
+            max: Vec::new(),
+        };
+
+        for tries in 0..MAX_EMPTY_RETRIES {
+            assert!(
+                !resolved(&ask, &empty, tries),
+                "try {tries} trusted an empty answer at the asked bucket too soon"
+            );
+        }
+
+        assert!(
+            resolved(&ask, &empty, MAX_EMPTY_RETRIES),
+            "the cap was reached and the answer is still not trusted"
+        );
+    }
+
+    /// **An answer at a different bucket than the ask is the file's real
+    /// answer, not a gap** -- retrying it would ask the same unanswerable
+    /// question forever, so it is trusted immediately even when it carries no
+    /// samples.
+    #[test]
+    fn an_empty_answer_at_a_different_bucket_is_trusted_at_once() {
+        use super::{Ask, PeaksTail, resolved};
+
+        let ask = Ask {
+            recording_id: api::RecordingId::new(1),
+            offset: 0,
+            len: 670_976,
+            bucket: 64,
+            from: 0,
+            to: 1,
+        };
+
+        let coarser = PeaksTail {
+            first: 0,
+            bucket: 128,
+            channels: 1,
+            origin: 0,
+            min: Vec::new(),
+            max: Vec::new(),
+        };
+
+        assert!(
+            resolved(&ask, &coarser, 0),
+            "a bucket mismatch was retried instead of trusted"
+        );
+    }
+
+    /// **An answer that actually carries samples settles the ask**, whatever
+    /// bucket it came back at.
+    #[test]
+    fn a_non_empty_answer_is_always_trusted() {
+        use super::{Ask, PeaksTail, resolved};
+
+        let ask = Ask {
+            recording_id: api::RecordingId::new(1),
+            offset: 0,
+            len: 670_976,
+            bucket: 64,
+            from: 0,
+            to: 1,
+        };
+
+        let some_data = PeaksTail {
+            first: 0,
+            bucket: 64,
+            channels: 1,
+            origin: 0,
+            min: vec![0.0],
+            max: vec![0.0],
+        };
+
+        assert!(resolved(&ask, &some_data, 0));
+
+        let mismatched_but_full = PeaksTail {
+            bucket: 128,
+            ..some_data
+        };
+
+        assert!(resolved(&ask, &mismatched_but_full, 0));
     }
 
     /// **A selection dragged past the start stops as one.**

@@ -349,6 +349,7 @@ impl Tracks {
         self.peaks.retain(|key, _| live.contains(key));
         self.drawn.retain(|key, _| live.contains(key));
         self.asking.retain(|key, _| live.contains(key));
+        self.retried.retain(|key, _| live.contains(key));
 
         {
             let tracks = self.global.tracks().borrow();
