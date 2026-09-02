@@ -552,6 +552,7 @@ pub async fn the_desk_can_be_read_in_daylight(
     _: &mut Session,
 ) -> Result<()> {
     const THEME: &str = "[data-test='theme']";
+    const DEFAULT: &str = "[data-choice='default']";
     const LIGHT: &str = "[data-choice='light']";
     const DARK: &str = "[data-choice='dark']";
 
@@ -564,6 +565,16 @@ pub async fn the_desk_can_be_read_in_daylight(
         root.attr("data-theme").await.unwrap_or_default().is_empty(),
         "the shipped desk is marked as something"
     );
+
+    driver.press_nth(THEME, 0).await?;
+    driver.press_nth(DARK, 0).await?;
+
+    driver
+        .wait_until("the root to be marked as the dark desk", async || {
+            let root = driver.find_one_by("html").await?;
+            Ok(root.attr("data-theme").await.unwrap_or_default() == "dark")
+        })
+        .await?;
 
     let dark = driver
         .find_one_by("toolbar")
@@ -608,6 +619,16 @@ pub async fn the_desk_can_be_read_in_daylight(
     driver.press_nth(LAYOUT_TAB, 0).await?;
     driver.press_nth(THEME, 0).await?;
     driver.press_nth(DARK, 0).await?;
+
+    driver
+        .wait_until("the root to be marked as the dark desk", async || {
+            let root = driver.find_one_by("html").await?;
+            Ok(root.attr("data-theme").await.unwrap_or_default() == "dark")
+        })
+        .await?;
+
+    driver.press_nth(THEME, 0).await?;
+    driver.press_nth(DEFAULT, 0).await?;
 
     driver
         .wait_until("the shipped desk to come back unmarked", async || {
@@ -677,6 +698,18 @@ pub async fn neither_desk_is_one_flat_sheet(
     }
 
     driver.wait_page("page-mix").await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver.press_nth(LAYOUT_TAB, 0).await?;
+    driver.choose("theme", "dark").await?;
+
+    driver
+        .wait_until("the root to be marked as the dark desk", async || {
+            let root = driver.find_one_by("html").await?;
+            Ok(root.attr("data-theme").await.unwrap_or_default() == "dark")
+        })
+        .await?;
+
     legible(driver, "dark").await?;
 
     driver.open_window("toolbar-settings").await?;
