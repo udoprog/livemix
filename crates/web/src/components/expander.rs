@@ -3,6 +3,7 @@
 
 use yew::prelude::*;
 
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::ui::Help;
 
@@ -25,7 +26,7 @@ pub(crate) struct Props {
 
 #[function_component]
 pub(crate) fn Expander(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let onclick = {
         let ontoggle = props.ontoggle.clone();

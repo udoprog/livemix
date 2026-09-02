@@ -1,6 +1,6 @@
 use api::{Direction, Kind, PortId, Signal};
 use musli_web::web03::prelude::*;
-use wasm_bindgen::UnwrapThrowExt;
+
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
@@ -10,6 +10,7 @@ use crate::components::{
     ColorInput, Feeding, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey,
     StripTarget, TextInput, Toggle, controllers,
 };
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
 use crate::ui::ContextMenu;
@@ -63,15 +64,15 @@ pub(crate) struct Props {
 
 pub(crate) struct Mix {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _ports: Listener<Change<api::PortId>>,
     _order: Listener<()>,
     _buses: Listener<Change<api::BusId>>,
     _dcas: Listener<Change<api::DcaId>>,
     view: MixView,
-    _view_handle: ContextHandle<MixView>,
+    _view_handle: Option<ContextHandle<MixView>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     add_at: Option<(f64, f64, Add)>,
 }
 
@@ -81,10 +82,7 @@ impl Component for Mix {
 
     #[inline]
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let link = ctx.link();
 
@@ -93,15 +91,9 @@ impl Component for Mix {
         let _buses = global.on_buses(link.callback(|_| Msg::Redraw));
         let _dcas = global.on_dcas(link.callback(|_| Msg::Redraw));
 
-        let (view, _view_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetMixView))
-            .expect_throw("missing mix view");
+        let (view, _view_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetMixView));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         view.ensure(ctx.props().view);
 

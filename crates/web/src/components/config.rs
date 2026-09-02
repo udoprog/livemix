@@ -2,7 +2,7 @@ use api::{
     BusId, Color, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction, Insertion,
     Kind, MidiProtocol, NodeId, PortId, Style,
 };
-use wasm_bindgen::UnwrapThrowExt;
+
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
@@ -11,6 +11,7 @@ use crate::components::{
     Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, MidiSelect,
     ProtocolSelect, SampleSource, TapSelect, Toggle, choices, controllers, nodes,
 };
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{
@@ -88,16 +89,16 @@ pub(crate) struct Props {
 
 pub(crate) struct Config {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _configs: Listener<Change<api::ConfigKey>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
     _clock: Listener<()>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
-    _open_windows_handle: ContextHandle<OpenWindows>,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     name: Option<String>,
 }
 
@@ -106,10 +107,7 @@ impl Component for Config {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _configs = global.on_config(ctx.link().callback(|_| Msg::Changed));
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
@@ -117,15 +115,10 @@ impl Component for Config {
         let _dcas = global.on_dcas(ctx.link().callback(|_| Msg::Changed));
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
-        let (open_windows, _open_windows_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetOpenWindows))
-            .expect_throw("missing open windows");
+        let (open_windows, _open_windows_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
         Self {
             global,

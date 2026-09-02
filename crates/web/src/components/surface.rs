@@ -7,6 +7,7 @@ use crate::components::{
     Cell, ColorInput, Control, MAX_SPAN, NumberSelect, SurfaceConfig, SurfaceId, SurfaceView,
     TextInput,
 };
+use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 
 /// How far the pointer moves before a press becomes a drag. The same threshold
@@ -70,9 +71,9 @@ pub(crate) struct Props {
 
 pub(crate) struct Surface {
     view: SurfaceView,
-    _view_handle: ContextHandle<SurfaceView>,
+    _view_handle: Option<ContextHandle<SurfaceView>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     grid: NodeRef,
     drag: Option<Drag>,
     stop: Callback<PointerEvent>,
@@ -85,13 +86,9 @@ impl Component for Surface {
     fn create(ctx: &Context<Self>) -> Self {
         let link = ctx.link();
 
-        let (view, _view_handle) = link
-            .context::<SurfaceView>(link.callback(Msg::SetView))
-            .expect("missing surface view");
+        let (view, _view_handle) = link_ctx::<Self, SurfaceView>(link, link.callback(Msg::SetView));
 
-        let (l10n, _l10n_handle) = link
-            .context::<L10n>(link.callback(Msg::SetL10n))
-            .expect("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
 
         Self {
             view,

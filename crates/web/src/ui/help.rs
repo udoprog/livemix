@@ -4,6 +4,7 @@
 use web_sys::HtmlElement;
 use yew::prelude::*;
 
+use crate::ctx::link_ctx;
 use crate::error::ErrorSink;
 use crate::ui::{PortalHost, popover};
 
@@ -100,15 +101,9 @@ impl Component for Mark {
     type Properties = MarkProps;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (errors, _) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect("Expected error sink in context");
+        let (errors, _) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
 
-        let (portal, _) = ctx
-            .link()
-            .context::<PortalHost>(Callback::noop())
-            .expect("Expected portal host in context");
+        let (portal, _) = link_ctx::<Self, PortalHost>(ctx.link(), Callback::noop());
 
         Self {
             anchor: NodeRef::default(),

@@ -5,10 +5,11 @@ use api::{
     PortId, StripControl, TrackControl,
 };
 use dsp::Unit;
-use wasm_bindgen::UnwrapThrowExt;
+
 use yew::prelude::*;
 
 use crate::components::{Block, Meter, Readout, Rotary, Scale, Slider, StripTarget, tap_glyph};
+use crate::ctx::link_ctx;
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
@@ -1157,9 +1158,9 @@ fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool) -> Html
 /// One borrowed control, drawn on a surface that is not its own.
 pub(crate) struct Control {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
@@ -1212,13 +1213,10 @@ impl Component for Control {
     fn create(ctx: &Context<Self>) -> Self {
         let link = ctx.link();
 
-        let (global, _global_handle) = link
-            .context::<Global>(link.callback(ControlMsg::SetGlobal))
-            .expect_throw("missing global");
+        let (global, _global_handle) =
+            link_ctx::<Self, Global>(link, link.callback(ControlMsg::SetGlobal));
 
-        let (l10n, _l10n_handle) = link
-            .context::<L10n>(link.callback(ControlMsg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(ControlMsg::SetL10n));
 
         let address = ctx.props().address;
 

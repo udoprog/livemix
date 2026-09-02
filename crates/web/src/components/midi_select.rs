@@ -2,6 +2,7 @@ use api::MidiMeter;
 use yew::prelude::*;
 
 use crate::components::{Choice, Select};
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
@@ -14,7 +15,7 @@ pub(crate) struct Props {
 /// every closed choice in the application is.
 #[function_component]
 pub(crate) fn MidiSelect(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let options = vec![
         Choice::new(MidiMeter::Auto, l10n.text("config-midi-auto"))

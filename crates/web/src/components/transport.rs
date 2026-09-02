@@ -1,6 +1,5 @@
 //! The transport: rewind, play, stop, record, and where the playhead is.
 
-use wasm_bindgen::UnwrapThrowExt;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use yew::prelude::*;
@@ -9,6 +8,7 @@ use api::TransportCommand;
 
 use crate::Global;
 use crate::components::{Block, ControlAddress, GridMenu, row};
+use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 use crate::state::{GlobalSamples, Listener};
 use crate::ui::is_typing;
@@ -80,11 +80,11 @@ pub(crate) struct Props {
 
 pub(crate) struct TransportBar {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     samples: GlobalSamples,
-    _samples_handle: ContextHandle<GlobalSamples>,
+    _samples_handle: Option<ContextHandle<GlobalSamples>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     _transport: Listener<()>,
     _config: Listener<crate::state::Change<api::ConfigKey>>,
     _midi_learn: Listener<()>,
@@ -100,20 +100,12 @@ impl Component for TransportBar {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
-        let (samples, _samples_handle) = ctx
-            .link()
-            .context(ctx.link().callback(|_| Msg::Frame))
-            .expect_throw("missing samples");
+        let (samples, _samples_handle) = link_ctx(ctx.link(), ctx.link().callback(|_| Msg::Frame));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context::<L10n>(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) =
+            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let _transport = global.on_transport(ctx.link().callback(|()| Msg::Changed));
         let _config = global.on_config(ctx.link().callback(|_| Msg::Changed));

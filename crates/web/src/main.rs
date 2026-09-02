@@ -25,6 +25,7 @@ use tracing_subscriber::{Registry, layer::SubscriberExt};
 use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
 use yew::prelude::*;
 
+use crate::ctx::use_ctx;
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale, args};
 use crate::state::{Change, Entry, GlobalTimings, Listener, use_changes};
@@ -1990,8 +1991,8 @@ struct Words {
 
 #[function_component]
 fn Toolbar(props: &ToolbarProps) -> Html {
-    let l10n = use_context::<L10n>().expect("Expected l10n in context");
-    let global = use_context::<Global>().expect("Expected global in context");
+    let l10n = use_ctx::<L10n>();
+    let global = use_ctx::<Global>();
 
     use_changes(|on| global.on_timings(on));
     use_changes(|on| global.on_clock(on));
@@ -2019,7 +2020,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
-    let windows = use_context::<OpenWindows>().expect("Expected open windows in context");
+    let windows = use_ctx::<OpenWindows>();
 
     let windows_open = use_state(|| false);
     let windows_anchor = use_node_ref();
@@ -2065,8 +2066,8 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
-    let mix_view = use_context::<MixView>().expect("Expected mix view in context");
-    let surface_view = use_context::<SurfaceView>().expect("Expected surface view in context");
+    let mix_view = use_ctx::<MixView>();
+    let surface_view = use_ctx::<SurfaceView>();
 
     let on_add_mix = {
         let windows = windows.clone();
@@ -2630,20 +2631,15 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         let total = t.health.total();
 
         let load = Load::new(&t, &global.clock().borrow());
-        let band = load.map(Load::band);
 
-        let (color, title) = match (band, total) {
-            (Some(Band::Over), _) => {
-                let load = load.expect("a band implies a load");
-
-                (
-                    Band::Over.text(),
-                    AttrValue::from(l10n.msg(
-                        "toolbar-dsp-over",
-                        &args([("percent", load.percent()), ("budget", load.budget())]),
-                    )),
-                )
-            }
+        let (color, title) = match (load, total) {
+            (Some(load), _) if load.band() == Band::Over => (
+                Band::Over.text(),
+                AttrValue::from(l10n.msg(
+                    "toolbar-dsp-over",
+                    &args([("percent", load.percent()), ("budget", load.budget())]),
+                )),
+            ),
             (_, 1..) => (
                 "text-danger",
                 AttrValue::from(l10n.msg(
@@ -2651,17 +2647,13 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                     &args([("count", total.to_string())]),
                 )),
             ),
-            (Some(Band::Tight), _) => {
-                let load = load.expect("a band implies a load");
-
-                (
-                    Band::Tight.text(),
-                    AttrValue::from(l10n.msg(
-                        "toolbar-dsp-tight",
-                        &args([("percent", load.percent()), ("budget", load.budget())]),
-                    )),
-                )
-            }
+            (Some(load), _) if load.band() == Band::Tight => (
+                Band::Tight.text(),
+                AttrValue::from(l10n.msg(
+                    "toolbar-dsp-tight",
+                    &args([("percent", load.percent()), ("budget", load.budget())]),
+                )),
+            ),
             _ => ("text-success", l10n.text("toolbar-dsp-open")),
         };
 
@@ -2775,6 +2767,11 @@ fn main() {
     let mut config = WASMLayerConfigBuilder::new();
     config.set_max_level(Level::INFO);
 
+    // Exempt from the panic ban: this runs once, before `App` mounts anything,
+    // so there is no live signal or in-progress gesture to lose - the failure
+    // this reports (a global subscriber already installed) means `main` ran
+    // more than once, which nothing past this line could render correctly
+    // anyway.
     if let Err(error) = tracing::subscriber::set_global_default(
         Registry::default().with(WASMLayer::new(config.build())),
     ) {

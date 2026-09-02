@@ -3,6 +3,7 @@
 use yew::prelude::*;
 
 use crate::components::Toggle;
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::ui::ContextMenu;
 
@@ -44,7 +45,7 @@ fn offered(addresses: &[api::ServerAddress], l10n: &L10n) -> Vec<(String, String
 
 #[function_component]
 pub(crate) fn AddressMenu(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let rows = offered(&props.addresses, &l10n);
 

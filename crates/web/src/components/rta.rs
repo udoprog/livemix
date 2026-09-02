@@ -17,6 +17,7 @@ use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::components::seam::{Seam, Seamed};
 use crate::components::{AnalyzerSettings, Expander, Headroom, MeterConfig};
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::stored::is_default;
@@ -594,19 +595,19 @@ pub(crate) struct Props {
 
 pub(crate) struct Rta {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _plugins: Listener<Change<ChainHost>>,
     _connection: Listener<()>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     samples: GlobalSamples,
-    _samples_handle: ContextHandle<GlobalSamples>,
+    _samples_handle: Option<ContextHandle<GlobalSamples>>,
     meters: MeterConfig,
-    _meters_handle: ContextHandle<MeterConfig>,
+    _meters_handle: Option<ContextHandle<MeterConfig>>,
     analyzer: AnalyzerConfig,
-    _analyzer_handle: ContextHandle<AnalyzerConfig>,
+    _analyzer_handle: Option<ContextHandle<AnalyzerConfig>>,
     hover: Option<f64>,
     svg_ref: NodeRef,
     canvas_ref: NodeRef,
@@ -630,10 +631,7 @@ impl Component for Rta {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let link = ctx.link();
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
@@ -641,22 +639,11 @@ impl Component for Rta {
         let _plugins = global.on_plugins(link.callback(|_| Msg::Changed));
         let _connection = global.on_connection(link.callback(|()| Msg::Reconnected));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
-        let (samples, _samples_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetSamples))
-            .expect_throw("missing global samples");
-        let (meters, _meters_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetMeters))
-            .expect_throw("missing meter config");
-        let (analyzer, _analyzer_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetAnalyzer))
-            .expect_throw("missing analyzer config");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
+        let (samples, _samples_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetSamples));
+        let (meters, _meters_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetMeters));
+        let (analyzer, _analyzer_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetAnalyzer));
         Self {
             global,
             _global_handle,

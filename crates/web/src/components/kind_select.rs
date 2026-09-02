@@ -2,6 +2,7 @@ use api::Kind;
 use yew::prelude::*;
 
 use crate::components::{Choice, Select};
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
@@ -14,7 +15,7 @@ pub(crate) struct Props {
 /// choice in the application is.
 #[function_component]
 pub(crate) fn KindSelect(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let current = if props.value.is_stereo() {
         Kind::Stereo

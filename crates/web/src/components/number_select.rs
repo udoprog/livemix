@@ -3,6 +3,7 @@
 use yew::prelude::*;
 
 use crate::components::{Choice, NumberField, Select, include_current};
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
 #[derive(Properties, PartialEq)]
@@ -21,7 +22,7 @@ pub(crate) struct Props {
 
 #[function_component]
 pub(crate) fn NumberSelect(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let mut options = props
         .options

@@ -1,9 +1,10 @@
 use api::Insertion;
-use wasm_bindgen::UnwrapThrowExt;
+
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{Block, ControlAddress, Face, Select, insertion_choices, tap_glyph};
+use crate::ctx::use_ctx;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -27,7 +28,7 @@ pub(crate) struct Props {
 /// Where a signal is tapped, as the one button saying where it is tapped now.
 #[function_component]
 pub(crate) fn TapSelect(props: &Props) -> Html {
-    let global = use_context::<Global>().expect_throw("missing global");
+    let global = use_ctx::<Global>();
 
     let current = if props.effects {
         Insertion::from_tap_index(props.current.tap_index())

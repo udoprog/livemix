@@ -1,6 +1,7 @@
 use yew::prelude::*;
 
 use crate::components::Toggle;
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
@@ -22,7 +23,7 @@ pub(crate) struct Props {
 /// A setting that is on or off, as the one button it is.
 #[function_component]
 pub(crate) fn Switch(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let onclick = {
         let onchange = props.onchange.clone();

@@ -1,5 +1,6 @@
 use yew::prelude::*;
 
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
@@ -14,7 +15,7 @@ pub(crate) struct Props {
 /// What some audio is: how fast, how wide, and what its samples are.
 #[function_component]
 pub(crate) fn Format(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let rate = if props.rate == 0 {
         "-".to_string()

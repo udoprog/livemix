@@ -5,8 +5,8 @@ use api::{
     ChainHost, Direction, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain, Style,
 };
 use dsp::{ParamDesc, Setting, Unit, eq, expander, generator};
+use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Document, Element};
 use yew::prelude::*;
 
@@ -15,6 +15,7 @@ use crate::components::{
     Channel, Choice, ControlAddress, PluginOutsWatch, SampleSource, Select, Slider, Switch,
     TapSelect, Toggle, plugin_curve, tap_glyph,
 };
+use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
 use crate::state::Plugin;
@@ -95,15 +96,15 @@ pub(crate) struct Props {
 
 pub(crate) struct Plugins {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _plugins: Listener<Change<ChainHost>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     samples: GlobalSamples,
-    _samples_handle: ContextHandle<GlobalSamples>,
+    _samples_handle: Option<ContextHandle<GlobalSamples>>,
     selected: PluginId,
     windows: OpenWindows,
-    _windows_handle: ContextHandle<OpenWindows>,
+    _windows_handle: Option<ContextHandle<OpenWindows>>,
     section: Section,
     sidechain_open: bool,
     sidechain_anchor: NodeRef,
@@ -117,27 +118,16 @@ impl Component for Plugins {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _plugins = global.on_plugins(ctx.link().callback(|_| Msg::Changed));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
-        let (samples, _samples_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetSamples))
-            .expect_throw("missing global samples");
+        let (samples, _samples_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetSamples));
 
-        let (windows, _windows_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetOpenWindows))
-            .expect_throw("missing open windows");
+        let (windows, _windows_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
         Self {
             global,

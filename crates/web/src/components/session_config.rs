@@ -2,10 +2,11 @@
 //! it in, who is in it, and the button that unmakes it.
 
 use api::{Color, ConfigField, SessionId, Style};
-use wasm_bindgen::UnwrapThrowExt;
+
 use yew::prelude::*;
 
 use crate::components::{ColorInput, Confirm, Note, TextInput};
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::Listener;
@@ -32,12 +33,12 @@ pub(crate) struct Props {
 
 pub(crate) struct SessionConfig {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     open_windows: OpenWindows,
-    _open_windows_handle: ContextHandle<OpenWindows>,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _sessions: Listener<()>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     name: Option<String>,
     arm_remove: bool,
     remove_anchor: NodeRef,
@@ -48,22 +49,14 @@ impl Component for SessionConfig {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _sessions = global.on_sessions(ctx.link().callback(|()| Msg::Changed));
 
-        let (open_windows, _open_windows_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetOpenWindows))
-            .expect_throw("missing open windows");
+        let (open_windows, _open_windows_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         Self {
             global,

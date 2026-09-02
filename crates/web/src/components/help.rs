@@ -8,6 +8,7 @@ use api::TutorialConfig;
 use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
+use crate::ctx::use_ctx;
 use crate::help::{self, Page};
 use crate::l10n::L10n;
 use crate::state::Global;
@@ -22,9 +23,9 @@ pub(crate) struct Props {
 
 #[function_component]
 pub(crate) fn Help(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
-    let global = use_context::<Global>().expect("missing global");
-    let portal = use_context::<PortalHost>().expect("missing portal host");
+    let l10n = use_ctx::<L10n>();
+    let global = use_ctx::<Global>();
+    let portal = use_ctx::<PortalHost>();
 
     let at = use_state(|| 0usize);
     let closed = use_state(|| false);

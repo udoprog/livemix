@@ -5,12 +5,13 @@ use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
 
 use musli::{Decode, Encode};
-use wasm_bindgen::UnwrapThrowExt;
+
 use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{Expander, Note, clock};
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
 use crate::stored::is_default;
@@ -594,16 +595,16 @@ pub(crate) struct Props {
 /// The DSP window.
 pub(crate) struct Dsp {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _timings: Listener<()>,
     _clock: Listener<()>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     drag: Option<Drag>,
     hover: Option<u64>,
     plot: NodeRef,
     open_windows: OpenWindows,
-    _open_windows_handle: ContextHandle<OpenWindows>,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     open: BTreeSet<Section>,
 }
 
@@ -612,23 +613,15 @@ impl Component for Dsp {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _timings = global.on_timings(ctx.link().callback(|()| Msg::Changed));
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
-        let (open_windows, _open_windows_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetOpenWindows))
-            .expect_throw("missing open windows");
+        let (open_windows, _open_windows_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
         Self {
             global,
