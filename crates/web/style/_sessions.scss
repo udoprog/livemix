@@ -25,9 +25,7 @@
 }
 
 .session-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
     min-width: 0;
 }
 

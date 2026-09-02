@@ -81,9 +81,7 @@ strip {
 
     >channel>span:not(.icon) {
         min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        @include truncate;
 
         font-size: clamp(
             #{$font-size-xs},
@@ -195,9 +193,7 @@ group {
 
     .group-name {
         min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        @include truncate;
         text-align: center;
     }
 }
@@ -227,9 +223,7 @@ page {
     aspect-ratio: 1;
     padding: 0 $padding-sm;
 
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    @include center;
     white-space: nowrap;
 
     font-family: $monospace-font;
@@ -581,9 +575,7 @@ workspace {
         border-bottom-right-radius: 0;
 
         .plugin-count {
-            display: flex;
-            align-items: center;
-            justify-content: center;
+            @include center;
 
             height: 80%;
             aspect-ratio: 1;

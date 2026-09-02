@@ -221,9 +221,7 @@
 
 span.tracks-name {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
 }
 
 .tracks-title {
@@ -312,17 +310,9 @@ span.tracks-name {
     }
 }
 
-.lane-item-glyph {
-    flex: 0 0 auto;
-    width: 1.1em;
-    text-align: center;
-}
-
 .lane-item-label {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
     font-weight: normal;
 }
 
@@ -358,9 +348,7 @@ span.tracks-name {
 
 .tracks-strip {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
     opacity: 0.8;
 }
 

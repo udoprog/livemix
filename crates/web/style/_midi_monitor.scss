@@ -249,32 +249,6 @@
     white-space: nowrap;
 }
 
-.surface-meters {
-    display: flex;
-    flex-direction: row;
-    gap: 2px;
-    flex: 0 0 auto;
-    align-self: stretch;
-    min-height: 1.25em;
-
-    > .meter {
-        width: 4px;
-        flex: 0 0 auto;
-    }
-
-    &.line {
-        flex-direction: column;
-        gap: 1px;
-        align-self: center;
-        min-height: 0;
-        width: 100%;
-
-        > line-meter {
-            height: 3px;
-        }
-    }
-}
-
 .midi-mapping {
     display: flex;
     flex-direction: row;
@@ -292,17 +266,13 @@
 
 .midi-subject-name {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
     color: $heading-color;
 }
 
 .midi-subject-address {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
     color: $hint-color;
     font-family: $monospace-font;
     font-size: $font-size-sm;
@@ -322,9 +292,7 @@
 }
 
 .midi-switch {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    @include center;
 }
 
 .midi-row[data-enabled='false'] > .entity-name,

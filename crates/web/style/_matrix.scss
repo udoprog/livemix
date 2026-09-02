@@ -40,9 +40,7 @@
 }
 
 .matrix-filter-chip {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @include truncate;
 
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius-sm;
@@ -282,8 +280,7 @@ run-name > .name {
         align-self: center;
         justify-self: center;
 
-        @include control-height;
-        @include control-height($property: width);
+        @include square-control;
     }
 }
 
@@ -304,42 +301,6 @@ run-name > .name {
     .icon {
         height: 50%;
         opacity: 0.12;
-    }
-}
-
-.matrix-connection {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    border: 0;
-    border-radius: $border-radius-sm;
-    background: transparent;
-    color: $hint-color;
-    font: inherit;
-    font-size: $font-size-xs;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    cursor: pointer;
-
-    @include control-height;
-    @include control-height($property: width);
-    @include pressable;
-
-    .icon {
-        height: 50%;
-        opacity: 0.3;
-    }
-
-    &:hover .icon {
-        opacity: 0.7;
-    }
-
-    &.active {
-        background: theme.wash($primary-color, 22%, $sunken-color);
-        color: $light-text-color;
-
-        @include ring($primary-color);
     }
 }
 
@@ -570,16 +531,6 @@ run-name > .name {
     }
 }
 
-.vertical-label {
-    @include vertical-text;
-
-    display: inline-block;
-    max-height: $vertical-header-max;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-}
-
 .matrix-cell.matrix-shade {
     @include port-colour;
 
@@ -625,9 +576,7 @@ run-name > .name {
     cursor: pointer;
 
     @include pressable;
-
-    @include control-height;
-    @include control-height($property: width);
+    @include square-control;
 
     .icon {
         height: 50%;

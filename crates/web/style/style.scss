@@ -205,10 +205,7 @@ h6 {
     font-size: $font-size;
     font-weight: bold;
 
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-
+    @include truncate;
     @include port-colour;
 }
 
@@ -236,9 +233,7 @@ h6 {
 }
 
 .btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    @include center;
     gap: $text-gap;
 
     border-width: 0;
