@@ -284,13 +284,13 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         driver.wait_count("[data-test='receives']", 1).await?;
         driver
             .wait_count(
-                "[data-test='sends'][disabled]",
+                "[data-test='sends'].disabled",
                 usize::from(empty == "sends"),
             )
             .await?;
         driver
             .wait_count(
-                "[data-test='receives'][disabled]",
+                "[data-test='receives'].disabled",
                 usize::from(empty == "receives"),
             )
             .await?;
@@ -581,13 +581,13 @@ pub async fn hiding_a_strip_shows_on_the_controller_that_asked(
 
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver
-        .wait_count("[data-test='strip-shown'].strip-hidden", 0)
+        .wait_count("[data-test='strip-shown']:not(.active)", 0)
         .await?;
     driver.wait_count("strip.hidden", 0).await?;
     driver.find_one_by(STRIP_SHOWN).await?.click().await?;
 
     driver
-        .wait_count("[data-test='strip-shown'].strip-hidden", 1)
+        .wait_count("[data-test='strip-shown']:not(.active)", 1)
         .await?;
 
     driver.wait_count("strip.hidden", 1).await?;

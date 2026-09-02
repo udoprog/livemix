@@ -198,7 +198,7 @@ pub async fn a_knobs_range_is_edited_on_a_ring_around_it(
         menus
             .get(before_strips)
             .context("the strip this test made had no menu")?
-            .click()
+            .context_click()
             .await?;
 
         driver.wait_count(MENU_TRIM, 1).await
