@@ -337,16 +337,13 @@ impl Snippet {
     /// only one it plays.
     #[inline]
     pub(crate) fn recording_id(&self) -> RecordingId {
-        self.parts
-            .first()
-            .map(|part| part.recording_id)
-            .unwrap_or_default()
+        api::parts::recording_id(&self.parts)
     }
 
     /// Where the take begins inside the recording it begins in.
     #[inline]
     pub(crate) fn offset(&self) -> u64 {
-        self.parts.first().map(|part| part.offset).unwrap_or(0)
+        api::parts::offset(&self.parts)
     }
 
     /// **Whether this take is a crossfade**, which is what more than one part
