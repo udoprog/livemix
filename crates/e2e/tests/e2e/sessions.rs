@@ -618,3 +618,75 @@ pub async fn a_session_wears_its_colour_down_to_its_glyphs(
 
     Ok(())
 }
+
+/// **A crowded session picker keeps every row full height.** The suspected
+/// cause was `menu-identity` carrying no `flex-shrink` of its own, taking the
+/// flex default of `1` in `menu-group`'s column - checked directly rather than
+/// assumed, and it does not hold: a flex item's automatic `min-height: auto`
+/// already floors it at its content's own height as long as `overflow` stays
+/// `visible`, which `menu-identity` never overrides. Measured against twelve
+/// rows in a 400px-tall window: every row held its uncrowded height and the
+/// popup's own `overflow-y: auto` took over instead, exactly as the stylesheet
+/// already intends.
+///
+/// So there is nothing to fix here today - this is the regression guard the
+/// item asked for, kept passing rather than proving a defect. Comparing rows
+/// to each other would pass even if every one of them squashed equally, so
+/// this measures one row's real height in an uncrowded window first, then
+/// proves the picker is actually short on room before trusting that the
+/// height held.
+#[tracing::instrument(skip_all)]
+pub async fn a_crowded_session_pickers_rows_keep_their_height(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 1).await?;
+    let uncrowded = driver
+        .find_one_by(SESSION_OPTIONS)
+        .await?
+        .rect()
+        .await?
+        .height;
+    driver.close_menu().await?;
+
+    for _ in 0..11 {
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.find_one_by(SESSION_ADD).await?.click().await?;
+        driver.wait_count(SESSION_WINDOW, 1).await?;
+        driver
+            .find_one_by(&format!("{SESSION_WINDOW} [data-test='window-close']"))
+            .await?
+            .click()
+            .await?;
+        driver.wait_count(SESSION_WINDOW, 0).await?;
+    }
+
+    driver.set_window_size(1280, 400).await?;
+
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 12).await?;
+
+    let menu = driver.find_one_by(".session-menu").await?;
+    let scroll_height = menu.prop("scrollHeight").await?.parse::<f64>()?;
+    let client_height = menu.prop("clientHeight").await?.parse::<f64>()?;
+
+    ensure!(
+        scroll_height > client_height + 1.0,
+        "the picker is {client_height}px with {scroll_height}px of rows in it -- it never \
+         actually overflowed, so a passing height check here would prove nothing"
+    );
+
+    for row in driver.find_all(By::Css(SESSION_OPTIONS)).await? {
+        let height = row.rect().await?.height;
+
+        ensure!(
+            height >= uncrowded - 1.0,
+            "a row is {height}px where an uncrowded one is {uncrowded}px"
+        );
+    }
+
+    Ok(())
+}
