@@ -3866,6 +3866,7 @@ impl WindowManager {
             },
             WindowKind::Rta => html! {
                 <Rta
+                    floating={ui.floating}
                     attack={Some(ui.rta_attack)}
                     release={Some(ui.rta_release)}
                     onattack={self.on_rta_attack.clone()}
