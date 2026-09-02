@@ -265,10 +265,24 @@ macro_rules! common {
 
             tracing::trace!(?by, ?expected, "Waiting for texts");
 
-            self.wait_until(format_args!("{by} to read {expected:?}"), async || {
-                Ok(self.find_all_texts(by.clone()).await? == expected)
-            })
-            .await
+            let seen = std::cell::RefCell::new(Vec::new());
+
+            let result = self
+                .wait_until(format_args!("{by} to read {expected:?}"), async || {
+                    let texts = self.find_all_texts(by.clone()).await?;
+                    let matched = texts == expected;
+                    *seen.borrow_mut() = texts;
+                    Ok(matched)
+                })
+                .await;
+
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    let seen = seen.into_inner();
+                    Err(error.context(format!("last read {seen:?}")))
+                }
+            }
         }
 
         /// Wait until exactly `expected` nodes match `by`.
