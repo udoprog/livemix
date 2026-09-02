@@ -78,6 +78,7 @@ e2e::harness! {
         every_section_starts_shut(timings),
         each_device_is_a_section_with_a_chart_of_its_own(timings),
         a_device_leads_to_the_page_that_configures_it(timings),
+        a_narrow_panels_values_stay_inside_it,
     },
     eq::{
         a_band_is_sharpened_by_scrolling_its_handle,

@@ -221,6 +221,7 @@ input[type='range']::-moz-range-thumb {
 .form-value {
     font-variant-numeric: tabular-nums;
     font-weight: 600;
+    overflow-wrap: break-word;
 }
 
 .form-hint {

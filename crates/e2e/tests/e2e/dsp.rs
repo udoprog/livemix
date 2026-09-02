@@ -184,3 +184,57 @@ pub async fn a_device_leads_to_the_page_that_configures_it(
 
     Ok(())
 }
+
+/// **A narrow panel's values stay inside it.** The right dock's default share
+/// is a percentage of the viewport, and nothing clamps that percentage at
+/// layout time the way a live resize is clamped against `MIN_DOCK_WIDTH` -- so
+/// a viewport under about 1600px alone is enough to dock the DSP panel
+/// narrower than a drag could ever produce, with no assertion anywhere to
+/// catch what that does to the values in it.
+///
+/// `AGENTS.md`'s *a count that can only ever be zero proves nothing* applies
+/// to overflow the same way it applies to a count: the panel has to be shown
+/// actually cramped first, or a passing assertion proves nothing. The DSP
+/// panel's own values are read-only text of varying length ("Not known yet"
+/// beside a bare "0"), which is exactly the shape that wraps normally right up
+/// until a container this narrow makes wrapping insufficient and a word gets
+/// cut instead.
+#[tracing::instrument(skip_all)]
+pub async fn a_narrow_panels_values_stay_inside_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1400, 1000).await?;
+    open_dsp(driver).await?;
+
+    let headroom = driver.find_one_by(".dsp-headroom-value").await?;
+    let single_line = driver
+        .computed(&headroom, "", "line-height")
+        .await?
+        .trim_end_matches("px")
+        .parse::<f64>()?;
+    let wrapped_height = headroom.rect().await?.height;
+
+    ensure!(
+        wrapped_height > single_line * 1.5,
+        "the headroom reading is {wrapped_height}px tall against a {single_line}px line -- \
+         this panel is not narrow enough to prove the check below means anything"
+    );
+
+    for value in driver
+        .find_all(By::Css("[data-window='dsp'] .form-value"))
+        .await?
+    {
+        let scroll = value.prop("scrollWidth").await?.parse::<f64>()?;
+        let client = value.prop("clientWidth").await?.parse::<f64>()?;
+
+        ensure!(
+            scroll <= client + 1.0,
+            "{:?} is {scroll}px of content in a {client}px box -- a word is being cut \
+             rather than wrapped",
+            value.text().await?
+        );
+    }
+
+    Ok(())
+}
