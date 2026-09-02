@@ -77,10 +77,10 @@ use geometry::MIN_STACK_PERCENT;
 use geometry::{
     Aim, DEFAULT_DOCK_PERCENT, DOCK_EDGE, DRAG_THRESHOLD, DockResize, DockSide, DockTarget, Drag,
     DragFrom, DragLayout, DragRect, EMPTY_DOCK_EDGE, FIRST_FLOAT_SHARE, Group, MIDDLE_BUTTON,
-    MIN_FLOATING_HEIGHT, MIN_FLOATING_WIDTH, Resize, ResizeEdges, SECONDARY_BUTTON, StackResize,
-    Windows, bring_to_front, decode_dock, dock_insertion_index, dock_window_at, docked_ids,
-    encode_dock, new_window_id, order_in_stack, resized_dock, resized_stack, sort_for_render,
-    stack_shares, viewport_size,
+    MIN_DOCK_WIDTH, MIN_FLOATING_HEIGHT, MIN_FLOATING_WIDTH, Resize, ResizeEdges, SECONDARY_BUTTON,
+    StackResize, Windows, bring_to_front, decode_dock, dock_insertion_index, dock_window_at,
+    docked_ids, encode_dock, new_window_id, order_in_stack, resized_dock, resized_stack,
+    sort_for_render, stack_shares, viewport_size,
 };
 
 mod layout;
@@ -1215,7 +1215,9 @@ impl WindowManager {
                 {
                     EMPTY_DOCK_EDGE
                 }
-                Some(index) => (rect.width() * self.dock_widths[index] / 100.0).max(DOCK_EDGE),
+                Some(index) => (rect.width() * self.dock_widths[index] / 100.0)
+                    .max(MIN_DOCK_WIDTH)
+                    .max(DOCK_EDGE),
                 None => DOCK_EDGE,
             };
 
@@ -3811,7 +3813,11 @@ impl Component for WindowManager {
 
             let style = self
                 .dock_width(side)
-                .map(|percent| format!("flex: 0 0 {percent}%; width: {percent}%;"));
+                .map(|percent| {
+                    format!(
+                        "flex: 0 0 {percent}%; width: {percent}%; min-width: {MIN_DOCK_WIDTH}px;"
+                    )
+                });
 
             (occupied || targeted || reserved).then(|| {
                 html! {
@@ -3902,7 +3908,7 @@ mod tests {
     };
 
     use super::{
-        Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
+        Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, MIN_DOCK_WIDTH,
         OldRoutingSide, Opened, Release, ResizeEdges, RoutingAxis, RoutingEnd, RoutingFilter,
         RoutingKind, RoutingKinds, RoutingSide, RoutingSignal, RulesFilter, Section, SettingsTab,
         SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, decode_dock,
@@ -4593,16 +4599,21 @@ mod tests {
     }
 
     /// The share is the stored quantity, so the same number means a narrower
-    /// dock on a narrower screen without anything having to be recalculated.
+    /// dock on a narrower screen without anything having to be recalculated -
+    /// except where the narrower screen would sit the dock under
+    /// `MIN_DOCK_WIDTH`, which a press renormalizes.
     #[test]
     fn a_stored_share_survives_a_resize_and_a_press_that_never_moved() {
         assert_eq!(resized_dock(DockSide::Right, 30.0, 0.0, 1920.0), 30.0);
         assert_eq!(resized_dock(DockSide::Right, 30.0, 0.0, 1280.0), 30.0);
-        assert_eq!(resized_dock(DockSide::Right, 30.0, 0.0, 800.0), 30.0);
+        assert_eq!(
+            resized_dock(DockSide::Right, 30.0, 0.0, 800.0),
+            MIN_DOCK_WIDTH / 800.0 * 100.0
+        );
 
         assert_eq!(
             resized_dock(DockSide::Right, 30.0, 1920.0, 1280.0),
-            DEFAULT_DOCK_PERCENT
+            MIN_DOCK_WIDTH / 1280.0 * 100.0
         );
     }
 

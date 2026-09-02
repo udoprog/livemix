@@ -27,19 +27,7 @@ the lead writes this file and `AGENTS.md`, and only the lead merges to main.
 
 Provided as written; the lead vets them.
 
-- ~~**Style `plugin-grip` as a real grip.**~~ **DONE 2026-09-02** (`40b3bbb6`).
-  Styled with `@include row-action` and a `grab`/`grabbing` cursor, and renamed
-  to `controller-grip` since it sits on a controller row and was the only use of
-  the old name. The cause was one level in from where D4 put it - see that item.
-
-- **Fit the mixer's group tab labels to the space.** *(unowned, small to medium -
-  decided by the user 2026-09-02)* The tabs collapsing to `I...` and `B...` when
-  narrow is deliberate and stays. What is wanted is that they **degrade better**:
-  shrink or abbreviate to fit - *Inputs* to *In*, *Buses* to *Bus* - rather than
-  truncating a word with an ellipsis. The routing filter already ships exactly
-  this vocabulary (`routing-show-inputs-short` = *In*, `-outputs-short` = *Out*,
-  `-buses-short` = *Bus*), so the short forms exist and are already translated -
-  use them rather than minting new ones.
+[Pruned as they are done and committed - the record of what landed is `git log`.]
 
 ## Open decisions - the user's, not a worker's
 

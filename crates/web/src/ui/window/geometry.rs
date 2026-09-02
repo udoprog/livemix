@@ -275,7 +275,7 @@ impl DockTarget {
 
 pub(super) const MIN_FLOATING_WIDTH: f64 = 352.0;
 pub(super) const MIN_FLOATING_HEIGHT: f64 = 192.0;
-const MIN_DOCK_WIDTH: f64 = 320.0;
+pub(super) const MIN_DOCK_WIDTH: f64 = 320.0;
 const MIN_MAIN_WIDTH: f64 = 240.0;
 pub(super) const DRAG_THRESHOLD: f64 = 3.0;
 
@@ -318,9 +318,7 @@ pub(super) fn resized_dock(
     let width = viewport_width.max(1.0);
     let maximum = ((width - MIN_MAIN_WIDTH) / width * 100.0).clamp(1.0, 100.0);
 
-    let minimum = (MIN_DOCK_WIDTH / width * 100.0)
-        .min(maximum)
-        .min(DEFAULT_DOCK_PERCENT);
+    let minimum = (MIN_DOCK_WIDTH / width * 100.0).min(maximum);
 
     let moved = match side {
         DockSide::Left => dx,

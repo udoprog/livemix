@@ -122,9 +122,7 @@ pub async fn hiding_the_bar_falls_back_to_showing_it_only_while_unlocked(
     // The group tabs abbreviate the way the routing matrix's filters do -
     // short word beside the glyph, whole word on the title - rather than
     // ellipsizing to an initial.
-    let tab = driver
-        .find_one_by("[data-test='mix-group-inputs']")
-        .await?;
+    let tab = driver.find_one_by("[data-test='mix-group-inputs']").await?;
     ensure!(
         tab.text().await? == "In",
         "the group tab should carry the short word, not the squeezed long one"
@@ -2283,6 +2281,59 @@ pub async fn a_divider_evens_up_on_a_second_press(
             Ok((width().await? - before).abs() < 2.0)
         })
         .await?;
+
+    Ok(())
+}
+
+/// **A side dock keeps its floor at layout and on the seam.** A fresh dock is
+/// shipped at a 20% share, which at a 1280px viewport is 256px - under
+/// `MIN_DOCK_WIDTH`, and the drag path's own floor was capped at that same
+/// default share, so nothing anywhere held the 320px. The render now writes
+/// the floor into the dock's style and the drag clamps to it too.
+#[tracing::instrument(skip_all)]
+pub async fn a_side_dock_keeps_its_floor_at_layout_and_on_the_seam(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SEAM: &str = ".window-dock-seam-right";
+
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver
+        .wait_count(&format!("{RIGHT_DOCK} > .window"), 1)
+        .await?;
+
+    let width =
+        async || -> Result<f64> { Ok(driver.find_one_by(RIGHT_DOCK).await?.rect().await?.width) };
+
+    // The shipped 20% share is 256px here; the floor carries it to 320.
+    ensure!(
+        width().await? >= 319.0,
+        "the dock sat below MIN_DOCK_WIDTH before anybody touched it"
+    );
+
+    // Out well past the floor, to prove the seam moves at all...
+    driver.find_one_by(SEAM).await?.drag_by(-500, 0).await?;
+    driver.drop_held().await?;
+
+    let grown = width().await?;
+    ensure!(grown >= 700.0, "the seam did not widen the dock");
+
+    // ...and then hard back in, where the floor is what answers.
+    driver.find_one_by(SEAM).await?.drag_by(700, 0).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the dock to settle on its floor", async || {
+            Ok(width().await? <= 330.0)
+        })
+        .await?;
+    ensure!(
+        width().await? >= 319.0,
+        "the seam dragged the dock below MIN_DOCK_WIDTH"
+    );
 
     Ok(())
 }
