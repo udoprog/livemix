@@ -25,7 +25,8 @@ const RULE_REMOVE: &str = "[data-test='rule-remove']";
 /// Where a request that was refused would be reported: the toolbar grows a
 /// warning beside the connection reading. Nothing else on the page says a press
 /// went nowhere, which is exactly what makes it worth asserting on.
-const ERRORS: &str = "status .icon.exclamation-triangle.danger";
+const ERRORS: &str = "toolbar .icon.exclamation-triangle.danger";
+const ERROR_DISMISS: &str = ".error-box .btn";
 
 /// Open the rules of the one input port on the desk, having made it.
 async fn open_rules(driver: &TestDriver) -> Result<()> {
@@ -41,13 +42,19 @@ async fn open_rules(driver: &TestDriver) -> Result<()> {
     Ok(())
 }
 
-/// **A rule can be asked for again**, which is a press worth having because a
-/// link the daemon refused looks exactly like one that was made: livemix asks,
-/// hears nothing back, and goes on believing the rule is wired. Nothing else
-/// gives up that belief — deleting the rule and writing it out again was the
-/// only way to say otherwise, which is what this replaces.
+/// A rule can be asked for again, which is a press worth having because a link
+/// the daemon refused looks exactly like one that was made: livemix asks, hears
+/// nothing back, and goes on believing the rule is wired. Nothing else gives up
+/// that belief - deleting the rule and writing it out again was the only way to
+/// say otherwise, which is what this replaces.
+///
+/// The second half takes the server down under a press, because the check that
+/// no error is showing had never once been able to go red.
 #[tracing::instrument(skip_all)]
-pub async fn a_rule_can_be_asked_for_again(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+pub async fn a_rule_can_be_asked_for_again(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
     open_rules(driver).await?;
 
     driver.wait_count("[data-test='rules-filter']", 1).await?;
@@ -61,6 +68,15 @@ pub async fn a_rule_can_be_asked_for_again(driver: &mut TestDriver, _: &mut Sess
     driver.press_nth(RULE_REAPPLY, 0).await?;
 
     driver.wait_count(RULE_INPUT, 1).await?;
+    driver.wait_count(ERRORS, 0).await?;
+
+    session.stop_server().await?;
+    driver.press_nth(RULE_REAPPLY, 0).await?;
+    driver.wait_count(ERRORS, 1).await?;
+    session.start_server().await?;
+
+    driver.press_nth(ERRORS, 0).await?;
+    driver.press_nth(ERROR_DISMISS, 0).await?;
     driver.wait_count(ERRORS, 0).await?;
 
     driver.reload().await?;

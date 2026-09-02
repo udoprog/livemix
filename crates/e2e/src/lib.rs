@@ -1476,6 +1476,43 @@ impl Session {
         Box::pin(peer.quit()).await
     }
 
+    /// Cut this session's own server without ending the test, so a request in
+    /// flight when it happens is genuinely refused rather than merely slow.
+    /// `crate::web::serve` runs every connection inline in the same future as
+    /// the rest of `Application::run`, so dropping it this way — the same
+    /// shutdown signal `quit` sends — takes the browser's live connection down
+    /// with it rather than just closing the listener to new ones.
+    pub async fn stop_server(&mut self) -> Result<()> {
+        let (placeholder_tx, _placeholder_rx) = oneshot::channel::<()>();
+        let old_tx = std::mem::replace(&mut self.tx, placeholder_tx);
+        let _ = old_tx.send(());
+
+        let old_app = std::mem::replace(
+            &mut self.app,
+            tokio::spawn(async { Ok(livemix::Exit::Quit) }),
+        );
+
+        old_app.await??;
+        Ok(())
+    }
+
+    /// Start this session's server again, on the address and the database it
+    /// had — the browser's own reconnect logic picks the channel back up.
+    pub async fn start_server(&mut self) -> Result<()> {
+        let listener = TcpListener::bind(("127.0.0.1", self.port))
+            .await
+            .context("binding this session's own address again")?;
+
+        let (tx, app, midi) =
+            Self::spawn(listener, self.db.clone(), crate::harness::Setup::default());
+
+        self.tx = tx;
+        self.app = app;
+        self.midi = midi;
+
+        Ok(())
+    }
+
     /// Start the peer again, on the address and the database it had.
     pub async fn start_peer(&mut self) -> Result<()> {
         let (port, db) = self
