@@ -238,6 +238,12 @@ mix-showing-connect = Showing { $dca }'s connections
 # is the same question - which strips are on show - asked over a smaller run.
 mix-showing-all-name = All
 mix-showing-all-hint = Show every strip on the far side, not just the ones already routed
+# The bar itself: shown by default, hideable while unlocked. Hiding it falls
+# back to offering it only while unlocked, same as before this control
+# existed - except while the inputs section is given over to something else,
+# which the bar is the only way back from, so that always stands.
+mix-bar-name = Toolbar
+mix-bar-hint = Keep this bar up once the controller is locked again
 mix-name-hint = What this mixer is called, which is what tells one tab from another
 mix-name-reset = Give the name up, so the tab is called after nothing but its colour again
 mix-group-dcas = DCAs

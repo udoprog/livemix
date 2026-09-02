@@ -217,10 +217,14 @@ h6 {
     font-size: $text-detail;
 }
 
-.filter-bar.filter-bar-line {
+.filter-bar-line {
+    display: flex;
     flex-direction: row;
     align-items: center;
     gap: $padding-sm;
+}
+
+.filter-bar.filter-bar-line {
     padding: $padding-sm $padding;
 }
 

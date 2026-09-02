@@ -327,10 +327,10 @@ impl Component for Mix {
         let mut inner = VList::default();
         inner.extend(direction_strips(Direction::Input));
 
-        if let Some(feeding) = feeding {
+        if feeding.is_some() {
             return html! {
                 <workspace>
-                    {self.showing_bar(ctx, &config, feeding)}
+                    {self.edit_bar(ctx, &config)}
                     <groups>{inner}</groups>
                 </workspace>
             };
@@ -499,8 +499,14 @@ impl Mix {
     /// What this mixer's inputs section has been given over to, said once at
     /// the top of it: a control that shows every strip on the far side rather
     /// than only the ones with a live route, where that distinction means
-    /// anything, and a control that gives the section back.
-    fn showing_bar(&self, ctx: &Context<Self>, config: &MixConfig, feeding: Feeding) -> Html {
+    /// anything, and a control that gives the section back. `None` where
+    /// `feeding` no longer names anything real.
+    fn showing_row(
+        &self,
+        ctx: &Context<Self>,
+        config: &MixConfig,
+        feeding: Feeding,
+    ) -> Option<Html> {
         let text = match feeding {
             Feeding::Dca(dca_id) => {
                 let dcas = self.global.dcas().borrow();
@@ -521,9 +527,7 @@ impl Mix {
             }),
         };
 
-        let Some(text) = text else {
-            return Html::default();
-        };
+        let text = text?;
 
         let show_all_toggle = matches!(feeding, Feeding::Routes(..)).then(|| {
             let show_all = config.show_all_routes;
@@ -549,8 +553,8 @@ impl Mix {
 
         let onclick = ctx.link().callback(|_: MouseEvent| Msg::ClearFeeding);
 
-        html! {
-            <div class="filter-bar filter-bar-line" data-test="mix-showing-bar">
+        Some(html! {
+            <div class="filter-bar-line" data-test="mix-showing-bar">
                 <span data-test="mix-showing-text">{text}</span>
 
                 {show_all_toggle}
@@ -565,7 +569,7 @@ impl Mix {
                     <span class="icon backspace" aria-hidden="true" />
                 </button>
             </div>
-        }
+        })
     }
 
     /// The strip a route section is *about*, drawn at the head of its own run.
@@ -766,16 +770,35 @@ impl Mix {
         out
     }
 
-    /// What this view shows, offered only while the surface is unlocked.
+    /// The mixer's bar: what its inputs section has been given over to, if
+    /// anything, and what this view shows. Shown by default; hideable while
+    /// the surface is unlocked, in which case hiding it falls back to
+    /// offering it only while unlocked. The given-over row draws regardless
+    /// of either, since while it stands it is the only way to give the
+    /// section back.
     fn edit_bar(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
-        if !self.view.editing(ctx.props().view) {
+        let editing = self.view.editing(ctx.props().view);
+        let feeding = self.view.feeding(ctx.props().view);
+
+        let showing_row = feeding.and_then(|feeding| self.showing_row(ctx, config, feeding));
+        let toggles_row = (editing || !config.bar_hidden).then(|| self.toggles_row(ctx, config));
+
+        if showing_row.is_none() && toggles_row.is_none() {
             return html!();
         }
 
-        if self.view.feeding(ctx.props().view).is_some() {
-            return html!();
+        html! {
+            <div class="filter-bar" data-test="mix-bar">
+                {showing_row}
+                {toggles_row}
+            </div>
         }
+    }
 
+    /// What this view shows: which groups, at what page size, under what name
+    /// and colour - and, while unlocked, whether the bar carrying all of that
+    /// stays up once locked again.
+    fn toggles_row(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
         let link = ctx.link();
         let view = ctx.props().view;
 
@@ -846,6 +869,28 @@ impl Mix {
             })
         };
 
+        let bar_shown = !config.bar_hidden;
+        let next = config.with_bar_hidden(bar_shown);
+        let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
+
+        let hide_toggle = html! {
+            <Toggle
+                class="toggle-bar"
+                active={bar_shown}
+                pressed={bar_shown}
+                test="mix-bar-name"
+                title={self.l10n.text("mix-bar-hint")}
+                {onclick}
+            >
+                <span class={classes!(
+                    "icon",
+                    "toggle-glyph",
+                    if bar_shown { "eye" } else { "eye-slash" },
+                )} />
+                <span>{self.l10n.text("mix-bar-name")}</span>
+            </Toggle>
+        };
+
         html! {
             <mix-edit-bar>
                 <ColorInput
@@ -884,6 +929,10 @@ impl Mix {
 
                 <span class="segmented" title={self.l10n.text("mix-page-size-hint")}>
                     { for sizes }
+                </span>
+
+                <span class="segmented">
+                    {hide_toggle}
                 </span>
             </mix-edit-bar>
         }
