@@ -19,11 +19,11 @@
 
     --rotary-color: #{$success-color};
 
-    &.rotary-warn {
+    &.warn {
         --rotary-color: #{$warning-color};
     }
 
-    &.rotary-hot {
+    &.hot {
         --rotary-color: #{$danger-color};
     }
 

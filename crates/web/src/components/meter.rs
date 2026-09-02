@@ -18,7 +18,7 @@ use crate::{GlobalSamples, gain};
 /// The full travel of a meter, in the knob units [`gain::from_gain`] produces.
 /// Ballistics are resolved against this, so a named rate means the same here as
 /// it does on the analyzer's dB scale.
-const SPAN: f32 = 1000.0;
+const SPAN: f32 = 1200.0;
 
 /// Stored under the database's `meters` config key. Bumped only if the shape
 /// changes incompatibly; an unrecognized version falls back to the defaults

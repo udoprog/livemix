@@ -452,11 +452,11 @@ fn level_of(value: i32, min: i32, max: i32, detent: i32) -> f32 {
 /// uses, because it is the same question: how close to the end of the range.
 fn heat(level: f32) -> &'static str {
     if level >= HOT {
-        "rotary-hot"
+        "hot"
     } else if level >= WARN {
-        "rotary-warn"
+        "warn"
     } else {
-        "rotary-ok"
+        "ok"
     }
 }
 
@@ -481,9 +481,9 @@ mod tests {
         assert_eq!(level_of(100, -100, 100, 0), 1.0);
         assert_eq!(level_of(50, -100, 100, 0), 0.5);
 
-        assert_eq!(heat(0.0), "rotary-ok");
-        assert_eq!(heat(0.7), "rotary-warn");
-        assert_eq!(heat(1.0), "rotary-hot");
+        assert_eq!(heat(0.0), "ok");
+        assert_eq!(heat(0.7), "warn");
+        assert_eq!(heat(1.0), "hot");
     }
 
     #[test]

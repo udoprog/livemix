@@ -46,10 +46,11 @@ pub const DEEP_CUT_DB: f32 = -30.0;
 
 /// The ratio at which a dynamics curve stops being a slope and is a step, which
 /// is what an expander at the top of its travel is: a gate.
-pub const INFINITE_RATIO: f32 = 1000.0;
+pub const INFINITE_RATIO: f32 = 144.0;
 
 /// `20 / log2(10)`, for expressing a base-10 decibel conversion in base 2.
 const DB_PER_LOG2: f32 = 6.020_6;
+
 /// The inverse: `log2(10) / 20`.
 const LOG2_PER_DB: f32 = 0.166_096_4;
 

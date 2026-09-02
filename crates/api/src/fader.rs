@@ -20,19 +20,19 @@ impl Step {
 
 /// The travel of a strip's fader, in decibels.
 pub static FADER_STEPS: &[Step] = &[
-    Step::new(0..70, FADER_SILENCE_DB..-60.0),
-    Step::new(70..290, -60.0..-30.0),
-    Step::new(290..530, -30.0..-10.0),
-    Step::new(530..760, -10.0..0.0),
-    Step::new(760..1000, 0.0..10.0),
+    Step::new(0..200, FADER_SILENCE_DB..-72.0),
+    Step::new(200..400, -72.0..-48.0),
+    Step::new(400..800, -48.0..-12.0),
+    Step::new(800..1000, -12.0..0.0),
+    Step::new(1000..1200, 0.0..12.0),
 ];
 
 /// Where unity sits on that travel. What a fader snaps back to, and what a
 /// desktop slider showing "100%" has to mean if the two are to agree.
-pub const FADER_UNITY: u32 = 760;
+pub const FADER_UNITY: u32 = 1000;
 
 /// The top of a fader's travel: where [`FADER_STEPS`] ends.
-pub const FADER_MAX: u32 = 1000;
+pub const FADER_MAX: u32 = 1200;
 
 /// Map an integer knob position to a linear gain.
 pub fn to_gain(knob: u32, steps: &[Step]) -> f32 {
