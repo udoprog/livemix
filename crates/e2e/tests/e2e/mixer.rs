@@ -162,7 +162,9 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
     driver
         .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "sends")
         .await?;
-    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
+    driver
+        .wait_texts(SENDS_TITLE, ["What main sends to"])
+        .await?;
 
     driver.wait_count(By::XPath(SENDS_BANDS), 2).await?;
     driver.wait_count(By::XPath(SENDS_HANDLES), 1).await?;
@@ -246,7 +248,7 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
     driver.raise_tab("Mixer").await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
 
-    driver.raise_tab("Fed by: main").await?;
+    driver.raise_tab("Feeds: main").await?;
     driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
     driver.wait_count(SENDS_TITLE, 0).await?;
     Ok(())
@@ -390,7 +392,9 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
 
-    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
+    driver
+        .wait_texts(SENDS_TITLE, ["What main sends to"])
+        .await?;
     driver
         .wait_count("strip[data-target-type='bus-output']", 1)
         .await?;
@@ -457,17 +461,17 @@ pub async fn one_mixer_shows_whichever_routes_were_asked_for(
     driver.wait_count(MIX_TABS, 0).await?;
 
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
-    driver.wait_texts(ACTIVE_TAB, ["Feeds: input1"]).await?;
+    driver.wait_texts(ACTIVE_TAB, ["Sends: input1"]).await?;
     driver.wait_count(MIX_TABS, 2).await?;
 
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(By::XPath(PORT_MENUS), 1, "sends").await?;
-    driver.wait_texts(ACTIVE_TAB, ["Feeds: input2"]).await?;
+    driver.wait_texts(ACTIVE_TAB, ["Sends: input2"]).await?;
     driver.wait_count(MIX_TABS, 2).await?;
 
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(BUS_MENU, 0, "receives").await?;
-    driver.wait_texts(ACTIVE_TAB, ["Fed by: main"]).await?;
+    driver.wait_texts(ACTIVE_TAB, ["Feeds: main"]).await?;
     driver.wait_count(MIX_TABS, 2).await?;
     Ok(())
 }
@@ -546,7 +550,9 @@ pub async fn a_route_says_where_it_is_taken_from(
 
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
-    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
+    driver
+        .wait_texts(SENDS_TITLE, ["What main sends to"])
+        .await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
     driver
@@ -1070,7 +1076,7 @@ pub async fn send_to_fader_is_remembered_across_a_reload(
     driver.raise_tab("Mixer").await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
 
-    driver.raise_tab("Fed by: main").await?;
+    driver.raise_tab("Feeds: main").await?;
     driver.find_one_by_xpath(SENDS_CLOSE).await?.click().await?;
     driver.wait_count(SENDS_TITLE, 0).await?;
 
