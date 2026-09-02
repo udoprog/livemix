@@ -199,7 +199,7 @@ impl ControlAddressExt for ControlAddress {
                     max: param::steps(desc),
                     detent: param::position_of(desc, desc.default_f32()),
                     text: param::format_value(desc, value),
-                    on: value >= 0.5,
+                    on: plugin.is_on(desc),
                     label: param::label_of(&key.to_string()),
                     channels: 0,
                     midi: false,
@@ -239,8 +239,8 @@ impl ControlAddressExt for ControlAddress {
                     desc
                 };
 
-                let value = param::value_at(desc, position);
-                global.set_plugin_setting(host, plugin_id, desc.key, desc.encode(value));
+                let value = param::setting_at(desc, position);
+                global.set_plugin_setting(host, plugin_id, desc.key, desc.encode_setting(value));
             }
             ControlAddress::Track { track, control } => {
                 let Some(held) = global

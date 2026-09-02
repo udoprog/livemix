@@ -1,6 +1,6 @@
 //! What a plugin parameter is worth, as a position, and as it reads on screen.
 
-use dsp::{ParamDesc, Unit};
+use dsp::{ParamDesc, Setting, Unit};
 
 /// How many steps a continuous parameter's slider has. Fine enough that a drag
 /// feels smooth on a frequency control spanning three decades.
@@ -100,6 +100,19 @@ pub(crate) fn position_of(param: &ParamDesc, value: f32) -> i32 {
         Unit::Bool => i32::from(value >= 0.5),
         Unit::Choice(_) | Unit::Count => (value - param.min_f32()).round() as i32,
         _ => to_slider(param, value) as i32,
+    }
+}
+
+/// A position back to a value, as the kind of thing the parameter is. This is
+/// what a control surface writes through, so a switch it moves arrives as a
+/// switch rather than as a number rounded back into one.
+pub(crate) fn setting_at(param: &ParamDesc, position: i32) -> Setting {
+    match param.unit {
+        Unit::Bool => Setting::Bool(position != 0),
+        Unit::Choice(_) | Unit::Count => {
+            Setting::Int(param.min_i64().saturating_add(i64::from(position)))
+        }
+        _ => Setting::Real(from_slider(param, f64::from(position))),
     }
 }
 

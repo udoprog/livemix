@@ -142,6 +142,16 @@ impl Range {
     }
 }
 
+/// A value on its way to a parameter, as whatever the control that produced it
+/// was working in. A switch arrives as a switch rather than as a number that
+/// happens to be one or zero.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Setting {
+    Real(f32),
+    Int(i64),
+    Bool(bool),
+}
+
 /// One of a plugin's parameters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParamDesc {
@@ -255,6 +265,16 @@ impl ParamDesc {
         }
     }
 
+    /// The default as the kind of thing this parameter is.
+    #[inline]
+    pub const fn default_setting(&self) -> Setting {
+        match self.range {
+            Range::Real { default, .. } => Setting::Real(default),
+            Range::Int { default, .. } => Setting::Int(default),
+            Range::Bool { default } => Setting::Bool(default),
+        }
+    }
+
     /// The default of a switch.
     #[inline]
     pub const fn default_bool(&self) -> bool {
@@ -333,6 +353,16 @@ impl ParamDesc {
                 }
             }
             Range::Bool { .. } => Value::bool(value >= 0.5),
+        }
+    }
+
+    /// A control's answer as the value to store for it, converting only where
+    /// the control and the parameter disagree about what it is.
+    pub fn encode_setting(&self, value: Setting) -> Value {
+        match value {
+            Setting::Real(value) => self.encode(value),
+            Setting::Int(value) => self.encode_i64(value),
+            Setting::Bool(value) => self.encode_bool(value),
         }
     }
 
