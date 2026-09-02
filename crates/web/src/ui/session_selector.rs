@@ -164,7 +164,13 @@ impl Component for SessionSelector {
                 <menu-identity class="session-option" key={session_id} style={session.style.port_style()}>
                     <button
                         type="button"
-                        class={classes!("menu-item", "session-join", active.then_some("active"))}
+                        class={classes!(
+                            "menu-item",
+                            "menu-lead",
+                            "session-item",
+                            "session-join",
+                            active.then_some("active"),
+                        )}
                         onclick={onjoin}
                     >
                         <span class="session-name">{name(session)}</span>
@@ -172,7 +178,7 @@ impl Component for SessionSelector {
                     </button>
                     <button
                         type="button"
-                        class="menu-item session-configure"
+                        class="menu-item session-item session-configure"
                         data-test="session-configure"
                         title={self.l10n.msg("session-configure-hint", &args([("name", name(session).to_string())]))}
                         onclick={onconfigure}

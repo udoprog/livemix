@@ -15,7 +15,7 @@ use musli_web::web03::prelude::*;
 use crate::Global;
 use crate::components::{
     Block, ControlAddress, GridMenu, Readout, Rotary, Swatch, TextInput, TransportBar, Waveform,
-    insertion_toggle, row, tap_glyph, timecode,
+    insertion_toggle, menu_row, row, tap_glyph, timecode,
 };
 use crate::gain;
 use crate::l10n::{L10n, args};
@@ -4043,7 +4043,7 @@ impl Tracks {
                     oninput={link.callback(move |name: String| Msg::Editing(track_id, name))}
                     onkeydown={onrename}
                     {onblur} />
-                {row(mute.into_iter().chain(solo).chain([arm]))}
+                {menu_row(mute.into_iter().chain(solo).chain([arm]))}
 
                 if !room.stacked {
                     <div class="lane-field">

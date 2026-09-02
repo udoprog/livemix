@@ -69,7 +69,8 @@ menu-group {
     min-width: 0;
 
     > .menu-item,
-    > menu-identity {
+    > menu-identity,
+    > block {
         flex: 0 0 auto;
     }
 }
@@ -86,8 +87,18 @@ menu-group.columns {
         align-items: center;
     }
 
-    > .menu-item.endpoint > :first-child {
+    > .menu-item.endpoint > .menu-lead {
         padding-inline-start: $padding;
+    }
+}
+
+.menu-row {
+    @include row-fitted;
+
+    justify-content: start;
+
+    > .rotary {
+        flex: 0 0 auto;
     }
 }
 
@@ -135,6 +146,7 @@ separator {
     border-radius: $border-radius;
     color: $text-color;
     text-align: left;
+    font-size: 0.9em;
 
     @include on-mobile {
         padding-block: $padding-sm;
@@ -214,13 +226,11 @@ menu-identity {
         padding: 0 $padding;
     }
 
-    // The first press is what the row is about and takes the room; the rest are
-    // glyphs acting on it.
     > .menu-item {
         flex: 0 0 auto;
     }
 
-    > .menu-item:first-child {
+    > .menu-item.menu-lead {
         flex: 1 1 auto;
     }
 

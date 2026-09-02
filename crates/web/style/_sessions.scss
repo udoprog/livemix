@@ -69,11 +69,7 @@
     padding: $padding-sm;
 }
 
-// _sessions is @used before _context_menu, so these are written one class
-// deeper than the .menu-item rules they override or they lose on source order.
-// .menu-item picks its colour and its hover against the panel; on a session the
-// colour that reads is --port-text-color.
-.session-option > .menu-item {
+.menu-item.session-item {
     &,
     &.active {
         color: inherit;
