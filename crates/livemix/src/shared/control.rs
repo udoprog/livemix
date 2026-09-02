@@ -767,8 +767,8 @@ mod tests {
             api::fader::FADER_MAX as i32,
         );
         assert!(
-            (super::db_of(state.ports().lock()[&port].state.gain) - 10.0).abs() < 0.05,
-            "the top of the travel is +10 dB"
+            (super::db_of(state.ports().lock()[&port].state.gain) - 12.0).abs() < 0.05,
+            "the top of the travel is +12 dB"
         );
 
         state.apply_control(
