@@ -4,7 +4,7 @@ use api::{Insertion, PluginKind};
 use yew::prelude::*;
 
 use crate::l10n::{L10n, args};
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, MenuItem};
 
 /// The icon standing for a kind of effect.
 pub(crate) fn plugin_icon(kind: PluginKind) -> &'static str {
@@ -36,17 +36,16 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
         let onclick = Callback::from(move |_: MouseEvent| on_pick.emit(kind));
 
         html! {
-            <button
+            <MenuItem
                 key={kind.short()}
-                type="button"
-                class="menu-item plugin-pick"
-                data-test="plugin-pick"
-                data-kind={kind.short()}
+                class="plugin-pick"
+                test="plugin-pick"
+                kind={kind.short()}
                 {onclick}
             >
-                <span class={classes!("icon", plugin_icon(kind))} aria-hidden="true" />
+                <span class={classes!("icon", "menu-glyph", plugin_icon(kind))} aria-hidden="true" />
                 <span>{kind.label()}</span>
-            </button>
+            </MenuItem>
         }
     });
 

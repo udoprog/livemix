@@ -19,7 +19,7 @@ use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{ContextMenu, OpenWindows, RoutingFilter};
+use crate::ui::{ContextMenu, MenuItem, OpenWindows, RoutingFilter};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -862,22 +862,17 @@ impl Plugins {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetSidechain(id, link_to));
 
             html! {
-                <button
-                    type="button"
-                    class={classes!(
-                        "menu-item",
-                        "plugin-source",
-                        (!keyed).then_some("plugin-source-none"),
-                        active.then_some("active"),
-                    )}
+                <MenuItem
+                    class={classes!("plugin-source", (!keyed).then_some("plugin-source-none"))}
+                    {active}
+                    pressed={active}
                     style={style.port_style()}
-                    aria-pressed={active.to_string()}
-                    data-test="plugin-source"
-                    data-port={port_id.to_string()}
+                    test="plugin-source"
+                    port={port_id.to_string()}
                     {onclick}
                 >
                     <span class="fill">{name}</span>
-                </button>
+                </MenuItem>
             }
         };
 

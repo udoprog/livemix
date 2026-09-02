@@ -18,8 +18,8 @@ use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::state::{BusInput, Change, Fader, Listener};
 use crate::ui::{
-    Carry, ContextMenu, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind,
-    RoutingSignal, RulesFilter, WindowKind,
+    Carry, ContextMenu, MenuItem, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter,
+    RoutingKind, RoutingSignal, RulesFilter, WindowKind,
 };
 use crate::wheel::Notch;
 
@@ -1603,7 +1603,7 @@ impl Component for Strip {
                 presses.shown.clone(),
             )
             .active(shown)
-            .extra((!shown).then_some("strip-hidden"))
+            .warn(!shown)
             .render()
         });
 
@@ -2307,15 +2307,10 @@ impl Component for Strip {
                     on_close={presses.close_plugin_menu.clone()}
                 >
                     <menu-group>
-                        <button
-                            type="button"
-                            class="menu-item danger"
-                            data-test="plugin-menu-remove"
-                            onclick={onremove}
-                        >
-                            <span class="icon trash" />
+                        <MenuItem danger=true test="plugin-menu-remove" onclick={onremove}>
+                            <span class="icon menu-glyph trash" />
                             <span>{self.l10n.text("fx-remove")}</span>
-                        </button>
+                        </MenuItem>
                     </menu-group>
                 </ContextMenu>
             }
@@ -2476,7 +2471,7 @@ struct MenuRow {
     disabled: bool,
     active: bool,
     danger: bool,
-    extra: Option<&'static str>,
+    warn: bool,
     anchor: Option<NodeRef>,
 }
 
@@ -2497,7 +2492,7 @@ impl MenuRow {
             disabled: false,
             active: false,
             danger: false,
-            extra: None,
+            warn: false,
             anchor: None,
         }
     }
@@ -2517,14 +2512,16 @@ impl MenuRow {
 
     /// The one press in a menu that cannot be pressed again to undo it. It is
     /// said in the colour rather than as a fill, this still being a row of a
-    /// list; see `.menu-item.danger`.
+    /// list; see `menu-item.danger`.
     fn danger(mut self) -> Self {
         self.danger = true;
         self
     }
 
-    fn extra(mut self, extra: Option<&'static str>) -> Self {
-        self.extra = extra;
+    /// The glyph carries the warning colour, the row's own text staying
+    /// ordinary: a hidden strip is still a strip, not a mistake.
+    fn warn(mut self, warn: bool) -> Self {
+        self.warn = warn;
         self
     }
 
@@ -2544,28 +2541,26 @@ impl MenuRow {
             disabled,
             active,
             danger,
-            extra,
+            warn,
             anchor,
         } = self;
 
         html! {
-            <button
-                ref={anchor.unwrap_or_default()}
-                type="button"
-                class={classes!(
-                    "menu-item",
-                    extra,
-                    active.then_some("active"),
-                    danger.then_some("danger"),
-                )}
-                data-test={test}
-                disabled={disabled}
+            <MenuItem
+                node_ref={anchor.unwrap_or_default()}
+                {active}
+                {danger}
+                {disabled}
+                {test}
                 {title}
-                onclick={(!disabled).then_some(onclick)}
+                {onclick}
             >
-                <span class={classes!("icon", icon)} aria-hidden="true" />
+                <span
+                    class={classes!("icon", "menu-glyph", icon, warn.then_some("warning"))}
+                    aria-hidden="true"
+                />
                 <span>{label}</span>
-            </button>
+            </MenuItem>
         }
     }
 }

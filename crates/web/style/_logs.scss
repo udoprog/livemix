@@ -44,7 +44,7 @@
     border-radius: $border-radius-sm;
 
     font-family: $monospace-font;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     color: $text-color;
 
     &:nth-child(even) {
@@ -59,7 +59,7 @@
 
 .log-level {
     text-transform: uppercase;
-    font-size: $font-size-xs;
+    font-size: $text-sm;
     font-weight: bold;
     letter-spacing: 0.05em;
     white-space: nowrap;

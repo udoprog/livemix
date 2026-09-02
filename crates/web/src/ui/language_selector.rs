@@ -6,7 +6,7 @@
 use yew::prelude::*;
 
 use crate::l10n::{L10n, Locale};
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, MenuItem};
 
 /// The flag CSS classes for a locale, e.g. `("flag", "US")`. Falls back to just
 /// `flag` when no flag asset is available.
@@ -64,13 +64,10 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
                             let active = lang == current;
 
                             html! {
-                                <button
-                                    class={classes!("menu-item", active.then_some("active"))}
-                                    onclick={on_click}
-                                >
-                                    <span class={flag_classes(lang)} />
+                                <MenuItem {active} onclick={on_click}>
+                                    <span class={classes!("menu-glyph", flag_classes(lang))} />
                                     <span>{lang.label()}</span>
-                                </button>
+                                </MenuItem>
                             }
                         }) }
                     </menu-group>

@@ -238,7 +238,9 @@ impl ContextMenu {
             return;
         };
 
-        let Ok(found) = menu.query_selector_all("button:not([disabled]), [tabindex]") else {
+        let Ok(found) =
+            menu.query_selector_all("button:not([disabled]), [tabindex]:not(.disabled)")
+        else {
             return;
         };
 

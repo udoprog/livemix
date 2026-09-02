@@ -24,7 +24,7 @@
     min-width: 0;
     color: $heading-color;
     font-weight: bold;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 
     @include helped;
 }
@@ -35,7 +35,7 @@
     @include truncate;
     text-align: end;
     color: $hint-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
 }
 
 .expander-head:not(:has(> .expander-summary)) > .expander-title {

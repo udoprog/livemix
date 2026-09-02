@@ -111,12 +111,12 @@ h1,
 h2,
 h3,
 h4 {
-    font-size: $font-size-xl;
+    font-size: $text-xl;
 }
 
 h5,
 h6 {
-    font-size: $font-size-lg;
+    font-size: $text-lg;
 }
 
 .container {
@@ -213,7 +213,7 @@ h6 {
     border-radius: $border-radius-lg;
     background-color: theme.sink($background-color, 10%);
 
-    font-size: $font-size-detail;
+    font-size: $text-detail;
 }
 
 .filter-bar.filter-bar-line {
@@ -232,7 +232,7 @@ h6 {
     padding: 0 $padding-sm;
     border-radius: $border-radius-sm;
 
-    font-size: $font-size;
+    font-size: 1em;
     font-weight: bold;
 
     @include truncate;
@@ -341,7 +341,7 @@ h6 {
     background: $sunken-color;
     color: $text-color;
     font: inherit;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     white-space: nowrap;
     cursor: pointer;
 
@@ -587,7 +587,7 @@ toolbar {
 }
 
 .banner {
-    font-size: $font-size-lg;
+    font-size: $text-lg;
     font-weight: bold;
     text-align: center;
 }

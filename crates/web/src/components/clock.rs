@@ -9,7 +9,7 @@ use crate::Global;
 use crate::components::NumberField;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, MenuItem};
 
 /// The latency a quantum amounts to at a rate, to two decimals of a
 /// millisecond.
@@ -90,18 +90,13 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
         let onclick = Callback::from(move |_: MouseEvent| on_pick.emit(quantum));
 
         html! {
-            <button
-                type="button"
-                class={classes!("menu-item", active.then_some("active"))}
-                aria-pressed={active.to_string()}
-                {onclick}
-            >
+            <MenuItem {active} pressed={active} {onclick}>
                 <span class="fill">{label}</span>
 
                 if let Some(ms) = ms {
                     <menu-hint>{l10n.msg("clock-latency", &args([("ms", ms)]))}</menu-hint>
                 }
-            </button>
+            </MenuItem>
         }
     };
 

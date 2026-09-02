@@ -32,7 +32,7 @@ $surface-handle: 20px;
 
 .surface-by {
   flex: 0 0 auto;
-  font-size: $font-size-sm;
+  font-size: $text-sm;
   color: $hint-color;
 }
 
@@ -88,7 +88,7 @@ $surface-handle: 20px;
 .control-label {
   max-width: 100%;
   overflow: hidden;
-  font-size: $font-size-sm;
+  font-size: $text-sm;
   color: $hint-color;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -96,7 +96,7 @@ $surface-handle: 20px;
 
 .control-readout,
 .control-value {
-  font-size: $font-size-sm;
+  font-size: $text-sm;
   font-variant-numeric: tabular-nums;
 }
 
@@ -126,7 +126,7 @@ $surface-handle: 20px;
   @include center;
   height: 100%;
   padding: $padding-sm;
-  font-size: $font-size-sm;
+  font-size: $text-sm;
   color: $hint-color;
   opacity: 0.6;
   overflow: hidden;
@@ -196,7 +196,7 @@ $surface-handle: 20px;
 .surface-hint {
   margin: 0;
   padding: $padding;
-  font-size: $font-size-sm;
+  font-size: $text-sm;
   color: $hint-color;
   text-align: center;
 }

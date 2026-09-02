@@ -47,7 +47,7 @@ menu-header {
     padding: $padding-xs ($padding + $padding-sm) $padding-sm;
     border-bottom: $ring-width solid $border-color;
     color: $light-text-color;
-    font-size: $font-size-note;
+    font-size: $text-note;
 
     > .icon,
     > .tap {
@@ -68,29 +68,23 @@ menu-group {
     display: flex;
     flex-direction: column;
     min-width: 0;
-
-    > .menu-item,
-    > menu-identity,
-    > block {
-        flex: 0 0 auto;
-    }
 }
 
 menu-group.columns {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     column-gap: $padding;
+}
 
-    > .menu-item {
-        display: grid;
-        grid-template-columns: subgrid;
-        grid-column: span 2;
-        align-items: center;
-    }
+menu-item.menu-offer {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: span 2;
+    align-items: center;
+}
 
-    > .menu-item.endpoint > .menu-lead {
-        padding-inline-start: $padding;
-    }
+.menu-lead-inset {
+    padding-inline-start: $padding;
 }
 
 .menu-row {
@@ -107,7 +101,7 @@ menu-label {
     display: block;
     padding: $padding-sm $padding $padding-xs;
     color: $hint-color;
-    font-size: $font-size-sm;
+    font-size: $text-sm;
     font-weight: 600;
     letter-spacing: 0.04em;
 }
@@ -116,7 +110,7 @@ menu-note {
     display: block;
     padding: $padding-xs $padding;
     color: $hint-color;
-    font-size: $font-size-note;
+    font-size: $text-note;
     line-height: $line-height-prose;
 }
 
@@ -134,10 +128,9 @@ separator {
     }
 }
 
-.menu-item {
-    @include bare-button;
-
+menu-item {
     display: flex;
+    flex: 0 0 auto;
     flex-direction: row;
     align-items: center;
     gap: $text-gap;
@@ -148,13 +141,7 @@ separator {
     color: $text-color;
     text-align: left;
     font-size: 0.9em;
-
-    > .icon,
-    > .flag,
-    > .tap {
-        flex: 0 0 auto;
-        height: 1.1em;
-    }
+    cursor: pointer;
 
     &:hover {
         background: $hover-background-color;
@@ -167,14 +154,7 @@ separator {
         font-weight: bold;
     }
 
-    // The glyph too: an icon is a mask painted with --icon-color, so colouring
-    // the text alone leaves a glyph-only press looking ordinary.
-    // The whole row removes something, so it says so in its text, in its glyph
-    // and under the hand. An icon is a mask painted with --icon-color and does
-    // not follow `color` by itself.
     &.danger {
-        --icon-color: #{$danger-color};
-
         color: $danger-color;
 
         &:hover {
@@ -182,7 +162,6 @@ separator {
         }
     }
 
-    &[disabled],
     &.disabled {
         opacity: 0.5;
         cursor: default;
@@ -193,11 +172,20 @@ separator {
     }
 }
 
+menu-item.menu-lead {
+    flex: 1 1 auto;
+}
+
+.menu-glyph {
+    flex: 0 0 auto;
+    height: 1.1em;
+}
+
 menu-hint {
     margin-left: auto;
     padding-left: $text-gap;
     color: $hint-color;
-    font-size: $font-size-note;
+    font-size: 0.9em;
     font-variant-numeric: tabular-nums;
 }
 
@@ -219,14 +207,6 @@ menu-identity {
         align-items: center;
         gap: $text-gap;
         padding: 0 $padding;
-    }
-
-    > .menu-item {
-        flex: 0 0 auto;
-    }
-
-    > .menu-item.menu-lead {
-        flex: 1 1 auto;
     }
 
     > .segmented {
@@ -251,7 +231,7 @@ data {
     min-width: 0;
     @include truncate;
     font-family: $monospace-font;
-    font-size: $font-size-note;
+    font-size: $text-note;
     color: $light-text-color;
     user-select: text;
     cursor: text;
@@ -267,7 +247,7 @@ bullet {
     border-radius: $border-radius;
     background: $raised-color;
     color: $light-text-color;
-    font-size: $font-size-detail;
+    font-size: $text-detail;
     font-variant-numeric: tabular-nums;
     cursor: help;
 

@@ -8,7 +8,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::l10n::L10n;
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, MenuItem};
 
 /// Which offers no rule already names.
 pub(crate) fn unclaimed<'a>(offers: &'a [MidiOffer], rules: &[api::Rule]) -> Vec<&'a MidiOffer> {
@@ -470,22 +470,27 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
             });
 
             html! {
-                <button
-                    type="button"
-                    class={classes!("menu-item", offer.device.is_some().then_some("endpoint"))}
-                    data-test={format!(
+                <MenuItem
+                    class={classes!(
+                        "menu-offer",
+                        offer.device.is_some().then_some("endpoint"),
+                    )}
+                    disabled={onclick.is_none()}
+                    test={format!(
                         "{}-{}",
                         props.test,
                         if offer.device.is_some() { "port" } else { "row" },
                     )}
-                    disabled={onclick.is_none()}
                     onclick={onclick.unwrap_or_else(Callback::noop)}
                 >
-                    <span class="menu-lead">{offer.label.clone()}</span>
+                    <span class={classes!(
+                        "menu-lead",
+                        offer.device.is_some().then_some("menu-lead-inset"),
+                    )}>{offer.label.clone()}</span>
                     if let Some(device) = offer.device.clone() {
                         <menu-note>{device}</menu-note>
                     }
-                </button>
+                </MenuItem>
             }
         });
 

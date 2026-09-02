@@ -1,7 +1,7 @@
 use yew::prelude::*;
 
 use crate::l10n::L10n;
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, MenuItem};
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -34,16 +34,15 @@ pub(crate) fn Confirm(props: &Props) -> Html {
         >
             <menu-note data-test="confirm-cost">{props.cost.clone()}</menu-note>
 
-            <button
-                type="button"
-                class="menu-item danger"
-                data-test={props.test.clone()}
+            <MenuItem
+                danger=true
+                test={props.test.clone()}
                 title={l10n.text("confirm-hint")}
                 onclick={onconfirm}
             >
-                <span class="icon trash" />
+                <span class="icon menu-glyph trash" />
                 <span>{props.action.clone()}</span>
-            </button>
+            </MenuItem>
         </ContextMenu>
     }
 }

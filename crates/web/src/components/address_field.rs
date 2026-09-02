@@ -6,7 +6,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{ControlAddress, ControlAddressExt};
 use crate::l10n::L10n;
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, MenuItem};
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -396,15 +396,13 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                 let pick = pick_control.clone();
 
                 html! {
-                    <button
-                        type="button"
-                        class="menu-item"
-                        data-test="address-offer"
-                        data-address={address.to_string()}
+                    <MenuItem
+                        test="address-offer"
+                        address={address.to_string()}
                         onclick={Callback::from(move |_: MouseEvent| pick.emit(address))}
                     >
                         {label}
-                    </button>
+                    </MenuItem>
                 }
             })
             .collect::<Html>(),
@@ -415,15 +413,13 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                     let pick = pick_strip.clone();
 
                     html! {
-                        <button
-                            type="button"
-                            class="menu-item"
-                            data-test="address-offer"
-                            data-address={strip.to_string()}
+                        <MenuItem
+                            test="address-offer"
+                            address={strip.to_string()}
                             onclick={Callback::from(move |_: MouseEvent| pick.emit(strip))}
                         >
                             {name}
-                        </button>
+                        </MenuItem>
                     }
                 })
                 .collect::<Html>();
@@ -439,15 +435,13 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                     let pick = pick_control.clone();
 
                     html! {
-                        <button
-                            type="button"
-                            class="menu-item"
-                            data-test="address-offer"
-                            data-address={address.to_string()}
+                        <MenuItem
+                            test="address-offer"
+                            address={address.to_string()}
                             onclick={Callback::from(move |_: MouseEvent| pick.emit(address))}
                         >
                             {label}
-                        </button>
+                        </MenuItem>
                     }
                 })
                 .collect::<Html>();

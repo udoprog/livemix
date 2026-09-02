@@ -5,6 +5,7 @@
 block {
     @include center;
 
+    flex: 0 0 auto;
     height: $input-height;
     border-radius: $border-radius;
     font-weight: bold;
@@ -187,10 +188,6 @@ block.link {
 
 block.shown {
     @include block-variant($primary-color, $hover: true);
-}
-
-.menu-item.strip-hidden > .icon {
-    --icon-color: #{$warning-color};
 }
 
 block.link.active > .icon {
