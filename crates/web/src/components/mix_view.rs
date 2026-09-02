@@ -628,6 +628,19 @@ impl MixView {
         }
     }
 
+    /// Nothing stored, nothing wired - what a component with no provider above
+    /// it gets instead of panicking. See `crate::ctx`.
+    pub(crate) fn detached() -> Self {
+        Self::new(
+            Rc::new(MixConfigs::default()),
+            Rc::new(BTreeSet::new()),
+            None,
+            Callback::noop(),
+            Callback::noop(),
+            Callback::noop(),
+        )
+    }
+
     /// One view's settings.
     #[inline]
     pub(crate) fn config(&self, id: MixViewId) -> MixConfig {

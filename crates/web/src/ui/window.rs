@@ -926,6 +926,23 @@ impl OpenWindows {
         }
     }
 
+    /// Nothing open, nothing wired - what a component with no provider above it
+    /// gets instead of panicking. See `crate::ctx`.
+    pub(crate) fn detached() -> Self {
+        Self::new(
+            Rc::new(BTreeSet::new()),
+            0,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Callback::noop(),
+            Callback::noop(),
+        )
+    }
+
     /// The window the last press asked to see. See [`Self::shown`].
     #[inline]
     fn asked_for(&self) -> Option<WindowKind> {

@@ -1,5 +1,6 @@
 use yew::prelude::*;
 
+use crate::ctx::use_ctx;
 use crate::error::RcError;
 use crate::l10n::L10n;
 
@@ -11,7 +12,7 @@ pub(crate) struct Props {
 
 #[function_component]
 pub(crate) fn ErrorBox(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("Expected l10n in context");
+    let l10n = use_ctx::<L10n>();
 
     let onclick = {
         let onclearerror = props.onclearerror.clone();
