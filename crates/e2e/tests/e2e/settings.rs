@@ -687,7 +687,7 @@ pub async fn neither_desk_is_one_flat_sheet(
         stands_clear(driver, desk, PANEL, TITLEBAR).await?;
         stands_clear(driver, desk, PANEL, CONTROL).await?;
 
-        driver.press_nth(CONTROL, 0).await?;
+        driver.context_press_nth(CONTROL, 0).await?;
         driver.wait_count(MENU, 1).await?;
 
         stands_clear(driver, desk, PANEL, MENU).await?;

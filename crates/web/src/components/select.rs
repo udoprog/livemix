@@ -64,6 +64,10 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     pub(crate) current: T,
     pub(crate) options: Vec<Choice<T>>,
     pub(crate) prompt: AttrValue,
+    /// Whether the menu says what it is. False where the caller has already
+    /// said it, a section heading above the button being the usual reason.
+    #[prop_or(true)]
+    pub(crate) headed: bool,
     #[prop_or_default]
     pub(crate) help: Option<AttrValue>,
     pub(crate) onchange: Callback<T>,
@@ -150,9 +154,9 @@ where
 
             if *open {
                 <ContextMenu
-                    glyph={current.and_then(|choice| choice.glyph.clone())}
-                    prompt={props.prompt.clone()}
-                    help={props.help.clone()}
+                    glyph={props.headed.then(|| current.and_then(|choice| choice.glyph.clone())).flatten()}
+                    prompt={props.headed.then(|| props.prompt.clone())}
+                    help={props.headed.then(|| props.help.clone()).flatten()}
                     {anchor}
                     {on_close}
                 >

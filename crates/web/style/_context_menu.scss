@@ -92,8 +92,13 @@ menu-item.menu-offer {
     }
 }
 
+.menu-row-middle {
+    justify-content: center;
+}
+
 menu-label {
-    display: block;
+    @include helped;
+
     padding: $padding-sm $padding;
     color: $hint-color;
     font-size: $text-sm;
@@ -185,19 +190,6 @@ menu-item.live {
     outline-offset: -2px;
 }
 
-
-// How tall a glyph stands is the row's business, not the glyph's, and a menu
-// draws the same tap picture at two sizes. The row says which through a
-// property it hands down, so nothing here has to reach for a descendant.
-.menu-glyph,
-.menu-tap {
-    flex: 0 0 auto;
-    height: var(--menu-glyph, 1.1em);
-}
-
-.menu-tap {
-    --icon-color: currentColor;
-}
 
 menu-hint {
     margin-left: auto;

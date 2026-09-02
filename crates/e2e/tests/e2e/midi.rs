@@ -1649,19 +1649,19 @@ pub async fn a_midi_channel_is_watched_from_its_own_menu(
 
     driver.find_one_by(EDIT).await?.click().await?;
 
-    driver.press_nth(PORT_MENU, 0).await?;
+    driver.context_press_nth(PORT_MENU, 0).await?;
     driver.wait_count(STRIP_MENU_OPEN, 1).await?;
     driver.wait_count(WATCH_ROW, 0).await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(STRIP_MENU_OPEN, 0).await?;
 
-    driver.press_nth(PORT_MENU, 2).await?;
+    driver.context_press_nth(PORT_MENU, 2).await?;
     driver.wait_count(STRIP_MENU_OPEN, 1).await?;
     driver.wait_count(WATCH_ROW, 0).await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(STRIP_MENU_OPEN, 0).await?;
 
-    driver.press_nth(PORT_MENU, 1).await?;
+    driver.context_press_nth(PORT_MENU, 1).await?;
     driver.wait_count(WATCH_ROW, 1).await?;
     driver.press_nth(WATCH_ROW, 0).await?;
 
@@ -1679,7 +1679,7 @@ pub async fn a_midi_channel_is_watched_from_its_own_menu(
 
     driver.wait_count(TRAFFIC_WINDOW, 0).await?;
 
-    driver.press_nth(PORT_MENU, 1).await?;
+    driver.context_press_nth(PORT_MENU, 1).await?;
     driver.wait_count(WATCH_ON, 1).await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(STRIP_MENU_OPEN, 0).await?;
@@ -1700,7 +1700,7 @@ pub async fn a_midi_channel_is_watched_from_its_own_menu(
 
     driver.wait_count(TRAFFIC_WINDOW, 0).await?;
 
-    driver.press_nth(PORT_MENU, 1).await?;
+    driver.context_press_nth(PORT_MENU, 1).await?;
     driver.wait_count(WATCH_ROW, 1).await?;
     driver.wait_count(WATCH_ON, 0).await?;
 

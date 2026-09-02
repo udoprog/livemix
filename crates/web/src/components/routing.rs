@@ -98,6 +98,19 @@ pub(crate) enum End {
     Graph(Endpoints),
 }
 
+impl End {
+    /// The picture of what this end is, which is what a menu belonging to it
+    /// wears rather than an ellipsis saying only that a menu exists.
+    fn icon(self) -> &'static str {
+        match self {
+            End::Port(_) => "arrow-right-end-on-rectangle",
+            End::Bus(_) => "rectangle-stack",
+            End::Out(..) | End::Key(..) => "puzzle-piece",
+            End::Graph(_) => "cpu-chip",
+        }
+    }
+}
+
 /// **The four readings of the graph, carried together.** They are borrowed
 /// together and a single crossing with the machine needs all of them: which
 /// device published what, what rules are written, and which links somebody else
@@ -2419,7 +2432,7 @@ impl Routing {
 
         html! {
             <ContextMenu
-                icon="ellipsis-horizontal"
+                icon={end.icon()}
                 prompt={name.clone()}
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::LineMenu(None))}

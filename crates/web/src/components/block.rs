@@ -183,6 +183,12 @@ pub(crate) fn menu_row(blocks: impl IntoIterator<Item = Block>) -> Html {
     row_of(blocks, classes!("menu-row"))
 }
 
+/// The same, gathered in the middle of the menu rather than started from its
+/// edge, for a run short enough that a left edge reads as a stray.
+pub(crate) fn menu_row_middle(blocks: impl IntoIterator<Item = Block>) -> Html {
+    row_of(blocks, classes!("menu-row", "menu-row-middle"))
+}
+
 fn row_of(blocks: impl IntoIterator<Item = Block>, class: Classes) -> Html {
     let blocks = blocks.into_iter().map(Block::render).collect::<Vec<_>>();
 

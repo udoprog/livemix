@@ -115,7 +115,7 @@ pub async fn what_a_view_shows_is_said_only_while_unlocked(
 
     driver.wait_count(EDIT_BAR, 0).await?;
 
-    driver.press_nth(BUS_MENU, 0).await?;
+    driver.context_press_nth(BUS_MENU, 0).await?;
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver.wait_count("[data-test='strip-remove']", 1).await?;
     driver
@@ -129,7 +129,7 @@ pub async fn what_a_view_shows_is_said_only_while_unlocked(
     driver.find_one_by(EDIT).await?.click().await?;
     driver.wait_count(EDIT_BAR, 1).await?;
 
-    driver.press_nth(BUS_MENU, 0).await?;
+    driver.context_press_nth(BUS_MENU, 0).await?;
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver.wait_count("[data-test='strip-remove']", 1).await?;
     driver.close_menu().await?;
@@ -277,7 +277,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         (BUS_STRIPS, 0, ""),
     ] {
         driver
-            .press_nth(&format!("{menu} [data-test='strip-menu']"), index)
+            .context_press_nth(&format!("{menu} [data-test='strip-menu']"), index)
             .await?;
 
         driver.wait_count("[data-test='sends']", 1).await?;
@@ -560,7 +560,7 @@ pub async fn a_route_says_where_it_is_taken_from(
         )
         .await?;
 
-    driver.press_nth(BUS_OUT_MENU, 0).await?;
+    driver.context_press_nth(BUS_OUT_MENU, 0).await?;
     driver.wait_count(SOURCE_TAP, 0).await?;
     Ok(())
 }
@@ -577,7 +577,7 @@ pub async fn hiding_a_strip_shows_on_the_controller_that_asked(
     driver.wait_page("page-mix").await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    driver.press_nth(BUS_MENU, 0).await?;
+    driver.context_press_nth(BUS_MENU, 0).await?;
 
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver
@@ -788,7 +788,7 @@ pub async fn a_strips_menu_opens_its_own_rules(
         .await?;
 
     driver.raise_tab("Mixer").await?;
-    driver.press_nth(BUS_MENU, 0).await?;
+    driver.context_press_nth(BUS_MENU, 0).await?;
     driver.wait_count("[data-test='rules']", 0).await?;
     Ok(())
 }
@@ -920,7 +920,7 @@ pub async fn removing_a_strip_is_asked_about_from_its_menu(
     driver.press_nth("[data-test='add-input']", 0).await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
 
-    driver.press_nth(PORT_TOOLS, 0).await?;
+    driver.context_press_nth(PORT_TOOLS, 0).await?;
     driver
         .find_one_by("[data-test='strip-remove']")
         .await?
@@ -1151,7 +1151,7 @@ pub async fn a_send_strip_keeps_the_controls_an_input_strip_has(
         .wait_count("strip[data-target-type='port']", 1)
         .await?;
 
-    driver.press_nth(PORT_TOOLS, 0).await?;
+    driver.context_press_nth(PORT_TOOLS, 0).await?;
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver.wait_count("[data-test='strip-remove']", 1).await?;
     driver.close_menu().await?;
@@ -1161,7 +1161,7 @@ pub async fn a_send_strip_keeps_the_controls_an_input_strip_has(
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
     driver.wait_count(INPUT_STRIPS, 1).await?;
 
-    driver.press_nth(SEND_TOOLS, 0).await?;
+    driver.context_press_nth(SEND_TOOLS, 0).await?;
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver.wait_count("[data-test='strip-remove']", 1).await?;
 
@@ -1709,7 +1709,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
             .await?;
     }
 
-    driver.press_nth(PORT_MENU, 0).await?;
+    driver.context_press_nth(PORT_MENU, 0).await?;
 
     for test in MOVED.into_iter().chain([METER_TAP]) {
         driver
@@ -1727,17 +1727,29 @@ pub async fn a_strips_settings_are_behind_its_menu(
         .rect()
         .await?;
 
-    let trim = driver.find_one_by("menu .rotary").await?.rect().await?;
+    let menu = driver.find_one_by("menu").await?.rect().await?;
+
+    let left = polarity.x - menu.x;
+    let right = (menu.x + menu.width) - (polarity.x + polarity.width);
 
     ensure!(
-        (polarity.x - trim.x).abs() < 1.0,
-        "the polarity button starts at {} and the trim knob at {}",
-        polarity.x,
-        trim.x
+        (left - right).abs() < 2.0,
+        "the polarity switches are not gathered in the middle: \
+         {left} to their left and {right} to their right"
     );
 
     driver
-        .wait_texts("menu menu-label", ["Polarity", "Levels", "Metered from"])
+        .wait_texts(
+            "menu menu-label",
+            [
+                "Wiring",
+                "Mixers",
+                "Inspect",
+                "Polarity",
+                "Levels",
+                "Metered from",
+            ],
+        )
         .await?;
 
     driver.wait_count("menu separator", 1).await?;
@@ -1858,7 +1870,7 @@ pub async fn a_strips_controls_can_be_reached_by_keyboard(
         })
         .await?;
 
-    driver.press_nth(PORT_MENU, 0).await?;
+    driver.context_press_nth(PORT_MENU, 0).await?;
     driver.wait_count(MENU, 1).await?;
 
     driver.press_key(Key::Down).await?;

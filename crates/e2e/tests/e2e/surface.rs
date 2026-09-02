@@ -517,7 +517,7 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
 
     driver.wait_count(TRIM, 0).await?;
 
-    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.context_press_nth(STRIP_MENU, 0).await?;
     driver.wait_count(TRIM, 1).await?;
 
     let address = driver.find_one_by(TRIM).await?.attr("data-control").await?;
@@ -565,7 +565,7 @@ pub async fn a_right_click_inside_a_menu_leaves_it_standing(
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.context_press_nth(STRIP_MENU, 0).await?;
     driver.wait_count(TRIM, 1).await?;
 
     driver.find_one_by(HEADER).await?.context_click().await?;
@@ -601,7 +601,7 @@ pub async fn a_knob_on_a_surface_says_what_it_is(
     driver.close_menu().await?;
     raise(driver, MIX_TAB).await?;
 
-    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.context_press_nth(STRIP_MENU, 0).await?;
     driver.wait_count(KNOBS, 2).await?;
     let on_strip = driver.find_all_texts(CAPTION).await?;
 
@@ -619,7 +619,7 @@ pub async fn a_knob_on_a_surface_says_what_it_is(
 
     driver.close_menu().await?;
     raise(driver, MIX_TAB).await?;
-    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.context_press_nth(STRIP_MENU, 0).await?;
     driver.wait_count(KNOBS, 2).await?;
     driver.find_all(By::Css(KNOBS)).await?[1]
         .context_click()
@@ -665,7 +665,7 @@ pub async fn the_menu_names_the_control_it_was_opened_over(
     driver.close_menu().await?;
     driver.wait_count(MENU, 0).await?;
 
-    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.context_press_nth(STRIP_MENU, 0).await?;
     driver.wait_count(TRIM, 1).await?;
     driver.find_one_by(TRIM).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
@@ -699,7 +699,7 @@ pub async fn a_knob_is_drawn_to_the_box_it_is_given(
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    driver.press_nth(STRIP_MENU, 0).await?;
+    driver.context_press_nth(STRIP_MENU, 0).await?;
     driver.wait_count(TRIM, 1).await?;
     let on_strip = px(&driver.find_one_by(DIAL).await?.css("width").await?);
 

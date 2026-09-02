@@ -413,14 +413,27 @@ strip-name-drag = { " " }(drag to reorder)
 # The menu holding everything about a strip that is set once and left, so that
 # what stands in the column itself is what a hand goes to while a mix is
 # running.
-strip-menu = Everything else about this strip
-# Its headed sections, in the order they are read: what this strip opens, what is
-# done to what arrives, and where things are read from. The eye and the bin stand
-# after them as one unheaded run — whether the strip is here at all, asked of this
-# mixer and of every mixer — which is where a menu puts what cannot be pressed
-# again to undo it. The first section is unheaded too: it stands directly under
-# the strip's own name, and four rows that each say what they open need nothing
-# above them saying that they open something.
+strip-menu = { " " }(right-click for everything else)
+# Its headed sections, in the order they are read. Settings stands alone and
+# unheaded directly under the strip's own name, being the one row about the strip
+# itself. Then the openers, grouped by the window each opens, because two of them
+# ask the same question and only the answer's shape differs: Wiring goes to the
+# routing matrix, Mixers opens a desk. Then what is done to what arrives, then
+# where things are read from. The eye and the bin stand after a rule as one
+# unheaded pair, which is where a menu puts what cannot be pressed again to undo
+# it.
+#
+# **Wiring and Mixers were one unheaded run of six rows, and it read as a
+# muddle.** "Route in" and "Fed by" both answer *what feeds this strip*; so do
+# "Route out" and "Feeds". Nothing on the row said that the first pair draws the
+# wiring and the second opens a mixer of the strips themselves. The headings say
+# it now, and the rows say *links* where they mean the matrix, so the two pairs
+# no longer read as four ways of asking one thing.
+strip-wiring-title = Wiring
+strip-mixers-title = Mixers
+# Watching MIDI traffic and reading what is stored: neither changes anything, so
+# they are held apart from the rows that do.
+strip-inspect-title = Inspect
 #
 # The two below were one section called "Head of the strip", which named where
 # they sit in the signal rather than what either does — and was only half true,
@@ -438,10 +451,10 @@ strip-config-name = Settings
 # axes. Worded the way the controllers page words its own pair, since it is the
 # same press: the thing is pinned on one axis and what it can meet stands on the
 # other.
-strip-routes-in = Show what feeds this in the routing matrix
-strip-routes-in-name = Route in
-strip-routes-out = Show what this feeds in the routing matrix
-strip-routes-out-name = Route out
+strip-routes-in = Show what feeds this, as links in the routing matrix
+strip-routes-in-name = Links in
+strip-routes-out = Show what this feeds, as links in the routing matrix
+strip-routes-out-name = Links out
 # The other half of that question, on the row under it: what the port is wired to
 # now, and what it asks to be wired to. A rule outlives the device it names, so
 # the case that most wants this is the one where the patchbay has nothing to
@@ -487,8 +500,8 @@ strip-remove-cascade = Removing { $name } takes its routes and its plugin chain 
 strip-receives-name = Fed by
 strip-sends-name = Feeds
 strip-connect-name = Connect
-strip-receives-show = Open a mixer of what feeds this strip
-strip-sends-show = Open a mixer of what this strip feeds
+strip-receives-show = Open a mixer of the strips that feed this one
+strip-sends-show = Open a mixer of the strips this one feeds
 strip-connect-show = Open a mixer of the strips this DCA connects to
 # The same three where that side has nothing on it, drawn and not pressable so
 # that every strip is the same shape. What is on the far side there is the
