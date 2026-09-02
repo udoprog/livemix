@@ -479,6 +479,17 @@ impl SurfaceView {
         }
     }
 
+    /// Nothing stored, nothing wired - what a component with no provider above
+    /// it gets instead of panicking. See `crate::ctx`.
+    pub(crate) fn detached() -> Self {
+        Self::new(
+            Rc::new(SurfaceConfigs::default()),
+            Rc::new(BTreeSet::new()),
+            Callback::noop(),
+            Callback::noop(),
+        )
+    }
+
     pub(crate) fn config(&self, id: SurfaceId) -> SurfaceConfig {
         self.configs.get(id)
     }
