@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use api::{BusId, DcaId, Direction, MixId, PortId, ValueExt};
+use api::{BusId, DcaId, Direction, MixId, PortId, SessionId, ValueExt};
 use musli::{Decode, Encode};
 use yew::prelude::*;
 
@@ -610,6 +610,7 @@ impl MixConfigs {
 #[derive(Clone, PartialEq)]
 pub(crate) struct MixView {
     configs: Rc<MixConfigs>,
+    session: SessionId,
     editing: Rc<BTreeSet<MixViewId>>,
     drag: Option<Drag>,
     set_configs: Callback<MixConfigs>,
@@ -620,6 +621,7 @@ pub(crate) struct MixView {
 impl MixView {
     pub(crate) fn new(
         configs: Rc<MixConfigs>,
+        session: SessionId,
         editing: Rc<BTreeSet<MixViewId>>,
         drag: Option<Drag>,
         set_configs: Callback<MixConfigs>,
@@ -628,6 +630,7 @@ impl MixView {
     ) -> Self {
         Self {
             configs,
+            session,
             editing,
             drag,
             set_configs,
@@ -641,12 +644,21 @@ impl MixView {
     pub(crate) fn detached() -> Self {
         Self::new(
             Rc::new(MixConfigs::default()),
+            SessionId::default(),
             Rc::new(BTreeSet::new()),
             None,
             Callback::noop(),
             Callback::noop(),
             Callback::noop(),
         )
+    }
+
+    /// Which session this is the mixers of, so a window that outlives a join
+    /// can tell a session actually changed under it from a row of its own
+    /// merely coming or going within the one it is still on.
+    #[inline]
+    pub(crate) fn session(&self) -> SessionId {
+        self.session
     }
 
     /// One view's settings.

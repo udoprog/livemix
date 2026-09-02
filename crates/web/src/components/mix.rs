@@ -129,7 +129,13 @@ impl Component for Mix {
         match msg {
             Msg::Redraw => true,
             Msg::SetMixView(view) => {
+                let joined = self.view.session() != view.session();
                 self.view = view;
+
+                if joined {
+                    self.view.ensure(ctx.props().view);
+                }
+
                 true
             }
             Msg::SetL10n(l10n) => {

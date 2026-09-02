@@ -1790,6 +1790,7 @@ impl Component for App {
 
         let mix_view = MixView::new(
             self.mix.clone(),
+            self.session,
             self.editing.clone(),
             self.drag,
             self.onsetmixconfig.clone(),

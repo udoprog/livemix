@@ -488,6 +488,7 @@ fn Bench(props: &BenchProps) -> Html {
 
     let view = MixView::new(
         (*configs).clone(),
+        api::SessionId::default(),
         (*editing).clone(),
         *drag,
         {
