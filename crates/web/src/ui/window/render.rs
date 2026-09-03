@@ -298,7 +298,7 @@ impl WindowManager {
         let joining = matches!(
             self.dock_target,
             Some(DockTarget::Tab { group, .. }) if group == Group::of(id, &ui)
-        ) && tabs.is_none();
+        );
 
         let (class, style) = if ui.maximized {
             (

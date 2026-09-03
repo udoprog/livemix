@@ -3268,6 +3268,14 @@ grid of borrowed controls (`WindowKind::Surface`, `SurfaceId`,
 `components/surface.rs`). A controller is a controller, in prose, in
 identifiers, in l10n keys and in `data-test` attributes.
 
+**One protocol per controller. Settled by the user, repeatedly, and closed.**
+A controller speaks one protocol and every device on it speaks that protocol;
+there is no protocol on a link, on a device or on a connection, and a
+controller half in MCU and half in raw MIDI is not a thing this desk says. An
+interview in August 2026 asked for one and it was not built. **Do not put this
+back on any list, and do not ask about it again** - it has been answered more
+times than it was worth asking.
+
 **There is no `MidiDevice` and no settings MIDI tab.** A row there was a rule
 and a name that nothing on the server read: naming a device wrote an inert row
 and no port appeared anywhere. What replaced it:

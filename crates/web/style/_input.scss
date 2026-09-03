@@ -132,6 +132,10 @@ input[type='range']::-moz-range-thumb {
     &.invalid {
         @include ring($danger-color);
     }
+
+    &.mistake {
+        @include ring($warning-color);
+    }
 }
 
 .segmented > .btn {

@@ -395,11 +395,6 @@ mod tests {
                 "a test hook: `dynamics.rs`'s BAR reads it, which is why \
                  `36a199a4` put it back",
             ),
-            (
-                "mistake",
-                "written on an address that names nothing and styled by \
-                 nothing, so the marking never shows - see D4",
-            ),
         ];
 
         let unaccounted: Vec<&String> = written

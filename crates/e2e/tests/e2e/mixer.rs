@@ -1515,6 +1515,10 @@ pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
         .wait_count(&format!("{SETTINGS} {TAB_GHOST}"), 1)
         .await?;
 
+    driver
+        .wait_count(&format!("{SETTINGS} .window-title{JOINING}"), 1)
+        .await?;
+
     driver.snapshot("tab-drop-offer").await?;
 
     driver

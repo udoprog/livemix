@@ -51,48 +51,11 @@ or opens a group for it. An entry sits here only until it has been read.
 None of these is work. Each is a question that has to be answered before the
 work under it means anything.
 
-- **The controller model: is a protocol per link still wanted?** An interview on
-  2026-08-28 specified **three** links, with a protocol per connection and a port
-  heard by any number of controllers. What got built has **two**, and `AGENTS.md`
-  states it under *A controller, its protocol, and the ports that name it*: a
-  controller carries one `protocol` and no ports at all, and there is no
-  `Connection` type anywhere in `api` or `livemix`.
-
-  **Half of what that interview asked for has since arrived by another route.**
-  `api::Port::controllers` is a **list**, so a port read by more than one
-  controller is expressible today, and the monitor is tested on it. What is still
-  not expressible is **a surface half in MCU and half in raw MIDI**, because the
-  protocol is read off the controller and never off the link or the device.
-
-  So the question is narrow: **is one surface speaking two protocols something
-  this desk should be able to say?** If it is, that is a model change - a
-  protocol on the link, and a matrix cell showing which - and it wants writing as
-  a work item. If it is not, this entry goes.
-- **Should a mistyped address be marked?** `address_field.rs` writes `mistake`
-  on an address that parses cleanly and names nothing - `Standing::Absent`, the
-  one case the field's own tests say is worth marking - and **no rule styles it**,
-  so the marking has never shown. Found 2026-09-03 when the class audit learned to
-  read `then_some`. It is on the allowance list rather than deleted, because the
-  name says what it is for. Give it a colour, or drop the class and accept that
-  the field says nothing about an address that names nothing.
-- **Should the titlebar you would join light up?** `.window-joining` is written,
-  styled (`_window.scss:124`) and **can never render** - the guard that sets it
-  is `&& tabs.is_none()`, and the condition before it is exactly the one that
-  gives the window a tab strip, so the two are mutually exclusive. Proved
-  2026-09-03, while auditing selectors that only ever assert zero. The test
-  that covers this area is
-  called *a titlebar is the drop region and the body is not*, so the highlight
-  reads as intended rather than abandoned. Two ways out: drop the
-  `&& tabs.is_none()` and let the title light during a tab drag, or delete the
-  class and its rule. **Not decided here, because it changes what is on screen
-  during a drag and nobody has seen it either way.**
-- **`.form-hint` shrank inside `.filter-bar`.** `.filter-bar` names 14px and
-  `.form-hint` now names `$text-detail`, a ratio, so a hint inside the bar reads
-  about 11px where it used to read 14px - the same size as the bar's own text.
-  Arguably the improvement and arguably too small to read. Three ways out, in
-  order of preference: leave it, give `.filter-bar` `1em` so the bar stops
-  shrinking its subtree, or give the hint a ratio against the bar. Reaching in
-  with `.filter-bar .form-hint` is ruled out.
+**Empty as of 2026-09-03.** The four that stood here were put to the user and
+answered: an address naming nothing is marked in the warning colour, a titlebar
+you would join lights up, a hint inside a filter bar stays at the smaller size,
+and a controller speaks **one protocol** - which is settled and written into
+`AGENTS.md`, not a question.
 
 ## Operational - the user's to settle
 
@@ -175,7 +138,7 @@ work under it means anything.
   more, which is the workaround and is right on its own terms. **Check the line
   numbers against current master before sending** - the file has moved before.
 - **The MIDI quantum item is half-unblocked.** A control port is linked to its
-  surface and to nothing on the audio side, which is the separate driver group it
+  controller and to nothing on the audio side, which is the separate driver group it
   needs. The other half is a reading of a running system: which group
   `Midi-Bridge` is actually in, and the fact that this machine has
   `clock.force-quantum` set to 64 - which makes the per-node override inert, so
