@@ -27,47 +27,15 @@ the lead writes this file and `AGENTS.md`, and only the lead merges to main.
 
 Provided as written; the lead vets them.
 
-**Empty as of 2026-09-03.** Both entries written during the lead's pass were
-vetted and done the same day: `Block`'s per-render keydown callback (a test
-first, then `ui::press` made one callback for the whole page) and
-`RetiredReason`, which is under *Decisions kept*.
-
 ## Open decisions - the user's, not a worker's
 
 None of these is work. Each is a question that has to be answered before the
 work under it means anything.
 
-- ~~**The controller model: two links or three?**~~ **Settled 2026-09-02.** A
-  controller has **one protocol**, and may have **many devices** connected to it,
-  all speaking that protocol. Written into `AGENTS.md` as the authoritative
-  statement. This unblocks D5.
-
-  **Traced 2026-09-02, and the code already agrees — nothing to change.** The
-  attachment runs through rules on ports, not through the controller:
-
-  - `api::Controller` holds **one** `protocol`, one `control` port and one
-    `mouth`, and carries no rule of its own.
-  - A **rule belongs to a livemix port**, not to a controller, and is a
-    *predicate* (`equals`, `matches`, `any`) rather than a link.
-    `components/rules.rs`'s own module doc says it exactly: *"the rule that says
-    what one channel of one livemix port connects to, and the **ports** it
-    currently reaches"* - plural, and `graph_links` is a collection keyed by
-    `GraphLinkId`.
-
-  So the chain is **many external MIDI nodes -> one rule -> one control port ->
-  one controller -> one protocol**, which is the user's statement exactly. Many
-  devices per controller is supported today and all of them speak that
-  controller's protocol, because the protocol is read off the controller and
-  never off the device or the link.
-
-  What stays retired is the *reverse* relation - one port joined to many
-  controllers - which is what `Connection` was. That is a different claim and
-  nothing here revives it.
-
-- **The controller model (original text follows).** `AGENTS.md`'s *A controller owns
-  its ports* says there are **two** links, that `Connection` is gone, and that
-  anything mentioning a connection type is wrong. What used to stand at the top
-  of this file - *The shape, as settled 2026-08-28* - specified **three**, with a
+- **The controller model.** `AGENTS.md`'s *A controller owns its ports* says
+  there are **two** links, that `Connection` is gone, and that anything
+  mentioning a connection type is wrong. What used to stand at the top of this
+  file - *The shape, as settled 2026-08-28* - specified **three**, with a
   per-connection protocol and a port heard by any number of controllers. The code
   agrees with `AGENTS.md`: `api::Controller` carries one `protocol`, one
   `control` and one `mouth`, and there is no `Connection` type anywhere in `api`
@@ -98,18 +66,6 @@ work under it means anything.
   `&& tabs.is_none()` and let the title light during a tab drag, or delete the
   class and its rule. **Not decided here, because it changes what is on screen
   during a drag and nobody has seen it either way.**
-- **Should a danger row's glyph be red?** `menu-item.danger` set `--icon-color`
-  on the *row*, but `.icon` declares `--icon-color` on itself, and a custom
-  property set on an element beats the value it would inherit - so it never
-  reached the glyph, whatever the comment beside it claimed. `5d0d4144` removed
-  the dead declaration and kept the rendering exactly as it was, on the grounds
-  that changing a colour nobody asked about is not a refactor. The removed
-  comment said the row "says so in its text, in its glyph and under the hand",
-  which reads like it was meant to be red and never was. If it is wanted, add
-  `danger` to the glyph's classes at the five sites - `confirm.rs`, `strip.rs`'s
-  `plugin-menu-remove`, `control_menu.rs`'s `control-remove`, `routing.rs`'s
-  `routing-line-remove`, and `strip::MenuRow::danger` - since `.icon.danger`
-  already paints it.
 - **`.form-hint` shrank inside `.filter-bar`.** `.filter-bar` names 14px and
   `.form-hint` now names `$text-detail`, a ratio, so a hint inside the bar reads
   about 11px where it used to read 14px - the same size as the bar's own text.
@@ -117,111 +73,6 @@ work under it means anything.
   order of preference: leave it, give `.filter-bar` `1em` so the bar stops
   shrinking its subtree, or give the hint a ratio against the bar. Reaching in
   with `.filter-bar .form-hint` is ruled out.
-- ~~**A labelled button in a menu row is shorter than the icon-only ones beside
-  it.**~~ **Not a decision after all - fixed 2026-09-02 as D11.** The framing
-  here was wrong: it offered a `min-height` on `.lane-item` or dropping the
-  test's invariant, and called it a design call. Neither was needed. The cause
-  was `.fill`, which is `flex: 1` with a zero basis and so grows along the
-  parent's main axis: `lane-menu-import` alone sat in a bare `<menu-group>`, a
-  column, where the basis becomes vertical and the button collapses to its own
-  line height. Every other button using `.fill` sits in `row([...])`. Moving it
-  there was the whole fix, and `row([...])` was already the established pattern
-  two lines below. **A design call was on offer only because the mechanism had
-  not been read** - see the `.fill` entry in `AGENTS.md`'s Conventions.
-
-**Checked 2026-09-02 so this is a yes/no rather than the start of a search.**
-The idiom already exists and already works: `class="icon exclamation-triangle
-danger"` is written directly on the glyph at `main.rs:2701` and
-`midi_mappings.rs:451`, so saying yes extends a live pattern rather than
-introducing one. That is also the glyph D8's own selector targets, which is why
-D8 did not have to wait on this.
-
-Why it is five sites and not one: `MenuItem` already puts `danger` on the
-`<menu-item>` row itself (`ui/menu_item.rs:59`), but the glyph is passed in as a
-child by the caller, so the row cannot reach it. Confirmed callers are
-`strip.rs:2321`, `control_menu.rs:370` and `routing.rs:2492`, plus `confirm.rs`
-and `strip::MenuRow`. The separate `menu_item` helper in `context_menu.rs:201`
-does build its own glyph (`classes!("icon", "menu-glyph", icon)`), so that path
-is one change covering all of its callers.
-
-**Decided 2026-09-02: yes, make them red.** So this is no longer a decision, it
-is the work described above - `danger` on the glyph at `confirm.rs`,
-`strip.rs`'s `plugin-menu-remove`, `control_menu.rs`'s `control-remove`,
-`routing.rs`'s `routing-line-remove` and `strip::MenuRow::danger`, plus the
-cheaper `context_menu.rs:201` path where the helper builds its own glyph and one
-change covers every caller.
-
-## Phases, and who has what
-
-**Every phase is finished as of 2026-09-03 and the table is gone with them.**
-There are no workers standing; re-establishing them is `/livemix-team`. What the
-arrangement was worth, for whoever sets one up again:
-
-- **Split by crate** - browser to one worker, server and the wire to another.
-  Two sessions editing one crate is how the collisions recorded in `AGENTS.md`
-  happened, and a third worker had no lane of its own precisely because the
-  split has only two sides; it took items the other two were not holding, checked
-  for file overlap first.
-- **One item at a time**, handed over when the last is reported. A worker is not
-  handed a phase. **Clear your context between items** - the reasons are in
-  `/livemix-team`, and the short version is that a finished item's context is
-  re-sent on every request for the rest of the session.
-- **The e2e suite is the lead's**, and it wants the main checkout: a worktree has
-  no submodules, so `trunk build` fails there and the suite cannot run at all.
-  A worker-written browser test, or a rename touching l10n, arrives unverified by
-  construction. Run it before merging, or merge knowing that - but decide, rather
-  than assume a green `cargo test -p web` means anything about the browser.
-
-## Live state
-
-**2026-09-03, end of the lead's pass. Everything is green and there are no
-workers standing.**
-
-| suite | result |
-|---|---|
-| `cargo test -p e2e` | 273 passed, 0 failed |
-| `cargo test -p livemix` | 615 passed, 0 failed |
-| `cargo test -p web` | 251 passed, 0 failed |
-| `cargo test -p api` | 174 passed, 0 failed |
-| `cargo check --workspace --all-targets` | clean, no warnings |
-| `cargo fmt --check` | quiet |
-
-`cli` is excluded from the sweep and run on its own when the tree is quiet - it
-hangs under load, which is upstream and written up under *Operational*.
-
-**The standing rule this section exists for: re-run before re-diagnosing.** On
-2026-09-02 this file carried a list of 24 failures; when the suite was finally
-re-run, 21 of them had been fixed by commits that landed after the run which
-recorded them, and nobody had asked the suite since. **A stale failure list reads
-exactly like a live one.** The run that produced a failure list is part of the
-finding, because a list read a day later describes a tree that no longer exists.
-
-**One flake was found and it was not a flake.** `settings::a_set_aside_take_is_put_back_onto_a_lane`
-passed alone and failed in two of four full runs, which read as load until the
-captured output named the assertion: the restored take's row had not left the
-list. The desk answers that request off a blocking task, so the browser's
-immediate re-ask of the list was being answered before the file had moved. It is
-`Global::when_done` now, and the rule is in `AGENTS.md`. **A test that passes
-alone and fails in the suite is worth the capture rather than the shrug.**
-
-## Refactoring
-
-**Empty as of 2026-09-03.** Groups A to D held the year's refactoring queue and
-every item in them has landed or been closed; what each was worth is under
-*Decisions kept*, and what each did is `git log`. The grouping was worth having
-and is worth rebuilding when there is a queue again - **A** for a rule
-`AGENTS.md` states that the tree does not keep, **B** for files big enough that
-two items touching them serialize, **C** for guards that catch the next one
-rather than reading for it, **D** for defects whose diagnosis is already done.
-
-Two notes from the survey that outlived their items. **Prefer naming a function
-to citing a line**: a merge that adds or removes a `use` shifts every number
-below it, and A1 did that across 63 files at once, which made every line number
-in this file wrong on one afternoon. And **count by parsing, not by grepping**:
-skipping whole `#[cfg(test)]` items rather than stopping at the first one, and
-resolving SCSS `&-suffix` nesting, changed two of this survey's answers
-materially - the browser's panic count went from about thirty-five to
-seventy-four.
 
 ## Decisions kept, so nobody re-litigates them
 
@@ -763,6 +614,29 @@ seventy-four.
   had written the A1 sweep and was reporting from that context; worker 2 traced
   the bounds. Trace it, do not defer to whoever touched it last.
 
+- **Re-run before re-diagnosing.** On 2026-09-02 this file carried a list of 24
+  failures; when the suite was finally re-run, 21 of them had been fixed by
+  commits that landed after the run which recorded them, and nobody had asked the
+  suite since. **A stale failure list reads exactly like a live one.** The run
+  that produced a failure list is part of the finding, because a list read a day
+  later describes a tree that no longer exists.
+
+- **A test that passes alone and fails in the suite is worth the capture rather
+  than the shrug.** `settings::a_set_aside_take_is_put_back_onto_a_lane` passed
+  alone and failed in two of four full runs, which read as load until the
+  captured output named the assertion: the restored take's row had not left the
+  list. The desk answers that request off a blocking task, so the browser's
+  immediate re-ask of the list was being answered before the file had moved. It
+  is `Global::when_done` now, and the rule is in `AGENTS.md`.
+
+- **Name a function rather than cite a line, and count by parsing rather than
+  grepping.** Two notes that outlived the refactoring queue they came from. A
+  merge that adds or removes a `use` shifts every number below it, and one sweep
+  did that across 63 files at once, which made every line number in this file
+  wrong on one afternoon. And skipping whole `#[cfg(test)]` items rather than
+  stopping at the first one, and resolving SCSS `&-suffix` nesting, changed two
+  of that survey's answers materially - the browser's panic count went from about
+  thirty-five to seventy-four.
 - **The mappings window's filter stays unstored.** *(2026-08-31)* It lasts as
   long as the window does. A longer life means giving `WindowKind::Midi` a
   payload, and a window's kind is its *identity*, so a filtered and an unfiltered
@@ -797,82 +671,36 @@ seventy-four.
 
 ## Operational - the user's to settle
 
-- ~~**An unaccounted worktree, `context-menu-rework`.**~~ **Resolved 2026-09-02:
-  it is gone.** Neither `git worktree list` nor `git branch` knows the name any
-  more, and the item recorded it as having no commits ahead and only
-  generated-file diffs, so nothing was lost with it. Nothing to do.
+- **Two of the user's own branches are still standing, and one is a live
+  question.** Found 2026-09-02, checked again 2026-09-03. Both read **2 ahead,
+  207 behind**, so whatever is done with either is a replay onto a tree that has
+  moved a long way, not a merge.
 
-- **Three of the user's own branches carry unmerged work, and none is on this
-  list.** Found 2026-09-02 while checking the above. All authored by the user,
-  none merged, and each has real commits rather than stray diffs:
+  - **`worktree-routing-tweaks` is the question.** Two commits - *Say what a line
+    carries, and reach a rule from the line it holds*, *Stand a turned line's
+    press at the foot of its band* - and it conflicts in `routing.rs` and
+    `en-US.ftl`, which is a single-writer file. **Read 2026-09-02, and the
+    collision is positional rather than semantic**: the branch adds
+    `toolbar-rules`, `window-rules-device`, `routing-line-rules` and
+    `routing-line-rules-device` and removes the four `routing-empty*` strings and
+    `graph-carried`, none of which the sends and feeds work touched, and its
+    `routing.rs` work is in `probes`, `Line` and the `Component for Routing`
+    impl, which that work mostly read rather than wrote. Two writers in one file,
+    not two edits to one string. **Whether it is finished, abandoned or still in
+    progress is the user's to say.**
+  - **`worktree-cut-tool` is settled: superseded, and it wants deleting rather
+    than merging.** Agreed with the user 2026-09-02. Its two commits are dated
+    **29 August**; main's razor arrived **30 August** as `c9c8e5ed`, *"Show where
+    the razor would cut while it is being aimed"*, which previews the cut while
+    aiming. The branch is the earlier draft of work that was subsequently
+    finished and landed.
 
-  | branch | ahead | what |
-  |---|---|---|
-  | `worktree-cut-tool` | 2 | *Cut takes with a razor rather than only at the playhead*, *Let the razor cut from the ruler too* |
-  | `worktree-routing-tweaks` | 2 | *Say what a line carries, and reach a rule from the line it holds*, *Stand a turned line's press at the foot of its band* |
-  | ~~`help-watch-midi`~~ | - | **Merged and deleted 2026-09-03**; its one commit was already on main as `52a61d56` |
+  **The lesson from mapping its conflicts, which was wasted effort**:
+  `git diff main...branch` (three dots) shows what happened *on the branch since
+  it diverged*, so the razor read as something the branch **added**. Both sides
+  had it. `git diff main..branch` (two dots) would have shown that at once.
+  **Three-dot answers "what happened here", not "what would this bring".**
 
-  Last touched three to four days ago. **This is the user's to settle, not a
-  worker's**: whether each is finished and wants merging, abandoned, or still
-  in progress.
-
-  **Checked again 2026-09-03, and only `worktree-routing-tweaks` is still a
-  live question.** `help-watch-midi` is gone with the worktrees. `worktree-cut-tool`
-  is settled below as superseded and wants deleting rather than merging. Both
-  survivors read **2 ahead, 207 behind**, so whatever is done with them is a
-  replay onto a tree that has moved a long way, not a merge.
-
-  **All three already conflict with `main`, and it is not the day's merges that
-  did it** - checked both ways, they conflicted against `690d9f00` before any of
-  today's work landed. But two of them are getting harder by the hour, which is
-  the reason this is worth reading now rather than later:
-
-  - **`help-watch-midi` is the cheap one and is not really a conflict.** Its only
-    clash is `crates/web/assets/help/40-midi.md`, which `11b1f6cf` ("Rewrite the
-    manual to be less ass", 2026-09-01) **renamed** to `60-midi.md` - the 40 slot
-    is now `40-effects.md`. So the branch's one commit, *Say how to watch a
-    channel's MIDI traffic*, wants replaying onto the new filename. Its content
-    is probably still wanted; nothing about it has been superseded.
-  - ~~**`worktree-cut-tool`**~~ **- superseded, abandon it. Settled with the user
-    2026-09-02.** Its two commits are dated **29 August**; main's razor arrived
-    **30 August** as `c9c8e5ed`, *"Show where the razor would cut while it is
-    being aimed"*, and was already in the tree at this session's first commit.
-    Main's version is the later, more developed one - it previews the cut while
-    aiming, which the branch predates. The branch is the earlier draft of work
-    that was subsequently finished and landed.
-
-    **The lead's rescue map for it was wasted effort built on a misreading**, and
-    the mistake is worth naming: `git diff main...branch` (three dots) shows what
-    happened *on the branch since it diverged*, so the razor read as something the
-    branch **added**. Both sides had it. `git diff main..branch` (two dots) would
-    have shown that at once. **Three-dot answers "what happened here", not "what
-    would this bring".**
-
-  - **The conflict analysis and hunk map for `worktree-cut-tool` are gone with
-    it.** They were written when the branch looked like unmerged work that needed
-    replaying across B4's split; it turned out to be a superseded draft, so
-    mapping its sixteen hunks was effort spent on a question that had already
-    been answered by the tree. Kept only as the note above, and as the reason to
-    check two-dot before three-dot next time.
-
-  - **`worktree-routing-tweaks` conflicts in `routing.rs` and `en-US.ftl`**,
-    which are E1's two main surfaces - and `en-US.ftl` is a single-writer file.
-
-    **Read 2026-09-02, and this is less alarming than it first looked.** The
-    branch's `en-US.ftl` work is about *rules*: it adds `toolbar-rules`,
-    `window-rules-device`, `routing-line-rules`, `routing-line-rules-device`, and
-    removes the four `routing-empty*` strings and `graph-carried`. **None of those
-    is a key E1 touches** - E1 rewrites `mix-group-sends`/`mix-group-receives`
-    and the `strip-sends`/`strip-receives` names. So the collision is positional
-    rather than semantic: two writers in one file, not two edits to one string.
-
-    Its `routing.rs` work is likewise in `probes`, `Line`, and the `Component for
-    Routing` impl, whereas **E1 mostly reads `routing.rs` rather than writing
-    it** - E1f copies `filter_bar`'s shape into the mixer's own bar, and its
-    writes are in `mix.rs` and `mix_view.rs`. So the earlier warning here
-    overstated the overlap: these two can very likely proceed in either order,
-    provided only one of them is in `en-US.ftl` at a time, which is the rule for
-    that file anyway.
 - **`crates/cli`'s server tests hang, and the loop is not ours.** Two of three,
   intermittently, under load. Measured on the hung process: **400 CPU ticks in
   four seconds, one core flat out** - a busy loop, not a deadlock, which is why
