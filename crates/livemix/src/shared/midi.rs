@@ -227,51 +227,88 @@ impl SharedState<'_> {
             .unwrap_or_default()
     }
 
-    /// Make every controller the ports it owns, and unmake the one it stopped
-    /// asking for.
+    /// Make every controller the ports it is reached through, and unmake the one
+    /// it stopped asking for. **Nothing is written back onto the controller**:
+    /// the port carries the join, so this pass has one representation to move
+    /// rather than two to keep in step.
     pub(crate) fn reconcile_controller_ports(&self) {
         let subscribed = self.subscribed_controllers();
 
         for (id, held) in self.controllers() {
-            let mut moved = held.clone();
+            let ears = self.ports_of(id, Direction::Input);
+            let mouths = self.ports_of(id, Direction::Output);
 
             if subscribed.contains(&id) {
-                for port in held.ports() {
+                for port in ears.into_iter().chain(mouths) {
                     self.retire_port(port);
                 }
 
-                moved.control = None;
-                moved.mouth = None;
-            } else {
-                if !self.has_midi_port(held.control, Direction::Input) {
-                    moved.control =
-                        Some(self.add_port(Direction::Input, api::Kind::Mono, Signal::Midi));
-                }
-
-                match held.feedback {
-                    true if !self.has_midi_port(held.mouth, Direction::Output) => {
-                        moved.mouth =
-                            Some(self.add_port(Direction::Output, api::Kind::Mono, Signal::Midi));
-                    }
-                    false => {
-                        if let Some(mouth) = held.mouth {
-                            self.retire_port(mouth);
-                        }
-
-                        moved.mouth = None;
-                    }
-                    _ => {}
-                }
-
-                self.name_controller_ports(id, &moved);
+                continue;
             }
 
-            if moved != held
-                && let Some(payload) = moved.encode()
-            {
-                self.restate_config(Controller::key(id), payload);
+            if ears.is_empty() {
+                let ear = self.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
+                self.join_port_to(ear, id);
             }
+
+            match held.feedback {
+                true if mouths.is_empty() => {
+                    let mouth = self.add_port(Direction::Output, api::Kind::Mono, Signal::Midi);
+                    self.join_port_to(mouth, id);
+                }
+                false => {
+                    for mouth in mouths {
+                        self.retire_port(mouth);
+                    }
+                }
+                _ => {}
+            }
+
+            self.name_controller_ports(id, &held);
         }
+    }
+
+    /// Say that this port is one of a controller's, which is the whole of what
+    /// makes it one.
+    pub(crate) fn join_port_to(&self, port: PortId, controller: ControllerId) {
+        let mut controllers = self
+            .ports()
+            .lock()
+            .get(&port)
+            .map(|port| port.controllers.clone())
+            .unwrap_or_default();
+
+        if controllers.contains(&controller) {
+            return;
+        }
+
+        controllers.push(controller);
+        controllers.sort();
+
+        let ids = controllers
+            .iter()
+            .map(|id| id.to_string())
+            .collect::<Vec<_>>();
+
+        let Some(value) = api::value_of(&ids) else {
+            return;
+        };
+
+        self.restate_port_config(port, ConfigField::Controller.key(), value);
+    }
+
+    /// The ports one controller is reached through on one side of the desk.
+    pub(crate) fn ports_of(&self, controller: ControllerId, direction: Direction) -> Vec<PortId> {
+        let mut ports = self
+            .ports()
+            .lock()
+            .values()
+            .filter(|port| port.direction == direction && port.controllers.contains(&controller))
+            .map(|port| port.id)
+            .collect::<Vec<_>>();
+
+        ports.sort();
+        ports
     }
 
     /// Say on a controller's ports what the controller is called and what colour
@@ -280,7 +317,12 @@ impl SharedState<'_> {
         let name = api::Value::from(held.label(id));
         let style = held.style();
 
-        for port in held.ports() {
+        let ports = self
+            .ports_of(id, Direction::Input)
+            .into_iter()
+            .chain(self.ports_of(id, Direction::Output));
+
+        for port in ports {
             self.restate_port_config(port, ConfigField::Name.key(), name.clone());
 
             for field in [ConfigField::Color, ConfigField::TextColor] {
@@ -293,12 +335,13 @@ impl SharedState<'_> {
         }
     }
 
-    /// Every port some controller names, whichever side it is on and whether or
-    /// not the desk has drawn it yet.
+    /// Every port some controller is read through, whichever side it is on.
     pub(crate) fn controller_ports(&self) -> HashSet<PortId> {
-        self.controllers()
-            .into_iter()
-            .flat_map(|(_, held)| held.ports().collect::<Vec<_>>())
+        self.ports()
+            .lock()
+            .values()
+            .filter(|port| !port.controllers.is_empty())
+            .map(|port| port.id)
             .collect()
     }
 
@@ -317,51 +360,14 @@ impl SharedState<'_> {
 
     /// Take a controller's ports off the desk, because the controller is going.
     pub(crate) fn retire_controller_ports(&self, controller: ControllerId) {
-        let held = self
-            .config()
-            .lock()
-            .get(&Controller::key(controller))
-            .and_then(Controller::decode);
+        let ports = self
+            .ports_of(controller, Direction::Input)
+            .into_iter()
+            .chain(self.ports_of(controller, Direction::Output));
 
-        let Some(held) = held else {
-            return;
-        };
-
-        for port in held.ports() {
+        for port in ports {
             self.retire_port(port);
         }
-    }
-
-    /// Write a controller row that came from a client, keeping the ports this
-    /// desk drew for it.
-    pub(crate) fn set_controller_config(&self, id: ControllerId, value: api::Value) {
-        let key = Controller::key(id);
-
-        let held = self.config().lock().get(&key).and_then(Controller::decode);
-
-        let Some((mut incoming, held)) = Controller::decode(&value).zip(held) else {
-            self.set_config(key, value);
-            return;
-        };
-
-        incoming.control = held.control;
-        incoming.mouth = held.mouth;
-
-        if let Some(payload) = incoming.encode() {
-            self.set_config(key, payload);
-        }
-    }
-
-    /// Whether this is a MIDI port of the desk, facing the way it should.
-    fn has_midi_port(&self, port: Option<PortId>, direction: Direction) -> bool {
-        let Some(port) = port else {
-            return false;
-        };
-
-        self.ports()
-            .lock()
-            .get(&port)
-            .is_some_and(|port| port.direction == direction && port.signal.is_midi())
     }
 
     /// Every control port on this desk: what a controller is heard on, and what a
@@ -402,27 +408,37 @@ impl SharedState<'_> {
         self.owned_ports(Direction::Output)
     }
 
-    /// Every port some controller owns, on one side of the desk.
+    /// Every port some controller is read through, on one side of the desk.
     fn owned_ports(&self, direction: Direction) -> Vec<PortId> {
         let mut ports = self
-            .controllers()
-            .into_iter()
-            .filter_map(|(_, held)| held.side(direction))
+            .ports()
+            .lock()
+            .values()
+            .filter(|port| port.direction == direction && !port.controllers.is_empty())
+            .map(|port| port.id)
             .collect::<Vec<_>>();
 
         ports.sort();
-        ports.dedup();
-
-        let held = self.ports().lock();
-        ports.retain(|id| held.contains_key(id));
         ports
     }
 
-    /// Which controller reads what arrives on one port, and how it reads it.
+    /// Which controllers read what arrives on one port, and how each reads it.
+    /// **A field read on the port**, where it used to be a scan over every
+    /// controller asking each whether the port was one of its own.
     pub(crate) fn controllers_of(&self, port: PortId) -> Vec<(ControllerId, MidiProtocol)> {
+        let Some(controllers) = self
+            .ports()
+            .lock()
+            .get(&port)
+            .map(|port| port.controllers.clone())
+        else {
+            return Vec::new();
+        };
+
         self.controllers()
             .into_iter()
-            .filter_map(|(id, held)| Some((id, held.protocol_of(port)?)))
+            .filter(|(id, _)| controllers.contains(id))
+            .map(|(id, held)| (id, held.protocol))
             .collect()
     }
 
@@ -439,10 +455,9 @@ impl SharedState<'_> {
             return Vec::new();
         };
 
-        held.side(Direction::Output)
-            .filter(|port| self.ports().lock().contains_key(port))
-            .map(|port| (port, held.protocol))
+        self.ports_of(controller, Direction::Output)
             .into_iter()
+            .map(|port| (port, held.protocol))
             .collect()
     }
 
@@ -597,7 +612,9 @@ pub(crate) mod testing {
         (id, ear)
     }
 
-    /// Make a controller owning these ports, and answer what it is called.
+    /// Make a controller read through these ports, and answer what it is called.
+    /// A port that is not on the desk is put there: the join lives on the port
+    /// now, so there has to be one to carry it.
     pub(crate) fn own(
         state: &SharedState<'_>,
         protocol: MidiProtocol,
@@ -609,13 +626,23 @@ pub(crate) mod testing {
         let held = Controller {
             protocol,
             feedback: mouth.is_some(),
-            control,
-            mouth,
             ..Controller::default()
         };
 
         if let Some(payload) = held.encode() {
             state.set_config(Controller::key(id), payload);
+        }
+
+        for (port, direction) in control
+            .map(|port| (port, Direction::Input))
+            .into_iter()
+            .chain(mouth.map(|port| (port, Direction::Output)))
+        {
+            if state.ports().lock().contains_key(&port) {
+                state.join_port_to(port, id);
+            } else {
+                state.add_controller_port(port, direction, id);
+            }
         }
 
         id
@@ -989,12 +1016,10 @@ mod tests {
         );
     }
 
-    /// **A restored controller keeps the port the database gave it.** The boot
-    /// path used to re-add these ports from the controller row; it does not have
-    /// to, because a port is a stored row of its own and `from_config` has
-    /// already brought it back by the time controllers are read. What this
-    /// guards is that reconcile then leaves it alone rather than minting a
-    /// second one - see A6.
+    /// **A restored controller keeps the port the database gave it.** A port is a
+    /// stored row of its own and says which controllers read it, so a restart
+    /// hands the join back with the port. What this guards is that reconcile
+    /// then leaves it alone rather than minting a second ear - see A6.
     #[test]
     fn a_stored_controller_port_survives_a_restart() {
         let mut config = crate::config::Config::default_desk();
@@ -1008,18 +1033,14 @@ mod tests {
         stored.signal = Signal::Midi;
         stored.order = 17;
         stored.name = String::from("Ear");
-        config.ports.push(stored);
 
         let id = ControllerId::new(0x55);
-
-        let held = Controller {
-            control: Some(port),
-            ..Controller::default()
-        };
+        stored.controllers = vec![id];
+        config.ports.push(stored);
 
         config
             .config
-            .insert(Controller::key(id), held.encode().unwrap());
+            .insert(Controller::key(id), Controller::default().encode().unwrap());
 
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -1047,7 +1068,11 @@ mod tests {
         );
     }
 
-    /// **A client cannot say what a controller's ports are.**
+    /// **A client cannot say what a controller's ports are** - and now it could
+    /// not if it tried, the row having nothing about ports left in it. The guard
+    /// stays because the pass that follows a client's write is still free to get
+    /// it wrong: writing the row and reconciling used to make a second pair and
+    /// orphan the first.
     #[test]
     fn a_stale_row_cannot_take_a_controllers_ports_away() {
         let config = crate::config::Config::new();
@@ -1055,7 +1080,7 @@ mod tests {
         let state = shared.shared();
 
         let id = ControllerId::new(0x55);
-        state.set_controller_config(id, Controller::default().encode().unwrap());
+        state.set_config(Controller::key(id), Controller::default().encode().unwrap());
         state.reconcile_controller_ports();
 
         let ears = state.control_ports();
@@ -1066,7 +1091,7 @@ mod tests {
             ..Controller::default()
         };
 
-        state.set_controller_config(id, stale.encode().unwrap());
+        state.set_config(Controller::key(id), stale.encode().unwrap());
         state.reconcile_controller_ports();
 
         assert_eq!(
@@ -1147,10 +1172,9 @@ mod tests {
         state.reconcile_controller_ports();
 
         let named = state
-            .controllers()
-            .into_iter()
-            .find(|&(held, _)| held == bare)
-            .and_then(|(_, held)| held.control)
+            .ports_of(bare, Direction::Input)
+            .first()
+            .copied()
             .unwrap();
 
         assert_eq!(

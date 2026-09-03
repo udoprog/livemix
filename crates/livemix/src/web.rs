@@ -960,6 +960,7 @@ async fn handler(
             order: p.order,
             kind: p.kind,
             signal: p.signal,
+            controllers: p.controllers.clone(),
             gain: p.state.gain,
             trim: p.trim,
             polarity: p.polarity,
@@ -2028,7 +2029,7 @@ impl ws::Handler for MyHandler {
                 match request.scope {
                     api::ConfigScope::Global => match api::Controller::id_of(&request.key) {
                         Some(id) => {
-                            shared.set_controller_config(id, request.value);
+                            shared.set_config(api::Controller::key(id), request.value);
                             shared.reconcile_controller_ports();
                         }
                         None => shared.set_config(request.key, request.value),

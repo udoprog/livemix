@@ -95,6 +95,7 @@ impl Config {
             kind: Kind::Stereo,
             signal: Signal::Audio,
             style: Style::default(),
+            controllers: Vec::new(),
             name: String::from("main"),
             gain: 1.0,
             trim: 1.0,
@@ -124,6 +125,7 @@ impl Config {
                 kind: Kind::Stereo,
                 signal: Signal::Audio,
                 style,
+                controllers: Vec::new(),
                 name: format!("Ch {}", i + 1),
                 gain: 1.0,
                 trim: 1.0,
@@ -226,6 +228,7 @@ pub(crate) struct Port {
     pub(crate) kind: Kind,
     pub(crate) signal: Signal,
     pub(crate) style: Style,
+    pub(crate) controllers: Vec<api::ControllerId>,
     pub(crate) name: String,
     pub(crate) gain: f32,
     pub(crate) trim: f32,
@@ -273,6 +276,14 @@ impl Port {
                 if let Some(midi) = value.as_i64() {
                     self.midi = MidiMeter::from_stored(midi);
                 }
+            }
+            ConfigField::Controller => {
+                self.controllers = value
+                    .decode::<Vec<String>>()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|id| id.parse().ok())
+                    .collect();
             }
             ConfigField::Device => {
                 if let Some(device) = value.as_bool()
@@ -374,6 +385,7 @@ impl Port {
         );
 
         port.outputs = self.outputs.iter().map(|(&to, &o)| (to, o)).collect();
+        port.controllers = self.controllers.clone();
         port.desktop = self.desktop;
         port.device = self.device;
         port.midi = self.midi;

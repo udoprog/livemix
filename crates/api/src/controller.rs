@@ -3,7 +3,7 @@
 use musli::{Decode, Encode};
 
 use crate::{
-    Color, ConfigField, ConfigKey, ConfigScope, ControllerId, PortId, Value, ValueExt, is_default,
+    Color, ConfigField, ConfigKey, ConfigScope, ControllerId, Value, ValueExt, is_default,
 };
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
@@ -16,7 +16,7 @@ use crate::{
 /// the desk that this controller does not own and must not adopt. The rows read as
 /// nothing and the controllers are made again, which is the reading an
 /// unrecognized row already gets everywhere else here.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// What a connection speaks.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -81,14 +81,11 @@ struct Stored<'de> {
     protocol: MidiProtocol,
     #[musli(default, skip_encoding_if = is_default)]
     feedback: bool,
-    #[musli(default, skip_encoding_if = is_default)]
-    control: Option<&'de str>,
-    #[musli(default, skip_encoding_if = is_default)]
-    mouth: Option<&'de str>,
 }
 
-/// One controller: what it is called, what it looks like, and the ports it
-/// owns.
+/// One controller: what it is called, what it looks like, and how it is read.
+/// **It does not name its ports**; a port names the controllers that read it,
+/// so there is one place the join is written and nothing to keep in step.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Controller {
     pub name: Option<String>,
@@ -98,8 +95,6 @@ pub struct Controller {
     pub advertise: bool,
     pub protocol: MidiProtocol,
     pub feedback: bool,
-    pub control: Option<PortId>,
-    pub mouth: Option<PortId>,
 }
 
 impl Controller {
@@ -124,19 +119,6 @@ impl Controller {
         }
     }
 
-    /// The port on one side of this controller.
-    pub fn side(&self, direction: crate::Direction) -> Option<PortId> {
-        match direction {
-            crate::Direction::Input => self.control,
-            crate::Direction::Output => self.mouth,
-        }
-    }
-
-    /// Every port this controller owns, in no particular order.
-    pub fn ports(&self) -> impl Iterator<Item = PortId> + '_ {
-        self.control.into_iter().chain(self.mouth)
-    }
-
     /// What this controller is drawn in, as the same [`Style`](crate::Style) a
     /// port carries.
     pub fn style(&self) -> crate::Style {
@@ -147,14 +129,6 @@ impl Controller {
     /// has given it one.
     pub fn label(&self, id: ControllerId) -> String {
         self.name.clone().unwrap_or_else(|| id.to_string())
-    }
-
-    /// How this controller reads one of its ports, or `None` for a port that is
-    /// not one of them.
-    pub fn protocol_of(&self, port: PortId) -> Option<MidiProtocol> {
-        self.ports()
-            .any(|held| held == port)
-            .then_some(self.protocol)
     }
 
     /// Read one back, or `None` for a row this build cannot understand.
@@ -173,15 +147,10 @@ impl Controller {
             advertise: stored.advertise,
             protocol: stored.protocol,
             feedback: stored.feedback,
-            control: stored.control.and_then(|port| port.parse().ok()),
-            mouth: stored.mouth.and_then(|port| port.parse().ok()),
         })
     }
 
     pub fn encode(&self) -> Option<Value> {
-        let control = self.control.map(|port| port.to_string());
-        let mouth = self.mouth.map(|port| port.to_string());
-
         crate::value_of(&Stored {
             version: VERSION,
             name: self.name.as_deref(),
@@ -191,16 +160,12 @@ impl Controller {
             advertise: self.advertise,
             protocol: self.protocol,
             feedback: self.feedback,
-            control: control.as_deref(),
-            mouth: mouth.as_deref(),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::Direction;
-
     use super::*;
 
     fn controller() -> Controller {
@@ -212,75 +177,16 @@ mod tests {
             advertise: true,
             protocol: MidiProtocol::Mcu,
             feedback: true,
-            control: Some(PortId::new(0x1f)),
-            mouth: Some(PortId::new(0x2c)),
         }
     }
 
-    /// **A controller survives being written down and read back**, its ports and
-    /// all. The ports are the part that matters: they are what the desk made
-    /// for it, and one that did not round-trip would be a desk that makes a
-    /// second pair on every restart and leaves the first standing.
+    /// **A controller survives being written down and read back.** What it is -
+    /// its name, its colours, the protocol it is read in - is all its row holds
+    /// now; the ports it is reached through are named by the ports themselves.
     #[test]
     fn a_controller_round_trips_through_its_row() {
         let value = controller().encode().unwrap();
         assert_eq!(Controller::decode(&value), Some(controller()));
-    }
-
-    /// **A controller whose ports have not been made yet is still a controller.** One
-    /// is made on its own page and the desk draws its ports on the next pass,
-    /// so the state between those two moments has to survive being written down
-    /// — and a desk that dropped it would lose the name somebody had just
-    /// typed.
-    #[test]
-    fn a_controller_with_no_ports_yet_is_still_one() {
-        let held = Controller {
-            control: None,
-            mouth: None,
-            ..controller()
-        };
-
-        let value = held.encode().unwrap();
-        assert_eq!(Controller::decode(&value), Some(held));
-    }
-
-    /// **Which side a port is on is a fact about the controller**, now that the
-    /// controller owns it. It used to be the port's own direction, looked up
-    /// against the desk, because a controller named ports somebody else had made.
-    #[test]
-    fn a_controllers_sides_are_its_own_two_ports() {
-        let held = controller();
-
-        assert_eq!(held.side(Direction::Input), Some(PortId::new(0x1f)));
-        assert_eq!(held.side(Direction::Output), Some(PortId::new(0x2c)));
-
-        let deaf = Controller {
-            feedback: false,
-            mouth: None,
-            ..controller()
-        };
-
-        assert_eq!(deaf.side(Direction::Output), None);
-        assert_eq!(deaf.ports().count(), 1);
-    }
-
-    /// **A controller that does not own a port at all is not a controller that reads
-    /// it rawly.** A raw port is one it reads and finds nothing in; a port it
-    /// does not own is one whose messages are none of its business, and a
-    /// caller that confused the two would decode every MIDI port on the
-    /// machine.
-    #[test]
-    fn a_port_it_does_not_own_has_no_protocol() {
-        let held = controller();
-
-        assert_eq!(
-            held.protocol_of(PortId::new(0x1f)),
-            Some(MidiProtocol::Mcu),
-            "its own control port is read in its own protocol"
-        );
-
-        assert_eq!(held.protocol_of(PortId::new(0x2c)), Some(MidiProtocol::Mcu));
-        assert_eq!(held.protocol_of(PortId::new(0x99)), None);
     }
 
     /// A row from a build this one does not understand reads as nothing, which
@@ -297,8 +203,6 @@ mod tests {
             advertise: false,
             protocol: MidiProtocol::Raw,
             feedback: false,
-            control: None,
-            mouth: None,
         })
         .unwrap();
 
@@ -312,28 +216,24 @@ mod tests {
     fn a_controller_with_no_protocol_is_raw() {
         assert_eq!(MidiProtocol::default(), MidiProtocol::Raw);
 
-        let port = PortId::new(0x1f).to_string();
-
         let value = crate::value_of(&Stored {
             version: VERSION,
-            name: None,
+            name: Some("Minilab"),
             color: Color::EMPTY,
             text_color: Color::EMPTY,
             order: 0,
             advertise: false,
             protocol: MidiProtocol::default(),
             feedback: false,
-            control: Some(port.as_str()),
-            mouth: None,
         })
         .unwrap();
 
         let held = Controller::decode(&value).unwrap();
 
         assert_eq!(
-            held.control,
-            Some(PortId::new(0x1f)),
-            "the port was dropped, so what follows means nothing"
+            held.name.as_deref(),
+            Some("Minilab"),
+            "the row was not read at all, so what follows means nothing"
         );
 
         assert_eq!(held.protocol, MidiProtocol::Raw);

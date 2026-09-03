@@ -48,6 +48,11 @@ pub struct PortUpdatedEvent {
     pub kind: Kind,
     #[musli(default)]
     pub signal: Signal,
+    /// The controllers that read this port, where it is one a MIDI surface is
+    /// reached through. **A port may be read by more than one** - each reads
+    /// what crosses it in its own protocol.
+    #[musli(default)]
+    pub controllers: Vec<ControllerId>,
     pub gain: f32,
     pub trim: f32,
     pub polarity: Polarity,

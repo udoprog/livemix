@@ -724,14 +724,15 @@ mod tests {
         let held = api::Controller {
             advertise: true,
             feedback: true,
-            control: Some(ear),
-            mouth: Some(mouth),
             ..api::Controller::default()
         };
 
         if let Some(payload) = held.encode() {
             state.set_config(api::Controller::key(same), payload);
         }
+
+        state.join_port_to(ear, same);
+        state.join_port_to(mouth, same);
 
         state.set_driving(machine, &[same]);
 

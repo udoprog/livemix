@@ -41,11 +41,21 @@ pub(crate) fn controllers_of(
     global: &Global,
     port: PortId,
 ) -> Vec<(ControllerId, Controller, MidiProtocol)> {
+    let Some(read_by) = global
+        .ports()
+        .borrow()
+        .get(&port)
+        .map(|port| port.controllers.clone())
+    else {
+        return Vec::new();
+    };
+
     controllers(global)
         .into_iter()
-        .filter_map(|(id, held)| {
-            let protocol = held.protocol_of(port)?;
-            Some((id, held, protocol))
+        .filter(|(id, _)| read_by.contains(id))
+        .map(|(id, held)| {
+            let protocol = held.protocol;
+            (id, held, protocol)
         })
         .collect()
 }
@@ -65,24 +75,46 @@ pub(crate) fn is_connected(global: &Global, port: PortId) -> bool {
     owner(global, port).is_some()
 }
 
-/// Every port every controller owns, as one set.
+/// Every port some controller is read through, as one set. **Asked of the
+/// ports**, which is where the join is written: a controller's row says what it
+/// is, and a port says which controllers read it.
 pub(crate) fn owned_ports(global: &Global) -> HashSet<PortId> {
-    controllers(global)
-        .into_iter()
-        .flat_map(|(_, held)| held.ports().collect::<Vec<_>>())
+    global
+        .ports()
+        .borrow()
+        .values()
+        .filter(|port| !port.controllers.is_empty())
+        .map(|port| port.id)
         .collect()
 }
 
-/// Which controller owns one port, if any does.
+/// Which controller owns one port, taking the first where more than one reads
+/// it - what is drawn on a port is a colour and a name, and it can only carry
+/// one of each.
 pub(crate) fn owner(global: &Global, port: PortId) -> Option<(ControllerId, Controller)> {
+    let read_by = global
+        .ports()
+        .borrow()
+        .get(&port)
+        .map(|port| port.controllers.clone())?;
+
     controllers(global)
         .into_iter()
-        .find(|(_, held)| held.ports().any(|held| held == port))
+        .find(|(id, _)| read_by.contains(id))
 }
 
-/// The port a controller owns on one side of the desk.
-pub(crate) fn side(held: &Controller, direction: Direction) -> Option<PortId> {
-    held.side(direction)
+/// The port a controller is reached through on one side of the desk.
+pub(crate) fn side(global: &Global, id: ControllerId, direction: Direction) -> Option<PortId> {
+    let ports = global.ports().borrow();
+
+    let mut found = ports
+        .values()
+        .filter(|port| port.direction == direction && port.controllers.contains(&id))
+        .map(|port| port.id)
+        .collect::<Vec<_>>();
+
+    found.sort();
+    found.into_iter().next()
 }
 
 /// What to call a controller, wherever one is named without its row in hand.
@@ -718,7 +750,7 @@ impl Controllers {
                     onchange={link.callback(move |protocol| Msg::SetProtocol(id, protocol))} />
                 <div class="entity-actions">
                     <div class="segmented">
-                        if let Some(control) = side(&held, Direction::Input) {
+                        if let Some(control) = side(&self.global, id, Direction::Input) {
                             <button
                                 type="button"
                                 class="btn"
@@ -741,7 +773,7 @@ impl Controllers {
                             </button>
                         }
 
-                        if let Some(feedback) = side(&held, Direction::Output) {
+                        if let Some(feedback) = side(&self.global, id, Direction::Output) {
                             <button
                                 type="button"
                                 class="btn"
@@ -1079,14 +1111,8 @@ pub(crate) struct ControllerMetersProps {
 pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
     let global = use_ctx::<Global>();
 
-    let held = controllers(&global)
-        .into_iter()
-        .find(|&(id, _)| id == props.controller)
-        .map(|(_, held)| held)
-        .unwrap_or_default();
-
     let ears = |direction| {
-        side(&held, direction)
+        side(&global, props.controller, direction)
             .map(SampleSource::Port)
             .into_iter()
             .collect::<Vec<_>>()

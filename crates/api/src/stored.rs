@@ -124,8 +124,6 @@ mod tests {
                 advertise: true,
                 protocol: MidiProtocol::Mcu,
                 feedback: true,
-                control: Some(PortId::new(0x1f)),
-                mouth: Some(PortId::new(0x2c)),
             },
             Controller::encode,
             Controller::decode,

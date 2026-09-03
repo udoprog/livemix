@@ -500,11 +500,6 @@ impl<'a> SharedState<'a> {
         self.set_config_inner(key, value, self.origin);
     }
 
-    /// Store a row the desk decided on, and tell everybody.
-    pub(crate) fn restate_config(&self, key: ConfigKey, value: Value) {
-        self.set_config_inner(key, value, ChannelId::NONE);
-    }
-
     fn set_config_inner(&self, key: ConfigKey, value: Value, origin: ChannelId) {
         {
             let mut config = self.inner.config.lock();

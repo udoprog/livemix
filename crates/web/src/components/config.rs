@@ -507,7 +507,7 @@ impl Component for Config {
             }
         });
 
-        let controller_fields = self.controller(ctx).map(|(_, held)| {
+        let controller_fields = self.controller(ctx).map(|(controller, held)| {
             let protocol = self.setting(
                 "config-protocol",
                 self.l10n.text("config-protocol-hint"),
@@ -582,7 +582,7 @@ impl Component for Config {
             let ports = self.global.ports().borrow();
 
             let side = |direction: Direction| {
-                let id = controllers::side(&held, direction)?;
+                let id = controllers::side(&self.global, controller, direction)?;
                 let port = ports.get(&id)?;
 
                 let joined = self.joined_to(id, direction, port.kind.channels());
@@ -636,7 +636,7 @@ impl Component for Config {
             };
 
             let wire = |direction: Direction| {
-                let id = controllers::side(&held, direction)?;
+                let id = controllers::side(&self.global, controller, direction)?;
                 let open_windows = self.open_windows.clone();
 
                 Some(Callback::from(move |_: MouseEvent| {

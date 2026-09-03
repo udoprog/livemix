@@ -155,6 +155,7 @@ pub struct Application<F = Pending<Exit>> {
     graph: (Vec<api::GraphNode>, Vec<api::GraphPort>),
     midi: Vec<(api::PortId, Vec<u8>)>,
     controllers: Vec<(api::ControllerId, api::Controller)>,
+    controller_ports: Vec<(api::PortId, api::Direction, api::ControllerId)>,
     midi_mappings: Vec<(api::MidiBindingId, api::MidiMapping)>,
     midi_live: Option<tokio::sync::mpsc::Receiver<(api::PortId, Vec<u8>)>>,
     realtime: bool,
@@ -183,6 +184,7 @@ impl Application {
             graph: (Vec::new(), Vec::new()),
             midi: Vec::new(),
             controllers: Vec::new(),
+            controller_ports: Vec::new(),
             midi_mappings: Vec::new(),
             midi_live: None,
             audio_backend: None,
@@ -289,16 +291,25 @@ impl Application {
         self
     }
 
-    /// The controllers this desk answers to, written before anything arrives -
-    /// **and the ports they name are made here too**, because a controller
-    /// handed in this way names ports that were never in a running desk and so
-    /// are in no `ports` row. Only tests supply controllers; a desk's own come
-    /// back from the database with their ports.
+    /// The controllers this desk answers to, written before anything arrives.
     pub fn with_controllers(
         mut self,
         controllers: Vec<(api::ControllerId, api::Controller)>,
     ) -> Self {
         self.controllers = controllers;
+        self
+    }
+
+    /// **The ports those controllers are reached through**, said separately
+    /// because a controller does not name its ports: a port names the
+    /// controllers that read it. A desk's own ports come back from the database
+    /// already saying so, so only a controller handed in from outside - which is
+    /// to say a test - needs its ports made for it here.
+    pub fn with_controller_ports(
+        mut self,
+        ports: Vec<(api::PortId, api::Direction, api::ControllerId)>,
+    ) -> Self {
+        self.controller_ports = ports;
         self
     }
 
@@ -346,6 +357,7 @@ where
             graph: self.graph,
             midi: self.midi,
             controllers: self.controllers,
+            controller_ports: self.controller_ports,
             midi_mappings: self.midi_mappings,
             midi_live: self.midi_live,
             realtime: self.realtime,
@@ -409,22 +421,17 @@ where
             }
 
             for (id, held) in &self.controllers {
-                for (port, direction) in [
-                    (held.control, api::Direction::Input),
-                    (held.mouth, api::Direction::Output),
-                ] {
-                    if let Some(port) = port {
-                        shared
-                            .shared()
-                            .add_port_with_id(port, direction, api::Signal::Midi);
-                    }
-                }
-
                 if let Some(payload) = held.encode() {
                     shared
                         .shared()
                         .set_config(api::Controller::key(*id), payload);
                 }
+            }
+
+            for &(port, direction, controller) in &self.controller_ports {
+                shared
+                    .shared()
+                    .add_controller_port(port, direction, controller);
             }
 
             shared.shared().reconcile_controller_ports();

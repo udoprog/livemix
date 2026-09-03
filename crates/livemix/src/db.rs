@@ -2251,6 +2251,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             channel: Channel::default(),
             kind: Kind::Unknown,
             style: Style::default(),
+            controllers: Vec::new(),
             name: String::new(),
             gain: 1.0,
             trim: 1.0,

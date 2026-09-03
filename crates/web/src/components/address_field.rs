@@ -76,6 +76,7 @@ mod tests {
             kind: Kind::Mono,
             signal: Signal::Audio,
             style: Style::default(),
+            controllers: Vec::new(),
             analyze: false,
             meter: Insertion::default(),
             trim: 1.0,

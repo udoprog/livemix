@@ -638,6 +638,7 @@ impl Component for App {
                         order,
                         kind,
                         signal,
+                        controllers,
                         gain,
                         trim,
                         polarity,
@@ -657,6 +658,7 @@ impl Component for App {
                                 let port = e.into_mut();
 
                                 if port.direction == direction
+                                    && port.controllers == controllers
                                     && port.order == order
                                     && port.kind == kind
                                     && port.analyze == analyze
@@ -675,6 +677,7 @@ impl Component for App {
                                 let moved = port.order != order;
 
                                 port.direction = direction;
+                                port.controllers = controllers;
                                 port.order = order;
                                 port.kind = kind;
                                 port.analyze = analyze;
@@ -698,6 +701,7 @@ impl Component for App {
                                     kind,
                                     signal,
                                     style: api::Style::default(),
+                                    controllers,
                                     analyze,
                                     meter,
                                     trim,

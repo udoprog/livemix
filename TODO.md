@@ -235,19 +235,16 @@ tree is quietest.
 workers at once: `crates/web/src/components/tracks.rs` (A3 and ~~B4~~, both worker
 1) and `crates/web/locales/en-US.ftl`.
 
-**Where this stands, 2026-09-03, end of the lead's pass.** Three items are open
-and **not one of them is waiting on code**:
+**Where this stands, 2026-09-03, end of the lead's pass.** Two items are open
+and **neither is waiting on code**:
 
 - **A3** - every file that draws on the meter frame has been done. What is left
   is the varying half, and the item's own rule says measure first: it wants **a
   browser profile over a metering desk**, which is the user's machine to take.
-- **A6** - blocked on a **question for the user**, written up under the item: may
-  a port be read by more than one controller? The reversal cannot be written
-  until that is answered, and the answer is not a worker's to give.
 - **D2** - parked by its own instruction: **reopen on a fresh sighting**. D13 very
   likely closed it and nobody can prove that without one.
 
-D5 closed and was pruned the same day. Everything else on this list is under
+A6 and D5 both closed and were pruned the same day. Everything else on this list is under
 *Open decisions* or *Operational*, which are the user's.
 
 **Not assigned to anybody, and why.** The four open decisions above are the
@@ -422,199 +419,6 @@ C4's deletion of `set_plugin_insertion` pulled everything below it in
 size was wrong by the same cause. **Re-grep before acting on a
 line number here**, and prefer naming the function: a name survives a merge and a
 number does not.
-
-- **A6. A controller should not name its ports; its ports should name it.**
-  *(unowned, medium, model change - raised by the user 2026-09-02)* Today
-  `api::Controller` holds `control: Option<PortId>` and `mouth: Option<PortId>`,
-  and the ports exist separately in the ports collection. **The same fact is
-  written in two places**, and everything awkward about controller ports follows
-  from keeping them agreeing.
-
-  **The evidence that this is worth doing is in `AGENTS.md` already, as two
-  recorded bugs that are both synchronisation bugs:**
-
-  - `reconcile_controller_ports` exists to make sure every controller has its
-    control port, has a mouth exactly when `feedback` asks, and that a port whose
-    controller has gone goes with it. That is a whole pass whose only job is
-    keeping two representations in step.
-  - `set_controller_config` **has to keep the stored `control` and `mouth`** when
-    a browser row arrives, because a browser writes the row it holds and that row
-    says "no ports" before the desk's assignment reaches it. Without the special
-    case the reconcile pass made a **second pair and orphaned the first**. There
-    is a regression test named for it,
-    `a_stale_row_cannot_take_a_controllers_ports_away`. That bug class exists
-    only because a browser can clobber a field the server owns.
-
-  And `controllers_of(port)` (`shared/midi.rs:422`) is a **scan over every
-  controller** asking each "is this yours?", because the fact only points one way.
-
-  **The shape.** A controller is bidirectional and a port is not, so they cannot
-  be one-to-one - the `Controller` row still has to exist for name, colour, order,
-  protocol and `feedback`, and for a controller that has no ports yet. **What
-  moves is the reference**: ports gain `controller: Option<ControllerId>`, the two
-  `Option<PortId>` fields go, and the controller's ports become a lookup over
-  ports rather than a stored pair. `controllers_of` becomes a field read.
-
-  **Check before committing to it:** whether anything needs a controller's port
-  identity *before* the port exists, since that is the one thing the current
-  direction gives for free.
-
-  **The gating question is answered, 2026-09-03: nothing needs a controller's
-  port identity before the port exists.** Every reader of `control`/`mouth` was
-  traced, and each one is asking a question a lookup answers just as well:
-
-  - `reconcile_controller_ports` reads them only through
-    `has_midi_port(held.control, Direction::Input)`, which is *"does my control
-    port still exist"*. Reversed, that is *"is there an input MIDI port pointing
-    at me"* - a scan of ports rather than a stored name, and no worse.
-  - `held.ports()` at `midi.rs:239` is iterated to retire them when a controller
-    goes; likewise a lookup.
-  - `name_controller_ports(id, &moved)` names them from the controller, which
-    reverses to iterating the ports that point at it.
-  - `controllers_of` has exactly three callers - `state/ports.rs:353`,
-    `midi.rs:71` and one test - and all three become a field read.
-  - The browser never reads either field. The `.control` hits in `crates/web`
-    are all a MIDI control *address* or a method of that name; not one is
-    `api::Controller::control`.
-
-  **And `set_controller_config` collapses entirely**, which is the strongest
-  argument for the change. Its whole body is `incoming.control = held.control;
-  incoming.mouth = held.mouth;` around a `set_config` - it exists only to stop a
-  client clobbering two fields the server owns. Take the fields off the wire row
-  and there is nothing to clobber, so `a_stale_row_cannot_take_a_controllers_
-  ports_away` stops guarding a bug that can happen and starts guarding one that
-  cannot be expressed.
-
-  **The one cost to weigh, since it is not free.** `api::Port` gains a
-  `controller: Option<ControllerId>`, so every stored port row changes shape.
-  That is covered by the standing decision that stored setups are dropped rather
-  than migrated, but it does mean this lands as a version bump and a desk that
-  forgets its layout, which is a thing to do deliberately rather than notice
-  afterwards.
-
-  **Correction, same day: the gating question's answer is *yes*, and the entry
-  above is wrong.** Something does need a controller's port identity before the
-  port exists, and it is the boot restore. `application.rs:408-418` walks the
-  stored controllers and calls `add_port_with_id(port, direction, Signal::Midi)`
-  for each of `held.control` and `held.mouth` - **the controller row is how those
-  two ports are persisted at all.** Ports are otherwise runtime state; nothing
-  else writes their ids down.
-
-  The trace above was of `shared/midi.rs`, and every reader *there* really does
-  reduce to a lookup. It simply was not the whole set of readers, and the one it
-  missed is the one the question was about. **Written down because the mistake is
-  instructive**: "who reads this field" was answered from the module that owns
-  the field, and the caller that mattered was in the crate's startup path.
-
-  **What that does to the item.** Reversing the reference means the port needs
-  its own stored row - carrying at least its id and its controller - because a
-  port id has to survive a restart: stored routing crossings and graph links name
-  desk ports by id, so letting the control port take a fresh id each boot would
-  quietly drop whatever was routed to it. So A6 is not "move a field"; it is
-  "give ports persistence, then move the field". **That is a bigger item than
-  the one written above, and it should be re-scoped before anybody starts.**
-
-  **Re-scoped 2026-09-03, and the correction above is itself wrong: ports
-  already have a stored row.** The premise it rests on - that ports are runtime
-  state nothing writes down - does not survive a look at the schema:
-
-  - `migrations/0000-00-00-00-initial.sql` declares `CREATE TABLE ports (id
-    INTEGER PRIMARY KEY, direction, signal)`, with `port_config` beside it for
-    every keyed field. `db.rs`'s `port_ops` writes both for **every** port in
-    shared state, with nothing filtering `Signal::Midi` out, and `select_ports`
-    reads them all back.
-  - `Shared::from_config` builds the ports map straight from `config.ports`,
-    and it runs in `Application::run` **before** the controller loop that the
-    correction was written about. So by the time that loop runs, the control
-    port has already been restored under its own id.
-
-  **So the gating question's answer is "no" after all**, and A6 is the item it
-  originally was: move the reference onto the port, drop `control`/`mouth`, and
-  `set_controller_config` collapses with them.
-
-  **And the boot loop is not merely redundant.** `add_port_with_id` builds a
-  *fresh* `Port` and `insert`s it over whatever key it is given, so for each
-  controller port it discards what the database just restored - name, order,
-  kind, channel - and re-notifies every `ConfigField::PORT`, which writes the
-  defaults back. What comes back is only what something else derives:
-  `reconcile_controller_ports` re-names and re-colours a controller's ports
-  from the controller, so the name and the style return; the stored **order**
-  does not. That is the shape of the whole item in one place - the same fact
-  kept twice, and the copy winning over the original.
-
-  **Tried on the same day, and the run corrected the reading: the boot loop
-  stays.** Deleting it turned 13 of the 32 `midi::` e2e tests red at once.
-  `Application::with_controllers` has **exactly one caller in the tree - the e2e
-  harness** - and the controllers it hands in name fixed port ids (`KEYS`,
-  `PADS`, `SURFACE`) that were never in a running desk and so are in no `ports`
-  row. The loop is what brings those into existence, and the seeded MIDI traffic
-  is addressed to them. So the loop is **the harness's port seeding**, not a
-  restore: a desk's own controllers come back from the database with their ports
-  and never reach it, because `main.rs` never calls `with_controllers` at all.
-  Said on the method now, since nothing at the call site suggests it makes ports.
-
-  **What that leaves of the correction above.** Its conclusion was right and its
-  reason was wrong. Something does need a controller's port identity before the
-  port exists - but it is a *supplied* controller, not a restored one, and the
-  cost is not "give ports persistence" because ports already have it. **A6 is
-  the item it was originally written as.**
-
-  **Attempted 2026-09-03, and stopped on a blocker neither the item nor either
-  correction saw: a port may be read by more than one controller.** That is not
-  an accident of the code; it is written down and tested.
-  `shared/monitor.rs`'s `a_port_two_controllers_read_is_written_down_twice` says
-  it in its own words - *"A port may be joined to as many controllers as somebody
-  gives it and each reads what crosses it its own way, so a message is written
-  down once for each - and a line written against the port could not have said
-  which of them read it."* That sentence is the reason the MIDI log's subject is
-  the controller rather than the port, and `controllers_of` returns a `Vec` for
-  the same reason.
-
-  **So `controller: Option<ControllerId>` on the port cannot hold the model.**
-  The reversal needs either a list on the port or a join of its own, and both are
-  a different item from the one written here. **This is the question to put to
-  the user before anybody writes code**: is many-controllers-to-one-port a
-  capability livemix keeps, or is it a property of the model that nothing but a
-  test has ever used? Nothing in the product reaches it - a controller's ports
-  are minted for it by `reconcile_controller_ports`, and
-  `set_controller_config` stops a browser from naming a port at all - so it may
-  well be free to give up. But it is the user's to give up, and the monitor's
-  design leans on it.
-
-  **How far the attempt got, and why none of it was kept.** A port carrying its
-  own `controller` was plumbed end to end - `PortUpdatedEvent`, `shared::Port`,
-  `config::Port`, the browser's mirror, and a `port_config` key, which needs no
-  migration because the `ports` table keeps its three columns. Then
-  `controllers_of` and `owned_ports` were moved onto it, which turned the eleven
-  `shared::monitor` tests red and surfaced the blocker. **The whole of it was
-  reverted rather than left in**: a port that carries a copy of the fact with
-  nothing reading it is the same fact in two places, which is the defect this
-  item exists to remove. What the attempt is worth is written here instead.
-
-  **Two things for whoever takes it, once that question is answered:**
-
-  1. **Reverse the reference**: `controller: Option<ControllerId>` on the port,
-     `control`/`mouth` go, `controllers_of` becomes a field read,
-     `set_controller_config` collapses, and
-     `a_stale_row_cannot_take_a_controllers_ports_away` stops guarding a bug
-     that can be expressed. The stored side is a column or a keyed field on
-     `ports`, which already exists - not a new table. It is still a schema
-     change under the standing decision that stored setups are dropped rather
-     than migrated, so it lands as a version bump.
-  2. **Give the harness a way to seed a controller's ports**, because that is
-     what `with_controllers` is really for and the reversed model has to keep
-     doing it. `add_port_with_id` is `pub(crate)`, so the seeding has to stay
-     inside `Application`; what changes is that it writes the port's
-     `controller` rather than the controller's `control`.
-
-  **One thing landed from this pass**, in `shared/midi.rs`:
-  `a_stored_controller_port_survives_a_restart` builds a `Config` holding a MIDI
-  port at order 17 and a controller naming it, and asserts that `from_config`
-  plus `reconcile_controller_ports` keeps that id, that order, and mints nothing.
-  It is the property step 1 has to preserve. Checked against
-  `add_port_with_id` standing in for the boot loop, where the order comes back
-  **6** instead of 17 - which is also the demonstration that the loop clobbers a
-  restored port, should it ever be pointed at one.
 
 - **A3. Amortize the per-frame views.** *(unowned, medium, the performance ask)*
   This is the item the new `AGENTS.md` section was written for. A view on the
@@ -926,6 +730,42 @@ done and would be cheap to pick up.
   separates this cause from any other.
 
 ## Decisions kept, so nobody re-litigates them
+
+- **A port names the controllers that read it, not the other way round.** A6,
+  finished 2026-09-03 and pruned. `api::Controller` no longer carries
+  `control`/`mouth`; a port carries `controllers`, and every question that used
+  to be a scan over every controller asking *"is this port one of yours?"* is a
+  field read on the port. `set_controller_config` is gone - it existed only to
+  stop a browser clobbering two fields the server owned, and there is nothing
+  left to clobber - and so is `restate_config`, which existed to write the
+  reconcile pass's answer back onto the controller row.
+
+  **The cardinality is the part the item got wrong, twice.** It specified
+  `controller: Option<ControllerId>` on the port, and a first attempt reverted on
+  discovering that a port may be read by **many** controllers - written down and
+  tested in `shared/monitor.rs`, and the reason the MIDI log's subject is the
+  controller rather than the port. That looked like a question for the user, and
+  it was not: a list on the port expresses the model exactly, loses nothing, and
+  needed no decision.
+  **A blocker that is really a wrong assumption in the specification is worth
+  one more look before it is escalated.**
+
+  **What has to be said separately now.** A controller handed to
+  `Application::with_controllers` - only tests do this - names ports that were
+  never in a running desk, so its ports come in beside it through
+  `with_controller_ports`. A desk's own ports come back from the database already
+  saying which controllers read them, which is why the boot path needs nothing.
+
+  **A controller can no longer name a port that does not exist.** That is a real
+  loss of expressiveness and it cost eleven monitor tests, all of which were
+  joining a controller to a port id that had no row; the test helper puts the
+  port on the desk now, which is what a desk actually holds. Nothing in the
+  product relied on it: MIDI arrives on ports the desk has.
+
+  **Stored controller rows are dropped**, the row version having gone from 2 to
+  3 - so a desk that had controllers configured will draw them fresh, with their
+  ports made for them again by the reconcile pass. That is the standing decision
+  on stored setups applied deliberately rather than noticed afterwards.
 
 - **A set-aside take is named by a list of its own.** D5, finished 2026-09-03
   and pruned. A retired recording is named by the `removed/` list and by nothing

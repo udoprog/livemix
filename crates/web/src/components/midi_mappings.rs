@@ -658,7 +658,7 @@ impl MidiMappings {
             return None;
         }
 
-        if held.side(api::Direction::Input).is_none() {
+        if controllers::side(&self.global, mapping.controller, api::Direction::Input).is_none() {
             return Some("midi-deaf-unjoined");
         }
 

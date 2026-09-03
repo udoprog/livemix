@@ -1201,6 +1201,13 @@ impl Session {
                 _ => Vec::new(),
             },
         )
+        .with_controller_ports(
+            match (setup.mcu, setup.controllers || setup.midi || setup.mapped) {
+                (true, _) => Self::mcu_controller_ports(),
+                (_, true) => Self::controller_ports(),
+                _ => Vec::new(),
+            },
+        )
         .with_live_midi(midi_rx)
         .with_serve_dir(dist::dist().expect("the frontend was built once for this run"))
         .with_shutdown(async move {
@@ -1414,7 +1421,6 @@ impl Session {
             api::Controller {
                 name: Some("Surface".to_owned()),
                 protocol: api::MidiProtocol::Mcu,
-                control: Some(Self::SURFACE),
                 ..api::Controller::default()
             },
         )]
@@ -1422,16 +1428,34 @@ impl Session {
 
     /// The controllers the seeded traffic arrives on: one per seeded port.
     fn controllers() -> Vec<(api::ControllerId, api::Controller)> {
-        let owning = |name: &str, port| api::Controller {
+        let named = |name: &str| api::Controller {
             name: Some(name.to_owned()),
             protocol: api::MidiProtocol::Raw,
-            control: Some(port),
             ..api::Controller::default()
         };
 
         vec![
-            (Self::CONTROLLER, owning("Keys", Self::KEYS)),
-            (Self::PAD_CONTROLLER, owning("Pads", Self::PADS)),
+            (Self::CONTROLLER, named("Keys")),
+            (Self::PAD_CONTROLLER, named("Pads")),
+        ]
+    }
+
+    /// **The ports those controllers are heard on.** A controller does not name
+    /// its ports; a port names the controllers that read it, so the two lists
+    /// are given separately and the desk joins them.
+    fn mcu_controller_ports() -> Vec<(api::PortId, api::Direction, api::ControllerId)> {
+        vec![(
+            Self::SURFACE,
+            api::Direction::Input,
+            Self::SURFACE_CONTROLLER,
+        )]
+    }
+
+    /// The same for the two raw controllers the seeded traffic arrives on.
+    fn controller_ports() -> Vec<(api::PortId, api::Direction, api::ControllerId)> {
+        vec![
+            (Self::KEYS, api::Direction::Input, Self::CONTROLLER),
+            (Self::PADS, api::Direction::Input, Self::PAD_CONTROLLER),
         ]
     }
 

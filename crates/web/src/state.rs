@@ -483,6 +483,9 @@ pub(crate) struct Port {
     pub(crate) kind: Kind,
     pub(crate) signal: Signal,
     pub(crate) style: Style,
+    /// The controllers that read this port, where it is one a MIDI surface is
+    /// reached through.
+    pub(crate) controllers: Vec<api::ControllerId>,
     pub(crate) analyze: bool,
     pub(crate) meter: Insertion,
     pub(crate) trim: f32,
@@ -4814,6 +4817,7 @@ mod tests {
                 kind: Kind::Mono,
                 signal: Signal::Audio,
                 style: Style::default(),
+                controllers: Vec::new(),
                 analyze: false,
                 meter: Insertion::default(),
                 trim: 1.0,

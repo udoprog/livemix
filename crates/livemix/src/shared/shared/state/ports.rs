@@ -57,6 +57,10 @@ pub struct Port {
     pub(crate) kind: Kind,
     pub(crate) signal: Signal,
     pub(crate) style: Style,
+    /// The controllers that read this port. **A list, because a port may be
+    /// joined to as many as somebody gives it**, and each reads what crosses it
+    /// in its own protocol.
+    pub(crate) controllers: Vec<api::ControllerId>,
     pub(crate) state: State,
     pub(crate) trim: f32,
     pub(crate) polarity: Polarity,
@@ -138,6 +142,7 @@ impl Port {
             kind,
             signal,
             style,
+            controllers: Vec::new(),
             analyze,
             meter_insertion,
             monitor,
@@ -185,6 +190,13 @@ impl Port {
             ConfigField::Device if self.signal.is_midi() => false,
             ConfigField::Device => set_flag(&mut self.device, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
+            ConfigField::Controller => match read_controllers(value) {
+                controllers if controllers != self.controllers => {
+                    self.controllers = controllers;
+                    true
+                }
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -198,11 +210,37 @@ impl Port {
             ConfigField::Desktop => return flag_config(self.desktop),
             ConfigField::Device => return flag_config(self.device),
             ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
+            ConfigField::Controller => return controllers_config(&self.controllers),
             _ => return None,
         };
 
         Some(Value::from(value))
     }
+}
+
+/// A port's controllers, as the one value its row keeps them in. Written as the
+/// ids' own text so a row is readable, and absent where there are none.
+fn controllers_config(controllers: &[api::ControllerId]) -> Option<Value> {
+    if controllers.is_empty() {
+        return None;
+    }
+
+    let ids = controllers
+        .iter()
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>();
+
+    api::value_of(&ids)
+}
+
+/// The same, read back. A row this build cannot make sense of leaves the port
+/// with no controllers rather than with half of them.
+fn read_controllers(value: &Value) -> Vec<api::ControllerId> {
+    let Some(ids) = value.decode::<Vec<String>>() else {
+        return Vec::new();
+    };
+
+    ids.iter().filter_map(|id| id.parse().ok()).collect()
 }
 
 impl<'a> SharedState<'a> {
@@ -258,6 +296,23 @@ impl<'a> SharedState<'a> {
         port_id
     }
 
+    /// **Add a MIDI port under a chosen identifier and say whose it is.** Only a
+    /// controller handed to the application at startup needs this: a desk's own
+    /// ports come back from the database already saying which controllers read
+    /// them.
+    pub(crate) fn add_controller_port(
+        &self,
+        id: PortId,
+        direction: api::Direction,
+        controller: api::ControllerId,
+    ) {
+        self.add_port_with_id(id, direction, Signal::Midi);
+
+        if let Some(value) = controllers_config(&[controller]) {
+            self.set_port_config(id, ConfigField::Controller.key(), value);
+        }
+    }
+
     /// Add a port under an identifier the caller chose.
     pub(crate) fn add_port_with_id(
         &self,
@@ -305,10 +360,10 @@ impl<'a> SharedState<'a> {
         self.set_port_config_inner(port_id, key, value, self.origin);
     }
 
-    /// Store one the desk decided on, and tell everybody; the port-shaped half of
-    /// [`SharedState::restate_config`]. A controller's ports are named after it,
-    /// and the browser that renamed it must not be the one place the name does
-    /// not land.
+    /// Store one the desk decided on, and tell everybody, where the desk rather
+    /// than a browser decided it. A controller's ports are named after it, and
+    /// the browser that renamed it must not be the one place the name does not
+    /// land.
     pub(crate) fn restate_port_config(&self, port_id: PortId, key: ConfigKey, value: Value) {
         self.set_port_config_inner(port_id, key, value, ChannelId::NONE);
     }

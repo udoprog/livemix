@@ -1564,6 +1564,14 @@ Amortize to the greatest degree possible. What that means in practice:
   47 function components and 120 `Callback::from` sites against three `use_memo`
   and no `use_callback` at all, so assume this is costing rather than that it is
   not.
+- **A port names the controllers that read it.** `api::Controller` says what a
+  controller *is* - its name, colours, protocol, whether it is told back - and
+  nothing about ports; `api::Port` carries `controllers`, a **list**, because a
+  port may be joined to as many controllers as somebody gives it and each reads
+  what crosses it in its own protocol. Ask the port, never scan the controllers.
+  A controller supplied at startup (only tests do this) has its ports made for it
+  by `Application::with_controller_ports`; a desk's own come back from the
+  database already saying so. See A6 under *Decisions kept* in `TODO.md`.
 - **The playhead rides on the samples packet, so a window that draws it redraws
   on the meter frame by construction.** `SamplesBody` carries `transport`
   alongside the levels, and `app.rs` absorbs it into `GlobalTransport` **without**
