@@ -52,15 +52,6 @@ how it is kept. And a field that is additive and defaults costs nothing and
 contorts nothing. What belongs here is a design bent to fit a row that was
 already written.
 
-- [ ] **`RoutingEnd` spells a port as a bare id** because that is all an axis
-      could name back when it was two `PortId`s, *"so everything stored then
-      still reads"* - its own words, on `impl fmt::Display for RoutingEnd` in
-      `web/src/ui/window/routing.rs`. A token that means one thing by omission
-      is exactly the shape to undo once nothing old has to read.
-  - [ ] Give a port the explicit prefix every other end already carries.
-  - [ ] Follow it through `StoredFilter` and whatever keys a window by the
-        token.
-
 ### What the routing and mixer views draw
 
 Four found by an investigation on 2026-09-03, each traced to the function that

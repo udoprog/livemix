@@ -80,19 +80,21 @@ impl RoutingEnd {
             return id.parse().ok().map(Self::Device).unwrap_or_default();
         }
 
-        token.parse().ok().map(Self::port).unwrap_or_default()
+        if let Some(id) = token.strip_prefix("port:") {
+            return id.parse().ok().map(Self::port).unwrap_or_default();
+        }
+
+        Self::All
     }
 }
 
 impl fmt::Display for RoutingEnd {
-    /// The token a stored filter keeps and a window is keyed by. **A bare id is
-    /// a port**, which is the only thing an axis could name back when this was
-    /// two `PortId`s, so everything stored then still reads; see
-    /// [`StoredFilter`].
+    /// The token a stored filter keeps and a window is keyed by. Every end says
+    /// what it is; see [`StoredFilter`].
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::All => Ok(()),
-            Self::Port(id) => write!(f, "{id}"),
+            Self::Port(id) => write!(f, "port:{id}"),
             Self::Bus(id) => write!(f, "bus:{id}"),
             Self::Device(id) => write!(f, "node:{id}"),
         }
