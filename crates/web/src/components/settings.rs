@@ -179,6 +179,7 @@ pub(crate) enum Msg {
     ArmRemoveRetired(Option<RetiredTarget>),
     RemoveRetired(RetiredTarget),
     RestoreRetired(String),
+    RetiredChanged,
 }
 
 /// Which of the set-aside takes a removal is about.
@@ -808,18 +809,25 @@ impl Component for Settings {
                 true
             }
             Msg::RestoreRetired(file) => {
-                self.global.restore_retired_take(file);
-                self.ask_retired(ctx);
+                let done = ctx.link().callback(|()| Msg::RetiredChanged);
+                self.global.restore_retired_take(file, done);
                 true
             }
+            Msg::RetiredChanged => {
+                self.ask_retired(ctx);
+                false
+            }
             Msg::RemoveRetired(target) => {
+                let done = ctx.link().callback(|()| Msg::RetiredChanged);
+
                 match &target {
-                    RetiredTarget::One(file) => self.global.remove_retired_take(file.clone()),
-                    RetiredTarget::All => self.global.remove_retired_takes(),
+                    RetiredTarget::One(file) => {
+                        self.global.remove_retired_take(file.clone(), done);
+                    }
+                    RetiredTarget::All => self.global.remove_retired_takes(done),
                 }
 
                 self.confirm_retired = None;
-                self.ask_retired(ctx);
                 true
             }
         }

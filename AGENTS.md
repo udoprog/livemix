@@ -1564,6 +1564,17 @@ Amortize to the greatest degree possible. What that means in practice:
   47 function components and 120 `Callback::from` sites against three `use_memo`
   and no `use_callback` at all, so assume this is costing rather than that it is
   not.
+- **A request whose effect you are about to ask about must be waited for.** The
+  desk answers the heavier requests off a blocking task - setting a take aside,
+  taking one back, removing one - and awaiting that task yields, so a question
+  sent immediately behind one can be **answered before the work it asks about has
+  happened**. The answer is not stale in any way the browser can see: it is a
+  correct reading of a desk that has not done the thing yet, and it sticks,
+  because nothing asks again. Send the second request from the first one's
+  completion rather than beside it - `Global::when_done` is that shape. This cost
+  a restored take that stayed in the removed-takes list until the window was
+  reopened, and it showed up as a test that passed alone and failed in a full
+  run.
 - **A port names the controllers that read it.** `api::Controller` says what a
   controller *is* - its name, colours, protocol, whether it is told back - and
   nothing about ports; `api::Port` carries `controllers`, a **list**, because a

@@ -376,6 +376,9 @@ pub(crate) struct PeaksTail {
     pub(crate) origin: u64,
     pub(crate) min: Vec<f32>,
     pub(crate) max: Vec<f32>,
+    /// Whether the desk had anything to answer from. See
+    /// [`api::SnippetPeaksResponse::answered`].
+    pub(crate) answered: bool,
 }
 
 /// A take's waveform, as the lane draws it.
@@ -1930,6 +1933,49 @@ impl Global {
         T: musli_web::api::Request + 'static,
     {
         self.when_open(move |state| GlobalState::dispatch(state, message, body));
+    }
+
+    /// **Send one, and say when the desk has done it.** For a request whose
+    /// effect something is about to ask about: the desk answers these off a
+    /// blocking task, so a question sent behind one can be answered before the
+    /// work it asks about has happened.
+    fn when_done<T>(&self, message: Message, body: T, done: Callback<()>)
+    where
+        T: musli_web::api::Request + 'static,
+    {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(body)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        if let Err(error) = result {
+                            state.errors.emit(Error::new(message, error));
+                            return;
+                        }
+
+                        done.emit(());
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Reassign which of a source's channels feed which of a bus's.
@@ -3588,6 +3634,7 @@ impl Global {
                             origin: response.origin,
                             min: response.min,
                             max: response.max,
+                            answered: response.answered,
                         })),
                         Err(error) => {
                             state.errors.emit(Error::new(Message::UpdatingMix, error));
@@ -4426,26 +4473,32 @@ impl Global {
 
     /// Remove one set-aside take from disk for good.
     #[inline]
-    pub(crate) fn remove_retired_take(&self, file: String) {
-        self.send(
+    pub(crate) fn remove_retired_take(&self, file: String, done: Callback<()>) {
+        self.when_done(
             Message::UpdatingConfig,
             api::RemoveRetiredTakeRequest { file },
+            done,
         );
     }
 
     /// Bring one back onto a lane of its own.
     #[inline]
-    pub(crate) fn restore_retired_take(&self, file: String) {
-        self.send(
+    pub(crate) fn restore_retired_take(&self, file: String, done: Callback<()>) {
+        self.when_done(
             Message::UpdatingConfig,
             api::RestoreRetiredTakeRequest { file },
+            done,
         );
     }
 
     /// Remove every one of them.
     #[inline]
-    pub(crate) fn remove_retired_takes(&self) {
-        self.send(Message::UpdatingConfig, api::RemoveRetiredTakesRequest);
+    pub(crate) fn remove_retired_takes(&self, done: Callback<()>) {
+        self.when_done(
+            Message::UpdatingConfig,
+            api::RemoveRetiredTakesRequest,
+            done,
+        );
     }
 
     /// Ask the desk to throw away everything it has kept about MIDI traffic.

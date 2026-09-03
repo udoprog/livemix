@@ -202,7 +202,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | **2. Tests that cannot fail** | ~~**D8**~~, ~~**D9**~~ both landed | ~~**C4**~~, ~~**C3**~~ landed |
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ done and pruned | ~~**C1**~~ landed |
 | **4. Stylesheet integrity, and the big split** | ~~**D4**~~, ~~**C2**~~ both landed | ~~**B1**~~ landed |
-| **5. Frame cost, and one seam** | **A3** *(every frame-rate file done; the rest wants a profile)* | ~~**B5**~~ landed; **D2** *(parked, wants a sighting)* |
+| **5. Frame cost, and one seam** | **A3** *(every frame-rate file done; the rest wants a profile)* | ~~**B5**~~ landed; ~~**D2**~~ closed and pruned |
 | **6. The rest** | ~~**B3**~~, ~~**B4**~~, ~~**B2**~~ all done and pruned | ~~**D7**~~, ~~**D3**~~, ~~**D1**~~ all landed |
 
 **D6 landed 2026-09-02 (worker 3)** and is pruned. It grew one finding worth
@@ -235,17 +235,13 @@ tree is quietest.
 workers at once: `crates/web/src/components/tracks.rs` (A3 and ~~B4~~, both worker
 1) and `crates/web/locales/en-US.ftl`.
 
-**Where this stands, 2026-09-03, end of the lead's pass.** Two items are open
-and **neither is waiting on code**:
+**Where this stands, 2026-09-03, end of the lead's pass.** One item is open:
 
 - **A3** - every file that draws on the meter frame has been done. What is left
   is the varying half, and the item's own rule says measure first: it wants **a
   browser profile over a metering desk**, which is the user's machine to take.
-- **D2** - parked by its own instruction: **reopen on a fresh sighting**. D13 very
-  likely closed it and nobody can prove that without one.
-
-A6 and D5 both closed and were pruned the same day. Everything else on this list is under
-*Open decisions* or *Operational*, which are the user's.
+A6, D5 and D2 all closed and were pruned the same day. Everything else on this
+list is under *Open decisions* or *Operational*, which are the user's.
 
 **Not assigned to anybody, and why.** The four open decisions above are the
 user's. **D5** is a model change that wants one of those decisions first.
@@ -667,69 +663,27 @@ means* is the standing note; these are the two things that would change it.
 Not refactors. They are here because each has had the expensive half of the work
 done and would be cheap to pick up.
 
-- **D2. A crossfaded take draws every one of its waveforms blank.** *(unowned,
-  medium, **still open - the reported case is not explained**)* Reported
-  2026-08-31 against the desk's own database.
-
-  **A real defect in this area was found and fixed on 2026-09-02** (worker 3,
-  merged): `Cache::window` read `from`/`to` as if they were counted in the
-  file's own bucket, when the client counts them in the bucket it *asked* at.
-  The two agree until `PeakWriter::decimate` doubles a take's persisted bucket
-  past `LIVE_MAX_BUCKETS` (~33.5M frames), after which the indexing lands on or
-  past the end of the data and answers empty - and an empty answer draws flat and
-  sticks. Proven with a unit test over a `Peaks` built with `bucket: 128`, and
-  shown to be algebraically a no-op when `want == stride`.
-
-  **That fix does not explain this report, and the item stays open because of
-  it.** The reported recording is 670,976 frames - nowhere near the ~33.5M needed
-  to decimate, so it cannot have taken that path. Worker 3 modelled the whole-take
-  and scrolled views for the exact shape given (3 parts, one recording, offsets 0,
-  504945 and 884186) and could not derive an empty response from any of them.
-  So either there is a detail of the original capture not in the report - a much
-  higher sample rate, or a take that was longer and later trimmed - or **there is
-  a second trigger nobody has found**. Do not close this on the fix that landed;
-  that is exactly the coincidence it would be easy to mistake for a cause.
-
-  **That evidence was gathered 2026-09-02, and it rules the fix out.** The take is
-  still on disk: `~/.local/share/livemix/tracks/20260831T093409-2uU_lRXw3Fo.wav`
-  is **5,367,876 bytes**, exactly the size the report names, with its sidecar
-  beside it at 419,425 bytes. The sidecar's header reads `03 00 40 01 02 ...`,
-  and `Peaks` is `{ bucket: u32, channels: u8, levels }` - so `0x40` is
-  **bucket 64**, which is `PEAK_BUCKET`, with 2 channels.
-
-  The size corroborates it independently, which matters because the header read
-  is an inference about musli's framing rather than a decoder run. At bucket 64 a
-  670,976-frame stereo take has 10,484 finest buckets and a pyramid of roughly
-  335,000 bytes raw; at 128 it would be about 168,000 and at 256 about 84,000.
-  The file is 419,425. **Only bucket 64 is anywhere near.**
-
-  **So the take was never decimated, and the merged fix cannot explain this
-  report.** Worker 3's reasoning was right and is now confirmed from the data
-  rather than from the arithmetic alone. **There is a second trigger and nobody
-  has found it.** Whoever picks this up starts from a take known not to be
-  decimated, which removes the whole bucket-unit family from the search - and
-  should look next at the asking side, where D13 lives: an empty answer that gets
-  recorded as fulfilled looks exactly like this and has nothing to do with
-  buckets.
-
-  **That second trigger was found, and D13 very likely closes this - 2026-09-02.**
-  The chain runs end to end: `Cache::window`'s early guard
-  (`directory.is_empty()`) answers `Some` with **zero samples at the asked
-  bucket** when a client asks before the tracks directory is set, which worker 3
-  demonstrated with a livemix test rather than argued. Before D13 the client
-  absorbed that as a real answer, recorded the ask as drawn, and never asked
-  again - a permanent blank on a take that is perfectly intact, needing no
-  decimation. `resolved()` (`tracks.rs:290`) now retries exactly that case, empty
-  **and** at the asked bucket, capped at five, while trusting a bucket mismatch
-  at once.
-
-  **Why "very likely" and not closed.** The reported session is gone, the take
-  has since read correctly, and nobody watched the original failure. **Reopen on
-  a fresh sighting rather than assuming it survived** - and if one appears, the
-  first thing to check is whether the lane retried at all, since that now
-  separates this cause from any other.
-
 ## Decisions kept, so nobody re-litigates them
+
+- **An answer that carries no samples says whether it is one.** D2, closed
+  2026-09-03 and pruned - **on the cause being removed, not on a sighting**.
+  `SnippetPeaksResponse` gained `answered`, which is false where the desk had
+  nothing to read from: no tracks directory yet, no such take, a summary it could
+  not open. Before it, all of those came back as a bucket, an origin and no
+  samples - the same three fields a take that is genuinely silent over the
+  stretch answers with - so a lane absorbed the first as the second, drew flat,
+  and never asked again.
+
+  **That is the whole of D2's chain**, and it is why the item could not be closed
+  on the fix that landed before it: the bucket-unit defect was real, fixed, and
+  had nothing to do with the reported take, which was never decimated. D13's
+  retry-on-empty was a workaround for an ambiguity the wire had no way to
+  express; `Tracks::resolved` reads the field now and the retry cap is only a
+  backstop for a take nothing can ever be read for.
+
+  **Reopen on a fresh sighting anyway** - nobody watched the original failure -
+  but the first thing to check is no longer whether the lane retried. It is
+  whether the answer said it was one.
 
 - **A port names the controllers that read it, not the other way round.** A6,
   finished 2026-09-03 and pruned. `api::Controller` no longer carries

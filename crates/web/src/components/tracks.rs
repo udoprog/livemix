@@ -495,27 +495,24 @@ fn continues(was: &Ask, ask: &Ask) -> bool {
         && was.to <= ask.to
 }
 
-/// How many times in a row the same ask may come back with nothing before it is
-/// trusted anyway. A backstop against a well-formed ask this cannot prove is
-/// unanswerable, not the ordinary path -- see [`resolved`].
+/// How many times in a row the same ask may go unanswered before it is trusted
+/// anyway, so that a take nothing can ever be read for stops being asked about.
 const MAX_EMPTY_RETRIES: u32 = 5;
 
 /// **Whether an answer settles the ask it is for**, so it is safe to stop
 /// asking rather than a reason to ask again.
 ///
-/// An answer at a different bucket than the ask is `Cache::window` legitimately
-/// resolving at a coarser resolution than the one asked for -- carrying no
-/// samples there is the file's real answer, not a gap, and asking again on the
-/// same terms would ask the same question forever. An answer at the *asked*
-/// bucket that carries none is the surprising case: a well-formed ask should
-/// have something to show at its own resolution, so this is retried instead --
-/// up to `tries` times, in case it turns out not to be as surprising as it
-/// looks.
-fn resolved(ask: &Ask, tail: &PeaksTail, tries: u32) -> bool {
-    let matches = tail.bucket == ask.bucket;
-    let empty = tail.min.is_empty();
-
-    !(empty && matches) || tries >= MAX_EMPTY_RETRIES
+/// **The desk says whether it answered at all.** A window of no samples from a
+/// desk that *did* read the summary is the take's own answer - it is silent
+/// there, or `Cache::window` resolved at a coarser bucket than the ask, and
+/// asking again on the same terms would ask the same question forever. A window
+/// of no samples from a desk that had nothing to read from - no tracks
+/// directory yet, no such take, a summary it could not open - is a gap, and
+/// that is what is worth asking again about. Before the answer carried
+/// `answered` the two were the same three fields, and the second read as the
+/// first: a lane drew flat and never asked again. That is D2's chain.
+fn resolved(tail: &PeaksTail, tries: u32) -> bool {
+    tail.answered || tries >= MAX_EMPTY_RETRIES
 }
 
 /// One item of a menu: the button a head wears, carrying its glyph and a word
@@ -2110,13 +2107,13 @@ impl Component for Tracks {
                     return false;
                 };
 
-                let Some(&ask) = self.drawn.get(&key) else {
+                if !self.drawn.contains_key(&key) {
                     return false;
-                };
+                }
 
                 let tries = self.retried.get(&key).copied().unwrap_or(0);
 
-                if !resolved(&ask, &tail, tries) {
+                if !resolved(&tail, tries) {
                     self.drawn.remove(&key);
                     self.retried.insert(key, tries + 1);
                     return false;
@@ -2832,107 +2829,74 @@ mod tests {
         assert!(continues(&base, &base));
     }
 
-    /// **A well-formed ask answered empty at its own bucket is a surprise, not
-    /// an answer** -- it is retried, not trusted, short of the retry cap.
+    /// **An answer the desk could not make is not an answer** -- it is retried,
+    /// not trusted, short of the retry cap. This is D2's chain: a desk with no
+    /// tracks directory yet answers a well-formed ask with no samples, and a
+    /// lane that took that for the take's own answer drew flat for ever.
     #[test]
-    fn an_empty_answer_at_the_asked_bucket_is_retried_up_to_the_cap() {
-        use super::{Ask, MAX_EMPTY_RETRIES, PeaksTail, resolved};
+    fn an_unanswered_ask_is_retried_up_to_the_cap() {
+        use super::{MAX_EMPTY_RETRIES, PeaksTail, resolved};
 
-        let ask = Ask {
-            recording_id: api::RecordingId::new(1),
-            offset: 0,
-            len: 670_976,
-            bucket: 64,
-            from: 0,
-            to: 100,
-        };
-
-        let empty = PeaksTail {
+        let unanswered = PeaksTail {
             first: 0,
             bucket: 64,
-            channels: 1,
+            channels: 0,
             origin: 0,
             min: Vec::new(),
             max: Vec::new(),
+            answered: false,
         };
 
         for tries in 0..MAX_EMPTY_RETRIES {
             assert!(
-                !resolved(&ask, &empty, tries),
-                "try {tries} trusted an empty answer at the asked bucket too soon"
+                !resolved(&unanswered, tries),
+                "try {tries} trusted an answer the desk never made"
             );
         }
 
         assert!(
-            resolved(&ask, &empty, MAX_EMPTY_RETRIES),
+            resolved(&unanswered, MAX_EMPTY_RETRIES),
             "the cap was reached and the answer is still not trusted"
         );
     }
 
-    /// **An answer at a different bucket than the ask is the file's real
-    /// answer, not a gap** -- retrying it would ask the same unanswerable
-    /// question forever, so it is trusted immediately even when it carries no
-    /// samples.
+    /// **A take really can have nothing to show.** An answer the desk *made* is
+    /// the take's own answer whether or not it carries samples - it is silent
+    /// there, or the summary resolved at a coarser bucket than the ask - and
+    /// asking again would ask the same question forever.
     #[test]
-    fn an_empty_answer_at_a_different_bucket_is_trusted_at_once() {
-        use super::{Ask, PeaksTail, resolved};
+    fn an_answer_the_desk_made_is_trusted_at_once() {
+        use super::{PeaksTail, resolved};
 
-        let ask = Ask {
-            recording_id: api::RecordingId::new(1),
-            offset: 0,
-            len: 670_976,
-            bucket: 64,
-            from: 0,
-            to: 1,
-        };
-
-        let coarser = PeaksTail {
+        let silent = PeaksTail {
             first: 0,
-            bucket: 128,
+            bucket: 64,
             channels: 1,
             origin: 0,
             min: Vec::new(),
             max: Vec::new(),
+            answered: true,
         };
 
         assert!(
-            resolved(&ask, &coarser, 0),
-            "a bucket mismatch was retried instead of trusted"
+            resolved(&silent, 0),
+            "a stretch the take is silent over was retried instead of drawn"
         );
-    }
 
-    /// **An answer that actually carries samples settles the ask**, whatever
-    /// bucket it came back at.
-    #[test]
-    fn a_non_empty_answer_is_always_trusted() {
-        use super::{Ask, PeaksTail, resolved};
-
-        let ask = Ask {
-            recording_id: api::RecordingId::new(1),
-            offset: 0,
-            len: 670_976,
-            bucket: 64,
-            from: 0,
-            to: 1,
+        let coarser = PeaksTail {
+            bucket: 128,
+            ..silent.clone()
         };
 
-        let some_data = PeaksTail {
-            first: 0,
-            bucket: 64,
-            channels: 1,
-            origin: 0,
+        assert!(resolved(&coarser, 0));
+
+        let with_samples = PeaksTail {
             min: vec![0.0],
             max: vec![0.0],
+            ..silent
         };
 
-        assert!(resolved(&ask, &some_data, 0));
-
-        let mismatched_but_full = PeaksTail {
-            bucket: 128,
-            ..some_data
-        };
-
-        assert!(resolved(&ask, &mismatched_but_full, 0));
+        assert!(resolved(&with_samples, 0));
     }
 
     /// **A selection dragged past the start stops as one.**

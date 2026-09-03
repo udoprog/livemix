@@ -891,6 +891,13 @@ pub struct SnippetPeaksResponse {
     pub origin: u64,
     pub min: Vec<f32>,
     pub max: Vec<f32>,
+    /// **Whether the desk had anything to answer from.** A take really can be
+    /// silent over the stretch asked about, and until this said so a lane could
+    /// not tell that apart from a desk that had no directory yet, no such take,
+    /// or a summary it could not read - all of which came back as a window of no
+    /// samples and drew flat for ever.
+    #[musli(default)]
+    pub answered: bool,
 }
 
 /// A DCA, as the server now holds it.

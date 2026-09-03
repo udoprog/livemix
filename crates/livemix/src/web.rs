@@ -2671,6 +2671,8 @@ async fn snippet_peaks(
         },
     };
 
+    let answered = answer.is_some();
+
     let (bucket, channels, origin, min, max) = answer.unwrap_or_else(|| {
         use crate::tracks::file::{PEAK_BUCKET, level_for};
 
@@ -2688,6 +2690,7 @@ async fn snippet_peaks(
         origin,
         min,
         max,
+        answered,
     }
 }
 
@@ -2780,13 +2783,19 @@ mod tests {
              is the take as the desk still had it -- so the drawing it makes has \
              no points across the stretch it was resized into"
         );
+
+        assert!(
+            answer.answered,
+            "the desk read the summary and did not say it had answered"
+        );
     }
 
-    /// **A well-formed ask made before the tracks directory is set answers
-    /// empty, at the bucket it was asked at** -- the same shape an answer
-    /// takes when a lane's own ask genuinely has nothing to it, which is
-    /// exactly the ambiguity `Tracks::resolved` (see `web/src/components/
-    /// tracks.rs`) exists to read past by retrying rather than trusting it.
+    /// **A well-formed ask made before the tracks directory is set says it was
+    /// not answered.** It carries no samples, which is also what a take that is
+    /// silent over the stretch answers with - so the samples cannot tell the two
+    /// apart and `answered` is what does. That ambiguity is D2's chain, and
+    /// `Tracks::resolved` (see `web/src/components/tracks.rs`) reads this field
+    /// rather than guessing from an empty window.
     #[tokio::test]
     async fn an_ask_made_before_the_directory_is_set_answers_empty_not_broken() {
         use crate::shared::Shared;
@@ -2867,11 +2876,16 @@ mod tests {
             "a directory-less ask answered with data from somewhere"
         );
 
+        assert!(
+            !answer.answered,
+            "the desk had no directory to read from and said it had answered, \
+             which is the whole of D2's chain: a lane takes that for the take's \
+             own answer, draws flat, and never asks again"
+        );
+
         assert_eq!(
             answer.bucket, BUCKET,
-            "the empty answer still names the bucket it was asked at, which is \
-             what tells a client this is the surprising case worth retrying \
-             rather than the file's real, coarser answer"
+            "the answer still names the bucket it was asked at"
         );
     }
 
