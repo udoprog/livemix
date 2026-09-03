@@ -510,26 +510,47 @@ number does not.
   does not. That is the shape of the whole item in one place - the same fact
   kept twice, and the copy winning over the original.
 
-  **Three things for whoever takes it, in this order:**
+  **Tried on the same day, and the run corrected the reading: the boot loop
+  stays.** Deleting it turned 13 of the 32 `midi::` e2e tests red at once.
+  `Application::with_controllers` has **exactly one caller in the tree - the e2e
+  harness** - and the controllers it hands in name fixed port ids (`KEYS`,
+  `PADS`, `SURFACE`) that were never in a running desk and so are in no `ports`
+  row. The loop is what brings those into existence, and the seeded MIDI traffic
+  is addressed to them. So the loop is **the harness's port seeding**, not a
+  restore: a desk's own controllers come back from the database with their ports
+  and never reach it, because `main.rs` never calls `with_controllers` at all.
+  Said on the method now, since nothing at the call site suggests it makes ports.
 
-  1. **Delete the boot loop and keep the reconcile.** It is a small change and
-     it is separable from the model change - `reconcile_controller_ports`
-     already mints a control port when the stored one is not among the ports,
-     which is the case the loop was covering. Do this first and the item stops
-     being urgent.
-  2. **Then reverse the reference**: `controller: Option<ControllerId>` on the
-     port, `controllers_of` becomes a field read, and
+  **What that leaves of the correction above.** Its conclusion was right and its
+  reason was wrong. Something does need a controller's port identity before the
+  port exists - but it is a *supplied* controller, not a restored one, and the
+  cost is not "give ports persistence" because ports already have it. **A6 is
+  the item it was originally written as.**
+
+  **Two things for whoever takes it:**
+
+  1. **Reverse the reference**: `controller: Option<ControllerId>` on the port,
+     `control`/`mouth` go, `controllers_of` becomes a field read,
+     `set_controller_config` collapses, and
      `a_stale_row_cannot_take_a_controllers_ports_away` stops guarding a bug
-     that can be expressed.
-  3. **The stored side is a column or a keyed field on the port**, not a new
-     table - `ports` already exists. Either way it is a schema change under the
-     standing decision that stored setups are dropped rather than migrated, so
-     it lands as a version bump and a desk that forgets its layout.
+     that can be expressed. The stored side is a column or a keyed field on
+     `ports`, which already exists - not a new table. It is still a schema
+     change under the standing decision that stored setups are dropped rather
+     than migrated, so it lands as a version bump.
+  2. **Give the harness a way to seed a controller's ports**, because that is
+     what `with_controllers` is really for and the reversed model has to keep
+     doing it. `add_port_with_id` is `pub(crate)`, so the seeding has to stay
+     inside `Application`; what changes is that it writes the port's
+     `controller` rather than the controller's `control`.
 
-  **This is a reading of the schema and the boot path, not a run.** What would
-  settle it in a minute: start a desk with a controller, `SELECT * FROM ports`
-  in its database, and check the control port's row is there with the id the
-  controller names.
+  **One thing landed from this pass**, in `shared/midi.rs`:
+  `a_stored_controller_port_survives_a_restart` builds a `Config` holding a MIDI
+  port at order 17 and a controller naming it, and asserts that `from_config`
+  plus `reconcile_controller_ports` keeps that id, that order, and mints nothing.
+  It is the property step 1 has to preserve. Checked against
+  `add_port_with_id` standing in for the boot loop, where the order comes back
+  **6** instead of 17 - which is also the demonstration that the loop clobbers a
+  restored port, should it ever be pointed at one.
 
 - **A3. Amortize the per-frame views.** *(unowned, medium, the performance ask)*
   This is the item the new `AGENTS.md` section was written for. A view on the

@@ -989,6 +989,64 @@ mod tests {
         );
     }
 
+    /// **A restored controller keeps the port the database gave it.** The boot
+    /// path used to re-add these ports from the controller row; it does not have
+    /// to, because a port is a stored row of its own and `from_config` has
+    /// already brought it back by the time controllers are read. What this
+    /// guards is that reconcile then leaves it alone rather than minting a
+    /// second one - see A6.
+    #[test]
+    fn a_stored_controller_port_survives_a_restart() {
+        let mut config = crate::config::Config::default_desk();
+
+        let port = PortId::random();
+        let was = config.ports.len();
+
+        let mut stored = config.ports[0].clone();
+        stored.id = port;
+        stored.direction = Direction::Input;
+        stored.signal = Signal::Midi;
+        stored.order = 17;
+        stored.name = String::from("Ear");
+        config.ports.push(stored);
+
+        let id = ControllerId::new(0x55);
+
+        let held = Controller {
+            control: Some(port),
+            ..Controller::default()
+        };
+
+        config
+            .config
+            .insert(Controller::key(id), held.encode().unwrap());
+
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.reconcile_controller_ports();
+
+        assert_eq!(
+            state.control_ports(),
+            [port],
+            "the controller was given a different ear than the one it was stored with"
+        );
+
+        let ports = state.ports().lock();
+
+        assert_eq!(
+            ports.len(),
+            was + 1,
+            "reconcile left a port behind that the database had already restored"
+        );
+
+        assert_eq!(
+            ports.get(&port).map(|p| p.order),
+            Some(17),
+            "the port came back somewhere else in the order"
+        );
+    }
+
     /// **A client cannot say what a controller's ports are.**
     #[test]
     fn a_stale_row_cannot_take_a_controllers_ports_away() {

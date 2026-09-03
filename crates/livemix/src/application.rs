@@ -289,8 +289,11 @@ impl Application {
         self
     }
 
-    /// The controllers this desk answers to, written before anything
-    /// arrives.
+    /// The controllers this desk answers to, written before anything arrives -
+    /// **and the ports they name are made here too**, because a controller
+    /// handed in this way names ports that were never in a running desk and so
+    /// are in no `ports` row. Only tests supply controllers; a desk's own come
+    /// back from the database with their ports.
     pub fn with_controllers(
         mut self,
         controllers: Vec<(api::ControllerId, api::Controller)>,
