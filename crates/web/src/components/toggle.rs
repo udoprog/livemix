@@ -33,7 +33,7 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) aria_disabled: bool,
     #[prop_or_default]
-    pub(crate) onclick: Callback<MouseEvent>,
+    pub(crate) onclick: Option<Callback<MouseEvent>>,
     #[prop_or_default]
     pub(crate) oncontextmenu: Option<Callback<MouseEvent>>,
     pub(crate) children: Html,
@@ -64,7 +64,7 @@ pub(crate) fn toggle(props: &Props) -> Html {
             style={props.style.clone()}
             title={props.title.clone()}
             aria-pressed={props.pressed.map(said)}
-            onclick={live.then(|| props.onclick.clone())}
+            onclick={props.onclick.clone().filter(|_| live)}
             oncontextmenu={props.oncontextmenu.clone()}
             onkeydown={live.then(press)}
         >
