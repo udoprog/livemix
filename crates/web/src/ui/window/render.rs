@@ -409,15 +409,19 @@ impl WindowManager {
                         >
                             {self.window_tools(ctx, kind)}
                             {restore}
-                            <span
+                            <InlineToggle
                                 class="window-btn"
-                                data-test="window-float"
+                                pressed={ui.floating}
+                                test="window-float"
                                 title={toggle_title}
                                 onclick={on_toggle_float}
-                            ><icon name={toggle_icon} /></span>
-                            <span
+                            >
+                                <icon name={toggle_icon} />
+                            </InlineToggle>
+                            <InlineToggle
                                 class={classes!("window-btn", ui.maximized.then_some("active"))}
-                                data-test="window-maximize"
+                                pressed={ui.maximized}
+                                test="window-maximize"
                                 title={self.l10n.text(if ui.maximized {
                                     "window-restore"
                                 } else {
@@ -428,7 +432,7 @@ impl WindowManager {
                                 <icon
                                     name={if ui.maximized { "arrows-pointing-in" } else { "arrows-pointing-out" }}
                                 />
-                            </span>
+                            </InlineToggle>
                             {close}
                         </span>
                     </div>
@@ -795,18 +799,19 @@ impl WindowManager {
                         "config-routes-out-hint",
                         "arrow-right-start-on-rectangle",
                     )}
-                    <span
-                        ref={self.remove_anchor.clone()}
+                    <InlineToggle
+                        node_ref={self.remove_anchor.clone()}
                         class={classes!("window-btn", self.confirm_remove.then_some("active"))}
+                        pressed={self.confirm_remove}
                         title={self.l10n.msg(
                             "config-remove-hint",
                             &args([("noun", noun.as_str())]),
                         )}
-                        data-test="config-remove"
+                        test="config-remove"
                         onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
                     >
                         <icon name="trash" />
-                    </span>
+                    </InlineToggle>
                     {confirm}
                 </>
             };

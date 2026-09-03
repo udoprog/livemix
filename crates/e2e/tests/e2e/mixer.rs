@@ -2384,6 +2384,11 @@ pub async fn a_right_click_opens_the_windows_own_menu(
     const MAXIMIZE: &str = "[data-test='window-menu-maximize']";
     const OTHERS: &str = "[data-test='window-menu-close-others']";
 
+    /// The titlebar's own maximize press, and what says it is on: `aria-pressed`
+    /// rather than a class, because the press carries the state itself.
+    const BUTTON: &str = "[data-test='window-maximize']";
+    const BUTTON_ON: &str = "[data-test='window-maximize'][aria-pressed='true']";
+
     driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
 
@@ -2399,9 +2404,11 @@ pub async fn a_right_click_opens_the_windows_own_menu(
     driver.wait_count(".window-maximized", 1).await?;
 
     driver.wait_count(MENU, 0).await?;
+    driver.wait_count(BUTTON_ON, 1).await?;
 
-    driver.press_nth("[data-test='window-maximize']", 0).await?;
+    driver.press_nth(BUTTON, 0).await?;
     driver.wait_count(".window-maximized", 0).await?;
+    driver.wait_count(BUTTON_ON, 0).await?;
 
     driver.add_mixer().await?;
     driver.wait_count(TABS, 2).await?;

@@ -7,6 +7,8 @@ use crate::ui::{press, said};
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
     #[prop_or_default]
+    pub(crate) node_ref: NodeRef,
+    #[prop_or_default]
     pub(crate) class: Classes,
     #[prop_or_default]
     pub(crate) pressed: Option<bool>,
@@ -37,6 +39,7 @@ pub(crate) fn inline_toggle(props: &Props) -> Html {
 
     html! {
         <inline-toggle
+            ref={props.node_ref.clone()}
             class={props.class.clone()}
             tabindex="0"
             data-test={props.test.clone()}
