@@ -251,7 +251,6 @@ const FROM_INPUTS: &str = "[data-test='routing-from-inputs']";
 const FROM_OUTPUTS: &str = "[data-test='routing-from-outputs']";
 const FROM_BUSES: &str = "[data-test='routing-from-buses']";
 const FROM_CONTROL: &str = "[data-test='routing-from-control']";
-const FROM_FEEDBACK: &str = "[data-test='routing-from-feedback']";
 const TO_INPUTS: &str = "[data-test='routing-to-inputs']";
 const TO_OUTPUTS: &str = "[data-test='routing-to-outputs']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
@@ -1309,7 +1308,6 @@ pub async fn a_column_switch_says_when_the_rows_can_no_longer_reach_it(
     driver.press_nth(FROM_OUTPUTS, 0).await?;
     driver.press_nth(FROM_BUSES, 0).await?;
     driver.press_nth(FROM_CONTROL, 0).await?;
-    driver.press_nth(FROM_FEEDBACK, 0).await?;
 
     ensure!(
         driver.find_one_by(TO_INPUTS).await?.enabled().await?,
@@ -1570,7 +1568,7 @@ pub async fn the_control_and_feedback_presses_pin_the_controllers_port(
         )
         .await?;
 
-    switch(driver, FROM_FEEDBACK, true).await?;
+    switch(driver, FROM_CONTROL, true).await?;
     switch(driver, FROM_MIDI, false).await?;
     switch(driver, FROM_AUDIO, false).await?;
     switch(driver, FROM_BUSES, false).await?;

@@ -319,8 +319,6 @@ pub(crate) struct RoutingSide {
     #[musli(default = shown)]
     pub(crate) control: bool,
     #[musli(default = shown)]
-    pub(crate) control_facing: bool,
-    #[musli(default = shown)]
     pub(crate) devices: bool,
     #[musli(default = shown)]
     pub(crate) audio: bool,
@@ -342,8 +340,7 @@ impl RoutingSide {
             RoutingKind::Ports(direction) if direction == axis.desk() => &mut self.ports,
             RoutingKind::Ports(_) => &mut self.facing,
             RoutingKind::Buses => &mut self.buses,
-            RoutingKind::Control(direction) if direction == axis.desk() => &mut self.control,
-            RoutingKind::Control(_) => &mut self.control_facing,
+            RoutingKind::Control(_) => &mut self.control,
             RoutingKind::Devices => &mut self.devices,
         }
     }
@@ -362,7 +359,6 @@ impl RoutingSide {
             facing: false,
             buses: false,
             control: false,
-            control_facing: false,
             devices: false,
             audio: false,
             midi: false,
@@ -377,7 +373,6 @@ impl Default for RoutingSide {
             facing: true,
             buses: true,
             control: true,
-            control_facing: true,
             devices: true,
             audio: true,
             midi: true,

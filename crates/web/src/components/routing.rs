@@ -2783,7 +2783,10 @@ impl Routing {
                     {for RoutingKind::ALL
                         .into_iter()
                         .filter(|&which| {
-                            !matches!(which, RoutingKind::Devices) && offered(axis, which)
+                            !matches!(
+                                which,
+                                RoutingKind::Devices | RoutingKind::Control(Direction::Output)
+                            ) && offered(axis, which)
                         })
                         .map(&kind)}
                 </div>
@@ -3108,9 +3111,12 @@ mod tests {
 
     /// A bar with these kinds shown on the rows and the rest turned off. Every
     /// switch starts on, so the narrowing is written as what was pressed away.
+    /// A controller's two sides share one switch, so only the one the bar offers
+    /// is pressed - pressing both would toggle the same answer twice.
     fn rows(shown: &[RoutingKind]) -> RoutingKinds {
         RoutingKind::ALL
             .into_iter()
+            .filter(|kind| !matches!(kind, RoutingKind::Control(Direction::Output)))
             .filter(|kind| !shown.contains(kind))
             .fold(RoutingKinds::default(), |kinds, kind| {
                 kinds.toggled(RoutingAxis::From, kind)
@@ -3395,6 +3401,21 @@ mod tests {
 
         assert!(!showing(kinds, RoutingAxis::To, mouth));
         assert!(showing(kinds, RoutingAxis::From, mouth));
+    }
+
+    /// **A controller's two sides share one switch.** `Ctrl` names the ports a
+    /// controller is reached through, the one heard from and the one written to
+    /// alike, so pressing it takes both off the rows and the bar offers no
+    /// second switch for the feedback side.
+    #[test]
+    fn one_switch_governs_both_of_a_controllers_sides() {
+        let ear = RoutingKind::Control(Direction::Input);
+        let mouth = RoutingKind::Control(Direction::Output);
+
+        let kinds = RoutingKinds::default().toggled(RoutingAxis::From, ear);
+
+        assert!(!kinds.shows(RoutingAxis::From, ear));
+        assert!(!kinds.shows(RoutingAxis::From, mouth), "the feedback side");
     }
 
     /// Rows narrowed to nothing reach nothing, which is a bar of disabled
