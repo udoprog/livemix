@@ -929,268 +929,38 @@ done and would be cheap to pick up.
   startup pass would only set it aside again. The other recording in `removed/`
   (`20260829T210118-Y3aaN85oOhc.*`) is untouched.
 
-- **D9. Twenty-eight selectors are only ever asserted at count zero.** *(unowned,
-  medium, a reading pass)* D8 is one of them, found by checking them. The suite
-  has been green-by-accident this way twice before, which is why `AGENTS.md`
-  says *a count that can only ever be zero proves nothing - assert the positive
-  case in the same test*. These are every place that pattern recurs, crate-wide,
-  with no positive assertion on the same selector string anywhere:
-
-  `dsp.rs` CLOCK_BAR; `help.rs` MARKS; `logs.rs` DEBUG_LINE; `matrix.rs`
-  BUS_LINES, DEVICE_LINES, FROM_HEAD, IN_LINES, TO_HEAD; `midi.rs`
-  CONTROL_MAPPINGS, TRAFFIC_ADD, TRAFFIC_ROW; `mixer.rs` DROP_REGION, JOINING,
-  SOURCE_TAP; `routing.rs` AXIS_IN_BAR, BAR_IN_MATRIX, CONFIG_CONTROL_PORT,
-  CONFIG_FEEDBACK_PORT, FROM_DEVICES, FROM_DEVICE_LINE, TO_DEVICES,
-  TO_DEVICE_LINE; `settings.rs` RETIRED_REMOVE_ALL, RETIRED_ROW; `tracks.rs`
-  GHOST.
-
-  **Thirteen of the original 28 are now read, including every compound one,
-  which is where this item said to start.** One defect, twelve cleared.
-
-  Cleared, each checked for co-occurrence rather than for the tokens existing
-  separately - that distinction is the whole point, since `.plugin-param` and
-  `plugin-param-gate` both "exist":
-  `CLOCK_BAR` (`classes!("dsp-health-bar", family.key())` puts both on one
-  element, `dsp.rs:1588`); `MARKS` (`VTag::new("mark")` carrying `help-hit`,
-  inside `<help-body data-test="help-body">`); `DEBUG_LINE`
-  (`<div class="log-line" data-level={line.level.key()}>`, one element);
-  `CONFIG_CONTROL_PORT` and `CONFIG_FEEDBACK_PORT` (`<Channel data_test={test}>`
-  renders `<channel data-test=..>`, `channel.rs:84`); and the six
-  `routing-line`/`routing-head` triples, where `data-axis` and `data-kind` sit on
-  the same element as the `data-test` and `RunKind::test` really does yield
-  `"bus"` and `"device"` (`routing.rs:162-166`) - note `line_kind` reads as
-  though it only ever returns `"effect"` and does not: it delegates to
-  `run.kind.test()` unless the line has a slot.
-
-  Also cleared: `TRAFFIC_ROW` (the `.form-label` is placed inside
-  `<div data-test="midi-devices-row">` as `{label}`, `midi_monitor.rs:751-757` -
-  note the class is written above the row in the source and is still a child of
-  it); `BAR_IN_MATRIX` and `AXIS_IN_BAR` (the filter bar renders inside the
-  element carrying `data-test="routing-matrix"`, and the axis inside the bar);
-  and `DROP_REGION` and `GHOST`, whose single classes are both present.
-
-  **Two more found 2026-09-02, and the lead's own audit had missed them.**
-  `routing.rs` FROM_DEVICES and TO_DEVICES **can never render**. The only thing
-  emitting those ids is the `kind` closure at `routing.rs:2614`, and its sole
-  caller is the map at `:2737`, which filters `RoutingKind::Devices` out:
-  `!matches!(which, RoutingKind::Devices) && offered(axis, which)`. So the button
-  does not exist in any state.
-
-  **Why the audit missed them is the useful part.** They were set aside as "pure
-  `data-test` singles, largely covered by the 347-value audit" - and that audit
-  did resolve them, because `ui/window.rs:290-291` genuinely contains both
-  strings. **But containing a string and being able to render it are different
-  things**, which is exactly the distinction that caught GATE_ROW two hours
-  earlier. The blind spot the item was written to warn about was reproduced by
-  the person writing it. A `data-test` audit that only asks "does this literal
-  appear" cannot see an unreachable render path.
-
-  **The reading pass is done. Three defects in twenty-eight, not one.** What remains is not
-  reading but writing: every cleared selector is a legitimate absence check that
-  still has no positive counterpart, so the work is now the cheap improvement this
-  item already names - drive the state that makes each appear, assert it, then
-  assert it goes away. That wants a browser and belongs with a worker. `TRAFFIC_ADD`
-  is the one to leave alone: it is deliberate, documented, and has no positive
-  case available by design.
-
-  **Three of the original 28 were resolved as follows.**
-
-  - `rules.rs` ERRORS - **was** the defect; fixed as D8, which also added the
-    positive case.
-  - `matrix.rs` LINK_ON (`[data-test='routing-link-cell'] .link-toggle.on`) -
-    **can match, so the assertion is legitimate.** `LinkToggle` renders
-    `"link-toggle on"` and `"link-toggle on by-rule"` (`link_toggle.rs:31-32`)
-    and is rendered inside the element carrying `data-test={cell.test()}`, which
-    is `"routing-link-cell"` for `Cell::Link`. It wants a positive assertion, not
-    a fix.
-  - `dynamics.rs` GATE_ROW (`.plugin-param[data-control$='/gate']`) - **cannot
-    ever match. This is a second D8.** The `gate` parameter exists only in
-    `EXPANDER_PARAMS` (`dsp/descriptor.rs:721`), and for an Expander
-    `plugins.rs:479` filters `expander::GATE` *out* of the generic parameter rows
-    so it can be drawn as a chip instead: `<button class="chip plugin-param-gate"
-    data-test="plugin-gate">` (`plugins.rs:955-961`). A class selector matches
-    whole tokens, so `.plugin-param` does not match `plugin-param-gate`. No
-    plugin without a gate parameter can supply one either. **The selector the
-    test wants is `[data-test='plugin-gate']`** - and once it is pointed there,
-    the same question applies again: drive the gate on and assert it appears
-    before asserting it is gone.
-
-  **Most of these are probably fine** and this is not a list of 28 defects. Every
-  one of their selectors names something the application can render, which is
-  already better than ERRORS managed, and asserting a thing is absent right now
-  is a legitimate check. `TRAFFIC_ADD` is deliberate and documented. The work is
-  reading each one and asking the single question that caught D8: *can this
-  selector match, ever, in any state?* The compound ones are where to start,
-  since they need a class and an attribute to co-occur on the same node -
-  `LINK_ON` (`.link-toggle.on`), `GATE_ROW`
-  (`.plugin-param[data-control$='/gate']`), and the four
-  `routing-line[data-axis][data-kind]` triples.
-
-  Where the answer is yes, the cheap improvement is to assert the positive case
-  in the same test - drive the state that makes it appear, then assert it goes
-  away. That is what turns an absence check into a check that can go red.
-
-  **Audited mechanically 2026-09-03, which turns "what remains is writing" into
-  a list of eleven.** Every one of the 26 names was read out of
-  `crates/e2e/tests/e2e/*.rs` and scored on whether anything anywhere asserts it
-  at a non-zero count or reaches for it with `find_all`/`find_one_by`/
-  `wait_texts`. **Fifteen now have a positive counterpart** and are done:
-  `CLOCK_BAR`, `TRAFFIC_ROW`, `DROP_REGION`, `SOURCE_TAP`, `LINK_ON`, `MARKS`,
-  `DEBUG_LINE`, `BUS_LINES`, `DEVICE_LINES`, `FROM_HEAD`, `IN_LINES`, `TO_HEAD`,
-  `FROM_DEVICE_LINE`, `TO_DEVICE_LINE`, `GHOST`.
-
-  **Eleven are still asserted only at zero, and four of those are right to be.**
-
-  - `TRAFFIC_ADD` - deliberate and documented, as this item already said.
-  - `FROM_DEVICES` and `TO_DEVICES` - **not the defect this item recorded them
-    as.** They are the claim that the devices *switch* is gone, and the positive
-    counterpart is asserted three lines away in the same test:
-    `the_signal_switches_stay_on_the_bar` reads `DEV_LABEL` at 2 and the two
-    signal switches at 1. The pairing is on a different selector, which is what
-    the mechanical audit cannot see and a reader can. Re-checked against the
-    tree: `RoutingKind::test` is still only reached from the map at
-    `routing.rs:2735`, which filters `RoutingKind::Devices` out, so the finding
-    that they cannot render holds - it is the *conclusion* that was wrong.
-  - `AXIS_IN_BAR` and `BAR_IN_MATRIX` - the same shape. They say the filter bar
-    did not stay inside the grid and the axis word did not ride up out of it,
-    and `AXIS_ON_GRID` and `FILTER_BAR` carry the positive halves.
-
-  **So the actual remaining work is two** (it was six; `CONTROL_MAPPINGS`,
-  `CONFIG_CONTROL_PORT` and `CONFIG_FEEDBACK_PORT` were done below, and
-  `JOINING` turned out to be a defect rather than a missing test), each wanting a
-  browser to drive the
-  state that makes it appear: ~~`CONTROL_MAPPINGS`~~ (`midi.rs`), ~~`JOINING`~~
-  (`mixer.rs`, asserted at zero three times), `CONFIG_CONTROL_PORT` and
-  `CONFIG_FEEDBACK_PORT` (`routing.rs`), and `RETIRED_REMOVE_ALL` and
-  `RETIRED_ROW` (`settings.rs`, which want a retired take and so are really D5's
-  to unblock).
-
-  **How it was scored, so it can be redone rather than re-argued.** For each
-  const name, read every `wait_count(<anything containing the name>, N)` out of
-  the test sources and collect the `N`s, then separately look for the name under
-  `find_all`, `find_one_by`, `wait_texts` and friends. Zero-only means the first
-  set is `{0}` and the second is empty. That is a throwaway twenty lines and is
-  not worth keeping in the tree; what is worth keeping is the warning that **it
-  cannot see a pairing written on a neighbouring selector**, which is exactly
-  what it got wrong about the four above.
-
-  **A fourth defect, found 2026-09-03 while writing the first positive case.**
-  `CONTROL_MAPPINGS` is `[data-test='control-midi-mappings']`, and **nothing in
-  the tree ever carried that `data-test`**. The string exists exactly twice: as
-  an l10n message key in `en-US.ftl`, and as the argument to
-  `self.l10n.text("control-midi-mappings")` in `control_menu.rs`. So the
-  selector could never match, and `wait_count(CONTROL_MAPPINGS, 0)` had been
-  passing for free.
-
-  **This is the third time the same blind spot has cost something**, and the
-  first two are written up above: `containing a string and being able to render
-  it are different things`. Here it is worse than for `FROM_DEVICES`, because
-  the string is not even the same *kind* of thing - a message key and a
-  `data-test` name happen to be spelled alike, and any audit matching on text
-  clears it. The reading pass cleared it for exactly that reason.
-
-  **Fixed by making the selector true rather than by deleting it**, since the
-  label is a real thing a test should be able to find: `<menu-label>` now
-  carries `data-test="control-midi-mappings"`. That is a new hook - no other
-  `menu-label` in the tree has one - and it is justified because the assertion
-  is now a real check on both sides.
-
-  **And the positive case went in where the state already existed.**
-  `a_controls_mappings_are_cleared_from_its_own_menu` already learns a mapping,
-  reopens the menu, clears it and reopens again, so the label goes 0 -> 1 -> 0
-  across a test that was already there; no new test was needed. **Confirmed it
-  can go red**: with the `data-test` removed again the middle assertion times
-  out, which is the check `AGENTS.md` asks for and the one that would have
-  caught this selector years earlier.
-
-  **A fifth, and this one is a live feature that never fires. `JOINING`
-  (`.window-joining`) can never render**, proved 2026-09-03 while trying to write
-  its positive case. `render.rs` sets it as
-
-      let joining = matches!(self.dock_target,
-          Some(DockTarget::Tab { group, .. }) if group == Group::of(id, &ui))
-          && tabs.is_none();
-
-  and the two halves are mutually exclusive. `mod.rs` computes `dropping` at
-  `:2652` and `:2788` under *exactly* the first condition - `dock_target` is a
-  `Tab` whose group is this window's - and `render_tabs` returns `Some` whenever
-  `dropping.is_some()` (`render.rs:846`). So the moment the first test passes,
-  `tabs` is `Some` and `tabs.is_none()` is false. `render_window` is called from
-  those two places and nowhere else, both with the same `dropping`, so there is
-  no path where it is true.
-
-  **`_window.scss:124` styles `.window-joining` and has therefore been styling
-  nothing.** Note D4's class audit is happy with this and rightly so: the class
-  *is* written and it *does* have a rule. "Has a rule" and "can render" are
-  different questions, and no scan of literals answers the second - the same
-  lesson as `FROM_DEVICES`, arriving from the opposite direction.
-
-  **Left as found, because the fix is a design call rather than a repair.** The
-  test is named `a_titlebar_is_the_drop_region_and_the_body_is_not` and asserts
-  the marker is not on the panel, which says the highlight is *meant* to be on
-  the title of the window you would join. Dropping `&& tabs.is_none()` would
-  make it appear - but that puts a highlight on screen during every tab drag,
-  which nobody has seen and nobody asked for. **The user's call: light the
-  titlebar, or delete the class and its rule.** Until then the count-zero
-  assertions here are honest about the tree even though they cannot fail.
-
-  **Why `CONFIG_CONTROL_PORT` and `CONFIG_FEEDBACK_PORT` are harder than they
-  look**, checked 2026-09-03 so the next attempt does not start where this one
-  did. They are `channel[data-test='config-controller-control']` and the
-  feedback twin, and the `<Channel>` in `config.rs`'s `port_row` is drawn only
-  when **both** the port exists *and* its joined-nodes list is non-empty
-  (`config.rs:611`). Pressing *add control* makes the port but joins nothing to
-  it, so the row stays a `<span>` and the count stays 0 - which is what
-  `CONFIG_FEEDBACK_NONE`, the same `data-test` on a `span`, is for. The pair is
-  well designed; it just means the positive case needs a MIDI device actually
-  joined to the controller's port, not merely a port assigned. That is the
-  `Session::KEYS` machinery `midi.rs` uses, so it is reachable - it is simply a
-  new test rather than two lines added to an existing one.
-
-  **`CONFIG_CONTROL_PORT` and `CONFIG_FEEDBACK_PORT` are done, 2026-09-03.** A
-  new test, `routing::a_controllers_port_row_names_what_is_joined_to_it`, makes a
-  controller, checks the row reads empty, pins the port in the matrix, wires a
-  device to it with a `routing-link-cell` press, and asserts the row is now a
-  `<channel>` - then does the same for the mouth after switching the motors on.
-  **Both halves confirmed able to go red**: drop the wiring press and the
-  assertion times out, which is the check that separates this from what was
-  there before.
-
-  **`RETIRED_REMOVE_ALL` and `RETIRED_ROW` are the last two, and they need a
-  harness change rather than a test.** Traced 2026-09-03: the list comes from
-  `tracks::retired::list`, which reads a `removed/` directory off the server's
-  `Storage`, and the e2e server records into a fixed directory rather than a
-  temporary one - so there is nowhere for a test to put a set-aside take. Making
-  these positive means giving the harness a tracks directory of its own and a
-  `Setup` flag that seeds one retired `.wav` and its note, the way `controllers`
-  and `mapped` seed theirs. **That is D5's to arrange**, because D5 is changing
-  what a retired take *is*, and a seed written against today's shape would be
-  rewritten by it. Left alone deliberately, not overlooked.
-
-  **`RETIRED_ROW` and `RETIRED_REMOVE_ALL` are done, 2026-09-03, and the harness
-  change was small after all.** The earlier note said this wanted a tracks
-  directory of its own; it does not. The test server already keeps its takes in
-  `storage::Memory` under a path that means nothing to a filesystem, so a take
-  can be *seeded* rather than recorded: `livemix::testing::seeded` takes a
-  closure that writes to the store before the desk reads it, and a `retired`
-  flag on `Setup` drops one `.wav` into `removed/`. **No note is needed** -
-  `retired::list` falls back to defaults when it cannot read one, which is worth
-  knowing because writing the note would have meant reproducing a private type's
-  encoding.
-
-  `settings::a_set_aside_take_is_listed_with_the_way_to_remove_it` asserts the
-  row at 1, the remove-all press at 1 and the empty word at 0, against the
-  existing test that asserts all three the other way. **Confirmed it goes red**
-  with the seed disabled.
-
-  **So D9 is finished.** Every one of the twenty-six either has a positive
-  counterpart, is paired with one on a neighbouring selector, or is
-  `TRAFFIC_ADD`, which is deliberate and documented. The three defects it was
-  written to find turned into five: `ERRORS` (D8), `GATE_ROW`, `CONTROL_MAPPINGS`,
-  and the two that render nothing at all - `.window-joining` and `mistake` -
-  which are open decisions rather than repairs.
-
 ## Decisions kept, so nobody re-litigates them
+
+- **What a count-zero assertion is worth, and the five things it hid.** D9,
+  finished 2026-09-03. Twenty-six selectors were only ever asserted at zero;
+  every one now has a positive counterpart, is paired with one on a neighbouring
+  selector, or is `TRAFFIC_ADD`, which has no positive case by design and says so.
+
+  **It was written expecting one defect and found five.** `ERRORS` (fixed as
+  D8), `GATE_ROW` (a class selector cannot match `plugin-param-gate`, so the
+  test wanted `[data-test='plugin-gate']`), `CONTROL_MAPPINGS` (the `data-test`
+  never existed - the string was only an l10n key), and two that render nothing
+  at all and are therefore open decisions rather than repairs:
+  `.window-joining` and `mistake`.
+
+  **Three ways an audit of this lies to you, each of which cost a round:**
+
+  - **Containing a string is not being able to render it.** `FROM_DEVICES` and
+    `TO_DEVICES` are emitted by a match arm whose only caller filters
+    `RoutingKind::Devices` out. A `data-test` audit that asks "does this literal
+    appear" cannot see an unreachable path.
+  - **A message key and a `data-test` are spelled alike.** That is how
+    `CONTROL_MAPPINGS` survived a reading pass.
+  - **A mechanical audit cannot see a pairing written on a neighbouring
+    selector.** Four of the eleven "zero-only" names are honest absence checks
+    whose positive half is asserted three lines away on a different selector.
+    That is the one thing a script gets wrong and a reader gets right.
+
+  **And a state a test cannot reach can be seeded.** The retired-takes rows
+  needed a set-aside take, which follows recording and so cannot be made through
+  the browser. `livemix::testing::seeded` writes to the in-memory take storage
+  before the desk reads it - the general answer whenever a browser test needs a
+  state the browser cannot produce.
 
 - **How `window.rs` was split, and what deliberately stayed.** B2, finished
   2026-09-03 across five commits: the routing vocabulary, the stored-layout
