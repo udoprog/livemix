@@ -183,6 +183,9 @@ pub(crate) use self::color_input::ColorInput;
 mod text_input;
 pub(crate) use self::text_input::TextInput;
 
+mod reset_button;
+pub(crate) use self::reset_button::reset_button;
+
 mod grid_menu;
 pub(crate) use self::grid_menu::GridMenu;
 

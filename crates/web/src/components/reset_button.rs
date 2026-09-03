@@ -1,0 +1,24 @@
+use yew::prelude::*;
+
+/// The `.segmented` reset button shared by [`TextInput`](super::TextInput)
+/// and [`ColorInput`](super::ColorInput): `.disabled`-styled but still
+/// present when `empty`, rather than disappearing. Each caller's `onclick`
+/// is what makes the click itself a no-op.
+pub(crate) fn reset_button(
+    empty: bool,
+    test: Option<AttrValue>,
+    title: AttrValue,
+    onclick: Callback<MouseEvent>,
+) -> Html {
+    html! {
+        <button
+            type="button"
+            class={classes!("btn", empty.then_some("disabled"))}
+            data-test={test}
+            {title}
+            {onclick}
+        >
+            <icon name="backspace" />
+        </button>
+    }
+}

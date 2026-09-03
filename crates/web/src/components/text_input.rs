@@ -1,6 +1,7 @@
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::components::reset_button;
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
@@ -72,17 +73,7 @@ pub(crate) fn TextInput(props: &Props) -> Html {
             .as_ref()
             .map(|test| AttrValue::from(format!("{test}-reset")));
 
-        html! {
-            <button
-                type="button"
-                class={classes!("btn", empty.then_some("disabled"))}
-                data-test={test}
-                {title}
-                {onclick}
-            >
-                <icon name="backspace" />
-            </button>
-        }
+        reset_button(empty, test, title, onclick)
     });
 
     html! {

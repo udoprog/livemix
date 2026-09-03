@@ -2,6 +2,7 @@ use api::{Color, Style};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::components::reset_button;
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::ui::random_u64;
@@ -76,11 +77,7 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
         },
     );
 
-    let (clear_class, clear_title) = if empty {
-        (classes!("btn", "disabled"), "colour-none")
-    } else {
-        (classes!("btn"), "colour-clear")
-    };
+    let clear_title = l10n.text(if empty { "colour-none" } else { "colour-clear" });
 
     let value = format!(
         "#{:02x}{:02x}{:02x}",
@@ -109,14 +106,7 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
                     <icon name="dice" />
                 </button>
             }
-            <button
-                type="button"
-                class={clear_class}
-                onclick={onclear}
-                title={l10n.text(clear_title)}
-            >
-                <icon name="backspace" />
-            </button>
+            {reset_button(empty, None, clear_title, onclear)}
         </div>
     }
 }
