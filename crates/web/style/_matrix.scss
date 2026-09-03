@@ -50,7 +50,7 @@
     @include port-colour;
 }
 
-.icon.matrix-kind {
+icon.matrix-kind {
     flex: 0 0 auto;
     inline-size: 1em;
     block-size: 1em;
@@ -189,17 +189,17 @@ line-meter.run-meter-line {
     opacity: 0.55;
 }
 
-.icon.matrix-filter-icon {
+icon.matrix-filter-icon {
     height: 70%;
     --icon-color: currentColor;
 }
 
-.icon.matrix-filter-act-icon {
+icon.matrix-filter-act-icon {
     width: 70%;
     height: 70%;
 }
 
-.icon.matrix-open-icon {
+icon.matrix-open-icon {
     height: 70%;
 }
 
@@ -306,7 +306,7 @@ line-meter.run-meter-line {
     justify-content: center;
     cursor: default;
 
-    .icon {
+    icon {
         height: 50%;
         opacity: 0.12;
     }
@@ -539,7 +539,7 @@ line-meter.run-meter-line {
         color: inherit;
     }
 
-    .icon:where(:not(.primary, .success, .danger, .warning)) {
+    icon:where(:not(.primary, .success, .danger, .warning)) {
         --icon-color: currentColor;
     }
 }
@@ -577,7 +577,7 @@ line-meter.run-meter-line {
     @include pressable;
     @include square-control;
 
-    .icon {
+    icon {
         height: 50%;
     }
 
@@ -585,19 +585,19 @@ line-meter.run-meter-line {
         background-color: $hover-color;
     }
 
-    &.on .icon {
+    &.on icon {
         --icon-color: #{$primary-color};
     }
 
-    &.off .icon {
+    &.off icon {
         opacity: 0.15;
     }
 
-    &.off:hover .icon {
+    &.off:hover icon {
         opacity: 0.6;
     }
 
-    &.unadopted .icon {
+    &.unadopted icon {
         --icon-color: #{$warning-color};
     }
 }

@@ -345,7 +345,7 @@ impl MidiMappingConfig {
                         title={self.l10n.text("control-copy-address")}
                         onclick={link.callback(|_: MouseEvent| Msg::Copy)}
                     >
-                        <span class="icon clipboard" />
+                        <icon name="clipboard" />
                     </button>
 
                     if window_of(address).is_some() {
@@ -356,7 +356,7 @@ impl MidiMappingConfig {
                             title={self.l10n.text("midi-config-show-hint")}
                             onclick={link.callback(|_: MouseEvent| Msg::ShowControl)}
                         >
-                            <span class="icon arrow-top-right-on-square" />
+                            <icon name="arrow-top-right-on-square" />
                         </button>
                     }
                 </span>
@@ -410,7 +410,7 @@ impl MidiMappingConfig {
                     title={self.l10n.text("midi-config-learn-hint")}
                     onclick={link.callback(|_: MouseEvent| Msg::Learn)}
                 >
-                    <span class={classes!("icon", if learning { "x-mark" } else { "signal" })} />
+                    <icon name={if learning { "x-mark" } else { "signal" }} />
                     <span>{self.l10n.text(match learning {
                         true => "midi-config-learn-waiting",
                         false => "midi-config-learn-press",
@@ -808,7 +808,7 @@ impl MidiMappingConfig {
                 data-test="midi-config-clear"
                 onclick={link.callback(|_: MouseEvent| Msg::ArmClear(true))}
             >
-                <span class="icon trash" />
+                <icon name="trash" />
                 <span>{self.l10n.text("midi-clear")}</span>
             </button>
 

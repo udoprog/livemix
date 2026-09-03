@@ -38,7 +38,7 @@ pub(crate) fn Switch(props: &Props) -> Html {
             <>
                 <span class="switch-box" aria-hidden="true">
                     if on {
-                        <span class="icon switch-check-icon check" />
+                        <icon name="check" class="switch-check-icon" />
                     }
                 </span>
                 <span>{label.clone()}</span>
@@ -47,14 +47,14 @@ pub(crate) fn Switch(props: &Props) -> Html {
         None if props.check => html! {
             <span class="switch-box" aria-hidden="true">
                 if on {
-                    <span class="icon switch-check-icon check" />
+                    <icon name="check" class="switch-check-icon" />
                 }
             </span>
         },
         _ => html! {
             <>
-                <span
-                    class={classes!("icon", "form-switch-icon", if on { "check" } else { "x-mark" })}
+                <icon
+                    name={if on { "check" } else { "x-mark" }} class="form-switch-icon"
                     aria-hidden="true"
                 />
                 <span>{l10n.text(if on { "settings-on" } else { "settings-off" })}</span>

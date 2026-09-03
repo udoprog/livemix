@@ -223,7 +223,7 @@ impl Component for SessionConfig {
                         <Help text={self.l10n.text("session-people-hint")} />
                     </label>
                     <span class="form-hint session-people">
-                        <span class="icon users" />
+                        <icon name="users" />
                         <span>{self.l10n.msg("session-people", &args([("count", count)]))}</span>
                     </span>
                 </div>
@@ -279,7 +279,7 @@ impl SessionConfig {
                         title={self.l10n.text("session-remove-hint")}
                         data-test="session-remove"
                     >
-                        <span class="icon trash" />
+                        <icon name="trash" />
                         <span>{self.l10n.text("config-remove")}</span>
                     </button>
                 </div>

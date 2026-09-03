@@ -346,7 +346,7 @@ impl Tracks {
         let snippet_id = snippet.id;
         let start = snippet.at;
         let end = snippet.at.saturating_add(snippet.len());
-        let icon = |name: &'static str| html! { <span class={classes!("icon", name)} /> };
+        let icon = |name: &'static str| html! { <icon name={name} /> };
 
         let track_id = track.id;
         let fold = track.fold;
@@ -421,7 +421,7 @@ impl Tracks {
                                 Callback::from(move |_: MouseEvent| crate::ui::copy(&path))
                             }}
                         >
-                            <span class="icon identity-glyph clipboard-document" />
+                            <icon name="clipboard-document" class="identity-glyph" />
                         </button>
                     </menu-identity>
                 }

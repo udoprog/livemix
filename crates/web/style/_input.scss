@@ -241,7 +241,7 @@ input[type='range']::-moz-range-thumb {
     cursor: help;
     opacity: 0.5;
 
-    .icon {
+    icon {
         height: 1em;
     }
 
@@ -360,7 +360,7 @@ toggle {
         cursor: default;
     }
 
-    .icon,
+    icon,
     .tap {
         --icon-color: currentColor;
     }
@@ -433,7 +433,7 @@ toggle.toggle-bar {
 
 }
 
-.icon.form-switch-icon {
+icon.form-switch-icon {
     flex: 0 0 auto;
     height: 1em;
 }
@@ -490,7 +490,7 @@ toggle.toggle-bar {
     background: $primary-color;
 }
 
-.icon.switch-check-icon {
+icon.switch-check-icon {
     height: 100%;
     --icon-color: #{$dark-text-color};
 }

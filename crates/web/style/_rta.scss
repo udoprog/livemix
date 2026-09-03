@@ -296,7 +296,7 @@
 
     @include control-height;
 
-    .icon {
+    icon {
         height: 40%;
         --icon-color: #{$hint-color};
     }
@@ -304,7 +304,7 @@
     &:hover {
         background: $hover-color;
 
-        .icon {
+        icon {
             --icon-color: #{$danger-color};
         }
     }

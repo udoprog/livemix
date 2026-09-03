@@ -275,7 +275,7 @@ impl Component for ClockStatus {
                     aria-expanded={open.to_string()}
                     onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!open))}
                 >
-                    <span class="icon clock" />
+                    <icon name="clock" />
                     if let Some(quantum) = running {
                         <span class="toolbar-quantum">{quantum.to_string()}</span>
                     }

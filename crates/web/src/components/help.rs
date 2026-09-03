@@ -221,7 +221,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                         onclick={onclear}
                         title={l10n.text("help-search-clear")}
                     >
-                        <span class="icon backspace" />
+                        <icon name="backspace" />
                     </button>
                 </span>
 
@@ -237,7 +237,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                             onclick={jump(at.checked_sub(1).unwrap_or(hits.len().saturating_sub(1)))}
                             title={l10n.text("help-previous")}
                         >
-                            <span class="icon arrow-up" />
+                            <icon name="arrow-up" />
                         </button>
 
                         <button
@@ -248,7 +248,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                             onclick={jump(if hits.is_empty() { 0 } else { (at + 1) % hits.len() })}
                             title={l10n.text("help-forward")}
                         >
-                            <span class="icon arrow-down" />
+                            <icon name="arrow-down" />
                         </button>
                     </span>
                 </span>
@@ -269,8 +269,8 @@ pub(crate) fn Help(props: &Props) -> Html {
                     aria-pressed={(n == index).to_string()}
                     {onclick}
                 >
-                    <span
-                        class={classes!("icon", "help-page-glyph", entry.kind.icon())}
+                    <icon
+                        name={entry.kind.icon()} class="help-page-glyph"
                         aria-hidden="true"
                     />
                     <span class="fill">{entry.title.clone()}</span>
@@ -292,7 +292,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     onclick={turn(index.saturating_sub(1))}
                     title={l10n.text("help-back")}
                 >
-                    <span class="icon arrow-left" />
+                    <icon name="arrow-left" />
                 </button>
 
                 <span class="help-position" data-test="help-position">
@@ -307,7 +307,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     onclick={turn(index + 1)}
                     title={l10n.text("help-next")}
                 >
-                    <span class="icon arrow-right" />
+                    <icon name="arrow-right" />
                 </button>
             </span>
         }
@@ -316,7 +316,7 @@ pub(crate) fn Help(props: &Props) -> Html {
     let done = (!props.asked).then(|| {
         html! {
             <button type="button" class="btn" data-test="help-done" onclick={ondone}>
-                <span class="icon check" />
+                <icon name="check" />
                 <span>{l10n.text("help-done")}</span>
             </button>
         }
@@ -326,8 +326,8 @@ pub(crate) fn Help(props: &Props) -> Html {
         <help-overlay data-test="help" data-asked={props.asked.to_string()}>
             <help-panel class={classes!(props.asked.then_some("help-manual"))}>
                 <header class="columns">
-                    <span
-                        class={classes!("icon", "help-header-glyph", page.kind.icon())}
+                    <icon
+                        name={page.kind.icon()} class="help-header-glyph"
                         aria-hidden="true"
                     />
 
@@ -343,7 +343,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                         onclick={onclose.clone()}
                         title={l10n.text("dismiss")}
                     >
-                        <span class="icon x-mark" />
+                        <icon name="x-mark" />
                     </button>
                 </header>
 

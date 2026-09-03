@@ -151,7 +151,7 @@ impl Block {
                 {onkeydown}
             >
                 if let Some(icon) = icon {
-                    <span class={classes!("icon", "block-glyph", icon)} />
+                    <icon name={icon} class="block-glyph" />
                 }
                 {body}
             </block>

@@ -2,13 +2,13 @@
 @use 'variables' as *;
 
 @mixin icon($name) {
-    &.#{$name} {
+    &[name="#{$name}"] {
         mask-image: url('/static/icons/#{$name}.svg');
         background-color: var(--icon-color);
     }
 }
 
-.icon {
+icon {
     display: inline-block;
     vertical-align: middle;
 

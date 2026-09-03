@@ -2034,19 +2034,23 @@ impl Component for Strip {
                     >
                         <button
                             type="button"
-                            class="chain-power chain-slot-glyph icon power"
+                            class="chain-power chain-slot-glyph"
                             data-control={power.to_string()}
                             onclick={onpower}
-                        />
+                        >
+                            <icon name="power" />
+                        </button>
                         <span class="chain-name">{plugin.kind.tag()}</span>
                         if adding {
                             <button
                                 type="button"
-                                class="chain-remove chain-slot-glyph icon trash"
+                                class="chain-remove chain-slot-glyph"
                                 data-test="plugin-remove"
                                 title={self.l10n.text("config-remove")}
                                 onclick={onremove}
-                            />
+                            >
+                                <icon name="trash" />
+                            </button>
                         }
                     </chain-slot>
                 }
@@ -2107,7 +2111,7 @@ impl Component for Strip {
                         data-test="plugin-drop-zone"
                     >
                         if adding {
-                            <span class="icon plus chain-add" aria-hidden="true" />
+                            <icon name="plus" class="chain-add" aria-hidden="true" />
                         }
                     </chain-drop>
                 }
@@ -2115,7 +2119,7 @@ impl Component for Strip {
 
             let fader = html! {
                 <chain-slot class="chain-fader" title={self.l10n.text("strip-chain-fader-hint")}>
-                    <span class="icon adjustments-vertical" />
+                    <icon name="adjustments-vertical" />
                     <span class="chain-name">{self.l10n.text("strip-chain-fader")}</span>
                 </chain-slot>
             };
@@ -2211,11 +2215,11 @@ impl Component for Strip {
                     data_test="strip-menu"
                 >
                     if look.feeds.is_some() {
-                        <span class="icon arrow-down-circle" style={look.style.icon_style()} />
+                        <icon name="arrow-down-circle" style={look.style.icon_style()} />
                     }
 
                     if look.midi {
-                        <span class="icon musical-note" style={look.style.icon_style()} />
+                        <icon name="musical-note" style={look.style.icon_style()} />
                     }
 
                     <span style={name_length(&name)}>{name.clone()}</span>
@@ -2359,7 +2363,7 @@ impl Component for Strip {
                 >
                     <menu-group>
                         <MenuItem danger=true test="plugin-menu-remove" onclick={onremove}>
-                            <span class="icon menu-glyph trash danger" />
+                            <icon name="trash" class="menu-glyph danger" />
                             <span>{self.l10n.text("fx-remove")}</span>
                         </MenuItem>
                     </menu-group>
@@ -2633,14 +2637,8 @@ impl MenuRow {
                 {title}
                 {onclick}
             >
-                <span
-                    class={classes!(
-                        "icon",
-                        "menu-glyph",
-                        icon,
-                        warn.then_some("warning"),
-                        danger.then_some("danger")
-                    )}
+                <icon
+                    name={icon} class={classes!("menu-glyph", warn.then_some("warning"), danger.then_some("danger"))}
                     aria-hidden="true"
                 />
                 <span>{label}</span>

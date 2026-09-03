@@ -482,7 +482,7 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                 title={l10n.text("address-field-pick")}
                 onclick={toggle}
             >
-                <span class="icon chevron-down" />
+                <icon name="chevron-down" />
             </button>
 
             if *open {

@@ -448,7 +448,7 @@ impl Component for MidiMappings {
                                 title={self.l10n.text(why)}
                                 onclick={link.callback(|_: MouseEvent| Msg::ShowController)}
                             >
-                                <span class="icon exclamation-triangle danger" />
+                                <icon name="exclamation-triangle" class="danger" />
                             </button>
                         }
 
@@ -491,7 +491,7 @@ impl Component for MidiMappings {
                                 data-test="midi-configure"
                                 onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
                             >
-                                <span class="icon cog-6-tooth" />
+                                <icon name="cog-6-tooth" />
                             </button>
 
                             <button
@@ -502,7 +502,7 @@ impl Component for MidiMappings {
                                 data-test="midi-clear"
                                 onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}
                             >
-                                <span class="icon trash" />
+                                <icon name="trash" />
                             </button>
                         </div>
                     </div>
@@ -585,7 +585,7 @@ impl Component for MidiMappings {
                             title={self.l10n.text("window-clear-filter")}
                             onclick={link.callback(|_: MouseEvent| Msg::Narrow(None))}
                         >
-                            <span class="icon backspace" aria-hidden="true" />
+                            <icon name="backspace" aria-hidden="true" />
                         </button>
                     </div>
                 }
@@ -623,7 +623,7 @@ impl Component for MidiMappings {
                         title={self.l10n.text("midi-add-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::Add)}
                     >
-                        <span class="icon plus" />
+                        <icon name="plus" />
                     </button>
                 </div>
 

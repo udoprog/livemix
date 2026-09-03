@@ -202,8 +202,8 @@ impl Component for ContextMenu {
                             if let Some(glyph) = &props.glyph {
                                 {glyph.clone()}
                             } else if let Some(ref icon) = props.icon {
-                                <span
-                                    class={classes!("icon", "menu-glyph", icon, props.danger.then_some("danger"))}
+                                <icon
+                                    name={icon} class={classes!("menu-glyph", props.danger.then_some("danger"))}
                                 />
                             }
 

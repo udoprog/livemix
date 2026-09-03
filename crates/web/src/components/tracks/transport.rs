@@ -188,7 +188,7 @@ impl Tracks {
                             title={self.l10n.text(title)}
                             onclick={link.callback(move |_: MouseEvent| Msg::SetTool(tool))}
                         >
-                            <span class={classes!("icon", "toggle-glyph", icon)} />
+                            <icon name={icon} class="toggle-glyph" />
                         </Toggle>
                     }
                 })}

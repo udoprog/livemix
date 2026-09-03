@@ -572,7 +572,7 @@ impl Component for Controllers {
                             title={self.l10n.text("window-clear-filter")}
                             onclick={link.callback(|_: MouseEvent| Msg::Narrow(None))}
                         >
-                            <span class="icon backspace" aria-hidden="true" />
+                            <icon name="backspace" aria-hidden="true" />
                         </button>
                     </div>
                 }
@@ -601,7 +601,7 @@ impl Component for Controllers {
                         title={self.l10n.text("controllers-add-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::Add)}
                     >
-                        <span class="icon plus" />
+                        <icon name="plus" />
                     </button>
                 </div>
                 <h3 class="form-heading">
@@ -729,7 +729,7 @@ impl Controllers {
                     ondragend={link.callback(|_: DragEvent| Msg::Drag(None))}
                     title={self.l10n.text("controllers-reorder-hint")}
                 >
-                    <span class="icon bars-3" />
+                    <icon name="bars-3" />
                 </span>
                 <ColorInput
                     value={held.color}
@@ -769,7 +769,7 @@ impl Controllers {
                                     })
                                 }
                             >
-                                <span class="icon arrow-right-end-on-rectangle" />
+                                <icon name="arrow-right-end-on-rectangle" />
                             </button>
                         }
 
@@ -792,7 +792,7 @@ impl Controllers {
                                     })
                                 }
                             >
-                                <span class="icon arrow-right-start-on-rectangle" />
+                                <icon name="arrow-right-start-on-rectangle" />
                             </button>
                         }
                     </div>
@@ -809,7 +809,7 @@ impl Controllers {
                             })
                         }
                     >
-                        <span class="icon link" />
+                        <icon name="link" />
                     </button>
                     <button
                         type="button"
@@ -818,7 +818,7 @@ impl Controllers {
                         title={self.l10n.text("controllers-config-hint")}
                         onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
                     >
-                        <span class="icon cog-6-tooth" />
+                        <icon name="cog-6-tooth" />
                     </button>
                     <div class="segmented">
                     <button
@@ -834,7 +834,7 @@ impl Controllers {
                             Msg::SetFeedback(id, !feedback)
                         })}
                     >
-                        <span class="icon arrow-uturn-left" />
+                        <icon name="arrow-uturn-left" />
                     </button>
                     <button
                         type="button"
@@ -846,7 +846,7 @@ impl Controllers {
                             Msg::Share(id, !advertise)
                         })}
                     >
-                        <span class="icon globe-alt" />
+                        <icon name="globe-alt" />
                     </button>
                     </div>
                     <button
@@ -857,7 +857,7 @@ impl Controllers {
                         title={self.l10n.text("controllers-remove-hint")}
                         onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
                     >
-                        <span class="icon trash" />
+                        <icon name="trash" />
                     </button>
                 </div>
 
@@ -915,7 +915,7 @@ impl Controllers {
                 data-taken={local.is_some().to_string()}
                 key={format!("{machine}:{remote}")}
             >
-                <span class="icon globe-alt" aria-hidden="true" />
+                <icon name="globe-alt" aria-hidden="true" />
                 <span class="fill">{name}</span>
                 <span class="form-hint" data-test="controller-from">
                     {self.l10n.msg(
@@ -934,7 +934,7 @@ impl Controllers {
                             Msg::Listen(machine, remote, taken_up)
                         })}
                     >
-                        <span class="icon signal" />
+                        <icon name="signal" />
                     </button>
                     if device.feedback {
                         <button
@@ -951,7 +951,7 @@ impl Controllers {
                                 Msg::Drive(machine, remote, !driving)
                             })}
                         >
-                            <span class="icon arrow-uturn-left" />
+                            <icon name="arrow-uturn-left" />
                         </button>
                     }
                 </div>

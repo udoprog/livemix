@@ -1037,7 +1037,7 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
         Face {
             class,
             title,
-            body: html! { <span class={classes!("icon", icon)} /> },
+            body: html! { <icon name={icon} /> },
         }
     }
 

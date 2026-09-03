@@ -513,8 +513,7 @@ impl Tracks {
 
         let link = ctx.link();
         let track_id = track.id;
-        let icon =
-            |name: &'static str| html! { <span class={classes!("icon", "lane-glyph", name)} /> };
+        let icon = |name: &'static str| html! { <icon name={name} class="lane-glyph" /> };
 
         let at = |control| ControlAddress::Track {
             track: track_id,

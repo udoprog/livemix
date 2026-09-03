@@ -30,7 +30,7 @@ pub(crate) fn ErrorBox(props: &Props) -> Html {
             </div>
 
             <button class="btn" {onclick} title={l10n.text("dismiss")}>
-                <span class="icon x-mark" />
+                <icon name="x-mark" />
             </button>
         </div>
     }

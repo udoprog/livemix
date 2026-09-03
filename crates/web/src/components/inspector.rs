@@ -342,7 +342,7 @@ impl Inspector {
                             data-test="inspector-wire"
                             onclick={onwire}
                         >
-                            <span class="icon link" />
+                            <icon name="link" />
                         </button>
                     </div>
                 </div>
@@ -391,9 +391,9 @@ impl Inspector {
                             });
 
                             let mark = if self.wired == Some((id, 0)) {
-                                html! { <span class="icon menu-glyph check" /> }
+                                html! { <icon name="check" class="menu-glyph" /> }
                             } else if channels > 1 {
-                                html! { <span class="icon menu-glyph chevron-right" /> }
+                                html! { <icon name="chevron-right" class="menu-glyph" /> }
                             } else {
                                 Html::default()
                             };
@@ -440,7 +440,7 @@ impl Inspector {
                         let onclick = link.callback(move |_: MouseEvent| Msg::Attach(id, channel));
 
                         let mark = (self.wired == Some((id, channel)))
-                            .then(|| html! { <span class="icon menu-glyph check" /> });
+                            .then(|| html! { <icon name="check" class="menu-glyph" /> });
 
                         html! {
                             <MenuItem
@@ -467,7 +467,7 @@ impl Inspector {
                                     Msg::Pick(Some(Picking::Strip))
                                 })}
                             >
-                                <span class="icon menu-glyph arrow-left" />
+                                <icon name="arrow-left" class="menu-glyph" />
                                 <span class="fill">{self.l10n.text("windows-back")}</span>
                             </MenuItem>
                         </menu-group>
@@ -579,7 +579,7 @@ impl Inspector {
                             data-test="add-condition"
                             {onclick}
                         >
-                            <span class="icon plus" />
+                            <icon name="plus" />
                         </button>
                     }
                 });
@@ -744,7 +744,7 @@ impl Inspector {
                     data-test="inspector-whole"
                     {onclick}
                 >
-                    <span class={classes!("icon", WindowKind::Inspector.icon())} />
+                    <icon name={WindowKind::Inspector.icon()} />
                 </span>
             }
         });
@@ -758,9 +758,9 @@ impl Inspector {
         };
 
         let icon = if open {
-            "icon chevron-down"
+            "chevron-down"
         } else {
-            "icon chevron-right"
+            "chevron-right"
         };
 
         html! {
@@ -772,7 +772,7 @@ impl Inspector {
                 data-test="inspector-open"
                 {onclick}
             >
-                <span class={icon} />
+                <icon name={icon} />
                 <span class="data-open-name">{name}</span>
                 <span class="data-open-aside">{aside}</span>
                 {whole}

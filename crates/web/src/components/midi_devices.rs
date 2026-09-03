@@ -529,7 +529,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                 title={l10n.text("midi-add-device-hint")}
                 onclick={onopen}
             >
-                <span class="icon plus" aria-hidden="true" />
+                <icon name="plus" aria-hidden="true" />
                 <span class="form-reading">{l10n.text("midi-add-device")}</span>
             </button>
             {menu}

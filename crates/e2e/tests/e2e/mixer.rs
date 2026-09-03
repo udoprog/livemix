@@ -1810,7 +1810,7 @@ pub async fn a_long_name_is_fitted_to_the_strip(
     _: &mut Session,
 ) -> Result<()> {
     /// The bus strip's name, and the field that renames it.
-    const BUS_NAME: &str = "strip[data-target-type='bus'] channel > span:not(.icon)";
+    const BUS_NAME: &str = "strip[data-target-type='bus'] channel > span";
     const CONFIG_NAME: &str = "[data-test='config-name']";
 
     /// Long enough to be past any reasonable fit, and a name somebody might

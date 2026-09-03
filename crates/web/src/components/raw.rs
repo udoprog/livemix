@@ -381,10 +381,9 @@ impl Raw {
                         title={self.l10n.text(if expanded { "raw-collapse-hint" } else { "raw-expand-hint" })}
                         onclick={link.callback(move |_: MouseEvent| Msg::Expand(key))}
                     >
-                        <span class={classes!(
-                            "icon",
-                            if expanded { "arrows-pointing-in" } else { "arrows-pointing-out" }
-                        )} />
+                        <icon
+                            name={if expanded { "arrows-pointing-in" } else { "arrows-pointing-out" }}
+                        />
                     </button>
 
                     if conflict {
@@ -395,7 +394,7 @@ impl Raw {
                             title={self.l10n.text("raw-accept-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Revert(key))}
                         >
-                            <span class="icon arrow-down-tray" />
+                            <icon name="arrow-down-tray" />
                         </button>
 
                         <button
@@ -405,7 +404,7 @@ impl Raw {
                             title={self.l10n.text("raw-override-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Override(key))}
                         >
-                            <span class="icon arrow-up-tray" />
+                            <icon name="arrow-up-tray" />
                         </button>
                     }
 
@@ -418,7 +417,7 @@ impl Raw {
                             title={self.l10n.msg("raw-save-hint", &args([("key", key.to_string())]))}
                             onclick={link.callback(move |_: MouseEvent| Msg::Save(key))}
                         >
-                            <span class="icon check" />
+                            <icon name="check" />
                         </button>
                     }
 
@@ -430,7 +429,7 @@ impl Raw {
                             title={self.l10n.msg("raw-remove-hint", &args([("key", key.to_string())]))}
                             onclick={link.callback(move |_: MouseEvent| Msg::Remove(key))}
                         >
-                            <span class="icon trash" />
+                            <icon name="trash" />
                         </button>
                     }
                 </div>

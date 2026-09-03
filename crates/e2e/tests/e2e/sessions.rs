@@ -40,11 +40,11 @@ const SESSION_JOIN_OTHER: &str = ".session-join:not(.active)";
 
 /// The way into a session's settings from its row, the glyph on it, and the one
 /// on the toolbar button. The glyphs are what the colouring is read off: an
-/// `.icon` is a mask painted with `--icon-color`, so its computed
+/// `icon` is a mask painted with `--icon-color`, so its computed
 /// `background-color` is the colour it is actually drawn in.
 const SESSION_CONFIGURE: &str = "[data-test='session-configure']";
-const CONFIGURE_GLYPH: &str = "[data-test='session-configure'] .icon";
-const SELECT_GLYPH: &str = "[data-test='session-select'] .icon.rectangle-stack";
+const CONFIGURE_GLYPH: &str = "[data-test='session-configure'] icon";
+const SELECT_GLYPH: &str = "[data-test='session-select'] icon[name='rectangle-stack']";
 
 /// Gives a session a colour. Rolled rather than typed because an
 /// `<input type="color">` opens the operating system's picker, which WebDriver

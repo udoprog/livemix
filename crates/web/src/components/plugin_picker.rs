@@ -43,7 +43,7 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
                 kind={kind.short()}
                 {onclick}
             >
-                <span class={classes!("icon", "menu-glyph", plugin_icon(kind))} aria-hidden="true" />
+                <icon name={plugin_icon(kind)} class="menu-glyph" aria-hidden="true" />
                 <span>{kind.label()}</span>
             </MenuItem>
         }

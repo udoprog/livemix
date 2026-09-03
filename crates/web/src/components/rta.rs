@@ -1479,7 +1479,7 @@ impl Component for Rta {
                                 title={self.l10n.msg("rta-stop", &args([("name", name.as_str())]))}
                                 onclick={onremove}
                             >
-                                <span class="icon x-mark" />
+                                <icon name="x-mark" />
                             </button>
                         </div>
                     }

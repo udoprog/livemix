@@ -11,7 +11,7 @@ const PORT_STRIPS: &str = "strip[data-target-type='port']";
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 
 /// The name band of a strip, which is what a rename is read back off.
-const STRIP_NAMES: &str = "strip[data-target-type='port'] channel > span:not(.icon)";
+const STRIP_NAMES: &str = "strip[data-target-type='port'] channel > span";
 
 /// The edit window, and the field in it that names a strip.
 const CONFIG_NAME: &str = "[data-test='config-name']";

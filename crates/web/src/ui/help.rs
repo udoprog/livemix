@@ -172,7 +172,7 @@ impl Component for Mark {
                 onfocus={link.callback(|_: FocusEvent| Msg::Focus(true))}
                 onblur={link.callback(|_: FocusEvent| Msg::Focus(false))}
             >
-                <span class={classes!("icon", kind.icon())} />
+                <icon name={kind.icon()} />
                 {self.bubble(text, kind)}
             </span>
         }

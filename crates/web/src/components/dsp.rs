@@ -1214,11 +1214,7 @@ impl Dsp {
                 title={self.l10n.text("dsp-device-configure")}
                 {onclick}
             >
-                <span class={classes!(
-                    "icon",
-                    "expander-action-icon",
-                    WindowKind::Settings.icon(),
-                )} />
+                <icon name={WindowKind::Settings.icon()} class="expander-action-icon" />
             </button>
         }
     }

@@ -2299,7 +2299,7 @@ impl Component for Tracks {
                         onpointerdown={|e: PointerEvent| e.stop_propagation()}
                         onclick={link.callback(|_: MouseEvent| Msg::Pick(Some(Picking::Add)))}
                     >
-                        <span class="icon plus" />
+                        <icon name="plus" />
                     </button>
                     {self.band_mark()}
                 </section>

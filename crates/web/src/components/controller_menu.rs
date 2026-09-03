@@ -125,7 +125,7 @@ impl Component for ControllerMenu {
                    on: Callback<MouseEvent>| {
             html! {
                 <MenuItem {test} onclick={on}>
-                    <span class={classes!("icon", "menu-glyph", icon)} aria-hidden="true" />
+                    <icon name={icon} class="menu-glyph" aria-hidden="true" />
                     <span>{self.l10n.text(label)}</span>
                 </MenuItem>
             }

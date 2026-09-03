@@ -42,7 +42,7 @@ pub(crate) fn Confirm(props: &Props) -> Html {
                 title={l10n.text("confirm-hint")}
                 onclick={onconfirm}
             >
-                <span class="icon menu-glyph trash danger" />
+                <icon name="trash" class="menu-glyph danger" />
                 <span>{props.action.clone()}</span>
             </MenuItem>
         </ContextMenu>

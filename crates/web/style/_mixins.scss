@@ -151,7 +151,7 @@
     cursor: pointer;
     opacity: 0.4;
 
-    .icon {
+    icon {
         height: 0.9em;
     }
 
@@ -213,7 +213,7 @@
         color: $primary-color;
     }
 
-    .icon {
+    icon {
         --icon-color: currentColor;
         height: $icon-size;
     }
@@ -320,7 +320,7 @@ $variants: (
 }
 // The colours a strip is drawn in, from the custom properties
 // `Style::port_style` writes. Glyphs are handed `currentColor` because
-// `.icon` otherwise falls back to the body text colour, which is chosen
+// `icon` otherwise falls back to the body text colour, which is chosen
 // against the panel rather than against this surface; the four
 // meaning-carrying modifiers keep their own. Text has the same trap, but a
 // descendant that sets its own `color` has to opt back in where it happens:
@@ -330,7 +330,7 @@ $variants: (
     background-color: var(--port-color, #{$input-background-color});
     color: var(--port-text-color, inherit);
 
-    .icon:where(:not(.primary, .success, .danger, .warning)),
+    icon:where(:not(.primary, .success, .danger, .warning)),
     .tap {
         --icon-color: currentColor;
     }

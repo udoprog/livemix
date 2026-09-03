@@ -25,7 +25,7 @@ const RULE_REMOVE: &str = "[data-test='rule-remove']";
 /// Where a request that was refused would be reported: the toolbar grows a
 /// warning beside the connection reading. Nothing else on the page says a press
 /// went nowhere, which is exactly what makes it worth asserting on.
-const ERRORS: &str = "toolbar .icon.exclamation-triangle.danger";
+const ERRORS: &str = "toolbar icon[name='exclamation-triangle'].danger";
 const ERROR_DISMISS: &str = ".error-box .btn";
 
 /// Open the rules of the one input port on the desk, having made it.

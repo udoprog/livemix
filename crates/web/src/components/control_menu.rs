@@ -433,7 +433,11 @@ impl ControlMenu {
                             title={self.l10n.text("control-midi-range-done-hint")}
                             onclick={link.callback(|_: MouseEvent| Msg::EditRange(None))}
                         >
-                            <span class="icon menu-glyph arrows-pointing-out" aria-hidden="true" />
+                            <icon
+                                name="arrows-pointing-out"
+                                class="menu-glyph"
+                                aria-hidden="true"
+                            />
                             <span>{self.l10n.text("control-midi-range-done")}</span>
                         </MenuItem>
                     </menu-group>
@@ -461,7 +465,7 @@ impl ControlMenu {
                         title={self.l10n.text("control-add-to-new-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::AddToNew)}
                     >
-                        <span class="icon menu-glyph squares-plus" aria-hidden="true" />
+                        <icon name="squares-plus" class="menu-glyph" aria-hidden="true" />
                         <span>{self.l10n.text("control-add-to-new")}</span>
                     </MenuItem>
 
@@ -501,7 +505,7 @@ impl ControlMenu {
                             })}
                             onclick={link.callback(move |_: MouseEvent| Msg::Learn(armed))}
                         >
-                            <span class="icon menu-glyph signal" aria-hidden="true" />
+                            <icon name="signal" class="menu-glyph" aria-hidden="true" />
                             <span>{self.l10n.text(if armed {
                                 "control-midi-learn-cancel"
                             } else {
@@ -536,7 +540,11 @@ impl ControlMenu {
                                             Msg::OpenController(controller)
                                         })}
                                     >
-                                        <span class="icon identity-glyph signal" aria-hidden="true" />
+                                        <icon
+                                            name="signal"
+                                            class="identity-glyph"
+                                            aria-hidden="true"
+                                        />
                                         <controllers::ControllerName
                                             {controller}
                                             class="fill"
@@ -556,7 +564,7 @@ impl ControlMenu {
                                                 Msg::OpenMapping(id)
                                             })}
                                         >
-                                            <span class="icon cog-6-tooth" aria-hidden="true" />
+                                            <icon name="cog-6-tooth" aria-hidden="true" />
                                         </button>
 
                                         if ranged {
@@ -569,8 +577,8 @@ impl ControlMenu {
                                                     Msg::EditRange(Some(id))
                                                 })}
                                             >
-                                                <span
-                                                    class="icon arrows-pointing-out"
+                                                <icon
+                                                    name="arrows-pointing-out"
                                                     aria-hidden="true"
                                                 />
                                             </button>
@@ -588,7 +596,7 @@ impl ControlMenu {
                                                 Msg::ArmClear(Some(id))
                                             })}
                                         >
-                                            <span class="icon trash" aria-hidden="true" />
+                                            <icon name="trash" aria-hidden="true" />
                                         </button>
                                     </span>
                                 </menu-identity>
@@ -606,7 +614,7 @@ impl ControlMenu {
                             title={self.l10n.text("control-reset-hint")}
                             onclick={link.callback(|_: MouseEvent| Msg::Reset)}
                         >
-                            <span class="icon menu-glyph arrow-path" aria-hidden="true" />
+                            <icon name="arrow-path" class="menu-glyph" aria-hidden="true" />
                             <span>{self.l10n.text("control-reset")}</span>
                         </MenuItem>
                     }
@@ -616,7 +624,7 @@ impl ControlMenu {
                         test="control-copy-address"
                         onclick={link.callback(|_: MouseEvent| Msg::Copy)}
                     >
-                        <span class="icon menu-glyph clipboard" aria-hidden="true" />
+                        <icon name="clipboard" class="menu-glyph" aria-hidden="true" />
                         <span>{self.l10n.text("control-copy-address")}</span>
                     </MenuItem>
                 </menu-group>

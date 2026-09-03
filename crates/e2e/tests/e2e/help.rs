@@ -507,7 +507,7 @@ pub async fn a_rule_tried_in_the_inspector_is_given_to_a_channel(
     let strips = "[data-test='inspector-wire-strip']";
     let sides = "[data-test='inspector-wire-side']";
     let back = "[data-test='inspector-wire-back']";
-    let wired = "[data-test='inspector-wire-side'] .icon.check";
+    let wired = "[data-test='inspector-wire-side'] icon[name='check']";
 
     driver.wait_page("page-mix").await?;
 

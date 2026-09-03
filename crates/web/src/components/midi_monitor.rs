@@ -382,7 +382,7 @@ impl Component for MidiMonitor {
                             title={self.l10n.text("window-clear-filter")}
                             onclick={link.callback(|_: MouseEvent| Msg::Only(None))}
                         >
-                            <span class="icon backspace" aria-hidden="true" />
+                            <icon name="backspace" aria-hidden="true" />
                         </button>
                     </div>
                 }
@@ -451,11 +451,10 @@ impl Component for MidiMonitor {
                             move |_: MouseEvent| Msg::SetFollow(!follow)
                         })}
                     >
-                        <span class={classes!(
-                            "icon",
-                            "toggle-glyph",
-                            if self.follow { "pause" } else { "play" },
-                        )} />
+                        <icon
+                            name={if self.follow { "pause" } else { "play" }}
+                            class="toggle-glyph"
+                        />
                         <span>{self.l10n.text("midi-monitor-follow")}</span>
                     </Toggle>
                 </div>
@@ -640,7 +639,7 @@ impl MidiMonitor {
                             Msg::ClearState(device)
                         })}
                     >
-                        <span class="icon backspace" />
+                        <icon name="backspace" />
                     </button>
                 </div>
 
@@ -711,7 +710,7 @@ impl MidiMonitor {
                                 Msg::Detach(id)
                             })}
                         >
-                            <span class="icon x-mark" />
+                            <icon name="x-mark" />
                         </button>
                     }
                 });
@@ -949,7 +948,7 @@ impl MidiMonitor {
                                     Msg::ShowMapping(id)
                                 })}
                             >
-                                <span class="icon midi-answer-glyph link" aria-hidden="true" />
+                                <icon name="link" class="midi-answer-glyph" aria-hidden="true" />
                                 <span>{self.control_name(mapping.control)}</span>
                             </button>
                         }

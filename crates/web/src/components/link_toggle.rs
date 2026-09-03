@@ -28,14 +28,14 @@ pub(crate) fn link_toggle(props: &LinkToggleProps) -> Html {
     };
 
     let (class, icon, default_title) = match (props.checked, props.by_rule, props.unadopted) {
-        (true, true, _) => ("link-toggle on by-rule", "icon bolt", "toggle-by-rule"),
-        (true, false, _) => ("link-toggle on", "icon link", "toggle-connected"),
+        (true, true, _) => ("link-toggle on by-rule", "bolt", "toggle-by-rule"),
+        (true, false, _) => ("link-toggle on", "link", "toggle-connected"),
         (false, _, true) => (
             "link-toggle unadopted",
-            "icon question-mark-circle",
+            "question-mark-circle",
             "toggle-unadopted",
         ),
-        (false, _, false) => ("link-toggle off", "icon plus", "toggle-disconnected"),
+        (false, _, false) => ("link-toggle off", "plus", "toggle-disconnected"),
     };
 
     let title = props
@@ -45,7 +45,7 @@ pub(crate) fn link_toggle(props: &LinkToggleProps) -> Html {
 
     html! {
         <div {class} {onclick} {title}>
-            <span class={icon} />
+            <icon name={icon} />
         </div>
     }
 }

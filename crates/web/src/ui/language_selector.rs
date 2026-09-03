@@ -9,12 +9,6 @@ use crate::ctx::use_ctx;
 use crate::l10n::{L10n, Locale};
 use crate::ui::{ContextMenu, MenuItem};
 
-/// The flag CSS classes for a locale, e.g. `("flag", "US")`. Falls back to just
-/// `flag` when no flag asset is available.
-fn flag_classes(locale: Locale) -> Classes {
-    classes!("flag", locale.flag().map(str::to_string))
-}
-
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
     pub(crate) current: Locale,
@@ -47,7 +41,7 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
                 title={current.label()}
                 onclick={on_toggle}
             >
-                <span class={flag_classes(current)} />
+                <flag code={current.flag()} />
             </button>
 
             if *open {
@@ -66,7 +60,7 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
 
                             html! {
                                 <MenuItem {active} onclick={on_click}>
-                                    <span class={classes!("menu-glyph", flag_classes(lang))} />
+                                    <flag code={lang.flag()} class="menu-glyph" />
                                     <span>{lang.label()}</span>
                                 </MenuItem>
                             }

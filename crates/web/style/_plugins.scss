@@ -33,19 +33,19 @@
 }
 
 .plugin-power {
-    .icon {
+    icon {
         height: 50%;
         --icon-color: #{$link-color};
     }
 }
 
 .plugin-remove {
-    .icon {
+    icon {
         height: 50%;
     }
 }
 
-.plugin-remove:hover .icon {
+.plugin-remove:hover icon {
     --icon-color: #{$danger-color};
 }
 

@@ -175,7 +175,7 @@ impl Component for SessionSelector {
                         title={self.l10n.msg("session-configure-hint", &args([("name", name(session).to_string())]))}
                         onclick={onconfigure}
                     >
-                        <span class={classes!("icon", "menu-glyph", WindowKind::Session.icon())} />
+                        <icon name={WindowKind::Session.icon()} class="menu-glyph" />
                     </MenuItem>
                 </menu-identity>
             }
@@ -193,7 +193,7 @@ impl Component for SessionSelector {
                     data-test="session-select"
                     onclick={ctx.link().callback(|_: MouseEvent| Msg::Toggle(true))}
                 >
-                    <span class="icon rectangle-stack" />
+                    <icon name="rectangle-stack" />
                     <span class="session-name">
                         {joined
                             .map(name)
@@ -223,7 +223,7 @@ impl Component for SessionSelector {
                                 test="session-add"
                                 onclick={ctx.link().callback(|_: MouseEvent| Msg::Add)}
                             >
-                                <span class="icon menu-glyph session-add-glyph plus" />
+                                <icon name="plus" class="menu-glyph session-add-glyph" />
                                 <span>{self.l10n.text("session-add")}</span>
                             </MenuItem>
                         </menu-group>
@@ -248,7 +248,7 @@ impl SessionSelector {
                 class="session-people"
                 title={self.l10n.msg("session-people", &args([("count", count)]))}
             >
-                <span class="icon menu-glyph users" />
+                <icon name="users" class="menu-glyph" />
                 <span>{count.to_string()}</span>
             </span>
         }

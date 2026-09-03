@@ -98,7 +98,7 @@ impl Component for Dcas {
                     </span>
 
                     if is_assigned {
-                        <span class="icon link" />
+                        <icon name="link" />
                     }
                 </section>
             }
@@ -175,7 +175,7 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
                 <span class="member-tokens">
                     <span class={classes!("member-token", class)}>{name}</span>
                 </span>
-                <span class="icon x-mark" />
+                <icon name="x-mark" />
             </section>
         }
     });

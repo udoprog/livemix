@@ -245,12 +245,9 @@ impl Component for Mix {
                         Some(html! {
                             <group>
                                 <h4 class="group-title">
-                                    <span
-                                        class={classes!(
-                                            "icon",
-                                            "group-title-glyph",
-                                            Group::Dcas.icon()
-                                        )}
+                                    <icon
+                                        name={Group::Dcas.icon()}
+                                        class="group-title-glyph"
                                         aria-hidden="true"
                                     />
                                     <span class="group-name">{title}</span>
@@ -273,12 +270,9 @@ impl Component for Mix {
                                 html! {
                                     <group>
                                         <h4 class="group-title">
-                                            <span
-                                                class={classes!(
-                                                    "icon",
-                                                    "group-title-glyph",
-                                                    group.icon()
-                                                )}
+                                            <icon
+                                                name={group.icon()}
+                                                class="group-title-glyph"
                                                 aria-hidden="true"
                                             />
                                             <span class="group-name">
@@ -322,7 +316,7 @@ impl Component for Mix {
             Some(html! {
                 <group>
                     <h4 class="group-title">
-                        <span class={classes!("icon", group.icon())} aria-hidden="true" />
+                        <icon name={group.icon()} aria-hidden="true" />
                         <span class="group-name">{direction.long()}</span>
                     </h4>
 
@@ -373,7 +367,7 @@ impl Component for Mix {
             inner.push(html! {
                 <group>
                     <h4 class="group-title">
-                        <span class={classes!("icon", Group::Buses.icon())} aria-hidden="true" />
+                        <icon name={Group::Buses.icon()} aria-hidden="true" />
                         <span class="group-name">{self.l10n.text("mix-group-buses")}</span>
                     </h4>
                     <strips>
@@ -402,7 +396,7 @@ impl Component for Mix {
                 inner.push(html! {
                     <group>
                         <h4 class="group-title">
-                            <span class={classes!("icon", Group::Dcas.icon())} aria-hidden="true" />
+                            <icon name={Group::Dcas.icon()} aria-hidden="true" />
                             <span class="group-name">{self.l10n.text("mix-group-dcas")}</span>
                         </h4>
                         <strips>
@@ -586,7 +580,7 @@ impl Mix {
                     title={self.l10n.text("mix-showing-all-hint")}
                     {onclick}
                 >
-                    <span class="icon eye" aria-hidden="true" />
+                    <icon name="eye" aria-hidden="true" />
                     <span class="matrix-filter-name">{self.l10n.text("mix-showing-all-name")}</span>
                 </button>
             }
@@ -616,7 +610,7 @@ impl Mix {
                     title={self.l10n.text("window-clear-filter")}
                     {onclick}
                 >
-                    <span class="icon backspace" aria-hidden="true" />
+                    <icon name="backspace" aria-hidden="true" />
                 </button>
             </div>
         })
@@ -901,11 +895,7 @@ impl Mix {
                     title={self.l10n.text(label)}
                     {onclick}
                 >
-                    <span class={classes!(
-                        "icon",
-                        "toggle-glyph",
-                        if shown { "eye" } else { "eye-slash" },
-                    )} />
+                    <icon name={if shown { "eye" } else { "eye-slash" }} class="toggle-glyph" />
                     <span>{self.l10n.text(short)}</span>
                 </Toggle>
             }
@@ -970,11 +960,7 @@ impl Mix {
                 title={self.l10n.text("mix-bar-hint")}
                 {onclick}
             >
-                <span class={classes!(
-                    "icon",
-                    "toggle-glyph",
-                    if bar_shown { "eye" } else { "eye-slash" },
-                )} />
+                <icon name={if bar_shown { "eye" } else { "eye-slash" }} class="toggle-glyph" />
                 <span>{self.l10n.text("mix-bar-name")}</span>
             </Toggle>
         };
@@ -1072,7 +1058,7 @@ impl Mix {
                 Add::Bus => "add-bus",
                 Add::Dca => "add-dca",
             }} {title} {onclick} {oncontextmenu}>
-                <span class="icon plus" />
+                <icon name="plus" />
                 <span>{self.l10n.text("mix-add")}</span>
             </add-strip>
         }

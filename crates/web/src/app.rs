@@ -1835,7 +1835,7 @@ impl Component for App {
                                 />
                             } else {
                                 <div key="workspace-loading" class="workspace-loading">
-                                    <span class="icon arrow-path" aria-hidden="true" />
+                                    <icon name="arrow-path" aria-hidden="true" />
                                     <span>{self.l10n.text("loading")}</span>
                                 </div>
                             }

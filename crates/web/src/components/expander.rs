@@ -68,11 +68,10 @@ pub(crate) fn Expander(props: &Props) -> Html {
                     })}
                     {onclick}
                 >
-                    <span class={classes!(
-                        "icon",
-                        "expander-toggle-icon",
-                        if props.open { "x-mark" } else { "ellipsis-horizontal" },
-                    )} />
+                    <icon
+                        name={if props.open { "x-mark" } else { "ellipsis-horizontal" }}
+                        class="expander-toggle-icon"
+                    />
                 </button>
             </div>
 

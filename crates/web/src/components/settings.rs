@@ -850,7 +850,7 @@ impl Component for Settings {
                         data-test={format!("settings-tab-{}", tab.test_name())}
                         {onclick}
                     >
-                        <span class={classes!("icon", tab.icon())} aria-hidden="true" />
+                        <icon name={tab.icon()} aria-hidden="true" />
                         <span class="tab-text">{self.l10n.text(tab.label())}</span>
                     </button>
                 </li>
@@ -1234,7 +1234,7 @@ impl Settings {
                         onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!sizes_open))}
                     >
                         <span class="fill">{size_label}</span>
-                        <span class="icon chevron-down" />
+                        <icon name="chevron-down" />
                     </button>
                     {sizes}
                 </div>
@@ -1389,7 +1389,7 @@ impl Settings {
                         disabled={key.is_empty()}
                         onclick={link.callback(move |_: MouseEvent| Msg::CopyPeerKey)}
                     >
-                        <span class="icon clipboard" aria-hidden="true" />
+                        <icon name="clipboard" aria-hidden="true" />
                         <span>{self.l10n.text("peers-copy-key")}</span>
                     </button>
                 </div>
@@ -1485,7 +1485,7 @@ impl Settings {
                             disabled={!udp_on}
                             onclick={link.callback(|_: MouseEvent| Msg::DatagramHostMenu(true))}
                         >
-                            <span class="icon globe-alt" aria-hidden="true" />
+                            <icon name="globe-alt" aria-hidden="true" />
                             <span class="form-reading">{host}</span>
                         </button>
                         {menu}
@@ -1615,7 +1615,7 @@ impl Settings {
                                 Msg::ArmRemovePeer(Some(id))
                             })}
                         >
-                            <span class="icon trash" />
+                            <icon name="trash" />
                         </button>
                     </span>
 
@@ -1727,7 +1727,7 @@ impl Settings {
                                     title={self.l10n.text("peers-add")}
                                     onclick={link.callback(|_: MouseEvent| Msg::AddPeer)}
                                 >
-                                    <span class="icon check" />
+                                    <icon name="check" />
                                 </button>
 
                                 <button
@@ -1739,7 +1739,7 @@ impl Settings {
                                         Msg::AddingPeer(false)
                                     })}
                                 >
-                                    <span class="icon x-mark" />
+                                    <icon name="x-mark" />
                                 </button>
                             </span>
                         </div>
@@ -1751,7 +1751,7 @@ impl Settings {
                             title={self.l10n.text("peers-add")}
                             onclick={link.callback(|_: MouseEvent| Msg::AddingPeer(true))}
                         >
-                            <span class="icon plus" />
+                            <icon name="plus" />
                         </button>
                     }
                 </div>
@@ -1807,7 +1807,7 @@ impl Settings {
                     data-test="server-host"
                     onclick={link.callback(|_: MouseEvent| Msg::HostMenu(true))}
                 >
-                    <span class="icon globe-alt" aria-hidden="true" />
+                    <icon name="globe-alt" aria-hidden="true" />
                     <span class="form-reading">{bind.host.clone()}</span>
                 </button>
                 {host_menu}
@@ -1897,7 +1897,7 @@ impl Settings {
                         data-test="server-apply"
                         onclick={link.callback(|_: MouseEvent| Msg::ApplyRestart)}
                     >
-                        <span class="icon arrow-path" aria-hidden="true" />
+                        <icon name="arrow-path" aria-hidden="true" />
                         <span>{self.l10n.text("server-apply")}</span>
                     </button>
                     <span class="form-hint">{self.follow_hint(ctx, &stored)}</span>
@@ -1922,7 +1922,7 @@ impl Settings {
                             data-test="server-logs-open"
                             onclick={link.callback(|_: MouseEvent| Msg::OpenLogs)}
                         >
-                            <span class="icon folder-open" aria-hidden="true" />
+                            <icon name="folder-open" aria-hidden="true" />
                             <span>{self.l10n.text("server-logs-open")}</span>
                         </button>
                     </div>
@@ -2243,7 +2243,7 @@ impl Settings {
                             title={self.l10n.text("retired-restore-action")}
                             onclick={restore}
                         >
-                            <span class="icon arrow-uturn-left" />
+                            <icon name="arrow-uturn-left" />
                         </button>
 
                         <button
@@ -2254,7 +2254,7 @@ impl Settings {
                             title={self.l10n.text("retired-remove-action")}
                             onclick={arm}
                         >
-                            <span class="icon trash" />
+                            <icon name="trash" />
                         </button>
                     </span>
 
@@ -2316,7 +2316,7 @@ impl Settings {
                                 Msg::ArmRemoveRetired(Some(RetiredTarget::All))
                             })}
                         >
-                            <span class="icon trash" />
+                            <icon name="trash" />
                             <span>{self.l10n.text("retired-remove-all-action")}</span>
                         </button>
 
@@ -2429,7 +2429,7 @@ impl Settings {
                         data-test="layout-reset"
                         onclick={ctx.link().callback(|_: MouseEvent| Msg::ResetLayout)}
                     >
-                        <span class="icon arrow-path" />
+                        <icon name="arrow-path" />
                         <span>{self.l10n.text("layout-reset-action")}</span>
                     </button>
                 })}
@@ -3027,7 +3027,7 @@ impl Settings {
                         onclick={link.callback(move |_: MouseEvent| Msg::ToggleDeviceSizes(!open))}
                     >
                         <span class="fill">{size_label}</span>
-                        <span class="icon chevron-down" />
+                        <icon name="chevron-down" />
                     </button>
                     {menu}
                 </div>

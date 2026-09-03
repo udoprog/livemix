@@ -1,6 +1,6 @@
 @use 'flags_generated' as flags;
 
-.flag {
+flag {
     display: inline-block;
     vertical-align: middle;
 
@@ -11,7 +11,7 @@
     background-size: contain;
 
     @each $name, $svg in flags.$names {
-        &.#{$name} {
+        &[code="#{$name}"] {
             background-image: url('/static/flags/#{$svg}.svg');
         }
     }

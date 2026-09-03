@@ -4,7 +4,7 @@
 use e2e::prelude::*;
 
 /// The name label on the one bus strip.
-const BUS_NAMES: &str = "strip[data-target-type='bus'] channel span:not(.icon)";
+const BUS_NAMES: &str = "strip[data-target-type='bus'] channel span";
 
 /// The one bus strip. What it *is* — its name, its colours, whether the desktop
 /// is offered it — is behind its own menu, which is where everything about a

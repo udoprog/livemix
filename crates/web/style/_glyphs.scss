@@ -1,10 +1,10 @@
 @use 'variables' as *;
 
-// `.icon`, `.tap` and `.flag` each claim `height: 100%`. Against a flex line of
+// `icon` (the element), `.tap` and `.flag` each claim `height: 100%`. Against a flex line of
 // no fixed height that resolves to nothing, `aspect-ratio` then gives the box no
 // width, and the glyph paints outside a parent it contributed nothing to. Every
-// rule that sizes a glyph therefore has to beat those three, they are all one
-// class deep, and ties go to source order -- so this file is used after them.
+// rule that sizes a glyph therefore has to beat those three, which a class
+// manages against all of them -- so this file is used after them.
 // Being here rather than beside the thing each glyph belongs to is the point.
 
 .menu-glyph,
@@ -55,7 +55,11 @@
 
 .chain-slot-glyph {
     height: 80%;
-    --icon-color: currentColor;
+    aspect-ratio: 1;
+
+    icon {
+        --icon-color: currentColor;
+    }
 }
 
 .out-chain-glyph,

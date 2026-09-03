@@ -1864,7 +1864,7 @@ impl Routing {
                     data-why={why}
                     title={self.l10n.text(why)}
                 >
-                    <span class="icon minus-small" />
+                    <icon name="minus-small" />
                 </section>
             },
         }
@@ -2190,7 +2190,7 @@ impl Routing {
         };
 
         html! {
-            <span class={classes!("icon", icon, "matrix-kind", side)} aria-hidden="true" />
+            <icon name={icon} class={classes!("matrix-kind", side)} aria-hidden="true" />
         }
     }
 
@@ -2246,26 +2246,26 @@ impl Routing {
             >
                 <button
                     type="button"
-                    class="chain-power run-effect-power icon power"
+                    class="chain-power run-effect-power"
                     data-test="routing-power"
                     data-control={engaged.to_string()}
                     aria-pressed={enabled.to_string()}
                     onclick={power}
-                />
+                >
+                    <icon name="power" />
+                </button>
                 <span class="name run-effect-name">{label.to_owned()}</span>
                 if controls {
                     <button
                         type="button"
-                        class={classes!("chain-power", "run-effect-power", "icon", if in_chain {
-                            "link"
-                        } else {
-                            "arrow-turn-down-right"
-                        })}
+                        class={classes!("chain-power", "run-effect-power")}
                         data-test="routing-in-chain"
                         aria-pressed={in_chain.to_string()}
                         title={self.l10n.text("routing-in-chain-hint")}
                         onclick={chain}
-                    />
+                    >
+                        <icon name={if in_chain { "link" } else { "arrow-turn-down-right" }} />
+                    </button>
                 }
             </run-band>
         }
@@ -2300,7 +2300,7 @@ impl Routing {
                 title={line.label.clone()}
                 {onclick}
             >
-                <span class="icon matrix-open-icon ellipsis-horizontal" />
+                <icon name="ellipsis-horizontal" class="matrix-open-icon" />
             </button>
         }
     }
@@ -2475,18 +2475,18 @@ impl Routing {
                 <menu-group>
                     if let Some(onclick) = only_effect {
                         <MenuItem test="routing-only-effect" {onclick}>
-                            <span class="icon menu-glyph funnel" aria-hidden="true" />
+                            <icon name="funnel" class="menu-glyph" aria-hidden="true" />
                             <span>{self.l10n.text("routing-only-effect")}</span>
                         </MenuItem>
                     }
 
                     <MenuItem test="routing-line-config" onclick={settings}>
-                        <span class="icon menu-glyph cog-6-tooth" aria-hidden="true" />
+                        <icon name="cog-6-tooth" class="menu-glyph" aria-hidden="true" />
                         <span>{self.l10n.text("routing-line-config")}</span>
                     </MenuItem>
                     if let Some((onclick, label, icon)) = rules {
                         <MenuItem test="routing-line-rules" {onclick}>
-                            <span class={classes!("icon", "menu-glyph", icon)} aria-hidden="true" />
+                            <icon name={icon} class="menu-glyph" aria-hidden="true" />
                             <span>{label}</span>
                         </MenuItem>
                     }
@@ -2496,12 +2496,8 @@ impl Routing {
                             pressed={watched}
                             {onclick}
                         >
-                            <span
-                                class={classes!(
-                                    "icon",
-                                    "menu-glyph",
-                                    WindowKind::MidiMonitor(None).icon(),
-                                )}
+                            <icon
+                                name={WindowKind::MidiMonitor(None).icon()} class="menu-glyph"
                                 aria-hidden="true"
                             />
                             <span>{self.l10n.text(match watched {
@@ -2516,12 +2512,8 @@ impl Routing {
                             title={self.l10n.text("graph-inspect")}
                             {onclick}
                         >
-                            <span
-                                class={classes!(
-                                    "icon",
-                                    "menu-glyph",
-                                    WindowKind::Inspector.icon(),
-                                )}
+                            <icon
+                                name={WindowKind::Inspector.icon()} class="menu-glyph"
                                 aria-hidden="true"
                             />
                             <span>{self.l10n.text("routing-line-inspect")}</span>
@@ -2535,7 +2527,7 @@ impl Routing {
                             node_ref={self.remove_anchor.clone()}
                             onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
                         >
-                            <span class="icon menu-glyph trash danger" aria-hidden="true" />
+                            <icon name="trash" class="menu-glyph danger" aria-hidden="true" />
                             <span>{self.l10n.text("routing-line-remove")}</span>
                         </MenuItem>
                     }
@@ -2579,7 +2571,7 @@ impl Routing {
                     ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))
                 })}
             >
-                <span class={classes!("icon", icon)} />
+                <icon name={icon} />
             </button>
         }
     }
@@ -2679,8 +2671,8 @@ impl Routing {
                     {title}
                     {onclick}
                 >
-                    <span
-                        class={classes!("icon", "matrix-filter-icon", which.icon())}
+                    <icon
+                        name={which.icon()} class="matrix-filter-icon"
                         aria-hidden="true"
                     />
                     <span class="matrix-filter-name">
@@ -2708,8 +2700,8 @@ impl Routing {
                     title={self.l10n.text(which.key())}
                     {onclick}
                 >
-                    <span
-                        class={classes!("icon", "matrix-filter-icon", which.icon())}
+                    <icon
+                        name={which.icon()} class="matrix-filter-icon"
                         aria-hidden="true"
                     />
                     <span class="matrix-filter-name">{self.l10n.text(which.short_key())}</span>
@@ -2753,8 +2745,8 @@ impl Routing {
                     title={self.l10n.text("window-clear-filter")}
                     onclick={link.callback(move |_: MouseEvent| Msg::Widen(axis))}
                 >
-                    <span
-                        class="icon backspace matrix-filter-icon matrix-filter-act-icon"
+                    <icon
+                        name="backspace" class="matrix-filter-icon matrix-filter-act-icon"
                         aria-hidden="true"
                     />
                 </button>
@@ -2902,7 +2894,7 @@ impl Routing {
                     Msg::AddMenu(Some((e.client_x() as f64, e.client_y() as f64, axis)))
                 })}
             >
-                <span class="icon plus" />
+                <icon name="plus" />
             </button>
         }
     }
@@ -2936,7 +2928,7 @@ impl Routing {
                             Msg::AddPort(direction, api::Signal::Audio)
                         })}
                     >
-                        <span class="icon menu-glyph plus" aria-hidden="true" />
+                        <icon name="plus" class="menu-glyph" aria-hidden="true" />
                         <span>{port}</span>
                     </MenuItem>
                     <MenuItem
@@ -2945,7 +2937,7 @@ impl Routing {
                             Msg::AddPort(direction, api::Signal::Midi)
                         })}
                     >
-                        <span class="icon menu-glyph plus" aria-hidden="true" />
+                        <icon name="plus" class="menu-glyph" aria-hidden="true" />
                         <span>{self.l10n.text("routing-add-midi")}</span>
                     </MenuItem>
                     <MenuItem
@@ -2954,7 +2946,7 @@ impl Routing {
                             Msg::AddBus(api::Signal::Audio)
                         })}
                     >
-                        <span class="icon menu-glyph plus" aria-hidden="true" />
+                        <icon name="plus" class="menu-glyph" aria-hidden="true" />
                         <span>{self.l10n.text("routing-add-bus")}</span>
                     </MenuItem>
                     <MenuItem
@@ -2963,7 +2955,7 @@ impl Routing {
                             Msg::AddBus(api::Signal::Midi)
                         })}
                     >
-                        <span class="icon menu-glyph plus" aria-hidden="true" />
+                        <icon name="plus" class="menu-glyph" aria-hidden="true" />
                         <span>{self.l10n.text("routing-add-midi-bus")}</span>
                     </MenuItem>
                 </menu-group>

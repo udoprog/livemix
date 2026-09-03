@@ -106,7 +106,7 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
                     onclick={onroll}
                     title={l10n.text("colour-random")}
                 >
-                    <span class="icon dice" />
+                    <icon name="dice" />
                 </button>
             }
             <button
@@ -115,7 +115,7 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
                 onclick={onclear}
                 title={l10n.text(clear_title)}
             >
-                <span class="icon backspace" />
+                <icon name="backspace" />
             </button>
         </div>
     }

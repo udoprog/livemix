@@ -395,7 +395,7 @@ impl Rules {
                         data_test="rules-filter"
                         onclick={onfilter}
                     >
-                        <span class={classes!("icon", "channel-glyph", arrow)} />
+                        <icon name={arrow} class="channel-glyph" />
                         <span>{label.to_owned()}</span>
                     </Channel>
                     <span class="rules-direction fill">
@@ -423,7 +423,7 @@ impl Rules {
                             data-test="rule-add"
                             onclick={onadd}
                         >
-                            <span class="icon plus" />
+                            <icon name="plus" />
                             <span>{self.l10n.text("rules-add")}</span>
                         </button>
                     }
@@ -482,7 +482,7 @@ impl Rules {
                     data-test="rule-enabled"
                     onclick={onenabled}
                 >
-                    <span class="icon bolt" />
+                    <icon name="bolt" />
                 </button>
             }
         };
@@ -494,7 +494,7 @@ impl Rules {
                 data-test="rule-reapply"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Reapply(link))}
             >
-                <span class="icon arrow-path" />
+                <icon name="arrow-path" />
             </button>
         };
 
@@ -522,7 +522,7 @@ impl Rules {
                         data-test="rule-remove"
                         onclick={ctx.link().callback(move |_: MouseEvent| Msg::Remove(id))}
                     >
-                        <span class="icon trash" />
+                        <icon name="trash" />
                     </button>
                 </div>
                 {self.problem(&text, parsed.as_ref().err())}

@@ -311,7 +311,7 @@ h6 {
     background: $primary-color;
     color: $dark-text-color;
 
-    .icon,
+    icon,
     .tap {
         --icon-color: currentColor;
     }
@@ -392,7 +392,7 @@ toolbar {
     padding: $padding;
     background-color: $input-background-color;
 
-    .icon,
+    icon,
     .tap {
         height: 1.1em;
     }
@@ -520,7 +520,7 @@ toolbar {
     @include ring($border-color);
     @include pressable;
 
-    .icon {
+    icon {
         flex: 0 0 auto;
         height: 1em;
     }
@@ -560,7 +560,7 @@ toolbar {
     opacity: 0;
     pointer-events: none;
 
-    .icon {
+    icon {
         height: 0.85em;
         --icon-color: currentColor;
     }

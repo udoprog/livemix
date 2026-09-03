@@ -439,7 +439,9 @@ impl Component for Config {
                                 test="config-monitor"
                                 {onclick}
                             >
-                                <span class={classes!("icon", if monitor { "speaker-wave" } else { "speaker-x-mark" })} />
+                                <icon
+                                    name={if monitor { "speaker-wave" } else { "speaker-x-mark" }}
+                                />
                                 <span>{self.l10n.text(if monitor { "config-monitor-on" } else { "config-monitor-off" })}</span>
                             </Toggle>
                         },
@@ -535,11 +537,7 @@ impl Component for Config {
                             Msg::SetFeedback(!feedback)
                         })}
                     >
-                        <span class={classes!("icon", if feedback {
-                            "arrow-uturn-left"
-                        } else {
-                            "no-symbol"
-                        })} />
+                        <icon name={if feedback { "arrow-uturn-left" } else { "no-symbol" }} />
                         <span>{self.l10n.text(if feedback {
                             "config-feedback-on"
                         } else {
@@ -564,11 +562,7 @@ impl Component for Config {
                             Msg::SetAdvertise(!advertise)
                         })}
                     >
-                        <span class={classes!("icon", if advertise {
-                            "globe-alt"
-                        } else {
-                            "no-symbol"
-                        })} />
+                        <icon name={if advertise { "globe-alt" } else { "no-symbol" }} />
                         <span>{self.l10n.text(if advertise {
                             "config-advertise-on"
                         } else {
@@ -624,7 +618,7 @@ impl Component for Config {
                                 title={self.l10n.text(hint)}
                                 onclick={wire}
                             >
-                                <span class="icon plus" />
+                                <icon name="plus" />
                             </button>
                         } else {
                             <span class="data-value" data-test={test}>
@@ -705,7 +699,7 @@ impl Component for Config {
                         test="config-solo-safe"
                         {onclick}
                     >
-                        <span class={classes!("icon", if solo_safe { "lock-closed" } else { "lock-open" })} />
+                        <icon name={if solo_safe { "lock-closed" } else { "lock-open" }} />
                         <span>{self.l10n.text(if solo_safe { "config-solo-safe-on" } else { "config-solo-safe-off" })}</span>
                     </Toggle>
                 },
@@ -728,7 +722,7 @@ impl Component for Config {
                         test="config-desktop"
                         {onclick}
                     >
-                        <span class={classes!("icon", if desktop { "computer-desktop" } else { "no-symbol" })} />
+                        <icon name={if desktop { "computer-desktop" } else { "no-symbol" }} />
                         <span>{self.l10n.text(if desktop { "config-desktop-on" } else { "config-desktop-off" })}</span>
                     </Toggle>
                 },
@@ -769,7 +763,7 @@ impl Component for Config {
                         test="config-device"
                         {onclick}
                     >
-                        <span class={classes!("icon", if device { "microphone" } else { "no-symbol" })} />
+                        <icon name={if device { "microphone" } else { "no-symbol" }} />
                         <span>{self.l10n.text(if device { "config-device-on" } else { "config-device-off" })}</span>
                     </Toggle>
                 },

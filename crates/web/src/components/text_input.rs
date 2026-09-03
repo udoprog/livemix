@@ -80,7 +80,7 @@ pub(crate) fn TextInput(props: &Props) -> Html {
                 {title}
                 {onclick}
             >
-                <span class="icon backspace" />
+                <icon name="backspace" />
             </button>
         }
     });

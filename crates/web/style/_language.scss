@@ -8,12 +8,12 @@
     border: 0;
     cursor: pointer;
 
-    > .flag {
+    > flag {
         display: block;
         height: 1em;
     }
 }
 
-.flag {
+flag {
     border-radius: $border-radius-sm;
 }

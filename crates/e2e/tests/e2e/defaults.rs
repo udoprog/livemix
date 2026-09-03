@@ -7,10 +7,10 @@ use e2e::prelude::*;
 /// Every port strip's name, in the order the surface draws them: the input run
 /// first, then the buses, then the outputs. The band holds a glyph and a name
 /// and only the second is a bare `span`.
-const PORT_NAMES: &str = "strip[data-target-type='port'] channel > span:not(.icon)";
+const PORT_NAMES: &str = "strip[data-target-type='port'] channel > span";
 
 /// The same for the one bus.
-const BUS_NAMES: &str = "strip[data-target-type='bus'] channel > span:not(.icon)";
+const BUS_NAMES: &str = "strip[data-target-type='bus'] channel > span";
 
 /// The coloured band on each port strip. What is read off it is the `style`
 /// attribute, which is where [`api::Style::port_style`] puts `--port-color` —

@@ -35,7 +35,7 @@ impl WindowManager {
 
                 html! {
                     <MenuItem {test} {onclick}>
-                        <span class={classes!("icon", "menu-glyph", icon)} aria-hidden="true" />
+                        <icon name={icon} class="menu-glyph" aria-hidden="true" />
                         <span>{label}</span>
                     </MenuItem>
                 }
@@ -333,9 +333,9 @@ impl WindowManager {
         };
 
         let toggle_icon = if ui.floating {
-            "icon arrow-up-right"
+            "arrow-up-right"
         } else {
-            "icon arrow-down-left"
+            "arrow-down-left"
         };
         let toggle_title = self.l10n.text(if ui.floating {
             "window-dock"
@@ -351,7 +351,7 @@ impl WindowManager {
                     data-test="window-close"
                     onclick={on_close}
                 >
-                    <span class="icon x-mark" />
+                    <icon name="x-mark" />
                 </span>
             }
         });
@@ -364,7 +364,7 @@ impl WindowManager {
                     data-test="restore-layout"
                     onclick={on_restore}
                 >
-                    <span class="icon arrow-uturn-left" />
+                    <icon name="arrow-uturn-left" />
                 </span>
             }
         });
@@ -407,7 +407,7 @@ impl WindowManager {
                                 data-test="window-float"
                                 title={toggle_title}
                                 onclick={on_toggle_float}
-                            ><span class={toggle_icon} /></span>
+                            ><icon name={toggle_icon} /></span>
                             <span
                                 class={classes!("window-btn", ui.maximized.then_some("active"))}
                                 data-test="window-maximize"
@@ -418,11 +418,9 @@ impl WindowManager {
                                 })}
                                 onclick={on_maximize}
                             >
-                                <span class={classes!("icon", if ui.maximized {
-                                    "arrows-pointing-in"
-                                } else {
-                                    "arrows-pointing-out"
-                                })} />
+                                <icon
+                                    name={if ui.maximized { "arrows-pointing-in" } else { "arrows-pointing-out" }}
+                                />
                             </span>
                             {close}
                         </span>
@@ -451,8 +449,8 @@ impl WindowManager {
         };
 
         html! {
-            <span
-                class={classes!("icon", "window-glyph", kind.icon())}
+            <icon
+                name={kind.icon()} class="window-glyph"
                 {style}
                 aria-hidden="true" />
         }
@@ -624,7 +622,7 @@ impl WindowManager {
                     Msg::Press(WindowKind::Inspector, Press::Show)
                 })}
             >
-                <span class={classes!("icon", WindowKind::Inspector.icon())} />
+                <icon name={WindowKind::Inspector.icon()} />
             </span>
         }
     }
@@ -640,7 +638,7 @@ impl WindowManager {
                 data-test="show-raw"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Press(window, Press::Show))}
             >
-                <span class={classes!("icon", window.icon())} />
+                <icon name={window.icon()} />
             </span>
         }
     }
@@ -654,7 +652,7 @@ impl WindowManager {
                 data-test="clear-filter"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Retarget(id, whole))}
             >
-                <span class="icon backspace" />
+                <icon name="backspace" />
             </span>
         }
     }
@@ -701,7 +699,7 @@ impl WindowManager {
                             Msg::Press(routes, Press::Show)
                         })}
                     >
-                        <span class={classes!("icon", routes.icon())} />
+                        <icon name={routes.icon()} />
                     </span>
                     {self.raw_button(ctx, api::RawTarget::Plugin { host, id: plugin })}
                 </>
@@ -753,7 +751,7 @@ impl WindowManager {
                             Msg::Press(WindowKind::Routing(routes), Press::Show)
                         })}
                     >
-                        <span class={classes!("icon", icon)} />
+                        <icon name={icon} />
                     </span>
                 }
             };
@@ -782,7 +780,7 @@ impl WindowManager {
                         data-test="config-remove"
                         onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
                     >
-                        <span class="icon trash" />
+                        <icon name="trash" />
                     </span>
                     {confirm}
                 </>
@@ -808,7 +806,7 @@ impl WindowManager {
                         })
                     }
                 >
-                    <span class="icon pencil-square" />
+                    <icon name="pencil-square" />
                 </span>
             };
         }
@@ -828,7 +826,7 @@ impl WindowManager {
                     data-test="mix-edit"
                     onclick={link.callback(move |_: MouseEvent| Msg::SetEditing(view, !editing))}
                 >
-                    <span class="icon pencil-square" />
+                    <icon name="pencil-square" />
                 </span>
             </>
         }
@@ -946,7 +944,7 @@ impl WindowManager {
                             Msg::Close(kind)
                         })}
                     >
-                        <span class="icon x-mark" aria-hidden="true" />
+                        <icon name="x-mark" aria-hidden="true" />
                     </button>
                 }
             });

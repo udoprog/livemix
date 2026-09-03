@@ -292,11 +292,10 @@ impl Component for Logs {
                             move |_: MouseEvent| Msg::SetFollow(!follow)
                         })}
                     >
-                        <span class={classes!(
-                            "icon",
-                            "toggle-glyph",
-                            if self.follow { "pause" } else { "play" },
-                        )} />
+                        <icon
+                            name={if self.follow { "pause" } else { "play" }}
+                            class="toggle-glyph"
+                        />
                         <span>{self.l10n.text("logs-follow")}</span>
                     </Toggle>
 
@@ -386,7 +385,7 @@ impl Logs {
                 title={format!("{}\n{path}", self.l10n.text("logs-folder-hint"))}
                 onclick={ctx.link().callback(|_: MouseEvent| Msg::OpenFolder)}
             >
-                <span class="icon toggle-glyph folder-open" aria-hidden="true" />
+                <icon name="folder-open" class="toggle-glyph" aria-hidden="true" />
                 <span>{self.l10n.text("logs-folder")}</span>
             </Toggle>
         }

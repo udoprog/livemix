@@ -572,7 +572,7 @@ impl Plugins {
                             data-test="plugin-out-chain"
                             title={self.l10n.text("fx-out-chain-hint")}
                         >
-                            <span class="icon out-chain-glyph link" aria-hidden="true" />
+                            <icon name="link" class="out-chain-glyph" aria-hidden="true" />
                             <span>{self.l10n.text("fx-out-chain")}</span>
                         </span>
                     }
@@ -600,8 +600,8 @@ impl Plugins {
                                     Msg::ShowEffectRoutes(id)
                                 })}
                             >
-                                <span
-                                    class="icon out-tap-glyph arrow-turn-down-right"
+                                <icon
+                                    name="arrow-turn-down-right" class="out-tap-glyph"
                                     aria-hidden="true"
                                 />
                                 <span>{name}</span>
@@ -697,11 +697,7 @@ impl Plugins {
                     title={self.l10n.text("routing-in-chain-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::ToggleInChain(id))}
                 >
-                    <span class={classes!("icon", if in_chain {
-                        "link"
-                    } else {
-                        "arrow-turn-down-right"
-                    })} />
+                    <icon name={if in_chain { "link" } else { "arrow-turn-down-right" }} />
                     <span>{self.l10n.text("routing-in-chain")}</span>
                 </Toggle>
             </div>
@@ -770,7 +766,7 @@ impl Plugins {
 
                 Some(html! {
                     <button class="plugin-remove" {onclick} title={self.l10n.text("eq-remove-band")}>
-                        <span class="icon trash" />
+                        <icon name="trash" />
                     </button>
                 })
             }
@@ -812,7 +808,7 @@ impl Plugins {
                         onclick={ontoggle}
                         title={self.l10n.text(if enabled { "fx-bypass" } else { "fx-engage" })}
                     >
-                        <span class="icon power" />
+                        <icon name="power" />
                     </button>
                     <h6 class="eq-section-title">{selected.title(plugin, &self.l10n)}</h6>
                     {remove}
@@ -929,7 +925,7 @@ impl Plugins {
                     if current.is_keyed() {
                         {tap_glyph(current.insertion)}
                     }
-                    <span class="icon chevron-down" aria-hidden="true" />
+                    <icon name="chevron-down" aria-hidden="true" />
                 </button>
 
                 if self.sidechain_open {

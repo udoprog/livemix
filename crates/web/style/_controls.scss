@@ -109,22 +109,22 @@ fader.learning,
     }
 }
 
-.icon.record-circle {
+icon[name="record-circle"] {
     mask-image: url('/static/glyphs/record-circle.svg');
     background-color: var(--icon-color);
 }
 
-.icon.playhead-start {
+icon[name="playhead-start"] {
     mask-image: url('/static/glyphs/playhead-start.svg');
     background-color: var(--icon-color);
 }
 
-.icon.playhead-end {
+icon[name="playhead-end"] {
     mask-image: url('/static/glyphs/playhead-end.svg');
     background-color: var(--icon-color);
 }
 
-.icon.dice {
+icon[name="dice"] {
     mask-image: url('/static/glyphs/dice.svg');
     background-color: var(--icon-color);
 }

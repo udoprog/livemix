@@ -284,7 +284,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 test={hint}
                 {onclick}
             >
-                <span class={classes!("icon", "menu-glyph", icon)} />
+                <icon name={icon} class="menu-glyph" />
                 <span class="fill">{l10n.text(label)}</span>
             </MenuItem>
         }
@@ -583,7 +583,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     title={l10n.text(words.open_hint)}
                     onclick={onopen}
                 >
-                    <span class={classes!("icon", "menu-glyph", made.icon())} />
+                    <icon name={made.icon()} class="menu-glyph" />
                     <Swatch color={color} label={name.clone()} />
                     <span class="fill">{name}</span>
                 </MenuItem>
@@ -600,7 +600,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     aria-haspopup="menu"
                     onclick={onsend}
                 >
-                    <span class="icon arrow-right-on-rectangle" />
+                    <icon name="arrow-right-on-rectangle" />
                 </button>
                 <button
                     ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
@@ -610,7 +610,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     title={l10n.text(words.forget_hint)}
                     onclick={onforget}
                 >
-                    <span class="icon trash" />
+                    <icon name="trash" />
                 </button>
             </menu-identity>
         }
@@ -854,10 +854,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                             )}
                             onclick={onsend(true)}
                         >
-                            <span class={classes!(
-                                "icon",
-                                if landed { "check" } else { "document-duplicate" },
-                            )} />
+                            <icon name={if landed { "check" } else { "document-duplicate" }} />
                         </button>
                         <button
                             type="button"
@@ -866,7 +863,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                             title={l10n.msg("send-move", &args([("session", name.to_string())]))}
                             onclick={onsend(false)}
                         >
-                            <span class="icon arrow-right-on-rectangle" />
+                            <icon name="arrow-right-on-rectangle" />
                         </button>
                     </menu-identity>
                 }
@@ -900,9 +897,9 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 opens=true
                 {onclick}
             >
-                <span class={classes!("icon", "menu-glyph", icon)} />
+                <icon name={icon} class="menu-glyph" />
                 <span class="fill">{l10n.text(label)}</span>
-                <span class="icon menu-glyph chevron-right" />
+                <icon name="chevron-right" class="menu-glyph" />
             </MenuItem>
         }
     };
@@ -1057,7 +1054,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 aria-pressed={windows.contains(WindowKind::Dsp).to_string()}
                 onclick={ondsp}
             >
-                <span class={classes!("icon", WindowKind::Dsp.icon())} />
+                <icon name={WindowKind::Dsp.icon()} />
                 if total > 0 {
                     <span class="toolbar-count">{total.to_string()}</span>
                 }
@@ -1067,7 +1064,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
 
     html! {
         <toolbar>
-            <span class={classes!("icon", icon, icon_color)} {title} />
+            <icon name={icon} class={icon_color} {title} />
             if props.format != musli_web::api::Format::Descriptive {
                 <span class="text">{"/"}</span>
                 <span
@@ -1081,9 +1078,9 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
 
             if let Some(error) = &props.error {
                 <span class="text">{"/"}</span>
-                <span
+                <icon
                     ref={anchor.clone()}
-                    class="icon exclamation-triangle danger clickable"
+                    name="exclamation-triangle" class="danger clickable"
                     title={l10n.text(error.message.key())}
                     onclick={on_open}
                 />
@@ -1103,9 +1100,9 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
             {dsp}
 
             <TransportBar ready={props.ready} class="toolbar-transport" shortcuts={true} />
-            <span
+            <icon
                 ref={windows_anchor.clone()}
-                class="icon clickable bars-3"
+                name="bars-3" class="clickable"
                 title={l10n.text("windows-open")}
                 data-test="toolbar-windows"
                 aria-haspopup="menu"

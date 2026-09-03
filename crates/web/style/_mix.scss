@@ -75,7 +75,7 @@ strip {
 
     width: $strip-width;
 
-    >channel>span:not(.icon) {
+    >channel>span {
         min-width: 0;
         @include truncate;
 
@@ -529,7 +529,7 @@ chain-slot {
 
         flex: 0 0 auto;
 
-        &:hover {
+        &:hover icon {
             --icon-color: #{$primary-color};
         }
     }
