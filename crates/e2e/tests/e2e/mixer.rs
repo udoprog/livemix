@@ -678,7 +678,7 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
     driver.wait_count(INPUT_PORTS, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    const READOUTS: &str = "strip[data-target-type='port'] readouts";
+    const READOUTS: &str = "strip[data-target-type='port'] [data-test='readouts']";
 
     driver.wait_count(READOUTS, 1).await?;
     driver
@@ -1317,14 +1317,14 @@ pub async fn strips_fill_the_height_of_the_window_they_are_in(
     driver.wait_page("page-mix").await?;
 
     let inner = driver
-        .find_one_by("workspace")
+        .find_one_by(".workspace")
         .await?
         .prop("clientHeight")
         .await?
         .parse::<f64>()?;
 
     let groups = driver
-        .find_one_by("groups")
+        .find_one_by(".groups")
         .await?
         .prop("offsetHeight")
         .await?
@@ -1347,7 +1347,7 @@ pub async fn strips_fill_the_height_of_the_window_they_are_in(
 #[tracing::instrument(skip_all)]
 pub async fn the_last_mixer_can_be_closed(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
-    driver.wait_count("workspace", 1).await?;
+    driver.wait_count(".workspace", 1).await?;
 
     driver
         .find_one_by(".window .window-btn[title='Close']")
@@ -1355,11 +1355,11 @@ pub async fn the_last_mixer_can_be_closed(driver: &mut TestDriver, _: &mut Sessi
         .click()
         .await?;
 
-    driver.wait_count("workspace", 0).await?;
+    driver.wait_count(".workspace", 0).await?;
 
     driver.add_mixer().await?;
 
-    driver.wait_count("workspace", 1).await?;
+    driver.wait_count(".workspace", 1).await?;
     Ok(())
 }
 
@@ -2792,7 +2792,7 @@ pub async fn the_readout_closes_when_it_is_left_alone(
     driver.press_nth(READOUT, 0).await?;
     driver.wait_count(FIELD, 1).await?;
 
-    driver.find_one_by("workspace").await?.click().await?;
+    driver.find_one_by(".workspace").await?.click().await?;
 
     driver.wait_count(FIELD, 0).await?;
     driver.wait_count(READOUT, 1).await?;

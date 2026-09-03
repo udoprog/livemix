@@ -605,7 +605,7 @@ async fn add_plugin(driver: &TestDriver, index: usize, kind: &str) -> Result<()>
 
     driver.press_nth(fx, index).await?;
     driver
-        .press_nth("chain.adding [data-test='plugin-drop-zone']", 0)
+        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
         .await?;
     driver
         .press_nth(&format!("[data-test='plugin-pick'][data-kind='{kind}']"), 0)

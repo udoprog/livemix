@@ -2,9 +2,7 @@
 @use 'mixins' as *;
 
 .transport {
-    display: flex;
-    align-items: center;
-    gap: $padding;
+    min-width: auto;
 }
 
 .transport-clock {

@@ -109,10 +109,7 @@ strip {
         min-height: $fader-height-min;
     }
 
-    >readouts {
-        display: flex;
-        flex-direction: column;
-
+    >column {
         >readout {
             @include reading;
             @include block-plain;
@@ -145,11 +142,8 @@ strip {
     }
 }
 
-groups {
-    display: flex;
-    flex-direction: row;
+.groups {
     gap: $padding-xl;
-    align-items: stretch;
 
     flex: 1 1 auto;
     min-height: 0;
@@ -157,11 +151,9 @@ groups {
     overflow: auto;
 }
 
-group {
-    display: flex;
-    flex-direction: column;
-    gap: $padding;
+.group {
     min-height: 0;
+    min-width: auto;
 
     .group-title {
         width: 0;
@@ -187,19 +179,12 @@ group {
     }
 }
 
-strips {
-    display: flex;
-    flex-direction: row;
-    gap: $padding;
-    align-items: stretch;
+.strips {
     flex: 1 1 auto;
     min-height: 0;
 }
 
-pages {
-    display: flex;
-    flex-direction: column;
-    gap: $padding-sm;
+.pages {
     flex: 0 0 auto;
     align-self: stretch;
     min-height: 0;
@@ -388,10 +373,7 @@ line-meter {
     }
 }
 
-chain {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
+.chain {
     margin-top: -$padding;
     padding: $padding-xxs;
     border-bottom-left-radius: $border-radius;
@@ -428,8 +410,8 @@ chain-drop {
     transition: opacity $transition-fast ease;
 }
 
-chain.adding chain-drop,
-chain.dragging chain-drop {
+.chain.adding chain-drop,
+.chain.dragging chain-drop {
     flex-basis: 0.9rem;
 
     > .chain-add {
@@ -445,9 +427,9 @@ chain.dragging chain-drop {
     }
 }
 
-chain.adding chain-drop:hover,
-chain.adding chain-drop.picking,
-chain.dragging chain-drop.target {
+.chain.adding chain-drop:hover,
+.chain.adding chain-drop.picking,
+.chain.dragging chain-drop.target {
     cursor: pointer;
 
     > .chain-add {
@@ -545,10 +527,7 @@ chain-slot {
     }
 }
 
-workspace {
-    display: flex;
-    flex-direction: column;
-    gap: $padding;
+.workspace {
     height: 100%;
     min-height: 0;
 
@@ -588,6 +567,6 @@ strip.hidden {
     opacity: 0.55;
 }
 
-chain.dragging chain-drop.target.copying {
+.chain.dragging chain-drop.target.copying {
     @include ring($primary-color);
 }

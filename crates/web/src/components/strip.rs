@@ -12,7 +12,8 @@ use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
     MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
-    StripControl, StripKey, TapSelect, block_row, channel_name, menu_row_middle, name_length,
+    StripControl, StripKey, TapSelect, block_row, channel_name, col_with, menu_row_middle,
+    name_length,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -2159,17 +2160,20 @@ impl Component for Strip {
 
             html! {
                 <>
-                    <chain class={classes!(
-                        self.carry.is_carrying().then_some("dragging"),
-                        adding.then_some("adding"),
-                    )}>
-                        { for rail }
-                    </chain>
+                    {col_with(
+                        classes!(
+                            "chain",
+                            "gap-none",
+                            self.carry.is_carrying().then_some("dragging"),
+                            adding.then_some("adding"),
+                        ),
+                        rail,
+                    )}
                     {picker}
                 </>
             }
         } else {
-            html! { <chain class="empty" /> }
+            html! { <column class="chain empty gap-none" /> }
         };
 
         let classes = classes!(
@@ -2470,7 +2474,7 @@ impl Component for Strip {
                 {block_row(record)}
 
                 if look.fader.is_some() && !look.midi {
-                    <readouts>
+                    <column class="gap-none" data-test="readouts">
                         <readout
                             class="clickable"
                             data-test="position"
@@ -2484,7 +2488,7 @@ impl Component for Strip {
                             sample_source={target.sample()}
                             class={classes!((!signal).then_some("unavailable"))}
                             title={self.l10n.text("strip-peak")} />
-                    </readouts>
+                    </column>
                 }
 
                 <controls>

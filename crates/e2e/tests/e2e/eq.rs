@@ -12,7 +12,7 @@ const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
 
 /// Adding a builtin, once the FX button has put the rail in add mode, is two
 /// presses: the gap to put it in, then the kind.
-const GAP: &str = "chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
 const EQ: &str = "builtin:eq";
 
 /// The handle of the section being worked on.

@@ -25,7 +25,7 @@ const EDITOR_TAB: &str = "[data-tab^='plugin:']";
 /// The gaps, once the FX button has put the rail in add mode. `.adding` is the
 /// chain's own class for that, which is what tells a revealed gap from a
 /// resting one.
-const GAP: &str = "chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
 
 /// The kinds these tests reach for, as the stable strings a slot and a menu
 /// entry are both marked with. One name each rather than a selector each: what

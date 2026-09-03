@@ -380,7 +380,7 @@ impl Component for TransportBar {
         let seconds = self.seconds();
 
         html! {
-            <span class={classes!("transport", ctx.props().class.clone())}>
+            <row class={classes!("center", "transport", ctx.props().class.clone())}>
                 {block_row([rewind, play, stop, record, returns])}
                 {self.clock(ctx, seconds)}
                 {self.bars(seconds)}
@@ -389,7 +389,7 @@ impl Component for TransportBar {
                 if let Some(at) = self.grid_at {
                     <GridMenu {at} onclose={self.on_grid_close.clone()} />
                 }
-            </span>
+            </row>
         }
     }
 }

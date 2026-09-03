@@ -8,7 +8,7 @@ use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
     Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey,
-    StripTarget, Toggle, chip, controllers,
+    StripTarget, Toggle, chip, col_with, controllers,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -238,7 +238,7 @@ impl Component for Mix {
                         let (page, on_page) = self.page_of(ctx, group, &strips);
 
                         Some(html! {
-                            <group key="connects">
+                            <column class="group" key="connects">
                                 <h4 class="group-title">
                                     <icon
                                         name={Group::Dcas.icon()}
@@ -248,11 +248,11 @@ impl Component for Mix {
                                     <span class="group-name">{title}</span>
                                 </h4>
 
-                                <strips>
+                                <row class="strips">
                                     {self.page_column(ctx, group, page, strips.len())}
                                     {for on_page.iter().cloned()}
-                                </strips>
-                            </group>
+                                </row>
+                            </column>
                         })
                     }
                     Feeding::Routes(key, flow) => {
@@ -263,7 +263,7 @@ impl Component for Mix {
                                 let (page, on_page) = self.page_of(ctx, group, &strips);
 
                                 html! {
-                                    <group key={format!("{flow}-{key}")}>
+                                    <column class="group" key={format!("{flow}-{key}")}>
                                         <h4 class="group-title">
                                             <icon
                                                 name={group.icon()}
@@ -275,11 +275,11 @@ impl Component for Mix {
                                             </span>
                                         </h4>
 
-                                        <strips>
+                                        <row class="strips">
                                             {self.page_column(ctx, group, page, strips.len())}
                                             {for on_page.iter().cloned()}
-                                        </strips>
-                                    </group>
+                                        </row>
+                                    </column>
                                 }
                             })
                             .collect::<Vec<_>>();
@@ -309,13 +309,13 @@ impl Component for Mix {
             let (page, on_page) = self.page_of(ctx, group, &of_direction);
 
             Some(html! {
-                <group key={format!("ports-{direction}")}>
+                <column class="group" key={format!("ports-{direction}")}>
                     <h4 class="group-title">
                         <icon name={group.icon()} aria-hidden="true" />
                         <span class="group-name">{direction.long()}</span>
                     </h4>
 
-                    <strips>
+                    <row class="strips">
                         {self.page_column(ctx, group, page, of_direction.len())}
 
                         {for on_page.iter().map(|p| self.strip(ctx, StripTarget::Port(direction, p.id)))}
@@ -323,8 +323,8 @@ impl Component for Mix {
                         if editing {
                             {self.add_strip(ctx, Add::Port(direction))}
                         }
-                    </strips>
-                </group>
+                    </row>
+                </column>
             })
         };
 
@@ -347,10 +347,10 @@ impl Component for Mix {
 
         if feeding.is_some() {
             return html! {
-                <workspace>
+                <column class="workspace">
                     {self.edit_bar(ctx, &config)}
-                    <groups>{inner}</groups>
-                </workspace>
+                    <row class="groups">{inner}</row>
+                </column>
             };
         }
 
@@ -360,19 +360,19 @@ impl Component for Mix {
 
         if config.show_buses || !bus_group.is_empty() {
             inner.push(html! {
-                <group key="buses">
+                <column class="group" key="buses">
                     <h4 class="group-title">
                         <icon name={Group::Buses.icon()} aria-hidden="true" />
                         <span class="group-name">{self.l10n.text("mix-group-buses")}</span>
                     </h4>
-                    <strips>
+                    <row class="strips">
                         {self.page_column(ctx, Group::Buses, bus_page, all_buses.len())}
                         {for bus_group}
                         if config.show_buses && editing {
                             {self.add_strip(ctx, Add::Bus)}
                         }
-                    </strips>
-                </group>
+                    </row>
+                </column>
             });
         }
 
@@ -389,33 +389,33 @@ impl Component for Mix {
 
             if !shown_dcas.is_empty() || editing {
                 inner.push(html! {
-                    <group key="dcas">
+                    <column class="group" key="dcas">
                         <h4 class="group-title">
                             <icon name={Group::Dcas.icon()} aria-hidden="true" />
                             <span class="group-name">{self.l10n.text("mix-group-dcas")}</span>
                         </h4>
-                        <strips>
+                        <row class="strips">
                             {self.page_column(ctx, Group::Dcas, dca_page, all_dcas.len())}
                             {for shown_dcas.iter().map(|d| self.strip(ctx, StripTarget::Dca(d.id)))}
                             if editing {
                                 {self.add_strip(ctx, Add::Dca)}
                             }
-                        </strips>
-                    </group>
+                        </row>
+                    </column>
                 });
             }
         }
 
         html! {
-            <workspace>
+            <column class="workspace">
                 {self.edit_bar(ctx, &config)}
 
-                <groups>
+                <row class="groups">
                     {inner}
-                </groups>
+                </row>
 
                 {self.add_menu(ctx)}
-            </workspace>
+            </column>
         }
     }
 }
@@ -1088,10 +1088,6 @@ impl Mix {
             })
         };
 
-        html! {
-            <pages>
-                {for (0..pages).filter_map(button)}
-            </pages>
-        }
+        col_with(classes!("pages", "gap-sm"), (0..pages).filter_map(button))
     }
 }

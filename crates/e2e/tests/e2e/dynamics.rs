@@ -9,7 +9,7 @@ const PORT_STRIP: &str = "strip[data-target-type='port']";
 
 /// The chain rail, the gap an effect is dropped into, and the compressor.
 const PLUGINS: &str = "strip[data-target-type='port'] [data-test='plugins']";
-const GAP: &str = "chain.adding [data-test='plugin-drop-zone']";
+const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
 const PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:compressor']";
 const SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:compressor']";
 

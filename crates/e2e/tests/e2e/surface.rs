@@ -467,7 +467,7 @@ pub async fn a_plugin_parameter_carries_an_address(
         .await?;
 
     driver
-        .press_nth("chain.adding [data-test='plugin-drop-zone']", 0)
+        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
         .await?;
 
     driver
