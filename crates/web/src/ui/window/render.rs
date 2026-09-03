@@ -385,9 +385,11 @@ impl WindowManager {
                 ref={self.window_ref(id)}
             >
                 <div class="window-panel" onmousedown={on_focus}>
-                    <div
+                    <row
                         class={classes!(
                             "window-title",
+                            "center",
+                            "gap-sm",
                             joining.then_some("window-joining"),
                         )}
                         ref={self.title_ref(id)}
@@ -435,7 +437,7 @@ impl WindowManager {
                             </InlineToggle>
                             {close}
                         </span>
-                    </div>
+                    </row>
                     <div class="window-body">{body}</div>
                     {resize_handles}
                 </div>

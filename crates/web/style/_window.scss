@@ -182,9 +182,6 @@
 }
 
 .window-title {
-    display: flex;
-    align-items: center;
-    gap: $padding-sm;
     padding: $padding-sm;
     font-size: $text-note;
     font-weight: bold;
