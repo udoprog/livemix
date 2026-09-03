@@ -1707,6 +1707,204 @@ mod tests {
         assert_eq!(retired[0].pass, api::RetiredPass::Forgotten);
     }
 
+    /// **A recording a later step still names outlives the first of them.** Two
+    /// takes can play one recording, so a step falling out of the history is not
+    /// on its own an answer to whether anything still names the audio: what is
+    /// left of the history has to be asked too. Two steps are already in, so one
+    /// short of the depth pushes the first of them off and leaves the second.
+    #[tokio::test]
+    async fn a_recording_a_later_step_still_names_is_kept() {
+        use crate::Storage;
+        use crate::storage::Memory;
+
+        let config = crate::config::Config::new();
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let state = shared.shared();
+
+        let storage = std::sync::Arc::new(Memory::new());
+        state.set_storage(storage.clone() as std::sync::Arc<dyn crate::Storage>);
+
+        let tracks = std::path::PathBuf::from("/tracks");
+        state.set_tracks_directory(tracks.clone());
+
+        let track_id = state.add_track(None, Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+
+        let stem = crate::tracks::file::stem(0, recording_id);
+        let name = crate::tracks::file::wav_name(&stem);
+        state.name_recording(recording_id, name.clone());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        storage
+            .write(&crate::tracks::file::wav_path(&tracks, &stem), b"audio")
+            .expect("a write");
+
+        let copy = state
+            .copy_snippet(snippet_id, 9_600, None)
+            .expect("a second take of the same recording");
+
+        state.remove_snippet(snippet_id);
+        state.remove_snippet(copy);
+
+        let filler = || super::Undo::DropTrack {
+            track_id: api::TrackId::random(),
+        };
+
+        for _ in 0..super::UNDO_DEPTH - 1 {
+            for handle in state.remember(filler()) {
+                handle.await.expect("the retirement did not panic");
+            }
+        }
+
+        let retired = crate::tracks::retired::list(&*storage, &tracks).expect("a listing");
+
+        assert!(
+            retired.is_empty(),
+            "the audio was set aside while a step that brings it back is still in \
+             the history: {retired:?}"
+        );
+
+        for handle in state.remember(filler()) {
+            handle.await.expect("the retirement did not panic");
+        }
+
+        let retired = crate::tracks::retired::list(&*storage, &tracks).expect("a listing");
+
+        assert_eq!(
+            retired.len(),
+            1,
+            "the last step naming the audio went and it stayed in the live directory"
+        );
+
+        assert_eq!(retired[0].file, name);
+    }
+
+    /// **A crossfaded take names every recording it plays, not the first.** A
+    /// joined take is one snippet of several parts, each with a recording of its
+    /// own, and a step that could bring it back names all of them. Read only the
+    /// first and the audio under the fade looks unreferenced.
+    #[tokio::test]
+    async fn a_joined_take_names_the_recordings_under_all_of_its_parts() {
+        use crate::Storage;
+        use crate::storage::Memory;
+
+        let config = crate::config::Config::new();
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let state = shared.shared();
+
+        let storage = std::sync::Arc::new(Memory::new());
+        state.set_storage(storage.clone() as std::sync::Arc<dyn crate::Storage>);
+
+        let tracks = std::path::PathBuf::from("/tracks");
+        state.set_tracks_directory(tracks.clone());
+
+        let track_id = state.add_track(None, Insertion::PostFader).unwrap();
+
+        let mut take = |at: u64, ord: u64| {
+            let (recording_id, snippet_id) = state
+                .begin_recording(track_id, at, 48_000, 2, at)
+                .expect("a take");
+
+            let stem = crate::tracks::file::stem(ord, recording_id);
+            let name = crate::tracks::file::wav_name(&stem);
+            state.name_recording(recording_id, name.clone());
+            state.extend_take(recording_id, snippet_id, 4_800, false);
+
+            storage
+                .write(&crate::tracks::file::wav_path(&tracks, &stem), b"audio")
+                .expect("a write");
+
+            (snippet_id, name)
+        };
+
+        let (first, _) = take(0, 0);
+        let (second, under) = take(2_400, 1);
+
+        let other = state
+            .copy_snippet(second, 96_000, None)
+            .expect("a second take of the same recording");
+
+        let joined = state
+            .join_snippets(second, first, api::FadeShape::default())
+            .expect("the two takes to join");
+
+        state.remove_snippet(other);
+        state.remove_snippet(joined);
+
+        let filler = || super::Undo::DropTrack {
+            track_id: api::TrackId::random(),
+        };
+
+        for _ in 0..super::UNDO_DEPTH - 1 {
+            for handle in state.remember(filler()) {
+                handle.await.expect("the retirement did not panic");
+            }
+        }
+
+        let retired = crate::tracks::retired::list(&*storage, &tracks).expect("a listing");
+
+        assert!(
+            !retired.iter().any(|take| take.file == under),
+            "the audio under the fade was set aside while the step that brings the \
+             joined take back still names it: {retired:?}"
+        );
+    }
+
+    /// **A step thrown away by a new action does not take a take that is back on
+    /// the desk.** Undoing a removal puts the take back and leaves the step
+    /// ahead of the cursor; doing something else then throws that step away, and
+    /// the audio it names is being played.
+    #[tokio::test]
+    async fn a_step_thrown_away_keeps_what_is_back_on_the_desk() {
+        use crate::Storage;
+        use crate::storage::Memory;
+
+        let config = crate::config::Config::new();
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let state = shared.shared();
+
+        let storage = std::sync::Arc::new(Memory::new());
+        state.set_storage(storage.clone() as std::sync::Arc<dyn crate::Storage>);
+
+        let tracks = std::path::PathBuf::from("/tracks");
+        state.set_tracks_directory(tracks.clone());
+
+        let track_id = state.add_track(None, Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+
+        let stem = crate::tracks::file::stem(0, recording_id);
+        let name = crate::tracks::file::wav_name(&stem);
+        state.name_recording(recording_id, name.clone());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        let path = crate::tracks::file::wav_path(&tracks, &stem);
+        storage.write(&path, b"audio").expect("a write");
+
+        state.remove_snippet(snippet_id);
+
+        assert!(state.undo(), "the removal was not undoable");
+
+        let handles = state.remember(super::Undo::DropTrack {
+            track_id: api::TrackId::random(),
+        });
+
+        for handle in handles {
+            handle.await.expect("the retirement did not panic");
+        }
+
+        let retired = crate::tracks::retired::list(&*storage, &tracks).expect("a listing");
+
+        assert!(
+            retired.is_empty(),
+            "a take that had been brought back was set aside: {retired:?}"
+        );
+
+        assert!(
+            storage.open(&path).is_ok(),
+            "the audio of a take on the desk left the live directory"
+        );
+    }
+
     /// **A settings write that arrives behind one already taken is dropped**,
     /// which is what keeps two writes to one key from being applied the wrong
     /// way round when they are handled a task each.

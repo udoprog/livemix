@@ -159,12 +159,14 @@ pub(crate) struct History {
 }
 
 impl History {
-    /// Every recording the history could still bring back.
+    /// Every recording the history could still bring back. **Every part of a
+    /// snippet, not its first**: a crossfaded take names one recording per part,
+    /// and `recording_id()` answers for the first of them.
     fn recordings(&self, into: &mut std::collections::HashSet<RecordingId>) {
         fn walk(step: &Undo, into: &mut std::collections::HashSet<RecordingId>) {
             match step {
                 Undo::RestoreSnippet { snippet, .. } => {
-                    into.insert(snippet.recording_id());
+                    into.extend(snippet.parts.iter().map(|part| part.recording_id));
                 }
                 Undo::Batch(steps) => {
                     for step in steps {
@@ -173,7 +175,7 @@ impl History {
                 }
                 Undo::RestoreTrack { track } => {
                     for snippet in &track.snippets {
-                        into.insert(snippet.recording_id());
+                        into.extend(snippet.parts.iter().map(|part| part.recording_id));
                     }
                 }
                 Undo::PlaceSnippet { .. } | Undo::DropSnippet { .. } | Undo::DropTrack { .. } => {}
@@ -1271,23 +1273,28 @@ impl<'a> SharedState<'a> {
     /// background retirements a forgotten recording started, which every
     /// caller but a test is free to drop: `blocking::spawn` runs them to
     /// completion regardless of whether the handle is awaited.
+    ///
+    /// **Both ways a step dies report.** Falling off the end for depth is the
+    /// loud one; being thrown away because something new was done after an undo
+    /// is the quiet one, and it takes exactly as much with it.
     pub(crate) fn remember(&self, step: Undo) -> Vec<tokio::task::JoinHandle<()>> {
-        let dropped = {
+        let (ahead, dropped) = {
             let mut undo = self.inner.undo.lock();
 
             let at = undo.at;
-            undo.steps.truncate(at);
+            let ahead = undo.steps.split_off(at);
             undo.steps.push(step);
 
             let dropped = (undo.steps.len() > UNDO_DEPTH).then(|| undo.steps.remove(0));
             undo.at = undo.steps.len();
-            dropped
+            (ahead, dropped)
         };
 
-        let handles = dropped
-            .as_ref()
-            .map(|dropped| self.report_forgotten(dropped))
-            .unwrap_or_default();
+        let mut handles = Vec::new();
+
+        for step in ahead.iter().chain(dropped.as_ref()) {
+            handles.extend(self.report_forgotten(step));
+        }
 
         self.mark_history_dirty();
 
@@ -1332,6 +1339,12 @@ impl<'a> SharedState<'a> {
                 .collect::<HashSet<_>>()
         };
 
+        let named = {
+            let mut named = HashSet::new();
+            self.inner.undo.lock().recordings(&mut named);
+            named
+        };
+
         let files = self.track_files();
 
         if files.is_unset() {
@@ -1341,7 +1354,7 @@ impl<'a> SharedState<'a> {
         let mut handles = Vec::new();
 
         for (snippet_id, recording_id) in forgotten {
-            if played.contains(&recording_id) {
+            if played.contains(&recording_id) || named.contains(&recording_id) {
                 continue;
             }
 

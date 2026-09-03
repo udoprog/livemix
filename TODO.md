@@ -27,6 +27,17 @@ the lead writes this file and `AGENTS.md`, and only the lead merges to main.
 
 Provided as written; the lead vets them.
 
+- **`RetiredReason` is a one-variant enum whose job `RetiredPass` is already
+  doing.** Found while working D5's second slice. Its doc says "every way a take
+  can be retired is a variant here, so the ways it can happen are a list somebody
+  can read", and the only variant is `Unnamed`; all three `retire` call sites
+  pass it. The reason is also *derivable* from the pass at every one of them -
+  `Startup` and `AfterRecording` both mean "a sweep found a file nothing names",
+  `Forgotten` means "the undo step that named it went" - so inventing variants
+  now would write the same fact in two places, which is the thing A6 is an item
+  about. Either give it variants that say something the pass does not, or take it
+  off the wire; do not fill it in for the sake of the doc.
+
 - **`Block` builds a keydown callback per block per render, and `ui::press`
   already does that job.** Found while doing A3's transport slice. `Block::render`
   makes a fresh `Callback::from` for every pressable block, which synthesizes a
@@ -890,6 +901,43 @@ done and would be cheap to pick up.
   taking an entry *out* remains the explicit remove-from-disk action. The
   lifetime stops being a history depth in effect rather than in model, so the
   item stays open until that is judged done.
+
+  **Second slice landed 2026-09-03: three ways the audit's guarantee leaked,
+  all of them the same question answered three times.** *Who still names this
+  recording?* was being asked once by the sweep, once by the eviction, and once
+  by nobody:
+
+  - **`History::recordings` named only a snippet's first part.** A crossfaded
+    take is one snippet of several parts, each with a recording of its own, and
+    `recording_id()` answers for the first of them. So the sweep, which uses this
+    to decide what the history could still bring back, thought the audio under a
+    fade was unreferenced. Same in `RestoreTrack`, for every snippet on the
+    track. Guarded by `a_joined_take_names_the_recordings_under_all_of_its_parts`.
+  - **A step falling off the depth asked whether a *track* still played the
+    recording, and never asked the rest of the history.** Two takes can play one
+    recording, so removing both put two steps in the history naming it; the first
+    to fall off retired audio the second could still restore. Guarded by
+    `a_recording_a_later_step_still_names_is_kept`, which evicts them one at a
+    time and asserts the file survives the first and goes with the second.
+  - **`remember` threw away the steps ahead of the cursor without reporting
+    them.** Doing something new after an undo truncates the redo branch, which
+    kills steps exactly as the depth does, and only one of the two paths
+    reported. It reports both now. **In practice this is symmetry rather than a
+    live leak** - an undone removal has put its take back on the desk, so the
+    audio a discarded step names is being played - which is what
+    `a_step_thrown_away_keeps_what_is_back_on_the_desk` pins down, since a
+    careless version of this fix would retire it.
+
+  Note the second fix depends on the first: the "still named" set comes from
+  `History::recordings`, so an under-reporting walker would have made the new
+  check quietly wrong in exactly the crossfade case. All three checked against
+  the code they fix - each test fails with its own fix reverted. `cargo test -p
+  livemix` is 613 passed, 0 failed.
+
+  **What is left of D5 is the judgement, not the code.** Every path into the
+  list is covered and the list is undo-independent, so the lifetime is no longer
+  a history depth; `RetiredReason` is still a single `Unnamed` variant, and see
+  *New tasks* for why filling it in is not obviously right.
 
   ~~`20260829T210128-5Pu2SG0o-z8.*` is deliberately left in `removed/`.~~
   **Deleted 2026-09-02 on the user's instruction** - unreferenced, and the
