@@ -3502,9 +3502,11 @@ unreachable.
   | internally tagged, **named** fields | yes | yes |
   | internally tagged, **tuple** payload | **no** | no |
 
-- `MidiMapping` stores its address as **text** and should keep doing so: every
-  row already written holds text, so reading it back structurally would fail
-  silently, one row at a time.
+- `MidiMapping` stores its address as **text**, and that is the right shape
+  rather than an inherited one. An address is a path, it round-trips through its
+  own `FromStr` and `Display`, and it is **typed by hand** in the mapping field -
+  so text is the form it already exists in everywhere else. Storing it
+  structurally would mean a second spelling of the same thing.
 
 ## Nothing runs but the commands you type
 

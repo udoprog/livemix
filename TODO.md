@@ -61,50 +61,10 @@ already written.
   - [ ] Follow it through `StoredFilter` and whatever keys a window by the
         token.
 
-- [ ] **Re-justify the text-stored mapping address, or change it.** `AGENTS.md`'s
-      *What is stored, and how* says a mapping stores its address as text and
-      *should keep doing so* because every row already written holds text - a
-      compatibility argument, which no longer counts. Text may well still be
-      right, since a `ControlAddress` is a path and round-trips as one. Take the
-      decision on the merits and write it down in those terms, or change the
-      shape.
-
-**Not swept, and this is the user's answer, 2026-09-03.** The rest of `api`
-fills in a default where an older setting is missing a field - a port with no
-`signal` is an audio port, a peer row written before there was an address to
-store still reads, and four more. **Those stay.** A missing field wanting a
-default is ordinary, and nothing is twisted around it; it is a different thing
-from storing `enabled` backwards as `muted` so that old rows keep working, which
-is what this group is for. Do not re-file it.
-
 ### What the routing and mixer views draw
 
 Four found by an investigation on 2026-09-03, each traced to the function that
 does it. **Unowned.**
-
-- [ ] **Routing's *Show everything* button paints no glyph.** The `clear` closure
-      in `Routing::filters` (`web/src/components/routing.rs`) gives its icon span
-      `icon matrix-filter-icon matrix-filter-act-icon`, and none of those is a
-      glyph name in `_icons_generated.scss`, so nothing is drawn. Its siblings in
-      the same function pass `which.icon()`, a real `RoutingKind::icon()` name.
-  - [x] Give the clear button a glyph class the way its siblings do.
-
-  **Note what did not catch this.** `classes.rs` asks whether a class resolves to
-  a rule, and `matrix-filter-icon` does - it is one of the classes the child
-  selectors were converted into. *Naming no glyph* is a different failure from
-  *naming no rule*, and the audit cannot see it.
-
-- [ ] **Controller settings draws *Feedback to* when feedback is off.**
-      `ports_field` in `config.rs` builds the `config-controller-feedback`
-      `port_row` unconditionally, never gating it on `held.feedback` - the flag
-      `Msg::SetFeedback` / `controllers::set_feedback` sets.
-  - [x] Wrap that `port_row` in `feedback.then(|| ...)` so the row is absent
-        rather than empty.
-
-  **The row is drawn for a port that does not exist**:
-  `reconcile_controller_ports` branches on `held.feedback` and makes a `mouth`
-  only when it is on, which `AGENTS.md` states under *A controller, its
-  protocol, and the ports that name it*.
 
 - [ ] **The feeds and sends bar is a one-off rather than the filter language the
       app already has.** `Mix::showing_row` (`web/src/components/mix.rs`) draws a
