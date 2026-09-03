@@ -669,14 +669,14 @@ impl Component for Config {
                         "config-controller-add-control",
                         wire(Direction::Input),
                     )}
-                    {port_row(
+                    {feedback.then(|| port_row(
                         "config-controller-feedback",
                         "config-controller-feedback-hint",
                         side(Direction::Output),
                         "config-controller-feedback",
                         "config-controller-add-feedback",
                         wire(Direction::Output),
-                    )}
+                    ))}
                 </>
             };
 

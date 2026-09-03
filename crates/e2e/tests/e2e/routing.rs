@@ -1114,12 +1114,15 @@ const CONTROLLER_CONFIG: &str = "[data-test='controller-config']";
 const CONFIG_FEEDBACK: &str = "[data-test='config-feedback']";
 
 /// **The two ports that window draws, told apart by the *element***, since a
-/// side reads three ways and they wear the same `data-test`: a `Channel` where
-/// a device is joined to it, the `+` ghost where the port is there and nothing
-/// is joined yet, and words where the port itself has not been made.
+/// side reads two ways and they wear the same `data-test`: a `Channel` where a
+/// device is joined to it, and the `+` ghost where the port is there and
+/// nothing is joined yet.
 const CONFIG_CONTROL_PORT: &str = "channel[data-test='config-controller-control']";
 const CONFIG_FEEDBACK_PORT: &str = "channel[data-test='config-controller-feedback']";
-const CONFIG_FEEDBACK_NONE: &str = "span[data-test='config-controller-feedback']";
+
+/// The feedback side however it is drawn, which is how its **absence** is
+/// asserted: the row is not drawn at all unless the controller is told back.
+const CONFIG_FEEDBACK_ROW: &str = "[data-test='config-controller-feedback']";
 /// The ghost each side offers where its port is joined to nothing, which is the
 /// press that goes and picks the device.
 const CONFIG_ADD_CONTROL: &str = "[data-test='config-controller-add-control']";
@@ -1222,7 +1225,8 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
 
 /// **Switching a controller's motors on and off makes and unmakes its output
 /// port**, which is what the switch *is*: there is no flag anywhere else that
-/// could disagree about whether a controller has them.
+/// could disagree about whether a controller has them. With the switch off
+/// there is no feedback row at all, rather than a row saying there is no port.
 #[tracing::instrument(skip_all)]
 pub async fn a_controllers_told_port_comes_and_goes_with_its_motors(
     driver: &mut TestDriver,
@@ -1242,16 +1246,15 @@ pub async fn a_controllers_told_port_comes_and_goes_with_its_motors(
     driver.wait_count(CONFIG_ADD_CONTROL, 1).await?;
     driver.wait_count(CONFIG_CONTROL_PORT, 0).await?;
     driver.wait_count(CONFIG_ADD_FEEDBACK, 0).await?;
-    driver.wait_count(CONFIG_FEEDBACK_NONE, 1).await?;
+    driver.wait_count(CONFIG_FEEDBACK_ROW, 0).await?;
 
     driver.press_nth(CONFIG_FEEDBACK, 0).await?;
     driver.wait_count(CONFIG_ADD_FEEDBACK, 1).await?;
-    driver.wait_count(CONFIG_FEEDBACK_NONE, 0).await?;
     driver.wait_count(CONFIG_FEEDBACK_PORT, 0).await?;
 
     driver.press_nth(CONFIG_FEEDBACK, 0).await?;
     driver.wait_count(CONFIG_ADD_FEEDBACK, 0).await?;
-    driver.wait_count(CONFIG_FEEDBACK_NONE, 1).await?;
+    driver.wait_count(CONFIG_FEEDBACK_ROW, 0).await?;
     driver.wait_count(CONFIG_ADD_CONTROL, 1).await?;
 
     Ok(())

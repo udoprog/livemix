@@ -125,20 +125,13 @@ already written.
       decision on the merits and write it down in those terms, or change the
       shape.
 
-- [ ] **Sweep the rest of `api` for rows kept readable rather than shapes kept
-      right.** The tell is a test named for what an older build wrote, and grep
-      finds the candidates before anybody reads a line: `peer_config.rs`'s *A row
-      written before there was an address to store still reads*, `lib.rs`'s *A
-      port written before ports had a signal is an audio port*,
-      `solo_config.rs`'s cue-follows-mute default, `graph_config.rs`'s launch
-      default, `controller.rs`'s two, and `livemix/src/config.rs`'s *A take
-      written before a take could play more than one recording*.
-  - [ ] Sort them into the two kinds first: **a default that costs nothing**
-        stays, **a shape bent to fit an old row** goes.
-  - [ ] Take the second kind one commit at a time.
-
-  **Not as one sweep across every file.** Each of these exists for a different
-  reason, and a single commit touching nine of them cannot be reviewed.
+**Not swept, and this is the user's answer, 2026-09-03.** The rest of `api`
+fills in a default where an older setting is missing a field - a port with no
+`signal` is an audio port, a peer row written before there was an address to
+store still reads, and four more. **Those stay.** A missing field wanting a
+default is ordinary, and nothing is twisted around it; it is a different thing
+from storing `enabled` backwards as `muted` so that old rows keep working, which
+is what this group is for. Do not re-file it.
 
 ### What the routing and mixer views draw
 
@@ -150,7 +143,7 @@ does it. **Unowned.**
       `icon matrix-filter-icon matrix-filter-act-icon`, and none of those is a
       glyph name in `_icons_generated.scss`, so nothing is drawn. Its siblings in
       the same function pass `which.icon()`, a real `RoutingKind::icon()` name.
-  - [ ] Give the clear button a glyph class the way its siblings do.
+  - [x] Give the clear button a glyph class the way its siblings do.
 
   **Note what did not catch this.** `classes.rs` asks whether a class resolves to
   a rule, and `matrix-filter-icon` does - it is one of the classes the child
@@ -161,7 +154,7 @@ does it. **Unowned.**
       `ports_field` in `config.rs` builds the `config-controller-feedback`
       `port_row` unconditionally, never gating it on `held.feedback` - the flag
       `Msg::SetFeedback` / `controllers::set_feedback` sets.
-  - [ ] Wrap that `port_row` in `feedback.then(|| ...)` so the row is absent
+  - [x] Wrap that `port_row` in `feedback.then(|| ...)` so the row is absent
         rather than empty.
 
   **The row is drawn for a port that does not exist**:

@@ -2754,7 +2754,7 @@ impl Routing {
                     onclick={link.callback(move |_: MouseEvent| Msg::Widen(axis))}
                 >
                     <span
-                        class="icon matrix-filter-icon matrix-filter-act-icon"
+                        class="icon backspace matrix-filter-icon matrix-filter-act-icon"
                         aria-hidden="true"
                     />
                 </button>
