@@ -10,11 +10,11 @@ use web_sys::{Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Note, Swatch, Switch};
+use crate::components::{Note, Swatch, Switch, col_with, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::{ContextMenu, Help, Inspecting, MenuItem, OpenWindows, WindowKind};
+use crate::ui::{ContextMenu, Inspecting, MenuItem, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
@@ -270,30 +270,32 @@ impl Component for Inspector {
 
         let ontoggle = ctx.link().callback(Msg::SetBookkeeping);
 
-        html! {
-            <div class="rows inspector-page">
-                <Note
-                    text={self.l10n.text("inspector-hint")}
-                    detail={self.l10n.text("inspector-hint-detail")}
-                />
-
-                {self.filter_row(ctx)}
-
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("inspector-bookkeeping")}
-                        <Help text={self.l10n.text("inspector-bookkeeping-hint")} />
-                    </label>
-                    <Switch
-                        on={self.bookkeeping}
-                        onchange={ontoggle}
-                        test="inspector-bookkeeping"
+        col_with(
+            "inspector-page",
+            [
+                html! {
+                    <Note
+                        text={self.l10n.text("inspector-hint")}
+                        detail={self.l10n.text("inspector-hint-detail")}
                     />
-                </div>
-
-                <div class="data-table">{rows}</div>
-            </div>
-        }
+                },
+                self.filter_row(ctx),
+                form::setting(
+                    &self.l10n,
+                    "inspector-bookkeeping",
+                    "inspector-bookkeeping-hint",
+                    html! {
+                        <Switch
+                            on={self.bookkeeping}
+                            onchange={ontoggle}
+                            test="inspector-bookkeeping"
+                        />
+                    },
+                    None,
+                ),
+                html! { <div class="data-table">{rows}</div> },
+            ],
+        )
     }
 }
 
@@ -313,40 +315,42 @@ impl Inspector {
             .link()
             .callback(|_: MouseEvent| Msg::Pick(Some(Picking::Strip)));
 
+        let filter_field = form::setting(
+            &self.l10n,
+            "inspector-filter",
+            "inspector-filter-hint",
+            html! {
+                <div class="segmented">
+                    <input
+                        class={classes!("input-text", "input-rule", invalid.then_some("invalid"))}
+                        type="text"
+                        spellcheck="false"
+                        autocapitalize="off"
+                        autocomplete="off"
+                        value={self.filter.clone()}
+                        placeholder={self.l10n.text("inspector-filter-placeholder")}
+                        data-test="inspector-filter"
+                        {oninput} />
+
+                    <button
+                        ref={self.wire.clone()}
+                        type="button"
+                        class="btn"
+                        disabled={!armed}
+                        title={self.l10n.text("inspector-wire")}
+                        data-test="inspector-wire"
+                        onclick={onwire}
+                    >
+                        <icon name="link" />
+                    </button>
+                </div>
+            },
+            None,
+        );
+
         html! {
             <>
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("inspector-filter")}
-                        <Help text={self.l10n.text("inspector-filter-hint")} />
-                    </label>
-
-                    <div class="segmented">
-                        <input
-                            class={classes!("input-text", "input-rule", invalid.then_some("invalid"))}
-                            type="text"
-                            spellcheck="false"
-                            autocapitalize="off"
-                            autocomplete="off"
-                            value={self.filter.clone()}
-                            placeholder={self.l10n.text("inspector-filter-placeholder")}
-                            data-test="inspector-filter"
-                            {oninput} />
-
-                        <button
-                            ref={self.wire.clone()}
-                            type="button"
-                            class="btn"
-                            disabled={!armed}
-                            title={self.l10n.text("inspector-wire")}
-                            data-test="inspector-wire"
-                            onclick={onwire}
-                        >
-                            <icon name="link" />
-                        </button>
-                    </div>
-                </div>
-
+                {filter_field}
                 {self.wire_menu(ctx)}
             </>
         }
