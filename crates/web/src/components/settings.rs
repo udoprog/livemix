@@ -1729,10 +1729,12 @@ impl Settings {
                 {datagram_port}
 
                 if unbound {
-                    <div class="banner banner-warning form-wide" data-test="peers-udp-unbound">
-                        {self.l10n.text("peers-udp-unbound")}
-                        <Help text={self.l10n.text("peers-udp-unbound-detail")} />
-                    </div>
+                    <Banner
+                        class="form-wide"
+                        test="peers-udp-unbound"
+                        text={self.l10n.text("peers-udp-unbound")}
+                        detail={self.l10n.text("peers-udp-unbound-detail")}
+                    />
                 }
 
                 {jitter}
@@ -1833,10 +1835,12 @@ impl Settings {
 
         let warning = (!bind.is_local()).then(|| {
             html! {
-                <div class="banner banner-warning form-wide" data-test="server-remote-warning">
-                    {self.l10n.text("server-remote-warning")}
-                    <Help text={self.l10n.text("server-remote-warning-detail")} />
-                </div>
+                <Banner
+                    class="form-wide"
+                    test="server-remote-warning"
+                    text={self.l10n.text("server-remote-warning")}
+                    detail={self.l10n.text("server-remote-warning-detail")}
+                />
             }
         });
 
