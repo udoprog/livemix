@@ -1800,7 +1800,7 @@ mod tests {
 
         let track_id = state.add_track(None, Insertion::PostFader).unwrap();
 
-        let mut take = |at: u64, ord: u64| {
+        let take = |at: u64, ord: u64| {
             let (recording_id, snippet_id) = state
                 .begin_recording(track_id, at, 48_000, 2, at)
                 .expect("a take");
