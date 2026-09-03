@@ -961,12 +961,11 @@ impl Plugins {
         });
 
         html! {
-            <button
-                type="button"
+            <Toggle
                 class={classes!("chip", "plugin-param-gate", on.then_some("selected"))}
-                aria-pressed={on.to_string()}
-                data-test="plugin-gate"
-                data-control={param
+                pressed={on}
+                test="plugin-gate"
+                control={param
                     .key
                     .parse()
                     .ok()
@@ -975,7 +974,7 @@ impl Plugins {
                 {onclick}
             >
                 {self.l10n.text("fx-gate")}
-            </button>
+            </Toggle>
         }
     }
 
