@@ -52,23 +52,6 @@ how it is kept. And a field that is additive and defaults costs nothing and
 contorts nothing. What belongs here is a design bent to fit a row that was
 already written.
 
-- [ ] **A mapping stores `enabled` inverted, as `muted`.** `MidiMapping::decode`
-      reads `enabled: !stored.muted` and `encode` writes `muted: !self.enabled`
-      (`api/src/midi_mapping.rs`), with `VERSION` held at 3, so that a row
-      written before the switch existed reads as a mapping that works rather
-      than one that has gone silent. The model field and the stored field have
-      meant opposite things ever since, and every reader has to hold the
-      negation.
-  - [ ] Store `enabled` as `enabled`, and delete both negations.
-  - [ ] Bump `VERSION` to 4.
-  - [ ] Say in the commit that stored mappings are dropped.
-
-  **This is the one item with a cost the user meets directly**: it would be the
-  fourth time this desk has taken somebody's mappings. It is on the list because
-  the decision above says the shape beats the hoard, not because the cost is
-  small - and if that trade is wrong for mappings in particular, this is the
-  item to say so on rather than the rule to bend.
-
 - [ ] **`RoutingEnd` spells a port as a bare id** because that is all an axis
       could name back when it was two `PortId`s, *"so everything stored then
       still reads"* - its own words, on `impl fmt::Display for RoutingEnd` in

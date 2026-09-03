@@ -9,7 +9,7 @@ use musli::{Decode, Encode};
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
 /// as nothing: a mapping livemix has half-understood is a knob moving something
 /// nobody pointed it at.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// Which message a mapping listens for.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -73,8 +73,7 @@ struct Stored<'de> {
     takeover: Takeover,
     #[musli(default, skip_encoding_if = Option::is_none)]
     range: Option<MidiRange>,
-    #[musli(default, skip_encoding_if = is_default)]
-    muted: bool,
+    enabled: bool,
 }
 
 /// One mapping, as the model holds it.
@@ -134,7 +133,7 @@ impl MidiMapping {
             mode: stored.mode,
             takeover: stored.takeover,
             range: stored.range,
-            enabled: !stored.muted,
+            enabled: stored.enabled,
         })
     }
 
@@ -150,7 +149,7 @@ impl MidiMapping {
             mode: self.mode,
             takeover: self.takeover,
             range: self.range,
-            muted: !self.enabled,
+            enabled: self.enabled,
         })
     }
 }
@@ -218,7 +217,7 @@ mod tests {
                 mode: MidiMode::default(),
                 takeover: Takeover::default(),
                 range: None,
-                muted: false,
+                enabled: true,
             })
             .unwrap();
 

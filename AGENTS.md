@@ -3134,11 +3134,11 @@ A `.midi-control` class already belonged to the traffic window, which is why the
 mapping row's name and address are `.midi-subject-name` /
 `.midi-subject-address`. Worth checking before naming anything `.midi-*`.
 
-**`MidiMapping`'s stored version is held at 3 and its `enabled` is stored
-inverted, as `muted`**, so that a row written before the switch existed reads as
-a mapping that works. That was a compatibility decision and compatibility is no
-longer a goal - see *Workflow*, and *Compatibility weight to drop* in `TODO.md`,
-which is where undoing it is written down.
+**A mapping stores `enabled` as `enabled`.** It used to be written inverted, as
+`muted`, so that a row from before the switch existed would read as a mapping
+that works rather than one gone silent; the version went to 4 and the inversion
+went with it. There is one spelling now, and nothing to hold in your head at the
+call site.
 
 ## What the manual's own tests pin
 
