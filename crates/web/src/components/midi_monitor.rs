@@ -353,7 +353,7 @@ impl Component for MidiMonitor {
         };
 
         html! {
-            <div class="rows midi-monitor-page">
+            <column class="midi-monitor-page">
                 if let Some(only) = self.only {
                     <FilterBar
                         class="filter-bar"
@@ -473,7 +473,7 @@ impl Component for MidiMonitor {
                         {at}
                         on_close={link.callback(|()| Msg::ControllerMenu(None))} />
                 }
-            </div>
+            </column>
         }
     }
 }
@@ -569,7 +569,7 @@ impl MidiMonitor {
         let style = self.style(device);
 
         html! {
-            <div
+            <column
                 class="midi-source"
                 data-test="midi-source"
                 oncontextmenu={device.controller().map(|id| {
@@ -586,7 +586,7 @@ impl MidiMonitor {
                 data-subject={subject_key(device)}
                 key={subject_key(device)}
             >
-                <div class="columns">
+                <row class="center">
                     <Toggle
                         class={classes!("midi-source-head", "fill", only.then_some("active"))}
                         test="midi-source-only"
@@ -626,10 +626,10 @@ impl MidiMonitor {
                     >
                         <icon name="backspace" />
                     </button>
-                </div>
+                </row>
 
-                <div class="midi-controls">{controls}</div>
-            </div>
+                <column class="midi-controls">{controls}</column>
+            </column>
         }
     }
 
@@ -750,10 +750,10 @@ impl MidiMonitor {
                         key={id.to_string()}
                     >
                         {label}
-                        <span class="form-value columns">
+                        <row class="form-value center">
                             <span class="form-hint fill">{self.l10n.text(hint)}</span>
                             {detach}
-                        </span>
+                        </row>
                     </div>
                 }
             })
@@ -763,10 +763,10 @@ impl MidiMonitor {
 
         html! {
             <div data-test="midi-devices">
-                <div class="columns">
+                <row class="center">
                     <h3 class="form-heading fill">{self.l10n.text("midi-devices-title")}</h3>
 
-                </div>
+                </row>
 
                 if empty {
                     <p class="config-empty" data-test="midi-devices-none">

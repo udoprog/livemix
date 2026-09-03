@@ -17,10 +17,7 @@
 }
 
 .midi-source {
-    display: flex;
-    flex-direction: column;
     gap: $padding-xs;
-    min-width: 0;
 }
 
 .midi-source-head {
@@ -60,8 +57,6 @@
 }
 
 .midi-controls {
-    display: flex;
-    flex-direction: column;
     gap: $padding-xxs;
 }
 
@@ -252,13 +247,6 @@
     min-width: 0;
 }
 
-.midi-subject {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    min-width: 0;
-}
-
 .midi-subject-name {
     min-width: 0;
     @include truncate;
@@ -274,10 +262,6 @@
 }
 
 .midi-reading {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    min-width: 0;
     white-space: nowrap;
 }
 
@@ -299,19 +283,6 @@
 .midi-range-preview {
     position: relative;
     height: $padding-lg;
-}
-
-.midi-filter {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: $text-gap;
-
-    padding: $padding-xs $padding-sm;
-    border-radius: $border-radius-sm;
-    background: rgba($primary-color, 0.12);
-    color: $primary-color;
-    font-size: $text-sm;
 }
 
 .midi-listens {

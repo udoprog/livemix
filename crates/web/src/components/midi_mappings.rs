@@ -428,7 +428,7 @@ impl Component for MidiMappings {
                     data-touched={touched.is_some().to_string()}
                     data-enabled={enabled.to_string()}
                 >
-                    <div class="entity-name midi-subject">
+                    <column class="entity-name gap-none">
                         <span class="midi-subject-name" data-test="midi-control">{control}</span>
                         <span
                             class="midi-subject-address"
@@ -437,7 +437,7 @@ impl Component for MidiMappings {
                         >
                             {address.to_string()}
                         </span>
-                    </div>
+                    </column>
 
                     <div class="entity-cell midi-mapping">
                         if let Some(why) = self.deaf(&mapping) {
@@ -457,7 +457,7 @@ impl Component for MidiMappings {
                         </span>
                     </div>
 
-                    <div class="entity-cell midi-reading" data-test="midi-reading">
+                    <column class="entity-cell midi-reading gap-none" data-test="midi-reading">
                         <span>{self.l10n.text(mode_key(mapping.mode))}</span>
 
                         if let Some(range) = mapping.range {
@@ -472,7 +472,7 @@ impl Component for MidiMappings {
                                 ]))}
                             </span>
                         }
-                    </div>
+                    </column>
 
                     <div class="entity-cell midi-switch">
                         <Switch
