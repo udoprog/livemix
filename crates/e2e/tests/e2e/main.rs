@@ -196,6 +196,7 @@ e2e::harness! {
         a_narrowing_is_stored_and_comes_back_on_a_reload,
         a_device_head_narrows_only_its_own_axis(graph),
         the_control_and_feedback_presses_pin_the_controllers_port(graph),
+        a_controllers_port_row_names_what_is_joined_to_it(graph),
         an_inputs_two_presses_ask_the_machine_then_the_desk(graph),
         an_outputs_two_presses_are_the_mirror_of_an_inputs(graph),
         a_buss_two_presses_stay_inside_the_desk(graph),

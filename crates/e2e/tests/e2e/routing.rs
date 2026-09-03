@@ -1578,6 +1578,78 @@ pub async fn the_control_and_feedback_presses_pin_the_controllers_port(
     Ok(())
 }
 
+/// A crossing where a machine's MIDI device meets one of this desk's ports.
+const LINK_CELL: &str = "[data-test='routing-link-cell'] .link-toggle";
+const LINK_ON: &str = "[data-test='routing-link-cell'] .link-toggle.on";
+
+/// **A controller's port row names what is joined to it**, and reads as empty
+/// until something is. Making the port is not enough, which is why the wiring
+/// press in the middle is the whole test.
+#[tracing::instrument(skip_all)]
+pub async fn a_controllers_port_row_names_what_is_joined_to_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-controllers").await?;
+
+    let before = driver.find_all(By::Css(CONTROLLER)).await?.len();
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER, before + 1).await?;
+
+    let mine = before;
+
+    driver.press_nth(CONTROLLER_CONFIG, mine).await?;
+    driver.wait_count(CONFIG_CONTROL_PORT, 0).await?;
+
+    driver.open_window("toolbar-controllers").await?;
+    driver.press_nth(WIRE_CONTROL, mine).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver
+        .wait_until("a crossing to wire the control port to", async || {
+            Ok(!driver.find_all(By::Css(LINK_CELL)).await?.is_empty())
+        })
+        .await?;
+
+    driver.press_nth(LINK_CELL, 0).await?;
+    driver.wait_count(LINK_ON, 1).await?;
+
+    driver.open_window("toolbar-controllers").await?;
+    driver.press_nth(CONTROLLER_CONFIG, mine).await?;
+    driver.wait_count(CONFIG_CONTROL_PORT, 1).await?;
+
+    driver.open_window("toolbar-controllers").await?;
+    driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
+    driver
+        .wait_until("the controller to be given its mouth", async || {
+            Ok(driver.find_all(By::Css(WIRE_FEEDBACK)).await?.len() == before + 1)
+        })
+        .await?;
+
+    driver.press_nth(CONTROLLER_CONFIG, mine).await?;
+    driver.wait_count(CONFIG_FEEDBACK_PORT, 0).await?;
+
+    driver.open_window("toolbar-controllers").await?;
+    driver.press_nth(WIRE_FEEDBACK, mine).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver
+        .wait_until("a crossing to wire the mouth to", async || {
+            Ok(!driver.find_all(By::Css(LINK_CELL)).await?.is_empty())
+        })
+        .await?;
+
+    driver.press_nth(LINK_CELL, 0).await?;
+    driver.wait_count(LINK_ON, 1).await?;
+
+    driver.open_window("toolbar-controllers").await?;
+    driver.press_nth(CONTROLLER_CONFIG, mine).await?;
+    driver.wait_count(CONFIG_FEEDBACK_PORT, 1).await?;
+
+    Ok(())
+}
+
 /// The two rows in a strip's menu that open the matrix. One question per axis:
 /// what feeds this end, and what it feeds.
 const ROUTES_IN: &str = "routes-in";
