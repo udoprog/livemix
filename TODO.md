@@ -27,27 +27,10 @@ the lead writes this file and `AGENTS.md`, and only the lead merges to main.
 
 Provided as written; the lead vets them.
 
-- **`RetiredReason` is a one-variant enum whose job `RetiredPass` is already
-  doing.** Found while working D5's second slice. Its doc says "every way a take
-  can be retired is a variant here, so the ways it can happen are a list somebody
-  can read", and the only variant is `Unnamed`; all three `retire` call sites
-  pass it. The reason is also *derivable* from the pass at every one of them -
-  `Startup` and `AfterRecording` both mean "a sweep found a file nothing names",
-  `Forgotten` means "the undo step that named it went" - so inventing variants
-  now would write the same fact in two places, which is the thing A6 is an item
-  about. Either give it variants that say something the pass does not, or take it
-  off the wire; do not fill it in for the sake of the doc.
-
-- ~~**`Block` builds a keydown callback per block per render.**~~ **Done
-  2026-09-03**, in the order the note asked for: a test first
-  (`mixer::a_block_is_pressed_by_the_keyboard`, checked against a `Block` with
-  its handler taken off, where it times out), then the change. `ui::press` is one
-  callback for the whole page now - a `thread_local` it clones - so every
-  pressable block shares it instead of minting an `Rc` a render, and `Block` uses
-  it in place of the closure that synthesized a `MouseEvent` at its own
-  `onclick`. **The test's own lesson is worth more than the change**: it left the
-  transport rolling and turned an unrelated mixer test red in the full run while
-  passing on its own. A test that changes the desk puts it back.
+**Empty as of 2026-09-03.** Both entries written during the lead's pass were
+vetted and done the same day: `Block`'s per-render keydown callback (a test
+first, then `ui::press` made one callback for the whole page) and
+`RetiredReason`, which is under *Decisions kept*.
 
 ## Open decisions - the user's, not a worker's
 
@@ -241,6 +224,16 @@ materially - the browser's panic count went from about thirty-five to
 seventy-four.
 
 ## Decisions kept, so nobody re-litigates them
+
+- **A retired take says what set it aside, not why.** `RetiredReason` is gone,
+  2026-09-03. It was an enum of one variant, `Unnamed`, passed by all three
+  `retire` call sites and drawn as a column that always read *"Nothing named
+  it"* - so it was `RetiredPass` written a second time, in a weaker form. The
+  *why* is the same for every retirement and is said once, in the hint above the
+  list, which is where a thing that never varies belongs. **Give it back a field
+  only when there is a second answer the pass cannot express** - a take replaced
+  by a re-record, say - and not for the sake of a doc comment that promised a
+  list.
 
 - **A view reads and assembles; it does not build.** A3, finished 2026-09-03 and
   pruned. Every file that draws on the meter frame has been done - `meter.rs`,

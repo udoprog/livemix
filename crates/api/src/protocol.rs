@@ -2214,21 +2214,10 @@ pub struct Spectrum {
     pub magnitudes: Vec<f32>,
 }
 
-/// **Why a take's audio was set aside**, which is the whole reason for setting
-/// it aside instead of deleting it: audio that vanishes with nothing recorded
-/// about its going is a fault nobody can chase. Every way a take can be
-/// retired is a variant here, so the ways it can happen are a list somebody can
-/// read rather than a search through the tree.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-pub enum RetiredReason {
-    #[default]
-    Unnamed,
-}
-
-/// **What set a take aside**, which is as diagnostic as the reason: the three
-/// run under quite different circumstances, and telling them apart is usually
-/// the whole of the answer.
+/// **What set a take aside.** The three run under quite different
+/// circumstances, and telling them apart is the whole of the answer - *why* is
+/// the same for all of them and is said once, above the list: nothing named the
+/// audio any more.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum RetiredPass {
@@ -2248,7 +2237,6 @@ pub struct RetiredTakesRequest;
 #[derive(Debug, Encode, Decode)]
 pub struct RetiredTake {
     pub file: String,
-    pub reason: RetiredReason,
     pub pass: RetiredPass,
     pub at: u64,
     pub bytes: u64,

@@ -1391,7 +1391,6 @@ impl<'a> SharedState<'a> {
                     files.storage(),
                     files.directory(),
                     &path,
-                    api::RetiredReason::Unnamed,
                     api::RetiredPass::Forgotten,
                 ) {
                     tracing::warn!(?error, file, "Could not set a forgotten recording aside");
@@ -1408,7 +1407,6 @@ impl<'a> SharedState<'a> {
                     files.storage(),
                     files.directory(),
                     &peaks,
-                    api::RetiredReason::Unnamed,
                     api::RetiredPass::Forgotten,
                 ) {
                     tracing::warn!(

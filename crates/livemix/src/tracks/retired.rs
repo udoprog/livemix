@@ -22,7 +22,6 @@ const NOTE: &str = "removed.json";
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct Note {
-    reason: api::RetiredReason,
     pass: api::RetiredPass,
     at: u64,
 }
@@ -47,7 +46,6 @@ pub(crate) fn retire(
     storage: &dyn Storage,
     tracks: &Path,
     path: &Path,
-    reason: api::RetiredReason,
     pass: api::RetiredPass,
 ) -> Result<()> {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
@@ -62,16 +60,11 @@ pub(crate) fn retire(
 
     tracing::warn!(
         file = name,
-        ?reason,
         ?pass,
         "Set a recording aside; it is kept and can be read in Settings"
     );
 
-    let note = Note {
-        reason,
-        pass,
-        at: now(),
-    };
+    let note = Note { pass, at: now() };
 
     let encoded = musli::json::to_vec(&note).context("Encoding a retirement note")?;
 
@@ -123,7 +116,6 @@ pub(crate) fn list(storage: &dyn Storage, tracks: &Path) -> Result<Vec<api::Reti
 
         takes.push(api::RetiredTake {
             file: name.to_owned(),
-            reason: note.as_ref().map(|n| n.reason).unwrap_or_default(),
             pass: note.as_ref().map(|n| n.pass).unwrap_or_default(),
             at: note.as_ref().map(|n| n.at).unwrap_or(0),
             bytes: bytes.unwrap_or(0),
@@ -224,14 +216,7 @@ mod tests {
 
         memory.write(&path, b"audio").expect("a write");
 
-        retire(
-            &memory,
-            tracks,
-            &path,
-            api::RetiredReason::Unnamed,
-            api::RetiredPass::Startup,
-        )
-        .expect("a retirement");
+        retire(&memory, tracks, &path, api::RetiredPass::Startup).expect("a retirement");
 
         assert!(memory.list(tracks).expect("a listing").is_empty());
 
@@ -241,7 +226,6 @@ mod tests {
         let takes = list(&memory, tracks).expect("a listing");
         assert_eq!(takes.len(), 1);
         assert_eq!(takes[0].file, "one.wav");
-        assert_eq!(takes[0].reason, api::RetiredReason::Unnamed);
         assert_eq!(takes[0].pass, api::RetiredPass::Startup);
         assert_eq!(takes[0].bytes, 5);
     }
@@ -257,14 +241,7 @@ mod tests {
 
         memory.write(&path, b"audio").expect("a write");
 
-        retire(
-            &memory,
-            tracks,
-            &path,
-            api::RetiredReason::Unnamed,
-            api::RetiredPass::Startup,
-        )
-        .expect("a retirement");
+        retire(&memory, tracks, &path, api::RetiredPass::Startup).expect("a retirement");
 
         let bytes = take_back(&memory, tracks, "one.wav").expect("the audio back");
 

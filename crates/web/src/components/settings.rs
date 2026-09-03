@@ -2221,12 +2221,6 @@ impl Settings {
                         {take.file.clone()}
                     </span>
 
-                    <span class="entity-cell" data-test="retired-reason">
-                        {self.l10n.text(match take.reason {
-                            api::RetiredReason::Unnamed => "retired-reason-unnamed",
-                        })}
-                    </span>
-
                     <span class="entity-cell" data-test="retired-pass">
                         {self.l10n.text(match take.pass {
                             api::RetiredPass::Startup => "retired-pass-startup",
@@ -2302,7 +2296,7 @@ impl Settings {
                 <div
                     class="entity-table form-wide"
                     data-test="retired-table"
-                    style="--entity-columns: minmax(0, 1fr) auto auto auto auto auto;"
+                    style="--entity-columns: minmax(0, 1fr) auto auto auto auto;"
                 >
                     if empty && asked {
                         <span class="entity-empty">{self.l10n.text("retired-none")}</span>

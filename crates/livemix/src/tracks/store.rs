@@ -823,13 +823,8 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
             continue;
         }
 
-        if let Err(error) = super::retired::retire(
-            files.storage(),
-            files.directory(),
-            &path,
-            api::RetiredReason::Unnamed,
-            pass,
-        ) {
+        if let Err(error) = super::retired::retire(files.storage(), files.directory(), &path, pass)
+        {
             tracing::warn!(
                 ?path,
                 ?error,
@@ -2023,7 +2018,6 @@ mod tests {
 
         assert_eq!(retired.len(), 1, "the orphan is kept: {retired:?}");
         assert_eq!(retired[0].file, file::wav_name(&orphan));
-        assert_eq!(retired[0].reason, api::RetiredReason::Unnamed);
         assert_eq!(retired[0].pass, api::RetiredPass::AfterRecording);
 
         Ok(())
