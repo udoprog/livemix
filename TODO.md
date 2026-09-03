@@ -118,21 +118,33 @@ already written.
         token.
 
 - [ ] **`ControlAddress` accepts a second spelling so a surface stored by an
-      older build still reads.** `a_decimal_identifier_still_reads`
-      (`api/src/control.rs`) pins `in:7/gain`, `send:3:9/mute` and
-      `fx:port:7:12/mix`, and its own comment says why: *an arrangement is
-      somebody's work*. An address is on the wire, in a stored mapping **and**
-      in what a person types at `livemixctl`, so this is three surfaces rather
-      than one.
-  - [ ] Read the parser first and find out whether it carries branches that
-        exist only for the old spelling, or whether the grammar accepts them
-        anyway. **The answer may be that there is nothing to remove.**
-  - [ ] If there are such branches, drop them and the test together, naming the
-        spellings that stopped reading.
+      older build still reads, and it is one line.** Read 2026-09-03, and the
+      hedge this item used to carry is answered: there **is** something to
+      remove, and it is cleanly isolated. Every identifier in every
+      `ControlAddress` / `RouteAddress` variant funnels through the private
+      `id()` in `api/src/control.rs` - 17 call sites, none of them parsing an id
+      any other way - which decodes base64 and then falls back to
+      `input.parse().ok()`. **That last line is the whole of the old spelling.**
+  - [ ] Drop the `input.parse().ok()` fallback, so `id()` is base64 only.
+  - [ ] Delete `a_decimal_identifier_still_reads`, and correct `id()`'s doc
+        comment - *"however it is written down"* stops being true once there is
+        one way again.
+  - [ ] Then ask whether `id()` still earns its place. It hand-rolls what the
+        `id!` macro's own `FromStr` already does and exists as a function of its
+        own **only** to add the fallback - but it answers `u64` where `FromStr`
+        answers a typed id, and the call sites read `PortId::new(id(rest)?)`, so
+        folding it away is a second change rather than a free one.
 
-  **A spelling a person types is a different question from a spelling a row
-  holds**, and the answer here may be to keep the parser exactly as it is and
-  rewrite only the reason under it.
+  **The fallback is load-bearing, not incidental overlap.** `PortId::from_str`
+  and its siblings are base64 only and reject a short input, and `"7"` fails
+  `decode_slice` outright - `written` stays 0 through the `unwrap_or(0)` - so
+  without that line an address fails to parse rather than being caught by some
+  other branch. **What it costs:** `in:7/gain`, `send:3:9/mute` and
+  `fx:port:7:12/mix` stop reading, wherever they are written down - a stored
+  mapping, the wire, and what a person types at `livemixctl`.
+
+  **Not in scope:** `channel_from`'s plain-decimal parsing of `from` and `to`.
+  That is the current format for a channel number, not an id spelling.
 
 - [ ] **Re-justify the text-stored mapping address, or change it.** `AGENTS.md`'s
       *What is stored, and how* says a mapping stores its address as text and
