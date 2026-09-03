@@ -89,6 +89,18 @@ line this item was first written against.
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
 
+- **Six `enabled()` guards in `routing.rs` cannot fail**, found 2026-09-03 while
+  landing the toggle audit. `Element::enabled` is WebDriver's `is_enabled`,
+  which is false only for a *form control* carrying `disabled` — and the matrix
+  filters and `routing-open` never carried it, before or after the conversion,
+  because they say they are out of play with `aria-disabled`. So
+  `ensure!(…enabled().await?, "the bar refused a side's last kind")` and the
+  five like it assert something that is true of any element whatsoever. They
+  want `disabled()`, which reads `aria-disabled` and was added beside
+  `pressed()` for the rta chips. **Predates the audit**: the buttons had no
+  `disabled` either, so this is a guard that never worked rather than one the
+  landing broke.
+
 - **The three generated stylesheets disagree with their own generator.** After
   `git submodule update --init --recursive` in a fresh worktree, the first
   build runs `tools scss` and rewrites `_flags_generated.scss`,
