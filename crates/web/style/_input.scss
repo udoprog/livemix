@@ -520,29 +520,6 @@ icon.switch-check-icon {
     --icon-color: #{$dark-text-color};
 }
 
-.card {
-    display: flex;
-    flex-direction: column;
-    gap: $padding-sm;
-    min-width: 0;
-
-    padding: $padding;
-    border-radius: $border-radius-lg;
-    background-color: $raised-color;
-
-    @include ring($border-color);
-
-    > .btn > .fill {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    &.armed {
-        @include ring($danger-color);
-    }
-}
-
 .segmented-column.segmented-table {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);

@@ -47,7 +47,7 @@ pub(crate) fn Expander(props: &Props) -> Html {
 
     html! {
         <div class={classes!("expander", props.open.then_some("open"))}>
-            <div class="expander-head" data-test={props.test.clone()}>
+            <row class="expander-head center" data-test={props.test.clone()}>
                 <span class="expander-title">
                     {props.title.clone()}
                     {help}
@@ -73,7 +73,7 @@ pub(crate) fn Expander(props: &Props) -> Html {
                         class="expander-toggle-icon"
                     />
                 </button>
-            </div>
+            </row>
 
             if props.open {
                 <div class="expander-body">{props.children.clone()}</div>
