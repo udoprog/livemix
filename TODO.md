@@ -65,7 +65,7 @@ already written.
         rules, and confirm it is still the thing that goes red.
 
   **Read this before touching it, because it has already cost a silent defect.**
-  `Text` on those attributes is load-bearing: unqualified, the attribute took
+  `Text` on those attributes matters: unqualified, the attribute took
   `rules` out of the *binary* encoding as well, and a variant of a tagged enum
   whose every field is skipped is one the descriptive decoder reads off the end
   of - so every request carrying an empty rule was refused by the server without
@@ -116,51 +116,6 @@ already written.
   - [ ] Give a port the explicit prefix every other end already carries.
   - [ ] Follow it through `StoredFilter` and whatever keys a window by the
         token.
-
-- [ ] **`ControlAddress` accepts a second spelling so a surface stored by an
-      older build still reads, and it is one line.** Read 2026-09-03, and the
-      hedge this item used to carry is answered: there **is** something to
-      remove, and it is cleanly isolated. Every identifier in every
-      `ControlAddress` / `RouteAddress` variant funnels through the private
-      `id()` in `api/src/control.rs` - 17 call sites, none of them parsing an id
-      any other way - which decodes base64 and then falls back to
-      `input.parse().ok()`. **That last line is the whole of the old spelling.**
-  - [ ] Drop the `input.parse().ok()` fallback, so `id()` is base64 only.
-  - [ ] Delete `a_decimal_identifier_still_reads`, and correct `id()`'s doc
-        comment - *"however it is written down"* stops being true once there is
-        one way again.
-  - [ ] Then ask whether `id()` still earns its place. It hand-rolls what the
-        `id!` macro's own `FromStr` already does and exists as a function of its
-        own **only** to add the fallback - but it answers `u64` where `FromStr`
-        answers a typed id, and the call sites read `PortId::new(id(rest)?)`, so
-        folding it away is a second change rather than a free one.
-
-  **The fallback is load-bearing, not incidental overlap.** `PortId::from_str`
-  and its siblings are base64 only and reject a short input, and `"7"` fails
-  `decode_slice` outright - `written` stays 0 through the `unwrap_or(0)` - so
-  without that line an address fails to parse rather than being caught by some
-  other branch.
-
-  **STOP: this is a decision, not a cleanup, and the item was wrong to read as
-  one.** Found 2026-09-03 on picking it up. The decimal spelling is not only
-  what an old row holds - it is what a **person types**. `AddressField` is a
-  text field in `midi_mapping_config.rs`, and its own tests walk `"in:"`,
-  `"in:7"`, `"in:7/"` as someone typing; a surface payload
-  (`surface_view.rs`) carries addresses a person may write by hand as well.
-  Base64 ids are eleven unreadable characters, so removing the fallback means
-  `in:7/gain` becomes `in:AAAAAAAAAAc/gain` at the keyboard.
-
-  **So the question is not compatibility at all**, and the standing decision
-  above does not settle it: **should an address be typeable in decimal?** If
-  yes, this item goes and `id()`'s doc comment should say the fallback is an
-  input convenience rather than a legacy spelling - which is what made it look
-  like weight. If no, the fallback goes and `AddressField` needs a way to pick a
-  strip rather than spell one. **Not started, pending that answer**, and the
-  seven tests across `control.rs`, `address_field.rs` and `surface_view.rs` that
-  type decimal ids are the size of the change either way.
-
-  **Not in scope:** `channel_from`'s plain-decimal parsing of `from` and `to`.
-  That is the current format for a channel number, not an id spelling.
 
 - [ ] **Re-justify the text-stored mapping address, or change it.** `AGENTS.md`'s
       *What is stored, and how* says a mapping stores its address as text and

@@ -164,8 +164,8 @@ now reads. serde omitted an empty `rules` (`{"type":"all"}` is what
 `Rule::always()` writes), so `All` and `Any` carry `#[musli(Text, default,
 skip_encoding_if = is_default)]` — `default` so such a rule decodes at all, and
 `skip_encoding_if` so musli writes the same shape back rather than a second
-spelling of one rule. **`Text` is load-bearing**: unqualified, the attribute took
-the field out of the *binary* encoding too, and a variant of a tagged enum whose
+spelling of one rule. **`Text` is not optional there**: unqualified, the
+attribute took the field out of the *binary* encoding too, and a variant of a tagged enum whose
 every field is skipped is one the descriptive decoder reads off the end of. Every
 request carrying an empty rule was then refused by the server without a word —
 and `AddGraphLink` sends `Rule::never()` and nothing else, so **adding a rule did
@@ -420,7 +420,8 @@ drawn its shipped mixer has written `mix[0x1]`, so the commonest send of all is
 one whose name is taken at the far end; `SharedState::send_to_session` keeps the
 identifier where it is free and draws another where it is not, rather than
 writing over what is there. It answers where the item landed, and *that answer is
-load-bearing*: a move is this copy followed by the sender unmaking its own, so a
+the whole of it*: a move is this copy followed by the sender unmaking its own,
+so a
 session removed between the press and the write must not take the arrangement
 with it.
 
@@ -486,7 +487,7 @@ unreferenced. **One question wants one answer**; where the same question is
 asked twice, expect the two answers to have drifted.
 Takes were vanishing with nothing to read afterwards; **a new way to lose one
 must add a `RetiredPass`, never a `Storage::remove`.**
-- **The note is a file, not a row, and this is load-bearing.** A wrong or empty
+- **The note is a file, not a row, and it has to be.** A wrong or empty
   database orphans every recording at once and the startup pass then collects
   them all — so a record kept in the database would be destroyed by the very
   event it exists to explain. `RetiredPass::Startup` versus `AfterRecording` is
@@ -2780,7 +2781,7 @@ means reconstructing an argument rather than reading a line. **Prefer a comment
 that points at a test.**
 
 **Three more in one day, 2026-08-29, and what they had in common is the point.**
-Each described something that would have been *load-bearing if true*, which is
+Each described something that would have mattered *if it were true*, which is
 exactly the kind of claim a reader builds on rather than re-derives:
 
 - `_matrix.scss` called three live rules the patchbay's. The patchbay had been
@@ -2797,7 +2798,8 @@ exactly the kind of claim a reader builds on rather than re-derives:
 
 **None of the three could fail a gate**, and the middle one is the sharpest: a
 green test whose comment was wrong about why it was green. So read a comment's
-claim as a lead, not a fact - and when a claim is load-bearing, the cheap move
+claim as a lead, not a fact - and when the answer decides what you do, the
+cheap move
 is to grep for the thing it names before believing it.
 
 ### A conflict-free rebase is not evidence that it compiles
@@ -2898,7 +2900,7 @@ the walk and then expanded against the maps their own file defines.
 **The allowance list is the thing to watch.** It holds two kinds of entry - a
 test hook, and an element's only class - and it is useful only while it stays
 short. Adding to it is the last resort, after a rule and after deletion. Note
-the kind that bites: **a class with no rule can still be load-bearing as a
+the kind that bites: **a class with no rule can still be doing work as a
 selector**, which is why `transfer-level` was deleted as dead and then put back
 once `dynamics.rs`'s own selector was found reading it. Ask whether a test reads
 it, not only whether a rule styles it.
