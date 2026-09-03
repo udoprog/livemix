@@ -1405,17 +1405,16 @@ impl Component for Rta {
                         .callback(move |_: MouseEvent| Msg::ToggleReading(reading));
 
                     html! {
-                        <button
-                            type="button"
+                        <Toggle
                             class={classes!("chip", selected.then_some("selected"))}
-                            data-test={format!("rta-view-{}", reading.test_name())}
-                            aria-pressed={selected.to_string()}
+                            test={format!("rta-view-{}", reading.test_name())}
+                            pressed={selected}
                             disabled={only}
                             title={only.then(|| self.l10n.text("rta-view-only"))}
                             {onclick}
                         >
                             {self.l10n.text(reading.label())}
-                        </button>
+                        </Toggle>
                     }
                 })
                 .collect::<Html>();

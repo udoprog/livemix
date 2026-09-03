@@ -123,14 +123,9 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
                     "segmented-row",
                     custom.then_some("active"),
                 )}>
-                    <button
-                        type="button"
-                        class="toggle-label"
-                        aria-pressed={custom.to_string()}
-                        onclick={oncustom}
-                    >
+                    <Toggle class="toggle-label" pressed={*custom} onclick={oncustom}>
                         {l10n.text("address-custom")}
-                    </button>
+                    </Toggle>
                     <input
                         class="input-text segmented-field"
                         type="text"

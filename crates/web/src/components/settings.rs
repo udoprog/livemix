@@ -2572,14 +2572,9 @@ impl Settings {
                 "segmented-row",
                 active.then_some("active"),
             )}>
-                <button
-                    type="button"
-                    class="toggle-label"
-                    aria-pressed={active.to_string()}
-                    {onclick}
-                >
+                <Toggle class="toggle-label" pressed={active} {onclick}>
                     {label}
-                </button>
+                </Toggle>
                 {field}
             </toggle>
         }
