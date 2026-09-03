@@ -92,22 +92,6 @@ already written.
   small - and if that trade is wrong for mappings in particular, this is the
   item to say so on rather than the rule to bend.
 
-- [ ] **`OldRoutingSide` exists only so a test can produce a row of a retired
-      vintage.** `web/src/ui/window/routing.rs` holds the `#[cfg(test)]` type,
-      `window/mod.rs` re-exports it under `#[cfg(test)]`, and
-      `a_routing_side_stored_before_the_merge_still_shows_the_machine` asserts a
-      side written before the patchbay was folded into the matrix still comes
-      back showing the machine. It also made the window split dearer than the
-      rest of it: the type and its re-export both had to stay `#[cfg(test)]`
-      through the move, which that commit says outright.
-  - [ ] Delete the type, the re-export and the test.
-  - [ ] Then ask whether `RoutingSide`'s `shown()` default and the fields
-        defaulting under it are still doing anything, and drop what was only
-        ever there so an old row would answer.
-
-  **What it costs:** a routing window stored in the old spelling comes back on
-  its defaults.
-
 - [ ] **`RoutingEnd` spells a port as a bare id** because that is all an axis
       could name back when it was two `PortId`s, *"so everything stored then
       still reads"* - its own words, on `impl fmt::Display for RoutingEnd` in

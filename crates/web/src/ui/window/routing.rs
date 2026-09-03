@@ -334,8 +334,7 @@ fn shown() -> bool {
 impl RoutingSide {
     /// **A port switch is stored as the side of the axis it is**, not as the
     /// direction it names: the direction a switch means turns over between the
-    /// axes, where "the lines this axis routes from" is the same thing on both
-    /// and is what a side written before the far side had a switch answered.
+    /// axes, where "the lines this axis routes from" is the same thing on both.
     fn of(&mut self, kind: RoutingKind, axis: RoutingAxis) -> &mut bool {
         match kind {
             RoutingKind::Ports(direction) if direction == axis.desk() => &mut self.ports,
@@ -382,17 +381,6 @@ impl Default for RoutingSide {
             midi: true,
         }
     }
-}
-
-/// [`RoutingSide`] as it was written before the patchbay was folded into the
-/// matrix, kept only so a test can produce a row of that vintage.
-#[cfg(test)]
-#[derive(Encode)]
-#[musli(Text, name_all = "kebab-case")]
-pub(crate) struct OldRoutingSide {
-    pub(super) ports: bool,
-    pub(super) buses: bool,
-    pub(super) control: bool,
 }
 
 /// Which kinds of thing a routing window is showing the routes of, a side at a

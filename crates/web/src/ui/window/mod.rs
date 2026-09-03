@@ -55,8 +55,6 @@ pub(crate) enum WindowKind {
 }
 
 mod routing;
-#[cfg(test)]
-pub(crate) use routing::{OldRoutingSide, RoutingSide};
 pub(crate) use routing::{
     Opened, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingKinds, RoutingSignal,
     RulesFilter, direction_icon,
@@ -2930,12 +2928,12 @@ mod tests {
     };
 
     use super::{
-        Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, MIN_DOCK_WIDTH,
-        OldRoutingSide, Opened, Release, ResizeEdges, RoutingAxis, RoutingEnd, RoutingFilter,
-        RoutingKind, RoutingKinds, RoutingSide, RoutingSignal, RulesFilter, Section, SettingsTab,
-        SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, decode_dock,
-        decode_layout, decode_window, dock_insertion_index, dock_window_at, encode_dock,
-        encode_layout, order_in_stack, resized_dock, resized_stack, sort_for_render, stack_shares,
+        Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, MIN_DOCK_WIDTH, Opened,
+        Release, ResizeEdges, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingKinds,
+        RoutingSignal, RulesFilter, Section, SettingsTab, SurfaceId, WINDOW_VERSION, WinUi, Window,
+        WindowKind, bring_to_front, decode_dock, decode_layout, decode_window,
+        dock_insertion_index, dock_window_at, encode_dock, encode_layout, order_in_stack,
+        resized_dock, resized_stack, sort_for_render, stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written as JSON because that is
@@ -3204,61 +3202,6 @@ mod tests {
 
         let stored = decode_window(&payload).unwrap();
         assert_eq!(stored.ui.toggled, ui.toggled);
-    }
-
-    /// **A desk whose arrangement predates the merge comes back showing the
-    /// machine.** The patchbay was a window of its own when these rows were
-    /// written, so no stored side has an answer for `devices`, `audio` or
-    /// `midi` — and the answer they have to come back with is the one that puts
-    /// what used to be a whole window on screen.
-    #[test]
-    fn a_routing_side_stored_before_the_merge_still_shows_the_machine() {
-        let old = api::value_of(&OldRoutingSide {
-            ports: true,
-            buses: true,
-            control: false,
-        })
-        .expect("a side of three flags is storable");
-
-        let side = old
-            .decode::<RoutingSide>()
-            .expect("a side written before the merge still decodes");
-
-        assert!(
-            side.devices,
-            "a stored arrangement came back with no devices"
-        );
-        assert!(side.audio, "a stored arrangement came back with no audio");
-        assert!(side.midi, "a stored arrangement came back with no MIDI");
-
-        assert!(side.ports);
-        assert!(side.buses);
-        assert!(
-            !side.control,
-            "a kind switched off before the merge came back on"
-        );
-    }
-
-    /// **The far-side switch is new, and the answer beside it is not.** A side
-    /// written while a port had one switch said what that axis showed on its own
-    /// side, so that is the field it has to come back in: read as the new switch
-    /// instead, a desk that had turned its ports off would open with them on and
-    /// the answer it did give lost.
-    #[test]
-    fn a_side_stored_before_the_far_switch_keeps_the_answer_it_gave() {
-        let old = api::value_of(&OldRoutingSide {
-            ports: false,
-            buses: true,
-            control: true,
-        })
-        .expect("a side of three flags is storable");
-
-        let side = old
-            .decode::<RoutingSide>()
-            .expect("a side written before the far switch still decodes");
-
-        assert!(!side.ports, "an axis came back showing what it was hiding");
-        assert!(side.facing, "the switch nobody has answered for is off");
     }
 
     /// **Which field a port switch is stored in turns over with the axis**,
