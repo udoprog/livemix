@@ -329,6 +329,12 @@ the suite since. **A stale failure list reads exactly like a live one**, which i
 the argument for re-running before re-diagnosing rather than for any particular
 fix.
 
+**Green again after the day's A3, A6 and D5 work, 2026-09-03: `cargo test -p
+e2e` is 271 passed, 0 failed**, and `cargo test --workspace --exclude cli
+--exclude e2e` is clean. That covers a lot of moved browser code - the tracks
+window's presses, the plugin editor coming off the meter frame, the transport
+bar - and the three tests added along the way.
+
 One was real and new: `mixer::a_drop_region_stands_where_the_window_would_land`,
 which D15 broke and which is fixed in D15's own commit rather than after it. A
 dock's rendered width and its hit band are the same number written in two
