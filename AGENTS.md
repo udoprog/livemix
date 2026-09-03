@@ -1586,6 +1586,20 @@ Amortize to the greatest degree possible. What that means in practice:
   renders" - and if it does, that thing belongs in the deps.
   **The unit tests cannot see it and neither can a reading that only checks the
   deps are "right"** - the deps were empty and the closure looked pure.
+- **Moving a scoped rule onto a bare class can lose the cascade, and no test
+  will tell you.** C2's whole technique is replacing
+  `.parent[state] > .child { ... }` with a class on the child - but the scoped
+  selector was winning on *specificity*, and a bare class competes on
+  *order* with every other single-class rule. `_matrix.scss` is imported before
+  `_mix.scss`, and `_mix.scss` declares `.meter { position: relative }` and
+  `.chain-power { @include bare-button; }`. So `.run-meter { position: absolute }`
+  and `.run-effect-power { inline-size: 1.5em }` both silently lost: the matrix's
+  meters stopped being absolute, and the power button grew until it squeezed the
+  effect's name to nothing. **The e2e suite passed 267/0 through both.**
+  Compound the new class onto the one it must beat - `.meter.run-meter-column`,
+  `.chain-power.run-effect-power` - which keeps the rule on a single element and
+  so still has no hierarchy in it. An element selector needs no help: a class
+  beats `line-meter` whatever the order.
 - **A dock's rendered width and its hit band are one number, written twice.**
   `dock_target_at` decides which dock a drag is offering itself to by measuring
   a band in from the row's edge, and that band is meant to *be* the dock's own

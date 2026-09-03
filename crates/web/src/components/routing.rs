@@ -1993,6 +1993,7 @@ impl Routing {
 
                 <run-name
                     class={classes!(
+                        "head-name",
                         matches!(run.kind, RunKind::Device).then_some("graph-node"),
                     )}
                     title={run.name.clone()}
@@ -2015,12 +2016,17 @@ impl Routing {
             None => line.source.target().map(|target| match turned {
                 true => html! {
                     <Meter
+                        class="run-meter-column"
                         sample_source={line.source}
                         channel={line.channel}
                         midi={line.signal.is_midi()} />
                 },
                 false => html! {
-                    <LineMeter target={Some(target)} channel={line.channel} midi={line.signal.is_midi()} />
+                    <LineMeter
+                        class="run-meter-line"
+                        target={Some(target)}
+                        channel={line.channel}
+                        midi={line.signal.is_midi()} />
                 },
             }),
         };
@@ -2030,7 +2036,7 @@ impl Routing {
                 style={run.style.port_style()}
                 title={line.label.clone()}
             >
-                <run-name>
+                <run-name class="run-band-name">
                     <span class="name">{line.label.clone()}</span>
                 </run-name>
                 {meter}
@@ -2227,17 +2233,17 @@ impl Routing {
             >
                 <button
                     type="button"
-                    class="chain-power icon power"
+                    class="chain-power run-effect-power icon power"
                     data-test="routing-power"
                     data-control={engaged.to_string()}
                     aria-pressed={enabled.to_string()}
                     onclick={power}
                 />
-                <span class="name">{label.to_owned()}</span>
+                <span class="name run-effect-name">{label.to_owned()}</span>
                 if controls {
                     <button
                         type="button"
-                        class={classes!("chain-power", "icon", if in_chain {
+                        class={classes!("chain-power", "run-effect-power", "icon", if in_chain {
                             "link"
                         } else {
                             "arrow-turn-down-right"

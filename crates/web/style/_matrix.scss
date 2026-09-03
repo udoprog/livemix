@@ -64,7 +64,7 @@
     align-items: flex-start;
     justify-content: center;
 
-    > run-name {
+    .head-name {
         --name-max: #{$name-max};
 
         display: block;
@@ -102,12 +102,14 @@
     inset-inline-end: $padding;
 }
 
-.matrix-cell[data-axis="from"] run-band > line-meter {
+line-meter.run-meter-line {
+    position: absolute;
     inset: auto 0 0;
     width: auto;
 }
 
-.matrix-cell[data-axis="to"] run-band > .meter {
+.meter.run-meter-column {
+    position: absolute;
     inset: 0 0 0 auto;
 }
 
@@ -490,44 +492,41 @@ run-name > .name {
         overflow: hidden;
         text-overflow: ellipsis;
 
-        > run-name {
-            --name-max: #{$line-name-max};
-
-            display: block;
-            min-inline-size: 0;
-            max-inline-size: var(--name-max);
-
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
         &.effect {
             gap: $padding-xs;
-
-            > .chain-power {
-                flex: 0 0 auto;
-                inline-size: 1.5em;
-                block-size: 1.5em;
-            }
-
-            > .name {
-                flex: 1 1 auto;
-                min-inline-size: 0;
-                overflow: hidden;
-                text-overflow: ellipsis;
-            }
 
             &.bypassed {
                 opacity: 0.55;
             }
         }
-
-        > line-meter,
-        > .meter {
-            position: absolute;
-        }
     }
 }
+
+.run-band-name {
+    --name-max: #{$line-name-max};
+
+    display: block;
+    min-inline-size: 0;
+    max-inline-size: var(--name-max);
+
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.chain-power.run-effect-power {
+    flex: 0 0 auto;
+    inline-size: 1.5em;
+    block-size: 1.5em;
+}
+
+.name.run-effect-name {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+
 
 .matrix-cell.matrix-shade {
     @include port-colour;

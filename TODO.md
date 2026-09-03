@@ -941,6 +941,30 @@ means* is the standing note; these are the two things that would change it.
   it is what `&.effect` exists for. The four already done were separable
   precisely because they were *outside* this block.
 
+  **The `run-band` block is converted too, 2026-09-03, and it taught the thing
+  worth carrying to the rest of C2.** `> run-name`, `&.effect > .chain-power`,
+  `&.effect > .name`, `> line-meter` and `> .meter` are gone; the band's name is
+  `run-band-name`, the head's is `head-name`, the effect's two controls are
+  `run-effect-power` and `run-effect-name`, and the meters are `run-meter-line`
+  and `run-meter-column` - the element already encodes the axis, since `band()`
+  picks `LineMeter` for *From* and `Meter` for *To*.
+
+  **Two of those broke the page and the suite could not see it.** A scoped
+  selector wins on specificity; a bare class competes on *order*, and
+  `_mix.scss` is imported after `_matrix.scss` with `.meter { position: relative }`
+  and `.chain-power { @include bare-button; }` at the same weight. So the To-axis
+  meters stopped being absolute and the power button grew until the effect's name
+  was squeezed to nothing - **through a green 267/0 run, twice**. Both are fixed
+  by compounding onto the class that must be beaten
+  (`.meter.run-meter-column`, `.chain-power.run-effect-power`), which is still a
+  single-element selector. Written into `AGENTS.md`.
+
+  **How it was caught, since that is the reusable part**: screenshot
+  `routing-effect-slot`, then `git show origin/main:<file>` the two files back,
+  screenshot again, and compare. Guessing from an old screenshot taken at a
+  different commit wasted a round - the seeded port colours differ every run and
+  make two shots look unlike each other for reasons that do not matter.
+
 ### Group D - defects with a diagnosis already done
 
 Not refactors. They are here because each has had the expensive half of the work
