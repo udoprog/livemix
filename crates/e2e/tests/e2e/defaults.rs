@@ -23,17 +23,17 @@ const PORT_BANDS: &str = "strip[data-target-type='port'] channel";
 /// reason `mixer.rs` scopes them: such a section draws the strip it is about
 /// at the head of its own run, so once one is up every plain strip selector
 /// matches in two places at once.
-const PORT_MENUS: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+const PORT_MENUS: &str = "//*[@data-window][not(.//*[@data-test='mix-showing-chip'])]\
      //strip[@data-target-type='port']//*[@data-test='strip-menu']";
 
-const BUS_MENU: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+const BUS_MENU: &str = "//*[@data-window][not(.//*[@data-test='mix-showing-chip'])]\
      //strip[@data-target-type='bus']//*[@data-test='strip-menu']";
 
-/// The heading of a mixer's inputs section once given over to routes, and
-/// what every strip in that section is called.
-const SENDS_TITLE: &str = "[data-test='sends-title']";
+/// The chip naming the strip a mixer has been given over to. It stands in the
+/// showing bar, and is what tells a given-over mixer from an ordinary one.
+const SENDS_TITLE: &str = "[data-test='mix-showing-chip']";
 
-const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
+const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='mix-showing-chip']]\
      //strip/channel/span[not(@class)]";
 
 /// **A mixer with nothing in it cannot be learned from**, so a livemix that has
@@ -77,9 +77,7 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
 
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
 
-    driver
-        .wait_texts(SENDS_TITLE, ["What Ch 1 sends to"])
-        .await?;
+    driver.wait_texts(SENDS_TITLE, ["Ch 1"]).await?;
     // Two "main" on the far side, and both belong there: a port sends to the
     // main bus or straight out of the main output, and showing every route
     // rather than only the live ones is what the filter defaults to.
@@ -100,9 +98,7 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
 
     driver.strip_menu(By::XPath(BUS_MENU), 0, "sends").await?;
 
-    driver
-        .wait_texts(SENDS_TITLE, ["What main sends to"])
-        .await?;
+    driver.wait_texts(SENDS_TITLE, ["main"]).await?;
     driver
         .wait_count("strip[data-target-type='bus-output']", 1)
         .await?;

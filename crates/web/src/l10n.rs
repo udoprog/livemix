@@ -427,7 +427,7 @@ mod tests {
             "strip-sends-show",
             "strip-sends-none",
             "window-mix-sends",
-            "mix-group-sends",
+            "mix-showing-sends",
         ] {
             let text = l10n.msg(key, &args).to_lowercase();
 
@@ -442,7 +442,7 @@ mod tests {
             "strip-receives-show",
             "strip-receives-none",
             "window-mix-receives",
-            "mix-group-receives",
+            "mix-showing-receives",
             "strip-link-hint",
             "strip-unlink-hint",
         ] {

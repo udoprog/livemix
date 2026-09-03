@@ -235,48 +235,73 @@ impl Component for Mix {
                         let dcas = self.global.dcas().borrow();
                         let dca = dcas.get(&dca_id)?;
 
-                        Some((
-                            self.l10n
-                                .msg("mix-group-connect", &args([("dca", dca.name.as_str())])),
-                            Group::Dcas.icon(),
-                            self.connect_strips(ctx, dca),
-                        ))
+                        let title = self
+                            .l10n
+                            .msg("mix-group-connect", &args([("dca", dca.name.as_str())]));
+
+                        let strips = self.connect_strips(ctx, dca);
+                        let (page, on_page) = self.page_of(ctx, group, &strips);
+
+                        Some(html! {
+                            <group>
+                                <h4 class="group-title">
+                                    <span
+                                        class={classes!(
+                                            "icon",
+                                            "group-title-glyph",
+                                            Group::Dcas.icon()
+                                        )}
+                                        aria-hidden="true"
+                                    />
+                                    <span class="group-name">{title}</span>
+                                </h4>
+
+                                <strips>
+                                    {self.page_column(ctx, group, page, strips.len())}
+                                    {for on_page.iter().cloned()}
+                                </strips>
+                            </group>
+                        })
                     }
                     Feeding::Routes(key, flow) => {
-                        let (name, icon, _) = self.route_head(key)?;
+                        let drawn = self
+                            .route_groups(ctx, key, flow)
+                            .into_iter()
+                            .map(|(group, strips)| {
+                                let (page, on_page) = self.page_of(ctx, group, &strips);
 
-                        let title = self.l10n.msg(
-                            match flow {
-                                Flow::Receives => "mix-group-receives",
-                                Flow::Sends => "mix-group-sends",
-                            },
-                            &args([("name", name.as_str())]),
-                        );
+                                html! {
+                                    <group>
+                                        <h4 class="group-title">
+                                            <span
+                                                class={classes!(
+                                                    "icon",
+                                                    "group-title-glyph",
+                                                    group.icon()
+                                                )}
+                                                aria-hidden="true"
+                                            />
+                                            <span class="group-name">
+                                                {self.group_name(group)}
+                                            </span>
+                                        </h4>
 
-                        Some((title, icon, self.route_strips(ctx, key, flow)))
+                                        <strips>
+                                            {self.page_column(ctx, group, page, strips.len())}
+                                            {for on_page.iter().cloned()}
+                                        </strips>
+                                    </group>
+                                }
+                            })
+                            .collect::<Vec<_>>();
+
+                        Some(html! { <>{for drawn}</> })
                     }
                 },
             );
 
-            if let Some((title, icon, strips)) = given_over {
-                let (page, on_page) = self.page_of(ctx, group, &strips);
-
-                return Some(html! {
-                    <group>
-                        <h4 class="group-title">
-                            <span
-                                class={classes!("icon", "group-title-glyph", icon)}
-                                aria-hidden="true"
-                            />
-                            <span class="group-name" data-test="sends-title">{title}</span>
-                        </h4>
-
-                        <strips>
-                            {self.page_column(ctx, group, page, strips.len())}
-                            {for on_page.iter().cloned()}
-                        </strips>
-                    </group>
-                });
+            if let Some(drawn) = given_over {
+                return Some(drawn);
             }
 
             let ports = self.global.ports().borrow();
@@ -486,6 +511,16 @@ impl Mix {
 
     /// What the section is named after, and the picture that stands with it:
     /// the strip whose routes are on show, or `None` where that strip is gone.
+    /// What a run of strips is called where it is titled, so the routes view
+    /// names its runs the way an ordinary mixer names the same ones.
+    fn group_name(&self, group: Group) -> Html {
+        match group {
+            Group::Ports(direction) => html! { {direction.long()} },
+            Group::Buses => html! { {self.l10n.text("mix-group-buses")} },
+            Group::Dcas => html! { {self.l10n.text("mix-group-dcas")} },
+        }
+    }
+
     fn route_head(&self, key: StripKey) -> Option<(String, &'static str, Style)> {
         Some(match key {
             StripKey::Port(direction, id) => {
@@ -597,22 +632,48 @@ impl Mix {
         })
     }
 
-    /// The strips on the other end of one strip's routes, drawn where the input
-    /// strips would be. The subject stands leftmost sending out, so the signal
-    /// reads left-to-right away from it; it stands rightmost coming in, so the
-    /// signal reads left-to-right into it.
-    fn route_strips(&self, ctx: &Context<Self>, key: StripKey, flow: Flow) -> Vec<Html> {
-        let subject = self.subject_strip(ctx, key);
-        let far = self.route_far_strips(ctx, key, flow);
+    /// The strips on the other end of one strip's routes, grouped by kind the
+    /// way an ordinary mixer groups its own. The subject stands leftmost
+    /// sending out, so the signal reads left-to-right away from it; it stands
+    /// rightmost coming in, so the signal reads left-to-right into it. It is not
+    /// given a group of its own - it reads as part of the run it stands beside.
+    fn route_groups(
+        &self,
+        ctx: &Context<Self>,
+        key: StripKey,
+        flow: Flow,
+    ) -> Vec<(Group, Vec<Html>)> {
+        let mut groups = self.route_far_groups(ctx, key, flow);
+        groups.retain(|(_, strips)| !strips.is_empty());
 
-        match flow {
-            Flow::Sends => subject.into_iter().chain(far).collect(),
-            Flow::Receives => far.into_iter().chain(subject).collect(),
+        let Some(subject) = self.subject_strip(ctx, key) else {
+            return groups;
+        };
+
+        let beside = match flow {
+            Flow::Sends => groups.first_mut(),
+            Flow::Receives => groups.last_mut(),
+        };
+
+        match beside {
+            Some((_, strips)) => match flow {
+                Flow::Sends => strips.insert(0, subject),
+                Flow::Receives => strips.push(subject),
+            },
+            None => groups.push((key.group(), vec![subject])),
         }
+
+        groups
     }
 
-    /// The far end of each of one strip's routes, which is the run itself.
-    fn route_far_strips(&self, ctx: &Context<Self>, key: StripKey, flow: Flow) -> Vec<Html> {
+    /// The far end of each of one strip's routes, which is the run itself, in
+    /// the order a mixer draws those runs: buses before ports.
+    fn route_far_groups(
+        &self,
+        ctx: &Context<Self>,
+        key: StripKey,
+        flow: Flow,
+    ) -> Vec<(Group, Vec<Html>)> {
         match (key, flow) {
             (StripKey::Bus(bus_id), Flow::Receives) => {
                 let buses = self.global.buses().borrow();
@@ -621,7 +682,7 @@ impl Mix {
                     return Vec::new();
                 };
 
-                self.send_strips(ctx, bus)
+                vec![(Group::Ports(Direction::Input), self.send_strips(ctx, bus))]
             }
             (StripKey::Bus(bus_id), Flow::Sends) => {
                 let buses = self.global.buses().borrow();
@@ -630,13 +691,16 @@ impl Mix {
                     return Vec::new();
                 };
 
-                self.port_strips(ctx, Direction::Output, |to| {
-                    !bus.output_delivery(to)
-                        .is_empty(bus.kind.channels(), to.kind.channels())
-                })
-                .into_iter()
-                .map(|id| self.strip(ctx, StripTarget::BusOut(bus_id, id, flow)))
-                .collect()
+                let strips = self
+                    .port_strips(ctx, Direction::Output, |to| {
+                        !bus.output_delivery(to)
+                            .is_empty(bus.kind.channels(), to.kind.channels())
+                    })
+                    .into_iter()
+                    .map(|id| self.strip(ctx, StripTarget::BusOut(bus_id, id, flow)))
+                    .collect();
+
+                vec![(Group::Ports(Direction::Output), strips)]
             }
             (StripKey::Port(Direction::Input, from_id), Flow::Sends) => {
                 let show_all = self.view.config(ctx.props().view).show_all_routes;
@@ -660,22 +724,25 @@ impl Mix {
 
                 into.sort();
 
-                let mut out = into
+                let sends = into
                     .into_iter()
                     .map(|(_, bus_id)| self.strip(ctx, StripTarget::Send(bus_id, from_id)))
-                    .collect::<Vec<_>>();
+                    .collect();
 
-                out.extend(
-                    self.port_strips(ctx, Direction::Output, |to| {
+                let direct = self
+                    .port_strips(ctx, Direction::Output, |to| {
                         !from
                             .direct_delivery(to)
                             .is_empty(from.kind.channels(), to.kind.channels())
                     })
                     .into_iter()
-                    .map(|to_id| self.strip(ctx, StripTarget::Direct(from_id, to_id, flow))),
-                );
+                    .map(|to_id| self.strip(ctx, StripTarget::Direct(from_id, to_id, flow)))
+                    .collect();
 
-                out
+                vec![
+                    (Group::Buses, sends),
+                    (Group::Ports(Direction::Output), direct),
+                ]
             }
             (StripKey::Port(Direction::Output, to_id), Flow::Receives) => {
                 let show_all = self.view.config(ctx.props().view).show_all_routes;
@@ -699,22 +766,25 @@ impl Mix {
 
                 from_buses.sort();
 
-                let mut out = from_buses
+                let sends = from_buses
                     .into_iter()
                     .map(|(_, bus_id)| self.strip(ctx, StripTarget::BusOut(bus_id, to_id, flow)))
-                    .collect::<Vec<_>>();
+                    .collect();
 
-                out.extend(
-                    self.port_strips(ctx, Direction::Input, |from| {
+                let direct = self
+                    .port_strips(ctx, Direction::Input, |from| {
                         !from
                             .direct_delivery(to)
                             .is_empty(from.kind.channels(), to.kind.channels())
                     })
                     .into_iter()
-                    .map(|from_id| self.strip(ctx, StripTarget::Direct(from_id, to_id, flow))),
-                );
+                    .map(|from_id| self.strip(ctx, StripTarget::Direct(from_id, to_id, flow)))
+                    .collect();
 
-                out
+                vec![
+                    (Group::Buses, sends),
+                    (Group::Ports(Direction::Input), direct),
+                ]
             }
             _ => Vec::new(),
         }

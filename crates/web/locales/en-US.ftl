@@ -216,15 +216,6 @@ mix-page-all = All
 mix-group-inputs = Inputs
 mix-group-outputs = Outputs
 mix-group-buses = Buses
-# The two directions a channel is looked along, named after the buttons that
-# open them: `strip-sends-name` (Sends) and `strip-receives-name` (Feeds).
-# Sends and Feeds are two nouns now, not two spellings of one question, so each
-# is worded after its own button rather than mirrored against the other's —
-# mirroring them the way this pair once was is exactly how a run headed "What X
-# sends to" ended up reached from a button saying "Feeds": one word standing for
-# two different directions depending on which run you were reading.
-mix-group-sends = What { $name } sends to
-mix-group-receives = What feeds { $name }
 mix-group-connect = What { $dca } connects to
 # Said once, at the top of a mixer whose inputs section has been given over to
 # one of these, rather than repeated in the group's own title below it: this is
@@ -282,7 +273,7 @@ mixers-forget-cascade = Unmaking a mixer takes its name, its colour and the arra
 mixers-add-action = Add a mixer
 # A mixer opened onto one strip's routes, or one DCA's assignments, which is a
 # panel beside the controller rather than another view of it. Titled with the word
-# on the button that opened it; see `mix-group-sends`.
+# on the button that opened it; see `mix-showing-sends`.
 window-mix-sends = Sends: { $name }
 window-mix-receives = Feeds: { $name }
 window-mix-connect = Connect: { $name }

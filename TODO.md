@@ -52,21 +52,6 @@ how it is kept. And a field that is additive and defaults costs nothing and
 contorts nothing. What belongs here is a design bent to fit a row that was
 already written.
 
-### What the routing and mixer views draw
-
-Four found by an investigation on 2026-09-03, each traced to the function that
-does it. **Unowned.**
-
-- [ ] **The feeds and sends lists lost the mixer's grouping by kind.**
-      `Mix::direction_strips` puts one flat list under `mix-group-sends` /
-      `mix-group-receives`, because `Mix::route_strips` chains the subject strip
-      and `route_far_strips`'s output into a single `Vec` with no boundary. An
-      ordinary mixer groups by kind through the `Group` enum (`mix_view.rs`),
-      each in its own titled `<group>`.
-  - [ ] Keep the per-kind grouping when a mixer is given over to routes.
-  - [ ] Put the subject strip in a group of its own, on the side its direction
-        puts it - the fed strip stands to the right.
-
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation

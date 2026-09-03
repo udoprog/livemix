@@ -20,24 +20,26 @@ const STRIP_SHOWN: &str = "[data-test='strip-shown']";
 /// take over.
 const BUS_STRIPS: &str = "strip[data-target-type='bus']";
 const BUS_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
-const SENDS_TITLE: &str = "[data-test='sends-title']";
+/// The chip naming the strip a mixer has been given over to. It stands in the
+/// showing bar, and is what tells a given-over mixer from an ordinary one.
+const SENDS_TITLE: &str = "[data-test='mix-showing-chip']";
 
 /// The Edit toggle of the mixer showing a bus's sends, named through the
 /// section it stands over rather than through a window's identity - there is
 /// only ever the one mixer these tests give its inputs section over to.
 const SENDS_EDIT: &str =
-    "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='mix-edit']";
+    "//*[@data-window][.//*[@data-test='mix-showing-chip']]//*[@data-test='mix-edit']";
 
 /// The Edit toggle while the inputs section has been given over to what
 /// *feeds* a strip, told from that state by its heading rather than by
 /// asserting the direction some other way - the same mixer takes on either
 /// direction in turn, never both at once.
-const RECEIVES_EDIT: &str = "//*[@data-window][.//*[@data-test='sends-title']\
-     [starts-with(text(),'What feeds ')]]//*[@data-test='mix-edit']";
+const RECEIVES_EDIT: &str = "//*[@data-window][.//*[@data-test='mix-showing-text']\
+     [starts-with(text(),'Showing feeds')]]//*[@data-test='mix-edit']";
 
 /// The bus strip on the desk, and its menu button, in the mixer that is *not*
 /// showing a bus's sends.
-const MAIN_BUS_MENU: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+const MAIN_BUS_MENU: &str = "//*[@data-window][not(.//*[@data-test='mix-showing-chip'])]\
      //strip[@data-target-type='bus']//*[@data-test='strip-menu']";
 
 /// The bus strip inside the sends mixer, which is the one a send strip is read
@@ -45,7 +47,7 @@ const MAIN_BUS_MENU: &str = "//*[@data-window][not(.//*[@data-test='sends-title'
 /// windows of whatever height each has been given, so across them there is
 /// nothing to line up with.
 const SENDS_BUS: &str =
-    "//*[@data-window][.//*[@data-test='sends-title']]//strip[@data-target-type='bus']";
+    "//*[@data-window][.//*[@data-test='mix-showing-chip']]//strip[@data-target-type='bus']";
 
 /// Every input strip, and the link button each carries while sends are being
 /// wired up.
@@ -62,19 +64,19 @@ const STRIP_HANDLES: &str = "strip > channel[draggable='true']";
 /// The same two counted inside the mixer showing a strip's routes, where the
 /// answer differs: the strip the run is about carries a handle and the routes
 /// beside it do not. Scoped by window for the reason [`MAIN_BUS_MENU`] is.
-const SENDS_BANDS: &str = "//*[@data-window][.//*[@data-test='sends-title']]//strip/channel";
+const SENDS_BANDS: &str = "//*[@data-window][.//*[@data-test='mix-showing-chip']]//strip/channel";
 const SENDS_HANDLES: &str =
-    "//*[@data-window][.//*[@data-test='sends-title']]//strip/channel[@draggable='true']";
+    "//*[@data-window][.//*[@data-test='mix-showing-chip']]//strip/channel[@draggable='true']";
 
 /// The menu button on a port strip **of the desk**, which is where both
 /// directions a strip is looked along now live.
-const PORT_MENUS: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
+const PORT_MENUS: &str = "//*[@data-window][not(.//*[@data-test='mix-showing-chip'])]\
      //strip[@data-target-type='port']//*[@data-test='strip-menu']";
 
 /// What every strip in a route section calls itself, in draw order. Scoped to the
 /// routes window, the desk being still on screen behind it. Only the name is a
 /// bare `span`; the band also holds a glyph.
-const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
+const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='mix-showing-chip']]\
      //strip/channel/span[not(@class)]";
 
 /// Every tab standing for a mixer. A box holding one window draws no tab strip
@@ -191,9 +193,7 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
     driver
         .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "sends")
         .await?;
-    driver
-        .wait_texts(SENDS_TITLE, ["What main sends to"])
-        .await?;
+    driver.wait_texts(SENDS_TITLE, ["main"]).await?;
 
     driver.wait_count(By::XPath(SENDS_BANDS), 2).await?;
     driver.wait_count(By::XPath(SENDS_HANDLES), 1).await?;
@@ -395,9 +395,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         .strip_menu(By::XPath(PORT_MENUS), 1, "receives")
         .await?;
 
-    driver
-        .wait_texts(SENDS_TITLE, ["What feeds output1"])
-        .await?;
+    driver.wait_texts(SENDS_TITLE, ["output1"]).await?;
 
     driver
         .wait_count("strip[data-target-type='direct']", 1)
@@ -439,9 +437,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
 
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
 
-    driver
-        .wait_texts(SENDS_TITLE, ["What main sends to"])
-        .await?;
+    driver.wait_texts(SENDS_TITLE, ["main"]).await?;
     driver
         .wait_count("strip[data-target-type='bus-output']", 1)
         .await?;
@@ -615,9 +611,7 @@ pub async fn a_route_says_where_it_is_taken_from(
     driver.wait_count(SENDS_TITLE, 0).await?;
 
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
-    driver
-        .wait_texts(SENDS_TITLE, ["What main sends to"])
-        .await?;
+    driver.wait_texts(SENDS_TITLE, ["main"]).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
     driver
@@ -875,11 +869,11 @@ pub async fn a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses(
     const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
 
     const CONNECT_DCA: &str =
-        "//*[@data-window][.//*[@data-test='sends-title']]//strip[@data-target-type='dca']";
+        "//*[@data-window][.//*[@data-test='mix-showing-chip']]//strip[@data-target-type='dca']";
     const CONNECT_BUS: &str =
-        "//*[@data-window][.//*[@data-test='sends-title']]//strip[@data-target-type='bus']";
+        "//*[@data-window][.//*[@data-test='mix-showing-chip']]//strip[@data-target-type='bus']";
     const CONNECT_PORT: &str =
-        "//*[@data-window][.//*[@data-test='sends-title']]//strip[@data-target-type='port']";
+        "//*[@data-window][.//*[@data-test='mix-showing-chip']]//strip[@data-target-type='port']";
 
     driver.wait_page("page-mix").await?;
 
