@@ -50,14 +50,6 @@ No work item stands here at the moment; the next one is whoever's to file.
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
 
-- **`.settings-window`'s wide-mode rail has empty space under one button.**
-  The settings tabs (`Settings::view`) were an `<ol>` of ten; converted
-  2026-09-03 to one `Select`, the 8-11rem left rail `_settings.scss` reserves
-  for them now holds a single tab-shaped button with nothing below it. Renders
-  correctly, not investigated further: the grid likely wants collapsing to
-  the one-column/two-row shape `.settings-narrow` already defines, keeping
-  `self.narrow` for `.form.narrow` alone.
-
 - **Six `enabled()` guards in `routing.rs` cannot fail**, found 2026-09-03 while
   landing the toggle audit. `Element::enabled` is WebDriver's `is_enabled`,
   which is false only for a *form control* carrying `disabled` — and the matrix
@@ -94,15 +86,6 @@ or opens a group for it. An entry sits here only until it has been read.
   because the `.assign-rows` children are blocks. Decide whether it wants to be
   a `<column>` (a real change to how it draws, hence not folded into the wave)
   or whether the gap should just go.
-
-- **`.tab` is written on two different elements, so it cannot give up its own
-  flex.** `ui/window/render.rs` renders tabs as `<row class="tab ... center">`,
-  but `settings.rs`'s face picker renders `<button class="tab">` - a real
-  button, with `aria-haspopup` and a click handler, that the layout wave
-  correctly left a button. So `.tab` keeps `display: flex` and `align-items:
-  center` for the button's sake, and the `<row>`s carry them redundantly.
-  Converting the settings button to press through a shared component would let
-  the class shed both.
 
 - **The three generated stylesheets disagree with their own generator.** After
   `git submodule update --init --recursive` in a fresh worktree, the first
