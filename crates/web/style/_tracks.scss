@@ -170,9 +170,6 @@
     position: relative;
     height: var(--lane-height);
     overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    gap: $padding-sm;
     padding: $padding-sm;
     border-bottom: 1px solid $border-color;
     border-right: 1px solid $border-color;
@@ -225,9 +222,6 @@ span.tracks-name {
 }
 
 .tracks-title {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
     gap: $padding-xxs;
 
     padding: $padding-xs $padding-sm;

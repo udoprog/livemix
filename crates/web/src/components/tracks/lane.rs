@@ -389,6 +389,7 @@ impl Tracks {
 
         let head_class = classes!(
             "tracks-head",
+            "gap-sm",
             (!room.stacked).then_some("inline"),
             carry
                 .is_some_and(|drag| drag.source == track_id)
@@ -407,7 +408,7 @@ impl Tracks {
 
         html! {
             <section class={lane_class} {style} data-test="lane" key={track_id}>
-                <section
+                <column
                     ref={head_anchor}
                     class={head_class}
                     data-test="lane-head"
@@ -421,7 +422,7 @@ impl Tracks {
                     oncontextmenu={presses.menu.clone()}
                     onpointerdown={presses.swallow.clone()}
                 >
-                    <div class="tracks-title">
+                    <column class="tracks-title">
                         if room.stacked {
                             <input
                                 type="text"
@@ -456,7 +457,7 @@ impl Tracks {
                                 <span class="tracks-point">{track.insertion.label()}</span>
                             </button>
                         }
-                    </div>
+                    </column>
                     if room.stacked {
                         <row class="tracks-controls center wrap gap-sm">
                             {block_row(mute.into_iter().chain(solo).chain([arm]))}
@@ -486,7 +487,7 @@ impl Tracks {
                         onpointerup={presses.drop_head.clone()}
                         onpointercancel={presses.cancel_head.clone()}
                     />
-                </section>
+                </column>
                 <section class="tracks-timeline" onwheel={self.wheel.clone()}>
                     {self.grid_marks()}
                     {takes}

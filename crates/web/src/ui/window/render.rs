@@ -295,10 +295,10 @@ impl WindowManager {
 
         let title = tabs.is_none().then(|| {
             html! {
-                <span class="window-title-lone">
+                <row class="window-title-lone center">
                     {self.window_icon(kind)}
                     <span class="window-title-text">{self.window_title(kind)}</span>
-                </span>
+                </row>
             }
         });
 
@@ -311,6 +311,7 @@ impl WindowManager {
             (
                 classes!(
                     "window",
+                    "gap-none",
                     "window-maximized",
                     dragging.then_some("window-dragging"),
                 ),
@@ -320,6 +321,7 @@ impl WindowManager {
             (
                 classes!(
                     "window",
+                    "gap-none",
                     "window-floating",
                     dragging.then_some("window-dragging"),
                 ),
@@ -334,7 +336,7 @@ impl WindowManager {
             )
         } else {
             (
-                classes!("window", dragging.then_some("window-dragging")),
+                classes!("window", "gap-none", dragging.then_some("window-dragging")),
                 share.map(|share| format!("flex: 0 0 {share}%; min-height: 0;")),
             )
         };
@@ -377,14 +379,14 @@ impl WindowManager {
         });
 
         html! {
-            <div
+            <column
                 key={id.get()}
                 data-window={self.window_key(kind)}
                 {class}
                 style={style}
                 ref={self.window_ref(id)}
             >
-                <div class="window-panel" onmousedown={on_focus}>
+                <column class="window-panel gap-none" onmousedown={on_focus}>
                     <row
                         class={classes!(
                             "window-title",
@@ -440,8 +442,8 @@ impl WindowManager {
                     </row>
                     <div class="window-body">{body}</div>
                     {resize_handles}
-                </div>
-            </div>
+                </column>
+            </column>
         }
     }
 
@@ -928,10 +930,10 @@ impl WindowManager {
             .and_then(|drag| self.kind(drag.id))
             .map(|kind| {
                 html! {
-                    <div key="tab-ghost" class="tab tab-ghost" aria-hidden="true">
+                    <row key="tab-ghost" class="tab tab-ghost center" aria-hidden="true">
                         {self.window_icon(kind)}
                         <span class="tab-text">{self.window_title(kind)}</span>
-                    </div>
+                    </row>
                 }
             });
 
@@ -1004,13 +1006,14 @@ impl WindowManager {
             });
 
             tabs.push(html! {
-                <div
+                <row
                     key={id.get() as u128}
                     role="tab"
                     tabindex="0"
                     ref={self.tab_ref(id)}
                     class={classes!(
                         "tab",
+                        "center",
                         (front == Some(id)).then_some("active"),
                         (carried == Some(id)).then_some("tab-dragging"),
                     )}
@@ -1029,7 +1032,7 @@ impl WindowManager {
                     {self.window_icon(kind)}
                     <span class="tab-text">{self.window_title(kind)}</span>
                     {close}
-                </div>
+                </row>
             });
         }
 
@@ -1038,9 +1041,9 @@ impl WindowManager {
         }
 
         Some(html! {
-            <div class="window-tabs" role="tablist">
+            <row class="window-tabs center gap-sm" role="tablist">
                 { for tabs }
-            </div>
+            </row>
         })
     }
 }

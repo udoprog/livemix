@@ -2851,9 +2851,9 @@ impl Component for WindowManager {
 
             (occupied || targeted || reserved).then(|| {
                 html! {
-                    <div key={format!("dock-{side}")} class={classes!("window-dock", side.class())} style={style}>
+                    <column key={format!("dock-{side}")} class={classes!("window-dock", side.class())} style={style}>
                         { for nodes }
-                    </div>
+                    </column>
                 }
             })
         });
@@ -2899,32 +2899,32 @@ impl Component for WindowManager {
             .and_then(|drag| Some((drag, self.kind(drag.id)?)))
             .map(|(drag, kind)| {
                 html! {
-                    <div
+                    <row
                         key="ghost"
-                        class="window-ghost"
+                        class="window-ghost center"
                         style={format!("left: {}px; top: {}px;", drag.x, drag.y)}
                     >
                         {self.window_icon(kind)}
                         <span class="tab-text">{self.window_title(kind)}</span>
-                    </div>
+                    </row>
                 }
             });
 
         html! {
-            <div class="workspace-row" ref={self.row_ref.clone()}>
+            <row class="workspace-row" ref={self.row_ref.clone()}>
                 { left }
-                <div key="center" class="workspace-center">
+                <row key="center" class="workspace-center gap-none">
                     { left_seam }
                     { center }
                     { right_seam }
-                </div>
+                </row>
                 { right }
                 { for floating }
                 { for maximized }
                 { ghost }
                 { catcher }
                 { self.window_menu(ctx) }
-            </div>
+            </row>
         }
     }
 }

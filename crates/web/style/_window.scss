@@ -24,11 +24,6 @@
 
 .window-dock {
     position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: $padding;
-    min-width: 0;
     min-height: 0;
     max-width: 100vw;
     overflow: auto;
@@ -67,9 +62,6 @@
 
 .window {
     position: relative;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
     min-height: 0;
 
     &-dragging {
@@ -111,10 +103,7 @@
 
 .window-panel {
     position: relative;
-    display: flex;
     flex: 1 1 auto;
-    flex-direction: column;
-    min-width: 0;
     min-height: 0;
     background: $input-background-color;
     border-radius: $border-radius-lg;
@@ -130,8 +119,6 @@
 .window-ghost {
     position: fixed;
     z-index: $layer-ghost;
-    display: flex;
-    align-items: center;
     gap: $text-gap-sm;
     max-width: 16rem;
     margin: $padding-lg 0 0 $padding-lg;
@@ -192,10 +179,7 @@
 }
 
 .window-title-lone {
-    display: flex;
-    align-items: center;
     flex: 1 1 auto;
-    min-width: 0;
     gap: $text-gap-sm;
 
     height: $title-height;
