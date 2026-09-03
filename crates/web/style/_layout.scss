@@ -1,0 +1,35 @@
+@use 'variables' as *;
+
+row,
+column {
+    display: flex;
+    gap: $padding;
+    min-width: 0;
+}
+
+row {
+    flex-direction: row;
+}
+
+column {
+    flex-direction: column;
+}
+
+row.gap-sm,
+column.gap-sm {
+    gap: $padding-sm;
+}
+
+row.gap-lg,
+column.gap-lg {
+    gap: $padding-lg;
+}
+
+row.gap-none,
+column.gap-none {
+    gap: 0;
+}
+
+row.wrap {
+    flex-wrap: wrap;
+}
