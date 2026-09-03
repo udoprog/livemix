@@ -8,7 +8,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::midi_devices::{self};
-use crate::components::{ControllerMenu, Toggle, controllers, mcu, midi_mappings};
+use crate::components::{ControllerMenu, FilterBar, Toggle, chip, controllers, mcu, midi_mappings};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -355,12 +355,17 @@ impl Component for MidiMonitor {
         html! {
             <div class="rows midi-monitor-page">
                 if let Some(only) = self.only {
-                    <div class="filter-bar filter-bar-line" data-test="midi-monitor-filter">
-                        <span>{self.l10n.text("midi-filtered")}</span>
-
+                    <FilterBar
+                        class="filter-bar"
+                        label={self.l10n.text("midi-filtered")}
+                        test="midi-monitor-filter"
+                        clear_test="midi-monitor-filter-clear"
+                        onclear={link.callback(|()| Msg::Only(None))}
+                    >
                         if let Some(id) = only.controller() {
                             <controllers::ControllerName
                                 controller={id}
+                                test="midi-monitor-filter-chip"
                                 fallback={self.l10n.text("midi-group-gone")}
                                 oncontextmenu={link.callback(move |e: MouseEvent| {
                                     e.prevent_default();
@@ -372,19 +377,13 @@ impl Component for MidiMonitor {
                                 })}
                             />
                         } else {
-                            <span>{self.label(only)}</span>
+                            {chip(
+                                self.label(only),
+                                self.style(only),
+                                "midi-monitor-filter-chip",
+                            )}
                         }
-
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="midi-monitor-filter-clear"
-                            title={self.l10n.text("window-clear-filter")}
-                            onclick={link.callback(|_: MouseEvent| Msg::Only(None))}
-                        >
-                            <icon name="backspace" aria-hidden="true" />
-                        </button>
-                    </div>
+                    </FilterBar>
                 }
 
                 {self.device_list(ctx)}
@@ -567,20 +566,7 @@ impl MidiMonitor {
                 .collect()
         };
 
-        let style = match device {
-            api::MidiSubject::Controller { id } => controllers::controllers(&self.global)
-                .into_iter()
-                .find(|&(held, _)| held == id)
-                .map(|(_, held)| held.style())
-                .unwrap_or_default(),
-            api::MidiSubject::Port { id } => self
-                .global
-                .ports()
-                .borrow()
-                .get(&id)
-                .map(|port| port.style)
-                .unwrap_or_default(),
-        };
+        let style = self.style(device);
 
         html! {
             <div
@@ -1021,6 +1007,23 @@ impl MidiMonitor {
             >
                 <controllers::ControllerName controller={id} />
             </Toggle>
+        }
+    }
+
+    /// The colours one source is drawn with, which are the port's or the
+    /// controller's own rather than this window's.
+    fn style(&self, subject: api::MidiSubject) -> api::Style {
+        match subject {
+            api::MidiSubject::Controller { id } => controllers::held(&self.global, id)
+                .map(|held| held.style())
+                .unwrap_or_default(),
+            api::MidiSubject::Port { id } => self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .map(|port| port.style)
+                .unwrap_or_default(),
         }
     }
 
