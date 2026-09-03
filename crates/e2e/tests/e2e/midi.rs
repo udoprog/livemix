@@ -1175,9 +1175,10 @@ pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
     Ok(())
 }
 
-/// The network tab, and what is on it before anybody has joined anything.
+/// The network page, and what is on it before anybody has joined anything.
 const SETTINGS_ENTRY: &str = "toolbar-settings";
-const NETWORK_TAB: &str = "[data-test='settings-tab-network']";
+const SETTINGS_TAB: &str = "settings-tab";
+const NETWORK_PAGE: &str = "network";
 const UDP: &str = "[data-test='peers-udp']";
 const UDP_PORT: &str = "[data-test='peers-udp-port']";
 const UDP_HOST: &str = "[data-test='peers-udp-host']";
@@ -1209,7 +1210,7 @@ pub async fn udp_settings_are_disabled_rather_than_hidden(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(NETWORK_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, NETWORK_PAGE).await?;
 
     let port_off = format!("{UDP_PORT}:disabled");
     let jitter_off = format!("{JITTER}:disabled");
@@ -1268,7 +1269,7 @@ pub async fn a_udp_address_that_cannot_be_opened_says_so(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(NETWORK_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, NETWORK_PAGE).await?;
 
     driver.wait_count(UDP_UNBOUND, 0).await?;
 
@@ -1327,7 +1328,7 @@ pub async fn a_peer_is_joined_with_an_address_and_a_key(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(NETWORK_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, NETWORK_PAGE).await?;
 
     let key = driver.find_one_by(OWN_KEY).await?.text().await?;
     ensure!(!key.is_empty(), "the machine has no key to be joined with");
@@ -1390,7 +1391,7 @@ pub async fn two_mixers_join_and_say_when_one_goes(
 
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(NETWORK_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, NETWORK_PAGE).await?;
 
     driver.find_one_by(ADD_OPEN).await?.click().await?;
 
@@ -1563,7 +1564,7 @@ pub async fn a_peers_ports_are_drawn_on_both_sides(
     add_midi_channels(driver).await?;
 
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(NETWORK_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, NETWORK_PAGE).await?;
 
     driver.find_one_by(ADD_OPEN).await?.click().await?;
 

@@ -3,13 +3,22 @@
 use api::GraphConfig;
 use e2e::prelude::*;
 
-/// The settings row of the toolbar's windows menu, and the tabs that open
-/// two of the pages.
+/// The settings row of the toolbar's windows menu, and the picker that opens
+/// the pages.
 const SETTINGS_ENTRY: &str = "toolbar-settings";
+
+/// The page picker: one button naming the page showing, with the rest behind
+/// it. Named by what `driver.choose` wants rather than as a selector, since
+/// every page below is reached by answering it.
+const SETTINGS_TAB: &str = "settings-tab";
+
+/// The same button as a selector, for the one test that opens the picker to
+/// read what it offers rather than to answer it.
+const TAB_BUTTON: &str = "[data-test='settings-tab']";
 
 /// The analyzer page, its range row, and the field in that row's menu for a
 /// depth none of the offered ones is.
-const ANALYZER_TAB: &str = "[data-test='settings-tab-analyzer']";
+const ANALYZER_PAGE: &str = "analyzer";
 const ANALYZER_RANGE: &str = "[data-test='analyzer-range']";
 const ANALYZER_RANGE_CUSTOM: &str = "[data-test='analyzer-range-custom']";
 
@@ -18,12 +27,12 @@ const ANALYZER_RANGE_CUSTOM: &str = "[data-test='analyzer-range-custom']";
 /// asserts is what the page shows, and a count taken from the code under test
 /// would agree with it however wrong both were.
 const RANGE_CHOICES: usize = 5;
-const SOLO_TAB: &str = "[data-test='settings-tab-solo']";
-const LAYOUT_TAB: &str = "[data-test='settings-tab-layout']";
-const TRACKS_TAB: &str = "[data-test='settings-tab-tracks']";
-/// Which stack livemix runs on and what its buffers are doing, which is one tab
+const SOLO_PAGE: &str = "solo";
+const LAYOUT_PAGE: &str = "layout";
+const TRACKS_PAGE: &str = "tracks";
+/// Which stack livemix runs on and what its buffers are doing, which is one page
 /// because the second is only answerable once the first is. It was two.
-const AUDIO_TAB: &str = "[data-test='settings-tab-audio']";
+const AUDIO_PAGE: &str = "audio";
 
 /// The backend chooser, and the line under the buffer section's heading which
 /// says which backend that section is describing.
@@ -80,7 +89,7 @@ pub async fn a_note_keeps_its_paragraph_behind_the_mark(
 
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(SOLO_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, SOLO_PAGE).await?;
 
     driver.wait_count(NO_MONITORS, 1).await?;
 
@@ -106,7 +115,7 @@ pub async fn a_binary_setting_is_one_button_that_says_its_state(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(SOLO_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, SOLO_PAGE).await?;
 
     driver.wait_count(EXCLUSIVE, 1).await?;
 
@@ -135,7 +144,7 @@ pub async fn every_page_draws_the_same_switch(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(TRACKS_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, TRACKS_PAGE).await?;
 
     driver.wait_count(RETURN, 1).await?;
 
@@ -159,7 +168,7 @@ pub async fn a_buffer_size_that_is_not_offered_is_typed(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(AUDIO_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, AUDIO_PAGE).await?;
 
     driver.wait_count(CLOCK_SIZE, 1).await?;
     driver.find_one_by(CLOCK_SIZE).await?.click().await?;
@@ -196,7 +205,7 @@ pub async fn an_analyzer_range_that_is_not_offered_is_typed(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(ANALYZER_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, ANALYZER_PAGE).await?;
 
     driver.wait_count(ANALYZER_RANGE, 1).await?;
     driver.find_one_by(ANALYZER_RANGE).await?.click().await?;
@@ -224,7 +233,7 @@ pub async fn an_analyzer_range_that_is_not_offered_is_typed(
 pub async fn the_sample_rate_is_a_setting(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(AUDIO_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, AUDIO_PAGE).await?;
 
     driver.wait_count(CLOCK_RATE, 1).await?;
     driver.find_one_by(CLOCK_RATE).await?.click().await?;
@@ -271,16 +280,22 @@ pub async fn the_backend_and_its_buffers_are_one_page(
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
 
-    driver.wait_count(AUDIO_TAB, 1).await?;
+    driver.wait_count(TAB_BUTTON, 1).await?;
+    driver.press_nth(TAB_BUTTON, 0).await?;
 
     for gone in [
-        "[data-test='settings-tab-backend']",
-        "[data-test='settings-tab-graph']",
+        "[data-test='select-option'][data-choice='backend']",
+        "[data-test='select-option'][data-choice='graph']",
     ] {
         driver.wait_count(gone, 0).await?;
     }
 
-    driver.find_one_by(AUDIO_TAB).await?.click().await?;
+    driver
+        .press_nth(
+            &format!("[data-test='select-option'][data-choice='{AUDIO_PAGE}']"),
+            0,
+        )
+        .await?;
 
     driver.wait_count(CLOCK_BACKEND, 1).await?;
     driver.wait_count(CLOCK_SIZE, 1).await?;
@@ -315,7 +330,7 @@ pub async fn a_tap_point_is_one_button_with_the_points_behind_it(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(SOLO_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, SOLO_PAGE).await?;
 
     driver.wait_count(SOLO_TAP, 1).await?;
     driver.wait_count(TAP_POINTS, 0).await?;
@@ -406,7 +421,7 @@ pub async fn the_edit_window_draws_the_same_tap_button(
 /// The meters page, and the two runs of answers that say what a level is read
 /// against: how much room a mix is worked with under full scale, and where a
 /// meter stops drawing anything at all.
-const METERS_TAB: &str = "[data-test='settings-tab-meters']";
+const METERS_PAGE: &str = "meters";
 /// The one button each of those rows answers with, and the list behind it.
 const HEADROOM: &str = "[data-test='meters-headroom']";
 const SILENCE: &str = "[data-test='meters-silence']";
@@ -441,7 +456,7 @@ pub async fn the_levels_a_meter_is_read_against_are_settings(
     let before = warn_stop(driver).await?;
 
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(METERS_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, METERS_PAGE).await?;
 
     driver.wait_count(METER_CHOOSERS, 5).await?;
     driver.wait_count(OPTIONS, 0).await?;
@@ -504,7 +519,7 @@ pub async fn a_menu_answers_the_keyboard(driver: &mut TestDriver, _: &mut Sessio
 
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(SOLO_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, SOLO_PAGE).await?;
 
     driver.wait_count(MENU, 0).await?;
     driver.press_nth(SOLO_TAP, 0).await?;
@@ -558,7 +573,7 @@ pub async fn the_desk_can_be_read_in_daylight(
 
     driver.wait_page("page-mix").await?;
     driver.open_window("toolbar-settings").await?;
-    driver.press_nth(LAYOUT_TAB, 0).await?;
+    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
 
     let root = driver.find_one_by("html").await?;
     ensure!(
@@ -616,7 +631,7 @@ pub async fn the_desk_can_be_read_in_daylight(
         .await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.press_nth(LAYOUT_TAB, 0).await?;
+    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
     driver.press_nth(THEME, 0).await?;
     driver.press_nth(DARK, 0).await?;
 
@@ -700,7 +715,7 @@ pub async fn neither_desk_is_one_flat_sheet(
     driver.wait_page("page-mix").await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.press_nth(LAYOUT_TAB, 0).await?;
+    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
     driver.choose("theme", "dark").await?;
 
     driver
@@ -713,7 +728,7 @@ pub async fn neither_desk_is_one_flat_sheet(
     legible(driver, "dark").await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.press_nth(LAYOUT_TAB, 0).await?;
+    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
     driver.choose("theme", "light").await?;
 
     driver
@@ -729,7 +744,7 @@ pub async fn neither_desk_is_one_flat_sheet(
 }
 
 /// The Address page, and the press that makes this machine a satellite.
-const SERVER_TAB: &str = "[data-test='settings-tab-server']";
+const SERVER_PAGE: &str = "server";
 const SATELLITE: &str = "[data-test='server-satellite']";
 const SERVER_APPLY: &str = "[data-test='server-apply']";
 
@@ -742,7 +757,7 @@ pub async fn a_satellite_is_stored_and_waits_for_a_restart(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(SERVER_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, SERVER_PAGE).await?;
 
     driver.wait_count(SERVER_APPLY, 0).await?;
     wait_pressed(driver, false).await?;
@@ -778,16 +793,19 @@ pub async fn every_settings_page_is_read_in_a_dock(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
+    /// The one page here with no test of its own in this file.
+    const NETWORK_PAGE: &str = "network";
+
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
 
-    for (tab, name) in [
-        ("[data-test='settings-tab-audio']", "dock-audio"),
-        ("[data-test='settings-tab-network']", "dock-network"),
-        ("[data-test='settings-tab-tracks']", "dock-tracks"),
-        ("[data-test='settings-tab-meters']", "dock-meters"),
+    for (page, name) in [
+        (AUDIO_PAGE, "dock-audio"),
+        (NETWORK_PAGE, "dock-network"),
+        (TRACKS_PAGE, "dock-tracks"),
+        (METERS_PAGE, "dock-meters"),
     ] {
-        driver.find_one_by(tab).await?.click().await?;
+        driver.choose(SETTINGS_TAB, page).await?;
         driver.snapshot(name).await?;
     }
 
@@ -796,7 +814,7 @@ pub async fn every_settings_page_is_read_in_a_dock(
 
 /// The page listing what the reaping pass has set aside, and the presses that
 /// remove them for good.
-const RETIRED_TAB: &str = "[data-test='settings-tab-retired']";
+const RETIRED_PAGE: &str = "retired";
 const RETIRED_TABLE: &str = "[data-test='retired-table']";
 const RETIRED_ROW: &str = "[data-test='retired-row']";
 const RETIRED_EMPTY: &str = "[data-test='retired-table'] .entity-empty";
@@ -810,7 +828,7 @@ pub async fn the_set_aside_takes_are_listed_and_say_so_when_there_are_none(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(RETIRED_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, RETIRED_PAGE).await?;
 
     driver.wait_count(RETIRED_TABLE, 1).await?;
 
@@ -836,7 +854,7 @@ pub async fn a_set_aside_take_is_put_back_onto_a_lane(
 
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(RETIRED_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, RETIRED_PAGE).await?;
 
     driver.wait_count(RETIRED_ROW, 1).await?;
     driver.find_one_by(RESTORE).await?.click().await?;
@@ -861,7 +879,7 @@ pub async fn a_set_aside_take_is_listed_with_the_way_to_remove_it(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(RETIRED_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, RETIRED_PAGE).await?;
 
     driver.wait_count(RETIRED_TABLE, 1).await?;
 

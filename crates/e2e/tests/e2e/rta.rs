@@ -279,11 +279,12 @@ const RANGE_ROW: &str = "[data-window='rta'] [data-test='setting-analyzer-range'
 /// And the same row on the page, which has to agree with it.
 const PAGE_RANGE: &str = "[data-window='settings'] [data-test='setting-analyzer-range']";
 
-/// The settings window, its analyzer page, and the two tabs this test takes
-/// turns between: both windows dock right, so only one of them is drawn at a
-/// time and every selector above finds nothing while the other is in front.
+/// The settings window, its analyzer page, and the two windows this test takes
+/// turns between: both dock right, so only one of them is drawn at a time and
+/// every selector above finds nothing while the other is in front.
 const SETTINGS_ENTRY: &str = "toolbar-settings";
-const ANALYZER_TAB: &str = "[data-test='settings-tab-analyzer']";
+const SETTINGS_TAB: &str = "settings-tab";
+const ANALYZER_PAGE: &str = "analyzer";
 const RTA_TITLE: &str = "RTA";
 
 /// **The analyzer's settings are set from the analyzer, and they are the same
@@ -326,7 +327,7 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
         .await?;
 
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(ANALYZER_TAB).await?.click().await?;
+    driver.choose(SETTINGS_TAB, ANALYZER_PAGE).await?;
 
     driver
         .wait_until("the page to hold what the analyzer set", async || {

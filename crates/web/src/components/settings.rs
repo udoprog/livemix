@@ -117,10 +117,10 @@ impl SettingsTab {
     }
 }
 
-/// How narrow the window has to get before the rail goes on top. A page here is
-/// paragraphs of explanation, and what is left of one squeezed in beside a rail
-/// cannot be read at all, which is worse than a row of tabs costing the page a
-/// little of its height.
+/// How narrow the window has to get before the page picker goes on top and the
+/// form drops to one column. A page here is paragraphs of explanation, and what
+/// is left of one squeezed in beside the picker cannot be read at all, which is
+/// worse than the picker costing the page a little of its height.
 const NARROW_BELOW: f64 = 30.0 * 16.0;
 
 pub(crate) enum Msg {
@@ -838,25 +838,39 @@ impl Component for Settings {
         let current = ctx.props().tab;
         let link = ctx.link();
 
-        let tabs = SettingsTab::ALL.into_iter().map(move |tab| {
-            let active = tab == current;
-            let onclick = link.callback(move |_: MouseEvent| Msg::Pick(tab));
+        let pages = SettingsTab::ALL
+            .into_iter()
+            .map(|tab| {
+                Choice::new(tab, self.l10n.text(tab.label()))
+                    .key(tab.test_name())
+                    .glyph(html! { <icon name={tab.icon()} aria-hidden="true" /> })
+            })
+            .collect::<Vec<_>>();
 
-            html! {
-                <li>
+        let button = {
+            let label = self.l10n.text(current.label());
+            let glyph = current.icon();
+            let choice = current.test_name();
+
+            Callback::from(move |face: Face| {
+                html! {
                     <button
+                        ref={face.anchor}
                         type="button"
-                        class={classes!("tab", active.then_some("active"))}
-                        aria-pressed={active.to_string()}
-                        data-test={format!("settings-tab-{}", tab.test_name())}
-                        {onclick}
+                        class={classes!("tab", face.open.then_some("active"))}
+                        aria-haspopup="menu"
+                        aria-expanded={face.open.to_string()}
+                        data-test="settings-tab"
+                        data-choice={choice}
+                        onclick={face.onclick}
                     >
-                        <icon name={tab.icon()} aria-hidden="true" />
-                        <span class="tab-text">{self.l10n.text(tab.label())}</span>
+                        <icon name={glyph} aria-hidden="true" />
+                        <span class="tab-text fill">{label.clone()}</span>
+                        <icon name="chevron-down" class="value-select-glyph" />
                     </button>
-                </li>
-            }
-        });
+                }
+            })
+        };
 
         let page = match current {
             SettingsTab::Meters => self.meters_page(ctx),
@@ -876,7 +890,15 @@ impl Component for Settings {
                 class={classes!("settings-window", self.narrow.then_some("settings-narrow"))}
                 ref={self.root.clone()}
             >
-                <ol class="settings-tabs">{ for tabs }</ol>
+                <div class="settings-tabs">
+                    <Select<SettingsTab>
+                        {current}
+                        options={pages}
+                        {button}
+                        prompt={self.l10n.text("window-settings")}
+                        onchange={link.callback(Msg::Pick)}
+                    />
+                </div>
                 <div class="settings-page">{page}</div>
             </div>
         }

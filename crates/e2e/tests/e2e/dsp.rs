@@ -45,9 +45,10 @@ const CAPTURE_SECTION: &str = "[data-test='dsp-section-device-e2e-capture']";
 const CONFIGURE: &str = "[data-test='dsp-section-device-e2e-playback'] \
      [data-test='dsp-device-configure']";
 
-/// Where that press lands: the settings window, on its audio page.
+/// Where that press lands: the settings window, on its audio page. The page
+/// picker names the page it is at, which is how a test says which one opened.
 const SETTINGS_WINDOW: &str = "[data-window='settings']";
-const AUDIO_TAB: &str = "[data-test='settings-tab-audio'].active";
+const AUDIO_PAGE: &str = "[data-test='settings-tab'][data-choice='audio']";
 
 async fn open_dsp(driver: &TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
@@ -180,7 +181,7 @@ pub async fn a_device_leads_to_the_page_that_configures_it(
     driver.find_one_by(CONFIGURE).await?.click().await?;
 
     driver.wait_count(SETTINGS_WINDOW, 1).await?;
-    driver.wait_count(AUDIO_TAB, 1).await?;
+    driver.wait_count(AUDIO_PAGE, 1).await?;
 
     Ok(())
 }
