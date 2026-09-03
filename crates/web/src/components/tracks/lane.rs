@@ -458,7 +458,7 @@ impl Tracks {
                         }
                     </div>
                     if room.stacked {
-                        <div class="tracks-controls">
+                        <row class="tracks-controls center wrap gap-sm">
                             {block_row(mute.into_iter().chain(solo).chain([arm]))}
                             <Rotary
                                 name={self.l10n.text("tracks-gain")}
@@ -471,11 +471,11 @@ impl Tracks {
                                 step={10}
                                 address={at(api::TrackControl::Gain)}
                                 onchange={presses.gain.clone()} />
-                        </div>
+                        </row>
                     } else {
-                        <div class="tracks-buttons">
+                        <column class="tracks-buttons">
                             {block_row(mute.into_iter().chain(solo).chain([arm]))}
-                        </div>
+                        </column>
                     }
                     {self.lane_menu(ctx, track, room)}
                     <span

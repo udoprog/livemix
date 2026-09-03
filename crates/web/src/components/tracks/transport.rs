@@ -226,7 +226,7 @@ impl Tracks {
         };
 
         html! {
-            <section class="tracks-transport">
+            <row class="tracks-transport center">
                 <TransportBar ready={ctx.props().ready} />
                 {edits}
                 {export}
@@ -239,7 +239,7 @@ impl Tracks {
                 {self.fade_menu(ctx)}
                 {self.picker(ctx)}
                 {self.point_picker(ctx)}
-            </section>
+            </row>
         }
     }
 

@@ -2153,12 +2153,12 @@ impl Component for Tracks {
 
         if tracks.values().next().is_none() {
             return html! {
-                <section class="tracks">
+                <column class="tracks gap-none">
                     {self.transport(ctx)}
                     <section class="tracks-empty">
                         {self.l10n.text("tracks-empty")}
                     </section>
-                </section>
+                </column>
             };
         }
 
@@ -2264,7 +2264,7 @@ impl Component for Tracks {
         });
 
         html! {
-            <section class="tracks" data-test="tracks">
+            <column class="tracks gap-none" data-test="tracks">
                 <input
                     ref={self.import_input.clone()}
                     type="file"
@@ -2303,7 +2303,7 @@ impl Component for Tracks {
                     </button>
                     {self.band_mark()}
                 </section>
-            </section>
+            </column>
         }
     }
 }

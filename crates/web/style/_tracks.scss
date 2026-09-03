@@ -4,16 +4,11 @@
 @use 'mixins' as *;
 
 .tracks {
-    display: flex;
-    flex-direction: column;
     height: 100%;
     min-height: 0;
 }
 
 .tracks-transport {
-    display: flex;
-    align-items: center;
-    gap: $padding;
     padding: $padding;
     border-bottom: 1px solid $border-color;
     flex: 0 0 auto;
@@ -285,12 +280,6 @@ span.tracks-name {
 }
 
 .tracks-controls {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    gap: $padding-sm;
-
     > block-row {
         flex: 0 1 auto;
         min-width: 0;
@@ -329,8 +318,6 @@ span.tracks-name {
 }
 
 .tracks-buttons {
-    display: flex;
-    flex-direction: column;
     gap: $padding-xxs;
 }
 
