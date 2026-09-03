@@ -7,8 +7,8 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    Feeding, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey, StripTarget,
-    Toggle, controllers,
+    Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey,
+    StripTarget, Toggle, chip, controllers,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -581,39 +581,19 @@ impl Mix {
             }
         });
 
-        let onclick = ctx.link().callback(|_: MouseEvent| Msg::ClearFeeding);
+        let onclear = ctx.link().callback(|()| Msg::ClearFeeding);
 
         Some(html! {
-            <div class="filter-bar-line" data-test="mix-showing-bar">
-                <span class="phrase">
-                    <span data-test="mix-showing-text">
-                        {self.l10n.text(label)}
-                    </span>
-
-                    <span
-                        class="entity-tag"
-                        style={style.port_style()}
-                        data-test="mix-showing-chip"
-                        title={name.clone()}
-                    >
-                        {name}
-                    </span>
-                </span>
-
-                <span class="actions">
-                    {show_all_toggle}
-
-                    <button
-                        type="button"
-                        class="btn"
-                        data-test="mix-showing-clear"
-                        title={self.l10n.text("window-clear-filter")}
-                        {onclick}
-                    >
-                        <icon name="backspace" aria-hidden="true" />
-                    </button>
-                </span>
-            </div>
+            <FilterBar
+                label={self.l10n.text(label)}
+                test="mix-showing-bar"
+                label_test="mix-showing-text"
+                clear_test="mix-showing-clear"
+                actions={show_all_toggle}
+                {onclear}
+            >
+                {chip(name, style, "mix-showing-chip")}
+            </FilterBar>
         })
     }
 

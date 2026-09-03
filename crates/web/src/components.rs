@@ -219,6 +219,9 @@ pub(crate) use self::confirm::Confirm;
 mod address_menu;
 pub(crate) use self::address_menu::AddressMenu;
 
+mod filter_bar;
+pub(crate) use self::filter_bar::{FilterBar, chip};
+
 mod note;
 pub(crate) use self::note::Note;
 
