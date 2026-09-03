@@ -13,8 +13,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
-    ConfigTarget, Confirm, LineMeter, LinkToggle, Meter, PluginOutsWatch, SampleSource,
-    Toggle, controllers, nodes,
+    ConfigTarget, Confirm, LineMeter, LinkToggle, Meter, PluginOutsWatch, SampleSource, Toggle,
+    controllers, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};

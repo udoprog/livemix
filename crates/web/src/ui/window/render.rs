@@ -7,8 +7,8 @@ use super::{
     DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, Inspector, KeyboardEvent, Logs,
     MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MouseEvent, Msg,
     Plugins, Press, Raw, Rc, ResizeEdges, Routing, RoutingAxis, RoutingFilter, Rta, Rules,
-    SECONDARY_BUTTON, SessionConfig, SessionId, Settings, Signal, StripKey, Surface, Toggle, Tracks,
-    Window, WindowKind, WindowManager, Wired, args, classes, controllers, html, nodes,
+    SECONDARY_BUTTON, SessionConfig, SessionId, Settings, Signal, StripKey, Surface, Toggle,
+    Tracks, Window, WindowKind, WindowManager, Wired, args, classes, controllers, html, nodes,
 };
 
 impl WindowManager {
