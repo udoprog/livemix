@@ -180,10 +180,10 @@ holding, checked for file overlap before it is given one. D6 was its first.
 |---|---|---|
 | ~~1. The rules become true~~ | ~~**A1**~~ landed | ~~**A2**~~ landed |
 | **2. Tests that cannot fail** | ~~**D8**~~ landed; **D9** *(two left, both D5's to unblock)* | ~~**C4**~~, ~~**C3**~~ landed |
-| **3. Enforce, and stop re-rendering** | ~~**A4**~~ landed | ~~**C1**~~ landed |
+| **3. Enforce, and stop re-rendering** | ~~**A4**~~ done and pruned | ~~**C1**~~ landed |
 | **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed; **C2** *(matrix done, other files open)* | ~~**B1**~~ landed |
 | **5. Frame cost, and one seam** | **A3** *(`meter.rs` done, rest open)* | ~~**B5**~~ landed; **D2** |
-| **6. The rest** | ~~**B3**~~, ~~**B4**~~, ~~**B2**~~ all landed | ~~**D7**~~, ~~**D3**~~, ~~**D1**~~ all landed |
+| **6. The rest** | ~~**B3**~~, ~~**B4**~~, ~~**B2**~~ all done and pruned | ~~**D7**~~, ~~**D3**~~, ~~**D1**~~ all landed |
 
 **D6 landed 2026-09-02 (worker 3)** and is pruned. It grew one finding worth
 keeping: `within` as written only caught an absolute-path override, because
@@ -582,131 +582,6 @@ number does not.
   of change this item says to measure first. **The constant ones were free; the
   varying ones are the actual item and still want a profile.**
 
-- **A4. Function components rebuild every callback, and take their children
-  down with them.** *(unowned, medium, the largest single view cost found)*
-  Counted 2026-09-02: **47 function components, 120 `Callback::from` sites,
-  three `use_memo`, and no `use_callback` anywhere in the tree.**
-
-  **Re-counted against `948948a9` and the item holds** - 47 function components,
-  **121** `Callback::from` (one gained during the day's work), three `use_memo`,
-  still no `use_callback`, and `Toolbar` still carries 25 of them itself. Noted
-  because most of this file's numbers have gone stale under the day's merges and
-  these did not: a count of a *pattern* survives a refactor in a way a line
-  number does not, which is an argument for writing items this way where it is
-  possible.
-
-  `Callback::from` in a function body allocates a fresh `Rc` on every render,
-  and `Callback`'s `PartialEq` is a pointer comparison. So a callback handed to
-  a child as a prop is never equal to the previous render's, the child's props
-  compare unequal, and **the child re-renders even though nothing about it
-  changed**. The allocation is the small half of this; the forced subtree
-  re-render is the expensive half, and it is invisible in a diff.
-
-  `main.rs`'s `Toolbar` is the worked case and the worst one: about 25
-  `Callback::from` per render, passed straight into `<MenuItem>` children as
-  `onclick`. It also takes five contexts - `L10n`, `Global`, `OpenWindows`,
-  `MixView`, `SurfaceView` - so it re-renders when *any* of them changes and
-  rebuilds every row of the toolbar each time. Next by count: `help.rs` and
-  `address_field.rs` at 8 each, `select.rs` 5, `color_input.rs` 4.
-
-  `AGENTS.md` already said "prefer `ctx.link().callback` over `Callback::from`",
-  which is the struct-component half of this rule; the function-component half
-  (`use_callback`, `use_memo`) was missing and has been added beside it.
-
-  **`Toolbar` DONE 2026-09-02** (`630ab34f`, worker 1), measured rather than
-  assumed, and it turned up two Yew subtleties that make the rest of this item
-  more expensive than a search-and-replace:
-
-  - **Stabilizing the callback alone does nothing.** Every element built by
-    `html!` carries a fresh `NodeRef`, and `VNode`'s `PartialEq` walks into it,
-    so any row taking `children: Html` compares unequal every render whatever its
-    callbacks do. A render counter showed rows still going 1 -> 3. The fix is to
-    memoize the row's whole `Html` on the stabilized callback, which took it to
-    1 -> 1.
-  - **Memoizing can remove a retry nothing declares.** `ContextMenu` only
-    measures its anchor when its props compare unequal, and its first measurement
-    of a freshly mounted `Confirm` legitimately fails; the rebuilt-every-render
-    callback was the only thing giving it another try. `on_forget` and
-    `on_forget_cancel` are deliberately left unmemoized with a comment. Written
-    up in `AGENTS.md`.
-
-  Two real regressions were found and fixed in passing, both from `()` deps:
-  `on_add_mix`, `on_add_surface` and `unmake` assumed `OpenWindows`, `MixView`
-  and `SurfaceView` have `Global`'s pointer-stable identity. They do not - they
-  compare structurally and read-modify-write their own snapshot, so a callback
-  captured once kept computing from a stale snapshot and silently reverted later
-  changes. **That is worth carrying into the rest of this item**: `()` deps are
-  only safe against a context with stable identity, and most of these do not have
-  one.
-
-  **What is left of A4**: `help.rs` and `address_field.rs` at 8 `Callback::from`
-  each, `select.rs` 5, `color_input.rs` 4, and the long tail. B3 can now proceed
-  - it moves `main.rs` code that is already right, which is why `Toolbar` went
-  first.
-
-  Two smaller things found in the same pass, both per-render `format!` in a
-  render path and both trivial: `expander.rs:39` builds `{test}-toggle` and
-  `text_input.rs:80` builds `{test}-reset` on every render, to produce a string
-  that only ever changes when the `test` prop does.
-
-  **Re-counted 2026-09-03, and the item's own numbers have moved a long way:**
-  48 function components, **110** `Callback::from` (from 121), **17** `use_memo`
-  (from three) and **21** `use_callback` (from none). `Toolbar` is down to 14
-  from 25. So the Toolbar slice and the phase-3 work between them did most of
-  the visible damage, and what is left is spread thin: `state.rs` 10 (not a
-  function component), `help.rs` 8, `select.rs` 5, `color_input.rs` 4,
-  `context_menu.rs` 4 (not a function component), then a long tail of three and
-  fewer.
-
-  **`address_field.rs` DONE 2026-09-03**, its five top-level callbacks
-  converted. The three that remain in that file are built inside a `.map()` over
-  rows, and a hook cannot be called in a loop, so they stay `Callback::from` by
-  construction - which is worth knowing before somebody counts the file again
-  and thinks it was half done.
-
-  **The Toolbar slice all but shipped a defect, and it is the trap for every
-  remaining conversion.** `use_callback` rebuilds only when its deps change, and
-  `use_state` hands back a *snapshot* of that render's value, so a memoized
-  closure that reads `*handle` reads the value from the render that built it.
-  `on_windows` was written as `use_callback((), ...)` around
-  `windows_open.set(!*windows_open)`, which opens the Windows menu and can never
-  close it - and it reads as correct, because every other way out of that menu
-  sets `false` rather than toggling, so only the one press is dead. The value
-  belongs in the deps, and `630ab34f` carries it that way. Setting a constant is
-  safe; reading through the handle is not. Written into `AGENTS.md` beside the
-  memoization rule, since roughly 110 conversions remain and this is invisible to
-  the unit tests.
-
-  **Nine more converted 2026-09-03**, in `select.rs`, `color_input.rs`,
-  `text_input.rs`, `language_selector.rs`, `clock.rs`, `midi_devices.rs`,
-  `address_menu.rs` and `analyzer_settings.rs`. The tree now reads **88
-  `Callback::from` against 43 `use_callback` and 17 `use_memo`**, from 121
-  against none and three when the item was written.
-
-  **What is left is mostly not convertible, and counting it as remaining work
-  overstates the item.** A hook cannot be called conditionally or in a loop, so
-  a `Callback::from` in any of these positions has to stay:
-
-  - **Inside a `map` over rows** - the per-row `onclick` in `select.rs`,
-    `language_selector.rs`, `address_field.rs`, `controllers.rs` and the rest.
-    This is most of the tail.
-  - **Inside a factory closure the body calls more than once** -
-    `clock.rs`'s `option`, `help.rs`'s `turn`. These read as top-level because
-    they are indented as though they were.
-  - **Inside a conditional** - `channel_select.rs:112` sits in an `if let Some(back)`.
-  - **After an early return** - and `help.rs` is the case worth knowing.
-    Its `onclose` and `ondone` are below the `return Html::default()` at
-    `help.rs:82`, so converting them in place is the conditional-hook abort that
-    took out seventeen tests as D1. They could be hoisted above the return
-    first, the way `d3d6c246` hoisted the effects, but that is a change to the
-    component whose whole test file has only just gone green, for a component
-    that draws once when an overlay opens. **Not worth it**, and the reason is
-    recorded here so the next reader does not rediscover the hazard the
-    expensive way.
-
-  `state.rs` (10) and `ui/context_menu.rs` (4) are the two largest remaining
-  holdings and neither is a function component, so neither is this item's.
-
 ### Group B - structure: what only one person can work at a time
 
 The team constraint already recorded in `AGENTS.md` - `components/tracks.rs`
@@ -721,109 +596,6 @@ Every one of these is a **move, not a rewrite**. Same items, same names, same
 public surface, new files. A split that also changes behaviour cannot be
 reviewed, and `AGENTS.md`'s *A conflict-free rebase is not evidence that it
 compiles* applies to all of them.
-
-- **B2. `crates/web/src/ui/window.rs`, 7122 lines.** *(unowned, medium)* Three
-  concerns that barely reference each other: the routing-window vocabulary
-  (`RoutingEnd`, `RoutingAxis`, `RoutingKind`, `RoutingSignal`, `RoutingSide`,
-  `RoutingFilter`, `RulesFilter`); the stored-layout encoding (`StoredLayout`,
-  `StoredWindow`, `StoredFilter`, `StoredSection`, `StoredConfigTarget`,
-  `StoredEffect`, `DecodedLayout`); and the drag, resize and dock geometry
-  (`Drag`, `DragRect`, `DragLayout`, `Aim`, `Resize`, `DockResize`,
-  `StackResize`, `DockTarget`). `OpenWindows` and `WindowKind` stay put and are
-  what the rest of the tree imports.
-
-  **Re-measured 2026-09-02, and the item's original line ranges were wrong in
-  both directions** - they have drifted with the day's merges, and more
-  importantly they described only about half the file:
-
-  | region | where | size |
-  |---|---|---|
-  | routing vocabulary | `RoutingEnd` 62 to `RulesFilter` 645 | ~600 |
-  | `OpenWindows`, `WindowKind` | 39, 889 - **stay** | ~500 |
-  | stored layout | `StoredLayout` 1553 to `DecodedLayout` 2075 | ~520 |
-  | drag/resize/dock types | `Drag` 2117 to `DockTarget` 2248 | ~500 |
-  | **`impl WindowManager`** | **2763-4782** | **2019** |
-  | **`impl Component for WindowManager`** | **4784-6049** | **1265** |
-
-  **The two `WindowManager` blocks are 3284 lines and the original item does not
-  mention them at all.** Moving the three named clusters out therefore takes
-  roughly 1600 lines off a 7122-line file and leaves the largest thing in it
-  untouched - worth knowing before anyone calls this done. The clusters are still
-  the right first move, because they are genuinely self-contained and the
-  stored-layout half is where a format mistake is expensive; but a second pass at
-  `impl WindowManager` is the part that actually shrinks the file, and it should
-  be planned as its own commit rather than discovered halfway through.
-
-  Do not trust the line numbers above either - re-grep the type names. This is
-  the second time today an item's numbers went stale under a merge.
-
-  **`impl WindowManager`'s 71 methods sorted 2026-09-02**, the same way B4's were
-  - that sort turned B4 from an expected two commits into one, because the
-  boundaries were settled before anyone opened the file. Sort by what each method
-  is *about*, not where it sits:
-
-  - **layout persistence** (the half worth doing first, where a format mistake is
-    expensive): `apply_layout`, `load_layout`, `persist_layout`, `persist_window`,
-    `persist_dock`, `persist_dirty`, `dirty_all`, `shipped`, `prune`, `forget`,
-    `publish_open`, `remember_docked_geometry`, `mark_arranged`, `misplaced`
-  - **docking and geometry**: `dock_width`, `dock_reserved`, `dock_target_at`,
-    `dock_offered`, `dock_for`, `place_in_dock`, `docked_stacks`,
-    `present_windows`, `shares_in`, `shares_around_drop`, `float_size_hint`,
-    `float_geometry`, `float_at`, `contain_floating`, `measure_for_drag`,
-    `stays_put`, `tab_target_at`, `join_group`, `group_members`,
-    `maximized_group`, `set_group_ui`, `front_of`, `raise`
-  - **rendering**: `render_window`, `render_tabs`, `window_menu`, `window_tools`,
-    `window_icon`, `window_title`, `config_name`, `session_name`,
-    `config_actions`, `inspector_button`, `raw_button`, `clear_filter`
-  - **window identity and lookup, probably staying**: `find`, `find_or_create`,
-    `find_slot`, `window_ref`, `tab_ref`, `title_ref`, `window_key`, `ui`,
-    `ui_mut`, `set_ui`, `aim_of`, `kind`, `close_window`, `open_analyzer`,
-    `close_rta`, `rta_active`, `plugin_section`, `window_toggled`,
-    `window_routing_open`, `config_aim`, `config_exists`, `session_aim`
-
-  **Check this sort mechanically before trusting it** - diff the names you find
-  against the names listed here, the way B4 was done. That is how three methods
-  missing from the lead's B4 sort were caught, one of them the most central
-  method of its own group.
-
-  The stored-layout half is the one worth splitting first: it is where a format
-  change lands, and a format change is exactly what a second worker collides
-  with.
-
-  **Landed 2026-09-02, four commits (`9f23f500`, `29c604ec`, `7d6b8332`,
-  `a2333501`)**: the routing vocabulary, the stored-layout encoding, the
-  drag/resize/dock geometry, and - ahead of the item's own order, because the
-  block was already prepared in the worktree - the fourteen layout-persistence
-  methods of `impl WindowManager`, now `window/layout.rs`. `mod.rs` sits at
-  4967 lines and `OpenWindows`/`WindowKind` stayed put as required. What
-  remains is the second pass this item already predicted: the rendering and
-  identity halves of the two `WindowManager` blocks, planned as their own
-  commit rather than discovered halfway through.
-
-  **Second pass landed 2026-09-03: the rendering half is now `window/render.rs`,
-  989 lines.** The twelve methods the sort names - `render_window`,
-  `render_tabs`, `window_menu`, `window_tools`, `window_icon`, `window_title`,
-  `config_name`, `session_name`, `config_actions`, `inspector_button`,
-  `raw_button`, `clear_filter` - moved as one block, 968 lines of code motion and
-  no other change. Five of them are called from `mod.rs` and became
-  `pub(super)`; the other seven were already private to the group, which is a
-  fair sign the sort was cut in the right place.
-
-  **`mod.rs` is 4012 lines**, from 4978. What is in it now: `impl WindowManager`
-  at 905-1652 with **45 methods** (from 57), `impl Component for WindowManager`
-  at 1653-2924, and about 1090 lines of tests. The sort was checked mechanically
-  against the file before anything moved, as this item insists, and all twelve
-  names were there.
-
-  **What is left of B2 is the identity group, and it should stay.** `find`,
-  `find_or_create`, `ui`, `kind`, `window_key` and the rest are what
-  `impl Component` reaches for constantly; moving them buys a smaller file and
-  costs the reader a hop on every lookup. The remaining size is the `Component`
-  impl and the tests, and neither is a cluster that can be lifted out.
-  **Treat B2 as done** unless somebody wants the tests in a file of their own,
-  which is a different question from the one this item asked.
-
-  `cargo test -p e2e` is 266 passed, 0 failed on the result.
 
 ### Group C - guards, so the next one is caught rather than read
 
@@ -1367,6 +1139,45 @@ done and would be cheap to pick up.
   rewritten by it. Left alone deliberately, not overlooked.
 
 ## Decisions kept, so nobody re-litigates them
+
+- **How `window.rs` was split, and what deliberately stayed.** B2, finished
+  2026-09-03 across five commits: the routing vocabulary, the stored-layout
+  encoding, the drag/resize/dock geometry, the fourteen layout-persistence
+  methods, and finally the twelve rendering methods as `window/render.rs`.
+  `mod.rs` went 7122 -> 4012.
+
+  **What stayed is the point.** The window *identity* group - `find`,
+  `find_or_create`, `ui`, `kind`, `window_key` - is what `impl Component`
+  reaches for constantly, so moving it buys a smaller file and costs a hop on
+  every lookup. What is left in `mod.rs` is that group, the `Component` impl and
+  about 1090 lines of tests, and none of those is a cluster that lifts out.
+
+  **The technique that made it cheap**: sort the methods by what each is *about*
+  before opening the file, then diff the names you find against the sort. That
+  turned B4 from two commits into one and B2's last pass into a single block
+  move of 968 lines with no other change. Five of the twelve needed
+  `pub(super)`; the other seven were already private to the group, which is a
+  fair sign the cut was in the right place.
+
+- **Where a memoized callback cannot go.** A4, finished 2026-09-03. The tree
+  went from 121 `Callback::from` against no `use_callback` to 88 against 43,
+  and the remainder is mostly **not convertible**, which is worth knowing before
+  somebody counts the file again and thinks it half done. A hook cannot be
+  called conditionally or in a loop, so a callback stays `Callback::from` when
+  it is built inside a `map` over rows, inside a factory closure the body calls
+  more than once (`clock.rs`'s `option`, `help.rs`'s `turn` - these read as
+  top-level because they are indented as though they were), inside an `if let`
+  (`channel_select.rs`), or **after an early return**.
+
+  `help.rs` is the one to leave alone: its two are below the
+  `return Html::default()`, so converting them in place is the conditional-hook
+  abort that took out seventeen tests as D1. `state.rs` (10) and
+  `ui/context_menu.rs` (4) are the largest remaining holdings and neither is a
+  function component, so neither was ever this item's.
+
+  The trap that nearly shipped is in `AGENTS.md`: a memoized closure freezes
+  everything it captures, so it must never read a value that changes between
+  renders - not a `UseStateHandle`, and not a plain `let` computed in the body.
 
 - **A press on something that cannot take focus raises no `blur`.** D18, closed
   2026-09-02, pruned from Group D on 2026-09-03 with the reasoning kept here.
