@@ -153,17 +153,14 @@ mod tests {
         keys
     }
 
-    /// A `#{$var}` an `@each` binds, once it can no longer be mistaken for a
-    /// brace.
+    /// A `#{$var}` an `@each` binds, masked so it is not read as a brace.
     const VAR: char = '\u{1}';
 
-    /// Any other `#{...}` - `#{&}`, an expression - which nothing here can
-    /// resolve, so a selector carrying one is left unread.
+    /// Any other `#{...}`, which nothing here resolves; its selector is unread.
     const OPAQUE: char = '\u{2}';
 
-    /// `text` with every `#{...}` replaced by a single marker character. The
-    /// braces of an interpolation are not the braces of a rule, and reading
-    /// them as one tears the selector around them in half.
+    /// `text` with every `#{...}` masked to one character. Interpolation braces
+    /// are not rule braces, and counting them as such tears selectors in half.
     fn mask(text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
@@ -276,10 +273,10 @@ mod tests {
         known
     }
 
-    /// What the markup writes statically: the `class="..."` literals and the
-    /// string arguments of `classes!(...)`. Anything built at runtime -
-    /// `format!("window-resize-{edge}")`, a `family.key()` - is invisible
-    /// here by construction and so is not this test's business.
+    /// Every class the markup writes statically. Reading only whole-literal
+    /// arguments would miss `x.then_some("name")`, so every string literal in a
+    /// `classes!` is taken and `keep` throws out what cannot be a class. What is
+    /// built at runtime is invisible here by construction.
     fn written(sources: &str) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
 
@@ -326,11 +323,17 @@ mod tests {
                 .map(|(i, _)| i)
                 .expect("a closed classes! invocation");
 
-            for piece in rest[..end].split(',') {
-                let piece = piece.trim();
-                if let Some(name) = piece.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
-                    keep(name);
-                }
+            let mut body = &rest[..end];
+
+            while let Some(open) = body.find('"') {
+                body = &body[open + 1..];
+
+                let Some(close) = body.find('"') else {
+                    break;
+                };
+
+                keep(&body[..close]);
+                body = &body[close + 1..];
             }
 
             rest = &rest[end..];
@@ -356,15 +359,8 @@ mod tests {
         let styled = styled(&stylesheets);
         let generated = generated(&stylesheets);
 
-        // The colour variants `block-variants` and `color-variants` hang under
-        // whatever they are included in, as `&-#{$name}`: `<a styled
-        // stem>-<variant>` is styled whenever the stem is.
         const VARIANTS: [&str; 4] = ["success", "danger", "warning", "primary"];
 
-        // A class nothing styles is either a hook the suite or the runtime
-        // reads by name, or the only class its element carries, where removing
-        // the name leaves the element with no identity at all. Each entry says
-        // which, and why.
         const ALLOWED: &[(&str, &str)] = &[
             (
                 "dsp-health-bar",
@@ -389,6 +385,20 @@ mod tests {
                 "demo-band",
                 "the only class on its element (`demo.rs`); `.demo-bands` lays \
                  the children out from the container",
+            ),
+            (
+                "open",
+                "a test hook: `dsp.rs` counts `.expander.open` at 0, 1 and 2",
+            ),
+            (
+                "transfer-level",
+                "a test hook: `dynamics.rs`'s BAR reads it, which is why \
+                 `36a199a4` put it back",
+            ),
+            (
+                "mistake",
+                "written on an address that names nothing and styled by \
+                 nothing, so the marking never shows - see D4",
             ),
         ];
 

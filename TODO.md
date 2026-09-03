@@ -78,6 +78,13 @@ work under it means anything.
   wanted, this is a model change (a connection type, a protocol per connection,
   the matrix cell showing which) and it wants writing as a task. If they are not,
   nothing needs doing and this entry goes.
+- **Should a mistyped address be marked?** `address_field.rs` writes `mistake`
+  on an address that parses cleanly and names nothing - `Standing::Absent`, the
+  one case the field's own tests say is worth marking - and **no rule styles it**,
+  so the marking has never shown. Found 2026-09-03 when D4's audit learned to
+  read `then_some`. It is on the allowance list rather than deleted, because the
+  name says what it is for. Give it a colour, or drop the class and accept that
+  the field says nothing about an address that names nothing.
 - **Should the titlebar you would join light up?** `.window-joining` is written,
   styled (`_window.scss:124`) and **can never render** - the guard that sets it
   is `&& tabs.is_none()`, and the condition before it is exactly the one that
@@ -172,7 +179,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | Phase | worker 1 (browser) | worker 2 (server + wire) |
 |---|---|---|
 | ~~1. The rules become true~~ | ~~**A1**~~ landed | ~~**A2**~~ landed |
-| **2. Tests that cannot fail** | ~~**D8**~~ landed; **D9** *(five positive cases left)* | ~~**C4**~~, ~~**C3**~~ landed |
+| **2. Tests that cannot fail** | ~~**D8**~~ landed; **D9** *(two left, both D5's to unblock)* | ~~**C4**~~, ~~**C3**~~ landed |
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ landed | ~~**C1**~~ landed |
 | **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed; **C2** open | ~~**B1**~~ landed |
 | **5. Frame cost, and one seam** | **A3** *(`meter.rs` done, rest open)* | ~~**B5**~~ landed; **D2** |
@@ -840,9 +847,19 @@ means* is the standing note; these are the two things that would change it.
   `matrix-filter-name` is also written by `mix.rs` (E1f copied the filter bar's
   shape into the mixer's own bar), `chain-power` is written by `strip.rs` and
   styled in `_mix.scss` as well as here, and `line-meter` is styled in three
-  stylesheets. Dropping the parent on any of those leaks matrix styling into the
-  mixer, which is the 193-site hazard the item reserved for `> .icon`, just with
-  a smaller number on it.
+  stylesheets.
+
+  **Two of those three do leak and one does not, checked properly 2026-09-03 -
+  an earlier version of this note had all three wrong the same way.**
+  `chain-power` really does carry two treatments (`_matrix.scss` twice and
+  `_mix.scss:539`) and `line-meter` is an element name styled in three
+  stylesheets against different ancestors, so the parent is disambiguating in
+  both. **`matrix-filter-name` is not one of them**: all three of its sites -
+  `mix.rs:549`, `routing.rs:2658` and `:2684` - are direct children of a
+  `.matrix-filter` button, because the mixer reuses the whole pill rather than
+  just the word. The mixer therefore *already* receives the rule, and flattening
+  it changes nothing. Not-unique and context-dependent are different questions,
+  and only the second one matters.
 
   **The other four are uniquely named and the `>` is still load-bearing**, which
   is the more interesting half. `.matrix-cell[data-slot="line"], [data-slot="head"]
@@ -862,6 +879,52 @@ means* is the standing note; these are the two things that would change it.
   **That also means the ordering advice above is wrong**: `_matrix.scss` is not
   the safe place to start, because every conversion in it is a markup change as
   well as a stylesheet change.
+
+  **First conversion landed 2026-09-03, and it is the technique working as
+  described.** `.matrix-acts-col > .matrix-actions { flex-direction: column }`
+  is gone; the actions `<div>` now carries `matrix-actions-col` when the run is
+  on the *To* axis, and `.matrix-actions-col` holds the declaration. The
+  condition the parent was standing in for is just `axis == RoutingAxis::To`, so
+  `acts()` computes it in the same `match` that already picks the cell's class
+  and hands it down as a boolean.
+
+  **Verified by looking, since nothing in the suite reads this class.** The
+  `routing-matrix` shot after the change shows the *To* axis with its ellipsis,
+  expand and plugin glyphs stacked in a column and the *From* axis with the same
+  three in a row - which is what the old rule drew. `cargo test -p e2e` is
+  unaffected either way, and **that is the point**: this is precisely the class
+  of change no test can catch, which is why the item asks for eyes.
+
+  **Three down 2026-09-03**, and they came out as three different shapes, which
+  is the argument against ever treating this as a sweep:
+
+  - `.matrix-acts-col > .matrix-actions` - the parent was standing in for
+    *state* (this run is on the To axis), so the state moved onto the child as
+    `matrix-actions-col`.
+  - `.matrix-cell[data-slot=...] > .matrix-open` - the parent was standing in for
+    *placement*. The same `ellipsis` call renders into a cell and into
+    `.matrix-actions`, and only the first was styled, so `ellipsis` and
+    `ellipsis_void` now take the placement as an argument and write
+    `matrix-open-fixed`. **That one is a markup change to a shared function**,
+    which is exactly what this item warned would be needed.
+  - `.matrix-filter > .matrix-filter-name` - the parent was standing in for
+    *nothing*. Every site is already inside a `.matrix-filter`, so the `>` was
+    load-bearing only in appearance and the rule flattened with no other change.
+
+  - `> .icon.matrix-kind`, all three rules - the parent was standing in for the
+    *axis*, and the icon is only ever drawn in a head cell, so `head_icon` takes
+    the axis and writes `matrix-kind-from` or `matrix-kind-to` beside
+    `matrix-kind`. **Checked the cascade before flattening**, because the new
+    `.matrix-kind` is a weaker selector than the scoped one it replaces: nothing
+    else sets `position` on `.icon` (`_icons.scss` has only `mask-position`), so
+    the absolute placement still lands even though `icons` is imported after
+    `matrix`. That check is the part worth copying, not the edit.
+
+  **What is left is the two genuinely shared names** - `chain-power`, which
+  really does carry different treatments in `_matrix.scss` and `_mix.scss`, and
+  `line-meter`, an element name styled in three stylesheets against different
+  ancestors. Those want the custom-property technique rather than a class.
+  Nothing here generalises into a sweep.
 
 ### Group D - defects with a diagnosis already done
 
@@ -1091,9 +1154,11 @@ done and would be cheap to pick up.
     did not stay inside the grid and the axis word did not ride up out of it,
     and `AXIS_ON_GRID` and `FILTER_BAR` carry the positive halves.
 
-  **So the actual remaining work is five** (it was six until `CONTROL_MAPPINGS`
-  was done below), each wanting a browser to drive the
-  state that makes it appear: ~~`CONTROL_MAPPINGS`~~ (`midi.rs`), `JOINING`
+  **So the actual remaining work is two** (it was six; `CONTROL_MAPPINGS`,
+  `CONFIG_CONTROL_PORT` and `CONFIG_FEEDBACK_PORT` were done below, and
+  `JOINING` turned out to be a defect rather than a missing test), each wanting a
+  browser to drive the
+  state that makes it appear: ~~`CONTROL_MAPPINGS`~~ (`midi.rs`), ~~`JOINING`~~
   (`mixer.rs`, asserted at zero three times), `CONFIG_CONTROL_PORT` and
   `CONFIG_FEEDBACK_PORT` (`routing.rs`), and `RETIRED_REMOVE_ALL` and
   `RETIRED_ROW` (`settings.rs`, which want a retired take and so are really D5's
@@ -1181,6 +1246,26 @@ done and would be cheap to pick up.
   `Session::KEYS` machinery `midi.rs` uses, so it is reachable - it is simply a
   new test rather than two lines added to an existing one.
 
+  **`CONFIG_CONTROL_PORT` and `CONFIG_FEEDBACK_PORT` are done, 2026-09-03.** A
+  new test, `routing::a_controllers_port_row_names_what_is_joined_to_it`, makes a
+  controller, checks the row reads empty, pins the port in the matrix, wires a
+  device to it with a `routing-link-cell` press, and asserts the row is now a
+  `<channel>` - then does the same for the mouth after switching the motors on.
+  **Both halves confirmed able to go red**: drop the wiring press and the
+  assertion times out, which is the check that separates this from what was
+  there before.
+
+  **`RETIRED_REMOVE_ALL` and `RETIRED_ROW` are the last two, and they need a
+  harness change rather than a test.** Traced 2026-09-03: the list comes from
+  `tracks::retired::list`, which reads a `removed/` directory off the server's
+  `Storage`, and the e2e server records into a fixed directory rather than a
+  temporary one - so there is nowhere for a test to put a set-aside take. Making
+  these positive means giving the harness a tracks directory of its own and a
+  `Setup` flag that seeds one retired `.wav` and its note, the way `controllers`
+  and `mapped` seed theirs. **That is D5's to arrange**, because D5 is changing
+  what a retired take *is*, and a seed written against today's shape would be
+  rewritten by it. Left alone deliberately, not overlooked.
+
 ## Decisions kept, so nobody re-litigates them
 
 - **A press on something that cannot take focus raises no `blur`.** D18, closed
@@ -1237,6 +1322,33 @@ done and would be cheap to pick up.
   **The allowance list is the thing to watch.** It now holds two kinds of entry -
   a test hook, and an element's only class - and it is only useful while it stays
   short. Adding to it is the last resort, after a rule and after deletion.
+
+  **The audit was blind to `then_some`, fixed 2026-09-03, and it found six more
+  the moment it could see.** `written` read only the `classes!` arguments that
+  were *whole* string literals, so `x.then_some("name")` - which is how nearly
+  every conditional class in this tree is written - went unread. It now takes
+  every string literal inside the invocation and lets `keep` throw out what
+  cannot be a class name. **That is most of the conditional markup in `web`
+  going from unchecked to checked**, and it is why the original run found
+  fifteen rather than twenty-one.
+
+  What it turned up, and how each went:
+
+  - **Three were spare tokens beside a live class and are deleted**, which is
+    the disposition D4 already used for its own nine: `endpoint` (beside
+    `menu-offer`), `line` (beside `controller-meters`) and `unmetered` (beside
+    `vertical`/`clickable`, and the sole class on a `<run-band>`, which is styled
+    by element name). Nothing matched any of them, so all three are
+    rendering-neutral.
+  - **Two are test hooks and are allowed**: `open`, which `dsp.rs` counts as
+    `.expander.open` at 0, 1 *and* 2, and `transfer-level`, which `dynamics.rs`
+    reads and which `36a199a4` deliberately put back for that reason.
+  - **`mistake` is allowed but is probably a defect.** `address_field.rs` writes
+    it on an address that parses and names nothing - `Standing::Absent` - and no
+    rule styles it, so the one state the field exists to mark is marked
+    invisibly. It is the same shape as `.window-joining` under D9: a feature
+    that never fires. **Not changed here**, because giving it a colour is a
+    design call.
 
 - **`crates/dsp` has no reachable panics, and its "38 sites" were never real.**
   A2c, closed 2026-09-02 with the user's permission to edit `dsp` in hand and

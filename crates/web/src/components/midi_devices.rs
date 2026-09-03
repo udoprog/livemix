@@ -471,10 +471,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
 
             html! {
                 <MenuItem
-                    class={classes!(
-                        "menu-offer",
-                        offer.device.is_some().then_some("endpoint"),
-                    )}
+                    class="menu-offer"
                     disabled={onclick.is_none()}
                     test={format!(
                         "{}-{}",

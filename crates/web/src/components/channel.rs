@@ -72,7 +72,6 @@ pub(crate) fn Channel(props: &ChannelProps) -> Html {
         props.class.clone(),
         props.vertical.then_some("vertical"),
         props.onclick.is_some().then_some("clickable"),
-        meter.is_none().then_some("unmetered"),
     );
 
     let onclick = props

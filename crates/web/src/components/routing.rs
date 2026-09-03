@@ -436,8 +436,13 @@ fn side_name(side: Direction) -> &'static str {
 /// The room a press leaves on a line that does not carry one: a run's menu is
 /// on its head, and an effect's line beside it does carry one, so a cell without
 /// the room is a different shape from its neighbour.
-fn ellipsis_void() -> Html {
-    html! { <span class="matrix-open" aria-hidden="true" /> }
+fn ellipsis_void(fixed: bool) -> Html {
+    html! {
+        <span
+            class={classes!("matrix-open", fixed.then_some("matrix-open-fixed"))}
+            aria-hidden="true"
+        />
+    }
 }
 
 /// An empty cell in the column of run heads, and one in the column of names.
@@ -1984,7 +1989,7 @@ impl Routing {
                 data-kind={run.kind.test()}
                 data-side={run.lines.first().and_then(|line| line.side).map(side_name)}
             >
-                {self.head_icon(run)}
+                {self.head_icon(run, axis)}
 
                 <run-name
                     class={classes!(
@@ -2022,7 +2027,6 @@ impl Routing {
 
         html! {
             <run-band
-                class={classes!(meter.is_none().then_some("unmetered"))}
                 style={run.style.port_style()}
                 title={line.label.clone()}
             >
@@ -2070,11 +2074,11 @@ impl Routing {
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label)}
 
-                    {self.ellipsis(ctx, run, line, index)}
+                    {self.ellipsis(ctx, run, line, index, true)}
                 } else {
                     {self.band(run, line, turned)}
 
-                    {ellipsis_void()}
+                    {ellipsis_void(true)}
                 }
             </section>
         }
@@ -2101,16 +2105,18 @@ impl Routing {
     fn acts(&self, ctx: &Context<Self>, run: &Run, axis: RoutingAxis) -> Html {
         let span = run.lines.len();
 
-        let (class, seam, style) = match axis {
+        let (class, seam, style, stacked) = match axis {
             RoutingAxis::From => (
                 "matrix-acts",
                 "matrix-shade-column",
                 format!("grid-row: span {span}; {}", run.style.port_style()),
+                false,
             ),
             RoutingAxis::To => (
                 "matrix-acts matrix-acts-col",
                 "matrix-shade-row",
                 format!("grid-column: span {span}; {}", run.style.port_style()),
+                true,
             ),
         };
 
@@ -2123,9 +2129,12 @@ impl Routing {
                 data-side={run.lines.first().and_then(|line| line.side).map(side_name)}
                 data-kind={run.kind.test()}
             >
-                <div class="matrix-actions">
+                <div class={classes!(
+                    "matrix-actions",
+                    stacked.then_some("matrix-actions-col"),
+                )}>
                     if let Some(line) = run.lines.first().filter(|line| line.slot.is_none()) {
-                        {self.ellipsis(ctx, run, line, 0)}
+                        {self.ellipsis(ctx, run, line, 0, false)}
                     }
 
                     {self.opener(ctx, run.channels)}
@@ -2140,7 +2149,7 @@ impl Routing {
     /// The glyph for what a line stands for, which is the switch's own: a reader
 
     /// The glyph a run's head carries, which is what the whole run is.
-    fn head_icon(&self, run: &Run) -> Html {
+    fn head_icon(&self, run: &Run, axis: RoutingAxis) -> Html {
         let icon = match run.kind {
             RunKind::Device => match run.lines.first() {
                 Some(line) => RoutingSignal::of(line.signal).icon(),
@@ -2156,7 +2165,14 @@ impl Routing {
             },
         };
 
-        html! { <span class={classes!("icon", icon, "matrix-kind")} aria-hidden="true" /> }
+        let side = match axis {
+            RoutingAxis::From => "matrix-kind-from",
+            RoutingAxis::To => "matrix-kind-to",
+        };
+
+        html! {
+            <span class={classes!("icon", icon, "matrix-kind", side)} aria-hidden="true" />
+        }
     }
 
     /// One effect's band: what it is, the presses that bypass it and take it
@@ -2237,11 +2253,18 @@ impl Routing {
     }
 
     /// The ellipsis one line of an axis carries.
-    fn ellipsis(&self, ctx: &Context<Self>, run: &Run, line: &Line, index: usize) -> Html {
+    fn ellipsis(
+        &self,
+        ctx: &Context<Self>,
+        run: &Run,
+        line: &Line,
+        index: usize,
+        fixed: bool,
+    ) -> Html {
         let end = line.end;
 
         if index > 0 && run.lines[index - 1].end == end {
-            return ellipsis_void();
+            return ellipsis_void(fixed);
         }
 
         let onclick = ctx.link().callback(move |e: MouseEvent| {
@@ -2252,7 +2275,7 @@ impl Routing {
         html! {
             <button
                 type="button"
-                class="matrix-open"
+                class={classes!("matrix-open", fixed.then_some("matrix-open-fixed"))}
                 data-test="routing-line-menu"
                 data-live="true"
                 title={line.label.clone()}

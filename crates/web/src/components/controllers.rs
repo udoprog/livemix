@@ -1116,7 +1116,7 @@ pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
 
     html! {
         <span
-            class={classes!("controller-meters", props.line.then_some("line"), props.class.clone())}
+            class={classes!("controller-meters", props.class.clone())}
             data-test="controller-meters"
         >
             {bar(ears(Direction::Input), false)}

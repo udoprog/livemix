@@ -82,14 +82,15 @@
         cursor: pointer;
     }
 
-    > .icon.matrix-kind {
-        position: absolute;
-        inset-block: 0;
-        margin-block: auto;
-    }
 }
 
-.matrix-cell[data-slot="head"][data-axis="from"] > .icon.matrix-kind {
+.matrix-kind {
+    position: absolute;
+    inset-block: 0;
+    margin-block: auto;
+}
+
+.matrix-kind-from {
     inset-inline-start: $padding;
 }
 
@@ -97,7 +98,7 @@
     align-items: flex-end;
 }
 
-.matrix-cell[data-slot="head"][data-axis="to"] > .icon.matrix-kind {
+.matrix-kind-to {
     inset-inline-end: $padding;
 }
 
@@ -186,6 +187,13 @@ run-name > .name {
     opacity: 0.55;
 }
 
+.matrix-filter-name {
+    font-size: $text-note;
+    font-weight: bold;
+    line-height: 1;
+    white-space: nowrap;
+}
+
 .matrix-filter {
     @include bare-button;
     @include pressable;
@@ -208,13 +216,6 @@ run-name > .name {
     > .icon {
         height: 70%;
         --icon-color: currentColor;
-    }
-
-    > .matrix-filter-name {
-        font-size: $text-note;
-        font-weight: bold;
-        line-height: 1;
-        white-space: nowrap;
     }
 
     &:hover {
@@ -312,11 +313,8 @@ run-name > .name {
     gap: $padding-sm;
 }
 
-.matrix-cell[data-slot="line"],
-.matrix-cell[data-slot="head"] {
-    > .matrix-open {
-        flex: 0 0 auto;
-    }
+.matrix-open-fixed {
+    flex: 0 0 auto;
 }
 
 .matrix-acts {
@@ -332,10 +330,10 @@ run-name > .name {
 .matrix-acts-col {
     padding-inline-end: 0;
     padding-block-end: $padding-sm;
+}
 
-    > .matrix-actions {
-        flex-direction: column;
-    }
+.matrix-actions-col {
+    flex-direction: column;
 }
 
 .matrix-cell > chain-slot {
