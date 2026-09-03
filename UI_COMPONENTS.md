@@ -1,0 +1,506 @@
+# UI component unification — taxonomy and proposal
+
+A proposal, not yet a decision. Built from a full inventory of `crates/web/src` (120
+files, 67k lines) and `crates/web/style` (39 SCSS files, 8.6k lines), cross-checked
+against `AGENTS.md`'s existing frontend conventions and current git history. Every
+claim below carries a file:line citation — verify before acting on any of them, the
+way you would any other memory of this codebase.
+
+The request this answers: find what's already a real component, find what's a
+one-off pretending not to be, and propose `<row>`/`<col>` as the central layout
+primitive with a small, consistent gap vocabulary. What follows does that, but the
+single most important finding is that **the name `<row>` is already taken by
+something unrelated** — see §3 before reading §4, or the rest reads as if it
+contradicts itself.
+
+## Contents
+1. [Taxonomy — what already exists](#1-taxonomy--what-already-exists)
+2. [The case for unification, quantified](#2-the-case-for-unification-quantified)
+3. [`<row>` already means something else](#3-row-already-means-something-else)
+4. [Proposal: `<row>` and `<col>`](#4-proposal-row-and-col)
+5. [Consolidation targets, ranked](#5-consolidation-targets-ranked)
+6. [The toggle/switch family: finish what's started](#6-the-toggleswitch-family-finish-whats-started)
+7. [What stays custom, on purpose](#7-what-stays-custom-on-purpose)
+8. [Sequencing](#8-sequencing)
+
+---
+
+## 1. Taxonomy — what already exists
+
+The house vocabulary is **custom elements backed by Rust builders**, not CSS
+classes on `<div>` — `<toggle>`, `<menu-item>`, `<icon name="…">`, `<flag
+code="…">` are all real elements with attribute-selector CSS
+(`AGENTS.md:1540`). Anything proposed below should keep that shape, not
+regress to class-driven `<div>` soup.
+
+**Tier 0 — behavior, not markup.** `ui::pressable` (`ui/pressable.rs`, 45
+lines) supplies keyboard activation and `aria-*` handling shared by every
+pressable thing below. Not a component; the thing components are built from.
+
+**Tier 1 — interactive atoms.**
+| Component | File | Call sites | Emits |
+|---|---|---|---|
+| `Toggle` | `components/toggle.rs` (76) | 41 / 15 files | `<toggle>` |
+| `InlineToggle` | `components/inline_toggle.rs` (54) | 6 / 2 files | `<inline-toggle>` |
+| `Switch` | `components/switch.rs` (82) | 7 / 5 files | `Toggle` + `.form-switch*` |
+| `MenuItem` | `ui/menu_item.rs` (79) | 52 | `<menu-item>` |
+| `Block` / `row()` | `components/block.rs` (189) | `Block::new` ×36 / 7 files | `<block>`, `<row>` |
+
+**Tier 2 — composite / overlay.** `Select<T>`/`Choice<T>` (`components/select.rs`,
+288 lines, 21 sites) — a button that opens a `ContextMenu` of `MenuItem`s.
+`ContextMenu` (`ui/context_menu.rs`, 306 lines, 30 direct sites) and `Confirm`
+(`components/confirm.rs`, 50 lines, 15 sites, a thin `ContextMenu`+`MenuItem`
+wrapper). `Help`/`Mistake`/`Conflict` (`ui/help.rs`, 201 lines; `Help` alone has
+50 sites) — the tooltip family. `popover::place` (`ui/popover.rs`, 61 lines) is
+the positioning primitive underneath both menus and help bubbles.
+
+**Tier 3 — form atoms.** `form::setting`/`chooser`/`chooser_with`
+(`components/form.rs`, 83 lines) build a labeled `.form-field` row.
+`TextInput` (104 lines, 6 sites), `NumberField<T>` (54 lines, 8 sites),
+`ColorInput` (122 lines, 8 sites), `Swatch` (28 lines, 6 sites), `Note` (29
+lines, 31 sites, renders `.form-hint`).
+
+**Tier 4 — domain controls, rightly shared.** `Channel` (name band, 7 sites),
+`Meter`/`LineMeter`/`PeakReadout` (969 lines, used from strip, matrix and
+toolbar), `Rotary` (507 lines, 5 sites), `Slider` (981 lines, 5 sites). These
+are audio-console controls, not generic UI — correctly their own thing.
+
+**Tier 5 — structural shells.** `WindowManager` (`ui/window/*`, 7,252 lines
+across 6 files) is the docking/tabbing shell every window renders inside.
+`Toolbar` (`components/toolbar.rs`, 1,184 lines) is a singleton, composed
+from the above but not itself reused.
+
+**Deliberately not componentized.** `<icon name="…">` (172 raw uses) and
+`<flag code="…">` — attribute-selector elements by design, per
+`AGENTS.md:1540`; wrapping them in a Rust builder would be a regression, not
+an improvement.
+
+**The gap.** There is no shared table/grid component. `.data-table` and
+`.entity-table` (`_data_table.scss`, `_entity_table.scss`) are elaborate,
+well-designed CSS-Grid systems with a real vocabulary (`.entity-row`,
+`.entity-name`, `.entity-cell`, `.entity-actions`, `.entity-ghost`,
+`.entity-empty`, …) — but **no Rust builder emits them**. Every view
+hand-writes the wrapper. Same story for the filter-bar pattern
+("narrowed to one thing, with a clear button") and for banners. These are
+the real gaps — §5 ranks them.
+
+**Rightly bespoke.** The routing matrix (`components/routing.rs`, 3,398
+lines) is a real CSS Grid with computed `grid-template-columns`, not a
+flexbox stack — a `<row>`/`<col>` primitive wouldn't help its mechanics and
+shouldn't try. The channel strip (`components/strip.rs`, 2,641 lines) is
+already the model to imitate elsewhere: a bespoke shell (`<strip>`) built
+from shared atoms (`row()`, `MenuItem`, `Rotary`, `Slider`, `Meter`,
+`Channel`) rather than either full custom or full generic. `LinkToggle`
+(`components/link_toggle.rs`, 51 lines) is the matrix's connection cell,
+`div.link-toggle` — see §7, it stays separate on purpose.
+
+---
+
+## 2. The case for unification, quantified
+
+The instinct that "over half the CSS could collapse into common abstractions"
+is checkable, not just a feeling — here's the check.
+
+**`gap:` is declared ~152 times across 39 SCSS files**, and it clusters hard:
+
+```
+34×  gap: $padding        ┐
+34×  gap: $text-gap-sm    ├─ 61% of all gap declarations
+25×  gap: $padding-sm     ┘
+15×  gap: $text-gap
+ 9×  gap: $text-gap-xs
+ 8×  gap: $padding-xs
+ 3×  gap: 0 / $padding-xxs / $padding-xl   (×3 each)
+ …   long tail, two-value shorthands, row-gap/column-gap variants
+```
+
+Two families are visible here, and a `<row>`/`<col>` proposal should only
+claim one of them: `$padding-*` (px, 1/2/4/6/10/14) is **structural** gap
+between block-level children; `$text-gap-*` (em, 0.125/0.25/0.5) is
+**inline** gap between an icon and the word next to it, scaled to that
+element's own font size. Conflating them would be a real mistake — see the
+`.gap-` proposal in §4.
+
+**`display: flex` appears 117 times**; 53 of those set `flex-direction:
+column` explicitly and 32 set `row` explicitly (the rest default to flex's
+own row). Every one of those 117 rules is a hand-written, independent
+declaration — there is no shared mechanism holding them consistent today,
+only convention and copy-paste. `menu-group {}` (`_context_menu.scss:62`),
+`<strip>` (`_mix.scss:68`), `.form-field` and dozens of others each spell out
+their own `display: flex; flex-direction: …; gap: …` from scratch. The
+consistency that exists, exists by discipline, not by structure — which is
+exactly the failure mode a shared primitive fixes.
+
+That data supports "over half," but supports it as **"most declared gaps
+already agree on a value that a shared primitive could default to,"** not as
+"most flex rules are interchangeable" — plenty of the 117 carry other
+responsibilities (fixed widths, box-shadow dividers, grid, alignment) that a
+generic `<row>`/`<col>` correctly should not try to absorb. §4 is scoped
+accordingly.
+
+**Duplication beyond layout**, all with concrete sites (detailed in §5):
+`form::setting()` is called 7 times; raw `class="form-field"` divs appear
+**55 times** across 10 files. A "narrowed to one thing, clear the filter"
+bar is independently hand-written **4 times** (`mix.rs`, `controllers.rs`,
+`midi_mappings.rs`, `midi_monitor.rs`), plus a structurally different fifth
+version inside the routing matrix. The filter-clear button itself is
+copy-pasted **5 times**. The `.entity-table` wrapper is hand-rolled at **7+**
+call sites with no builder behind it at all.
+
+---
+
+## 3. `<row>` already means something else
+
+This is the finding that has to land before anything else here makes sense.
+
+A bare `<row>` element already exists and is already styled
+(`_controls.scss:24-67`):
+
+```scss
+row {
+    display: flex;
+    flex-direction: row;
+
+    > block, > .rotary { flex: 1 1 0; min-width: 0; }
+    > block:not(:last-child)  { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+    > block:not(:first-child) { border-top-left-radius: 0;  border-bottom-left-radius: 0; }
+    > block:not(:first-child):not(:last-child) { box-shadow: inset 0 $ring-width 0 0 var(--block-edge), … }
+    // + two more box-shadow variants for the first/last child
+}
+
+row:has(> block.fill) { @include row-fitted; }
+```
+
+**It has no `gap`.** Its entire job is fusing a run of `<block>` elements
+into one visual unit — shared edges, corner radius only on the outer
+corners, a hairline divider drawn with `box-shadow` between segments. That
+is the *opposite* of a gap-based layout primitive: it exists specifically so
+there is **no** space between children. `block::row()` (`block.rs:163`) is
+this element's only producer, and it is typed to match —
+`impl IntoIterator<Item = Block>` — it cannot hold arbitrary content today
+even if you wanted it to.
+
+Meanwhile the codebase already has a second, more general implementation of
+exactly this "fuse these into one visual unit" idea:
+`@mixin segmented($vertical: false)` (`_mixins.scss:222`), applied via
+`.segmented`/`.segmented-column` (`style.scss:273-278`) to arbitrary
+children — buttons, text inputs, whatever — in six different files
+(`_context_menu.scss`, `_logs.scss`, `_surface.scss`, `_plugins.scss`,
+`_mix.scss`, `style.scss`). **`<row>`'s CSS and `.segmented`'s mixin are two
+names for the same idea**, and `.segmented` is already the more general,
+already-vertical-capable one.
+
+So: reusing the name `<row>` for a gap-based generic layout primitive, as
+asked for, would either silently break every fused block-group (`Block::new`
+× 36 call sites) the moment its CSS picked up a `gap`, or require a second,
+confusingly-named element. Neither is good. The fix nets out ahead rather
+than behind:
+
+1. Retire the bespoke `row {}` / `row:has(> block.fill)` rules in
+   `_controls.scss`. Express the same fused-block behavior through
+   `.segmented` (extending the mixin with the box-shadow-divider and
+   `.fill`-aware sizing behavior `row-fitted` currently provides, since
+   `.segmented` doesn't yet have those) — this collapses two
+   implementations of one idea into one.
+2. Rename `block.rs`'s `row()`/`row_of()` to name what it actually is —
+   `blocks()`/`segmented_blocks()` is honest; keep it `pub(crate)` and
+   keep its 36 call sites working via a straight rename, not a redesign.
+3. `<row>` and `<col>` are now free, and mean only what §4 proposes.
+
+Blast radius: `block.rs`'s producer functions plus 3 direct `<row>` uses in
+markup (per the component inventory) — all routed through one file, not a
+sweep across the tree.
+
+---
+
+## 4. Proposal: `<row>` and `<col>`
+
+Two new elements, one Rust module, a default gap, and a handful of
+modifiers — matching the scope of the ask exactly.
+
+```rust
+// crates/web/src/components/layout.rs
+
+pub(crate) fn row(children: impl IntoIterator<Item = Html>) -> Html {
+    row_with(Classes::new(), children)
+}
+
+pub(crate) fn row_with(class: impl Into<Classes>, children: impl IntoIterator<Item = Html>) -> Html {
+    html! { <row class={class.into()}>{ for children }</row> }
+}
+
+pub(crate) fn col(children: impl IntoIterator<Item = Html>) -> Html {
+    col_with(Classes::new(), children)
+}
+
+pub(crate) fn col_with(class: impl Into<Classes>, children: impl IntoIterator<Item = Html>) -> Html {
+    html! { <col class={class.into()}>{ for children }</col> }
+}
+```
+
+```scss
+// _layout.scss
+
+row, col {
+    display: flex;
+    gap: $padding;      // the unmarked, most common value — 34 of ~152 sites already agree
+    min-width: 0;
+}
+
+row { flex-direction: row; }
+col { flex-direction: column; }
+
+row.gap-sm, col.gap-sm { gap: $padding-sm; }   // second most common value (25 sites)
+row.gap-lg, col.gap-lg { gap: $padding-lg; }
+row.gap-none, col.gap-none { gap: 0; }
+row.wrap { flex-wrap: wrap; }
+```
+
+That's the "handful of classes": `.gap-sm`, `.gap-lg`, `.gap-none`, `.wrap`.
+Deliberately excludes `$padding-xxs`/`$padding-xs`/`$padding-xl` — those
+account for a much smaller share of sites (8 + 3 + 3) and are better left as
+genuine one-off exceptions (scoped override CSS at the call site) than
+promoted into the shared vocabulary; a "handful" stops being one past four
+or five entries. `.fill` already exists and already means "grow along the
+parent's main axis" (`AGENTS.md:2029`) — it composes with `<row>`/`<col>`
+unchanged, no new work needed there.
+
+**Left open, on purpose:** whether `$text-gap-*` (the em-based, inline
+icon+word family — 58 combined sites) gets a `<row>` modifier
+(e.g. `.gap-text`) or stays local to the components that need it. Those
+values scale with the *component's* font size, not the page, and are often
+already inside a component with its own sizing contract (a `<toggle>`, a
+`<menu-item>`) rather than a page-layout concern. Recommend leaving this
+alone in the first pass and revisiting only if a real duplicate emerges —
+don't solve a problem the data doesn't show yet.
+
+**Adoption is incremental, not a rename sweep.** `<row>`/`<col>` are for
+*new* structural wrappers and for the clearest existing offenders (§5); they
+are not a mandate to touch every one of the 117 `display: flex` sites.
+`<strip>`'s flex-column body (`_mix.scss:68-109`) is a reasonable early
+adopter — it's already exactly `display: flex; flex-direction: column; gap:
+$padding` today — but plenty of the 117 (grid layouts, single-child
+centering, `menu-group`'s own semantics) should stay exactly as they are.
+
+---
+
+## 5. Consolidation targets, ranked
+
+Ranked by (impact × how mechanical the fix is), highest first. Each entry:
+what exists today, what it costs, what to build, what it replaces.
+
+### 5.1 `form::setting()` adoption — biggest ratio, lowest risk
+`components/form.rs`'s builder is called **7 times**; raw `class="form-field"`
+divs appear **55 times** across `dsp.rs`, `mix_settings.rs`, `config.rs`,
+`session_config.rs`, `inspector.rs`, `midi_mapping_config.rs`,
+`midi_monitor.rs`, `surface_settings.rs`, `settings.rs`. Note before touching
+any of these: `.form-field` is `display: contents` (`_input.scss:163`) — it
+is *not* its own flex/grid box, its children become direct grid items of the
+parent `.form`'s two-column grid (`_input.scss:167-181`). This is a
+deliberate, working mechanism — the fix here is Rust-level (route these 55
+sites through the existing builder for a single source of truth on the
+label/control pairing), **not** a layout replacement, and definitely not a
+`<row>`/`<col>` candidate. Mechanical, file-by-file, low risk.
+
+### 5.2 FilterBar — new component, 4 duplicate implementations
+"Narrowed to one thing, with a clear button" is hand-built independently at
+`mix.rs:586-617`, `controllers.rs:549-576`, `midi_mappings.rs:561-589`, and
+`midi_monitor.rs` (via the shared `filter-bar-line` class, but each with its
+own surrounding markup) — plus a fifth, structurally different version
+inside the routing matrix (`routing.rs:2626-2820`, its own
+`.matrix-filter-group`/`.matrix-filter-set`). The first four already
+converged on the same CSS vocabulary (`filter-bar-line`, `.phrase`,
+`.entity-tag`, `.actions` — the last two introduced this session,
+`c83983f5`, and barely adopted yet) — they just don't share a builder. A
+`FilterBar` component (label text, active filter chip(s), clear callback)
+would collapse four call sites into one; leave the matrix's version alone,
+it's shaped differently for a real reason (per-axis-kind filtering, not a
+single active filter).
+
+### 5.3 Filter-clear button — copy-pasted 5 times
+`&lt;button class="btn" title="…" onclick=…&gt;&lt;icon name="backspace"/&gt;&lt;/button&gt;`
+(or its `window-btn` span twin) at `controllers.rs:568-576`,
+`midi_mappings.rs:581-589`, `mix.rs:606-614`, `routing.rs` (via
+`matrix-filter-act`), `ui/window/render.rs:672-683`. Falls out for free once
+5.2 lands (it's the clear button *inside* the filter bar in 4 of 5 cases).
+
+### 5.4 `EntityTable` builder — biggest structural win, moderate risk
+`.entity-table`/`.entity-row`/`.entity-actions`/`.entity-ghost`/`.entity-empty`
+(`_entity_table.scss`) is a real, well-designed CSS-Grid vocabulary with
+**no Rust builder behind it** — every view hand-writes the wrapper:
+`controllers.rs:584-623` (two near-identical blocks), `midi_mappings.rs:599-628`
+(two more), `settings.rs:1673-2295` (two more), `raw.rs:254`. `.data-table`'s
+sibling pattern is the same story in `inspector.rs:268-590`. Proposed shape:
+a builder taking column definitions, row data, a test-id, empty-state text,
+and an optional ghost-add slot. **Risk**: `data-test` attributes on these
+tables are read by e2e (`AGENTS.md` warns generally that a mechanical
+audit can't see selector/key confusion, §2576) — any extraction must
+preserve every existing `data-test` value exactly, not regenerate them.
+Highest payoff here, but budget real review time, not a mechanical pass.
+
+### 5.5 Window-button spans → `InlineToggle`
+`ui/window/render.rs` hand-writes the same
+`&lt;span class="window-btn" title=… data-test=… onclick=…&gt;&lt;icon
+name=…/&gt;&lt;/span&gt;` shape **10+ times** — close (`:355-363`), restore-layout
+(`:368-376`), float (`:412-417`), maximize (`:418-430`, **carries real
+pressed state via `ui.maximized.then_some("active")` and is not yet
+converted**), plus four private helpers (`inspector_button`, `raw_button`,
+`clear_filter`, routing-open, `:640-728`) — none of these carry `tabindex`,
+`onkeydown`, or a `role`, all of which `InlineToggle`/`MenuItem` exist
+specifically to supply. The file already has the converted shape sitting
+right next to the unconverted one — `:820-836` and `:859-867` already use
+`&lt;InlineToggle class="window-btn" pressed={editing}&gt;`. **This is not new
+scope** — it's the third bullet of TODO.md's *already-open* item ("The
+titlebar's clickable spans" — `window-float`, `window-maximize`,
+`config-remove`), filed 2026-09-03, unchecked. Do this as part of that item,
+not as a separate effort — see §8.
+
+### 5.6 `ColorInput` / `TextInput` reset-button duplication
+`text_input.rs:75-85` and `color_input.rs:112-119` independently build the
+identical `.segmented` + `backspace`-icon reset button; `text_input.rs`'s own
+doc comment (`:30-33`) already names the duplication in prose without fixing
+it. Small, contained — a shared private helper in one of the two files, or a
+tiny new `reset_button()` both call.
+
+### 5.7 Ad hoc `clickable` spans — 14 sites, case by case
+`class="… clickable"` reimplements what `Block`/`Toggle`/`MenuItem` already
+provide, at 14 distinct sites (`transport.rs`, `meter.rs`, `channel.rs`,
+`clock.rs`, `dcas.rs` ×2, `config.rs`, `tracks/transport.rs`,
+`session_selector.rs`, `toolbar.rs` ×3, `strip.rs`, `language_selector.rs`).
+Not uniform enough for one mechanical fix — some are already `<Toggle
+class="clickable">` (redundant decoration, safe to drop the class), others
+(`strip.rs:2475`'s `<readout class="clickable" onclick=…>`) are a real
+click target's *entire* accessibility story and need an actual component
+underneath, not just a class removal. Audit individually.
+
+### 5.8 `dcas.rs` assignment rows → `MenuItem`
+`components/dcas.rs:91,170` hand-build a pressable row
+(`classes!("assign-row", "clickable", is_assigned.then_some("active"))`)
+duplicating `MenuItem`'s active/press semantics outside the menu system.
+Small, contained.
+
+### 5.9 `.banner.banner-warning.form-wide` — trivial
+Repeated verbatim twice in one file, `settings.rs:1652-1666`. A one-function
+`Banner` helper ends it.
+
+---
+
+## 6. The toggle/switch family: finish what's started
+
+Not new scope — this documents where a large, currently in-flight effort
+already stands, so the rest of this proposal doesn't collide with it or
+re-litigate decisions already made.
+
+The hierarchy is already clean and should **stay a three-way split**, not
+get flattened:
+
+- **`Toggle`** (`toggle.rs`) — the form control. A press that says whether
+  something is on, styled with the form control's box (height, padding,
+  border). `<toggle>`.
+- **`InlineToggle`** (`inline_toggle.rs`, introduced this session, `b7e55f50`)
+  — the same `press`/`said` behavior from `ui::pressable`, on an element the
+  form rules never touch, for icon-only presses standing outside a form
+  (matrix corners, window titlebars). `<inline-toggle>`. Its own doc
+  comment explains why it's a different *element* rather than a class
+  override: undoing `Toggle`'s form skin property-by-property (min-height
+  especially) doesn't fully work, so it uses an element the skin never
+  claims in the first place.
+- **`Switch`** (`switch.rs`) — not a third element, a labeled specialization
+  that renders `<Toggle class="form-switch…">`. The pattern to keep
+  building on when a *new* semantic variant is needed, rather than a new
+  primitive.
+- **`LinkToggle`** stays **outside** this family entirely — see §7.
+
+**One open decision the two most recent toggle commits leave unresolved**:
+`0b1d3573` solved "a toggle standing outside a form" by adding a
+`toggle.toolbar-item` modifier class that strips the form skin
+(`min-height: 0; padding: 0; border: 0; background: none;`); `b7e55f50`,
+landing right after, solved the *same* problem for the matrix by
+introducing `InlineToggle` as a new element instead. Both are live in the
+tree today. Recommend picking one going forward — `InlineToggle` is the
+more principled fix per its own doc comment (undoing a skin never fully
+undoes it) — and converting `.toolbar-item` toggles to `InlineToggle` where
+they carry pressed state, rather than leaving both patterns as equally
+valid going forward.
+
+**TODO.md already has an open, unchecked item covering exactly this
+territory** ("The form toggle is `<toggle>`, and the audit of every
+`<button>` says where it is not," filed 2026-09-03, all four boxes
+unchecked): the bar idiom needing an `AGENTS.md` line, one-of-N strips
+becoming `Select` menus (settings tabs, help rail, dsp span chips, jitter
+depths, transport tool picker), the titlebar spans (= §5.5 above), and
+`ControllerName`'s press. Treat that item as this proposal's toggle-family
+work item — don't duplicate it as new scope, and sequence around it (§8).
+
+**Do not fold `LinkToggle` into `Toggle`/`InlineToggle`** despite the name
+similarity — `AGENTS.md:1452` is explicit that they're unrelated (`LinkToggle`
+held the `Toggle` name until the form control needed it), its 4-state
+icon logic (`on by-rule` / `on` / `unadopted` / `off`) doesn't map onto a
+pressed/unpressed boolean, and its class is pinned by roughly ten e2e
+selectors in `routing.rs`. Confirmed independently in this pass — this is a
+real constraint, not folklore.
+
+**`.entity-tag`/`.phrase`/`.actions`** (introduced `c83983f5`, 1-2 uses each
+today) are the intended replacement vocabulary for the many bespoke
+`-bar`/`-chip`/`-filter` wrapper classes found in §5.2 — young and
+barely proven, but the right direction to extend rather than compete with.
+
+---
+
+## 7. What stays custom, on purpose
+
+Naming these explicitly so they don't get "unified" by accident later.
+
+- **The routing matrix's grid** (`routing.rs`) — a real CSS Grid with a
+  computed `grid-template-columns`, one `<section class="matrix-row">` per
+  line via grid auto-placement. Not flexbox, not a `<row>`/`<col>`
+  candidate. Per `AGENTS.md:3460`, the matrix and the patchbay are
+  deliberately kept styled identically to each other — that constraint
+  matters more here than generic reuse with the rest of the app.
+- **`LinkToggle`** — the matrix's connection cell. Different state model
+  (4-state, not boolean), ~10 e2e selectors pinned to its class. See §6.
+- **The strip's chain rail** (`<chain>`/`<chain-slot>`/`<chain-drop>`,
+  `strip.rs:2121-2172`) — the one sub-region of the strip with no shared
+  abstraction, and genuinely unique: nothing else in the app renders an
+  insertable rail of plugin slots. Leave it bespoke.
+- **`Meter`/`Rotary`/`Slider`** — audio-console controls, already correctly
+  shared across strip/matrix/toolbar as domain components, not candidates
+  for further genericization into page-layout primitives.
+- **The strip shell itself** (`<strip>`) — bespoke on purpose, but already
+  built from shared atoms (`row()`, `MenuItem` via the local `MenuRow`
+  wrapper, `Rotary`, `Slider`, `Meter`, `Channel`). This is the pattern
+  every other bespoke shell in this proposal should match: custom
+  container, shared insides — not a fully generic shell, and not fully
+  bespoke insides either.
+
+---
+
+## 8. Sequencing
+
+The area this proposal touches most (`components/*`, `ui/window/*`,
+`style/*.scss`) is also the area with the heaviest git churn right now — the
+button→toggle conversion sweep has touched `routing.rs`, `mix.rs`,
+`ui/window/render.rs`, `settings.rs`, and `_input.scss`/`_matrix.scss`/
+`_window.scss` within the last day, with one item (§6) still open and
+unchecked in `TODO.md`. Recommended order:
+
+1. **§3's `<row>` rename** (retire the bespoke fused-block CSS in favor of
+   `.segmented`, free the element names) — small, contained to `block.rs`
+   + `_controls.scss`, and everything else here depends on the names being
+   free first.
+2. **§4's `<row>`/`<col>` introduction** — new code, additive, no existing
+   markup required to change yet.
+3. **§5.1 (`form::setting` adoption) and §5.6 (reset-button dedup)** — pure
+   mechanical wins, no e2e selector risk, can run in parallel with 1-2.
+4. **§6 (finish the open toggle TODO item, including §5.5's window-btn
+   sweep)** — this is already in flight; join it rather than racing it.
+5. **§5.2-5.3 (FilterBar) and §5.9 (Banner)** — new components, moderate
+   number of call sites to migrate, no e2e risk beyond re-verifying the
+   `data-test` attributes carry over unchanged.
+6. **§5.4 (`EntityTable`)** last — highest payoff, highest care needed
+   around preserving exact `data-test` values across 7+ call sites.
+
+Throughout: this is a shared checkout with other active sessions (`git log`
+shows continuous same-day activity) — check who's active in the hot files
+before starting each phase, the way this proposal itself was researched
+around that.
