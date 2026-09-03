@@ -69,6 +69,7 @@ pub(crate) fn menu_item(props: &Props) -> Html {
             title={props.title.clone()}
             style={props.style.clone()}
             aria-pressed={props.pressed.map(said)}
+            aria-disabled={props.disabled.then_some(AttrValue::from("true"))}
             aria-haspopup={props.opens.then_some(AttrValue::from("menu"))}
             onclick={live.then(|| props.onclick.clone())}
             onkeydown={live.then(press)}
