@@ -204,22 +204,14 @@ does it. **Unowned.**
 
 ### A listed row needs a key
 
-- [ ] **Two lists are drawn without one, and one of them holds per-row state.**
-      `rules.rs`'s `rule_row`, rendered in `section()`'s `{for rows}` loop,
-      carries a per-id draft through `self.drafts.get(&id)` and has no `key` -
-      which is exactly the symptom that gets reported as a row keeping the text
-      of the row above it. `plugins.rs`'s `outs_panel` is the other: neither its
-      per-output rows nor its per-tap chips are keyed.
-  - [ ] Key both, following the convention already in the tree -
-        `Key::from(id)` in `tracks/lane.rs`, `format!("...-{id}")` in `mix.rs`.
-  - [ ] Then look at `dsp.rs` and `routing.rs`, which use no `key=` in any
-        `{for}` loop at all. **Look rather than assume**: their loops draw
-        bar-graph and matrix-row content rather than reorderable per-entity
-        siblings, so they may be right as they are.
+**Done 2026-09-03.** `rules.rs`'s `rule_row` is keyed by its link, and
+`plugins.rs`'s `outs_panel` keys both its per-output rows and its per-tap chips.
 
-  **The mixer's strips are not the problem, and were checked.** `Mix::strip()`
-  already keys every strip by id - `dca-{id}`, `bus-{id}`, `port-{id}` - DCAs
-  included.
+**`dsp.rs` and `routing.rs` were looked at rather than assumed, and are right as
+they are.** `dsp.rs`'s loops draw legends, lanes, bars and spans - chart content,
+positional, with no per-row state to lose. `routing.rs`'s draw matrix runs and
+their lines, which carry no input and no local draft either. A key buys nothing
+where nothing about a row outlives its render.
 
 ## New tasks
 

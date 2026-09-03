@@ -499,7 +499,7 @@ impl Rules {
         };
 
         html! {
-            <div class="rows rules-rule">
+            <div class="rows rules-rule" key={link.to_string()}>
                 <div class="columns">
                     <input
                         class={classes!("input-text", "input-rule", parsed.is_err().then_some("invalid"))}

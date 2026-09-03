@@ -591,6 +591,7 @@ impl Plugins {
                         html! {
                             <button
                                 type="button"
+                                key={tap.port.to_string()}
                                 class="chip plugin-out-tap"
                                 style={style.port_style()}
                                 title={self.l10n.text("window-routing-open")}
@@ -610,7 +611,11 @@ impl Plugins {
                     .collect::<Vec<_>>();
 
                 html! {
-                    <div class="plugin-out-row" data-test="plugin-out-row">
+                    <div
+                        class="plugin-out-row"
+                        data-test="plugin-out-row"
+                        key={output.to_string()}
+                    >
                         <Channel
                             {style}
                             source={SampleSource::PluginOut(host, id, output)}
