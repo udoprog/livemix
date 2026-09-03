@@ -477,7 +477,7 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver.wait_count(DIRECT_CELL, 1).await?;
 
     ensure!(
-        driver.find_one_by(TO_OUTPUTS).await?.enabled().await?,
+        !driver.find_one_by(TO_OUTPUTS).await?.disabled().await?,
         "the bar refused a side's last kind"
     );
 
@@ -502,7 +502,7 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver.wait_count(DELIVER_CELL, 0).await?;
 
     ensure!(
-        driver.find_one_by(FROM_INPUTS).await?.enabled().await?,
+        !driver.find_one_by(FROM_INPUTS).await?.disabled().await?,
         "the bar refused the From side's last kind"
     );
 
@@ -1295,12 +1295,12 @@ pub async fn a_column_switch_says_when_the_rows_can_no_longer_reach_it(
     driver.wait_count(DIRECT_CELL, 1).await?;
 
     ensure!(
-        driver.find_one_by(TO_BUSES).await?.enabled().await?,
+        !driver.find_one_by(TO_BUSES).await?.disabled().await?,
         "a column switch was dead before the rows were narrowed"
     );
 
     ensure!(
-        driver.find_one_by(TO_OUTPUTS).await?.enabled().await?,
+        !driver.find_one_by(TO_OUTPUTS).await?.disabled().await?,
         "a column switch was dead before the rows were narrowed"
     );
 
@@ -1310,7 +1310,7 @@ pub async fn a_column_switch_says_when_the_rows_can_no_longer_reach_it(
     driver.press_nth(FROM_CONTROL, 0).await?;
 
     ensure!(
-        driver.find_one_by(TO_INPUTS).await?.enabled().await?,
+        !driver.find_one_by(TO_INPUTS).await?.disabled().await?,
         "the one column a device can reach was refused"
     );
 
@@ -1320,7 +1320,7 @@ pub async fn a_column_switch_says_when_the_rows_can_no_longer_reach_it(
             .await?;
 
         ensure!(
-            driver.find_one_by(empty).await?.enabled().await?,
+            !driver.find_one_by(empty).await?.disabled().await?,
             "a column the rows cannot reach was left unpressable: {empty}"
         );
     }
@@ -1328,7 +1328,7 @@ pub async fn a_column_switch_says_when_the_rows_can_no_longer_reach_it(
     driver.press_nth(FROM_BUSES, 0).await?;
 
     ensure!(
-        driver.find_one_by(TO_OUTPUTS).await?.enabled().await?,
+        !driver.find_one_by(TO_OUTPUTS).await?.disabled().await?,
         "a column stayed dead after the rows could reach it again"
     );
 
