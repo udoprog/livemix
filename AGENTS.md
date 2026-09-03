@@ -2170,9 +2170,11 @@ For reference only — **the user runs these**:
 - A second `cargo run -p livemix` hands over to the first; `--no-single-instance`
   runs two.
 - E2E: `cargo test -p e2e` (it builds the frontend itself). Its own runner, so
-  `-- --parallel 2`, `-- --headed`, `-- --list` and a name filter all work; see
-  **Browser tests**. Its **library's** unit tests are not in that run and are not
-  in `cargo test --workspace` either — `cargo test -p e2e --lib` is the only
+  `-- --parallel 2`, `-- --headed`, `-- --list` and a name filter all work.
+  **Once a change is in, run `-- --last-session` rather than the whole thing** -
+  it re-runs only what the last run did not pass; see **Browser tests**. Its
+  **library's** unit tests are not in that run and are not in
+  `cargo test --workspace` either — `cargo test -p e2e --lib` is the only
   thing that asks for them.
 - **The cheapest complete sweep is two commands, not three:**
 
@@ -2322,6 +2324,40 @@ And one that looks like a stale number and is not:
 `crates/e2e` drives a real Firefox through geckodriver. Written down in
 **`crates/e2e/CLAUDE.md`**, which loads when anything under `crates/e2e/` is
 touched.
+
+### Run it incrementally, which is how it is meant to be run
+
+**Every run writes down what passed and what did not, and `--last-session`
+re-runs only what is left.** This is the way to run the suite once a change is
+in: the whole thing is about four minutes, and a fix usually wants the six tests
+it broke rather than all 273.
+
+```text
+cargo test -p e2e                          # everything, and write a session
+cargo test -p e2e -- --last-session        # only what the last run left
+cargo test -p e2e -- --session <name>      # only what that run left
+cargo test -p e2e -- --last-session --list # what it would run
+```
+
+A run is named after the moment it started - `20260903-131118-open-gate-7c4b` -
+so `ls target/e2e-sessions` is in the order the runs happened and the newest is
+last. The record is one JSON file per run, written with musli, holding every
+test the run *chose* and how it ended.
+
+**What `--last-session` picks up is everything that did not pass**, which is the
+failures and anything the run never reached. That distinction is the point:
+
+- **Ctrl-C stops the run properly.** It closes the browsers it has open, writes
+  the session, and exits non-zero. Whatever was still queued is recorded as *not
+  run* rather than lost, so `--last-session` carries on where you stopped
+  instead of starting again.
+- **An interrupted run is not a pass**, however many tests passed inside it. The
+  exit code says so and the session says so, because a suite that reports green
+  on a run that stopped early is the erosion this file exists to catch.
+
+Filters still apply, so `--last-session mixer::` is what is left of the mixer
+tests. A run picking up a session writes a session of its own, so fix, re-run,
+fix again narrows each time.
 
 **Two things about the rig that each cost a full browser cycle to learn**, both
 found writing `matrix.rs` and both invisible from the source:
@@ -3557,7 +3593,9 @@ share one checkout, one target directory and one build lock, so a broad run
 costs everybody else their build and buys the runner nothing they did not
 already know. `cargo test -p <crate> <filter>` and `cargo test -p e2e -- <name>`
 are the shapes to reach for; a full sweep is the co-ordinator's to ask for, when
-the work is done and the tree is quiet.
+the work is done and the tree is quiet. **After a fix, the browser suite is
+`cargo test -p e2e -- --last-session`**, which runs what the last run left
+rather than all of it.
 
 Two corollaries worth stating, because both have cost real time here:
 

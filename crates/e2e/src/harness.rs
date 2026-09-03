@@ -1,10 +1,10 @@
 //! The suite's own runner, in place of libtest.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::future::Future;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -17,6 +17,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::driver::Engine;
+use crate::sessions::{self, Outcome};
 
 /// One test's own future, borrowing the browser and the server it was handed.
 pub type TestFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
@@ -138,11 +139,34 @@ impl Suite {
     fn try_run(self) -> Result<bool> {
         let options = Options::parse();
 
-        let chosen = self
+        let picked = match (options.last_session, options.session.as_deref()) {
+            (true, _) => Some(sessions::latest()?),
+            (false, Some(name)) => Some(sessions::load(name)?),
+            (false, None) => None,
+        };
+
+        let mut chosen = self
             .tests
             .into_iter()
             .filter(|test| options.wants(&test.name))
             .collect::<Vec<_>>();
+
+        if let Some(session) = &picked {
+            let left = session.unfinished();
+            let (passed, failed, missed) = session.counts();
+
+            chosen.retain(|test| left.contains(&test.name.as_str()));
+
+            println!(
+                "picking up {}: {passed} passed, {failed} failed, {missed} not run",
+                session.name
+            );
+
+            if chosen.is_empty() {
+                println!("nothing left to run in {}", session.name);
+                return Ok(true);
+            }
+        }
 
         if options.list {
             for test in &chosen {
@@ -183,24 +207,46 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
     let started = Instant::now();
     let total = tests.len();
 
-    println!("running {total} test{}", if total == 1 { "" } else { "s" });
+    let session = sessions::Session::new(tests.iter().map(|test| test.name.clone()));
+
+    println!(
+        "running {total} test{} as {}",
+        if total == 1 { "" } else { "s" },
+        session.name
+    );
 
     let queue = Rc::new(RefCell::new(VecDeque::from(tests)));
-    let report = Rc::new(RefCell::new(Report::default()));
+    let report = Rc::new(RefCell::new(Report::new(session)));
+    let cancel = Rc::new(Cancel::default());
 
-    let workers = (0..usize::from(options.parallel).min(total.max(1)))
-        .map(|_| worker(queue.clone(), report.clone()))
+    let mut workers = (0..usize::from(options.parallel).min(total.max(1)))
+        .map(|_| worker(queue.clone(), report.clone(), cancel.clone()))
         .collect::<FuturesUnordered<_>>();
 
-    let mut workers = workers;
+    let mut interrupt = pin!(tokio::signal::ctrl_c());
 
-    while let Some(result) = workers.next().await {
-        result?;
+    loop {
+        tokio::select! {
+            result = workers.next() => match result {
+                Some(result) => result?,
+                None => break,
+            },
+            _ = &mut interrupt, if !cancel.stopped() => {
+                println!("\ninterrupted: closing the browsers and saving the session");
+                cancel.stop();
+            }
+        }
     }
 
-    let Report { passed, failures } = Rc::try_unwrap(report)
+    let Report {
+        passed,
+        failures,
+        mut session,
+    } = Rc::try_unwrap(report)
         .map_err(|_| anyhow::anyhow!("a worker outlived the run"))?
         .into_inner();
+
+    session.whole = !cancel.stopped();
 
     let elapsed = started.elapsed();
 
@@ -227,33 +273,82 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
         }
     }
 
-    let ok = failures.is_empty();
+    let ok = failures.is_empty() && session.whole;
+
+    let (_, _, missed) = session.counts();
 
     println!(
-        "\ntest result: {}. {passed} passed; {} failed; finished in {:.2}s",
+        "\ntest result: {}. {passed} passed; {} failed; {missed} not run; finished in {:.2}s",
         if ok { "ok" } else { "FAILED" },
         failures.len(),
         elapsed.as_secs_f64()
     );
 
+    match session.save() {
+        Ok(path) => println!("session {} written to {}", session.name, path.display()),
+        Err(error) => eprintln!("the session could not be written: {error:?}"),
+    }
+
+    if !ok {
+        println!("run the rest with: cargo test -p e2e -- --last-session");
+    }
+
     Ok(ok)
 }
 
-/// What the run has seen so far.
+/// Set when the run is asked to stop, and what a worker waits on to hear it.
 #[derive(Default)]
+struct Cancel {
+    stopped: Cell<bool>,
+    woken: tokio::sync::Notify,
+}
+
+impl Cancel {
+    fn stopped(&self) -> bool {
+        self.stopped.get()
+    }
+
+    fn stop(&self) {
+        self.stopped.set(true);
+        self.woken.notify_waiters();
+    }
+
+    /// Resolves once the run has been asked to stop, and at once if it already
+    /// has.
+    async fn wait(&self) {
+        if self.stopped.get() {
+            return;
+        }
+
+        self.woken.notified().await;
+    }
+}
+
+/// What the run has seen so far, and the session it is writing down.
 struct Report {
     passed: usize,
     failures: Vec<(String, anyhow::Error)>,
+    session: sessions::Session,
 }
 
 impl Report {
+    fn new(session: sessions::Session) -> Self {
+        Self {
+            passed: 0,
+            failures: Vec::new(),
+            session,
+        }
+    }
+
     fn record(&mut self, name: String, result: Result<()>) {
         match result {
             Ok(()) => {
                 self.passed += 1;
+                self.session.record(&name, Outcome::Passed);
                 println!("test {name} ... ok");
             }
             Err(error) => {
+                self.session.record(&name, Outcome::Failed);
                 println!("test {name} ... FAILED");
                 self.failures.push((name, error));
             }
@@ -261,11 +356,17 @@ impl Report {
     }
 }
 
-/// One browser, and the tests it takes off the queue until there are none.
-async fn worker(queue: Rc<RefCell<VecDeque<Test>>>, report: Rc<RefCell<Report>>) -> Result<()> {
+/// One browser, and the tests it takes off the queue until there are none or
+/// the run is stopped. A test the stop cuts short is left as it was found, which
+/// is not run rather than failed.
+async fn worker(
+    queue: Rc<RefCell<VecDeque<Test>>>,
+    report: Rc<RefCell<Report>>,
+    cancel: Rc<Cancel>,
+) -> Result<()> {
     let mut browser = None;
 
-    loop {
+    while !cancel.stopped() {
         let Some(Test { name, start, setup }) = queue.borrow_mut().pop_front() else {
             break;
         };
@@ -275,7 +376,18 @@ async fn worker(queue: Rc<RefCell<VecDeque<Test>>>, report: Rc<RefCell<Report>>)
             None => crate::Browser::open().await?,
         };
 
-        let result = crate::run_one(&mut open, start, setup).await;
+        let finished = tokio::select! {
+            result = crate::run_one(&mut open, start, setup) => Some(result),
+            () = cancel.wait() => None,
+        };
+
+        let Some(result) = finished else {
+            if let Err(error) = open.close().await {
+                tracing::warn!(?error, "closing the browser after an interrupted test");
+            }
+
+            break;
+        };
 
         if result.is_ok() {
             browser = Some(open);
@@ -332,6 +444,14 @@ struct Options {
 
     #[arg(long)]
     list: bool,
+
+    /// Run only what did not pass in the most recent session.
+    #[arg(long, conflicts_with = "session")]
+    last_session: bool,
+
+    /// Run only what did not pass in this session.
+    #[arg(long, value_name = "NAME")]
+    session: Option<String>,
 
     #[arg(long, hide = true)]
     nocapture: bool,

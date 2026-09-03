@@ -16,6 +16,7 @@ mod dist;
 mod driver;
 mod fetch;
 pub mod harness;
+mod sessions;
 
 pub use self::driver::Engine;
 

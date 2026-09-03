@@ -1,0 +1,322 @@
+//! What one run of the suite did, kept so the next run can pick up where it
+//! left off.
+//!
+//! A *session* here is a record of a run, and is not [`crate::Session`], which
+//! is one livemix started for one test. Each run writes one, named after the
+//! moment it started so the newest sorts last, and `--last-session` reads the
+//! newest back and runs everything in it that did not pass.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result};
+use musli::{Decode, Encode};
+
+/// Bumped only if the shape changes incompatibly. An unrecognized version reads
+/// as nothing, which costs a session and not a run.
+const VERSION: u32 = 1;
+
+/// How one test ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) enum Outcome {
+    Passed,
+    Failed,
+    /// Chosen by the run and never reached, which is what an interrupted run
+    /// leaves behind.
+    NotRun,
+}
+
+/// One test, and how it ended.
+#[derive(Debug, Clone, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) struct Ran {
+    pub(crate) name: String,
+    pub(crate) outcome: Outcome,
+}
+
+/// One run of the suite.
+#[derive(Debug, Clone, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) struct Session {
+    version: u32,
+    pub(crate) name: String,
+    /// Seconds since the epoch, which is also what the name leads with.
+    pub(crate) started: u64,
+    /// Whether the run reached the end of its queue rather than being
+    /// interrupted.
+    pub(crate) whole: bool,
+    pub(crate) tests: Vec<Ran>,
+}
+
+impl Session {
+    /// A session of everything this run chose, none of it run yet.
+    pub(crate) fn new(names: impl IntoIterator<Item = String>) -> Self {
+        let started = now();
+
+        Self {
+            version: VERSION,
+            name: name_for(started),
+            started,
+            whole: false,
+            tests: names
+                .into_iter()
+                .map(|name| Ran {
+                    name,
+                    outcome: Outcome::NotRun,
+                })
+                .collect(),
+        }
+    }
+
+    /// Say how one test ended.
+    pub(crate) fn record(&mut self, name: &str, outcome: Outcome) {
+        if let Some(ran) = self.tests.iter_mut().find(|ran| ran.name == name) {
+            ran.outcome = outcome;
+        }
+    }
+
+    /// Every test this session did not see pass, which is what a run picking it
+    /// up should do: the ones that failed, and the ones it never reached.
+    pub(crate) fn unfinished(&self) -> Vec<&str> {
+        self.tests
+            .iter()
+            .filter(|ran| ran.outcome != Outcome::Passed)
+            .map(|ran| ran.name.as_str())
+            .collect()
+    }
+
+    /// How many ended each way.
+    pub(crate) fn counts(&self) -> (usize, usize, usize) {
+        let mut counts = (0, 0, 0);
+
+        for ran in &self.tests {
+            match ran.outcome {
+                Outcome::Passed => counts.0 += 1,
+                Outcome::Failed => counts.1 += 1,
+                Outcome::NotRun => counts.2 += 1,
+            }
+        }
+
+        counts
+    }
+
+    /// Write it down, replacing whatever was there under the same name. Written
+    /// beside itself and renamed, so an interrupted write leaves the last whole
+    /// session standing rather than half of this one.
+    pub(crate) fn save(&self) -> Result<PathBuf> {
+        let dir = dir()?;
+        fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+
+        let path = dir.join(format!("{}.json", self.name));
+        let temporary = path.with_extension("json.writing");
+
+        let text = musli::json::to_string(self).context("writing the session")?;
+
+        fs::write(&temporary, text).with_context(|| format!("writing {}", temporary.display()))?;
+        fs::rename(&temporary, &path).with_context(|| format!("naming {}", path.display()))?;
+
+        Ok(path)
+    }
+}
+
+/// Where sessions are kept, which is with the rest of what the suite leaves
+/// behind.
+pub(crate) fn dir() -> Result<PathBuf> {
+    Ok(crate::dist::target_dir()?.join("e2e-sessions"))
+}
+
+/// Read one back by name.
+pub(crate) fn load(name: &str) -> Result<Session> {
+    let path = dir()?.join(format!("{name}.json"));
+
+    let text = fs::read(&path)
+        .with_context(|| format!("no session called {name} at {}", path.display()))?;
+
+    let session: Session =
+        musli::json::from_slice(&text).with_context(|| format!("reading {}", path.display()))?;
+
+    anyhow::ensure!(
+        session.version == VERSION,
+        "{name} was written by another build of the suite"
+    );
+
+    Ok(session)
+}
+
+/// The most recent session, by the time its run started.
+pub(crate) fn latest() -> Result<Session> {
+    let dir = dir()?;
+
+    let Ok(entries) = fs::read_dir(&dir) else {
+        anyhow::bail!(
+            "no sessions yet in {} - run the suite once first",
+            dir.display()
+        );
+    };
+
+    let mut newest: Option<Session> = None;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+
+        let Ok(text) = fs::read(&path) else {
+            continue;
+        };
+
+        let Ok(session) = musli::json::from_slice::<Session>(&text) else {
+            continue;
+        };
+
+        if session.version != VERSION {
+            continue;
+        }
+
+        if newest
+            .as_ref()
+            .is_none_or(|held| session.started > held.started)
+        {
+            newest = Some(session);
+        }
+    }
+
+    newest.with_context(|| format!("no session in {} this build can read", dir.display()))
+}
+
+/// Seconds since the epoch, or zero on a clock that is before it.
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or_default()
+}
+
+/// A name that sorts by when the run started and is still sayable: the day and
+/// the time, two words, and enough randomness that two runs in one second do
+/// not collide.
+fn name_for(started: u64) -> String {
+    let (date, time) = stamp(started);
+
+    let adjective = ADJECTIVES[rand::random_range(0..ADJECTIVES.len())];
+    let noun = NOUNS[rand::random_range(0..NOUNS.len())];
+    let tail = rand::random::<u16>();
+
+    format!("{date}-{time}-{adjective}-{noun}-{tail:04x}")
+}
+
+/// The day and the time of one instant, as `yyyymmdd` and `hhmmss` in UTC.
+///
+/// Done here rather than with a calendar crate: the suite wants a name that
+/// sorts, which is a division and not a date library.
+fn stamp(seconds: u64) -> (String, String) {
+    let days = seconds / 86_400;
+    let rest = seconds % 86_400;
+
+    let (year, month, day) = civil(days);
+
+    (
+        format!("{year:04}{month:02}{day:02}"),
+        format!(
+            "{:02}{:02}{:02}",
+            rest / 3_600,
+            (rest % 3_600) / 60,
+            rest % 60
+        ),
+    )
+}
+
+/// Days since 1970-01-01 as a civil date, by Howard Hinnant's algorithm.
+fn civil(days: u64) -> (u64, u64, u64) {
+    let days = days + 719_468;
+
+    let era = days / 146_097;
+    let of_era = days % 146_097;
+
+    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+
+    let year = year_of_era + era * 400;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+
+    let month_of_year = (5 * of_year + 2) / 153;
+
+    let day = of_year - (153 * month_of_year + 2) / 5 + 1;
+    let month = if month_of_year < 10 {
+        month_of_year + 3
+    } else {
+        month_of_year - 9
+    };
+
+    (year + u64::from(month <= 2), month, day)
+}
+
+const ADJECTIVES: [&str; 32] = [
+    "amber", "brisk", "calm", "clear", "cool", "deep", "dry", "even", "fair", "firm", "flat",
+    "fresh", "glad", "keen", "level", "light", "loud", "mild", "near", "open", "plain", "quick",
+    "quiet", "round", "sharp", "short", "slow", "soft", "steady", "still", "warm", "wide",
+];
+
+const NOUNS: [&str; 32] = [
+    "amp", "band", "bay", "bell", "bus", "cable", "chord", "cue", "dial", "drum", "fader", "gate",
+    "horn", "jack", "knob", "lane", "meter", "mic", "note", "patch", "pedal", "pitch", "port",
+    "reed", "reel", "rig", "room", "stage", "strip", "take", "tone", "track",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name leads with the day and the time so a listing is in the order the
+    /// runs happened.
+    #[test]
+    fn a_name_sorts_by_when_the_run_started() {
+        let first = name_for(1_756_900_000);
+        let second = name_for(1_756_900_001);
+
+        assert!(first < second, "{first} did not sort before {second}");
+    }
+
+    /// The date arithmetic, against days a calendar disagrees about.
+    #[test]
+    fn a_day_count_reads_as_a_date() {
+        assert_eq!(stamp(0).0, "19700101");
+        assert_eq!(stamp(86_399).1, "235959");
+        assert_eq!(stamp(951_782_400).0, "20000229", "a leap day");
+        assert_eq!(stamp(1_756_900_000).0, "20250903");
+    }
+
+    /// What a run picks up is everything the last one did not see pass, which is
+    /// the failures and whatever it never reached.
+    #[test]
+    fn a_session_hands_on_what_did_not_pass() {
+        let mut session = Session::new(["a", "b", "c", "d"].map(String::from));
+
+        session.record("a", Outcome::Passed);
+        session.record("b", Outcome::Failed);
+        session.record("c", Outcome::Passed);
+
+        assert_eq!(session.unfinished(), ["b", "d"]);
+        assert_eq!(session.counts(), (2, 1, 1));
+    }
+
+    /// A session survives being written down and read back, which is the only
+    /// thing standing between two runs.
+    #[test]
+    fn a_session_survives_the_round_trip() {
+        let mut session = Session::new(["one", "two"].map(String::from));
+        session.record("one", Outcome::Failed);
+        session.whole = true;
+
+        let text = musli::json::to_string(&session).expect("a session encodes");
+        let back: Session = musli::json::from_slice(text.as_bytes()).expect("and decodes");
+
+        assert_eq!(back.name, session.name);
+        assert_eq!(back.started, session.started);
+        assert!(back.whole);
+        assert_eq!(back.unfinished(), ["one", "two"]);
+    }
+}

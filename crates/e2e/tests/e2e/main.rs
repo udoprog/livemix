@@ -24,8 +24,15 @@
 //! each word a field of [`e2e::harness::Setup`] — so what is different about that
 //! test is stated here rather than buried in it.
 //!
+//! Every run writes down what passed and what did not, and `--last-session`
+//! re-runs what is left - which is the way to run this once a change is in. A
+//! Ctrl-C closes the browsers, writes the session and exits, so what was still
+//! queued is picked up rather than lost.
+//!
 //! ```text
 //! cargo test -p e2e                       # everything
+//! cargo test -p e2e -- --last-session     # only what the last run left
+//! cargo test -p e2e -- --session <name>   # only what that run left
 //! cargo test -p e2e -- mixer::            # whatever the filter matches
 //! cargo test -p e2e -- --parallel 2       # two browsers at a time
 //! cargo test -p e2e -- --headed sessions  # and watch it happen

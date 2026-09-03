@@ -45,6 +45,10 @@ tempfile = "3.20.0"
 reqwest = { version = "0.13.4", features = ["blocking", "json"] }
 zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 serde_json = "1.0.150"
+# What a run of the suite is written down as, so the next one can pick up what
+# did not pass; see `sessions.rs`.
+musli = { version = "0.1.5", features = ["json"] }
+rand = "0.10.0"
 # The suite's own fixtures speak the wire types: a seeded timing history is
 # written as the very `TimingsHistoryEvent` a run of livemix writes, so that the
 # restore and the chart are tested rather than mocked. See `Session::timings`.
