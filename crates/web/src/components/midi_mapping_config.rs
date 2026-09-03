@@ -6,12 +6,12 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     AddressField, Choice, Confirm, ControlAddress, ControlAddressExt, NumberField, RangeStrip,
-    Select, Switch, Toggle, controllers, mcu, midi_mappings, named,
+    Select, Switch, Toggle, controllers, form, mcu, midi_mappings, named,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{Help, OpenWindows, Ticker, WindowKind, copy};
+use crate::ui::{OpenWindows, Ticker, WindowKind, copy};
 
 /// How often the traffic is asked for while a note is being picked, in
 /// milliseconds. The mappings window's own, and for its reason: a note being
@@ -394,15 +394,11 @@ impl MidiMappingConfig {
 
         let learning = self.learning(ctx);
 
-        html! {
-            <>
-            <span class="form-heading">{self.l10n.text("midi-config-listens")}</span>
-
-            <div class="form-field">
-                <span class="form-label">
-                    {self.l10n.text("midi-config-learn")}
-                    <Help text={self.l10n.text("midi-config-learn-hint")} />
-                </span>
+        let learn_field = form::setting(
+            &self.l10n,
+            "midi-config-learn",
+            "midi-config-learn-hint",
+            html! {
                 <Toggle
                     active={learning}
                     pressed={learning}
@@ -416,23 +412,15 @@ impl MidiMappingConfig {
                         false => "midi-config-learn-press",
                     })}</span>
                 </Toggle>
-            </div>
+            },
+            None,
+        );
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-controller")}</span>
-                <Select<api::ControllerId>
-                    current={mapping.controller}
-                    options={devices}
-                    prompt={self.l10n.text("midi-config-controller")}
-                    test="midi-config-controller"
-                    onchange={link.callback(Msg::SetController)} />
-            </div>
-
-            <div class="form-field">
-                <span class="form-label">
-                    {self.l10n.text("midi-trigger-mode")}
-                    <Help text={self.l10n.text("midi-trigger-mode-hint")} />
-                </span>
+        let mode_field = form::setting(
+            &self.l10n,
+            "midi-trigger-mode",
+            "midi-trigger-mode-hint",
+            html! {
                 <Select<api::MidiProtocol>
                     current={match trigger.mcu().is_some() {
                         true => api::MidiProtocol::Mcu,
@@ -450,7 +438,27 @@ impl MidiMappingConfig {
                     onchange={link.callback(move |protocol: api::MidiProtocol| {
                         Msg::SetTrigger(trigger_for(protocol, trigger))
                     })} />
+            },
+            None,
+        );
+
+        html! {
+            <>
+            <span class="form-heading">{self.l10n.text("midi-config-listens")}</span>
+
+            {learn_field}
+
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-controller")}</span>
+                <Select<api::ControllerId>
+                    current={mapping.controller}
+                    options={devices}
+                    prompt={self.l10n.text("midi-config-controller")}
+                    test="midi-config-controller"
+                    onchange={link.callback(Msg::SetController)} />
             </div>
+
+            {mode_field}
 
             if let Some(mcu) = trigger.mcu() {
                 {self.mcu_trigger(ctx, trigger, mcu)}
@@ -496,13 +504,11 @@ impl MidiMappingConfig {
             })
             .collect::<Vec<_>>();
 
-        html! {
-            <>
-            <div class="form-field">
-                <span class="form-label">
-                    {self.l10n.text("midi-trigger-mcu-group")}
-                    <Help text={self.l10n.text("midi-trigger-mcu-group-hint")} />
-                </span>
+        let group_field = form::setting(
+            &self.l10n,
+            "midi-trigger-mcu-group",
+            "midi-trigger-mcu-group-hint",
+            html! {
                 <Select<api::McuGroup>
                     current={mcu.kind.group()}
                     options={groups}
@@ -516,13 +522,15 @@ impl MidiMappingConfig {
                             ..trigger
                         })
                     })} />
-            </div>
+            },
+            None,
+        );
 
-            <div class="form-field">
-                <span class="form-label">
-                    {self.l10n.text("midi-trigger-mcu-kind")}
-                    <Help text={self.l10n.text("midi-trigger-mcu-kind-hint")} />
-                </span>
+        let kind_field = form::setting(
+            &self.l10n,
+            "midi-trigger-mcu-kind",
+            "midi-trigger-mcu-kind-hint",
+            html! {
                 <Select<api::McuKind>
                     current={mcu.kind}
                     options={kinds}
@@ -534,9 +542,12 @@ impl MidiMappingConfig {
                             ..trigger
                         })
                     })} />
-            </div>
+            },
+            None,
+        );
 
-            if mcu.numbered() {
+        let strip_field = mcu.numbered().then(|| {
+            html! {
                 <div class="form-field">
                     <span class="form-label">{self.l10n.text("midi-trigger-mcu-strip")}</span>
                     <Select<u8>
@@ -552,6 +563,13 @@ impl MidiMappingConfig {
                         })} />
                 </div>
             }
+        });
+
+        html! {
+            <>
+            {group_field}
+            {kind_field}
+            {strip_field}
             </>
         }
     }
@@ -567,13 +585,11 @@ impl MidiMappingConfig {
     ) -> Html {
         let link = ctx.link();
 
-        html! {
-            <>
-            <div class="form-field">
-                <span class="form-label">
-                    {self.l10n.text("midi-config-kind")}
-                    <Help text={self.l10n.text("midi-trigger-note-hint")} />
-                </span>
+        let kind_field = form::setting(
+            &self.l10n,
+            "midi-config-kind",
+            "midi-trigger-note-hint",
+            html! {
                 <Select<bool>
                     current={trigger.note}
                     options={vec![
@@ -585,30 +601,16 @@ impl MidiMappingConfig {
                     onchange={link.callback(move |note: bool| {
                         Msg::SetTrigger(api::Trigger { note, ..trigger })
                     })} />
-            </div>
+            },
+            None,
+        );
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-channel")}</span>
-                <NumberField<u8>
-                    value={Some(trigger.channel + 1)}
-                    min={1u8}
-                    max={16u8}
-                    title={self.l10n.text("midi-trigger-channel-hint")}
-                    test="midi-trigger-channel"
-                    on_commit={link.callback(move |channel: u8| {
-                        Msg::SetTrigger(api::Trigger {
-                            channel: channel.saturating_sub(1),
-                            ..trigger
-                        })
-                    })} />
-            </div>
-
-            if trigger.note {
-                <div class="form-field">
-                    <span class="form-label">
-                        {self.l10n.text("midi-config-note")}
-                        <Help text={self.l10n.text("midi-trigger-note-number-hint")} />
-                    </span>
+        let number_field = if trigger.note {
+            form::setting(
+                &self.l10n,
+                "midi-config-note",
+                "midi-trigger-note-number-hint",
+                html! {
                     <Select<u8>
                         current={trigger.controller.min(127)}
                         options={(0..=127u8)
@@ -632,8 +634,11 @@ impl MidiMappingConfig {
                                 ..trigger
                             })
                         })} />
-                </div>
-            } else {
+                },
+                None,
+            )
+        } else {
+            html! {
                 <div class="form-field">
                     <span class="form-label">{self.l10n.text("midi-config-number")}</span>
                     <NumberField<u8>
@@ -650,6 +655,29 @@ impl MidiMappingConfig {
                         })} />
                 </div>
             }
+        };
+
+        html! {
+            <>
+            {kind_field}
+
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-channel")}</span>
+                <NumberField<u8>
+                    value={Some(trigger.channel + 1)}
+                    min={1u8}
+                    max={16u8}
+                    title={self.l10n.text("midi-trigger-channel-hint")}
+                    test="midi-trigger-channel"
+                    on_commit={link.callback(move |channel: u8| {
+                        Msg::SetTrigger(api::Trigger {
+                            channel: channel.saturating_sub(1),
+                            ..trigger
+                        })
+                    })} />
+            </div>
+
+            {number_field}
             </>
         }
     }
@@ -683,6 +711,23 @@ impl MidiMappingConfig {
 
         let sweeping = mapping.mode.is_absolute();
 
+        let takeover_field = sweeping.then(|| {
+            form::setting(
+                &self.l10n,
+                "midi-takeover",
+                "midi-takeover-hint",
+                html! {
+                    <Select<api::Takeover>
+                        current={mapping.takeover}
+                        options={takeovers}
+                        prompt={self.l10n.text("midi-takeover")}
+                        test="midi-takeover"
+                        onchange={link.callback(Msg::SetTakeover)} />
+                },
+                None,
+            )
+        });
+
         html! {
             <>
             <span class="form-heading">{self.l10n.text("midi-config-reading")}</span>
@@ -697,20 +742,7 @@ impl MidiMappingConfig {
                     onchange={link.callback(Msg::SetMode)} />
             </div>
 
-            if sweeping {
-                <div class="form-field">
-                    <span class="form-label">
-                        {self.l10n.text("midi-takeover")}
-                        <Help text={self.l10n.text("midi-takeover-hint")} />
-                    </span>
-                    <Select<api::Takeover>
-                        current={mapping.takeover}
-                        options={takeovers}
-                        prompt={self.l10n.text("midi-takeover")}
-                        test="midi-takeover"
-                        onchange={link.callback(Msg::SetTakeover)} />
-                </div>
-            }
+            {takeover_field}
             </>
         }
     }
