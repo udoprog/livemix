@@ -10,7 +10,7 @@ use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Expander, Note, clock};
+use crate::components::{Choice, Expander, Note, Select, clock, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
@@ -781,15 +781,15 @@ impl Component for Dsp {
             let value_color = (counter.fault() && counter.value > 0).then_some("text-danger");
             let Counter { name, value, .. } = counter;
 
-            html! {
-                <div class="form-field">
-                    <span class="form-label">
-                        {l10n.text(name)}
-                        <Help text={l10n.text(&format!("{name}-hint"))} />
-                    </span>
+            form::setting(
+                l10n,
+                name,
+                &format!("{name}-hint"),
+                html! {
                     <span class={classes!("form-value", value_color)}>{value.to_string()}</span>
-                </div>
-            }
+                },
+                None,
+            )
         };
 
         let reading = |label: &str, value: u64| {
@@ -863,15 +863,17 @@ impl Component for Dsp {
 
         html! {
             <div class="form">
-                <div class="form-field">
-                    <span class="form-label">
-                        {l10n.text("dsp-headroom")}
-                        <Help text={l10n.text("dsp-headroom-hint")} />
-                    </span>
-                    <span class={classes!("form-value", "dsp-headroom-value", band.map(Band::text))}>
-                        {headroom}
-                    </span>
-                </div>
+                {form::setting(
+                    l10n,
+                    "dsp-headroom",
+                    "dsp-headroom-hint",
+                    html! {
+                        <span class={classes!("form-value", "dsp-headroom-value", band.map(Band::text))}>
+                            {headroom}
+                        </span>
+                    },
+                    None,
+                )}
 
                 <div
                     class="dsp-bar form-wide"
@@ -904,13 +906,13 @@ impl Component for Dsp {
 
                 <div class="form-rule" />
 
-                <div class="form-field">
-                    <span class="form-label">
-                        {l10n.text("dsp-region")}
-                        <Help text={l10n.text("dsp-region-hint")} />
-                    </span>
-                    <span class="form-value">{self.region(frame.as_ref())}</span>
-                </div>
+                {form::setting(
+                    l10n,
+                    "dsp-region",
+                    "dsp-region-hint",
+                    html! { <span class="form-value">{self.region(frame.as_ref())}</span> },
+                    None,
+                )}
 
                 if focus.is_empty() {
                     <span class="form-hint">{l10n.text("dsp-region-empty")}</span>
@@ -1000,20 +1002,20 @@ impl Dsp {
         let lanes = series.iter().map(|s| {
             let value_color = (s.family.fault() && s.total > 0).then_some("text-danger");
 
-            html! {
-                <div class="form-field">
-                    <span class="form-label">
-                        {l10n.text(s.name)}
-                        <Help text={l10n.text(&format!("{}-hint", s.name))} />
-                    </span>
+            form::setting(
+                l10n,
+                s.name,
+                &format!("{}-hint", s.name),
+                html! {
                     <span class="dsp-health-row">
                         {lane(s, worst, columns)}
                         <span class={classes!("form-value", value_color)}>
                             {s.total.to_string()}
                         </span>
                     </span>
-                </div>
-            }
+                },
+                None,
+            )
         });
 
         let legend = Family::STACKED
@@ -1107,20 +1109,20 @@ impl Dsp {
             let lanes = series.iter().map(|s| {
                 let value_color = (s.family.fault() && s.total > 0).then_some("text-danger");
 
-                html! {
-                    <div class="form-field">
-                        <span class="form-label">
-                            {l10n.text(s.name)}
-                            <Help text={l10n.text(&format!("{}-hint", s.name))} />
-                        </span>
+                form::setting(
+                    l10n,
+                    s.name,
+                    &format!("{}-hint", s.name),
+                    html! {
                         <span class="dsp-health-row">
                             {lane(s, worst, columns)}
                             <span class={classes!("form-value", value_color)}>
                                 {s.total.to_string()}
                             </span>
                         </span>
-                    </div>
-                }
+                    },
+                    None,
+                )
             });
 
             let slack = match health.slack {
@@ -1167,13 +1169,13 @@ impl Dsp {
                                     <span class="form-value">{frames(health.buffer)}</span>
                                 </div>
 
-                                <div class="form-field">
-                                    <span class="form-label">
-                                        {l10n.text("dsp-device-slack")}
-                                        <Help text={l10n.text("dsp-device-slack-hint")} />
-                                    </span>
-                                    <span class="form-value">{slack.clone()}</span>
-                                </div>
+                                {form::setting(
+                                    l10n,
+                                    "dsp-device-slack",
+                                    "dsp-device-slack-hint",
+                                    html! { <span class="form-value">{slack.clone()}</span> },
+                                    None,
+                                )}
 
                                 {for lanes}
                             </>
@@ -1282,21 +1284,20 @@ impl Dsp {
 
         let samples = &frame.columns;
 
-        let spans = SPANS.iter().map(|&(span, label)| {
-            let selected = ctx.props().view.span == span;
-            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::SetSpan(span));
+        let span_choices = SPANS
+            .iter()
+            .map(|&(span, label)| Choice::new(span, self.l10n.text(label)).key(span.to_string()))
+            .collect::<Vec<_>>();
 
-            html! {
-                <button
-                    type="button"
-                    class={classes!("chip", selected.then_some("selected"))}
-                    aria-pressed={selected.to_string()}
-                    {onclick}
-                >
-                    {self.l10n.text(label)}
-                </button>
-            }
-        });
+        let span_select = html! {
+            <Select<u64>
+                current={ctx.props().view.span}
+                options={span_choices}
+                prompt={self.l10n.text("dsp-zoom")}
+                test="dsp-zoom"
+                onchange={ctx.link().callback(Msg::SetSpan)}
+            />
+        };
 
         let follow = ctx.props().view.end.is_some().then(|| {
             let onclick = ctx.link().callback(|_: MouseEvent| Msg::Live);
@@ -1493,7 +1494,7 @@ impl Dsp {
                 </div>
 
                 <div class="chips form-wide">
-                    {for spans}
+                    {span_select}
                     {follow}
                 </div>
 

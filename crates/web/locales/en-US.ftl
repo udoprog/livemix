@@ -111,6 +111,7 @@ dsp-deviation = Cycle spread
 dsp-chart = Cycle times over time, newest at the right. Each column spans its fastest cycle to its slowest, the box is one standard deviation either side of the average, and the line across it is the average. The dashed rule is the deadline. Standing behind a column, a red bar counts everything that went wrong under it, the mix and every device together, against the worst column on the chart. Zooming merges columns exactly, so a single slow cycle stays visible as the top of the column that holds it, and what went wrong under it is still counted.
 dsp-chart-hint = Drag across the chart to zoom into a stretch of it.
 dsp-chart-hint-detail = Everything below reads whichever column the pointer is on, or the whole chart when it is on none. Double-click to go back to the last minute.
+dsp-zoom = Zoom
 dsp-zoom-1m = 1m
 dsp-zoom-5m = 5m
 dsp-zoom-15m = 15m
