@@ -87,36 +87,6 @@ does it. **Unowned.**
   - [ ] Put the subject strip in a group of its own, on the side its direction
         puts it - the fed strip stands to the right.
 
-### Undo has to name everything an edit made
-
-- [ ] **Separating a crossfade and undoing it leaves a take behind.**
-      `Store::part_snippet` (`livemix/src/shared/shared/state/tracks.rs`) mints a
-      new `Snippet` for each part it splits out, but remembers only an
-      `Undo::PlaceSnippet` for the **original** id. `apply_undo`'s
-      `PlaceSnippet` arm restores that one id, so every newly minted part stays
-      live on the lane after the undo. `join_snippets`, the inverse, gets this
-      right: it records `Undo::Batch([placed(snippet_id), placed(onto)])`.
-  - [ ] Have `part_snippet` record an `Undo::Batch` carrying a `DropSnippet` per
-        id it minted, mirroring `join_snippets`.
-  - [ ] Cover it with a test that separates and undoes, and counts what is on
-        the lane.
-
-  **This is not the retired-recording work.** That was disk-level bookkeeping -
-  who still names a file. This is the live in-memory step, and it is the same
-  shape as the leak recorded under the takes rules in `AGENTS.md`: an operation
-  and its inverse answering the same question differently.
-
-### A listed row needs a key
-
-**Done 2026-09-03.** `rules.rs`'s `rule_row` is keyed by its link, and
-`plugins.rs`'s `outs_panel` keys both its per-output rows and its per-tap chips.
-
-**`dsp.rs` and `routing.rs` were looked at rather than assumed, and are right as
-they are.** `dsp.rs`'s loops draw legends, lanes, bars and spans - chart content,
-positional, with no per-row state to lose. `routing.rs`'s draw matrix runs and
-their lines, which carry no input and no local draft either. A key buys nothing
-where nothing about a row outlives its render.
-
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation

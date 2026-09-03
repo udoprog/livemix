@@ -2465,6 +2465,43 @@ mod tests {
         assert_eq!(whole.len(), 4_800, "at its full length");
     }
 
+    /// **Separating a joined take and undoing it leaves one take, not two.**
+    /// `part_snippet` mints a snippet for every part it splits out, so the step
+    /// it remembers has to drop each of them: remembering the original's
+    /// placement alone put its parts back and left the minted ones standing.
+    #[test]
+    fn undo_takes_a_separation_back_without_leaving_a_take() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        let takes = || state.tracks().lock().get(&track_id).unwrap().snippets.len();
+
+        let tail = state.cut_snippet(snippet_id, 2_000).expect("a cut");
+        assert_eq!(takes(), 2, "two halves over one recording");
+
+        let joined = state
+            .join_snippets(tail, snippet_id, api::FadeShape::default())
+            .expect("the halves to join");
+
+        assert_eq!(takes(), 1, "one take carrying two parts");
+
+        let made = state.part_snippet(joined).expect("a separation");
+
+        assert_eq!(made.len(), 2, "a take where each part played");
+        assert_eq!(takes(), 2);
+
+        assert!(state.undo(), "the separation was not undoable");
+        assert_eq!(takes(), 1, "the take it minted is still on the lane");
+    }
+
     /// **A removed lane comes back with everything on it.**
     #[test]
     fn undo_brings_a_removed_lane_back_with_its_takes() {

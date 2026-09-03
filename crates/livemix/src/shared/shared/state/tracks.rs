@@ -1857,7 +1857,15 @@ impl<'a> SharedState<'a> {
             (made, track_id)
         };
 
-        self.remember(step);
+        let mut steps = vec![step];
+
+        steps.extend(
+            made.iter()
+                .skip(1)
+                .map(|id| Undo::DropSnippet { snippet_id: *id }),
+        );
+
+        self.remember(Undo::Batch(steps));
         self.restate_lane(track_id);
 
         for id in &made {
