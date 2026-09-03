@@ -382,8 +382,7 @@ views' transient shape: keyed `(client, view)`, purged on disconnect, replayed
 to a fresh backend by `initialize`). `Processor::refresh_taps` folds watched
 plugins' non-main outputs into the rendered set beside what the chains and taps
 already need, so the rendering costs exactly as long as a bar is on a screen.
-The frontend's one door is `components::PluginOutsWatch` (see
-`crates/web/CLAUDE.md`).
+The frontend's one door is `components::PluginOutsWatch`.
 
 **Whether the chain carries on with a plugin at all is its own answer**
 (`in_chain`, `ConfigField::InChain` in `PLUGIN_ROW`,
@@ -1403,8 +1402,7 @@ the change against itself first.
 ## Frontend
 
 `crates/web/src` — the Yew SPA, its window manager, and the widget vocabulary
-every surface is built from. Written down in **`crates/web/CLAUDE.md`**, which
-loads when anything under `crates/web/` is touched.
+every surface is built from.
 
 The one rule worth carrying everywhere: **the server never reports a change back
 to the client that made it** — see *Changing something from the browser* above.
@@ -1539,21 +1537,30 @@ this whenever a shared child needs a different size in two places — it is
 inheritance, so it survives the child moving, which a descendant selector does
 not. `--lead-edge` on `toggle.segmented-row` does the same job for a colour.
 
-### An icon has no size of its own
+### An icon is an element that names its glyph
 
-`.icon` is `height: 100%` with `aspect-ratio: 1` (`_icons.scss`), so **a glyph
-takes its box from its container and has none without one**. An icon inside an
-element that carries no rule resolves to no height and vanishes - not drawn
-small, drawn not at all.
+A glyph is not a span wearing classes. The markup writes `<icon name="check">`,
+and the stylesheets pick the glyph with `icon[name="check"]` (`_icons.scss`) -
+attribute selectors over the generated heroicon names - rather than class rules;
+`<flag code="US">` and `_flags.scss` do the same with country codes. **Every
+modifier class stays a class** - `menu-glyph`, `danger`, `chain-add` and their
+kind are unchanged - and a button that wants the glyph look holds an icon child
+rather than wearing `icon` itself. The class audit counts `icon` unaccounted-for
+now the class rules are gone, so `class="icon"` in the markup is a red test,
+which is the failure it exists for.
+
+`icon` is `height: 100%` with `aspect-ratio: 1`, so **a glyph takes its box from
+its container and has none without one**. An icon inside an element that carries
+no rule resolves to no height and vanishes - not drawn small, drawn not at all.
 
 A controller's drag handle was unhittable for exactly this reason: the handle's
 class was never styled, so the `bars-3` inside it collapsed and there was nothing
 to grab, while the row's own `ondragover`/`ondrop` kept working, so a controller
 could be dropped but never picked up and no test went red. The audit that found
-it read the span as empty; it was not, and the missing rule was on the parent.
+it read the glyph as empty; it was not, and the missing rule was on the parent.
 **When a glyph is missing, suspect its container before the glyph.** The fix was
 `@include row-action`, which the sibling controls in that row already use and
-which carries an explicit `.icon { height: 0.9em }`.
+which carries an explicit `icon { height: 0.9em }`.
 
 ### Seven elements set a font size; everything else names a ratio
 
@@ -1805,13 +1812,13 @@ most of the remainder should stay:
 `_icons.scss` and `_taps.scss` precisely so a one-class glyph rule wins on
 source order, and its own comment says so. Read it before inventing a mechanism.
 Two things that bite beside the cascade trap recorded above: **`--icon-color`
-cannot be inherited from a parent**, because `.icon` declares it on itself, so
-anything keyed on a parent *state* has to name the glyph class
+cannot be inherited from a parent**, because the `icon` element declares it on
+itself, so anything keyed on a parent *state* has to name the glyph class
 (`block.link.active .block-glyph`); and **a shared child wanted at three sizes
 takes a custom property**, not three classes - `tap_glyph` reads `--body-tap`
 and two containers set it.
 
-**Ask whether a rule can match before converting it.** `.form-label > .icon`
+**Ask whether a rule can match before converting it.** `.form-label > icon`
 matched nothing at all - the only icon near a form label is the `Help` glyph and
 that sits inside `.form-help` - and was deleted rather than converted.
 
@@ -2170,7 +2177,10 @@ For reference only — **the user runs these**:
 - A second `cargo run -p livemix` hands over to the first; `--no-single-instance`
   runs two.
 - E2E: `cargo test -p e2e` (it builds the frontend itself). Its own runner, so
-  `-- --parallel 2`, `-- --headed`, `-- --list` and a name filter all work.
+  `-- --parallel 2`, `-- --headed`, `-- --browser chrome`, `-- --exact`,
+  `-- --list` and a name filter all work; `-- --timeout` and `-- --grace`
+  bound how long one test may run and how long a stop waits for it
+  (see **Browser tests**).
   **Once a change is in, run `-- --last-session` rather than the whole thing** -
   it re-runs only what the last run did not pass; see **Browser tests**. Its
   **library's** unit tests are not in that run and are not in
@@ -2181,7 +2191,7 @@ For reference only — **the user runs these**:
       cargo test --workspace -j 4 --no-fail-fast && cargo test -p e2e --lib
 
   `cargo test --workspace` already runs e2e's *integration* target — measured,
-  the same 188 tests — so a separate `cargo test -p e2e` after it is a hundred
+  the same 273 tests — so a separate `cargo test -p e2e` after it is a hundred
   seconds and a browser for nothing. Only `--lib` adds coverage.
 
   **Bound every test command with `timeout`, and keep the `-j 4`.** Dropping
@@ -2321,9 +2331,8 @@ And one that looks like a stale number and is not:
 
 ## Browser tests
 
-`crates/e2e` drives a real Firefox through geckodriver. Written down in
-**`crates/e2e/CLAUDE.md`**, which loads when anything under `crates/e2e/` is
-touched.
+`crates/e2e` drives a real Firefox through geckodriver; everything about
+running it is written down in this section.
 
 ### Run it incrementally, which is how it is meant to be run
 
@@ -2347,10 +2356,19 @@ test the run *chose* and how it ended.
 **What `--last-session` picks up is everything that did not pass**, which is the
 failures and anything the run never reached. That distinction is the point:
 
-- **Ctrl-C stops the run properly.** It closes the browsers it has open, writes
-  the session, and exits non-zero. Whatever was still queued is recorded as *not
-  run* rather than lost, so `--last-session` carries on where you stopped
-  instead of starting again.
+- **Ctrl-C stops the run properly.** It stops handing out tests, lets the ones
+  already running finish — each is given `--grace`, 30s, and whatever it answers
+  in that window counts — then closes the browsers, writes the session, and
+  exits non-zero. Whatever was still queued is recorded as *not run* rather than
+  lost, so `--last-session` carries on where you stopped instead of starting
+  again, and a test still running when the grace is up is dropped the same way:
+  *not run*, not a failure it did not earn.
+- **One test cannot hold the run open.** A test has `--timeout`, 30s by default,
+  to answer in; past that the suite fails it naming `--timeout` and moves on,
+  and `--timeout 0` waits for ever. A test here waits on observations that each
+  carry a deadline of their own, so one running this long is stuck rather than
+  slow — and a stuck one should not keep a browser away from the tests behind
+  it.
 - **An interrupted run is not a pass**, however many tests passed inside it. The
   exit code says so and the session says so, because a suite that reports green
   on a run that stopped early is the erosion this file exists to catch.
@@ -2358,6 +2376,8 @@ failures and anything the run never reached. That distinction is the point:
 Filters still apply, so `--last-session mixer::` is what is left of the mixer
 tests. A run picking up a session writes a session of its own, so fix, re-run,
 fix again narrows each time.
+The runner prints the `--last-session` command itself when a run leaves
+something behind.
 
 **Two things about the rig that each cost a full browser cycle to learn**, both
 found writing `matrix.rs` and both invisible from the source:
@@ -2758,6 +2778,18 @@ would reapply whatever the cherry-pick deliberately dropped. Check *content*
 against main, not the ahead count, and prefer deleting the branch once its
 content has landed.
 
+**`git cherry` says which of those commits are already in main.** A `-` from
+`git cherry main <branch>` is a patch-id identical to one that landed, however
+different the hash, and `git rebase main` in the worktree drops them by itself:
+what survives the rebase is the branch's genuinely new work on top of main, and
+`--ff-only` then lands it with no merge commit. The rebase also does the sorting
+the ahead count cannot. A commit may come back **empty**, because main's version
+of the same change grew past the branch's - skip it, after reading its diff to
+be sure nothing is lost. A commit may **conflict**, because main restructured
+code the branch touches - keep main's structure and re-apply the branch's intent
+to the new shape, which is what the mixer's regrouped `given_over` wanted when
+the icon element sweep landed.
+
 **The check no sweep can perform: a change that removes a check.** A deleted
 assertion, a weakened rig, an added `#[ignore]`, a removed `data-test` all sweep
 **green**, precisely because they removed what would have gone red. So when a
@@ -2919,7 +2951,7 @@ round, and both look like the feature was never written:
   *that*, rather than inferring it from a descendant that can move away. Three
   dead `:has()` rules have been found this way now.
 - **An icon alone inside `.form-toggle` collapses.** That class is built for a
-  form: it carries a word and divides the row it stands in. `.icon` is
+  form: it carries a word and divides the row it stands in. The `icon` element is
   `height: 100%` with `aspect-ratio: 1`, so it takes its size *from* the button
   and gives none back — the button shrinks to its padding and the glyph paints
   outside it, far enough that geckodriver reports neighbouring presses as
