@@ -601,11 +601,10 @@ impl MidiMonitor {
                 key={subject_key(device)}
             >
                 <div class="columns">
-                    <button
-                        type="button"
+                    <Toggle
                         class={classes!("midi-source-head", "fill", only.then_some("active"))}
-                        data-test="midi-source-only"
-                        aria-pressed={only.to_string()}
+                        test="midi-source-only"
+                        pressed={only}
                         style={style.port_style()}
                         title={self.l10n.text("midi-monitor-only-hint")}
                         {onclick}
@@ -624,7 +623,7 @@ impl MidiMonitor {
                                 &args([("count", source.count.to_string())]),
                             )}
                         </span>
-                    </button>
+                    </Toggle>
 
                     if let api::MidiSubject::Controller { id } = device {
                         <controllers::ControllerMeters controller={id} />
@@ -998,12 +997,11 @@ impl MidiMonitor {
         let only = self.only == Some(subject);
 
         html! {
-            <button
-                type="button"
+            <Toggle
                 class={classes!("midi-device", "midi-device-open", only.then_some("active"))}
-                data-test="midi-device"
-                data-controller={id.to_string()}
-                aria-pressed={only.to_string()}
+                test="midi-device"
+                controller={id.to_string()}
+                pressed={only}
                 title={self.l10n.text("midi-monitor-only-hint")}
                 onclick={ctx.link().callback(move |_: MouseEvent| {
                     Msg::Only(match only {
@@ -1022,7 +1020,7 @@ impl MidiMonitor {
                 })}
             >
                 <controllers::ControllerName controller={id} />
-            </button>
+            </Toggle>
         }
     }
 
