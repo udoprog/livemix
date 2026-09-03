@@ -23,7 +23,19 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) output: Option<AttrValue>,
     #[prop_or_default]
+    pub(crate) control: Option<AttrValue>,
+    #[prop_or_default]
+    pub(crate) controller: Option<AttrValue>,
+    #[prop_or_default]
+    pub(crate) style: Option<AttrValue>,
+    #[prop_or_default]
+    pub(crate) unreachable: bool,
+    #[prop_or_default]
+    pub(crate) aria_disabled: bool,
+    #[prop_or_default]
     pub(crate) onclick: Callback<MouseEvent>,
+    #[prop_or_default]
+    pub(crate) oncontextmenu: Option<Callback<MouseEvent>>,
     pub(crate) children: Html,
 }
 
@@ -45,9 +57,15 @@ pub(crate) fn toggle(props: &Props) -> Html {
             tabindex="0"
             data-test={props.test.clone()}
             data-output={props.output.clone()}
+            data-control={props.control.clone()}
+            data-controller={props.controller.clone()}
+            data-unreachable={props.unreachable.then(|| said(true))}
+            aria-disabled={props.aria_disabled.then(|| said(true))}
+            style={props.style.clone()}
             title={props.title.clone()}
             aria-pressed={props.pressed.map(said)}
             onclick={live.then(|| props.onclick.clone())}
+            oncontextmenu={props.oncontextmenu.clone()}
             onkeydown={live.then(press)}
         >
             { props.children.clone() }
