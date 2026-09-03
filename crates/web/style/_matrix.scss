@@ -123,7 +123,7 @@ line-meter.run-meter-line {
     }
 }
 
-run-name > .name {
+.name.run-drift {
     display: inline-block;
     white-space: nowrap;
 
@@ -132,16 +132,16 @@ run-name > .name {
     animation: matrix-drift 12s ease-in-out infinite alternate;
 }
 
-.matrix-cell[data-axis="from"] run-name > .name {
+.run-drift-x {
     --drift-x: var(--drift);
 }
 
-.matrix-cell[data-axis="to"] run-name > .name {
+.run-drift-y {
     --drift-y: calc(-1 * var(--drift));
 }
 
 @media (prefers-reduced-motion: reduce) {
-    run-name > .name {
+    .name.run-drift {
         animation: none;
     }
 }

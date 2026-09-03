@@ -436,6 +436,15 @@ fn side_name(side: Direction) -> &'static str {
 /// The room a press leaves on a line that does not carry one: a run's menu is
 /// on its head, and an effect's line beside it does carry one, so a cell without
 /// the room is a different shape from its neighbour.
+/// Which way a name drifts when it is too long for its box: along the axis it
+/// is written on.
+fn drift(axis: RoutingAxis) -> &'static str {
+    match axis {
+        RoutingAxis::From => "run-drift-x",
+        RoutingAxis::To => "run-drift-y",
+    }
+}
+
 fn ellipsis_void(fixed: bool) -> Html {
     html! {
         <span
@@ -2001,14 +2010,18 @@ impl Routing {
                         Callback::from(move |_: MouseEvent| narrow.emit(()))
                     })}
                 >
-                    <span class="name">{run.name.clone()}</span>
+                    <span class={classes!("name", "run-drift", drift(axis))}>
+                        {run.name.clone()}
+                    </span>
                 </run-name>
             </section>
         }
     }
 
     /// **One band of a run: a name, what it already carries, and its meter.**
-    fn band(&self, run: &Run, line: &Line, turned: bool) -> Html {
+    fn band(&self, run: &Run, line: &Line, axis: RoutingAxis) -> Html {
+        let turned = matches!(axis, RoutingAxis::To);
+
         let meter = match line.controller {
             Some(controller) => Some(html! {
                 <controllers::ControllerMeters {controller} line={!turned} />
@@ -2037,7 +2050,9 @@ impl Routing {
                 title={line.label.clone()}
             >
                 <run-name class="run-band-name">
-                    <span class="name">{line.label.clone()}</span>
+                    <span class={classes!("name", "run-drift", drift(axis))}>
+                        {line.label.clone()}
+                    </span>
                 </run-name>
                 {meter}
             </run-band>
@@ -2054,8 +2069,6 @@ impl Routing {
         index: usize,
         axis: RoutingAxis,
     ) -> Html {
-        let turned = matches!(axis, RoutingAxis::To);
-
         let (along, across) = match axis {
             RoutingAxis::From => ("matrix-shade-column", "matrix-shade-row"),
             RoutingAxis::To => ("matrix-shade-row", "matrix-shade-column"),
@@ -2082,7 +2095,7 @@ impl Routing {
 
                     {self.ellipsis(ctx, run, line, index, true)}
                 } else {
-                    {self.band(run, line, turned)}
+                    {self.band(run, line, axis)}
 
                     {ellipsis_void(true)}
                 }
