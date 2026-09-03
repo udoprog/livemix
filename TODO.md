@@ -139,9 +139,25 @@ already written.
   and its siblings are base64 only and reject a short input, and `"7"` fails
   `decode_slice` outright - `written` stays 0 through the `unwrap_or(0)` - so
   without that line an address fails to parse rather than being caught by some
-  other branch. **What it costs:** `in:7/gain`, `send:3:9/mute` and
-  `fx:port:7:12/mix` stop reading, wherever they are written down - a stored
-  mapping, the wire, and what a person types at `livemixctl`.
+  other branch.
+
+  **STOP: this is a decision, not a cleanup, and the item was wrong to read as
+  one.** Found 2026-09-03 on picking it up. The decimal spelling is not only
+  what an old row holds - it is what a **person types**. `AddressField` is a
+  text field in `midi_mapping_config.rs`, and its own tests walk `"in:"`,
+  `"in:7"`, `"in:7/"` as someone typing; a surface payload
+  (`surface_view.rs`) carries addresses a person may write by hand as well.
+  Base64 ids are eleven unreadable characters, so removing the fallback means
+  `in:7/gain` becomes `in:AAAAAAAAAAc/gain` at the keyboard.
+
+  **So the question is not compatibility at all**, and the standing decision
+  above does not settle it: **should an address be typeable in decimal?** If
+  yes, this item goes and `id()`'s doc comment should say the fallback is an
+  input convenience rather than a legacy spelling - which is what made it look
+  like weight. If no, the fallback goes and `AddressField` needs a way to pick a
+  strip rather than spell one. **Not started, pending that answer**, and the
+  seven tests across `control.rs`, `address_field.rs` and `surface_view.rs` that
+  type decimal ids are the size of the change either way.
 
   **Not in scope:** `channel_from`'s plain-decimal parsing of `from` and `to`.
   That is the current format for a channel number, not an id spelling.
