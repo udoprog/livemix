@@ -8,6 +8,7 @@ use api::TutorialConfig;
 use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
+use crate::components::{Choice, Select, col_with, row_with};
 use crate::ctx::use_ctx;
 use crate::help::{self, Page};
 use crate::l10n::L10n;
@@ -199,6 +200,34 @@ pub(crate) fn Help(props: &Props) -> Html {
             })
         };
 
+        let walk = html! {
+            <span class="segmented">
+                <span class="help-hits fill" data-test="help-hits">{reading}</span>
+
+                <button
+                    type="button"
+                    class={classes!("btn", hits.is_empty().then_some("disabled"))}
+                    data-test="help-previous"
+                    disabled={hits.is_empty()}
+                    onclick={jump(at.checked_sub(1).unwrap_or(hits.len().saturating_sub(1)))}
+                    title={l10n.text("help-previous")}
+                >
+                    <icon name="arrow-up" />
+                </button>
+
+                <button
+                    type="button"
+                    class={classes!("btn", hits.is_empty().then_some("disabled"))}
+                    data-test="help-forward"
+                    disabled={hits.is_empty()}
+                    onclick={jump(if hits.is_empty() { 0 } else { (at + 1) % hits.len() })}
+                    title={l10n.text("help-forward")}
+                >
+                    <icon name="arrow-down" />
+                </button>
+            </span>
+        };
+
         html! {
             <help-search>
                 <span class="segmented">
@@ -225,60 +254,41 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </button>
                 </span>
 
-                <span class="columns">
-                    <span class="segmented">
-                        <span class="help-hits fill" data-test="help-hits">{reading}</span>
-
-                        <button
-                            type="button"
-                            class={classes!("btn", hits.is_empty().then_some("disabled"))}
-                            data-test="help-previous"
-                            disabled={hits.is_empty()}
-                            onclick={jump(at.checked_sub(1).unwrap_or(hits.len().saturating_sub(1)))}
-                            title={l10n.text("help-previous")}
-                        >
-                            <icon name="arrow-up" />
-                        </button>
-
-                        <button
-                            type="button"
-                            class={classes!("btn", hits.is_empty().then_some("disabled"))}
-                            data-test="help-forward"
-                            disabled={hits.is_empty()}
-                            onclick={jump(if hits.is_empty() { 0 } else { (at + 1) % hits.len() })}
-                            title={l10n.text("help-forward")}
-                        >
-                            <icon name="arrow-down" />
-                        </button>
-                    </span>
-                </span>
+                {row_with(classes!("center"), [walk])}
             </help-search>
         }
     });
 
     let rail = props.asked.then(|| {
-        let rows = pages.iter().enumerate().map(|(n, entry)| {
-            let onclick = turn(n);
+        let options = pages
+            .iter()
+            .enumerate()
+            .map(|(n, entry)| {
+                Choice::new(n, entry.title.clone())
+                    .key(entry.id.clone())
+                    .glyph(html! {
+                        <icon
+                            name={entry.kind.icon()} class="menu-glyph"
+                            aria-hidden="true"
+                        />
+                    })
+            })
+            .collect::<Vec<_>>();
 
-            html! {
-                <button
-                    type="button"
-                    class={classes!("help-page", (n == index).then_some("active"))}
-                    data-test="help-page"
-                    data-page={entry.id.clone()}
-                    aria-pressed={(n == index).to_string()}
-                    {onclick}
-                >
-                    <icon
-                        name={entry.kind.icon()} class="help-page-glyph"
-                        aria-hidden="true"
-                    />
-                    <span class="fill">{entry.title.clone()}</span>
-                </button>
-            }
-        });
+        let onchange = {
+            let at = at.clone();
+            Callback::from(move |to: usize| at.set(to))
+        };
 
-        html! { <help-rail data-test="help-rail">{ for rows }</help-rail> }
+        html! {
+            <Select<usize>
+                current={index}
+                {options}
+                prompt={l10n.text("help-page")}
+                test="help-rail"
+                {onchange}
+            />
+        }
     });
 
     let pager = (!props.asked && pages.len() > 1).then(|| {
@@ -325,16 +335,16 @@ pub(crate) fn Help(props: &Props) -> Html {
     portal.draw(html! {
         <help-overlay data-test="help" data-asked={props.asked.to_string()}>
             <help-panel class={classes!(props.asked.then_some("help-manual"))}>
-                <header class="columns">
+                <header>
                     <icon
                         name={page.kind.icon()} class="help-header-glyph"
                         aria-hidden="true"
                     />
 
-                    <div class="rows fill">
-                        <h2 data-test="help-title">{page.title.clone()}</h2>
-                        <p class="form-hint">{l10n.text(page.kind.key())}</p>
-                    </div>
+                    {col_with(classes!("fill"), [
+                        html! { <h2 data-test="help-title">{page.title.clone()}</h2> },
+                        html! { <p class="form-hint">{l10n.text(page.kind.key())}</p> },
+                    ])}
 
                     <button
                         type="button"
@@ -360,7 +370,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </help-body>
                 </help-content>
 
-                <footer class="columns">
+                <footer>
                     {pager}
 
                     <span class="fill" />

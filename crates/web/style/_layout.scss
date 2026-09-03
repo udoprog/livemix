@@ -30,11 +30,11 @@ column.gap-none {
     gap: 0;
 }
 
-row.wrap {
-    flex-wrap: wrap;
-}
-
 row.center,
 column.center {
     align-items: center;
+}
+
+row.wrap {
+    flex-wrap: wrap;
 }

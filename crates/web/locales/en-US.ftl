@@ -1905,6 +1905,7 @@ tracks-source-buses = Buses
 help-heading = Getting started
 help-hint-heading = What's new
 help-reference-heading = Manual
+help-page = Page
 help-done = Don't show this again
 help-later = Close
 help-back = The page before this one

@@ -108,10 +108,17 @@ pub async fn the_introduction_can_be_asked_for_again(
     Ok(())
 }
 
-/// The rail down the side of the manual, and one page in it.
+/// The rail down the side of the manual, which is one button saying which page
+/// is open, and the pages behind it. A `Select`'s answers only exist while it is
+/// open, so a count of them opens the button first.
 const RAIL: &str = "[data-test='help-rail']";
-const PAGES: &str = "[data-test='help-page']";
-const PAGE: &str = "[data-test='help-page'][data-page='port-matching']";
+const PAGES: &str = "[data-test='select-option']";
+const PAGE: &str = "[data-test='select-option'][data-choice='port-matching']";
+
+/// Turn the manual to one page: open the rail, and press that page's answer.
+async fn turn_to(driver: &TestDriver, page: &str) -> Result<()> {
+    driver.choose("help-rail", page).await
+}
 
 /// A link written from one page of the manual to another.
 const LINK: &str = "[data-test='help-body'] a.help-link";
@@ -134,24 +141,27 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
 
     driver.wait_count(RAIL, 1).await?;
+    driver.wait_texts(TITLE, ["Welcome to livemix"]).await?;
+
+    driver.press_nth(RAIL, 0).await?;
+
+    driver
+        .wait_until("the rail to open on its pages", async || {
+            Ok(!driver.find_all(By::Css(PAGES)).await?.is_empty())
+        })
+        .await?;
 
     let pages = driver.find_all(By::Css(PAGES)).await?;
     ensure!(
         pages.len() > 1,
-        "the manual is one page: {} in the rail",
+        "the manual is one page: {} behind the rail",
         pages.len()
     );
 
-    driver.wait_texts(TITLE, ["Welcome to livemix"]).await?;
-
-    driver.find_one_by(PAGE).await?.click().await?;
+    driver.press_nth(PAGE, 0).await?;
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='mixer']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "mixer").await?;
     driver.wait_texts(TITLE, ["The mixer"]).await?;
 
     driver.snapshot("help-manual").await?;
@@ -237,19 +247,11 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
 
     driver.wait_count(CURRENT, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='mixer']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "mixer").await?;
 
     driver.wait_texts(TITLE, ["The mixer"]).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
@@ -313,11 +315,7 @@ pub async fn a_demo_in_the_manual_is_the_real_control(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='mixer']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "mixer").await?;
 
     driver.wait_texts(TITLE, ["The mixer"]).await?;
     driver.wait_count(DEMO, 1).await?;
@@ -360,11 +358,7 @@ pub async fn a_rule_can_be_written_in_the_manual(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
@@ -442,11 +436,7 @@ pub async fn the_inspector_is_narrowed_by_a_rule(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
     driver.wait_count(&field, 1).await?;
@@ -518,11 +508,7 @@ pub async fn a_rule_tried_in_the_inspector_is_given_to_a_channel(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
     driver.wait_count(&wire, 1).await?;
@@ -583,11 +569,7 @@ pub async fn the_matrix_reaches_the_inspector_by_a_rule(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver.wait_count(&ellipsis, 4).await?;
     driver.press_nth(&ellipsis, 0).await?;
@@ -680,11 +662,7 @@ pub async fn the_matrix_offers_to_adopt_a_link_somebody_else_made(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
@@ -725,11 +703,7 @@ pub async fn a_port_is_one_column_of_the_matrix_until_it_is_opened(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
@@ -781,11 +755,7 @@ pub async fn a_node_is_one_row_of_the_matrix_until_it_is_opened(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
@@ -854,11 +824,7 @@ pub async fn a_demo_has_something_going_through_it(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
@@ -904,11 +870,7 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver
         .wait_until("the matrix demo's nodes", async || {
@@ -994,11 +956,7 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='port-matching']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "port-matching").await?;
 
     driver.wait_count(DEMO_ROW, 4).await?;
     driver.wait_count(ACTS, 4).await?;
@@ -1116,11 +1074,7 @@ pub async fn a_midi_channel_in_the_manual_is_metered_as_midi(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='midi']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "midi").await?;
 
     driver.wait_texts(TITLE, ["MIDI"]).await?;
     driver.wait_count(MIDI_DEMO, 1).await?;
@@ -1177,11 +1131,7 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    driver
-        .find_one_by("[data-test='help-page'][data-page='mixer']")
-        .await?
-        .click()
-        .await?;
+    turn_to(driver, "mixer").await?;
 
     driver.wait_texts(TITLE, ["The mixer"]).await?;
     driver.wait_count(SOLO_DEMO, 1).await?;

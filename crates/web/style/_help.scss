@@ -32,6 +32,7 @@ help-panel {
     @include raised($lifted: true);
 
     > header {
+        display: flex;
         align-items: flex-start;
         gap: $text-gap;
 
@@ -42,6 +43,7 @@ help-panel {
     }
 
     > footer {
+        display: flex;
         align-items: center;
         gap: $padding;
     }
@@ -53,11 +55,6 @@ help-search {
     flex: 0 0 auto;
     gap: $padding-sm;
     min-width: 0;
-
-    > .columns {
-        align-items: center;
-        gap: $text-gap-sm;
-    }
 
     .input-text {
         min-width: 0;
@@ -110,42 +107,9 @@ help-nav {
     gap: $padding;
     width: 13rem;
     min-height: 0;
-}
 
-help-rail {
-    display: flex;
-    flex-direction: column;
-    flex: 0 1 auto;
-    gap: $padding-xs;
-    min-height: 0;
-    overflow-y: auto;
-}
-
-.help-page {
-    @include bare-button;
-    @include control-height(min-height);
-
-    display: flex;
-    align-items: center;
-    gap: $text-gap;
-
-    padding: $padding-sm $padding;
-    border-radius: $border-radius;
-    color: $hint-color;
-    text-align: left;
-
-    > .fill {
-        @include truncate;
-    }
-
-    &:hover {
-        background: $hover-color;
-        color: $text-color;
-    }
-
-    &.active {
-        background: $hover-background-color;
-        color: $link-color;
+    > .btn.value-select {
+        flex: 0 0 auto;
     }
 }
 
