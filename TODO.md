@@ -59,31 +59,21 @@ and a controller speaks **one protocol** - which is settled and written into
 
 ## Operational - the user's to settle
 
-- **Two of the user's own branches are still standing, and one is a live
-  question.** Found 2026-09-02, checked again 2026-09-03. Both read **2 ahead,
-  207 behind**, so whatever is done with either is a replay onto a tree that has
-  moved a long way, not a merge.
+- **Two of the user's own branches want deleting**, decided 2026-09-03. Neither
+  is merged and neither is wanted: `worktree-cut-tool` is the earlier draft of
+  the razor that landed on 30 August as `c9c8e5ed`, and `worktree-routing-tweaks`
+  is two commits at 2 ahead and 207 behind, which is a rewrite rather than a
+  merge. The commands are the user's to run:
 
-  - **`worktree-routing-tweaks` is the question.** Two commits - *Say what a line
-    carries, and reach a rule from the line it holds*, *Stand a turned line's
-    press at the foot of its band* - and it conflicts in `routing.rs` and
-    `en-US.ftl`, which is a single-writer file. **Read 2026-09-02, and the
-    collision is positional rather than semantic**: the branch adds
-    `toolbar-rules`, `window-rules-device`, `routing-line-rules` and
-    `routing-line-rules-device` and removes the four `routing-empty*` strings and
-    `graph-carried`, none of which the sends and feeds work touched, and its
-    `routing.rs` work is in `probes`, `Line` and the `Component for Routing`
-    impl, which that work mostly read rather than wrote. Two writers in one file,
-    not two edits to one string. **Whether it is finished, abandoned or still in
-    progress is the user's to say.**
-  - **`worktree-cut-tool` is settled: superseded, and it wants deleting rather
-    than merging.** Agreed with the user 2026-09-02. Its two commits are dated
-    **29 August**; main's razor arrived **30 August** as `c9c8e5ed`, *"Show where
-    the razor would cut while it is being aimed"*, which previews the cut while
-    aiming. The branch is the earlier draft of work that was subsequently
-    finished and landed.
+      git branch -D worktree-cut-tool
+      git branch -D worktree-routing-tweaks
 
-  **The lesson from mapping its conflicts, which was wasted effort**:
+  Both stay recoverable through the reflog. Their tips are recorded here so they
+  can be found afterwards without one: `worktree-routing-tweaks` carries *Say
+  what a line carries, and reach a rule from the line it holds* and *Stand a
+  turned line's press at the foot of its band*.
+
+  **The lesson from mapping the conflicts, which was wasted effort**:
   `git diff main...branch` (three dots) shows what happened *on the branch since
   it diverged*, so the razor read as something the branch **added**. Both sides
   had it. `git diff main..branch` (two dots) would have shown that at once.
@@ -145,15 +135,11 @@ and a controller speaks **one protocol** - which is settled and written into
   the control would quietly do nothing.
 - **A browser profile over a metering desk, before any more frame work.** What
   is left of the frame work wants it: the per-bar values `rta.rs` builds every
-  frame are a
-  rewrite of how the spectrum is drawn, and `settings.rs` and `dsp.rs` top the
-  allocation counts while not being on the frame at all. Neither is worth doing
-  on a reading. **Two questions the profile answers**: whether the analyser costs
-  anything at a desk's usual size, and whether a window's redraw shows up at all
-  beside the meters. A related one that is the user's rather than the profile's:
-  rounding a meter's `cover` and `peak` would shorten the strings and cut how
-  often the attribute changes at all, but it changes what is drawn, and a meter's
-  smoothness is the sort of thing a person notices and nobody wrote down.
+  frame are a rewrite of how the spectrum is drawn, and `settings.rs` and
+  `dsp.rs` top the allocation counts while not being on the frame at all.
+  Neither is worth doing on a reading. **Two questions the profile answers**:
+  whether the analyser costs anything at a desk's usual size, and whether a
+  window's redraw shows up at all beside the meters.
 
 - **The measurement, owed to the user.** Two machines carrying MIDI over a link
   on a real network, long enough that the drift is a number rather than a guess:

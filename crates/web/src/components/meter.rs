@@ -465,10 +465,10 @@ impl Component for Meter {
                 data-channel={self.channel.clone()}
                 data-level={(bar.round() as i32).to_string()}
             >
-                <section class="meter-cover" style={format!("height: {cover}%")}></section>
+                <section class="meter-cover" style={format!("height: {cover:.1}%")}></section>
 
                 if let Some(peak) = peak {
-                    <section class="meter-peak" style={format!("bottom: {peak}%")}></section>
+                    <section class="meter-peak" style={format!("bottom: {peak:.1}%")}></section>
                 }
             </section>
         }
@@ -576,10 +576,10 @@ impl Component for LineMeter {
                 data-midi={said(ctx.props().midi)}
                 data-channel={self.channel.clone()}
                 data-level={(bar.round() as i32).to_string()}>
-                <section class="cover" style={format!("left: {bar}%; right: 0px;")}></section>
+                <section class="cover" style={format!("left: {bar:.1}%; right: 0px;")}></section>
 
                 if let Some(peak) = peak {
-                    <section class="peak" style={format!("left: {peak}%")}></section>
+                    <section class="peak" style={format!("left: {peak:.1}%")}></section>
                 }
             </line-meter>
         }
