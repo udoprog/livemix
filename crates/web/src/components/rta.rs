@@ -28,6 +28,11 @@ use crate::{Global, GlobalSamples};
 const VB_W: f64 = 1000.0;
 const VB_H: f64 = 300.0;
 
+/// The two extents as an attribute spells them. The grid draws a line per
+/// division on every frame, and `f64::to_string` allocates each time.
+const VB_W_TEXT: &str = "1000";
+const VB_H_TEXT: &str = "300";
+
 /// Where a trace's colour ramp turns, as a multiple of the configured headroom.
 const BAND1_OF_BAND2: f32 = 2.0;
 
@@ -1063,7 +1068,7 @@ impl Component for Rta {
             let db_grid = bars_shown.then(|| {
                 db_lines.iter().map(|&db| {
         let y = y_of(db) * span;
-        html! { <line class="rta-grid" x1="0" y1={y.to_string()} x2={VB_W.to_string()} y2={y.to_string()} /> }
+        html! { <line class="rta-grid" x1="0" y1={y.to_string()} x2={VB_W_TEXT} y2={y.to_string()} /> }
     }).collect::<Html>()
             });
 
@@ -1131,7 +1136,7 @@ impl Component for Rta {
             .iter()
             .map(|&f| {
                 let x = x_of(f);
-                html! { <line class="rta-grid" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H.to_string()} /> }
+                html! { <line class="rta-grid" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H_TEXT} /> }
             })
             .collect::<Html>();
 
@@ -1194,7 +1199,7 @@ impl Component for Rta {
                         class="rta-grid rta-plot-divide"
                         x1="0"
                         y1={floor_y.to_string()}
-                        x2={VB_W.to_string()}
+                        x2={VB_W_TEXT}
                         y2={floor_y.to_string()}
                     />
                 }
@@ -1248,7 +1253,7 @@ impl Component for Rta {
 
             let cursor = hover.map(|t| {
         let x = t * VB_W;
-        html! { <line class="rta-cursor" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H.to_string()} /> }
+        html! { <line class="rta-cursor" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H_TEXT} /> }
     });
 
             let hovered = hover.and_then(|t| {
@@ -1673,9 +1678,17 @@ mod tests {
     use super::{
         AnalyzerConfig, AnalyzerScheme, Attack, BAND1_OF_BAND2, Ballistics, BallisticsDisplay,
         DEFAULT_RANGE, Headroom, MAX_RANGE, MIN_RANGE, RANGE_CHOICES, ROW_SECONDS, Release,
-        RtaReading, RtaView, SPECTROGRAM_ROWS, Spectrogram, Viewport, analyzer_bands,
-        bands_for_width, magnitude_color, ramp_color, ramp_gradient,
+        RtaReading, RtaView, SPECTROGRAM_ROWS, Spectrogram, VB_H, VB_H_TEXT, VB_W, VB_W_TEXT,
+        Viewport, analyzer_bands, bands_for_width, magnitude_color, ramp_color, ramp_gradient,
     };
+
+    /// The written extents drift the moment somebody retunes the viewBox, and
+    /// nothing else would notice.
+    #[test]
+    fn the_written_view_box_matches_its_numbers() {
+        assert_eq!(VB_W_TEXT, VB_W.to_string());
+        assert_eq!(VB_H_TEXT, VB_H.to_string());
+    }
     use api::{PortId, SampleTarget};
 
     /// The range every assertion below that is not about the setting is written

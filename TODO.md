@@ -567,6 +567,21 @@ number does not.
   not a free win. The remaining files are unchanged and the frame-rate order
   above still holds: `rta.rs`, `tracks/takes.rs`, `plugins.rs` next.
 
+  **`rta.rs`'s constant half done 2026-09-03, and it is a small one.** `VB_W`
+  and `VB_H` are compile-time constants that were being stringified on four
+  sites, three of them inside the grid loops, so the analyser rebuilt "1000" and
+  "300" several times a frame. They are `VB_W_TEXT` and `VB_H_TEXT` now, with a
+  unit test asserting the written form still matches the number - a `const &str`
+  beside a `const f64` drifts silently otherwise, and nothing else in the file
+  would notice.
+
+  **The rest of `rta.rs` is left alone on purpose.** Its other thirty-odd
+  `to_string`/`format!` are per-bar and per-line values that genuinely change
+  every frame - `x`, `y`, `height`, the fill colour - and turning those into
+  anything cheaper is a rewrite of how the spectrum is drawn, which is the sort
+  of change this item says to measure first. **The constant ones were free; the
+  varying ones are the actual item and still want a profile.**
+
 - **A4. Function components rebuild every callback, and take their children
   down with them.** *(unowned, medium, the largest single view cost found)*
   Counted 2026-09-02: **47 function components, 120 `Callback::from` sites,
