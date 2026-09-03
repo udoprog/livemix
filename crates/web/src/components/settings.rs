@@ -23,8 +23,9 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, Confirm,
-    Note, NumberField, Select, Switch, TapSelect, TextInput, Toggle, form, include_current,
+    AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, Choice,
+    Confirm, Note, NumberField, Select, Switch, TapSelect, TextInput, Toggle, form,
+    include_current,
 };
 use wasm_bindgen::JsValue;
 
@@ -1649,10 +1650,12 @@ impl Settings {
                     detail={self.l10n.text("peers-hint-detail")}
                 />
 
-                <div class="banner banner-warning form-wide" data-test="peers-trust">
-                    {self.l10n.text("peers-trust")}
-                    <Help text={self.l10n.text("peers-trust-detail")} />
-                </div>
+                <Banner
+                    class="form-wide"
+                    test="peers-trust"
+                    text={self.l10n.text("peers-trust")}
+                    detail={self.l10n.text("peers-trust-detail")}
+                />
 
                 {own_key}
                 {datagrams}
