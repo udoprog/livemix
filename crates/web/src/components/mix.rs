@@ -263,7 +263,10 @@ impl Component for Mix {
                                 let (page, on_page) = self.page_of(ctx, group, &strips);
 
                                 html! {
-                                    <column class="group" key={format!("{flow}-{key}")}>
+                                    <column
+                                        class="group"
+                                        key={format!("{flow}-{key}-{}", group.to_token())}
+                                    >
                                         <h4 class="group-title">
                                             <icon
                                                 name={group.icon()}

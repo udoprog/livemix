@@ -57,7 +57,7 @@ impl Group {
     /// [`Feeding`] reuses them: this names one run of strips, and a second
     /// spelling of "the input ports" in one payload is a second thing to keep in
     /// step.
-    fn to_token(self) -> &'static str {
+    pub(crate) fn to_token(self) -> &'static str {
         match self {
             Group::Ports(Direction::Input) => "pi",
             Group::Ports(Direction::Output) => "po",
