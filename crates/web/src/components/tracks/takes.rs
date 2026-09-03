@@ -62,7 +62,7 @@ impl Tracks {
                     100.0 / stacked as f64,
                 )}
                 data-test="take"
-                key={Key::from(snippet_id)}
+                key={snippet_id}
                 {onpointerdown}
                 {oncontextmenu}
                 {title}

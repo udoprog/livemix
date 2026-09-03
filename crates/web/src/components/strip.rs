@@ -1,10 +1,11 @@
 //! One strip of the mixing surface, and the whole of what one is.
 
+use core::fmt;
+
 use api::{
     BusId, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget, Direction,
     Insertion, PluginId, PluginKind, Polarity, PortId, Signal, Style, Transfer,
 };
-
 use yew::prelude::*;
 
 use crate::Global;
@@ -43,20 +44,20 @@ pub(crate) enum StripTarget {
 }
 
 /// Which way along a route a strip is looking.
-///
-/// Named for the signal's own direction, not for either button that opens a
-/// mixer of it. Before the Sends/Feeds rename this matched both: `Sends` (out)
-/// was reached from a button reading "Feeds", `Receives` (in) from one reading
-/// "Fed by" - neither read as its own variant's name, but neither read as the
-/// other's either. Now `Receives` is reached from a button that reads "Feeds",
-/// which does collide with the sibling variant's name. Left as-is on purpose:
-/// this enum names a direction of audio flow, which does not change if the
-/// button wording does again, and renaming it to chase the current label would
-/// only trade a known mismatch for the next one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Flow {
     Sends,
     Receives,
+}
+
+impl fmt::Display for Flow {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Flow::Sends => write!(f, "sends"),
+            Flow::Receives => write!(f, "receives"),
+        }
+    }
 }
 
 impl StripTarget {

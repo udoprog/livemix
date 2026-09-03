@@ -406,7 +406,7 @@ impl Tracks {
             .collect::<Html>();
 
         html! {
-            <section class={lane_class} {style} data-test="lane" key={Key::from(track_id)}>
+            <section class={lane_class} {style} data-test="lane" key={track_id}>
                 <section
                     ref={head_anchor}
                     class={head_class}

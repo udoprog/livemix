@@ -238,7 +238,7 @@ impl Component for Mix {
                         let (page, on_page) = self.page_of(ctx, group, &strips);
 
                         Some(html! {
-                            <group>
+                            <group key="connects">
                                 <h4 class="group-title">
                                     <icon
                                         name={Group::Dcas.icon()}
@@ -263,7 +263,7 @@ impl Component for Mix {
                                 let (page, on_page) = self.page_of(ctx, group, &strips);
 
                                 html! {
-                                    <group>
+                                    <group key={format!("{flow}-{key}")}>
                                         <h4 class="group-title">
                                             <icon
                                                 name={group.icon()}
@@ -309,7 +309,7 @@ impl Component for Mix {
             let (page, on_page) = self.page_of(ctx, group, &of_direction);
 
             Some(html! {
-                <group>
+                <group key={format!("ports-{direction}")}>
                     <h4 class="group-title">
                         <icon name={group.icon()} aria-hidden="true" />
                         <span class="group-name">{direction.long()}</span>
@@ -360,7 +360,7 @@ impl Component for Mix {
 
         if config.show_buses || !bus_group.is_empty() {
             inner.push(html! {
-                <group>
+                <group key="buses">
                     <h4 class="group-title">
                         <icon name={Group::Buses.icon()} aria-hidden="true" />
                         <span class="group-name">{self.l10n.text("mix-group-buses")}</span>
@@ -389,7 +389,7 @@ impl Component for Mix {
 
             if !shown_dcas.is_empty() || editing {
                 inner.push(html! {
-                    <group>
+                    <group key="dcas">
                         <h4 class="group-title">
                             <icon name={Group::Dcas.icon()} aria-hidden="true" />
                             <span class="group-name">{self.l10n.text("mix-group-dcas")}</span>

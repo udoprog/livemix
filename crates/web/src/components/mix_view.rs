@@ -1,5 +1,7 @@
 //! What the mixers are showing, and which of them may be rearranged.
 
+use core::fmt;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -273,6 +275,17 @@ impl StripKey {
             "dca" => StripKey::Dca(DcaId::new(raw)),
             _ => return None,
         })
+    }
+}
+
+impl fmt::Display for StripKey {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StripKey::Port(direction, id) => write!(f, "{direction}-{id}"),
+            StripKey::Bus(id) => write!(f, "bus-{id}"),
+            StripKey::Dca(id) => write!(f, "dca-{id}"),
+        }
     }
 }
 
