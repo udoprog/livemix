@@ -4430,6 +4430,15 @@ impl Global {
         );
     }
 
+    /// Bring one back onto a lane of its own.
+    #[inline]
+    pub(crate) fn restore_retired_take(&self, file: String) {
+        self.send(
+            Message::UpdatingConfig,
+            api::RestoreRetiredTakeRequest { file },
+        );
+    }
+
     /// Remove every one of them.
     #[inline]
     pub(crate) fn remove_retired_takes(&self) {

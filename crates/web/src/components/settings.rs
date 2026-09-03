@@ -178,6 +178,7 @@ pub(crate) enum Msg {
     RetiredTakes(Rc<Vec<api::RetiredTake>>, Rc<str>),
     ArmRemoveRetired(Option<RetiredTarget>),
     RemoveRetired(RetiredTarget),
+    RestoreRetired(String),
 }
 
 /// Which of the set-aside takes a removal is about.
@@ -804,6 +805,11 @@ impl Component for Settings {
             }
             Msg::ArmRemoveRetired(target) => {
                 self.confirm_retired = target;
+                true
+            }
+            Msg::RestoreRetired(file) => {
+                self.global.restore_retired_take(file);
+                self.ask_retired(ctx);
                 true
             }
             Msg::RemoveRetired(target) => {
@@ -2196,6 +2202,11 @@ impl Settings {
                 })
             };
 
+            let restore = {
+                let file = file.clone();
+                link.callback(move |_: MouseEvent| Msg::RestoreRetired(file.clone()))
+            };
+
             html! {
                 <div class="entity-row" data-test="retired-row">
                     <span class="entity-name" title={take.file.clone()}>
@@ -2223,6 +2234,16 @@ impl Settings {
                     <span class="entity-cell" data-test="retired-size">{size(take.bytes)}</span>
 
                     <span class="entity-actions">
+                        <button
+                            type="button"
+                            class="entity-action"
+                            data-test="retired-restore"
+                            title={self.l10n.text("retired-restore-action")}
+                            onclick={restore}
+                        >
+                            <span class="icon arrow-uturn-left" />
+                        </button>
+
                         <button
                             type="button"
                             class="entity-action"

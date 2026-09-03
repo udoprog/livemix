@@ -1172,7 +1172,10 @@ impl Session {
 
         let app = livemix::testing::seeded(listener, db, |storage| {
             if setup.retired {
-                let _ = storage.write(&livemix::testing::retired_path(Self::RETIRED), &[0; 64]);
+                let _ = storage.write(
+                    &livemix::testing::retired_path(Self::RETIRED),
+                    &Self::wav(44_100, 4_410),
+                );
             }
         })
         .without_audio()
@@ -1589,8 +1592,10 @@ impl Session {
     }
 
     /// Write a 16-bit mono WAV of `frames` frames somewhere the *browser* can
-    /// open it, and answer where it landed.
-    pub fn write_wav(&self, name: &str, rate: u32, frames: u32) -> Result<std::path::PathBuf> {
+    /// **One second of 16-bit mono, as bytes.** A take a test can hand to livemix
+    /// has to be a readable WAV: what is set aside is a recording, and putting
+    /// one back reads it.
+    fn wav(rate: u32, frames: u32) -> Vec<u8> {
         let bytes = 2 * frames;
 
         let mut wav = Vec::with_capacity(44 + bytes as usize);
@@ -1611,6 +1616,13 @@ impl Session {
             let sample = ((n % 2_000) as i32 * 16 - 16_000) as i16;
             wav.extend_from_slice(&sample.to_le_bytes());
         }
+
+        wav
+    }
+
+    /// open it, and answer where it landed.
+    pub fn write_wav(&self, name: &str, rate: u32, frames: u32) -> Result<std::path::PathBuf> {
+        let wav = Self::wav(rate, frames);
 
         if self.fixtures.get().is_none() {
             let _ = self.fixtures.set(tempfile::tempdir()?);

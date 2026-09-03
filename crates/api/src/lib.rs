@@ -709,6 +709,12 @@ api::define! {
         type Response<'de> = RetiredTakesResponse;
     }
 
+    pub type RestoreRetiredTake;
+    impl Endpoint for RestoreRetiredTake {
+        impl Request for RestoreRetiredTakeRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type RemoveRetiredTake;
     impl Endpoint for RemoveRetiredTake {
         impl Request for RemoveRetiredTakeRequest;

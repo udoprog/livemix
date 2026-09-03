@@ -2249,6 +2249,42 @@ impl ws::Handler for MyHandler {
                     takes,
                 });
             }
+            api::Request::RestoreRetiredTake => {
+                let Some(request) = incoming.read::<api::RestoreRetiredTakeRequest>() else {
+                    return Ok(());
+                };
+
+                let files = shared.track_files();
+
+                if files.is_unset() {
+                    outgoing.write(api::Empty);
+                    return Ok(());
+                }
+
+                let directory = files.directory().to_owned();
+                let storage = files.storage.clone();
+                let file = request.file.to_owned();
+
+                let recording_id = api::RecordingId::random();
+                let started = crate::tracks::file::now_millis();
+                let stem = crate::tracks::file::stem(started, recording_id);
+
+                let taken = files.clone();
+
+                let imported = blocking::spawn("restore-retired-take", move || {
+                    let bytes = crate::tracks::retired::take_back(&*storage, &directory, &file)?;
+                    crate::tracks::import::store(&taken, &stem, &bytes)
+                })
+                .await??;
+
+                let Some(track_id) = shared.add_track(None, api::Insertion::PostFader) else {
+                    outgoing.write(api::Empty);
+                    return Ok(());
+                };
+
+                shared.import_recording(recording_id, track_id, 0, &imported, started);
+                outgoing.write(api::Empty);
+            }
             api::Request::RemoveRetiredTake => {
                 let Some(request) = incoming.read::<api::RemoveRetiredTakeRequest>() else {
                     return Ok(());

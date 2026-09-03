@@ -972,10 +972,37 @@ done and would be cheap to pick up.
   the code they fix - each test fails with its own fix reverted. `cargo test -p
   livemix` is 613 passed, 0 failed.
 
-  **What is left of D5 is the judgement, not the code.** Every path into the
-  list is covered and the list is undo-independent, so the lifetime is no longer
-  a history depth; `RetiredReason` is still a single `Unnamed` variant, and see
-  *New tasks* for why filling it in is not obviously right.
+  **Third slice, and the one the decision actually asked for: a set-aside take
+  can be put back, 2026-09-03.** The chosen shape was argued for on the grounds
+  that a list of its own "gives somewhere to browse and restore from, which
+  neither of the other shapes does" - and only browsing and removing had been
+  built, so the list was a record of what went rather than a way back. There is a
+  `RestoreRetiredTake` request now, a press on each row, and
+  `retired::take_back`.
+
+  **What a restore does, and why.** It reads the audio, takes the set-aside copy
+  and its note away, writes the audio afresh under a new name, and places it on a
+  **lane of its own** at zero. Three choices worth naming: the audio is rewritten
+  rather than moved, so a restore that fails part way cannot leave the same
+  recording in the list and on a lane at once; a new lane means no take is ever
+  landed on top of another, and the person can move it where it belongs; and the
+  restored take is an ordinary take, so ordinary removal and undo apply to it
+  with nothing special about where it came from.
+
+  **The fixture was lying.** A `retired` e2e run seeded its set-aside take as 64
+  zero bytes, which is not a readable WAV - fine for a list that only ever
+  counted rows, useless the moment anything reads one. It is a real recording
+  now, built by the same writer `write_wav` uses. Guarded by
+  `settings::a_set_aside_take_is_put_back_onto_a_lane` (checked against a handler
+  that does everything but place the take, where it times out) and by
+  `retired::a_take_taken_back_leaves_the_list`, which also pins that the same
+  take cannot be taken back twice, and by
+  `a_take_taken_back_cannot_name_a_path`.
+
+  **What is left of D5 is the judgement, not the code.** Every path into the list
+  is covered, the list is undo-independent, and it now has both ways out - back
+  onto a lane, or off the disk. `RetiredReason` is still a single `Unnamed`
+  variant, and see *New tasks* for why filling it in is not obviously right.
 
   ~~`20260829T210128-5Pu2SG0o-z8.*` is deliberately left in `removed/`.~~
   **Deleted 2026-09-02 on the user's instruction** - unreferenced, and the

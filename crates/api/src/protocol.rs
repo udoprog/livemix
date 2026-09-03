@@ -2249,6 +2249,14 @@ pub struct RetiredTakesResponse {
     pub takes: Vec<RetiredTake>,
 }
 
+/// **Bring one set-aside take back**, onto a lane of its own. The audio is
+/// written afresh under a new name and the set-aside copy goes, so what comes
+/// back is an ordinary take that ordinary undo and removal apply to.
+#[derive(Debug, Encode, Decode)]
+pub struct RestoreRetiredTakeRequest {
+    pub file: String,
+}
+
 /// Remove one set-aside take from disk, for good.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveRetiredTakeRequest {

@@ -163,6 +163,41 @@ pub(crate) fn remove(storage: &dyn Storage, tracks: &Path, file_name: &str) -> R
     Ok(())
 }
 
+/// **Take one back out of the list**, answering the audio it held. The file and
+/// everything beside it leave `removed/` - what comes back onto a lane is
+/// written afresh under a name of its own, so a restore that fails part way
+/// cannot leave the same audio in both places.
+pub(crate) fn take_back(storage: &dyn Storage, tracks: &Path, file_name: &str) -> Result<Vec<u8>> {
+    let directory = directory(tracks);
+
+    let bare = Path::new(file_name);
+
+    let Some(name) = bare.file_name().and_then(|name| name.to_str()) else {
+        anyhow::bail!("a set-aside take has to be named");
+    };
+
+    if name != file_name {
+        anyhow::bail!("{file_name} is not the name of a set-aside take");
+    }
+
+    let path = directory.join(name);
+
+    let bytes = storage
+        .read(&path)
+        .with_context(|| anyhow::anyhow!("Reading {}", path.display()))?;
+
+    storage
+        .remove(&path)
+        .with_context(|| anyhow::anyhow!("Removing {}", path.display()))?;
+
+    let peaks = path.with_extension(file::PEAKS);
+    let _ = storage.remove(&peaks);
+    let _ = storage.remove(&note_path(&path));
+
+    tracing::info!(file = name, "Took a set-aside recording back");
+    Ok(bytes)
+}
+
 /// Remove every one of them.
 pub(crate) fn remove_all(storage: &dyn Storage, tracks: &Path) -> Result<()> {
     for take in list(storage, tracks)? {
@@ -209,6 +244,55 @@ mod tests {
         assert_eq!(takes[0].reason, api::RetiredReason::Unnamed);
         assert_eq!(takes[0].pass, api::RetiredPass::Startup);
         assert_eq!(takes[0].bytes, 5);
+    }
+
+    /// **What comes back leaves nothing behind.** A restore hands the audio to
+    /// the caller and empties the set-aside copy in the same breath, so the same
+    /// recording is never in the list and on a lane at once.
+    #[test]
+    fn a_take_taken_back_leaves_the_list() {
+        let memory = Memory::new();
+        let tracks = Path::new(TRACKS);
+        let path = tracks.join("one.wav");
+
+        memory.write(&path, b"audio").expect("a write");
+
+        retire(
+            &memory,
+            tracks,
+            &path,
+            api::RetiredReason::Unnamed,
+            api::RetiredPass::Startup,
+        )
+        .expect("a retirement");
+
+        let bytes = take_back(&memory, tracks, "one.wav").expect("the audio back");
+
+        assert_eq!(bytes, b"audio");
+        assert!(
+            list(&memory, tracks).expect("a listing").is_empty(),
+            "the take is on a lane and still in the list"
+        );
+
+        assert!(
+            take_back(&memory, tracks, "one.wav").is_err(),
+            "a take can be taken back twice"
+        );
+    }
+
+    /// A restore may only name a take, never a path out of the directory it is
+    /// kept in.
+    #[test]
+    fn a_take_taken_back_cannot_name_a_path() {
+        let memory = Memory::new();
+        let tracks = Path::new(TRACKS);
+
+        memory
+            .write(&directory(tracks).join("one.wav"), b"audio")
+            .expect("a write");
+
+        assert!(take_back(&memory, tracks, "../one.wav").is_err());
+        assert!(take_back(&memory, tracks, "/etc/passwd").is_err());
     }
 
     /// A take with no note is still a take: the audio is the thing being kept.

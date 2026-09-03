@@ -821,6 +821,36 @@ pub async fn the_set_aside_takes_are_listed_and_say_so_when_there_are_none(
     Ok(())
 }
 
+/// **A set-aside take can be put back**, which is the half of the list that
+/// makes it more than a record of what went: the audio comes back onto a lane of
+/// its own, and the row goes.
+#[tracing::instrument(skip_all)]
+pub async fn a_set_aside_take_is_put_back_onto_a_lane(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const RESTORE: &str = "[data-test='retired-restore']";
+    const TRACKS_ENTRY: &str = "toolbar-tracks";
+    const LANE: &str = "[data-test='lane-head']";
+    const TAKE: &str = "[data-test='take']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(RETIRED_TAB).await?.click().await?;
+
+    driver.wait_count(RETIRED_ROW, 1).await?;
+    driver.find_one_by(RESTORE).await?.click().await?;
+
+    driver.wait_count(RETIRED_ROW, 0).await?;
+    driver.wait_count(RETIRED_EMPTY, 1).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE, 1).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    Ok(())
+}
+
 /// **A desk that has set one aside lists it, and offers the press that clears
 /// the lot.** The empty word and the row are the same claim from both sides,
 /// which is what makes the count-zero half above worth asserting.
