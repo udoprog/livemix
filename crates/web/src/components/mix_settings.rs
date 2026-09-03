@@ -6,10 +6,9 @@ use api::Color;
 
 use yew::prelude::*;
 
-use crate::components::{ColorInput, MixConfig, MixView, MixViewId, TextInput};
+use crate::components::{ColorInput, MixConfig, MixView, MixViewId, TextInput, form};
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
-use crate::ui::Help;
 
 pub(crate) enum Msg {
     SetView(MixView),
@@ -100,31 +99,35 @@ impl Component for MixSettings {
 
         html! {
             <div class="form">
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-name")}
-                        <Help text={self.l10n.text("mix-name-hint")} />
-                    </label>
-                    <TextInput
-                        test="mix-name"
-                        placeholder={self.view.name_of(id, &self.l10n)}
-                        value={config.name.clone()}
-                        reset_title={self.l10n.text("mix-name-reset")}
-                        onreset={link.callback(|()| Msg::ResetName)}
-                        oninput={link.callback(Msg::SetName)} />
-                </div>
+                {form::setting(
+                    &self.l10n,
+                    "config-name",
+                    "mix-name-hint",
+                    html! {
+                        <TextInput
+                            test="mix-name"
+                            placeholder={self.view.name_of(id, &self.l10n)}
+                            value={config.name.clone()}
+                            reset_title={self.l10n.text("mix-name-reset")}
+                            onreset={link.callback(|()| Msg::ResetName)}
+                            oninput={link.callback(Msg::SetName)} />
+                    },
+                    None,
+                )}
 
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-colour")}
-                        <Help text={self.l10n.text("mix-color")} />
-                    </label>
-                    <ColorInput
-                        value={self.view.chosen_color(id)}
-                        auto={self.view.color_of(id)}
-                        title={self.l10n.text("mix-color")}
-                        onchange={link.callback(Msg::SetColor)} />
-                </div>
+                {form::setting(
+                    &self.l10n,
+                    "config-colour",
+                    "mix-color",
+                    html! {
+                        <ColorInput
+                            value={self.view.chosen_color(id)}
+                            auto={self.view.color_of(id)}
+                            title={self.l10n.text("mix-color")}
+                            onchange={link.callback(Msg::SetColor)} />
+                    },
+                    None,
+                )}
             </div>
         }
     }

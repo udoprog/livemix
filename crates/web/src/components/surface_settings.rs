@@ -6,10 +6,9 @@ use api::Color;
 
 use yew::prelude::*;
 
-use crate::components::{ColorInput, SurfaceId, SurfaceView, TextInput};
+use crate::components::{ColorInput, SurfaceId, SurfaceView, TextInput, form};
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
-use crate::ui::Help;
 
 pub(crate) enum Msg {
     SetView(SurfaceView),
@@ -90,31 +89,35 @@ impl Component for SurfaceSettings {
 
         html! {
             <div class="form">
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-name")}
-                        <Help text={self.l10n.text("surface-name-hint")} />
-                    </label>
-                    <TextInput
-                        test="surface-name"
-                        placeholder={self.view.name_of(id, &self.l10n)}
-                        value={config.name.clone()}
-                        reset_title={self.l10n.text("surface-name-reset")}
-                        onreset={link.callback(|()| Msg::ResetName)}
-                        oninput={link.callback(Msg::SetName)} />
-                </div>
+                {form::setting(
+                    &self.l10n,
+                    "config-name",
+                    "surface-name-hint",
+                    html! {
+                        <TextInput
+                            test="surface-name"
+                            placeholder={self.view.name_of(id, &self.l10n)}
+                            value={config.name.clone()}
+                            reset_title={self.l10n.text("surface-name-reset")}
+                            onreset={link.callback(|()| Msg::ResetName)}
+                            oninput={link.callback(Msg::SetName)} />
+                    },
+                    None,
+                )}
 
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-colour")}
-                        <Help text={self.l10n.text("surface-color")} />
-                    </label>
-                    <ColorInput
-                        value={self.view.chosen_color(id)}
-                        auto={self.view.color_of(id)}
-                        title={self.l10n.text("surface-color")}
-                        onchange={link.callback(Msg::SetColor)} />
-                </div>
+                {form::setting(
+                    &self.l10n,
+                    "config-colour",
+                    "surface-color",
+                    html! {
+                        <ColorInput
+                            value={self.view.chosen_color(id)}
+                            auto={self.view.color_of(id)}
+                            title={self.l10n.text("surface-color")}
+                            onchange={link.callback(Msg::SetColor)} />
+                    },
+                    None,
+                )}
             </div>
         }
     }
