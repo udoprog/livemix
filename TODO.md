@@ -910,106 +910,28 @@ done and would be cheap to pick up.
   first thing to check is whether the lane retried at all, since that now
   separates this cause from any other.
 
-- **D5. What names a retired take.** *(unowned, large, model change)* The last
-  open one of the six ways a recording could go missing. A removed take is named
-  by an undo step and by nothing else, so **its lifetime is a history depth**:
-  past `UNDO_DEPTH` (64) the step naming it falls off the end and the audio is
-  orphaned. Everything else in that audit is closed - all six now set the file
-  aside with a note rather than unlinking it, and all six say what they cost at
-  the moment they cost it, so **this is no longer data loss**; it is a model that
-  cannot express what it is being asked to.
-
-  **Decided by the user 2026-09-02: a retired-takes list of its own.** Not a
-  reference count and not undo steps pinning what they restore. So a set-aside
-  recording is named by a first-class list, independent of undo entirely -
-  anything in the list is named and safe, anything not in it is genuinely
-  unreferenced, and the lifetime stops being a history depth. That also gives
-  somewhere to browse and restore from, which neither of the other shapes does.
-
-  Two things follow that are worth settling early rather than discovering: what
-  puts an entry *into* the list (all six set-aside paths, presumably) and what
-  ever takes one *out*, since a list nothing removes from is a leak with better
-  manners. Say what you intend for both before writing the model.
-
-  **First slice landed 2026-09-02 (`a779f256`)**: a take named only by an undo
-  step is retired the moment that step falls off the history's end, under a new
-  `RetiredPass::Forgotten` shown as *Too old to undo*, instead of waiting for
-  the next sweep to find it. Of the two questions above this answers one: undo
-  eviction is a path *into* the list alongside the six set-aside paths, and
-  taking an entry *out* remains the explicit remove-from-disk action. The
-  lifetime stops being a history depth in effect rather than in model, so the
-  item stays open until that is judged done.
-
-  **Second slice landed 2026-09-03: three ways the audit's guarantee leaked,
-  all of them the same question answered three times.** *Who still names this
-  recording?* was being asked once by the sweep, once by the eviction, and once
-  by nobody:
-
-  - **`History::recordings` named only a snippet's first part.** A crossfaded
-    take is one snippet of several parts, each with a recording of its own, and
-    `recording_id()` answers for the first of them. So the sweep, which uses this
-    to decide what the history could still bring back, thought the audio under a
-    fade was unreferenced. Same in `RestoreTrack`, for every snippet on the
-    track. Guarded by `a_joined_take_names_the_recordings_under_all_of_its_parts`.
-  - **A step falling off the depth asked whether a *track* still played the
-    recording, and never asked the rest of the history.** Two takes can play one
-    recording, so removing both put two steps in the history naming it; the first
-    to fall off retired audio the second could still restore. Guarded by
-    `a_recording_a_later_step_still_names_is_kept`, which evicts them one at a
-    time and asserts the file survives the first and goes with the second.
-  - **`remember` threw away the steps ahead of the cursor without reporting
-    them.** Doing something new after an undo truncates the redo branch, which
-    kills steps exactly as the depth does, and only one of the two paths
-    reported. It reports both now. **In practice this is symmetry rather than a
-    live leak** - an undone removal has put its take back on the desk, so the
-    audio a discarded step names is being played - which is what
-    `a_step_thrown_away_keeps_what_is_back_on_the_desk` pins down, since a
-    careless version of this fix would retire it.
-
-  Note the second fix depends on the first: the "still named" set comes from
-  `History::recordings`, so an under-reporting walker would have made the new
-  check quietly wrong in exactly the crossfade case. All three checked against
-  the code they fix - each test fails with its own fix reverted. `cargo test -p
-  livemix` is 613 passed, 0 failed.
-
-  **Third slice, and the one the decision actually asked for: a set-aside take
-  can be put back, 2026-09-03.** The chosen shape was argued for on the grounds
-  that a list of its own "gives somewhere to browse and restore from, which
-  neither of the other shapes does" - and only browsing and removing had been
-  built, so the list was a record of what went rather than a way back. There is a
-  `RestoreRetiredTake` request now, a press on each row, and
-  `retired::take_back`.
-
-  **What a restore does, and why.** It reads the audio, takes the set-aside copy
-  and its note away, writes the audio afresh under a new name, and places it on a
-  **lane of its own** at zero. Three choices worth naming: the audio is rewritten
-  rather than moved, so a restore that fails part way cannot leave the same
-  recording in the list and on a lane at once; a new lane means no take is ever
-  landed on top of another, and the person can move it where it belongs; and the
-  restored take is an ordinary take, so ordinary removal and undo apply to it
-  with nothing special about where it came from.
-
-  **The fixture was lying.** A `retired` e2e run seeded its set-aside take as 64
-  zero bytes, which is not a readable WAV - fine for a list that only ever
-  counted rows, useless the moment anything reads one. It is a real recording
-  now, built by the same writer `write_wav` uses. Guarded by
-  `settings::a_set_aside_take_is_put_back_onto_a_lane` (checked against a handler
-  that does everything but place the take, where it times out) and by
-  `retired::a_take_taken_back_leaves_the_list`, which also pins that the same
-  take cannot be taken back twice, and by
-  `a_take_taken_back_cannot_name_a_path`.
-
-  **What is left of D5 is the judgement, not the code.** Every path into the list
-  is covered, the list is undo-independent, and it now has both ways out - back
-  onto a lane, or off the disk. `RetiredReason` is still a single `Unnamed`
-  variant, and see *New tasks* for why filling it in is not obviously right.
-
-  ~~`20260829T210128-5Pu2SG0o-z8.*` is deliberately left in `removed/`.~~
-  **Deleted 2026-09-02 on the user's instruction** - unreferenced, and the
-  startup pass would only set it aside again. The other recording in `removed/`
-  (`20260829T210118-Y3aaN85oOhc.*`) is untouched.
-
 ## Decisions kept, so nobody re-litigates them
+
+- **A set-aside take is named by a list of its own.** D5, finished 2026-09-03
+  and pruned. A retired recording is named by the `removed/` list and by nothing
+  else - not by a reference count, not by the undo step that could restore it -
+  so its lifetime stopped being a history depth. Every path that sets one aside
+  puts it in the list, undo eviction included; the two ways out are back onto a
+  lane of its own, or off the disk on the person's say-so.
+
+  **The lesson worth keeping is not the shape but the leak it closed.** *Who
+  still names this recording?* was being asked in three places and answered three
+  different ways - the sweep walked the history, the eviction asked only whether
+  a lane played it, and the redo branch asked nobody. Each disagreement was a way
+  for audio to be set aside while something could still bring it back, and the
+  worst of them was silent: `History::recordings` read a snippet's **first part**,
+  so the audio under a crossfade looked unreferenced. **One question wants one
+  answer**; where you find the same question asked twice, expect the two answers
+  to have drifted.
+
+  **And a fixture that is only ever counted will be nonsense.** The e2e
+  `retired` run seeded its set-aside take as 64 zero bytes, which passed every
+  test that counted rows and failed the first one that read the file.
 
 - **Where a `>` is right and where it is a trap.** C2, finished 2026-09-03.
   `crates/web/style` went from 140 child selectors to 116, and the twenty-seven
