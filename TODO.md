@@ -1168,6 +1168,19 @@ done and would be cheap to pick up.
   titlebar, or delete the class and its rule.** Until then the count-zero
   assertions here are honest about the tree even though they cannot fail.
 
+  **Why `CONFIG_CONTROL_PORT` and `CONFIG_FEEDBACK_PORT` are harder than they
+  look**, checked 2026-09-03 so the next attempt does not start where this one
+  did. They are `channel[data-test='config-controller-control']` and the
+  feedback twin, and the `<Channel>` in `config.rs`'s `port_row` is drawn only
+  when **both** the port exists *and* its joined-nodes list is non-empty
+  (`config.rs:611`). Pressing *add control* makes the port but joins nothing to
+  it, so the row stays a `<span>` and the count stays 0 - which is what
+  `CONFIG_FEEDBACK_NONE`, the same `data-test` on a `span`, is for. The pair is
+  well designed; it just means the positive case needs a MIDI device actually
+  joined to the controller's port, not merely a port assigned. That is the
+  `Session::KEYS` machinery `midi.rs` uses, so it is reachable - it is simply a
+  new test rather than two lines added to an existing one.
+
 ## Decisions kept, so nobody re-litigates them
 
 - **A press on something that cannot take focus raises no `blur`.** D18, closed
