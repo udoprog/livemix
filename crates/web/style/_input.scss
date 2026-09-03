@@ -375,6 +375,42 @@ toggle.toggle-bar {
     padding: 0 $padding;
 }
 
+inline-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+
+    height: 1.75em;
+    aspect-ratio: 1;
+    border-radius: $border-radius-sm;
+    color: inherit;
+    cursor: pointer;
+    user-select: none;
+    opacity: 0.6;
+
+    @include pressable;
+
+    icon {
+        height: 70%;
+        --icon-color: currentColor;
+    }
+
+    &:hover,
+    &[aria-pressed='true'] {
+        opacity: 1;
+    }
+
+    &[aria-disabled='true'] {
+        opacity: 0.25;
+        cursor: default;
+
+        &:hover {
+            opacity: 0.25;
+        }
+    }
+}
+
 .cycle {
     min-width: 0;
     padding: $padding-xs $padding-sm;

@@ -189,6 +189,9 @@ pub(crate) use self::switch::Switch;
 mod toggle;
 pub(crate) use self::toggle::Toggle;
 
+mod inline_toggle;
+pub(crate) use self::inline_toggle::InlineToggle;
+
 mod select;
 pub(crate) use self::select::{Choice, Face, Select, choices, include_current};
 

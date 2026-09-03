@@ -2214,14 +2214,6 @@ impl Component for Strip {
                     oncontextmenu={presses.menu.clone()}
                     data_test="strip-menu"
                 >
-                    if look.feeds.is_some() {
-                        <icon name="arrow-down-circle" style={look.style.icon_style()} />
-                    }
-
-                    if look.midi {
-                        <icon name="musical-note" style={look.style.icon_style()} />
-                    }
-
                     <span style={name_length(&name)}>{name.clone()}</span>
                 </Channel>
             }

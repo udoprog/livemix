@@ -545,11 +545,11 @@ impl Mix {
                 let dcas = self.global.dcas().borrow();
 
                 dcas.get(&dca_id)
-                    .map(|dca| ("mix-showing-connect", dca.name.clone(), dca.style))
+                    .map(|dca| ("mix-showing-connects", dca.name.clone(), dca.style))
             }
             Feeding::Routes(key, flow) => self.route_head(key).map(|(name, _, style)| {
                 let label = match flow {
-                    Flow::Receives => "mix-showing-receives",
+                    Flow::Receives => "mix-showing-feeds",
                     Flow::Sends => "mix-showing-sends",
                 };
 
@@ -575,7 +575,7 @@ impl Mix {
                     title={self.l10n.text("mix-showing-all-hint")}
                     {onclick}
                 >
-                    <icon name="eye" aria-hidden="true" />
+                    <icon name="eye" class="toggle-glyph" aria-hidden="true" />
                     <span class="matrix-filter-name">{self.l10n.text("mix-showing-all-name")}</span>
                 </Toggle>
             }

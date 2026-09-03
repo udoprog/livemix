@@ -13,8 +13,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
-    ConfigTarget, Confirm, LineMeter, LinkToggle, Meter, PluginOutsWatch, SampleSource, Toggle,
-    controllers, nodes,
+    ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, PluginOutsWatch,
+    SampleSource, Toggle, controllers, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -447,8 +447,8 @@ fn drift(axis: RoutingAxis) -> &'static str {
 
 fn ellipsis_void(fixed: bool) -> Html {
     html! {
-        <span
-            class={classes!("matrix-open", fixed.then_some("matrix-open-fixed"))}
+        <inline-toggle
+            class={classes!(fixed.then_some("matrix-open-fixed"))}
             aria-hidden="true"
         />
     }
@@ -2244,26 +2244,26 @@ impl Routing {
                 {title}
                 onclick={link.callback(move |_: MouseEvent| Msg::ShowEffect(host, plugin))}
             >
-                <Toggle
-                    class="chain-power run-effect-power"
+                <InlineToggle
+                    class="chain-power"
                     test="routing-power"
                     control={engaged.to_string()}
                     pressed={enabled}
                     onclick={power}
                 >
                     <icon name="power" />
-                </Toggle>
+                </InlineToggle>
                 <span class="name run-effect-name">{label.to_owned()}</span>
                 if controls {
-                    <Toggle
-                        class={classes!("chain-power", "run-effect-power")}
+                    <InlineToggle
+                        class="chain-power"
                         test="routing-in-chain"
                         pressed={in_chain}
                         title={self.l10n.text("routing-in-chain-hint")}
                         onclick={chain}
                     >
                         <icon name={if in_chain { "link" } else { "arrow-turn-down-right" }} />
-                    </Toggle>
+                    </InlineToggle>
                 }
             </run-band>
         }
@@ -2290,16 +2290,15 @@ impl Routing {
         });
 
         html! {
-            <button
-                type="button"
-                class={classes!("matrix-open", fixed.then_some("matrix-open-fixed"))}
-                data-test="routing-line-menu"
-                data-live="true"
+            <InlineToggle
+                class={classes!(fixed.then_some("matrix-open-fixed"))}
+                test="routing-line-menu"
+                live=true
                 title={line.label.clone()}
                 {onclick}
             >
-                <icon name="ellipsis-horizontal" class="matrix-open-icon" />
-            </button>
+                <icon name="ellipsis-horizontal" />
+            </InlineToggle>
         }
     }
 
@@ -2558,8 +2557,7 @@ impl Routing {
         let (icon, title) = what.look(open);
 
         html! {
-            <Toggle
-                class="matrix-open"
+            <InlineToggle
                 test={what.test()}
                 pressed={open}
                 aria_disabled={empty}
@@ -2569,7 +2567,7 @@ impl Routing {
                 })}
             >
                 <icon name={icon} />
-            </Toggle>
+            </InlineToggle>
         }
     }
 

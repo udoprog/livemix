@@ -295,10 +295,10 @@ impl WindowManager {
 
         let title = tabs.is_none().then(|| {
             html! {
-                <>
+                <span class="window-title-lone">
                     {self.window_icon(kind)}
                     <span class="window-title-text">{self.window_title(kind)}</span>
-                </>
+                </span>
             }
         });
 

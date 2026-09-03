@@ -194,6 +194,17 @@
     background: $sunken-color;
 }
 
+.window-title-lone {
+    display: flex;
+    align-items: center;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: $text-gap-sm;
+
+    height: $title-height;
+    padding: 0 $padding;
+}
+
 .window-title-text {
     flex: 1;
     color: $heading-color;

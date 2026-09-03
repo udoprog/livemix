@@ -442,7 +442,7 @@ mod tests {
             "strip-receives-show",
             "strip-receives-none",
             "window-mix-receives",
-            "mix-showing-receives",
+            "mix-showing-feeds",
             "strip-link-hint",
             "strip-unlink-hint",
         ] {

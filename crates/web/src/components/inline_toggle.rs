@@ -1,0 +1,54 @@
+//! A press that is only its glyph, standing in a row of them.
+
+use yew::prelude::*;
+
+use crate::ui::{press, said};
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct Props {
+    #[prop_or_default]
+    pub(crate) class: Classes,
+    #[prop_or_default]
+    pub(crate) pressed: Option<bool>,
+    #[prop_or_default]
+    pub(crate) test: Option<AttrValue>,
+    #[prop_or_default]
+    pub(crate) title: Option<AttrValue>,
+    #[prop_or_default]
+    pub(crate) control: Option<AttrValue>,
+    #[prop_or_default]
+    pub(crate) live: bool,
+    #[prop_or_default]
+    pub(crate) aria_disabled: bool,
+    #[prop_or_default]
+    pub(crate) onclick: Option<Callback<MouseEvent>>,
+    pub(crate) children: Html,
+}
+
+/// A `<toggle>` is dressed as a form control, and a press made of nothing but
+/// its icon has to undo that skin property by property -- which it cannot do
+/// for `min-height`, a clamp no selector outranks. This is the same protocol on
+/// an element the form rules never claim, so there is nothing to undo: the
+/// focus stop, the keyboard activation and the word for being out of play are
+/// supplied here, and the stylesheet dresses it as the glyph.
+#[function_component(InlineToggle)]
+pub(crate) fn inline_toggle(props: &Props) -> Html {
+    let live = !props.aria_disabled;
+
+    html! {
+        <inline-toggle
+            class={props.class.clone()}
+            tabindex="0"
+            data-test={props.test.clone()}
+            data-live={props.live.then(|| said(true))}
+            data-control={props.control.clone()}
+            aria-disabled={props.aria_disabled.then(|| said(true))}
+            title={props.title.clone()}
+            aria-pressed={props.pressed.map(said)}
+            onclick={props.onclick.clone().filter(|_| live)}
+            onkeydown={live.then(press)}
+        >
+            { props.children.clone() }
+        </inline-toggle>
+    }
+}

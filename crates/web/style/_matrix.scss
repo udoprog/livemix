@@ -44,7 +44,6 @@
 
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius-sm;
-    font-weight: bold;
     user-select: none;
 
     @include port-colour;
@@ -196,10 +195,6 @@ icon.matrix-filter-icon {
 
 icon.matrix-filter-act-icon {
     width: 70%;
-    height: 70%;
-}
-
-icon.matrix-open-icon {
     height: 70%;
 }
 
@@ -391,35 +386,6 @@ icon.matrix-open-icon {
 
 }
 
-.matrix-open {
-    @include bare-button;
-    @include pressable;
-
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-
-    height: 1.75em;
-    aspect-ratio: 1;
-    border-radius: $border-radius-sm;
-    opacity: 0.6;
-
-    &:hover,
-    &[aria-pressed='true'] {
-        opacity: 1;
-    }
-
-    &[aria-disabled='true'] {
-        opacity: 0.25;
-        cursor: default;
-
-        &:hover {
-            opacity: 0.25;
-        }
-    }
-}
-
 .matrix-cell.matrix-axis-cell {
     align-items: flex-end;
 }
@@ -513,12 +479,6 @@ icon.matrix-open-icon {
 
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-.chain-power.run-effect-power {
-    flex: 0 0 auto;
-    inline-size: 1.5em;
-    block-size: 1.5em;
 }
 
 .name.run-effect-name {

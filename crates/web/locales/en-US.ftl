@@ -221,9 +221,9 @@ mix-group-connect = What { $dca } connects to
 # one of these, rather than repeated in the group's own title below it: this is
 # the "you are here" line the filter bar carries, and the clear button beside
 # it is the way back.
-mix-showing-sends = Showing sends for
-mix-showing-receives = Showing feeds for
-mix-showing-connect = Showing connections for
+mix-showing-sends = Sends for
+mix-showing-feeds = Feeds for
+mix-showing-connects = Connections for
 # The switch from only the far end of a live route to every strip that could
 # take one. Worded and styled like the routing matrix's own filters, since it
 # is the same question - which strips are on show - asked over a smaller run.
@@ -428,7 +428,7 @@ control-widget-meter = Meter
 
 ## Mixer strip (strip.rs)
 
-strip-name-feeding = { $name } feeding { $bus }: the fader, mute and solo here are the send's, not { $name }'s
+strip-name-feeding = { $name } feeding { $bus }
 strip-name-drag = { " " }(drag to reorder)
 # The menu holding everything about a strip that is set once and left, so that
 # what stands in the column itself is what a hand goes to while a mix is
