@@ -681,6 +681,28 @@ number does not.
   was checked). `e2e` gained `wheel_across`, there being no way to turn a wheel
   sideways before. `cargo test -p e2e -- tracks::` is 23 passed, 0 failed.
 
+  **And a take holds its four presses, 2026-09-03.** The body, the menu and the
+  two edges were four callbacks per take per frame; they are a `TakePresses`
+  keyed by `SnippetId` now. Two details worth keeping:
+
+  - **What the press does depends on the tool**, so the map is dropped in
+    `Msg::SetTool` rather than keyed on it - a tool change is a press, not a
+    frame, and a stale entry here would cut a take that was meant to be picked
+    up. The suite already walks exactly that path:
+    `the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut` cuts, returns
+    to the hand, presses a take and asserts it is *selected* and that there are
+    still three takes.
+  - **`draggable` came off the wire.** It was `!recording` computed at render and
+    carried in `Msg::PressTake`; the view has to look the take up to draw it
+    anyway, and so does `update`, so the press stopped carrying an answer it was
+    not the one to give.
+
+  **What is left in that family is below the bar without a profile**, which the
+  item asks for before the varying half: the per-take and per-part `format!`s for
+  the boxes (they vary with zoom, scroll and drag rather than with the frame),
+  and the crossing and fade-handle callbacks in `tracks/waveform.rs`, which are
+  per crossing and there are usually none.
+
 ### Group B - structure: what only one person can work at a time
 
 The team constraint already recorded in `AGENTS.md` - `components/tracks.rs`

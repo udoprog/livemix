@@ -392,6 +392,88 @@ impl LanePresses {
     }
 }
 
+/// Every press one take needs, built once per take. What it does with a press
+/// depends on the tool, so the whole map is dropped when the tool changes -
+/// which is a press, not a frame.
+pub(crate) struct TakePresses {
+    pub(crate) press: Callback<PointerEvent>,
+    pub(crate) menu: Callback<MouseEvent>,
+    pub(crate) start: Callback<PointerEvent>,
+    pub(crate) end: Callback<PointerEvent>,
+}
+
+impl TakePresses {
+    fn new(
+        link: &html::Scope<Tracks>,
+        snippet_id: SnippetId,
+        tool: Tool,
+        ruler: &NodeRef,
+        lanes: &NodeRef,
+    ) -> Self {
+        let edge = |right: bool| {
+            let ruler = ruler.clone();
+
+            link.batch_callback(move |e: PointerEvent| {
+                if e.button() != 0 {
+                    return None;
+                }
+
+                e.stop_propagation();
+
+                if matches!(tool, Tool::Cut) {
+                    return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
+                }
+
+                if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                    let _ = target.set_pointer_capture(e.pointer_id());
+                }
+
+                Some(Msg::PressEdge {
+                    snippet: snippet_id,
+                    right,
+                    grab: fraction_of(&ruler, &e)?,
+                })
+            })
+        };
+
+        Self {
+            press: {
+                let ruler = ruler.clone();
+                let lanes = lanes.clone();
+
+                link.batch_callback(move |e: PointerEvent| {
+                    if e.button() != 0 {
+                        return None;
+                    }
+
+                    e.stop_propagation();
+
+                    if matches!(tool, Tool::Cut) {
+                        return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
+                    }
+
+                    if let Some(lanes) = lanes.cast::<web_sys::Element>() {
+                        let _ = lanes.set_pointer_capture(e.pointer_id());
+                    }
+
+                    Some(Msg::PressTake {
+                        snippet: snippet_id,
+                        grab: fraction_of(&ruler, &e)?,
+                        extend: e.ctrl_key() || e.shift_key() || e.meta_key(),
+                    })
+                })
+            },
+            menu: link.callback(move |e: MouseEvent| {
+                e.prevent_default();
+                e.stop_propagation();
+                Msg::MenuFor(Some(Aimed::of(snippet_id, &e)))
+            }),
+            start: edge(false),
+            end: edge(true),
+        }
+    }
+}
+
 /// A take's tooltip, held beside what it was built from. It is a Fluent format
 /// and two timecodes, and nothing it says moves on the meter frame.
 struct TakeTitle {
@@ -643,7 +725,6 @@ pub(crate) enum Msg {
         snippet: SnippetId,
         grab: f64,
         extend: bool,
-        draggable: bool,
     },
     PressSurface {
         at: f64,
@@ -736,6 +817,7 @@ pub(crate) struct Tracks {
     retried: HashMap<(SnippetId, usize), u32>,
     titles: RefCell<HashMap<SnippetId, TakeTitle>>,
     lane_presses: RefCell<HashMap<TrackId, Rc<LanePresses>>>,
+    take_presses: RefCell<HashMap<SnippetId, Rc<TakePresses>>>,
     wheel: Callback<WheelEvent>,
 }
 
@@ -822,6 +904,7 @@ impl Component for Tracks {
             retried: HashMap::new(),
             titles: RefCell::new(HashMap::new()),
             lane_presses: RefCell::new(HashMap::new()),
+            take_presses: RefCell::new(HashMap::new()),
         }
     }
 
@@ -897,6 +980,7 @@ impl Component for Tracks {
                     self.drawn.retain(|(id, _), _| alive(id));
                     self.asking.retain(|(id, _), _| alive(id));
                     self.titles.borrow_mut().retain(|id, _| alive(id));
+                    self.take_presses.borrow_mut().retain(|id, _| alive(id));
 
                     self.lane_presses
                         .borrow_mut()
@@ -1289,6 +1373,7 @@ impl Component for Tracks {
 
                 self.tool = tool;
                 self.pressed = None;
+                self.take_presses.borrow_mut().clear();
                 self.band = None;
                 self.drag = None;
                 self.hovering = None;
@@ -1424,7 +1509,6 @@ impl Component for Tracks {
                 snippet,
                 grab,
                 extend,
-                draggable,
             } => {
                 if extend {
                     if !self.selected.remove(&snippet) {
@@ -1443,7 +1527,7 @@ impl Component for Tracks {
 
                 let lane = self.lane_of(snippet).unwrap_or(0);
 
-                self.pressed = draggable.then_some(Gesture::Take {
+                self.pressed = self.draggable(snippet).then_some(Gesture::Take {
                     snippet,
                     grab,
                     lane,

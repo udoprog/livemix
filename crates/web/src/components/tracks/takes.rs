@@ -10,7 +10,6 @@ impl Tracks {
         row: usize,
         stacked: usize,
     ) -> Html {
-        let link = ctx.link();
         let Placed { snippet, at, .. } = take;
         let snippet_id = snippet.id;
 
@@ -46,40 +45,12 @@ impl Tracks {
 
         let recording = snippet.recording;
 
-        let ruler = self.ruler.clone();
-        let lanes = self.lanes.clone();
-        let tool = self.tool;
+        let presses = self.take_presses(ctx, snippet_id);
 
-        let onpointerdown = link.batch_callback(move |e: PointerEvent| {
-            if e.button() != 0 {
-                return None;
-            }
-
-            e.stop_propagation();
-
-            if matches!(tool, Tool::Cut) {
-                return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
-            }
-
-            if let Some(lanes) = lanes.cast::<web_sys::Element>() {
-                let _ = lanes.set_pointer_capture(e.pointer_id());
-            }
-
-            Some(Msg::PressTake {
-                snippet: snippet_id,
-                grab: fraction_of(&ruler, &e)?,
-                extend: e.ctrl_key() || e.shift_key() || e.meta_key(),
-                draggable: !recording,
-            })
-        });
+        let onpointerdown = presses.press.clone();
+        let oncontextmenu = presses.menu.clone();
 
         let title = self.take_title(track, snippet, at, fits);
-
-        let oncontextmenu = link.callback(move |e: MouseEvent| {
-            e.prevent_default();
-            e.stop_propagation();
-            Msg::MenuFor(Some(Aimed::of(snippet_id, &e)))
-        });
 
         html! {
             <section
@@ -129,8 +100,8 @@ impl Tracks {
                 }
                 {self.take_menu(ctx, track, snippet)}
                 if !recording {
-                    {self.edge(ctx, snippet_id, false)}
-                    {self.edge(ctx, snippet_id, true)}
+                    {Self::edge(&presses, false)}
+                    {Self::edge(&presses, true)}
                 }
             </section>
         }
@@ -191,32 +162,42 @@ impl Tracks {
         title
     }
 
-    /// One edge of a take, as something to take hold of.
-    fn edge(&self, ctx: &Context<Self>, snippet_id: SnippetId, right: bool) -> Html {
-        let ruler = self.ruler.clone();
-        let tool = self.tool;
-
-        let onpointerdown = ctx.link().batch_callback(move |e: PointerEvent| {
-            if e.button() != 0 {
-                return None;
-            }
-
-            e.stop_propagation();
-
-            if matches!(tool, Tool::Cut) {
-                return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
-            }
-
-            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
-                let _ = target.set_pointer_capture(e.pointer_id());
-            }
-
-            Some(Msg::PressEdge {
-                snippet: snippet_id,
-                right,
-                grab: fraction_of(&ruler, &e)?,
+    /// One take's presses, made the first time it is drawn and kept until the
+    /// take goes or the tool changes.
+    fn take_presses(&self, ctx: &Context<Self>, snippet_id: SnippetId) -> Rc<TakePresses> {
+        self.take_presses
+            .borrow_mut()
+            .entry(snippet_id)
+            .or_insert_with(|| {
+                Rc::new(TakePresses::new(
+                    ctx.link(),
+                    snippet_id,
+                    self.tool,
+                    &self.ruler,
+                    &self.lanes,
+                ))
             })
-        });
+            .clone()
+    }
+
+    /// Whether a take can be dragged, which a take being recorded cannot.
+    pub(crate) fn draggable(&self, snippet_id: SnippetId) -> bool {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .flat_map(|t| t.snippets.values())
+            .find(|s| s.id == snippet_id)
+            .is_some_and(|s| !s.recording)
+    }
+
+    /// One edge of a take, as something to take hold of.
+    fn edge(presses: &TakePresses, right: bool) -> Html {
+        let onpointerdown = if right {
+            presses.end.clone()
+        } else {
+            presses.start.clone()
+        };
 
         html! {
             <span
