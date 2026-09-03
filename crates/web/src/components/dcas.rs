@@ -7,6 +7,7 @@ use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::{Change, Listener, use_changes};
+use crate::ui::{press, said};
 
 pub(crate) enum Msg {
     Changed,
@@ -91,7 +92,10 @@ impl Component for Dcas {
                     class={classes!("assign-row", "clickable", is_assigned.then_some("active"))}
                     data-test="dca-item"
                     style={dca.style.port_style()}
+                    tabindex="0"
+                    aria-pressed={said(is_assigned)}
                     {onclick}
+                    onkeydown={press()}
                 >
                     <span class="member-tokens">
                         <span class="member-token dca-token">{dca.name.clone()}</span>
@@ -170,7 +174,9 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
                 class="assign-row clickable"
                 data-test="dca-connect-item"
                 title={l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
+                tabindex="0"
                 {onclick}
+                onkeydown={press()}
             >
                 <span class="member-tokens">
                     <span class={classes!("member-token", class)}>{name}</span>
