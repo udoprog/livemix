@@ -24,8 +24,8 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, Choice,
-    Confirm, EntityTable, Note, NumberField, Select, Switch, TapSelect, TextInput, Toggle, form,
-    include_current,
+    Confirm, EntityTable, Face, Note, NumberField, Select, Switch, TapSelect, TextInput, Toggle,
+    form, include_current,
 };
 use wasm_bindgen::JsValue;
 
@@ -1497,31 +1497,46 @@ impl Settings {
         let jitter = {
             let depth = mine.jitter;
 
+            let options = JITTER_DEPTHS
+                .into_iter()
+                .map(|which| Choice::new(which, self.depth_label(which)).key(which.to_string()))
+                .collect::<Vec<_>>();
+
+            let button = {
+                let label = self.depth_label(depth);
+                let disabled = !udp_on;
+
+                Callback::from(move |face: Face| {
+                    html! {
+                        <button
+                            ref={face.anchor}
+                            type="button"
+                            class="btn value-select fill"
+                            aria-haspopup="menu"
+                            aria-expanded={face.open.to_string()}
+                            data-test="peers-jitter"
+                            {disabled}
+                            onclick={face.onclick}
+                        >
+                            <span class="fill">{label.clone()}</span>
+                            <icon name="chevron-down" class="value-select-glyph" />
+                        </button>
+                    }
+                })
+            };
+
             self.field(
                 "peers-jitter",
                 "peers-jitter-hint",
                 html! {
-                    <div class="form-reading-row">
-                        {for JITTER_DEPTHS.iter().map(|&which| {
-                            let set = link.callback(move |_: MouseEvent| Msg::SetJitter(which));
-
-                            html! {
-                                <button
-                                    type="button"
-                                    class="btn"
-                                    data-test={format!("peers-jitter-{which}")}
-                                    aria-pressed={(depth == which).to_string()}
-                                    disabled={!udp_on}
-                                    onclick={set}
-                                >
-                                    {match which {
-                                        0 => self.l10n.text("peers-jitter-none"),
-                                        which => AttrValue::from(which.to_string()),
-                                    }}
-                                </button>
-                            }
-                        })}
-                    </div>
+                    <Select<u32>
+                        current={depth}
+                        {options}
+                        {button}
+                        prompt={self.l10n.text("peers-jitter")}
+                        help={self.l10n.text("peers-jitter-hint")}
+                        onchange={link.callback(Msg::SetJitter)}
+                    />
                 },
             )
         };
@@ -1770,6 +1785,15 @@ impl Settings {
 
         peers.sort_by_key(|(id, _)| *id);
         peers
+    }
+
+    /// What a wait depth is called on the page, which is a count of blocks
+    /// except for the one that is not a count.
+    fn depth_label(&self, depth: u32) -> AttrValue {
+        match depth {
+            0 => self.l10n.text("peers-jitter-none"),
+            depth => AttrValue::from(depth.to_string()),
+        }
     }
 
     fn server_page(&self, ctx: &Context<Self>) -> Html {

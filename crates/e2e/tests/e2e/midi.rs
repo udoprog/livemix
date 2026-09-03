@@ -1185,7 +1185,9 @@ const UDP_HOST_MENU: &str = "[data-test='peers-udp-host-menu']";
 const UDP_HOST_ROW: &str = "[data-test='peers-udp-host-row']";
 const UDP_HOST_CUSTOM: &str = "[data-test='peers-udp-host-custom']";
 const UDP_UNBOUND: &str = "[data-test='peers-udp-unbound']";
-const JITTER_NONE: &str = "[data-test='peers-jitter-0']";
+/// How many blocks a link waits through, which is one button naming the
+/// depth it is at with the rest behind it.
+const JITTER: &str = "[data-test='peers-jitter']";
 const OWN_KEY: &str = "[data-test='peers-own-key']";
 const PEER: &str = "[data-test='peer']";
 const ADD_ADDRESS: &str = "[data-test='peer-add-address']";
@@ -1210,7 +1212,7 @@ pub async fn udp_settings_are_disabled_rather_than_hidden(
     driver.find_one_by(NETWORK_TAB).await?.click().await?;
 
     let port_off = format!("{UDP_PORT}:disabled");
-    let jitter_off = format!("{JITTER_NONE}:disabled");
+    let jitter_off = format!("{JITTER}:disabled");
     let host_off = format!("{UDP_HOST}:disabled");
 
     driver.wait_count(UDP_PORT, 1).await?;
