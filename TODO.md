@@ -168,502 +168,111 @@ is the work described above - `danger` on the glyph at `confirm.rs`,
 cheaper `context_menu.rs:201` path where the helper builds its own glyph and one
 change covers every caller.
 
-## Unverified work already on main
-
-**Pruned 2026-09-03, on this section's own instruction.** It said to go once
-D10, D11 and D12 had landed, and all three have; D1, the last thing in it still
-open, closed the same day. What it recorded is in `git log` and the durable half
-is under *Decisions kept*. The one line worth carrying forward: **the run that
-produced a failure list is part of the finding**, because a list read a day
-later describes a tree that no longer exists. That cost the better part of a
-session here.
-
-
 ## Phases, and who has what
 
-Set by the lead 2026-09-02. **Two workers.** The split is by crate wherever it
-can be, because two sessions editing one crate is how the collisions in
-`AGENTS.md` happened: **worker 1 takes the browser, worker 2 takes the server
-and the wire.** Where a phase cannot be split that way it is said so explicitly.
+**Every phase is finished as of 2026-09-03 and the table is gone with them.**
+There are no workers standing; re-establishing them is `/livemix-team`. What the
+arrangement was worth, for whoever sets one up again:
 
-**One item at a time.** A worker is given the next item when it reports the
-last one; it is not handed a phase. **Clear your context between items** - the
-reasons are in `/livemix-team`, and the short version is that a finished item's
-context is re-sent on every request for the rest of the session.
-
-**Three workers now, not two.** Worker 3 was added 2026-09-02 and has no lane of
-its own - the crate split is between browser and server, and a third lane would
-have to cut across one of them. So worker 3 takes items the other two are not
-holding, checked for file overlap before it is given one. D6 was its first.
-
-| Phase | worker 1 (browser) | worker 2 (server + wire) |
-|---|---|---|
-| ~~1. The rules become true~~ | ~~**A1**~~ landed | ~~**A2**~~ landed |
-| **2. Tests that cannot fail** | ~~**D8**~~, ~~**D9**~~ both landed | ~~**C4**~~, ~~**C3**~~ landed |
-| **3. Enforce, and stop re-rendering** | ~~**A4**~~ done and pruned | ~~**C1**~~ landed |
-| **4. Stylesheet integrity, and the big split** | ~~**D4**~~, ~~**C2**~~ both landed | ~~**B1**~~ landed |
-| **5. Frame cost, and one seam** | **A3** *(every frame-rate file done; the rest wants a profile)* | ~~**B5**~~ landed; ~~**D2**~~ closed and pruned |
-| **6. The rest** | ~~**B3**~~, ~~**B4**~~, ~~**B2**~~ all done and pruned | ~~**D7**~~, ~~**D3**~~, ~~**D1**~~ all landed |
-
-**D6 landed 2026-09-02 (worker 3)** and is pruned. It grew one finding worth
-keeping: `within` as written only caught an absolute-path override, because
-`Path::starts_with` compares components literally and does not resolve `..`, so
-a joined path that had walked back out still read as a prefix match. It now
-normalizes lexically first. The guard is still lexical by choice - it does not
-follow symlinks, and the threat it is written for is a corrupted or hand-edited
-database, not a hostile filesystem.
-
-**Why this order.** Phase 1 is first because `AGENTS.md` now states two rules
-the tree does not keep, and C1 in phase 3 cannot go green until both have
-landed. Phase 2 is early because D8 is a test that has never been able to fail
-while guarding the only signal that a request was refused - that is a hole in
-the safety net, and everything after it is safer once it is closed. The splits
-in phases 4-6 are last because they are moves: they are the least likely to be
-wrong and the most likely to conflict with everything else, so they go when the
-tree is quietest.
-
-**Three sequencing constraints that are not negotiable:**
-
-- ~~**C1 after A1 and A2**~~ - **satisfied and done**; all three landed
-  2026-09-02.
-- ~~**A4 before B3.**~~ **Satisfied**; A4 landed 2026-09-02, so B3 moves code
-  that is already right.
-- ~~**B5 before D2.**~~ **Satisfied**; B5 landed 2026-09-02 and D2's fix followed
-  it.
-
-**Two files take one writer at a time** and neither is scheduled for both
-workers at once: `crates/web/src/components/tracks.rs` (A3 and ~~B4~~, both worker
-1) and `crates/web/locales/en-US.ftl`.
-
-**Where this stands, 2026-09-03, end of the lead's pass.** One item is open:
-
-- **A3** - every file that draws on the meter frame has been done. What is left
-  is the varying half, and the item's own rule says measure first: it wants **a
-  browser profile over a metering desk**, which is the user's machine to take.
-A6, D5 and D2 all closed and were pruned the same day. Everything else on this
-list is under *Open decisions* or *Operational*, which are the user's.
-
-**Not assigned to anybody, and why.** The four open decisions above are the
-user's. **D5** is a model change that wants one of those decisions first.
-**The e2e suite is the lead's**, and it is now green: 266 passed, 0 failed as of
-2026-09-03. It still wants the main checkout - a worktree has no submodules, so
-`trunk build` fails there and the suite cannot run at all.
+- **Split by crate** - browser to one worker, server and the wire to another.
+  Two sessions editing one crate is how the collisions recorded in `AGENTS.md`
+  happened, and a third worker had no lane of its own precisely because the
+  split has only two sides; it took items the other two were not holding, checked
+  for file overlap first.
+- **One item at a time**, handed over when the last is reported. A worker is not
+  handed a phase. **Clear your context between items** - the reasons are in
+  `/livemix-team`, and the short version is that a finished item's context is
+  re-sent on every request for the rest of the session.
+- **The e2e suite is the lead's**, and it wants the main checkout: a worktree has
+  no submodules, so `trunk build` fails there and the suite cannot run at all.
+  A worker-written browser test, or a rename touching l10n, arrives unverified by
+  construction. Run it before merging, or merge knowing that - but decide, rather
+  than assume a green `cargo test -p web` means anything about the browser.
 
 ## Live state
 
-**The browser suite, as it actually stands 2026-09-02.** It began the day never
-having been run. Full run this morning: **239 passed, 24 failed**. Everything
-below has been diagnosed, and everything outside one cluster is fixed:
+**2026-09-03, end of the lead's pass. Everything is green and there are no
+workers standing.**
 
-| cluster | this morning | now | what happened |
-|---|---|---|---|
-| `help::` | 17 | **0** | D1, closed 2026-09-03 - the fixes had already landed and nothing had re-run them |
-| `mixer::` | 2 | **0** | D10's selectors, plus E1b's renamed title |
-| `tracks::` | 1 | **0** | D11, a real layout defect |
-| `midi::` | 2 | **0** | D10 fixed the rotary; `a_range` went with D18 |
-| `sessions::` | 2 | **0** | `[data-test='mixers-open']`, fixed without ever being written up |
-| `defaults::` | 0 | **0** | briefly broken by E1b's rename, fixed same day |
+| suite | result |
+|---|---|
+| `cargo test -p e2e` | 273 passed, 0 failed |
+| `cargo test -p livemix` | 615 passed, 0 failed |
+| `cargo test -p web` | 251 passed, 0 failed |
+| `cargo test -p api` | 174 passed, 0 failed |
+| `cargo check --workspace --all-targets` | clean, no warnings |
+| `cargo fmt --check` | quiet |
 
-**D9's own additions broke four tests and all four are resolved** - two dropped
-as unassertable (they pressed a button that cannot render), two repaired. Verified
-green afterwards: `defaults:: routing:: logs::` 38 passed, `mixer::` 51 passed.
+`cli` is excluded from the sweep and run on its own when the tree is quiet - it
+hangs under load, which is upstream and written up under *Operational*.
 
-**E1b's rename left four stale assertions behind, in two files.** Two in
-`mixer.rs`, two in `defaults.rs`, all reading *"What ... feeds"* where
-`mix-group-sends` now says *"sends to"*. The lead found and fixed all four
-(`21482eac`, `f81c1469`). **None was findable by the worker who wrote the
-rename**: a worktree has no submodules, so `trunk build` fails and the e2e suite
-cannot run there at all. The unit tests passed throughout.
+**The standing rule this section exists for: re-run before re-diagnosing.** On
+2026-09-02 this file carried a list of 24 failures; when the suite was finally
+re-run, 21 of them had been fixed by commits that landed after the run which
+recorded them, and nobody had asked the suite since. **A stale failure list reads
+exactly like a live one.** The run that produced a failure list is part of the
+finding, because a list read a day later describes a tree that no longer exists.
 
-**So the standing rule, learned twice today: the e2e suite is the lead's to run.**
-A worker-written browser test or a rename touching l10n arrives unverified by
-construction. Run it before merging, or merge knowing that - but decide, rather
-than assume the green `cargo test -p web` means anything about the browser.
-
-Rewritten 2026-09-02 after the merge. **The parked queue is gone**: `main` is at
-`623d8ec0` and carries A1, A2, C4, D0, C3 and D6, merged in that order after the user
-made merging a standing part of the lead's role rather than a per-session grant -
-that change is recorded in `.claude/skills/livemix-team/`, which is now the
-authority on it. `cargo check --workspace --all-targets` is clean on the result,
-including `e2e`.
-
-The six landed items were pruned from the groups below rather than ticked, per
-this file's own rule. What they were is `git log`.
-
-**Two consequences worth naming, because they were the reason for the queue:**
-
-- **C1 is unblocked.** It could not go green until A1 and A2 had landed, and they
-  have. It is with worker 2.
-- **The browser lane is unblocked.** A1 rewrote 63 files across effectively all
-  of `crates/web/src`, so every browser item collided with it while it sat
-  parked. D8 is with worker 1; D9, D3, D4 and E1 are now ordinary work rather
-  than rebase bait.
-
-**B1 is now the item that wants care.** It splits `shared/shared.rs`, which A2
-and C4 both edited - those have landed, so the hazard is gone, but it stays a
-move and moves want a quiet tree.
-
-**Swept 2026-09-02, late.** `main` is at `f7ffa4e4` and carries, since the
-rewrite above: worker 1's A4 (`630ab34f`, cherry-picked off its branch, whose
-superseded original made `memoize-toolbar-callbacks` safe to delete), worker 3's
-first D5 slice (`a779f256`), and all four of worker 2's B2 splits (`9f23f500`
-through `a2333501`; `window/mod.rs` at 4967 lines). A fmt commit (`f7ffa4e4`)
-repairs the range-strip press that `1368f297` landed unformatted.
-`cargo check --workspace --all-targets` is clean on the result, `livemix`'s undo
-tests and `web`'s 249 unit tests pass, and `cargo fmt --check` is quiet. The
-`help` worktree's one parked commit turned out to be already on main as
-`52a61d56`, so its branch now sits at main with nothing to merge. **The e2e
-suite has not been re-run on any of this** and remains the lead's to run.
-
-**Swept 2026-09-03.** The four worktrees under `.claude/worktrees` - `help`,
-`worker-1`, `worker-2`, `worker-3` - were all fully merged (`git rev-list
---count main..<branch>` zero for each) with clean trees, and have been removed
-along with their branches. `git worktree remove` refuses a worktree holding
-submodules, so the directories come off with `rm -rf` and a `git worktree
-prune`. **There are no workers standing right now**; re-establishing them is
-`/livemix-team`, and the phase table above still describes the intended split.
-
-Landed since: **D4** (`db3ee929`), which closes phase 4's browser half. `cargo
-test -p web` is 250 passing, `cargo fmt --check` is quiet. **The e2e suite has
-still not been re-run** and remains the lead's to run - D4's own changes are
-rendering-neutral by construction, but the backlog above predates that.
-
-**The suite is green, 2026-09-03: `cargo test -p e2e` is 266 passed, 0 failed.**
-The first unfiltered run since 2026-09-02's 239/24, and the first time it has
-been all green. What closed the gap was mostly *running it*: of the 24, the 17
-`help::` failures (D1) and the `midi::` and `sessions::` ones had all been fixed
-by commits that landed after the run which recorded them, and nobody had asked
-the suite since. **A stale failure list reads exactly like a live one**, which is
-the argument for re-running before re-diagnosing rather than for any particular
-fix.
-
-**Green again after the day's A3, A6 and D5 work, 2026-09-03: `cargo test -p
-e2e` is 271 passed, 0 failed**, and `cargo test --workspace --exclude cli
---exclude e2e` is clean. That covers a lot of moved browser code - the tracks
-window's presses, the plugin editor coming off the meter frame, the transport
-bar - and the three tests added along the way.
-
-One was real and new: `mixer::a_drop_region_stands_where_the_window_would_land`,
-which D15 broke and which is fixed in D15's own commit rather than after it. A
-dock's rendered width and its hit band are the same number written in two
-places, and D15 floored only the render - so the outer 64px of a previewed dock
-sat outside the band that keeps the preview up, and a pointer there withdrew the
-thing it was aimed at. Written into `AGENTS.md`. **This is the case for the "look
-at it" half of a run**: the arithmetic was defensible on both sides and only the
-browser disagreed.
-
-## Design work the user has asked for
-
-**E1 is done and this section is pruned, 2026-09-03.** All six parts landed on
-2026-09-02 - `b78ad8bd` (E1b, the rename), `112ed8c5` (E1c, E1d and E1a
-together), `69b599d9` (E1e) and `c3085615` (E1f) - and the section was simply
-never struck through, so it went on reading *"ready to be picked up as
-written"* for a day after it had been written.
-
-Checked against the tree before pruning rather than taken from the commit
-subjects: `edit_bar` no longer has either of the two early returns the item was
-aimed at, and now builds a `filter-bar` container holding E1d's showing-row and
-a toggles-row gated on `bar_hidden`, which is E1f's *visible by default and
-hideable*. `mix_view`'s global `sends_view` is gone and `feeding` is keyed by
-`MixViewId`, which is E1e.
-
-Nothing is open here. A new design ask starts a new section.
-
+**One flake was found and it was not a flake.** `settings::a_set_aside_take_is_put_back_onto_a_lane`
+passed alone and failed in two of four full runs, which read as load until the
+captured output named the assertion: the restored take's row had not left the
+list. The desk answers that request off a blocking task, so the browser's
+immediate re-ask of the list was being answered before the file had moved. It is
+`Global::when_done` now, and the rule is in `AGENTS.md`. **A test that passes
+alone and fails in the suite is worth the capture rather than the shrug.**
 
 ## Refactoring
 
-Grouped, and in priority order. **Group A first**: it is the only group where
-`AGENTS.md` now states a rule the tree does not keep, and a rule nobody can
-follow is worse than no rule. Everything after it is ordinary debt.
+**Empty as of 2026-09-03.** Groups A to D held the year's refactoring queue and
+every item in them has landed or been closed; what each was worth is under
+*Decisions kept*, and what each did is `git log`. The grouping was worth having
+and is worth rebuilding when there is a queue again - **A** for a rule
+`AGENTS.md` states that the tree does not keep, **B** for files big enough that
+two items touching them serialize, **C** for guards that catch the next one
+rather than reading for it, **D** for defects whose diagnosis is already done.
 
-Surveyed 2026-09-02. **Nothing here was built or run**, so every claim rests on
-reading. Counts came from parsing the sources rather than from a bare `grep`
-where a bare `grep` would have been wrong - skipping whole `#[cfg(test)]` items
-instead of stopping at the first one, resolving SCSS `&-suffix` nesting, and
-allowing for names built by `format!`. Two of those refinements changed an
-answer materially: the browser's panic count went from about thirty-five to
-seventy-four, and nine selectors that looked stale turned out to be eight
-derived names and one deliberate absence check. Where an item says a number,
-that is what the parse found; where it says what to do about it, that is a
-judgement and the sizing beside it is an estimate.
-
-### Group A - one rule is now true, the other is not
-
-`AGENTS.md` gained *Panicking is banned* and *A view is called far more often
-than it is written* on 2026-09-02. Both described where the project was going
-rather than where it was.
-
-**The panic ban is now true of the tree**, as of the merge: A1 cleared the
-browser and A2 the audio path, and what remains is three deliberate sites in
-`crates/web/src` - `main.rs:2778` and `ui/markdown.rs:124`, both documented
-exceptions carrying written reasons, and `components/eq.rs:126`, filed under
-*New tasks* as the one live residual. **Nothing enforces it yet**, which is C1's
-whole job, so the rule is currently kept by attention alone.
-
-**The view rule is still not true**, and A3 and A4 are what close it.
-
-**Every line number in this file that names `crates/web/src` and predates the
-merge is wrong.** A1 rewrote 63 files across effectively that whole tree, mostly
-by adding or removing a `use`, which shifts everything below it by a handful of
-lines - measured at about eight. D7, D8 and E1 were re-pinned against `623d8ec0`
-on 2026-09-02; anything else citing that tree has not been. The `crates/e2e`
-numbers are unaffected, since A1 did not touch it.
-
-**`crates/livemix` moved too, and by more.** A2, C4 and D6 all edited it, and
-C4's deletion of `set_plugin_insertion` pulled everything below it in
-`shared/shared.rs` up by about 27 lines. B5 and B1 were re-pinned; B1's headline
-size was wrong by the same cause. **Re-grep before acting on a
-line number here**, and prefer naming the function: a name survives a merge and a
-number does not.
-
-- **A3. Amortize the per-frame views.** *(unowned, medium, the performance ask)*
-  This is the item the new `AGENTS.md` section was written for. A view on the
-  meter frame is called thousands of times a second across a desk, and these
-  files allocate in it. `.to_string()` and `format!` inside a `view` body, by
-  file: `settings.rs` 67, `dsp.rs` 62, `tracks.rs` 60, `rta.rs` 34,
-  `midi_monitor.rs` 33, `routing.rs` 19, `midi_mappings.rs` 16,
-  `controllers.rs` 13, `ui/window.rs` 12, `meter.rs` 12, `control_menu.rs` 12,
-  `slider.rs` 11, `grid_menu.rs` 11, `mix.rs` 10. Separately, `classes!()` built
-  in `view`: `routing.rs` 17, `dsp.rs` 13, `tracks.rs` 12 (**now spread by B4:
-  `tracks/transport.rs` 4, `tracks/lane.rs` 3, `tracks/takes.rs` 3, and one each
-  in `tracks.rs` and `tracks/waveform.rs`**), `strip.rs` 9, `controllers.rs` 9.
-
-  **Two of those file names went stale within the hour, because B4 split
-  `tracks.rs` on 2026-09-02.** Re-counted against `93a15c86`:
-
-  - **`tracks.rs`'s 60 are now spread over five files** - `tracks/takes.rs` 35,
-    `tracks/waveform.rs` 9, `tracks.rs` 7, `tracks/transport.rs` 6,
-    `tracks/lane.rs` 3. They still total exactly 60, so nothing was lost in the
-    move. **The concentration is in `takes.rs`**, which is where to start in this
-    family rather than at the old file.
-  - **"transport.rs" is now ambiguous and the item means the smaller one.**
-    `components/transport.rs` is the transport bar - **1** site - and B4 created
-    `components/tracks/transport.rs`, which has **6**. When this item lists
-    `transport.rs` among the files on the sample frame it means the former.
-    Write the path out in full from here on; two files in one crate now share
-    that basename.
-
-  **Do them in frame-rate order, not in count order.** What is actually on the
-  sample frame is `meter.rs`, `rta.rs`, `tracks.rs`, `plugins.rs`,
-  `transport.rs`; `midi_monitor.rs`, `logs.rs`, `midi_mappings.rs` and
-  `midi_mapping_config.rs` are on a `Ticker` poll. `settings.rs` and `dsp.rs`
-  have the largest counts and are windows that redraw on a state change, so they
-  are the *last* worth doing despite topping the list.
-
-  `meter.rs` is the worked example and the one to start on, being small and the
-  most-instanced component on the desk. Its view allocates four strings per
-  frame per meter, two of which never change: `data-midi={props.midi
-  .to_string()}` and `data-channel={props.channel.map(|c| c.to_string())}` say
-  the same thing every frame and belong in `changed` as `AttrValue`s. The two
-  that do vary, `format!("height: {cover}%")` and `format!("bottom: {peak}%")`,
-  are legitimate - but rounding them first would shorten the string and cut how
-  often the attribute changes at all.
-
-  **`l10n.msg` is the third cost and the least obvious.** `l10n.text` is cached -
-  it resolves once per language into `Inner::resolved` and hands out an
-  `AttrValue` pointer clone thereafter, so its 890 call sites are nearly free.
-  **`l10n.msg` is not**: it runs Fluent formatting and returns a fresh `String`
-  on every single call, because a message with placeables cannot be cached under
-  its key alone. There are 135 call sites and roughly 92 of them are inside a
-  `view`. In frame-rate order the ones that matter are `tracks.rs` (8 when
-  counted, **now `tracks/takes.rs` 33, `tracks/lane.rs` 29, `tracks.rs` 13,
-  `tracks/transport.rs` 13, `tracks/waveform.rs` 9 across the whole family after
-  B4**), `strip.rs` (7), `midi_monitor.rs` (5), `mix.rs` (4) and `rta.rs` (3);
-  `settings.rs` (31) and `dsp.rs` (12) are windows and are cheap by comparison.
-
-  Where the arguments do not change every frame - a strip's name, a count that
-  moves once a second - the formatted string belongs on the component, rebuilt in
-  `update` or `changed` when its inputs change. Where they genuinely do change
-  every frame, it is worth asking whether the reading needs to be a full Fluent
-  message at all.
-
-  **This is the one item here where a measurement is worth taking before and
-  after**, per `AGENTS.md`'s *Measure before you fix, when the fix is large*. A
-  browser profile over a metering desk, not a guess.
-
-  **`meter.rs` done 2026-09-03, the worked example the item asked for.** Both
-  metering components now hold what does not change instead of rebuilding it on
-  every frame:
-
-  - **`data-midi` needed no cache at all, which the item's framing missed.** It
-    is a `bool`, and `to_string()` on one allocates a `String` to say "true".
-    A `&'static str` says the same thing for nothing, so there is no field and
-    no `changed` arm to keep in step - `said(bool)` is the whole fix. **Reach for
-    a static before reaching for a cache**; a cache is what you need when the
-    value is genuinely computed.
-  - **`data-channel` is cached**, as `Option<AttrValue>` on the component,
-    rebuilt in `changed` only when `props.channel` moves. That follows the file's
-    own idiom rather than inventing one: `class` and `stops` were already held
-    exactly this way.
-  - `LineMeter` gained a `changed` to do it, having had none.
-
-  So a `Meter` view went from **four allocations a frame to two**, and the two
-  that remain (`data-level`, and the `format!` for the cover's height) genuinely
-  vary. The output is byte-identical - `bool::to_string` is "true"/"false" and
-  `usize::to_string` is what it was - so nothing in the suite could see the
-  change, and `cargo test -p e2e` is 266 passed, 0 failed on the result.
-
-  **The rounding suggestion above is deliberately not done.** Rounding `cover`
-  and `peak` would shorten the strings and cut how often the attribute changes,
-  but it also changes what is drawn, and a meter's smoothness is the sort of
-  thing a person notices and nobody wrote down. That is a question for the user,
-  not a free win. The remaining files are unchanged and the frame-rate order
-  above still holds: `rta.rs`, `tracks/takes.rs`, `plugins.rs` next.
-
-  **`rta.rs`'s constant half done 2026-09-03, and it is a small one.** `VB_W`
-  and `VB_H` are compile-time constants that were being stringified on four
-  sites, three of them inside the grid loops, so the analyser rebuilt "1000" and
-  "300" several times a frame. They are `VB_W_TEXT` and `VB_H_TEXT` now, with a
-  unit test asserting the written form still matches the number - a `const &str`
-  beside a `const f64` drifts silently otherwise, and nothing else in the file
-  would notice.
-
-  **The rest of `rta.rs` is left alone on purpose.** Its other thirty-odd
-  `to_string`/`format!` are per-bar and per-line values that genuinely change
-  every frame - `x`, `y`, `height`, the fill colour - and turning those into
-  anything cheaper is a rewrite of how the spectrum is drawn, which is the sort
-  of change this item says to measure first. **The constant ones were free; the
-  varying ones are the actual item and still want a profile.**
-
-  **`tracks/takes.rs`'s title is held now, 2026-09-03.** A take's tooltip is the
-  `l10n.msg` this item warns about: one Fluent format, two `timecode`s and a name
-  clone, per take, per frame, saying the same sentence until the take moves. It
-  is a `TakeTitle` in a `RefCell<HashMap<SnippetId, _>>` on the component now,
-  held beside the things it was built from - the take's place and length, the
-  graph's rate, the lane's name, and the width mismatch where there is one - so a
-  frame that moves none of them is a lookup and a pointer clone.
-
-  **The key is the inputs rather than a message to drop on**, and that is the
-  part worth keeping: `Msg::Changed` carries the transport, so it arrives at
-  nearly frame rate, and clearing on it would have thrown the cache away about as
-  often as it was filled. Language is the one input not in the key and
-  `Msg::SetL10n` clears the map; entries are retained against the live snippets
-  beside `peaks` and `drawn` on `Msg::Changed`.
-
-  **Guarded by `tracks::a_takes_reading_follows_what_it_reads`**, which pulls a
-  take's end in and waits for its reading to follow. Checked against a cache
-  deliberately blinded to length, where it fails - so it can tell the two apart
-  rather than passing because nothing looks. `cargo test -p e2e -- tracks::` is
-  22 passed, 0 failed.
-
-  **What is left in that file is not on the frame.** Its counted `to_string`s are
-  mostly in `take_menu` and `prompts`, and both draw only while a menu or a
-  prompt is open - one at a time, on a press. What `take` still allocates every
-  frame is the two `format!`s for the take's own box and each part's, and those
-  vary with zoom and scroll rather than with the frame. **`plugins.rs` is next in
-  frame-rate order.**
-
-  **`plugins.rs` came off the frame entirely, 2026-09-03, which is better than
-  amortizing it.** The editor was redrawing on every `Msg::SetSamples` - so every
-  parameter row of the open plugin, its callbacks and its address strings, sixty
-  times a second - and the only thing on that window which moves on the frame is
-  the dynamics transfer curve. The levels now reach the curve directly:
-  `LiveTransfer` takes `GlobalSamples` from context and reads the plugin's levels
-  itself, where before they were handed down from `Plugins::editor`. `SetSamples`
-  redraws the editor only when the graph's **sample rate** has moved, which is
-  what the EQ curve is drawn against and is the one other thing the samples
-  context carries for this window.
-
-  **So the counted allocations in that file were never the item.** They are still
-  there and they are now paid when a parameter changes, which is a press - the
-  rate they were being paid at was the whole defect. **Where a window redraws for
-  one moving dot, move the dot, not the strings.**
-
-  Guarded by what was already there: `dynamics::` asserts the plot and its run of
-  meters are drawn, which is exactly what a context the subtree does not carry
-  would take away. `dynamics:: eq:: dsp::` is 12 passed, 0 failed, and
-  `cargo test -p web` 251.
-
-  **The transport bar builds its presses once, 2026-09-03.** It redraws on the
-  meter frame - `Msg::Frame` returns true unless the clock is being typed in -
-  and it was making six `Callback`s in `view`, so every block's props were
-  unequal to the last frame's and the whole row redrew to move a clock. They are
-  a `Presses` struct built in `create` now, which is the `strip::Presses` pattern
-  `AGENTS.md` already names.
-
-  The clock's own press carried a `String`: it captured `timecode(seconds)` at
-  render so the field could open holding it. It is `Msg::EditHere` now and the
-  reading is worked out when the press lands - the same string, one fewer
-  allocation a frame, and the press carries what it is *on* rather than what it
-  would set. Guarded by `mixer::the_readout_opens_holding_what_it_read`.
-
-  **`Block::render` said "true" with a `to_string`**, on `aria-pressed` and
-  `data-learning`, which every block on the desk paid. Both use `ui::said` now.
-  That helper existed twice - `ui::pressable::said` and a private one in
-  `meter.rs` written for A3's first slice - and `meter.rs` uses the shared one
-  now.
-
-  **The lane head holds its presses too, 2026-09-03**, which is the same fix as
-  the transport bar's and a larger one: a head was building **twenty-three**
-  callbacks per lane per frame - the three blocks, the gain knob, the four name
-  handlers, the aim, the menu, the source picker, five for carrying a lane, and
-  two runs of four for the two grips. They are a `LanePresses` built the first
-  time a lane is drawn and kept in a `RefCell<HashMap<TrackId, Rc<_>>>` until the
-  lane goes, pruned beside `peaks` and `titles`.
-
-  **The wheel is now built once as well**, and that took a small model change:
-  it captured `self.span` to turn a sideways turn into seconds, so it could not
-  outlive a zoom. It carries `Msg::PanAcross(fraction)` instead and the view
-  multiplies by its own span when the press arrives - the same shape as the
-  clock's `EditHere`, and the same reason. **A callback that captures a value
-  cannot be held; one that carries a question can.**
-
-  Guarded by `tracks::panning_the_timeline_moves_it_by_what_the_wheel_gave`,
-  which turns the wheel 100px across and asserts the take moves 100px - the
-  span cancels, so the assertion holds at any zoom and fails loudly if the
-  fraction is not scaled (10px against 100px when the multiply is dropped, which
-  was checked). `e2e` gained `wheel_across`, there being no way to turn a wheel
-  sideways before. `cargo test -p e2e -- tracks::` is 23 passed, 0 failed.
-
-  **And a take holds its four presses, 2026-09-03.** The body, the menu and the
-  two edges were four callbacks per take per frame; they are a `TakePresses`
-  keyed by `SnippetId` now. Two details worth keeping:
-
-  - **What the press does depends on the tool**, so the map is dropped in
-    `Msg::SetTool` rather than keyed on it - a tool change is a press, not a
-    frame, and a stale entry here would cut a take that was meant to be picked
-    up. The suite already walks exactly that path:
-    `the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut` cuts, returns
-    to the hand, presses a take and asserts it is *selected* and that there are
-    still three takes.
-  - **`draggable` came off the wire.** It was `!recording` computed at render and
-    carried in `Msg::PressTake`; the view has to look the take up to draw it
-    anyway, and so does `update`, so the press stopped carrying an answer it was
-    not the one to give.
-
-  **What is left in that family is below the bar without a profile**, which the
-  item asks for before the varying half: the per-take and per-part `format!`s for
-  the boxes (they vary with zoom, scroll and drag rather than with the frame),
-  and the crossing and fade-handle callbacks in `tracks/waveform.rs`, which are
-  per crossing and there are usually none.
-
-### Group B - structure: what only one person can work at a time
-
-The team constraint already recorded in `AGENTS.md` - `components/tracks.rs`
-and `en-US.ftl` take one writer - is a symptom, not a fact of nature. Four files
-are large enough that any two items touching the same area serialize, and the
-project runs several workers at once. Splitting them buys parallelism directly.
-B5 is a different kind of structural fix and is the smallest and best-motivated
-of the five; it is here rather than in Group D because it is a move, not a
-repair.
-
-Every one of these is a **move, not a rewrite**. Same items, same names, same
-public surface, new files. A split that also changes behaviour cannot be
-reviewed, and `AGENTS.md`'s *A conflict-free rebase is not evidence that it
-compiles* applies to all of them.
-
-### Group C - guards, so the next one is caught rather than read
-
-Three of the defects found this year were dead CSS or dead selectors, found by
-reading rather than by any gate. `AGENTS.md`'s *Nothing gates what a stylesheet
-means* is the standing note; these are the two things that would change it.
-
-### Group D - defects with a diagnosis already done
-
-Not refactors. They are here because each has had the expensive half of the work
-done and would be cheap to pick up.
+Two notes from the survey that outlived their items. **Prefer naming a function
+to citing a line**: a merge that adds or removes a `use` shifts every number
+below it, and A1 did that across 63 files at once, which made every line number
+in this file wrong on one afternoon. And **count by parsing, not by grepping**:
+skipping whole `#[cfg(test)]` items rather than stopping at the first one, and
+resolving SCSS `&-suffix` nesting, changed two of this survey's answers
+materially - the browser's panic count went from about thirty-five to
+seventy-four.
 
 ## Decisions kept, so nobody re-litigates them
+
+- **A view reads and assembles; it does not build.** A3, finished 2026-09-03 and
+  pruned. Every file that draws on the meter frame has been done - `meter.rs`,
+  `rta.rs`'s constants, the whole `tracks` family, the transport bar, `Block` -
+  and the plugin editor was taken off the frame rather than amortized. Four
+  things learned, in the order they are worth reaching for:
+
+  - **Reach for a static before a cache.** `data-midi={props.midi.to_string()}`
+    allocates to say "true"; `said(bool)` says it for nothing. A cache is what
+    you need when the value is genuinely computed, and it has to be kept in step.
+  - **Where a window redraws for one moving dot, move the dot.** The plugin
+    editor was redrawing every parameter row of the open plugin sixty times a
+    second because the dynamics curve was handed its levels from above. The curve
+    takes the frame itself now and the editor is off it - which made every
+    counted allocation in that file moot rather than amortized.
+  - **A callback that captures a value cannot be held; one that carries a
+    question can.** The timeline's wheel captured the span, so it could not
+    outlive a zoom; it carries a fraction now and the view multiplies. The
+    clock's press captured the reading it would open with; it carries
+    `EditHere`. A take's press carried `draggable`, which the view had to look up
+    and `update` could look up itself. Each of those turned a per-frame
+    allocation into a held one, and each reads better besides.
+  - **Key a cache on its inputs, not on a message to drop it at.** A take's
+    tooltip is held beside the take's place, length, rate, lane name and width
+    mismatch. Dropping it on `Msg::Changed` would have been simpler and wrong:
+    that message carries the transport, so it arrives at nearly frame rate and
+    would have thrown the cache away about as often as it was filled.
+
+  **What is left is a measurement, not code** - see *Operational*. The varying
+  half of `rta.rs` (per-bar `x`, `y`, `height`, fill) and the two big windows
+  (`settings.rs`, `dsp.rs`) are not on the frame, and this item's own rule is to
+  measure before a large fix.
 
 - **An answer that carries no samples says whether it is one.** D2, closed
   2026-09-03 and pruned - **on the cause being removed, not on a sighting**.
@@ -1325,6 +934,17 @@ done and would be cheap to pick up.
   `Midi-Bridge` is actually in, and the fact that this machine has
   `clock.force-quantum` set to 64 - which makes the per-node override inert, so
   the control would quietly do nothing.
+- **A browser profile over a metering desk, before any more frame work.** What
+  is left of A3 wants it: the per-bar values `rta.rs` builds every frame are a
+  rewrite of how the spectrum is drawn, and `settings.rs` and `dsp.rs` top the
+  allocation counts while not being on the frame at all. Neither is worth doing
+  on a reading. **Two questions the profile answers**: whether the analyser costs
+  anything at a desk's usual size, and whether a window's redraw shows up at all
+  beside the meters. A related one that is the user's rather than the profile's:
+  rounding a meter's `cover` and `peak` would shorten the strings and cut how
+  often the attribute changes at all, but it changes what is drawn, and a meter's
+  smoothness is the sort of thing a person notices and nobody wrote down.
+
 - **The measurement, owed to the user.** Two machines carrying MIDI over a link
   on a real network, long enough that the drift is a number rather than a guess:
   how far apart the two clocks are after an hour, and what the fast path loses on
