@@ -5,19 +5,12 @@ $surface-handle: 20px;
 
 .surface {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: $padding;
   height: 100%;
   overflow: auto;
 }
 
 .surface-bar {
-  display: flex;
   flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: $padding;
 
   .segmented:has(> .input-text) {
     flex: 1 1 auto;

@@ -342,7 +342,7 @@ impl Component for Surface {
 
         let bar = editing.then(|| {
             html! {
-                <div class="surface-bar">
+                <row class="surface-bar center wrap">
                     <NumberSelect
                         current={config.columns}
                         options={COLUMN_CHOICES.to_vec()}
@@ -364,12 +364,12 @@ impl Component for Surface {
                         onchange={link.callback(Msg::SetRows)}
                         test="surface-rows"
                     />
-                </div>
+                </row>
             }
         });
 
         html! {
-            <div class={classes!("surface", editing.then_some("arranging"))} data-test="surface">
+            <column class={classes!("surface", editing.then_some("arranging"))} data-test="surface">
                 {bar}
 
                 <div ref={&self.grid} class="surface-grid" style={tracks}>
@@ -383,7 +383,7 @@ impl Component for Surface {
                 }
 
                 {shield}
-            </div>
+            </column>
         }
     }
 }
