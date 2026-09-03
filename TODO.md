@@ -482,6 +482,55 @@ number does not.
   "give ports persistence, then move the field". **That is a bigger item than
   the one written above, and it should be re-scoped before anybody starts.**
 
+  **Re-scoped 2026-09-03, and the correction above is itself wrong: ports
+  already have a stored row.** The premise it rests on - that ports are runtime
+  state nothing writes down - does not survive a look at the schema:
+
+  - `migrations/0000-00-00-00-initial.sql` declares `CREATE TABLE ports (id
+    INTEGER PRIMARY KEY, direction, signal)`, with `port_config` beside it for
+    every keyed field. `db.rs`'s `port_ops` writes both for **every** port in
+    shared state, with nothing filtering `Signal::Midi` out, and `select_ports`
+    reads them all back.
+  - `Shared::from_config` builds the ports map straight from `config.ports`,
+    and it runs in `Application::run` **before** the controller loop that the
+    correction was written about. So by the time that loop runs, the control
+    port has already been restored under its own id.
+
+  **So the gating question's answer is "no" after all**, and A6 is the item it
+  originally was: move the reference onto the port, drop `control`/`mouth`, and
+  `set_controller_config` collapses with them.
+
+  **And the boot loop is not merely redundant.** `add_port_with_id` builds a
+  *fresh* `Port` and `insert`s it over whatever key it is given, so for each
+  controller port it discards what the database just restored - name, order,
+  kind, channel - and re-notifies every `ConfigField::PORT`, which writes the
+  defaults back. What comes back is only what something else derives:
+  `reconcile_controller_ports` re-names and re-colours a controller's ports
+  from the controller, so the name and the style return; the stored **order**
+  does not. That is the shape of the whole item in one place - the same fact
+  kept twice, and the copy winning over the original.
+
+  **Three things for whoever takes it, in this order:**
+
+  1. **Delete the boot loop and keep the reconcile.** It is a small change and
+     it is separable from the model change - `reconcile_controller_ports`
+     already mints a control port when the stored one is not among the ports,
+     which is the case the loop was covering. Do this first and the item stops
+     being urgent.
+  2. **Then reverse the reference**: `controller: Option<ControllerId>` on the
+     port, `controllers_of` becomes a field read, and
+     `a_stale_row_cannot_take_a_controllers_ports_away` stops guarding a bug
+     that can be expressed.
+  3. **The stored side is a column or a keyed field on the port**, not a new
+     table - `ports` already exists. Either way it is a schema change under the
+     standing decision that stored setups are dropped rather than migrated, so
+     it lands as a version bump and a desk that forgets its layout.
+
+  **This is a reading of the schema and the boot path, not a run.** What would
+  settle it in a minute: start a desk with a controller, `SELECT * FROM ports`
+  in its database, and check the control port's row is there with the id the
+  controller names.
+
 - **A3. Amortize the per-frame views.** *(unowned, medium, the performance ask)*
   This is the item the new `AGENTS.md` section was written for. A view on the
   meter frame is called thousands of times a second across a desk, and these
