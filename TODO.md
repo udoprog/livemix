@@ -36,58 +36,42 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
-**The thirteen that stood here landed 2026-09-03.** The group that held most of
-them was compatibility weight, and what governs that is in `AGENTS.md`'s
-*Workflow* rather than here, since it outlives any list.
-
-### The form toggle is `<toggle>`, and the audit of every `<button>` says where it is not
-
-Filed 2026-09-03 from a full audit of every `<button>` in `crates/web/src`,
-judged against `AGENTS.md`'s rule that a press which says whether something is
-on is `components::Toggle`. The precedent landed as `a66e7d31` (the showing
-bar's All press). The browser e2e selectors are attribute-only
-(`[data-test='…']`, never `button[data-test=…]`), so swapping the element breaks
-nothing — what breaks is anything `Toggle` does not carry, which is why the
-passthroughs landed before any conversion. **Every state-carrying press the
-audit found is converted**; what stands below is what the audit missed and
-what was decided over it.
-
-Cited by function throughout, not by line: the landing on 2026-09-03 moved every
-line this item was first written against.
-
-- [ ] **The bar idiom gets its line in `AGENTS.md`.** Decided 2026-09-03:
-  `logs-folder` (`Logs::folder`) and `midi-monitor-all`/`midi-monitor-clear`
-  (in `MidiMonitor::view`'s bar) are the house shape — a `<toggle>` whose press
-  opens or clears, never carrying `pressed`. Say so beside the form-toggle
-  rule.
-- [ ] **The standing one-of-N strips become `Select` menus.** Decided
-  2026-09-03: the settings tabs (`Settings::view`), the help page rail
-  (`components::Help`), the dsp span chips (`Dsp::chart`), the jitter depths
-  (`Settings::network_page`, `peers-jitter-*`) and the transport tool picker
-  (`Transport::transport`, `tracks-tools`) each become one button showing the
-  answer. `control-widget` (`ControlMenu::render`) already lives in a menu and
-  becomes `MenuItem` rows. The e2e selectors naming the tabs
-  (`settings-tab-*`) and the rail (`help-page`) want rewriting with the move.
-- [ ] **The titlebar's clickable spans.** `window-float` and `window-maximize`
-  (`WindowManager::render_window`) and `config-remove`
-  (`WindowManager::window_tools`) say whether something is on through their
-  icon or an `active` class, and want the treatment `surface-edit`, `mix-edit`
-  and `toolbar-dsp` got. **`mix-settings` and `surface-settings` are in the
-  same run and are not part of this**: they landed with the mixer's settings
-  cog and only ever open a window, so they are the bar idiom above rather than
-  a press carrying state.
-- [ ] **`ControllerName` is a name that is sometimes a press, and its press is
-  sometimes a toggle.** `MidiMonitor::device_list` passes it `active={only}`
-  and `Msg::Only((!only).then_some(…))` (`midi-devices-only`), and
-  `components::ControllerName` draws that as a raw `<button>` wearing an
-  optional `aria-pressed`. The name that happens to be pressed wants the same
-  treatment as the presses above.
+**The thirteen that stood here landed 2026-09-03, and the button audit's last
+four items landed the same day** alongside the row/col layout primitive,
+`EntityTable`, `FilterBar` and `Banner` (`UI_COMPONENTS.md`). No work item
+stands here at the moment; the next one is whoever's to file.
 
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
+
+- **Three `mixer::`/`defaults::` e2e tests time out waiting for
+  `[data-test='mix-showing-chip']`, and it predates this session's landing.**
+  Checked against `928431b8` directly (before any of `UI_COMPONENTS.md`'s work
+  landed): `defaults::a_fresh_livemix_comes_up_as_a_desk`,
+  `mixer::every_channel_shows_what_it_sends_to_and_what_feeds_it` and
+  `mixer::a_route_says_where_it_is_taken_from` fail there too, with the
+  identical "Timed out after 5s waiting for CSS([data-test='mix-showing-chip'])"
+  error - so it is a pre-existing flake in how `strip_menu`'s context-menu
+  press reaches the mix window's filter bar, not something this landing
+  caused. Not investigated further since it was out of scope for that work.
+
+- **`.midi-filter` (`_midi_monitor.scss`) is dead CSS the class sweep cannot
+  see.** Found 2026-09-03 converting `midi_mappings.rs`'s filter bar to
+  `FilterBar`: no `.rs` source writes that class any more (if it ever
+  independently did), and `crates/sweep`'s `check_classes` only walks
+  markup → styled, so a rule with no writer passes silently. Delete the rule,
+  or find what still needs it.
+
+- **`.settings-window`'s wide-mode rail has empty space under one button.**
+  The settings tabs (`Settings::view`) were an `<ol>` of ten; converted
+  2026-09-03 to one `Select`, the 8-11rem left rail `_settings.scss` reserves
+  for them now holds a single tab-shaped button with nothing below it. Renders
+  correctly, not investigated further: the grid likely wants collapsing to
+  the one-column/two-row shape `.settings-narrow` already defines, keeping
+  `self.narrow` for `.form.narrow` alone.
 
 - **Six `enabled()` guards in `routing.rs` cannot fail**, found 2026-09-03 while
   landing the toggle audit. `Element::enabled` is WebDriver's `is_enabled`,

@@ -1462,6 +1462,18 @@ built by `components::Toggle`, which carries the same four button behaviours
   and has nothing to do with `<toggle>`. It was called `Toggle` until the form
   one needed the name. Its class is pinned by around ten e2e selectors in
   `routing.rs`; the Rust name is not.
+- **The bar idiom is a `<toggle>` whose press opens or clears, and never
+  carries `pressed`.** `logs-folder` (`Logs::folder`) and
+  `midi-monitor-all`/`midi-monitor-clear` (in `MidiMonitor::view`'s bar) are
+  this shape. A press that changes what the window shows is not automatically
+  a state-carrying one - only a press that can itself be *on* takes `pressed`.
+- **`InlineToggle` is `<toggle>`'s sibling for a press standing outside a
+  form** - matrix corners, window titlebars, a name that is sometimes pressed
+  (`ControllerName`, undone with `toggle.controller-name-press` rather than a
+  class on `<toggle>` itself). It shares `press`/`said` from `ui::pressable`
+  on an element the form skin never claims, since undoing that skin
+  (`min-height` especially) property by property does not fully undo it.
+  `<inline-toggle>`, not a modifier on `<toggle>`.
 
 ### Space between things is `gap`; padding is the element's own inset
 
