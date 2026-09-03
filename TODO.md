@@ -582,6 +582,34 @@ number does not.
   of change this item says to measure first. **The constant ones were free; the
   varying ones are the actual item and still want a profile.**
 
+  **`tracks/takes.rs`'s title is held now, 2026-09-03.** A take's tooltip is the
+  `l10n.msg` this item warns about: one Fluent format, two `timecode`s and a name
+  clone, per take, per frame, saying the same sentence until the take moves. It
+  is a `TakeTitle` in a `RefCell<HashMap<SnippetId, _>>` on the component now,
+  held beside the things it was built from - the take's place and length, the
+  graph's rate, the lane's name, and the width mismatch where there is one - so a
+  frame that moves none of them is a lookup and a pointer clone.
+
+  **The key is the inputs rather than a message to drop on**, and that is the
+  part worth keeping: `Msg::Changed` carries the transport, so it arrives at
+  nearly frame rate, and clearing on it would have thrown the cache away about as
+  often as it was filled. Language is the one input not in the key and
+  `Msg::SetL10n` clears the map; entries are retained against the live snippets
+  beside `peaks` and `drawn` on `Msg::Changed`.
+
+  **Guarded by `tracks::a_takes_reading_follows_what_it_reads`**, which pulls a
+  take's end in and waits for its reading to follow. Checked against a cache
+  deliberately blinded to length, where it fails - so it can tell the two apart
+  rather than passing because nothing looks. `cargo test -p e2e -- tracks::` is
+  22 passed, 0 failed.
+
+  **What is left in that file is not on the frame.** Its counted `to_string`s are
+  mostly in `take_menu` and `prompts`, and both draw only while a menu or a
+  prompt is open - one at a time, on a press. What `take` still allocates every
+  frame is the two `format!`s for the take's own box and each part's, and those
+  vary with zoom and scroll rather than with the frame. **`plugins.rs` is next in
+  frame-rate order.**
+
 ### Group B - structure: what only one person can work at a time
 
 The team constraint already recorded in `AGENTS.md` - `components/tracks.rs`

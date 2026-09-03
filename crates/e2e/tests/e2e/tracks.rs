@@ -1245,6 +1245,37 @@ pub async fn a_grown_take_asks_for_what_it_grew_into(
     Ok(())
 }
 
+/// **A take's tooltip says where it is and how long it runs, and it follows the
+/// take.** The reading is held rather than rebuilt on every meter frame, so a
+/// tooltip that stops moving is what a cache nobody drops looks like from
+/// outside.
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_reading_follows_what_it_reads(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 44_100 * 10).await?;
+    fit(driver).await?;
+
+    let before = driver.find_one_by(TAKE).await?.attr("title").await?;
+
+    ensure!(
+        !before.is_empty(),
+        "the take says nothing about where it is or how long it runs"
+    );
+
+    pull(driver, TAKE_END, -200).await?;
+
+    driver
+        .wait_until(
+            "the take to read as the shorter one it now is",
+            async || Ok(driver.find_one_by(TAKE).await?.attr("title").await? != before),
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// The mark that says where a cut would land, which is the playhead's own ghost.
 const GHOST: &str = ".tracks-ghost";
 

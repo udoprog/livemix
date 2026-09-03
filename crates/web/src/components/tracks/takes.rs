@@ -73,19 +73,7 @@ impl Tracks {
             })
         });
 
-        let mut title = self.l10n.msg(
-            "tracks-take-title",
-            &args([
-                ("track", track.name.clone()),
-                ("at", timecode(at as f64 / self.rate())),
-                ("len", timecode(snippet.len() as f64 / self.rate())),
-            ]),
-        );
-
-        if !fits && let Some(reason) = self.mismatch(track, snippet) {
-            title.push_str(". ");
-            title.push_str(&reason);
-        }
+        let title = self.take_title(track, snippet, at, fits);
 
         let oncontextmenu = link.callback(move |e: MouseEvent| {
             e.prevent_default();
@@ -146,6 +134,61 @@ impl Tracks {
                 }
             </section>
         }
+    }
+
+    /// A take's tooltip, rebuilt only once something it says has moved. Its
+    /// inputs are the lane, the take's place and the graph's rate, none of which
+    /// the meter frame touches.
+    fn take_title(&self, track: &Track, snippet: &Snippet, at: u64, fits: bool) -> AttrValue {
+        let len = snippet.len();
+        let rate = self.rate();
+
+        let mismatch = (!fits)
+            .then(|| self.widths(track, snippet))
+            .flatten()
+            .map(|(take, feed)| (take, feed, self.feed_name(track)));
+
+        let mut titles = self.titles.borrow_mut();
+
+        if let Some(held) = titles.get(&snippet.id)
+            && held.at == at
+            && held.len == len
+            && held.rate == rate
+            && held.name == track.name
+            && held.mismatch == mismatch
+        {
+            return held.title.clone();
+        }
+
+        let mut built = self.l10n.msg(
+            "tracks-take-title",
+            &args([
+                ("track", track.name.clone()),
+                ("at", timecode(at as f64 / rate)),
+                ("len", timecode(len as f64 / rate)),
+            ]),
+        );
+
+        if !fits && let Some(reason) = self.mismatch(track, snippet) {
+            built.push_str(". ");
+            built.push_str(&reason);
+        }
+
+        let title = AttrValue::from(built);
+
+        titles.insert(
+            snippet.id,
+            TakeTitle {
+                at,
+                len,
+                rate,
+                name: track.name.clone(),
+                mismatch,
+                title: title.clone(),
+            },
+        );
+
+        title
     }
 
     /// One edge of a take, as something to take hold of.

@@ -261,6 +261,17 @@ struct Ask {
     to: u32,
 }
 
+/// A take's tooltip, held beside what it was built from. It is a Fluent format
+/// and two timecodes, and nothing it says moves on the meter frame.
+struct TakeTitle {
+    at: u64,
+    len: u64,
+    rate: f64,
+    name: String,
+    mismatch: Option<(usize, usize, String)>,
+    title: AttrValue,
+}
+
 /// Whether `ask` is the same question as `was` reaching further, so what is held
 /// can be kept and only the tail fetched.
 fn continues(was: &Ask, ask: &Ask) -> bool {
@@ -591,6 +602,7 @@ pub(crate) struct Tracks {
     asking: HashMap<(SnippetId, usize), ws::Request>,
     drawn: HashMap<(SnippetId, usize), Ask>,
     retried: HashMap<(SnippetId, usize), u32>,
+    titles: RefCell<HashMap<SnippetId, TakeTitle>>,
 }
 
 impl Component for Tracks {
@@ -671,6 +683,7 @@ impl Component for Tracks {
             asking: HashMap::new(),
             drawn: HashMap::new(),
             retried: HashMap::new(),
+            titles: RefCell::new(HashMap::new()),
         }
     }
 
@@ -692,6 +705,7 @@ impl Component for Tracks {
         match msg {
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
+                self.titles.borrow_mut().clear();
                 true
             }
             Msg::Frame => true,
@@ -744,6 +758,7 @@ impl Component for Tracks {
                     self.peaks.retain(|(id, _), _| alive(id));
                     self.drawn.retain(|(id, _), _| alive(id));
                     self.asking.retain(|(id, _), _| alive(id));
+                    self.titles.borrow_mut().retain(|id, _| alive(id));
                 }
 
                 self.want_peaks(ctx);
