@@ -455,49 +455,59 @@ impl Component for Config {
 
             let colour_fields = html! {
                 <>
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text("config-colour")}
+                    {form::setting_with_mark(
+                        &self.l10n,
+                        "config-colour",
+                        Some(html! {
                             <Help text={self.l10n.msg("config-colour-hint", &args([("noun", noun.as_str())]))} />
-                        </label>
-                        <ColorInput
-                            value={id.style.color}
-                            onchange={oncolor}
-                            onroll={onstyle}
-                            title={self.l10n.msg("config-colour-title", &args([("noun", noun.as_str())]))} />
-                    </div>
+                        }),
+                        html! {
+                            <ColorInput
+                                value={id.style.color}
+                                onchange={oncolor}
+                                onroll={onstyle}
+                                title={self.l10n.msg("config-colour-title", &args([("noun", noun.as_str())]))} />
+                        },
+                        None,
+                    )}
 
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text("config-text-colour")}
+                    {form::setting_with_mark(
+                        &self.l10n,
+                        "config-text-colour",
+                        Some(html! {
                             <Help text={self.l10n.msg("config-text-colour-hint", &args([("noun", noun.as_str())]))} />
-                        </label>
-                        <ColorInput
-                            value={id.style.text_color}
-                            onchange={ontextcolor}
-                            rollable=false
-                            title={self.l10n.msg("config-text-colour-title", &args([("noun", noun.as_str())]))} />
-                    </div>
+                        }),
+                        html! {
+                            <ColorInput
+                                value={id.style.text_color}
+                                onchange={ontextcolor}
+                                rollable=false
+                                title={self.l10n.msg("config-text-colour-title", &args([("noun", noun.as_str())]))} />
+                        },
+                        None,
+                    )}
                 </>
             };
 
             html! {
                 <>
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text("config-name")}
-                            {name_hint}
-                        </label>
-                        <input
-                            class="input-text"
-                            data-test="config-name"
-                            type="text"
-                            value={name}
-                            placeholder={published.clone()}
-                            {oninput}
-                            {onblur}
-                            {onkeydown} />
-                    </div>
+                    {form::setting_with_mark(
+                        &self.l10n,
+                        "config-name",
+                        name_hint,
+                        html! {
+                            <input
+                                class="input-text"
+                                data-test="config-name"
+                                type="text"
+                                value={name}
+                                placeholder={published.clone()}
+                                {oninput}
+                                {onblur}
+                                {onkeydown} />
+                        },
+                        None,
+                    )}
 
                     {layout_field}
                     {channel_field}
@@ -953,17 +963,13 @@ impl Config {
     /// One named field, put back to its default by a double-click anywhere in
     /// it.
     fn setting(&self, label: &str, hint: AttrValue, control: Html, reset: Callback<()>) -> Html {
-        let ondblclick = reset.reform(|event: MouseEvent| event.prevent_default());
-
-        html! {
-            <div class="form-field" title={self.l10n.text("settings-reset-hint")} {ondblclick}>
-                <label class="form-label">
-                    {self.l10n.text(label)}
-                    <Help text={hint} />
-                </label>
-                {control}
-            </div>
-        }
+        form::setting_with_mark(
+            &self.l10n,
+            label,
+            Some(html! { <Help text={hint} /> }),
+            control,
+            Some(reset),
+        )
     }
 
     /// Whether this strip is currently exempt from an in-place solo.

@@ -323,44 +323,47 @@ impl MidiMappingConfig {
 
         html! {
             <>
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-control")}</span>
-                <span class="form-value" data-test="midi-config-control">{name}</span>
-            </div>
+            {form::reading(
+                &self.l10n,
+                "midi-config-control",
+                html! { <span class="form-value" data-test="midi-config-control">{name}</span> },
+            )}
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-address")}</span>
+            {form::unmarked(
+                &self.l10n,
+                "midi-config-address",
+                html! {
+                    <span class="segmented">
+                        <AddressField
+                            value={self.typing.clone().unwrap_or_else(|| address.to_string().into())}
+                            test="midi-config-address"
+                            onchange={link.callback(Msg::TypeAddress)}
+                        />
 
-                <span class="segmented">
-                    <AddressField
-                        value={self.typing.clone().unwrap_or_else(|| address.to_string().into())}
-                        test="midi-config-address"
-                        onchange={link.callback(Msg::TypeAddress)}
-                    />
-
-                    <button
-                        type="button"
-                        class="btn"
-                        data-test="midi-config-copy"
-                        title={self.l10n.text("control-copy-address")}
-                        onclick={link.callback(|_: MouseEvent| Msg::Copy)}
-                    >
-                        <icon name="clipboard" />
-                    </button>
-
-                    if window_of(address).is_some() {
                         <button
                             type="button"
                             class="btn"
-                            data-test="midi-config-show"
-                            title={self.l10n.text("midi-config-show-hint")}
-                            onclick={link.callback(|_: MouseEvent| Msg::ShowControl)}
+                            data-test="midi-config-copy"
+                            title={self.l10n.text("control-copy-address")}
+                            onclick={link.callback(|_: MouseEvent| Msg::Copy)}
                         >
-                            <icon name="arrow-top-right-on-square" />
+                            <icon name="clipboard" />
                         </button>
-                    }
-                </span>
-            </div>
+
+                        if window_of(address).is_some() {
+                            <button
+                                type="button"
+                                class="btn"
+                                data-test="midi-config-show"
+                                title={self.l10n.text("midi-config-show-hint")}
+                                onclick={link.callback(|_: MouseEvent| Msg::ShowControl)}
+                            >
+                                <icon name="arrow-top-right-on-square" />
+                            </button>
+                        }
+                    </span>
+                },
+            )}
 
             if gone {
                 <span class="form-mistake" data-test="midi-config-missing">
@@ -368,14 +371,17 @@ impl MidiMappingConfig {
                 </span>
             }
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-enabled")}</span>
-                <Switch
-                    on={mapping.enabled}
-                    test="midi-config-enabled"
-                    title={self.l10n.text("midi-enabled-hint")}
-                    onchange={link.callback(Msg::SetEnabled)} />
-            </div>
+            {form::unmarked(
+                &self.l10n,
+                "midi-config-enabled",
+                html! {
+                    <Switch
+                        on={mapping.enabled}
+                        test="midi-config-enabled"
+                        title={self.l10n.text("midi-enabled-hint")}
+                        onchange={link.callback(Msg::SetEnabled)} />
+                },
+            )}
             </>
         }
     }
@@ -448,15 +454,18 @@ impl MidiMappingConfig {
 
             {learn_field}
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-controller")}</span>
-                <Select<api::ControllerId>
-                    current={mapping.controller}
-                    options={devices}
-                    prompt={self.l10n.text("midi-config-controller")}
-                    test="midi-config-controller"
-                    onchange={link.callback(Msg::SetController)} />
-            </div>
+            {form::unmarked(
+                &self.l10n,
+                "midi-config-controller",
+                html! {
+                    <Select<api::ControllerId>
+                        current={mapping.controller}
+                        options={devices}
+                        prompt={self.l10n.text("midi-config-controller")}
+                        test="midi-config-controller"
+                        onchange={link.callback(Msg::SetController)} />
+                },
+            )}
 
             {mode_field}
 
@@ -547,9 +556,10 @@ impl MidiMappingConfig {
         );
 
         let strip_field = mcu.numbered().then(|| {
-            html! {
-                <div class="form-field">
-                    <span class="form-label">{self.l10n.text("midi-trigger-mcu-strip")}</span>
+            form::unmarked(
+                &self.l10n,
+                "midi-trigger-mcu-strip",
+                html! {
                     <Select<u8>
                         current={mcu.strip}
                         options={strips}
@@ -561,8 +571,8 @@ impl MidiMappingConfig {
                                 ..trigger
                             })
                         })} />
-                </div>
-            }
+                },
+            )
         });
 
         html! {
@@ -638,9 +648,10 @@ impl MidiMappingConfig {
                 None,
             )
         } else {
-            html! {
-                <div class="form-field">
-                    <span class="form-label">{self.l10n.text("midi-config-number")}</span>
+            form::unmarked(
+                &self.l10n,
+                "midi-config-number",
+                html! {
                     <NumberField<u8>
                         value={Some(trigger.controller)}
                         min={0u8}
@@ -653,29 +664,32 @@ impl MidiMappingConfig {
                                 ..trigger
                             })
                         })} />
-                </div>
-            }
+                },
+            )
         };
 
         html! {
             <>
             {kind_field}
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-channel")}</span>
-                <NumberField<u8>
-                    value={Some(trigger.channel + 1)}
-                    min={1u8}
-                    max={16u8}
-                    title={self.l10n.text("midi-trigger-channel-hint")}
-                    test="midi-trigger-channel"
-                    on_commit={link.callback(move |channel: u8| {
-                        Msg::SetTrigger(api::Trigger {
-                            channel: channel.saturating_sub(1),
-                            ..trigger
-                        })
-                    })} />
-            </div>
+            {form::unmarked(
+                &self.l10n,
+                "midi-config-channel",
+                html! {
+                    <NumberField<u8>
+                        value={Some(trigger.channel + 1)}
+                        min={1u8}
+                        max={16u8}
+                        title={self.l10n.text("midi-trigger-channel-hint")}
+                        test="midi-trigger-channel"
+                        on_commit={link.callback(move |channel: u8| {
+                            Msg::SetTrigger(api::Trigger {
+                                channel: channel.saturating_sub(1),
+                                ..trigger
+                            })
+                        })} />
+                },
+            )}
 
             {number_field}
             </>
@@ -732,15 +746,18 @@ impl MidiMappingConfig {
             <>
             <span class="form-heading">{self.l10n.text("midi-config-reading")}</span>
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-mode")}</span>
-                <Select<api::MidiMode>
-                    current={mapping.mode}
-                    options={modes}
-                    prompt={self.l10n.text("midi-mode")}
-                    test="midi-mode"
-                    onchange={link.callback(Msg::SetMode)} />
-            </div>
+            {form::unmarked(
+                &self.l10n,
+                "midi-mode",
+                html! {
+                    <Select<api::MidiMode>
+                        current={mapping.mode}
+                        options={modes}
+                        prompt={self.l10n.text("midi-mode")}
+                        test="midi-mode"
+                        onchange={link.callback(Msg::SetMode)} />
+                },
+            )}
 
             {takeover_field}
             </>
@@ -769,49 +786,58 @@ impl MidiMappingConfig {
             <>
             <span class="form-heading">{self.l10n.text("midi-config-range")}</span>
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-range-low")}</span>
-                <NumberField<i32>
-                    value={Some(low)}
-                    min={span.0}
-                    max={span.1}
-                    title={self.l10n.text("midi-config-range-low-hint")}
-                    test="midi-range-low"
-                    on_commit={link.callback(move |low| {
-                        Msg::SetRange(Some(api::MidiRange { low, high }))
-                    })} />
-            </div>
+            {form::unmarked(
+                &self.l10n,
+                "midi-config-range-low",
+                html! {
+                    <NumberField<i32>
+                        value={Some(low)}
+                        min={span.0}
+                        max={span.1}
+                        title={self.l10n.text("midi-config-range-low-hint")}
+                        test="midi-range-low"
+                        on_commit={link.callback(move |low| {
+                            Msg::SetRange(Some(api::MidiRange { low, high }))
+                        })} />
+                },
+            )}
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-range-high")}</span>
-                <NumberField<i32>
-                    value={Some(high)}
-                    min={span.0}
-                    max={span.1}
-                    title={self.l10n.text("midi-config-range-high-hint")}
-                    test="midi-range-high"
-                    on_commit={link.callback(move |high| {
-                        Msg::SetRange(Some(api::MidiRange { low, high }))
-                    })} />
-            </div>
+            {form::unmarked(
+                &self.l10n,
+                "midi-config-range-high",
+                html! {
+                    <NumberField<i32>
+                        value={Some(high)}
+                        min={span.0}
+                        max={span.1}
+                        title={self.l10n.text("midi-config-range-high-hint")}
+                        test="midi-range-high"
+                        on_commit={link.callback(move |high| {
+                            Msg::SetRange(Some(api::MidiRange { low, high }))
+                        })} />
+                },
+            )}
 
             <div class="form-wide midi-range-preview" data-test="midi-range-preview">
                 <RangeStrip {address} binding={ctx.props().id} min={span.0} max={span.1} always=true />
             </div>
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-invert")}</span>
-                <Switch
-                    on={high < low}
-                    test="midi-range-invert"
-                    title={self.l10n.text("midi-config-invert-hint")}
-                    onchange={link.callback(move |_| {
-                        Msg::SetRange(Some(api::MidiRange {
-                            low: high,
-                            high: low,
-                        }))
-                    })} />
-            </div>
+            {form::unmarked(
+                &self.l10n,
+                "midi-config-invert",
+                html! {
+                    <Switch
+                        on={high < low}
+                        test="midi-range-invert"
+                        title={self.l10n.text("midi-config-invert-hint")}
+                        onchange={link.callback(move |_| {
+                            Msg::SetRange(Some(api::MidiRange {
+                                low: high,
+                                high: low,
+                            }))
+                        })} />
+                },
+            )}
 
             if narrowed {
                 <button

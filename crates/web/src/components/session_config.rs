@@ -180,18 +180,21 @@ impl Component for SessionConfig {
 
                 {self.remove_field(ctx, session_id)}
 
-                <div class="form-field">
-                    <label class="form-label">{self.l10n.text("config-name")}</label>
-                    <TextInput
-                        test="session-name"
-                        placeholder={self.l10n.text("session-unnamed")}
-                        value={name}
-                        reset_title={self.l10n.text("session-name-reset")}
-                        {onreset}
-                        {oninput}
-                        {onblur}
-                        {onkeydown} />
-                </div>
+                {form::unmarked(
+                    &self.l10n,
+                    "config-name",
+                    html! {
+                        <TextInput
+                            test="session-name"
+                            placeholder={self.l10n.text("session-unnamed")}
+                            value={name}
+                            reset_title={self.l10n.text("session-name-reset")}
+                            {onreset}
+                            {oninput}
+                            {onblur}
+                            {onkeydown} />
+                    },
+                )}
 
                 {form::setting(
                     &self.l10n,

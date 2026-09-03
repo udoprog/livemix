@@ -2,21 +2,23 @@
 
 .settings-window {
     display: grid;
-    grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     gap: $padding-lg;
     min-width: 0;
-    grid-template-rows: minmax(0, 1fr);
     height: 100%;
     min-height: 0;
 }
 
 .settings-tabs {
+    flex-direction: row;
+    flex-wrap: wrap;
     min-height: 0;
-    overflow: auto;
+    overflow: visible;
     list-style: none;
 
     .tab {
-        width: 100%;
+        width: auto;
     }
 }
 
@@ -24,21 +26,6 @@
     min-width: 0;
     min-height: 0;
     overflow: auto;
-}
-
-.settings-window.settings-narrow {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-
-    .settings-tabs {
-        flex-direction: row;
-        flex-wrap: wrap;
-        overflow: visible;
-
-        .tab {
-            width: auto;
-        }
-    }
 }
 
 .form.narrow {

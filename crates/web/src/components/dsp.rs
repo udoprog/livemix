@@ -803,15 +803,16 @@ impl Component for Dsp {
                 }
             });
 
-            html! {
-                <div class="form-field">
-                    <span class="form-label">{l10n.text(label)}</span>
+            form::reading(
+                l10n,
+                label,
+                html! {
                     <span class="dsp-reading">
                         {share}
                         <span class="form-value">{timing(value)}</span>
                     </span>
-                </div>
-            }
+                },
+            )
         };
 
         let (band, worst, state) = match load {
@@ -895,10 +896,11 @@ impl Component for Dsp {
 
                 <div class="form-rule" />
 
-                <div class="form-field">
-                    <span class="form-label">{l10n.text("dsp-budget")}</span>
-                    <span class="form-value">{budget}</span>
-                </div>
+                {form::reading(
+                    l10n,
+                    "dsp-budget",
+                    html! { <span class="form-value">{budget}</span> },
+                )}
 
                 {row(Counter { name: "dsp-recent", value: recent, family: Family::Mix })}
 
@@ -931,10 +933,11 @@ impl Component for Dsp {
                             Html::default(),
                             html! {
                                 <>
-                                    <div class="form-field">
-                                        <span class="form-label">{l10n.text("dsp-cycles")}</span>
-                                        <span class="form-value">{focus.count.to_string()}</span>
-                                    </div>
+                                    {form::reading(
+                                        l10n,
+                                        "dsp-cycles",
+                                        html! { <span class="form-value">{focus.count.to_string()}</span> },
+                                    )}
 
                                     {reading("dsp-min", focus.min)}
                                     {reading("dsp-avg", focus.average())}
@@ -1155,19 +1158,17 @@ impl Dsp {
                         self.configure(ctx, &health.device),
                         html! {
                             <>
-                                <div class="form-field">
-                                    <span class="form-label">
-                                        {l10n.text("clock-device-running")}
-                                    </span>
-                                    <span class="form-value">{frames(health.period)}</span>
-                                </div>
+                                {form::reading(
+                                    l10n,
+                                    "clock-device-running",
+                                    html! { <span class="form-value">{frames(health.period)}</span> },
+                                )}
 
-                                <div class="form-field">
-                                    <span class="form-label">
-                                        {l10n.text("clock-device-buffer")}
-                                    </span>
-                                    <span class="form-value">{frames(health.buffer)}</span>
-                                </div>
+                                {form::reading(
+                                    l10n,
+                                    "clock-device-buffer",
+                                    html! { <span class="form-value">{frames(health.buffer)}</span> },
+                                )}
 
                                 {form::setting(
                                     l10n,

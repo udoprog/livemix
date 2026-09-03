@@ -117,10 +117,10 @@ impl SettingsTab {
     }
 }
 
-/// How narrow the window has to get before the page picker goes on top and the
-/// form drops to one column. A page here is paragraphs of explanation, and what
-/// is left of one squeezed in beside the picker cannot be read at all, which is
-/// worse than the picker costing the page a little of its height.
+/// How narrow the window has to get before the form drops to one column. A
+/// page here is paragraphs of explanation, and what is left of one squeezed in
+/// beside a value cannot be read at all, which is worse than the value
+/// dropping under its label.
 const NARROW_BELOW: f64 = 30.0 * 16.0;
 
 pub(crate) enum Msg {
@@ -886,10 +886,7 @@ impl Component for Settings {
         };
 
         html! {
-            <div
-                class={classes!("settings-window", self.narrow.then_some("settings-narrow"))}
-                ref={self.root.clone()}
-            >
+            <div class="settings-window" ref={self.root.clone()}>
                 <column class="settings-tabs gap-sm">
                     <Select<SettingsTab>
                         {current}
@@ -1235,32 +1232,29 @@ impl Settings {
 
                 {readings}
 
-                <div
-                    class="form-field"
-                    title={self.l10n.text("settings-reset-hint")}
-                    ondblclick={link.callback(|event: MouseEvent| {
-                        event.prevent_default();
-                        Msg::SetQuantum(GraphConfig::default().quantum)
-                    })}
-                >
-                    <label class="form-label">
-                        {self.l10n.text("clock-wanted")}
-                        <Help text={self.wanted_hint(wanted, clock.rate, shared_graph)} />
-                    </label>
-                    <button
-                        ref={self.sizes_anchor.clone()}
-                        type="button"
-                        class="btn value-select fill"
-                        aria-haspopup="menu"
-                        aria-expanded={sizes_open.to_string()}
-                        data-test="clock-size"
-                        onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!sizes_open))}
-                    >
-                        <span class="fill">{size_label}</span>
-                        <icon name="chevron-down" />
-                    </button>
-                    {sizes}
-                </div>
+                {form::setting_with_mark(
+                    &self.l10n,
+                    "clock-wanted",
+                    Some(html! { <Help text={self.wanted_hint(wanted, clock.rate, shared_graph)} /> }),
+                    html! {
+                        <>
+                            <button
+                                ref={self.sizes_anchor.clone()}
+                                type="button"
+                                class="btn value-select fill"
+                                aria-haspopup="menu"
+                                aria-expanded={sizes_open.to_string()}
+                                data-test="clock-size"
+                                onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!sizes_open))}
+                            >
+                                <span class="fill">{size_label}</span>
+                                <icon name="chevron-down" />
+                            </button>
+                            {sizes}
+                        </>
+                    },
+                    Some(link.callback(|()| Msg::SetQuantum(GraphConfig::default().quantum))),
+                )}
 
                 if shared_graph {
                     {self.out_of_range(wanted, clock)}
@@ -2504,14 +2498,10 @@ impl Settings {
     /// is not one fixed key — the clock page, which reads in the running
     /// backend's vocabulary. See [`Self::word`].
     fn named_reading(&self, label: AttrValue, value: impl Into<AttrValue>) -> Html {
-        let value = value.into();
-
-        html! {
-            <div class="form-field">
-                <span class="form-label">{label}</span>
-                <span class="form-value">{value}</span>
-            </div>
-        }
+        form::named_reading(
+            label,
+            html! { <span class="form-value">{value.into()}</span> },
+        )
     }
 
     /// A button per choice, with the current one marked. The same shape the
@@ -3037,35 +3027,34 @@ impl Settings {
                 {picker}
                 {readings}
 
-                <div
-                    class="form-field"
-                    title={self.l10n.text("settings-reset-hint")}
-                    ondblclick={link.callback(|event: MouseEvent| {
-                        event.prevent_default();
-                        Msg::SetDevicePeriod(None)
-                    })}
-                >
-                    <label class="form-label">
-                        {self.l10n.text("clock-device-size")}
+                {form::setting_with_mark(
+                    &self.l10n,
+                    "clock-device-size",
+                    Some(html! {
                         <Help text={AttrValue::from(self.l10n.msg(
                             "clock-device-size-hint",
                             &args([("device", label.clone())]),
                         ))} />
-                    </label>
-                    <button
-                        ref={self.device_sizes_anchor.clone()}
-                        type="button"
-                        class="btn value-select fill"
-                        aria-haspopup="menu"
-                        aria-expanded={open.to_string()}
-                        data-test="clock-device-size"
-                        onclick={link.callback(move |_: MouseEvent| Msg::ToggleDeviceSizes(!open))}
-                    >
-                        <span class="fill">{size_label}</span>
-                        <icon name="chevron-down" />
-                    </button>
-                    {menu}
-                </div>
+                    }),
+                    html! {
+                        <>
+                            <button
+                                ref={self.device_sizes_anchor.clone()}
+                                type="button"
+                                class="btn value-select fill"
+                                aria-haspopup="menu"
+                                aria-expanded={open.to_string()}
+                                data-test="clock-device-size"
+                                onclick={link.callback(move |_: MouseEvent| Msg::ToggleDeviceSizes(!open))}
+                            >
+                                <span class="fill">{size_label}</span>
+                                <icon name="chevron-down" />
+                            </button>
+                            {menu}
+                        </>
+                    },
+                    Some(link.callback(|()| Msg::SetDevicePeriod(None))),
+                )}
 
                 {self.device_out_of_range(wanted, reports)}
                 {self.device_running(wanted, chosen.running, reports)}

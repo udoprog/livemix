@@ -14,6 +14,19 @@ pub(crate) fn setting(
     control: Html,
     reset: Option<Callback<()>>,
 ) -> Html {
+    let mark = html! { <Help text={l10n.text(hint)} /> };
+    setting_with_mark(l10n, label, Some(mark), control, reset)
+}
+
+/// [`setting`] for a mark that is not one fixed-key [`Help`] - already-built,
+/// a different kind of mark, or none at all.
+pub(crate) fn setting_with_mark(
+    l10n: &L10n,
+    label: &str,
+    mark: Option<Html>,
+    control: Html,
+    reset: Option<Callback<()>>,
+) -> Html {
     let (title, ondblclick) = match reset {
         Some(reset) => (
             Some(l10n.text("settings-reset-hint")),
@@ -26,9 +39,32 @@ pub(crate) fn setting(
         <div class="form-field" data-test={format!("setting-{label}")} {title} {ondblclick}>
             <label class="form-label">
                 {l10n.text(label)}
-                <Help text={l10n.text(hint)} />
+                {mark}
             </label>
             {control}
+        </div>
+    }
+}
+
+/// [`setting`] for a control with no mark beside its label and nothing to
+/// restore - a plain label and its control, and no more.
+pub(crate) fn unmarked(l10n: &L10n, label: &str, control: Html) -> Html {
+    setting_with_mark(l10n, label, None, control, None)
+}
+
+/// A read-only row: a label and the value beside it. No mark, no reset -
+/// there is nothing here to explain or put back.
+pub(crate) fn reading(l10n: &L10n, label: &str, value: Html) -> Html {
+    named_reading(l10n.text(label), value)
+}
+
+/// [`reading`] with the label already resolved, for a row whose name is not
+/// one fixed key.
+pub(crate) fn named_reading(label: AttrValue, value: Html) -> Html {
+    html! {
+        <div class="form-field">
+            <span class="form-label">{label}</span>
+            {value}
         </div>
     }
 }
