@@ -13,9 +13,7 @@ help-overlay {
     background: $scrim-color;
 }
 
-help-panel {
-    display: flex;
-    flex-direction: column;
+.help-panel {
     gap: $padding-xl;
 
     width: min(44rem, 100%);
@@ -41,20 +39,10 @@ help-panel {
             color: $heading-color;
         }
     }
-
-    > footer {
-        display: flex;
-        align-items: center;
-        gap: $padding;
-    }
 }
 
-help-search {
-    display: flex;
-    flex-direction: column;
+.help-search {
     flex: 0 0 auto;
-    gap: $padding-sm;
-    min-width: 0;
 
     .input-text {
         min-width: 0;
@@ -89,22 +77,17 @@ help-search {
     }
 }
 
-help-panel.help-manual {
+.help-panel.help-manual {
     width: min(58rem, 100%);
 }
 
-help-content {
-    display: flex;
-    flex-direction: row;
+.help-content {
     gap: $padding-xl;
     min-height: 0;
 }
 
-help-nav {
-    display: flex;
-    flex-direction: column;
+.help-nav {
     flex: 0 0 auto;
-    gap: $padding;
     width: 13rem;
     min-height: 0;
 

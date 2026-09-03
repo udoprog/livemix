@@ -229,7 +229,7 @@ pub(crate) fn Help(props: &Props) -> Html {
         };
 
         html! {
-            <help-search>
+            <column class="help-search gap-sm">
                 <span class="segmented">
                     <input
                         type="search"
@@ -255,7 +255,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                 </span>
 
                 {row_with(classes!("center"), [walk])}
-            </help-search>
+            </column>
         }
     });
 
@@ -334,7 +334,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
     portal.draw(html! {
         <help-overlay data-test="help" data-asked={props.asked.to_string()}>
-            <help-panel class={classes!(props.asked.then_some("help-manual"))}>
+            <column class={classes!("help-panel", props.asked.then_some("help-manual"))}>
                 <header>
                     <icon
                         name={page.kind.icon()} class="help-header-glyph"
@@ -357,20 +357,20 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </button>
                 </header>
 
-                <help-content>
+                <row class="help-content">
                     if search.is_some() || rail.is_some() {
-                        <help-nav>
+                        <column class="help-nav">
                             {search}
                             {rail}
-                        </help-nav>
+                        </column>
                     }
 
                     <help-body data-test="help-body">
                         {markdown::render(&page.body, &links, highlight.as_ref())}
                     </help-body>
-                </help-content>
+                </row>
 
-                <footer>
+                <row class="center">
                     {pager}
 
                     <span class="fill" />
@@ -385,8 +385,8 @@ pub(crate) fn Help(props: &Props) -> Html {
                     >
                         <span>{l10n.text("help-later")}</span>
                     </button>
-                </footer>
-            </help-panel>
+                </row>
+            </column>
         </help-overlay>
     })
 }
