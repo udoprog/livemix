@@ -271,6 +271,22 @@ h6 {
     @include pressable;
 }
 
+// A controller name is a `<toggle>` where it presses, and undoes the form
+// skin the same way `toggle.toolbar-item` does: it does not share a row, so
+// it takes only its own content's width, and it keeps the port's colour
+// through hover and active rather than losing it to the primary fill every
+// other toggle wears when pressed.
+toggle.controller-name-press {
+    flex: 0 0 auto;
+    justify-content: flex-start;
+    min-height: 0;
+
+    &:hover,
+    &.active {
+        @include port-colour;
+    }
+}
+
 .segmented {
     @include segmented;
 }

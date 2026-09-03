@@ -1021,11 +1021,7 @@ pub(crate) struct ControllerNameProps {
 pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
     let global = use_ctx::<Global>();
 
-    let class = classes!(
-        "controller-name",
-        props.class.clone(),
-        props.active.unwrap_or_default().then_some("active")
-    );
+    let class = classes!("controller-name", props.class.clone());
 
     let (style, name) = match held(&global, props.controller) {
         Some(held) => (
@@ -1047,23 +1043,31 @@ pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
 
     let Some(onclick) = props.onclick.clone() else {
         return html! {
-            <span {class} {style} {title} data-test={props.test.clone()} {oncontextmenu}>
+            <span
+                class={classes!(class, props.active.unwrap_or_default().then_some("active"))}
+                {style}
+                {title}
+                data-test={props.test.clone()}
+                {oncontextmenu}
+            >
                 {name}
             </span>
         };
     };
 
     html! {
-        <button
-            type="button"
+        <Toggle
             class={classes!(class, "controller-name-press")}
+            active={props.active.unwrap_or_default()}
+            pressed={props.active}
+            test={props.test.clone()}
             {style}
             {title}
-            aria-pressed={props.active.map(|active| active.to_string())}
-            data-test={props.test.clone()}
             {onclick}
             {oncontextmenu}
-        >{name}</button>
+        >
+            {name}
+        </Toggle>
     }
 }
 
