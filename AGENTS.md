@@ -158,18 +158,21 @@ is a tree and stays one. The port's own cascade takes its links with it, and
 the link is gone from shared state. `ClientEvent::GraphLink{Updated,Removed}`
 carry it for the same reason. It is also the one keyed row anything *deletes*
 (`Op::RemovePortConfig`): every other key is written rather than removed.
-**`Rule` has to read what serde wrote**: the old `graph_links.rules` column was
-serde's, and the migration copies that text verbatim into the keyed value musli
-now reads. serde omitted an empty `rules` (`{"type":"all"}` is what
-`Rule::always()` writes), so `All` and `Any` carry `#[musli(Text, default,
-skip_encoding_if = is_default)]` — `default` so such a rule decodes at all, and
-`skip_encoding_if` so musli writes the same shape back rather than a second
-spelling of one rule. **`Text` is not optional there**: unqualified, the
-attribute took the field out of the *binary* encoding too, and a variant of a tagged enum whose
-every field is skipped is one the descriptive decoder reads off the end of. Every
-request carrying an empty rule was then refused by the server without a word —
-and `AddGraphLink` sends `Rule::never()` and nothing else, so **adding a rule did
-nothing at all**. `api::tests::a_rule_survives_the_wire` guards both directions.
+**A rule writes its empty list.** `Rule::always()` is `{"type":"all","rules":[]}`
+and there is one spelling of it. It used to be `{"type":"all"}`, because the old
+`graph_links.rules` column was serde's and serde left an empty list out, so
+`All` and `Any` carried `#[musli(Text, default, skip_encoding_if = is_default)]`
+to keep writing what serde had written. That is gone with the column.
+
+**The hazard it left is worth keeping, because it is about musli rather than
+about rules.** Those attributes were qualified `Text` for a reason: unqualified,
+they took the field out of the *binary* encoding too, and a variant of a tagged
+enum whose every field is skipped is one the descriptive decoder reads off the
+end of. Every request carrying an empty rule was then refused by the server
+without a word - and `AddGraphLink` sends `Rule::never()` and nothing else, so
+**adding a rule did nothing at all**. Skipping a field on a variant that has no
+other is the shape to be careful with.
+`api::tests::a_rule_survives_the_wire` guards both directions.
 
 **A recording goes furthest: its row is an identifier alone** and everything
 about it — `file`, `rate`, `channels`, `format`, `frames`, `started` — is in

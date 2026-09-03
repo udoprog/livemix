@@ -3862,15 +3862,18 @@ mod tests {
         }
     }
 
-    /// And the shape the column holds is the shape it always held, which is the
-    /// whole reason the attribute is there: an empty list is left out.
+    /// An empty rule writes its empty list rather than leaving it out, so there
+    /// is one spelling of a rule and not two.
     #[test]
-    fn an_empty_rule_is_stored_the_short_way() {
+    fn an_empty_rule_writes_its_empty_list() {
         assert_eq!(
             Rule::always().to_json().as_deref(),
-            Ok("{\"type\":\"all\"}")
+            Ok("{\"type\":\"all\",\"rules\":[]}")
         );
-        assert_eq!(Rule::never().to_json().as_deref(), Ok("{\"type\":\"any\"}"));
+        assert_eq!(
+            Rule::never().to_json().as_deref(),
+            Ok("{\"type\":\"any\",\"rules\":[]}")
+        );
     }
 
     /// **A stored value is read by decoding it**, which is what lets a type say

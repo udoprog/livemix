@@ -66,15 +66,9 @@ mod tests;
 #[musli(Text, tag = "type")]
 pub enum Rule {
     #[musli(Text, name = "all")]
-    All {
-        #[musli(Text, default, skip_encoding_if = crate::is_default)]
-        rules: Vec<Rule>,
-    },
+    All { rules: Vec<Rule> },
     #[musli(Text, name = "any")]
-    Any {
-        #[musli(Text, default, skip_encoding_if = crate::is_default)]
-        rules: Vec<Rule>,
-    },
+    Any { rules: Vec<Rule> },
     #[musli(Text, name = "not")]
     Not { rule: Box<Rule> },
     #[musli(Text, name = "eq")]

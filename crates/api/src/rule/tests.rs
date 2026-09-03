@@ -286,8 +286,14 @@ fn the_stored_form_is_the_tree_written_as_json() {
         )
     );
 
-    assert_eq!(Rule::always().to_json().unwrap(), r#"{"type":"all"}"#);
-    assert_eq!(Rule::never().to_json().unwrap(), r#"{"type":"any"}"#);
+    assert_eq!(
+        Rule::always().to_json().unwrap(),
+        r#"{"type":"all","rules":[]}"#
+    );
+    assert_eq!(
+        Rule::never().to_json().unwrap(),
+        r#"{"type":"any","rules":[]}"#
+    );
 
     for input in CANONICAL {
         let rule = parse(input);

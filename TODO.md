@@ -52,29 +52,6 @@ how it is kept. And a field that is additive and defaults costs nothing and
 contorts nothing. What belongs here is a design bent to fit a row that was
 already written.
 
-- [ ] **`Rule::All` and `Rule::Any` are shaped by what serde wrote, and the
-      migration that forced it is gone.** Both write `rules` with
-      `#[musli(Text, default, skip_encoding_if = crate::is_default)]`
-      (`api/src/rule.rs`, on the `Rule` enum) because the old `graph_links.rules`
-      column was serde's and serde omitted an empty list. The dated migration
-      that copied that text verbatim has since been deleted - the directory
-      holds the base schema and nothing else - so nothing in the tree now says
-      why those attributes are there.
-  - [ ] Drop `default` and `skip_encoding_if` from both variants.
-  - [ ] Keep `api::tests::a_rule_survives_the_wire`, which covers both empty
-        rules, and confirm it is still the thing that goes red.
-
-  **Read this before touching it, because it has already cost a silent defect.**
-  `Text` on those attributes matters: unqualified, the attribute took
-  `rules` out of the *binary* encoding as well, and a variant of a tagged enum
-  whose every field is skipped is one the descriptive decoder reads off the end
-  of - so every request carrying an empty rule was refused by the server without
-  a word, and **adding a rule did nothing at all**. Removing both attributes
-  together is safe, because the field is then always written. Removing one and
-  leaving the other is how that comes back. **What it costs:** a graph-link rule
-  written before this stops decoding, so its keyed row is skipped and the rule
-  is made again.
-
 - [ ] **A mapping stores `enabled` inverted, as `muted`.** `MidiMapping::decode`
       reads `enabled: !stored.muted` and `encode` writes `muted: !self.enabled`
       (`api/src/midi_mapping.rs`), with `VERSION` held at 3, so that a row
