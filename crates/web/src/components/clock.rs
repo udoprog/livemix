@@ -10,7 +10,7 @@ use crate::components::NumberField;
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::{ContextMenu, MenuItem, press};
 
 /// The latency a quantum amounts to at a rate, to two decimals of a
 /// millisecond.
@@ -271,9 +271,12 @@ impl Component for ClockStatus {
                     ref={self.anchor.clone()}
                     class="toolbar-item clickable"
                     {title}
+                    role="button"
+                    tabindex="0"
                     aria-haspopup="menu"
                     aria-expanded={open.to_string()}
                     onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!open))}
+                    onkeydown={press()}
                 >
                     <icon name="clock" />
                     if let Some(quantum) = running {

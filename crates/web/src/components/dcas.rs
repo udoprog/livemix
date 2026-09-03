@@ -7,7 +7,7 @@ use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::{Change, Listener, use_changes};
-use crate::ui::{press, said};
+use crate::ui::MenuItem;
 
 pub(crate) enum Msg {
     Changed,
@@ -88,14 +88,13 @@ impl Component for Dcas {
                 .callback(move |_: MouseEvent| Msg::Assign(dca_id, !is_assigned));
 
             html! {
-                <section
-                    class={classes!("assign-row", "clickable", is_assigned.then_some("active"))}
-                    data-test="dca-item"
+                <MenuItem
+                    class="assign-row"
+                    active={is_assigned}
+                    pressed={is_assigned}
+                    test="dca-item"
                     style={dca.style.port_style()}
-                    tabindex="0"
-                    aria-pressed={said(is_assigned)}
                     {onclick}
-                    onkeydown={press()}
                 >
                     <span class="member-tokens">
                         <span class="member-token dca-token">{dca.name.clone()}</span>
@@ -104,16 +103,16 @@ impl Component for Dcas {
                     if is_assigned {
                         <icon name="link" />
                     }
-                </section>
+                </MenuItem>
             }
         });
 
         html! {
-            <dca-assign class="assign-list" data-test="dca-menu">
+            <column class="assign-list" data-test="dca-menu">
                 <div class="assign-rows">
                     { for rows }
                 </div>
-            </dca-assign>
+            </column>
         }
     }
 }
@@ -170,27 +169,25 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
         };
 
         html! {
-            <section
-                class="assign-row clickable"
-                data-test="dca-connect-item"
+            <MenuItem
+                class="assign-row"
+                test="dca-connect-item"
                 title={l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
-                tabindex="0"
                 {onclick}
-                onkeydown={press()}
             >
                 <span class="member-tokens">
                     <span class={classes!("member-token", class)}>{name}</span>
                 </span>
                 <icon name="x-mark" />
-            </section>
+            </MenuItem>
         }
     });
 
     html! {
-        <dca-assign class="assign-list" data-test="dca-connect">
+        <column class="assign-list" data-test="dca-connect">
             <div class="assign-rows">
                 { for rows }
             </div>
-        </dca-assign>
+        </column>
     }
 }

@@ -1,8 +1,6 @@
 @use 'variables' as *;
 
 .assign-list {
-    gap: $padding;
-
     .assign-rows {
         display: flex;
         flex-direction: column;

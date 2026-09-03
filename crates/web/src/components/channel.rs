@@ -5,6 +5,7 @@ use unicode_width::UnicodeWidthStr;
 use yew::prelude::*;
 
 use crate::components::{LineMeter, Meter, SampleSource, controllers};
+use crate::ui::press;
 
 /// How much room a name asks for, as the one custom property the stylesheet
 /// sizes it by.
@@ -68,10 +69,12 @@ pub(crate) fn Channel(props: &ChannelProps) -> Html {
         }),
     };
 
+    let pressable = props.onclick.is_some();
+
     let class = classes!(
         props.class.clone(),
         props.vertical.then_some("vertical"),
-        props.onclick.is_some().then_some("clickable"),
+        pressable.then_some("clickable"),
     );
 
     let onclick = props
@@ -90,6 +93,9 @@ pub(crate) fn Channel(props: &ChannelProps) -> Html {
             ondragstart={props.ondragstart.clone()}
             ondragend={props.ondragend.clone()}
             oncontextmenu={props.oncontextmenu.clone()}
+            role={pressable.then_some("button")}
+            tabindex={pressable.then_some("0")}
+            onkeydown={pressable.then(press)}
             {onclick}
         >
             {props.children.clone()}

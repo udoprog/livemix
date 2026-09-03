@@ -11,7 +11,7 @@ use crate::l10n::{L10n, Locale, args};
 use crate::state::use_changes;
 use crate::ui::{
     ContextMenu, ErrorBox, LanguageSelector, MenuItem, OpenWindows, RoutingFilter, RulesFilter,
-    SessionSelector, WindowKind,
+    SessionSelector, WindowKind, press,
 };
 
 use super::{
@@ -1086,7 +1086,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
 
         html! {
             <Toggle
-                class={classes!("toolbar-item", "clickable", color)}
+                class={classes!("toolbar-item", color)}
                 {title}
                 test="toolbar-dsp"
                 pressed={windows.contains(WindowKind::Dsp)}
@@ -1120,7 +1120,12 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     ref={anchor.clone()}
                     name="exclamation-triangle" class="danger clickable"
                     title={l10n.text(error.message.key())}
+                    role="button"
+                    tabindex="0"
+                    aria-haspopup="menu"
+                    aria-expanded={(*open).to_string()}
                     onclick={on_open}
+                    onkeydown={press()}
                 />
                 if *open {
                     <ContextMenu
@@ -1143,9 +1148,12 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 name="bars-3" class="clickable"
                 title={l10n.text("windows-open")}
                 data-test="toolbar-windows"
+                role="button"
+                tabindex="0"
                 aria-haspopup="menu"
                 aria-expanded={(*windows_open).to_string()}
                 onclick={on_windows}
+                onkeydown={press()}
             />
             if *windows_open {
                 <ContextMenu

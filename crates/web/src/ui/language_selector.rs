@@ -37,7 +37,7 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
         <>
             <button
                 ref={anchor.clone()}
-                class="lang-select clickable"
+                class="lang-select"
                 title={current.label()}
                 onclick={on_toggle}
             >

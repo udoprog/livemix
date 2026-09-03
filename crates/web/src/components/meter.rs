@@ -14,7 +14,7 @@ use crate::components::ballistics::{
 };
 use crate::ctx::link_ctx;
 use crate::stored::is_default;
-use crate::ui::said;
+use crate::ui::{press, said};
 use crate::{GlobalSamples, gain};
 
 /// The full travel of a meter, in the knob units [`gain::from_gain`] produces.
@@ -775,7 +775,10 @@ impl Component for PeakReadout {
                 class={classes!("clickable", band, ctx.props().class.clone())}
                 data-test="peak"
                 title={ctx.props().title.clone()}
+                role="button"
+                tabindex="0"
                 onclick={&self.onclick}
+                onkeydown={press()}
             >
                 {gain::to_db(gain).to_string()}
             </readout>
