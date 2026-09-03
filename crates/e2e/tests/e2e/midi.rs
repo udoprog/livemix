@@ -1497,8 +1497,8 @@ const NODE_OPEN: &str = "[data-window^='routing:'] \
                          [data-test='routing-open']:not([aria-disabled])";
 
 /// The one window a graph port is wired from. It was two — the desk's two sides
-/// were two patchbays — and both open the same matrix now; see `TODO.md` item
-/// 30.
+/// were two patchbays — and both open the same matrix now; see *One drawing, two
+/// matrices* in `AGENTS.md`.
 const MATRIX: &str = "toolbar-routing";
 
 /// One line of the machine's, which is one port out in the graph. **Scoped by

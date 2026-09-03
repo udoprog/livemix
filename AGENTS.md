@@ -6,9 +6,9 @@ configuration store, a websocket API, and a Yew (WASM) mixing surface.
 `.github/copilot-instructions.md` predates several refactors and is stale.
 Prefer this file.
 
-**The user widelyh runs builds and tests. Do not invoke expensive `cargo`
-commands. `check` is fine. Report what you changed and let them verify. Explicit
-instructions in `TODO.md` overrides this.
+**The user runs the builds and the tests. Do not invoke expensive `cargo`
+commands; `check` is fine.** Report what you changed and let them verify. An
+explicit instruction in `TODO.md` overrides this.
 
 ## Claude.md
 
@@ -47,6 +47,26 @@ change the model. Two things that does *not* excuse: leaving the tree
 half-converted, and being surprised by the tests. There are a great many of them
 and a model change means fixing them, which is part of the work rather than an
 obstacle to it.
+
+**So backwards compatibility is not a goal, and nothing has to read what an
+older build wrote.** Restated by the user 2026-09-03, and it is the same
+decision as *stored setups are dropped, not migrated*: a version bumps and old
+rows read as nothing. This desk has cost its user their mappings three times and
+that is accepted rather than regretted - **the shape being right is worth more
+than the rows being kept** while the project is in progress.
+
+What that permits, and what it does not:
+
+- **A version envelope is how a shape is dropped**, not how one is kept. Bump
+  it, let the old row read as nothing, and say in the commit what stopped
+  reading. An additive field that defaults is ordinary and costs nothing.
+- **A design bent to fit a row that was already written is the thing to undo.**
+  A field stored inverted, a parser carrying a second spelling, a fixture that
+  exists so a test can write a retired vintage - each of those is weight, and
+  `TODO.md`'s *Compatibility weight to drop* is where they are being taken off.
+- **Silence is the failure to avoid.** Where an old row cannot be read, it must
+  fail loudly enough to be seen at load rather than one row at a time; that is
+  what the version check buys and why it is preferred to reading both spellings.
 
 **Edit source with the editing tools, not with inline scripts.** A `sed` over a
 source file is how a splice lands on the wrong match; see *Anchor a splice on
@@ -443,11 +463,29 @@ one file at different `offset`s, and a file is *set aside* once nothing names it
 
 **Nothing in livemix unlinks a take.** `tracks::retired` is the only thing the
 reaping pass may do with audio: move it to `<tracks>/removed/` and write a
-`.removed.json` note beside it carrying `api::RetiredReason` and
-`api::RetiredPass`. Only the Settings page (`SettingsTab::RetiredTakes`,
-`api::RemoveRetiredTake`/`RemoveRetiredTakes`) deletes for real, on a press.
+`.removed.json` note beside it carrying `api::RetiredPass`. Only the Settings
+page (`SettingsTab::RetiredTakes`, `api::RemoveRetiredTake`/`RemoveRetiredTakes`)
+deletes for real, on a press.
+
+**A retired take says what set it aside, not why.** `RetiredReason` was an enum
+of one variant drawn as a column that always read the same sentence, which is
+`RetiredPass` written a second time in a weaker form; the *why* does not vary
+and is said once, in the hint above the list. Give it back a field only when
+there is a second answer the pass cannot express - a take replaced by a
+re-record, say - and not to satisfy a doc comment that promised a list.
+
+**A set-aside take is named by the `removed/` list and by nothing else** - not
+by a reference count, not by the undo step that could restore it - so its
+lifetime is not a history depth. Every path that sets one aside puts it in the
+list, undo eviction included, and the two ways out are back onto a lane or off
+the disk on the person's say-so. The leak this closed is the general lesson:
+*who still names this recording?* was asked in three places and answered three
+different ways, and the worst of them was silent, because `History::recordings`
+read a snippet's **first part** and so the audio under a crossfade looked
+unreferenced. **One question wants one answer**; where the same question is
+asked twice, expect the two answers to have drifted.
 Takes were vanishing with nothing to read afterwards; **a new way to lose one
-must add a `RetiredReason`, never a `Storage::remove`.**
+must add a `RetiredPass`, never a `Storage::remove`.**
 - **The note is a file, not a row, and this is load-bearing.** A wrong or empty
   database orphans every recording at once and the startup pass then collects
   them all — so a record kept in the database would be destroyed by the very
@@ -646,6 +684,15 @@ replaced); coarse levels are folded on demand over complete groups
 (`Peaks::fold_from` rounds down where `build_levels` rounds up). Once it stops it
 is a sidecar file, written once; a missing or undecodable sidecar is rebuilt by
 reading the WAV.
+
+**An answer that carries no samples says whether it is one.**
+`SnippetPeaksResponse::answered` is false where the desk had nothing to read
+from - no tracks directory yet, no such take, a summary it could not open -
+because all of those otherwise come back as a bucket, an origin and no samples,
+which is exactly what a take that is genuinely silent over the stretch answers
+with. A lane absorbed the first as the second, drew flat, and never asked again.
+`Tracks::resolved` reads the field; the retry cap behind it is only a backstop
+for a take nothing can ever be read for.
 
 `api::SampleFormat` / `recordings.format` **describes** a file and is read-only —
 nothing sets it. `Float32` is `0` and the safe answer. Import is `POST
@@ -1362,9 +1409,10 @@ up because both have been broken more than once:
   `.data-table.actionable` in `_data_table.scss`, coloured interaction buttons,
   and a marked grip where a row can be dragged. Look for the existing class
   before writing a new one. **Take the grip from `_tracks.scss`**
-  (`.tracks-grip`, `.tracks-head-grip`), not from `.plugin-grip`, which this
-  rule used to name and which turns out to match no stylesheet rule at all - see
-  the item on it in `TODO.md`.
+  (`.tracks-grip`, `.tracks-head-grip`). This rule used to name `.plugin-grip`,
+  which styled nothing and is gone: a controller's handle takes the row-action
+  rule its neighbours already use, which carries the icon height along with the
+  padding and the hover.
 - **Long prose does not belong on the page.** A label is a few words and the
   explanation hangs off a `<Help>` beside it, or off a `<Note>`'s detail. A
   paragraph standing where rows go is read once and then in the way for ever.
@@ -1442,9 +1490,9 @@ built by `components::Toggle`, which carries the same four button behaviours
   `headed`; pass `headed=false` where a `menu-label` above the button has
   already said what the menu is, and put the `<Help>` on the heading.
 - **Group openers by the window they open, not by subject.** The strip menu's
-  rows once ran unheaded, and "Route in" and "Fed by" both read as *what feeds
-  this*. Wiring goes to the matrix, Mixers opens a desk, and the rows say
-  *links* where they mean the matrix.
+  rows once ran unheaded, and "Route in" and what is now *Feeds* both read as
+  *what feeds this*. Wiring goes to the matrix, Mixers opens a desk, and the
+  rows say *links* where they mean the matrix.
 
 ### `ContextMenu` reveals itself on a props change, and nothing else
 
@@ -1522,6 +1570,54 @@ Two things to get right when adding one:
   `.matrix-filter-name` is `$text-note` of `.matrix`'s 14px, which is 12px, not
   `$text-sm`, which would land it at 10px.
 
+### Sends and Feeds, and the word that changed direction
+
+*Sends* is what a strip feeds; *Feeds* is what feeds it. **`Feeds` therefore
+means the opposite of what it meant before**, so any screenshot or note predating
+that reads backwards. `Flow::Sends` / `Flow::Receives` deliberately keep their
+names: the enum names a direction of audio flow, which does not change when a
+label does, and renaming it would only trade a known mismatch for the next one.
+
+A mixer is given over to routes **in place** rather than opening a window of its
+own, so two mixers can each be aimed somewhere different. The bar across the top
+is permanent and hideable, and it draws even when hidden and locked, because
+while a mixer is given over that bar is the only way out.
+
+### Four mechanisms that each cost a day
+
+- **A press on something that cannot take focus raises no `blur`.** A range strip
+  is focused as it is armed, so losing focus is the way out of the edit - but a
+  press on an element that cannot hold focus moves no focus at all, and nothing
+  disarms. `range_strip.rs` holds a document `pointerdown` listener while an edit
+  is open, the way `control_menu.rs` does, and tests containment with
+  `Node::contains` on its own `NodeRef` rather than with a selector: focusing an
+  *ancestor* is leaving the strip, not staying in it, which is the question
+  `query_selector` gets wrong.
+- **A flex row does not need `flex-shrink: 0` to keep its height.** A flex item's
+  automatic `min-height: auto` already floors it at its content height while
+  `overflow` stays `visible`. The session picker's rows were argued to squash on
+  the grounds that `min-width: 0` guards the wrong axis and no `flex-shrink`
+  exists in `_context_menu.scss` - all true, and it does not matter. Measured,
+  every one of twelve rows holds its height with the picker genuinely
+  overflowing.
+- **Before blaming a value for being too large, check whether the smallest
+  instance fails too.** A reading clipping in a narrow panel looked like a type
+  scale compounding against its container; the plain `.form-value` beside it, no
+  size override, overflowed in exactly the same way. **A size cannot explain a
+  failure that happens at every size.** What was missing was `overflow-wrap`,
+  and it was missing everywhere `.form-value` is used, which is why the fix
+  belongs on the shared rule.
+- **A row is written on a session change, not on every context update.** Joining
+  a session with a mixer already open left that session's windows menu empty: a
+  window's key does not change across a join, so Yew keeps the component alive
+  and `create`'s one call to `ensure` never runs again. The obvious fix
+  over-corrects - calling `ensure` on every `SetMixView` also fires when a mixer
+  is *moved out* of a session and writes its row straight back - so the write is
+  gated on the session id actually changing. **Two symptoms, one cause, and they
+  looked unrelated**: a correct title beside an empty menu is what a missing row
+  looks like from outside, because `name_of` defaults a missing view to the empty
+  name while `listed()` returns only rows that exist.
+
 ### A view is called far more often than it is written
 
 `view` is on the meter frame, on every pointer event of a drag, and on every
@@ -1561,9 +1657,10 @@ Amortize to the greatest degree possible. What that means in practice:
   compare unequal, and **the child re-renders even though nothing about it
   changed**. `use_callback` and `use_memo` are the function-component answers,
   and are the counterpart of the `ctx.link().callback` rule above. The tree has
-  47 function components and 120 `Callback::from` sites against three `use_memo`
-  and no `use_callback` at all, so assume this is costing rather than that it is
-  not.
+  tree stood at 121 `Callback::from` against no `use_callback` at all and is now
+  88 against 43, and **most of the remainder is not convertible** - see the four
+  positions below - so count what is left before assuming there is a sweep in
+  it.
 - **A request whose effect you are about to ask about must be waited for.** The
   desk answers the heavier requests off a blocking task - setting a take aside,
   taking one back, removing one - and awaiting that task yields, so a question
@@ -1582,7 +1679,8 @@ Amortize to the greatest degree possible. What that means in practice:
   what crosses it in its own protocol. Ask the port, never scan the controllers.
   A controller supplied at startup (only tests do this) has its ports made for it
   by `Application::with_controller_ports`; a desk's own come back from the
-  database already saying so. See A6 under *Decisions kept* in `TODO.md`.
+  database already saying so. See *A controller, its protocol, and the ports
+  that name it*.
 - **The playhead rides on the samples packet, so a window that draws it redraws
   on the meter frame by construction.** `SamplesBody` carries `transport`
   alongside the levels, and `app.rs` absorbs it into `GlobalTransport` **without**
@@ -1592,8 +1690,8 @@ Amortize to the greatest degree possible. What that means in practice:
   frame that appears to read only a sample rate is therefore not necessarily
   free to come off it**: check whether it draws the playhead first. The tracks
   window and the transport bar both do, and both keep their frame. The plugin
-  editor does not, which is why A3 could take it off - see *A view is called far
-  more often than it is written*.
+  editor does not, which is why it could be taken off the frame outright rather
+  than amortized.
 - **A memoized callback holds a stale `UseStateHandle`, so never read the value
   through one.** `use_state` hands back a snapshot of that render's value, and
   `use_callback(deps, ...)` rebuilds only when `deps` change - so
@@ -1602,7 +1700,7 @@ Amortize to the greatest degree possible. What that means in practice:
   sets `true` on every press. Setting a constant (`open.set(false)`) is safe;
   reading is not. Put the value in the deps and take it from the closure's
   second argument instead: `use_callback(*open, move |_, now| open.set(!*now))`.
-  A4's `Toolbar` memoization was written exactly that way and very nearly kept
+  The `Toolbar` memoization was written exactly that way and very nearly kept
   it: the Windows button opened its menu and could never close it, and it read
   as correct because every other way out of that menu sets `false` rather than
   toggling, so only the one press was dead.
@@ -1617,7 +1715,7 @@ Amortize to the greatest degree possible. What that means in practice:
   **The unit tests cannot see it and neither can a reading that only checks the
   deps are "right"** - the deps were empty and the closure looked pure.
 - **Moving a scoped rule onto a bare class can lose the cascade, and no test
-  will tell you.** C2's whole technique is replacing
+  will tell you.** The whole technique of the child-selector work is replacing
   `.parent[state] > .child { ... }` with a class on the child - but the scoped
   selector was winning on *specificity*, and a bare class competes on
   *order* with every other single-class rule. `_matrix.scss` is imported before
@@ -1633,8 +1731,9 @@ Amortize to the greatest degree possible. What that means in practice:
 - **A dock's rendered width and its hit band are one number, written twice.**
   `dock_target_at` decides which dock a drag is offering itself to by measuring
   a band in from the row's edge, and that band is meant to *be* the dock's own
-  width. So a floor applied to one has to be applied to the other: D15 gave the
-  render `min-width: MIN_DOCK_WIDTH` and left the band computed from the share
+  width. So a floor applied to one has to be applied to the other: the first fix
+  gave the render `min-width: MIN_DOCK_WIDTH` and left the band computed from
+  the share
   alone, and a 20% share on a 1280px viewport is 256px against a dock drawn at
   320px. The 64px of dock outside its own hit band is live: a pointer there is
   over the drop region and the code says it has left the dock, so the preview is
@@ -1647,9 +1746,86 @@ Amortize to the greatest degree possible. What that means in practice:
   the most expensive mistake available here, because it multiplies every cost
   above by how often anything at all moves.
 
+- **Reach for a static before a cache.** `data-midi={props.midi.to_string()}`
+  allocates a `String` to say `"true"`; a `&'static str` says it for nothing and
+  leaves no field to keep in step. A cache is what a genuinely computed value
+  needs, and it is a cost of its own - something has to invalidate it.
+- **A callback that captures a value cannot be held; one that carries a question
+  can.** The timeline's wheel captured the span, so it could not outlive a zoom;
+  it carries a fraction now and the view multiplies. The clock's press captured
+  the reading it would open with and carries `EditHere` instead. A take's press
+  carried `draggable`, which the view had to look up and `update` could look up
+  itself. Each of those turned a per-frame allocation into a held one, and each
+  reads better besides.
+- **Key a cache on its inputs, not on a message to drop it at.** A take's
+  tooltip is held beside the take's place, length, rate, lane name and width
+  mismatch. Dropping it on `Msg::Changed` would have been simpler and wrong:
+  that message carries the transport, so it arrives at nearly frame rate and
+  would have thrown the cache away about as often as it was filled.
+- **Four positions a hook cannot go, so a callback stays `Callback::from`
+  there.** Inside a `map` over rows, inside a factory closure the body calls
+  more than once (`clock.rs`'s `option`, `help.rs`'s `turn` - both read as
+  top-level because of how they are indented), inside an `if let`, and **after
+  an early return**. That last one is not a style question: a render that takes
+  the early return registers fewer hooks than one that does not, which is the
+  abort described under *A diagnostic that says nothing*. `help.rs` is the file
+  to leave alone - its two are below the return.
+
 The measurement, when it is not obvious which of these is costing: the frame is
 the budget, and a view that cannot be read in a profile is one that should have
 been split.
+
+### Where a `>` is right and where it is a trap
+
+`crates/web/style` went from 140 child selectors to 116 and the twenty-seven
+that reached a shared glyph are gone. The distinction is worth keeping, because
+most of the remainder should stay:
+
+- **A `>` is right** where a container lays out its own direct children
+  (`.segmented > .btn`, `row > block:not(:last-child)`) or a component styles
+  its own anatomy (`line-meter > .cover`). Of the original 140, 19 are
+  positional and cannot be classes at all, 3 are universal slots, and the rest
+  are anatomy or layout slots.
+- **A `>` is a trap** where it reaches a **leaf that can be wrapped** - a glyph.
+  The day somebody nests it one deeper the rule stops matching and nothing goes
+  red.
+
+**`_glyphs.scss` is the answer and it already exists.** It is used after
+`_icons.scss` and `_taps.scss` precisely so a one-class glyph rule wins on
+source order, and its own comment says so. Read it before inventing a mechanism.
+Two things that bite beside the cascade trap recorded above: **`--icon-color`
+cannot be inherited from a parent**, because `.icon` declares it on itself, so
+anything keyed on a parent *state* has to name the glyph class
+(`block.link.active .block-glyph`); and **a shared child wanted at three sizes
+takes a custom property**, not three classes - `tap_glyph` reads `--body-tap`
+and two containers set it.
+
+**Ask whether a rule can match before converting it.** `.form-label > .icon`
+matched nothing at all - the only icon near a form label is the `Help` glyph and
+that sits inside `.form-help` - and was deleted rather than converted.
+
+### Splitting a file that has grown too big
+
+Three of these have been done - `shared.rs` 7475 to 2705, `window.rs` 7122 to
+about 4000, `tracks.rs` 5245 to 2764 - and what they have in common is worth
+more than any of the three.
+
+- **Sort the methods by what each is *about* before opening the file**, then
+  diff the names you find against the sort. That is what turned one of them into
+  a single block move of 968 lines with no other change, and it caught three
+  methods every hand-written list had missed.
+- **What stays is the point, and belongs in the commit message.** `window.rs`
+  keeps the window *identity* group because `impl Component` reaches for it
+  constantly; `shared.rs` keeps the notify, session and PipeWire bookkeeping
+  because none of it belongs to one entity. A reader's first question is why the
+  file is still large.
+- **Ask what the split cost in visibility, both times.** One split widened ten
+  items and put nine back once their callers moved into the same file; another
+  widened 44 and put back **zero**, because `impl Component for Tracks` never
+  moved and the four seams call each other constantly. **The seams were
+  independent of the component, not of each other**, and the honest report is
+  the one that says so rather than finding a number to put back. The answer
+  differing is the information.
 
 ## Reaching the desktop
 
@@ -1777,10 +1953,9 @@ with the word:
 4. **In the browser, render the failure.** A missing context is a bug in the
    tree above, and a component that draws "this could not be shown" leaves the
    rest of the desk usable and the report readable. `ui::ErrorBox` is the shape
-   of it, but note that it cannot yet *be* the answer to a missing `L10n`: it
-   opens with `use_context::<L10n>().expect(...)` itself, so it panics on
-   exactly the condition it would be called for. Fixing that is part of the
-   browser sweep.
+   of it, and `web::ctx`'s `use_ctx`/`link_ctx` are how a context is reached:
+   both fall back to `ContextFallback::fallback()` and log once per type instead
+   of panicking.
 
 **Tests are exempt**, and only tests: a test that cannot get its fixture should
 fail loudly and say which fixture. `crates/livemix/src/mixer/tests.rs` and the
@@ -1792,28 +1967,30 @@ A helper reachable from a non-test build is not a test.
 PipeWire stack and may be published separately; changing their error handling
 is its own piece of work, not something to do in passing.
 
-**Where it stands, 2026-09-02**, counted by walking each file and skipping
-whole `#[cfg(test)]` items rather than stopping at the first one, which is what
-an earlier count did and why its figures were low.
+**The ban is enforced by a test, not by a count.** `panic_ban.rs` in both
+`crates/livemix` and `crates/web` walks the crate's own `src` at test time,
+skips test code, and fails on any remaining panicking call. livemix's allow-list
+is empty. web's carries the exceptions that were argued rather than assumed: the
+boot-time logger panic, `ui/markdown.rs`'s provable `unreachable!`, and
+`components/eq.rs`'s descriptor lookup.
 
-- `crates/api`, `crates/cli` and `crates/dsp`: **none**.
-- `crates/midi`: **one**, `binding.rs:329`, an `unreachable!`.
-- `crates/livemix`: **nine**, outside `tests.rs` and the `testing.rs` helpers -
-  `shared/shared.rs:4369` and `:5645`, `tracks/file.rs:194` and `:265`,
-  `spectrum.rs:561`, `mixer/processor.rs:1172`, `web.rs:236`, `config.rs:83`,
-  and the PipeWire probe. Two of those are on the signal path:
-  `processor.rs:1172` in the cycle, and `spectrum.rs:561` in the analysis.
-- `crates/web`: **seventy-four**, and this is the outstanding one.
+**That last one is settled and should not be re-filed.** `eq::param` unwraps the
+`Option` from `descriptor(PluginKind::Eq).param(index)`, and three separate
+bounds hold it: `eq::bands` clamps a stored count to `MAX_BANDS`,
+`Plugins::section_of` clamps a stale `Section::Band` back to `HighPass` the
+moment it no longer fits, and the table is sized to cover every field of every
+band. It carries a proof comment and sits on the allow-list with that reason.
+Re-file it only on new evidence - a fourth bound going missing, or a caller that
+reaches `eq::param` without one.
 
-The browser's are mostly one idea repeated. Reading a context panics in both
-component styles: `use_context::<L10n>().expect("missing l10n")` in function
-components (22 of those for `L10n` alone, 35 `use_context` calls in all), and
-`link.context::<T>(cb).expect("missing ...")` in struct components (62 calls,
-across 35 files). Counting `.expect(` within three lines of a context
-acquisition gives 68 - so **most of the browser's panics are this single
-pattern**, and one helper retires nearly all of them.
-
-Indexing is unaudited everywhere.
+**`crates/dsp` is clean, and its reported "38 sites" were never real.**
+`descriptor.rs` and `biquad.rs` contain no panicking operation in production
+code; both files are dense with `&'static [ParamDesc]` signatures and static
+table literals that read as indexing to a pattern matcher. Two sites looked live
+and both resolved to proofs: `ParamDesc::choice`'s `names.len() - 1` is a
+private `const fn` with no runtime path through it, and `eq::band`'s index
+arithmetic is bounded by `MAX_BANDS` at all 34 call sites. **Worth remembering
+the next time a count in a document is used to size a job.**
 
 ## Conventions
 
@@ -1836,8 +2013,17 @@ not the permission.
   `row` that is the width, which is what it is for. Dropped straight into a bare
   `<menu-group>`, which is a column, the basis becomes vertical instead and the
   button collapses to its own line height - 25px where its siblings are 32px.
-  That was D11, and it was a real defect that shipped. Put a filling button in a
-  `row`, the way every other one already is.
+  That was a real defect that shipped. Put a filling button in a `row`, the way
+  every other one already is.
+- **`expect` over `allow` for a dead-code allowance**, because `expect` goes red
+  once the allowance stops being needed and `allow` sits there for ever after
+  the thing it excused has gone. **The exception is an item used only by its own
+  tests**: the lint fires in a normal build and not in a test build, so `expect`
+  is unfulfilled under `cargo test` and warns - `set_smoothing_nanos` in
+  `gain_smoother.rs` is that case and keeps `allow` with a reason. An allowance
+  that has gone stale is not a small thing: two of three items once listed as
+  having no caller had five and one respectively, and had they been `expect`
+  they would have said so the day it stopped being true.
 - **Short and to the point.** One line for most things. A type that genuinely
   needs a paragraph gets a paragraph, and that is the exception, not the house
   style.
@@ -1849,6 +2035,12 @@ not the permission.
   it out loud. Skip the ornate phrasing, the rhetorical questions, the bolded
   pronouncements and the aphorisms; they read as clever the day they are written
   and as noise afterwards.
+- **Name a function rather than cite a line.** A merge that adds or removes a
+  `use` shifts every number below it; one sweep did that across 63 files at once
+  and made every line number in the item list wrong on a single afternoon. The
+  same goes for counting: **count by parsing, not by grepping** - skipping whole
+  `#[cfg(test)]` items rather than stopping at the first one, and resolving SCSS
+  `&-suffix` nesting, changed two answers of one survey materially.
 - **ASCII only in comments and commit messages.** No em dashes, curly quotes or
   other high unicode. Use `-` or a comma, and `"` for quotes.
 - **Never delete a doctest.** A fenced block in a doc comment is compiled and
@@ -2231,6 +2423,31 @@ distinguishes it from its neighbours first.** The cost of the measurement is
 always smaller than the cost of the work it authorises, and reasoning is at its
 most convincing exactly when every step of it is sound.
 
+## A diagnostic that says nothing
+
+**Check the diagnostic before theorising about the silence.** Seventeen help
+tests once died on a wasm trap with no panic message, and the chase spent a
+stack-size experiment, breadcrumb instrumentation, two wrong leads and an
+authorised debug-symbol build. **The answer was in the stack trace the whole
+time**, behind a `.slice(0, 300)` in the diagnostic itself that cut it after two
+frames. Widening it named the fault outright.
+
+The cause was two `use_effect_with` calls registered *below* an early return, so
+a render that took the return registered fewer hooks than one that did not. The
+X button survived it and Done did not, because Done writes a config and gets
+three consecutive re-renders where the X gets one.
+
+Two corollaries worth keeping. **Hoisting hooks is not enough on its own** - the
+first attempt added them above the return and left the originals below, giving
+four effects and a failure identical to the bug, which would have read as "the
+diagnosis was wrong". And **the panic ban could never have caught this**: the
+panic is inside Yew, and the ban scans our own source for panicking calls. That
+is a precise limit on what it guarantees.
+
+The same lesson applied within the hour to `wait_texts`, which reported what it
+expected and never what it read, so an empty list and a wrong name failed
+identically. It says `last read [...]` now.
+
 ## A test that passes alone and fails in company
 
 **Not automatically the test's fault.** The reflex is "flaky, or pollution",
@@ -2289,6 +2506,25 @@ rule.
   the graph what is wired, through the same call the matrix draws its ticks
   with; that is what `routing::heard_on` does and what the first, withdrawn
   attempt at it did not.
+- **Three ways an audit of those zero-only assertions lies to you**, each of
+  which cost a round when twenty-six of them were gone through. **Containing a
+  string is not being able to render it** - two selectors are emitted by a match
+  arm whose only caller filters that kind out, and a `data-test` audit asking
+  "does this literal appear" cannot see an unreachable path. **A message key and
+  a `data-test` are spelled alike**, which is how one selector naming an l10n
+  key and no element at all survived a reading pass. And **a mechanical audit
+  cannot see a pairing written on a neighbouring selector** - four of eleven
+  "zero-only" names are honest absence checks whose positive half is asserted
+  three lines away on a different selector. That is the one thing a script gets
+  wrong and a reader gets right.
+- **A state a browser cannot reach can be seeded.** The retired-takes rows need
+  a set-aside take, which follows recording and so cannot be made through the
+  browser at all. `livemix::testing::seeded` writes to the in-memory take
+  storage before the desk reads it, and is the general answer whenever a browser
+  test needs a state the browser cannot produce. **A fixture that is only ever
+  counted will be nonsense**: that same take was seeded as 64 zero bytes once,
+  which passed every test that counted rows and failed the first one that read
+  the file.
 
 ## Cancelling a task is asking, not telling
 
@@ -2373,9 +2609,9 @@ media-class policy rather than the architecture.
 
 A live mixing desk: a PipeWire client that draws itself in a browser.
 
-**Read `TODO.md` first.** It holds the working protocol, the item list, and the
-reasoning behind decisions that have already been made. This file is the
-architecture that does not change item to item.
+**This file is where a decision is written down**; `TODO.md` is what is still to
+be done, still a question, or still the user's to settle. Read this one for why
+something is the way it is, and that one for what to pick up.
 
 ## Moving a worktree, and how git lies while you do
 
@@ -2601,6 +2837,17 @@ is worth having.
   watch that exact assertion fail, then revert — and verify the revert by diff
   *and* re-run, rather than assuming the revert was clean. A test never seen to
   fail is one whose discriminating power is unmeasured. Cost: one extra run.
+- **Re-run before re-diagnosing.** A list of failures describes the tree it was
+  taken from. One carried here for a day named 24; when the suite was finally
+  asked again, 21 had been fixed by commits that landed after the run which
+  recorded them and nobody had asked since. **A stale failure list reads exactly
+  like a live one**, so the run that produced it is part of the finding.
+- **A failing assertion is not evidence the assertion is wrong.** Three fader
+  tests failed and each turned out to have been *correctly* calibrated to a
+  1000-wide table that had since moved to 1200. Work out what the code now
+  yields, and why, before touching either side. One of the three was a literal
+  `999` meaning "one step off the top", true only while the table was 1000 wide;
+  it reads `api::fader::FADER_MAX - 1` now and cannot go stale again.
 - **Run the neighbours, not only the new test.** Ask which existing test is most
   exposed to the change and run that one deliberately. Twice on 2026-08-29 this
   turned "it passes" into "it passes *for this reason*" — a filter test survived
@@ -2631,13 +2878,34 @@ round, and both look like the feature was never written:
   intercepted. Give the glyph a height of its own and `aspect-ratio` turns it
   into a width, which is what `.menu-glyph` already does.
 
-**One direction is now gated, as of D4 (2026-09-03).**
-`crates/web/src/classes.rs` asserts that every class the markup writes
-statically has a rule, a generated name, or an allowance entry behind it, so a
-class name that never lands anywhere goes red in `cargo test -p web`. What is
-still ungated is everything above: a rule that matches nothing, a `:has()`
-reaching through a portal, and any class built at runtime by `format!`, all of
-which are invisible to a scanner reading literals.
+**One direction is gated.** `crates/web/src/classes.rs` asserts that every class
+the markup writes statically has a rule, a generated name, or an allowance entry
+carrying a written reason behind it, so a class name that never lands anywhere
+goes red in `cargo test -p web`. It is built the way `l10n.rs`'s key audit
+already was, and it reads `then_some` as well as whole string literals, which is
+how nearly every conditional class in this tree is written.
+
+**Writing it as a scanner corrected the hand audit, and the two traps are worth
+knowing before anybody writes another SCSS reader.** A parent has to keep its
+leading dot: storing `.window` as `window` and expanding `&-floating` against it
+yields a bare word no scanner looking for `.name` will ever see, which alone hid
+eight properly styled rules. And the braces of `#{...}` are not the braces of a
+rule - a walk that counts them tears
+`.window-drag-catcher.window-resizing-#{$edge}` in half at the `{` inside the
+interpolation, and both halves are nonsense; interpolations are masked before
+the walk and then expanded against the maps their own file defines.
+
+**The allowance list is the thing to watch.** It holds two kinds of entry - a
+test hook, and an element's only class - and it is useful only while it stays
+short. Adding to it is the last resort, after a rule and after deletion. Note
+the kind that bites: **a class with no rule can still be load-bearing as a
+selector**, which is why `transfer-level` was deleted as dead and then put back
+once `dynamics.rs`'s own selector was found reading it. Ask whether a test reads
+it, not only whether a rule styles it.
+
+What is still ungated is everything above: a rule that matches nothing, a
+`:has()` reaching through a portal, and any class built at runtime by `format!`,
+all of which are invisible to a scanner reading literals.
 
 ### "Patchbay" in `_matrix.scss` does not mean dead
 
@@ -2668,7 +2936,7 @@ Three live rules and one dead one all wore the same word.
 
 ## The audio path does not have the bug two audits went looking for
 
-Recorded 2026-09-02 after `TODO.md`'s A2 and A2b, because a disconfirmed
+Recorded 2026-09-02 after two audits of the audio path, because a disconfirmed
 hypothesis is worth as much as a confirmed one here and would otherwise be
 rediscovered.
 
@@ -2801,6 +3069,14 @@ Two rules that were paid for:
   so `RouteAddress::Link` holds the end out in the graph, this desk's port and
   the channel — the same three things the cell under the pointer covers.
 
+**The mappings window's filter stays unstored**, and lasts as long as the window
+does. A longer life means giving `WindowKind::Midi` a payload, and a window's
+kind is its *identity* - so a filtered and an unfiltered mappings window would be
+two windows rather than one showing something different. What it would buy also
+got cheaper: narrowing to a controller is one press from three windows now, so a
+window reopening narrowed to whatever was read an hour ago would be more
+surprising than useful.
+
 ### Two pieces of arithmetic moved into `api`, and why
 
 A mapping can name a routing crossing, and the server has to be able to work one
@@ -2847,17 +3123,17 @@ the control's own integer positions and applied where the span is fetched
   on every fader, knob and plugin parameter on the desk. That cheap half is the
   one that silently stops being true, so there is a browser test on both halves.
 
-### Two things that stayed compatible on purpose
+### `.midi-*` is two windows sharing a stylesheet
 
-- **`MidiMapping`'s stored version stays at 3.** `range` and `enabled` are
-  optional and additive. `enabled` is stored inverted, as `muted`, so a row
-  written before the switch existed reads as a mapping that works rather than as
-  one that has gone silent. This desk has cost its user their mappings three
-  times; a version is spent only where a row genuinely cannot be read.
-- **A `.midi-control` class already belonged to the traffic window.** The mapping
-  row's name and address are `.midi-subject-name` / `.midi-subject-address` for
-  that reason. Worth checking before naming anything `.midi-*`: the two windows
-  share a stylesheet.
+A `.midi-control` class already belonged to the traffic window, which is why the
+mapping row's name and address are `.midi-subject-name` /
+`.midi-subject-address`. Worth checking before naming anything `.midi-*`.
+
+**`MidiMapping`'s stored version is held at 3 and its `enabled` is stored
+inverted, as `muted`**, so that a row written before the switch existed reads as
+a mapping that works. That was a compatibility decision and compatibility is no
+longer a goal - see *Workflow*, and *Compatibility weight to drop* in `TODO.md`,
+which is where undoing it is written down.
 
 ## What the manual's own tests pin
 
@@ -2874,11 +3150,33 @@ keep, and they are invisible from the prose itself:
   `the_manual_is_a_rail_of_pages_that_link_to_each_other`. Moving a link between
   pages moves that test with it.
 
-## A controller owns its ports, and is an input and an output
+## A controller, its protocol, and the ports that name it
 
 **This retired three whole layers, so anything written before it that mentions
 an ear's own port, a device row, a `control` flag on a port, or a `Connection`
-is wrong.**
+is wrong. It has since been turned round once more:** `api::Controller` no
+longer carries `control`/`mouth` at all - a port carries `controllers`, and
+every question that used to be a scan over every controller asking *"is this
+port one of yours?"* is a field read on the port.
+
+**The cardinality is the part that got specified wrong, twice.** It was written
+as `controller: Option<ControllerId>` on the port, and a first attempt reverted
+on discovering that a port may be read by **many** controllers - which is
+written down and tested in `shared/monitor.rs`, and is why the MIDI log's
+subject is the controller rather than the port. That looked like a question for
+the user and was not: a list on the port expresses the model exactly and loses
+nothing. **A blocker that is really a wrong assumption in the specification is
+worth one more look before it is escalated.**
+
+Two consequences to know. A controller handed to
+`Application::with_controllers` - only tests do this - names ports that were
+never in a running desk, so its ports come in beside it through
+`with_controller_ports`; a desk's own come back from the database already saying
+which controllers read them, which is why the boot path needs nothing. And **a
+controller can no longer name a port that does not exist**, which is a real loss
+of expressiveness that cost eleven monitor tests, all of which were joining a
+controller to a port id with no row. Nothing in the product relied on it: MIDI
+arrives on ports the desk has.
 
 **Settled by the user 2026-09-02, and this is the authoritative statement:** *a
 controller has **one protocol**, and may have **many devices** connected to it,
@@ -2917,26 +3215,26 @@ There are two links, not three:
     external MIDI node  <- Rule ->  Controller
 
 - A **`Controller`** (`api::controller`) is what a person means by "my
-  Minilab": a name, a colour, an order, whether it is shared, **which protocol
-  it speaks, whether it has feedback, and the two port identifiers the server
-  drew for it** (`control`, `mouth`). The ports in the middle are not things
-  anybody makes or joins by hand.
-- **`Connection` is gone**, and with it "a port may be joined to any number of
-  controllers". A controller *has* a control port, and a mouth exactly when
-  `feedback` is on. `Controller::side(direction)` is which of the two answers
-  for a direction, and `Controller::protocol_of(port)` is how a message coming
-  in is read.
+  Minilab": a name, a colour, an order, whether it is shared, which protocol it
+  speaks and whether it has feedback. **It names no ports** - that reference
+  runs the other way, and `api::Port::controllers` is the list. The ports in the
+  middle are not things anybody makes or joins by hand.
+- **`Connection` is gone**, and with it a port joined to a controller by hand. A
+  controller still *has* a control port, and a mouth exactly when `feedback` is
+  on; what changed is who says so. See *A controller, its protocol, and the
+  ports that name it*, which is the authoritative statement.
 - **The server owns the lifecycle**, the way `Bridge::reconcile_ears` restates
   the ears: `SharedState::reconcile_controller_ports` makes sure every
   controller has its control port, has a mouth exactly when it asks for one, and
   that a port whose controller has gone goes with it. A port identifier is the
   server's to draw, which is why this cannot be a browser writing a config row
   and hoping.
-  - `set_controller_config` **keeps the stored `control` and `mouth`** when a
-    row arrives from a browser. A browser writes the row it holds, and before the
-    desk's assignment reaches it that row says "no ports": without this the
-    reconcile pass made a second pair and orphaned the first. Covered by
-    `a_stale_row_cannot_take_a_controllers_ports_away`.
+  - **A client cannot say what a controller's ports are**, and since the row
+    carries nothing about ports it could not if it tried -
+    `set_controller_config` existed only to stop that and is gone.
+    `a_stale_row_cannot_take_a_controllers_ports_away` stays anyway, because the
+    pass that follows a client's write is still free to get it wrong: writing
+    the row and reconciling used to make a second pair and orphan the first.
   - `retire_port` is `remove_port` with origin `ChannelId::NONE`, so a
     desk-initiated removal reaches **everybody including the client that
     pressed**. `remove_port` excludes the asker, which is right for a removal
@@ -3175,6 +3473,16 @@ each of them was two answers before.
   in the column of *row* names — naming the columns from inside the block that
   names the rows.
 
+**Omit and force off, for a controller-connected output port.** It already
+stands on the `To` axis with every crossing into it voided, so that column of
+pure voids is drawn either way, and `reaches` *calls* `Crossing::of` rather than
+copying it, so changing the answer later costs nothing. **Gap declared, not
+filled:** no browser test covers the disabled switch.
+
+**The signal filter is grouped with the devices switch and hidden with it.** Cost
+known and accepted: on a desk with nothing plugged in, the filter is
+unreachable.
+
 ## What is stored, and how
 
 - One keyed table of `key -> JSON`, `Global` or `Session` scope. **An id lives
@@ -3253,6 +3561,12 @@ Two corollaries worth stating, because both have cost real time here:
   driven: it is written by the audio thread, and a meter is keyed by a
   `SampleTarget` whose port id is random, so a startup fixture cannot name a
   port the browser has not created yet.
+- **A crash during boot reports nothing but a timeout** (`e2e/src/lib.rs`). An
+  application that dies while being restored takes the watcher with it, so the
+  most explanation-worthy failure has the least to say. The comment recording
+  that this cost an afternoon of bisecting is kept deliberately.
+- **The DSP chart is not drawn at all in a narrow dock**, and it needs the
+  `timings` fixture; without either, a check on it passes by finding nothing.
 - **A suite is blind to its own erosion.** A deleted assertion, a weakened rig,
   an added `#[ignore]` all sweep *green*. When a diff removes lines from a test,
   say why before it lands.
