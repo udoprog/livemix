@@ -451,6 +451,28 @@ number does not.
   forgets its layout, which is a thing to do deliberately rather than notice
   afterwards.
 
+  **Correction, same day: the gating question's answer is *yes*, and the entry
+  above is wrong.** Something does need a controller's port identity before the
+  port exists, and it is the boot restore. `application.rs:408-418` walks the
+  stored controllers and calls `add_port_with_id(port, direction, Signal::Midi)`
+  for each of `held.control` and `held.mouth` - **the controller row is how those
+  two ports are persisted at all.** Ports are otherwise runtime state; nothing
+  else writes their ids down.
+
+  The trace above was of `shared/midi.rs`, and every reader *there* really does
+  reduce to a lookup. It simply was not the whole set of readers, and the one it
+  missed is the one the question was about. **Written down because the mistake is
+  instructive**: "who reads this field" was answered from the module that owns
+  the field, and the caller that mattered was in the crate's startup path.
+
+  **What that does to the item.** Reversing the reference means the port needs
+  its own stored row - carrying at least its id and its controller - because a
+  port id has to survive a restart: stored routing crossings and graph links name
+  desk ports by id, so letting the control port take a fresh id each boot would
+  quietly drop whatever was routed to it. So A6 is not "move a field"; it is
+  "give ports persistence, then move the field". **That is a bigger item than
+  the one written above, and it should be re-scoped before anybody starts.**
+
 - **A3. Amortize the per-frame views.** *(unowned, medium, the performance ask)*
   This is the item the new `AGENTS.md` section was written for. A view on the
   meter frame is called thousands of times a second across a desk, and these
