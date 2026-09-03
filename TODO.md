@@ -59,31 +59,34 @@ first item is for.
   `data-controller` (`midi_monitor.rs:1005`, named by no e2e selector, so the
   decision is whether it is worth carrying at all). One passthrough decision
   covers them all.
-- [ ] **`controllers.rs`** — `controller-feedback` (824, `SetFeedback(id, !…)`),
+- [x] **`controllers.rs`** — `controller-feedback` (824, `SetFeedback(id, !…)`),
   `controller-share` (839), `controller-listen` (927), `controller-drive`
   (940, has `disabled`). All inside `div.segmented`; no snags.
-- [ ] **`settings.rs`** — `peers-udp` (1415, `SetDatagrams(!udp_on)`) and
+- [x] **`settings.rs`** — `peers-udp` (1415, `SetDatagrams(!udp_on)`) and
   `server-satellite` (1872, `SetSatellite(!on)`). No snags.
-- [ ] **`rules.rs`** — `rule-enabled` (479, `SetEnabled(link, !on)`); the one
+- [x] **`rules.rs`** — `rule-enabled` (479, `SetEnabled(link, !on)`); the one
   toggle in the audit carrying **no `aria-pressed` at all**, which the
   conversion fixes for free.
-- [ ] **`rta.rs`** — `rta-source-filter` (1466, toggles hidden) and
-  `rta-view-*` (1408). The views are `Msg::ToggleReading`, a multi-toggle that
-  must keep one reading on and disables the last one — toggle-shaped, but the
-  constraint wants a decision before converting.
-- [ ] **`midi_monitor.rs`** — `midi-source-only` (606) and `midi-device`
-  (1001), both toggling `Msg::Only`; want the `style`/`oncontextmenu`
-  passthrough first.
-- [ ] **`routing.rs`** — `matrix-open` (2567, `ToggleOpen`),
+- [ ] **`rta.rs`** — `rta-source-filter` (1466, toggles hidden) is converted;
+  `rta-view-*` (1408) is not. The views are `Msg::ToggleReading`, a
+  multi-toggle that must keep one reading on and disables the last one —
+  toggle-shaped, but the constraint wants a decision before converting.
+- [x] **`midi_monitor.rs`** — `midi-source-only` (606) and `midi-device`
+  (1001), both toggling `Msg::Only`.
+- [x] **`routing.rs`** — `matrix-open` (2567, `ToggleOpen`),
   `routing-power` (2252), `routing-in-chain` (2263), and the two
   `matrix-filter` runs (2661 kinds, 2695 signals) — the same family as the one
   already converted in `mix.rs`; the house's own words for those are *two
   toggles, not a closed choice*.
-- [ ] **`plugins.rs`** — `plugin-gate` (964, `SetParam(… Bool(!on))`); waits on
-  the `data-control` passthrough.
+- [x] **`plugins.rs`** — `plugin-gate` (964, `SetParam(… Bool(!on))`).
 - [ ] **The spans that say whether something is on.** `window/render.rs:801`
   `surface-edit` and `:825` `mix-edit` (both flip `!editing`) and
-  `toolbar.rs:1054` `toolbar-dsp` — same wrongness on clickable `<span>`s.
+  `toolbar.rs:1054` `toolbar-dsp` are converted. The same titlebar row holds
+  three the audit missed: `window-float` (`render.rs:405`, flips floating and
+  says it only through its icon), `window-maximize` (`render.rs:411`,
+  `active` when maximized, no `aria-pressed`), and `config-remove`
+  (`render.rs:775`, `active` while the removal is armed) — same wrongness on
+  clickable `<span>`s.
 - [ ] **Decide the closed choices.** `control_menu.rs:383` `control-widget`,
   `settings.rs:846` tabs, `help.rs:264` page rail, `dsp.rs:1290` span chips,
   `settings.rs:1513` jitter depths and `tracks/transport.rs:180`'s tool picker
