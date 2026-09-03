@@ -136,6 +136,7 @@ pub async fn a_controls_mappings_are_cleared_from_its_own_menu(
 
     aim().await?;
     driver.wait_count(CONTROL_CLEAR, 0).await?;
+    driver.wait_count(CONTROL_MAPPINGS, 0).await?;
     driver.find_one_by(CONTROL_LEARN).await?.click().await?;
     driver.wait_count(LEARNING, 1).await?;
 
@@ -145,6 +146,7 @@ pub async fn a_controls_mappings_are_cleared_from_its_own_menu(
     driver.close_menu().await?;
     aim().await?;
     driver.wait_count(CONTROL_CLEAR, 1).await?;
+    driver.wait_count(CONTROL_MAPPINGS, 1).await?;
 
     driver.find_one_by(CONTROL_CLEAR).await?.click().await?;
     driver.wait_count(CONTROL_CLEAR_CONFIRM, 1).await?;
@@ -157,6 +159,7 @@ pub async fn a_controls_mappings_are_cleared_from_its_own_menu(
     driver.close_menu().await?;
     aim().await?;
     driver.wait_count(CONTROL_CLEAR, 0).await?;
+    driver.wait_count(CONTROL_MAPPINGS, 0).await?;
 
     driver.close_menu().await?;
     driver.open_window(MIDI_ENTRY).await?;

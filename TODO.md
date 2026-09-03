@@ -78,6 +78,16 @@ work under it means anything.
   wanted, this is a model change (a connection type, a protocol per connection,
   the matrix cell showing which) and it wants writing as a task. If they are not,
   nothing needs doing and this entry goes.
+- **Should the titlebar you would join light up?** `.window-joining` is written,
+  styled (`_window.scss:124`) and **can never render** - the guard that sets it
+  is `&& tabs.is_none()`, and the condition before it is exactly the one that
+  gives the window a tab strip, so the two are mutually exclusive. Proved
+  2026-09-03; the working is under **D9**. The test that covers this area is
+  called *a titlebar is the drop region and the body is not*, so the highlight
+  reads as intended rather than abandoned. Two ways out: drop the
+  `&& tabs.is_none()` and let the title light during a tab drag, or delete the
+  class and its rule. **Not decided here, because it changes what is on screen
+  during a drag and nobody has seen it either way.**
 - **Should a danger row's glyph be red?** `menu-item.danger` set `--icon-color`
   on the *row*, but `.icon` declares `--icon-color` on itself, and a custom
   property set on an element beats the value it would inherit - so it never
@@ -162,7 +172,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | Phase | worker 1 (browser) | worker 2 (server + wire) |
 |---|---|---|
 | ~~1. The rules become true~~ | ~~**A1**~~ landed | ~~**A2**~~ landed |
-| **2. Tests that cannot fail** | ~~**D8**~~ landed; **D9** *(six positive cases left)* | ~~**C4**~~, ~~**C3**~~ landed |
+| **2. Tests that cannot fail** | ~~**D8**~~ landed; **D9** *(five positive cases left)* | ~~**C4**~~, ~~**C3**~~ landed |
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ landed | ~~**C1**~~ landed |
 | **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed; **C2** open | ~~**B1**~~ landed |
 | **5. Frame cost, and one seam** | **A3** *(`meter.rs` done, rest open)* | ~~**B5**~~ landed; **D2** |
@@ -1081,8 +1091,9 @@ done and would be cheap to pick up.
     did not stay inside the grid and the axis word did not ride up out of it,
     and `AXIS_ON_GRID` and `FILTER_BAR` carry the positive halves.
 
-  **So the actual remaining work is six**, each wanting a browser to drive the
-  state that makes it appear: `CONTROL_MAPPINGS` (`midi.rs`), `JOINING`
+  **So the actual remaining work is five** (it was six until `CONTROL_MAPPINGS`
+  was done below), each wanting a browser to drive the
+  state that makes it appear: ~~`CONTROL_MAPPINGS`~~ (`midi.rs`), `JOINING`
   (`mixer.rs`, asserted at zero three times), `CONFIG_CONTROL_PORT` and
   `CONFIG_FEEDBACK_PORT` (`routing.rs`), and `RETIRED_REMOVE_ALL` and
   `RETIRED_ROW` (`settings.rs`, which want a retired take and so are really D5's
@@ -1096,6 +1107,66 @@ done and would be cheap to pick up.
   not worth keeping in the tree; what is worth keeping is the warning that **it
   cannot see a pairing written on a neighbouring selector**, which is exactly
   what it got wrong about the four above.
+
+  **A fourth defect, found 2026-09-03 while writing the first positive case.**
+  `CONTROL_MAPPINGS` is `[data-test='control-midi-mappings']`, and **nothing in
+  the tree ever carried that `data-test`**. The string exists exactly twice: as
+  an l10n message key in `en-US.ftl`, and as the argument to
+  `self.l10n.text("control-midi-mappings")` in `control_menu.rs`. So the
+  selector could never match, and `wait_count(CONTROL_MAPPINGS, 0)` had been
+  passing for free.
+
+  **This is the third time the same blind spot has cost something**, and the
+  first two are written up above: `containing a string and being able to render
+  it are different things`. Here it is worse than for `FROM_DEVICES`, because
+  the string is not even the same *kind* of thing - a message key and a
+  `data-test` name happen to be spelled alike, and any audit matching on text
+  clears it. The reading pass cleared it for exactly that reason.
+
+  **Fixed by making the selector true rather than by deleting it**, since the
+  label is a real thing a test should be able to find: `<menu-label>` now
+  carries `data-test="control-midi-mappings"`. That is a new hook - no other
+  `menu-label` in the tree has one - and it is justified because the assertion
+  is now a real check on both sides.
+
+  **And the positive case went in where the state already existed.**
+  `a_controls_mappings_are_cleared_from_its_own_menu` already learns a mapping,
+  reopens the menu, clears it and reopens again, so the label goes 0 -> 1 -> 0
+  across a test that was already there; no new test was needed. **Confirmed it
+  can go red**: with the `data-test` removed again the middle assertion times
+  out, which is the check `AGENTS.md` asks for and the one that would have
+  caught this selector years earlier.
+
+  **A fifth, and this one is a live feature that never fires. `JOINING`
+  (`.window-joining`) can never render**, proved 2026-09-03 while trying to write
+  its positive case. `render.rs` sets it as
+
+      let joining = matches!(self.dock_target,
+          Some(DockTarget::Tab { group, .. }) if group == Group::of(id, &ui))
+          && tabs.is_none();
+
+  and the two halves are mutually exclusive. `mod.rs` computes `dropping` at
+  `:2652` and `:2788` under *exactly* the first condition - `dock_target` is a
+  `Tab` whose group is this window's - and `render_tabs` returns `Some` whenever
+  `dropping.is_some()` (`render.rs:846`). So the moment the first test passes,
+  `tabs` is `Some` and `tabs.is_none()` is false. `render_window` is called from
+  those two places and nowhere else, both with the same `dropping`, so there is
+  no path where it is true.
+
+  **`_window.scss:124` styles `.window-joining` and has therefore been styling
+  nothing.** Note D4's class audit is happy with this and rightly so: the class
+  *is* written and it *does* have a rule. "Has a rule" and "can render" are
+  different questions, and no scan of literals answers the second - the same
+  lesson as `FROM_DEVICES`, arriving from the opposite direction.
+
+  **Left as found, because the fix is a design call rather than a repair.** The
+  test is named `a_titlebar_is_the_drop_region_and_the_body_is_not` and asserts
+  the marker is not on the panel, which says the highlight is *meant* to be on
+  the title of the window you would join. Dropping `&& tabs.is_none()` would
+  make it appear - but that puts a highlight on screen during every tab drag,
+  which nobody has seen and nobody asked for. **The user's call: light the
+  titlebar, or delete the class and its rule.** Until then the count-zero
+  assertions here are honest about the tree even though they cannot fail.
 
 ## Decisions kept, so nobody re-litigates them
 

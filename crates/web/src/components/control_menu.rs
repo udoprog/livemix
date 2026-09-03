@@ -514,7 +514,9 @@ impl ControlMenu {
                 if !mappings.is_empty() {
                     <separator />
 
-                    <menu-label>{self.l10n.text("control-midi-mappings")}</menu-label>
+                    <menu-label data-test="control-midi-mappings">
+                        {self.l10n.text("control-midi-mappings")}
+                    </menu-label>
 
                     <menu-group>
                         {for mappings.iter().map(|(id, mapping)| {
