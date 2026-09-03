@@ -58,25 +58,11 @@
 }
 
 .plugin-editor {
-    display: flex;
-    flex-direction: column;
-    gap: $padding;
-    min-width: 0;
     min-height: 0;
     overflow: auto;
 }
 
-.plugin-equalizer {
-    display: flex;
-    flex-direction: column;
-    gap: $padding;
-    min-width: 0;
-}
-
 .plugin-sidechain {
-    display: flex;
-    align-items: center;
-    gap: $padding;
     font-size: $text-detail;
 
     > .plugin-sidechain-name {
@@ -84,7 +70,7 @@
     }
 
     > .plugin-sidechain-pick {
-    --body-tap: 1.5em;
+        --body-tap: 1.5em;
 
         display: flex;
         flex: 1 1 auto;
@@ -93,14 +79,10 @@
         min-width: 0;
 
         @include port-colour;
-
     }
 }
 
 .plugin-output {
-    display: flex;
-    align-items: center;
-    gap: $padding;
     font-size: $text-detail;
 
     > .plugin-output-name {
@@ -114,9 +96,6 @@
 }
 
 .plugin-outs {
-    display: flex;
-    flex-direction: column;
-    gap: $padding-sm;
     font-size: $text-detail;
 }
 
@@ -125,19 +104,14 @@
 }
 
 .plugin-out-row {
-    display: flex;
-    align-items: center;
-    gap: $padding;
-
     > channel {
         flex: 0 0 auto;
         min-width: $field-width-sm;
         max-width: $channel-max;
     }
 
-    > .chips {
+    > row {
         flex: 1 1 auto;
-        min-width: 0;
     }
 }
 
@@ -196,12 +170,6 @@
     text-align: right;
     font-variant-numeric: tabular-nums;
     color: theme.sink($text-color, 20%);
-}
-
-.plugin-param-beside {
-    display: flex;
-    align-items: center;
-    min-width: 0;
 }
 
 .plugin-param-gate {

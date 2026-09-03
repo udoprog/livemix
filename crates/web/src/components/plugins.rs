@@ -13,7 +13,7 @@ use yew::prelude::*;
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
     Channel, Choice, ControlAddress, PluginOutsWatch, SampleSource, Select, Slider, Switch,
-    TapSelect, Toggle, plugin_curve, tap_glyph,
+    TapSelect, Toggle, plugin_curve, row_with, tap_glyph,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
@@ -534,11 +534,11 @@ impl Plugins {
         };
 
         html! {
-            <div class="plugin-editor" data-test="plugin-editor">
+            <column class="plugin-editor" data-test="plugin-editor">
                 {self.chain_output(ctx, plugin)}
                 {body}
                 {self.outs_panel(ctx, plugin)}
-            </div>
+            </column>
         }
     }
 
@@ -610,9 +610,11 @@ impl Plugins {
                     })
                     .collect::<Vec<_>>();
 
+                let chips = chain.into_iter().chain(taps);
+
                 html! {
-                    <div
-                        class="plugin-out-row"
+                    <row
+                        class="plugin-out-row center"
                         data-test="plugin-out-row"
                         key={output.to_string()}
                     >
@@ -622,23 +624,20 @@ impl Plugins {
                             onclick={Some(open.clone())}
                             title={self.l10n.text("window-routing-open")}
                         >{out.name}</Channel>
-                        <div class="chips">
-                            {chain}
-                            {for taps}
-                        </div>
-                    </div>
+                        {row_with("wrap gap-sm", chips)}
+                    </row>
                 }
             })
             .collect::<Vec<_>>();
 
         html! {
-            <div class="plugin-outs" data-test="plugin-outs">
+            <column class="plugin-outs gap-sm" data-test="plugin-outs">
                 <span class="plugin-outs-name" title={self.l10n.text("fx-outs-hint")}>
                     {self.l10n.text("fx-outs")}
                 </span>
                 {for rows}
                 <PluginOutsWatch {host} plugin={id} />
-            </div>
+            </column>
         }
     }
 
@@ -688,7 +687,7 @@ impl Plugins {
         let in_chain = plugin.in_chain;
 
         html! {
-            <div class="plugin-output">
+            <row class="plugin-output center">
                 {choice}
                 <Toggle
                     active={in_chain}
@@ -700,7 +699,7 @@ impl Plugins {
                     <icon name={if in_chain { "link" } else { "arrow-turn-down-right" }} />
                     <span>{self.l10n.text("routing-in-chain")}</span>
                 </Toggle>
-            </div>
+            </row>
         }
     }
 
@@ -783,8 +782,10 @@ impl Plugins {
 
         let output = eq_ui::param(eq::OUTPUT_GAIN);
 
+        let chips = sections.chain(add);
+
         html! {
-            <div class="plugin-equalizer">
+            <column>
                 <EqPlot
                     plugin={plugin.clone()}
                     {rate}
@@ -797,10 +798,7 @@ impl Plugins {
                     onadd={link.callback(move |band: NewBand| Msg::AddBand(id, Some(band)))}
                 />
 
-                <div class="chips">
-                    { for sections }
-                    {add}
-                </div>
+                {row_with("wrap gap-sm", chips)}
 
                 <header class="eq-section-head">
                     <button
@@ -817,7 +815,7 @@ impl Plugins {
                     { for controls }
                     { self.control(ctx, plugin, output, label_of(output.key)) }
                 </div>
-            </div>
+            </column>
         }
     }
 
@@ -910,7 +908,7 @@ impl Plugins {
         });
 
         html! {
-            <div class="plugin-sidechain">
+            <row class="plugin-sidechain center">
                 <span class="plugin-sidechain-name">{self.l10n.text("fx-sidechain")}</span>
                 <button
                     ref={self.sidechain_anchor.clone()}
@@ -942,7 +940,7 @@ impl Plugins {
                         {taps}
                     </ContextMenu>
                 }
-            </div>
+            </row>
         }
     }
 
@@ -1091,9 +1089,7 @@ impl Plugins {
             }
         };
 
-        let beside = html! {
-            <span class="plugin-param-beside">{extra.beside}</span>
-        };
+        let beside = row_with("center", extra.beside);
 
         let cycling = matches!(param.unit, Unit::Choice(..));
 
