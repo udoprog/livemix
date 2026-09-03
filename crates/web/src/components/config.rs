@@ -9,7 +9,7 @@ use yew::prelude::*;
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, MidiSelect,
-    ProtocolSelect, SampleSource, TapSelect, Toggle, choices, controllers, nodes,
+    ProtocolSelect, SampleSource, TapSelect, Toggle, choices, controllers, form, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -385,20 +385,18 @@ impl Component for Config {
             let onkind = ctx.link().callback(Msg::SetKind);
 
             let layout_field = id.kind.map(|kind| {
-                let layout_hint = self.l10n.text(match id.noun {
+                let layout_hint = match id.noun {
                     "config-noun-port" => "config-layout-hint-port",
                     _ => "config-layout-hint-bus",
-                });
+                };
 
-                html! {
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text("config-layout")}
-                            <Help text={layout_hint} />
-                        </label>
-                        <KindSelect value={kind} onchange={onkind} />
-                    </div>
-                }
+                form::setting(
+                    &self.l10n,
+                    "config-layout",
+                    layout_hint,
+                    html! { <KindSelect value={kind} onchange={onkind} /> },
+                    None,
+                )
             });
 
             let channel_field = id
@@ -407,17 +405,17 @@ impl Component for Config {
                 .map(|port| {
                     let onchannel = ctx.link().callback(Msg::SetChannel);
 
-                    html! {
-                        <div class="form-field">
-                            <label class="form-label">
-                                {self.l10n.text("config-channel")}
-                                <Help text={self.l10n.text("config-channel-hint")} />
-                            </label>
+                    form::setting(
+                        &self.l10n,
+                        "config-channel",
+                        "config-channel-hint",
+                        html! {
                             <div class="form-options">
                                 <ChannelSelect class="btn" value={port.channel} onchange={onchannel} />
                             </div>
-                        </div>
-                    }
+                        },
+                        None,
+                    )
                 });
 
             let monitor_field = id
@@ -596,37 +594,33 @@ impl Component for Config {
                     .filter(|joined| !joined.is_empty())
                     .map(|joined| joined.join(", "));
 
-                html! {
-                    <div class="form-field">
-                        <label class="form-label">
-                            {self.l10n.text(label)}
-                            <Help text={self.l10n.text(hint)} />
-                        </label>
-                        if let (Some((id, _, style)), Some(name)) = (port, joined) {
-                            <Channel
-                                class="data-port"
-                                {style}
-                                source={SampleSource::Port(id)}
-                                title={name.clone()}
-                                data_test={test}
-                            >{name}</Channel>
-                        } else if let Some(wire) = wire {
-                            <button
-                                type="button"
-                                class="entity-ghost"
-                                data-test={ghost}
-                                title={self.l10n.text(hint)}
-                                onclick={wire}
-                            >
-                                <icon name="plus" />
-                            </button>
-                        } else {
-                            <span class="data-value" data-test={test}>
-                                {self.l10n.text("config-controller-no-port")}
-                            </span>
-                        }
-                    </div>
-                }
+                let control = html! {
+                    if let (Some((id, _, style)), Some(name)) = (port, joined) {
+                        <Channel
+                            class="data-port"
+                            {style}
+                            source={SampleSource::Port(id)}
+                            title={name.clone()}
+                            data_test={test}
+                        >{name}</Channel>
+                    } else if let Some(wire) = wire {
+                        <button
+                            type="button"
+                            class="entity-ghost"
+                            data-test={ghost}
+                            title={self.l10n.text(hint)}
+                            onclick={wire}
+                        >
+                            <icon name="plus" />
+                        </button>
+                    } else {
+                        <span class="data-value" data-test={test}>
+                            {self.l10n.text("config-controller-no-port")}
+                        </span>
+                    }
+                };
+
+                form::setting(&self.l10n, label, hint, control, None)
             };
 
             let wire = |direction: Direction| {
@@ -783,15 +777,13 @@ impl Component for Config {
         });
 
         let dcas_field = ctx.props().target.dca_target().map(|target| {
-            html! {
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-dcas")}
-                        <Help text={self.l10n.text("config-dcas-hint")} />
-                    </label>
-                    <Dcas {target} />
-                </div>
-            }
+            form::setting(
+                &self.l10n,
+                "config-dcas",
+                "config-dcas-hint",
+                html! { <Dcas {target} /> },
+                None,
+            )
         });
 
         let connect_field = matches!(ctx.props().target, ConfigTarget::Dca(_)).then(|| {
@@ -799,15 +791,13 @@ impl Component for Config {
                 return Html::default();
             };
 
-            html! {
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-dca-connect")}
-                        <Help text={self.l10n.text("config-dca-connect-hint")} />
-                    </label>
-                    <DcaConnect {dca_id} />
-                </div>
-            }
+            form::setting(
+                &self.l10n,
+                "config-dca-connect",
+                "config-dca-connect-hint",
+                html! { <DcaConnect {dca_id} /> },
+                None,
+            )
         });
 
         html! {
