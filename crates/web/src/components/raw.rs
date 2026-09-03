@@ -10,7 +10,7 @@ use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::Note;
+use crate::components::{EntityTable, Note};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -251,13 +251,13 @@ impl Component for Raw {
                     }
                 }}
 
-                <div class="entity-table form-wide" data-test="raw-table">
-                    if self.asked && self.entries.is_empty() {
-                        <span class="entity-empty">{self.l10n.text("raw-empty")}</span>
-                    } else {
-                        { for rows }
-                    }
-                </div>
+                <EntityTable
+                    test="raw-table"
+                    empty={(self.asked && self.entries.is_empty())
+                        .then(|| self.l10n.text("raw-empty"))}
+                >
+                    { for rows }
+                </EntityTable>
             </div>
         }
     }

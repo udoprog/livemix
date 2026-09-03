@@ -153,6 +153,9 @@ pub(crate) use self::expander::Expander;
 
 pub(crate) mod form;
 
+mod entity_table;
+pub(crate) use self::entity_table::EntityTable;
+
 mod analyzer_settings;
 pub(crate) use self::analyzer_settings::AnalyzerSettings;
 
