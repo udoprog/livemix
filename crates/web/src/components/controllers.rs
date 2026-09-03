@@ -8,8 +8,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    ColorInput, ConfigTarget, Confirm, ControllerMenu, LineMeter, Meter, ProtocolSelect,
-    SampleSource, Toggle,
+    ColorInput, ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter,
+    ProtocolSelect, SampleSource, Toggle,
 };
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
@@ -547,12 +547,13 @@ impl Component for Controllers {
         html! {
             <div class="form">
                 if let Some(only) = only {
-                    <div
-                        class="form-wide filter-bar filter-bar-line"
-                        data-test="controllers-filter"
+                    <FilterBar
+                        label={self.l10n.text("midi-filtered")}
+                        class="form-wide filter-bar"
+                        test="controllers-filter"
+                        clear_test="controllers-filter-clear"
+                        onclear={link.callback(|()| Msg::Narrow(None))}
                     >
-                        <span>{self.l10n.text("midi-filtered")}</span>
-
                         <ControllerName
                             controller={only}
                             oncontextmenu={link.callback(move |e: MouseEvent| {
@@ -564,63 +565,36 @@ impl Component for Controllers {
                                 )))
                             })}
                         />
-
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="controllers-filter-clear"
-                            title={self.l10n.text("window-clear-filter")}
-                            onclick={link.callback(|_: MouseEvent| Msg::Narrow(None))}
-                        >
-                            <icon name="backspace" aria-hidden="true" />
-                        </button>
-                    </div>
+                    </FilterBar>
                 }
 
                 <h3 class="form-heading">
                     {self.l10n.text("controllers-local")}
                     <Help text={self.l10n.text("controllers-local-hint")} />
                 </h3>
-                <div
-                    class="entity-table form-wide"
-                    style="--entity-columns: auto auto minmax(6em, 1fr) auto auto;"
-                    data-test="controllers-table"
+                <EntityTable
+                    test="controllers-table"
+                    columns="auto auto minmax(6em, 1fr) auto auto"
+                    empty={rows.is_empty().then(|| self.l10n.text("controllers-none"))}
+                    empty_test="controllers-none"
+                    onadd={link.callback(|_: MouseEvent| Msg::Add)}
+                    add_test="controller-add"
+                    add_title={self.l10n.text("controllers-add-hint")}
                 >
-                    if rows.is_empty() {
-                        <span class="entity-empty" data-test="controllers-none">
-                            {self.l10n.text("controllers-none")}
-                        </span>
-                    } else {
-                        {for rows}
-                    }
-
-                    <button
-                        type="button"
-                        class="entity-ghost"
-                        data-test="controller-add"
-                        title={self.l10n.text("controllers-add-hint")}
-                        onclick={link.callback(|_: MouseEvent| Msg::Add)}
-                    >
-                        <icon name="plus" />
-                    </button>
-                </div>
+                    {for rows}
+                </EntityTable>
                 <h3 class="form-heading">
                     {self.l10n.text("controllers-remote")}
                     <Help text={self.l10n.text("controllers-remote-hint")} />
                 </h3>
-                <div
-                    class="entity-table form-wide"
-                    style="--entity-columns: auto minmax(6em, 1fr) auto auto;"
-                    data-test="controllers-remote-table"
+                <EntityTable
+                    test="controllers-remote-table"
+                    columns="auto minmax(6em, 1fr) auto auto"
+                    empty={shared.is_empty().then(|| self.l10n.text("controllers-none-remote"))}
+                    empty_test="controllers-none-remote"
                 >
-                    if shared.is_empty() {
-                        <span class="entity-empty" data-test="controllers-none-remote">
-                            {self.l10n.text("controllers-none-remote")}
-                        </span>
-                    } else {
-                        {for shared}
-                    }
-                </div>
+                    {for shared}
+                </EntityTable>
 
                 if let Some((controller, at)) = self.menu {
                     <ControllerMenu
