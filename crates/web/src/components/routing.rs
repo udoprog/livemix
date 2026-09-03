@@ -14,7 +14,7 @@ use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
     ConfigTarget, Confirm, LineMeter, LinkToggle, Meter, PluginOutsWatch, SampleSource,
-    controllers, nodes,
+    Toggle, controllers, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -2244,28 +2244,26 @@ impl Routing {
                 {title}
                 onclick={link.callback(move |_: MouseEvent| Msg::ShowEffect(host, plugin))}
             >
-                <button
-                    type="button"
+                <Toggle
                     class="chain-power run-effect-power"
-                    data-test="routing-power"
-                    data-control={engaged.to_string()}
-                    aria-pressed={enabled.to_string()}
+                    test="routing-power"
+                    control={engaged.to_string()}
+                    pressed={enabled}
                     onclick={power}
                 >
                     <icon name="power" />
-                </button>
+                </Toggle>
                 <span class="name run-effect-name">{label.to_owned()}</span>
                 if controls {
-                    <button
-                        type="button"
+                    <Toggle
                         class={classes!("chain-power", "run-effect-power")}
-                        data-test="routing-in-chain"
-                        aria-pressed={in_chain.to_string()}
+                        test="routing-in-chain"
+                        pressed={in_chain}
                         title={self.l10n.text("routing-in-chain-hint")}
                         onclick={chain}
                     >
                         <icon name={if in_chain { "link" } else { "arrow-turn-down-right" }} />
-                    </button>
+                    </Toggle>
                 }
             </run-band>
         }
@@ -2560,19 +2558,18 @@ impl Routing {
         let (icon, title) = what.look(open);
 
         html! {
-            <button
-                type="button"
+            <Toggle
                 class="matrix-open"
-                data-test={what.test()}
-                aria-pressed={open.to_string()}
-                aria-disabled={empty.then_some("true")}
+                test={what.test()}
+                pressed={open}
+                aria_disabled={empty}
                 title={self.l10n.text(if empty { "routing-open-none" } else { title })}
                 onclick={(!empty).then(|| {
                     ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))
                 })}
             >
                 <icon name={icon} />
-            </button>
+            </Toggle>
         }
     }
 
@@ -2658,16 +2655,15 @@ impl Routing {
             let onclick = link.callback(move |_: MouseEvent| Msg::ToggleKind(axis, which));
 
             html! {
-                <button
-                    type="button"
+                <Toggle
                     class={classes!(
                         "matrix-filter",
                         shown.then_some("active"),
                         empty.then_some("unreachable"),
                     )}
-                    data-test={which.test(axis)}
-                    data-unreachable={empty.to_string()}
-                    aria-pressed={shown.to_string()}
+                    test={which.test(axis)}
+                    unreachable={empty}
+                    pressed={shown}
                     {title}
                     {onclick}
                 >
@@ -2678,7 +2674,7 @@ impl Routing {
                     <span class="matrix-filter-name">
                         {self.l10n.text(which.short_key(axis))}
                     </span>
-                </button>
+                </Toggle>
             }
         };
 
@@ -2692,11 +2688,10 @@ impl Routing {
             let onclick = link.callback(move |_: MouseEvent| Msg::ToggleSignal(axis, which));
 
             html! {
-                <button
-                    type="button"
+                <Toggle
                     class={classes!("matrix-filter", shown.then_some("active"))}
-                    data-test={which.test(axis)}
-                    aria-pressed={shown.to_string()}
+                    test={which.test(axis)}
+                    pressed={shown}
                     title={self.l10n.text(which.key())}
                     {onclick}
                 >
@@ -2705,7 +2700,7 @@ impl Routing {
                         aria-hidden="true"
                     />
                     <span class="matrix-filter-name">{self.l10n.text(which.short_key())}</span>
-                </button>
+                </Toggle>
             }
         };
 
