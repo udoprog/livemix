@@ -2048,6 +2048,15 @@ not the permission.
   the generic layout primitive) and the new `<row>`/`<column>` elements
   (`components::layout`), which carry the same rule. Put a filling button in
   one of those, the way every other one already is.
+- **`<row>`/`<column>` are the gap-based layout primitive**, introduced
+  2026-09-03: `display: flex; gap: $padding`, row across or column down,
+  `.gap-sm`/`.gap-lg`/`.gap-none` for a gap other than the default,
+  `.center` for `align-items: center` instead of stretch, `.wrap` on a row.
+  `_flow.scss`'s older `.rows`/`.columns` classes did nearly this and are
+  being retired into it file by file, not all at once - most are converted;
+  `routing.rs` is deliberately not, it stays outside this whole effort. Adopt
+  it for a new structural wrapper or a clear one-off offender; it is not a
+  mandate to rewrite every `display: flex` in the stylesheet.
 - **`expect` over `allow` for a dead-code allowance**, because `expect` goes red
   once the allowance stops being needed and `allow` sits there for ever after
   the thing it excused has gone. **The exception is an item used only by its own
@@ -3454,9 +3463,19 @@ Three rules that hold everywhere, not only where they were last applied:
   the controllers list came out wrapped onto three lines twice. The row press
   itself is the `row-action` mixin, shared by both tables because it is one
   gesture. **`components::EntityTable`** builds the wrapper, the empty state
-  and the ghost add from this vocabulary - `raw.rs` is converted; the
-  controllers, midi mappings and peers tables still hand-write it and want the
-  same treatment.
+  and the ghost add from this vocabulary - the controllers, midi mappings,
+  peers, retired and raw tables are converted; `inspector`'s `.data-table`
+  sibling still hand-writes its own wrapper and wants the equivalent
+  treatment once one exists for a reading table.
+- **A view narrowed to one thing says so through `FilterBar`**, and states
+  the warning above a form through `Banner` - `components::filter_bar`/
+  `banner`, both introduced 2026-09-03. `FilterBar` draws `.phrase` (the
+  label and a `filter_bar::chip` naming what it is narrowed to, reading as
+  one sentence) beside `.actions` (the way out, and any extra press a view
+  offers only while narrowed); a chip wears the same colour the thing it
+  names is drawn with everywhere else. `Banner` is `Note`'s louder twin - same
+  parts, `.banner.banner-warning`, said before the fields it is about rather
+  than beside one.
 - **An add is a ghost where the thing goes, and it is a bare `+`.** Never a
   button labelled "+ Add" in a heading. At the foot of a table that is
   `.entity-ghost`; in a matrix it is a **ghost line in the grid**
