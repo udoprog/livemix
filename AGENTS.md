@@ -2026,13 +2026,16 @@ not the permission.
 - **Only types and functions carry comments.** Not fields, not enum variants,
   and not statements inside a function body. The code already says what it is
   doing, so a comment restating it is a cost paid on every read.
-- **`.fill` only works inside `row([...])`.** It is `flex: 1` with a
-  `flex-basis` of 0, so it grows along whatever the parent's main axis is. In a
-  `row` that is the width, which is what it is for. Dropped straight into a bare
-  `<menu-group>`, which is a column, the basis becomes vertical instead and the
-  button collapses to its own line height - 25px where its siblings are 32px.
-  That was a real defect that shipped. Put a filling button in a `row`, the way
-  every other one already is.
+- **`.fill` only works inside a row.** It is `flex: 1` with a `flex-basis` of
+  0, so it grows along whatever the parent's main axis is - the width, in a
+  row. Dropped straight into a bare `<menu-group>`, which is a column, the
+  basis becomes vertical instead and the button collapses to its own line
+  height - 25px where its siblings are 32px. That was a real defect that
+  shipped. Two producers hold this today: `block_row([...])` (`components::block`,
+  a fused run of `<block>`s - it was `row([...])` until `<row>` itself became
+  the generic layout primitive) and the new `<row>`/`<column>` elements
+  (`components::layout`), which carry the same rule. Put a filling button in
+  one of those, the way every other one already is.
 - **`expect` over `allow` for a dead-code allowance**, because `expect` goes red
   once the allowance stops being needed and `allow` sits there for ever after
   the thing it excused has gone. **The exception is an item used only by its own
@@ -3438,7 +3441,10 @@ Three rules that hold everywhere, not only where they were last applied:
   `.entity-heading`. Borrowing the reading table and overriding its grid is how
   the controllers list came out wrapped onto three lines twice. The row press
   itself is the `row-action` mixin, shared by both tables because it is one
-  gesture.
+  gesture. **`components::EntityTable`** builds the wrapper, the empty state
+  and the ghost add from this vocabulary - `raw.rs` is converted; the
+  controllers, midi mappings and peers tables still hand-write it and want the
+  same treatment.
 - **An add is a ghost where the thing goes, and it is a bare `+`.** Never a
   button labelled "+ Add" in a heading. At the foot of a table that is
   `.entity-ghost`; in a matrix it is a **ghost line in the grid**
