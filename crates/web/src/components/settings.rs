@@ -24,7 +24,7 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, Choice,
-    Confirm, Note, NumberField, Select, Switch, TapSelect, TextInput, Toggle, form,
+    Confirm, EntityTable, Note, NumberField, Select, Switch, TapSelect, TextInput, Toggle, form,
     include_current,
 };
 use wasm_bindgen::JsValue;
@@ -1643,6 +1643,72 @@ impl Settings {
             Msg::SetPeerDraft(PeerField::Name, input.value())
         });
 
+        let peer_draft = self.peer_adding.then(|| {
+            html! {
+                <div class="entity-row" data-test="peer-draft">
+                    <span class="entity-name">
+                        <input
+                            class="entity-input"
+                            type="text"
+                            data-test="peer-add-address"
+                            placeholder={self.l10n.text("peers-add-address")}
+                            title={self.l10n.text("peers-add-address-hint")}
+                            value={draft.address.clone()}
+                            onchange={onaddress}
+                        />
+                    </span>
+
+                    <span class="entity-cell form-reading-row">
+                        <input
+                            class="entity-input"
+                            type="text"
+                            data-test="peer-add-name"
+                            placeholder={self.l10n.text("peers-add-name")}
+                            title={self.l10n.text("peers-add-name-hint")}
+                            value={draft.name.clone()}
+                            onchange={onname}
+                        />
+
+                        <input
+                            class="entity-input"
+                            type="text"
+                            data-test="peer-add-key"
+                            placeholder={self.l10n.text("peers-add-key")}
+                            title={self.l10n.text("peers-add-key-hint")}
+                            value={draft.key.clone()}
+                            onchange={onkey}
+                        />
+                    </span>
+
+                    <span class="actions entity-actions">
+                        <button
+                            type="button"
+                            class="entity-action entity-action-primary"
+                            data-test="peer-add"
+                            disabled={!ready}
+                            title={self.l10n.text("peers-add")}
+                            onclick={link.callback(|_: MouseEvent| Msg::AddPeer)}
+                        >
+                            <icon name="check" />
+                        </button>
+
+                        <button
+                            type="button"
+                            class="entity-action"
+                            data-test="peer-add-cancel"
+                            title={self.l10n.text("peers-add-cancel")}
+                            onclick={link.callback(|_: MouseEvent| Msg::AddingPeer(false))}
+                        >
+                            <icon name="x-mark" />
+                        </button>
+                    </span>
+                </div>
+            }
+        });
+
+        let onadd =
+            (!self.peer_adding).then(|| link.callback(|_: MouseEvent| Msg::AddingPeer(true)));
+
         html! {
             <div class={self.form_class()}>
                 <Note
@@ -1673,90 +1739,17 @@ impl Settings {
 
                 <div class="form-heading">{self.l10n.text("peers-joined")}</div>
 
-                <div
-                    class="entity-table form-wide"
-                    data-test="peers-table"
-                    style="--entity-columns: auto minmax(0, 1fr) auto;"
+                <EntityTable
+                    test="peers-table"
+                    columns="auto minmax(0, 1fr) auto"
+                    empty={peers_empty.then(|| self.l10n.text("peers-none"))}
+                    {onadd}
+                    add_test="peer-add-open"
+                    add_title={self.l10n.text("peers-add")}
                 >
-                    if peers_empty {
-                        <span class="entity-empty">{self.l10n.text("peers-none")}</span>
-                    }
-
                     {for rows}
-
-                    if self.peer_adding {
-                        <div class="entity-row" data-test="peer-draft">
-                            <span class="entity-name">
-                                <input
-                                    class="entity-input"
-                                    type="text"
-                                    data-test="peer-add-address"
-                                    placeholder={self.l10n.text("peers-add-address")}
-                                    title={self.l10n.text("peers-add-address-hint")}
-                                    value={draft.address.clone()}
-                                    onchange={onaddress}
-                                />
-                            </span>
-
-                            <span class="entity-cell form-reading-row">
-                                <input
-                                    class="entity-input"
-                                    type="text"
-                                    data-test="peer-add-name"
-                                    placeholder={self.l10n.text("peers-add-name")}
-                                    title={self.l10n.text("peers-add-name-hint")}
-                                    value={draft.name.clone()}
-                                    onchange={onname}
-                                />
-
-                                <input
-                                    class="entity-input"
-                                    type="text"
-                                    data-test="peer-add-key"
-                                    placeholder={self.l10n.text("peers-add-key")}
-                                    title={self.l10n.text("peers-add-key-hint")}
-                                    value={draft.key.clone()}
-                                    onchange={onkey}
-                                />
-                            </span>
-
-                            <span class="actions entity-actions">
-                                <button
-                                    type="button"
-                                    class="entity-action entity-action-primary"
-                                    data-test="peer-add"
-                                    disabled={!ready}
-                                    title={self.l10n.text("peers-add")}
-                                    onclick={link.callback(|_: MouseEvent| Msg::AddPeer)}
-                                >
-                                    <icon name="check" />
-                                </button>
-
-                                <button
-                                    type="button"
-                                    class="entity-action"
-                                    data-test="peer-add-cancel"
-                                    title={self.l10n.text("peers-add-cancel")}
-                                    onclick={link.callback(|_: MouseEvent| {
-                                        Msg::AddingPeer(false)
-                                    })}
-                                >
-                                    <icon name="x-mark" />
-                                </button>
-                            </span>
-                        </div>
-                    } else {
-                        <button
-                            type="button"
-                            class="entity-ghost"
-                            data-test="peer-add-open"
-                            title={self.l10n.text("peers-add")}
-                            onclick={link.callback(|_: MouseEvent| Msg::AddingPeer(true))}
-                        >
-                            <icon name="plus" />
-                        </button>
-                    }
-                </div>
+                    {peer_draft}
+                </EntityTable>
             </div>
         }
     }
@@ -2294,17 +2287,13 @@ impl Settings {
                     {self.reading("retired-directory", self.retired_directory.to_string())}
                 }
 
-                <div
-                    class="entity-table form-wide"
-                    data-test="retired-table"
-                    style="--entity-columns: minmax(0, 1fr) auto auto auto auto;"
+                <EntityTable
+                    test="retired-table"
+                    columns="minmax(0, 1fr) auto auto auto auto"
+                    empty={(empty && asked).then(|| self.l10n.text("retired-none"))}
                 >
-                    if empty && asked {
-                        <span class="entity-empty">{self.l10n.text("retired-none")}</span>
-                    }
-
                     {for rows}
-                </div>
+                </EntityTable>
 
                 if !empty {
                     <div class="form-actions">
