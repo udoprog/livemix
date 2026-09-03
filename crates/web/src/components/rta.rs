@@ -16,7 +16,7 @@ use yew::prelude::*;
 use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::components::seam::{Seam, Seamed};
-use crate::components::{AnalyzerSettings, Expander, Headroom, MeterConfig, Toggle};
+use crate::components::{AnalyzerSettings, Expander, Headroom, MeterConfig, Toggle, col_with};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -1276,14 +1276,14 @@ impl Component for Rta {
                 });
 
                     html! {
-                        <div class="rta-readout">
+                        <column class="rta-readout">
                             <div class="rta-readout-freq">{format!("{} - {}", fmt_freq(band.f_lo), fmt_freq(band.f_hi))}</div>
                             { for rows }
-                        </div>
+                        </column>
                     }
                 }
                 None => html! {
-                    <div class="rta-readout rta-readout-idle">{self.l10n.text("rta-hover")}</div>
+                    <column class="rta-readout rta-readout-idle">{self.l10n.text("rta-hover")}</column>
                 },
             };
 
@@ -1422,9 +1422,9 @@ impl Component for Rta {
             html! {
                 <div class="rta-ballistics">
                     <span class="rta-ballistics-label">{self.l10n.text("rta-view")}</span>
-                    <div class="chips" role="group" aria-label="RTA reading">
+                    <row class="wrap gap-sm" role="group" aria-label="RTA reading">
                         { chips }
-                    </div>
+                    </row>
                 </div>
             }
         });
@@ -1487,17 +1487,17 @@ impl Component for Rta {
 
             if rows.is_empty() {
                 return html! {
-                    <div class="rta-sources rta-sources-empty">
+                    <column class="rta-sources rta-sources-empty">
                         {self.l10n.text("rta-empty")}
-                    </div>
+                    </column>
                 };
             }
 
-            html! { <div class="rta-sources">{ for rows }</div> }
+            col_with("rta-sources", rows)
         });
 
         html! {
-            <div class={classes!(
+            <column class={classes!(
                 "rta",
                 ctx.props().target.is_some().then_some("rta-embedded"),
                 ctx.props().floating.then_some("floating"),
@@ -1508,7 +1508,7 @@ impl Component for Rta {
                 {plot}
                 {settings}
                 {sources}
-            </div>
+            </column>
         }
     }
 }

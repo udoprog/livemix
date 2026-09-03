@@ -4,9 +4,6 @@
 
 .rta {
     position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: $padding;
     width: 380px;
     max-width: 80vw;
 }
@@ -180,8 +177,6 @@
     bottom: $padding;
     max-width: 75%;
 
-    display: flex;
-    flex-direction: column;
     gap: $padding-xs;
     padding: $padding-sm $padding;
 
@@ -235,8 +230,6 @@
 }
 
 .rta-sources {
-    display: flex;
-    flex-direction: column;
     flex: 0 0 auto;
     gap: $padding-xs;
     padding-top: $padding;

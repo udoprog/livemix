@@ -10,7 +10,7 @@ use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, Expander, Note, Select, clock, form};
+use crate::components::{Choice, Expander, Note, Select, clock, form, row_with};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
@@ -1007,12 +1007,12 @@ impl Dsp {
                 s.name,
                 &format!("{}-hint", s.name),
                 html! {
-                    <span class="dsp-health-row">
+                    <row class="dsp-health-row center">
                         {lane(s, worst, columns)}
                         <span class={classes!("form-value", value_color)}>
                             {s.total.to_string()}
                         </span>
-                    </span>
+                    </row>
                 },
                 None,
             )
@@ -1035,12 +1035,12 @@ impl Dsp {
 
         html! {
             <>
-                <div class="dsp-health form-wide">
+                <column class="form-wide gap-sm">
                     {stacked(&series, columns)}
                     if !legend.is_empty() {
-                        <div class="dsp-legend">{for legend}</div>
+                        {row_with("dsp-legend center wrap", legend)}
                     }
-                </div>
+                </column>
 
                 {self.section(
                     ctx,
@@ -1114,12 +1114,12 @@ impl Dsp {
                     s.name,
                     &format!("{}-hint", s.name),
                     html! {
-                        <span class="dsp-health-row">
+                        <row class="dsp-health-row center">
                             {lane(s, worst, columns)}
                             <span class={classes!("form-value", value_color)}>
                                 {s.total.to_string()}
                             </span>
-                        </span>
+                        </row>
                     },
                     None,
                 )
@@ -1493,10 +1493,10 @@ impl Dsp {
                     </span>
                 </div>
 
-                <div class="chips form-wide">
+                <row class="form-wide wrap gap-sm">
                     {span_select}
                     {follow}
-                </div>
+                </row>
 
                 <Note
                     text={self.l10n.text("dsp-chart-hint")}

@@ -150,13 +150,6 @@
     vector-effect: non-scaling-stroke;
 }
 
-.dsp-health {
-    display: flex;
-    flex-direction: column;
-    gap: $padding-sm;
-    min-width: 0;
-}
-
 .dsp-health-plot {
     display: block;
     width: 100%;
@@ -173,10 +166,6 @@
 }
 
 .dsp-health-row {
-    display: flex;
-    align-items: center;
-    gap: $padding;
-    min-width: 0;
     background: $plot-background-color;
     border-radius: $border-radius;
 }
@@ -202,9 +191,6 @@
 }
 
 .dsp-legend {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
     gap: $padding-sm $padding;
     font-size: $text-detail;
     color: $hint-color;
