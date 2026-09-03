@@ -16,7 +16,7 @@ use crate::ui::{
 
 use super::{
     Band, ClearSolo, ClockStatus, ColorInput, Confirm, FIRST_VIEW, Load, MixView, MixViewId,
-    SurfaceId, SurfaceView, Swatch, TransportBar,
+    SurfaceId, SurfaceView, Swatch, Toggle, TransportBar,
 };
 
 use crate::Global;
@@ -1047,18 +1047,18 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         };
 
         html! {
-            <span
+            <Toggle
                 class={classes!("toolbar-item", "clickable", color)}
                 {title}
-                data-test="toolbar-dsp"
-                aria-pressed={windows.contains(WindowKind::Dsp).to_string()}
+                test="toolbar-dsp"
+                pressed={windows.contains(WindowKind::Dsp)}
                 onclick={ondsp}
             >
                 <icon name={WindowKind::Dsp.icon()} />
                 if total > 0 {
                     <span class="toolbar-count">{total.to_string()}</span>
                 }
-            </span>
+            </Toggle>
         }
     });
 

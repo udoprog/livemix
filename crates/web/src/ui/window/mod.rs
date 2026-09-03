@@ -21,7 +21,7 @@ use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, Feeding,
     Flow, Inspector, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixView,
     MixViewId, Plugins, Raw, Release, Routing, Rta, RtaView, Rules, Section, SessionConfig,
-    Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks, Wired, nodes,
+    Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Toggle, Tracks, Wired, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};

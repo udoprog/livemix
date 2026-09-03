@@ -7,7 +7,7 @@ use super::{
     DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, Inspector, KeyboardEvent, Logs,
     MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MouseEvent, Msg,
     Plugins, Press, Raw, Rc, ResizeEdges, Routing, RoutingAxis, RoutingFilter, Rta, Rules,
-    SECONDARY_BUTTON, SessionConfig, SessionId, Settings, Signal, StripKey, Surface, Tracks,
+    SECONDARY_BUTTON, SessionConfig, SessionId, Settings, Signal, StripKey, Surface, Toggle, Tracks,
     Window, WindowKind, WindowManager, Wired, args, classes, controllers, html, nodes,
 };
 
@@ -791,15 +791,15 @@ impl WindowManager {
             let editing = self.surfaces.editing(surface);
 
             return html! {
-                <span
+                <Toggle
                     class={classes!("window-btn", editing.then_some("active"))}
+                    pressed={editing}
                     title={self.l10n.text(if editing {
                         "surface-editing-hint"
                     } else {
                         "surface-edit-hint"
                     })}
-                    aria-pressed={editing.to_string()}
-                    data-test="surface-edit"
+                    test="surface-edit"
                     onclick={
                         link.callback(move |_: MouseEvent| {
                             Msg::SetSurfaceEditing(surface, !editing)
@@ -807,7 +807,7 @@ impl WindowManager {
                     }
                 >
                     <icon name="pencil-square" />
-                </span>
+                </Toggle>
             };
         }
 
@@ -819,15 +819,15 @@ impl WindowManager {
 
         html! {
             <>
-                <span
+                <Toggle
                     class={classes!("window-btn", editing.then_some("active"))}
+                    pressed={editing}
                     title={self.l10n.text(if editing { "mix-editing-hint" } else { "mix-edit-hint" })}
-                    aria-pressed={editing.to_string()}
-                    data-test="mix-edit"
+                    test="mix-edit"
                     onclick={link.callback(move |_: MouseEvent| Msg::SetEditing(view, !editing))}
                 >
                     <icon name="pencil-square" />
-                </span>
+                </Toggle>
             </>
         }
     }
