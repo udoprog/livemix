@@ -179,7 +179,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | Phase | worker 1 (browser) | worker 2 (server + wire) |
 |---|---|---|
 | ~~1. The rules become true~~ | ~~**A1**~~ landed | ~~**A2**~~ landed |
-| **2. Tests that cannot fail** | ~~**D8**~~ landed; **D9** *(two left, both D5's to unblock)* | ~~**C4**~~, ~~**C3**~~ landed |
+| **2. Tests that cannot fail** | ~~**D8**~~, ~~**D9**~~ both landed | ~~**C4**~~, ~~**C3**~~ landed |
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ done and pruned | ~~**C1**~~ landed |
 | **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed; **C2** *(matrix done, other files open)* | ~~**B1**~~ landed |
 | **5. Frame cost, and one seam** | **A3** *(`meter.rs` done, rest open)* | ~~**B5**~~ landed; **D2** |
@@ -1166,6 +1166,29 @@ done and would be cheap to pick up.
   and `mapped` seed theirs. **That is D5's to arrange**, because D5 is changing
   what a retired take *is*, and a seed written against today's shape would be
   rewritten by it. Left alone deliberately, not overlooked.
+
+  **`RETIRED_ROW` and `RETIRED_REMOVE_ALL` are done, 2026-09-03, and the harness
+  change was small after all.** The earlier note said this wanted a tracks
+  directory of its own; it does not. The test server already keeps its takes in
+  `storage::Memory` under a path that means nothing to a filesystem, so a take
+  can be *seeded* rather than recorded: `livemix::testing::seeded` takes a
+  closure that writes to the store before the desk reads it, and a `retired`
+  flag on `Setup` drops one `.wav` into `removed/`. **No note is needed** -
+  `retired::list` falls back to defaults when it cannot read one, which is worth
+  knowing because writing the note would have meant reproducing a private type's
+  encoding.
+
+  `settings::a_set_aside_take_is_listed_with_the_way_to_remove_it` asserts the
+  row at 1, the remove-all press at 1 and the empty word at 0, against the
+  existing test that asserts all three the other way. **Confirmed it goes red**
+  with the seed disabled.
+
+  **So D9 is finished.** Every one of the twenty-six either has a positive
+  counterpart, is paired with one on a neighbouring selector, or is
+  `TRAFFIC_ADD`, which is deliberate and documented. The three defects it was
+  written to find turned into five: `ERRORS` (D8), `GATE_ROW`, `CONTROL_MAPPINGS`,
+  and the two that render nothing at all - `.window-joining` and `mistake` -
+  which are open decisions rather than repairs.
 
 ## Decisions kept, so nobody re-litigates them
 

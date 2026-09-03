@@ -1152,36 +1152,40 @@ impl Session {
 
         let (midi_tx, midi_rx) = tokio::sync::mpsc::channel(16);
 
-        let app = livemix::testing::application(listener, db)
-            .without_audio()
-            .with_device_health(if setup.timings {
-                Self::devices()
-            } else {
-                Vec::new()
-            })
-            .with_graph(nodes, ports)
-            .with_midi(match (setup.midi, setup.mcu) {
-                (true, _) => Self::midi(),
-                (_, true) => Self::mcu_midi(),
+        let app = livemix::testing::seeded(listener, db, |storage| {
+            if setup.retired {
+                let _ = storage.write(&livemix::testing::retired_path(Self::RETIRED), &[0; 64]);
+            }
+        })
+        .without_audio()
+        .with_device_health(if setup.timings {
+            Self::devices()
+        } else {
+            Vec::new()
+        })
+        .with_graph(nodes, ports)
+        .with_midi(match (setup.midi, setup.mcu) {
+            (true, _) => Self::midi(),
+            (_, true) => Self::mcu_midi(),
+            _ => Vec::new(),
+        })
+        .with_midi_mappings(match setup.mapped {
+            true => Self::mappings(),
+            false => Vec::new(),
+        })
+        .with_controllers(
+            match (setup.mcu, setup.controllers || setup.midi || setup.mapped) {
+                (true, _) => Self::mcu_controllers(),
+                (_, true) => Self::controllers(),
                 _ => Vec::new(),
-            })
-            .with_midi_mappings(match setup.mapped {
-                true => Self::mappings(),
-                false => Vec::new(),
-            })
-            .with_controllers(
-                match (setup.mcu, setup.controllers || setup.midi || setup.mapped) {
-                    (true, _) => Self::mcu_controllers(),
-                    (_, true) => Self::controllers(),
-                    _ => Vec::new(),
-                },
-            )
-            .with_live_midi(midi_rx)
-            .with_serve_dir(dist::dist().expect("the frontend was built once for this run"))
-            .with_shutdown(async move {
-                let _ = rx.await;
-                livemix::Exit::Quit
-            });
+            },
+        )
+        .with_live_midi(midi_rx)
+        .with_serve_dir(dist::dist().expect("the frontend was built once for this run"))
+        .with_shutdown(async move {
+            let _ = rx.await;
+            livemix::Exit::Quit
+        });
 
         (tx, tokio::spawn(async move { app.run().await }), midi_tx)
     }
@@ -1338,6 +1342,10 @@ impl Session {
     }
 
     /// The two control ports [`Session::midi`] speaks on.
+    /// The take a `retired` run finds already set aside. There is no way to
+    /// make one through the browser: retiring follows recording.
+    pub const RETIRED: &'static str = "20260101T000000-e2e.wav";
+
     pub const KEYS: api::PortId = api::PortId::new(0x11);
     pub const PADS: api::PortId = api::PortId::new(0x22);
 

@@ -820,3 +820,24 @@ pub async fn the_set_aside_takes_are_listed_and_say_so_when_there_are_none(
 
     Ok(())
 }
+
+/// **A desk that has set one aside lists it, and offers the press that clears
+/// the lot.** The empty word and the row are the same claim from both sides,
+/// which is what makes the count-zero half above worth asserting.
+#[tracing::instrument(skip_all)]
+pub async fn a_set_aside_take_is_listed_with_the_way_to_remove_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(RETIRED_TAB).await?.click().await?;
+
+    driver.wait_count(RETIRED_TABLE, 1).await?;
+
+    driver.wait_count(RETIRED_ROW, 1).await?;
+    driver.wait_count(RETIRED_REMOVE_ALL, 1).await?;
+    driver.wait_count(RETIRED_EMPTY, 0).await?;
+
+    Ok(())
+}

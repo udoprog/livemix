@@ -36,6 +36,7 @@ pub struct Setup {
     pub mcu: bool,
     pub mapped: bool,
     pub peer: bool,
+    pub retired: bool,
 }
 
 /// Whether the browser is drawn where somebody can watch it.

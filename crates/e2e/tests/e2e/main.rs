@@ -232,6 +232,7 @@ e2e::harness! {
     settings::{
         every_settings_page_is_read_in_a_dock(graph),
         the_set_aside_takes_are_listed_and_say_so_when_there_are_none,
+        a_set_aside_take_is_listed_with_the_way_to_remove_it(retired),
         a_satellite_is_stored_and_waits_for_a_restart,
         a_note_keeps_its_paragraph_behind_the_mark,
         a_binary_setting_is_one_button_that_says_its_state,
