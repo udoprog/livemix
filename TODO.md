@@ -72,12 +72,6 @@ or opens a group for it. An entry sits here only until it has been read.
   for every test rather than leaving it opt-in - a page that has panicked cannot
   satisfy any assertion, so there is no test that would not want to know.
 
-- **`_flow.scss` is named for what it no longer holds.** The `<row>`/`<column>`
-  adoption wave (2026-09-03) retired `.rows`/`.columns` out of it, leaving only
-  `.fill` and `.offscreen` - neither of which is a flow concept, and the second
-  of which is a screen-reader utility. Either fold the two into `style.scss` and
-  drop the file, or rename it for what it now is.
-
 - **The three generated stylesheets disagree with their own generator.** After
   `git submodule update --init --recursive` in a fresh worktree, the first
   build runs `tools scss` and rewrites `_flags_generated.scss`,
