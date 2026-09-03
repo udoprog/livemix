@@ -202,7 +202,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | **2. Tests that cannot fail** | ~~**D8**~~, ~~**D9**~~ both landed | ~~**C4**~~, ~~**C3**~~ landed |
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ done and pruned | ~~**C1**~~ landed |
 | **4. Stylesheet integrity, and the big split** | ~~**D4**~~, ~~**C2**~~ both landed | ~~**B1**~~ landed |
-| **5. Frame cost, and one seam** | **A3** *(`meter.rs` done, rest open)* | ~~**B5**~~ landed; **D2** |
+| **5. Frame cost, and one seam** | **A3** *(every frame-rate file done; the rest wants a profile)* | ~~**B5**~~ landed; **D2** *(parked, wants a sighting)* |
 | **6. The rest** | ~~**B3**~~, ~~**B4**~~, ~~**B2**~~ all done and pruned | ~~**D7**~~, ~~**D3**~~, ~~**D1**~~ all landed |
 
 **D6 landed 2026-09-02 (worker 3)** and is pruned. It grew one finding worth
@@ -234,6 +234,21 @@ tree is quietest.
 **Two files take one writer at a time** and neither is scheduled for both
 workers at once: `crates/web/src/components/tracks.rs` (A3 and ~~B4~~, both worker
 1) and `crates/web/locales/en-US.ftl`.
+
+**Where this stands, 2026-09-03, end of the lead's pass.** Three items are open
+and **not one of them is waiting on code**:
+
+- **A3** - every file that draws on the meter frame has been done. What is left
+  is the varying half, and the item's own rule says measure first: it wants **a
+  browser profile over a metering desk**, which is the user's machine to take.
+- **A6** - blocked on a **question for the user**, written up under the item: may
+  a port be read by more than one controller? The reversal cannot be written
+  until that is answered, and the answer is not a worker's to give.
+- **D2** - parked by its own instruction: **reopen on a fresh sighting**. D13 very
+  likely closed it and nobody can prove that without one.
+
+D5 closed and was pruned the same day. Everything else on this list is under
+*Open decisions* or *Operational*, which are the user's.
 
 **Not assigned to anybody, and why.** The four open decisions above are the
 user's. **D5** is a model change that wants one of those decisions first.
