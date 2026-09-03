@@ -273,6 +273,7 @@ input[type='range']::-moz-range-thumb {
     left: var(--pop-left);
     top: var(--pop-top);
     visibility: hidden;
+    pointer-events: none;
 
     width: max-content;
     max-width: min(#{$popover-max-width}, calc(100vw - #{$padding-xl}));
@@ -281,7 +282,6 @@ input[type='range']::-moz-range-thumb {
     font-size: $font-size-detail;
     font-weight: normal;
     color: $text-color;
-    cursor: default;
 
     background: $overlay-color;
     border-radius: $border-radius-lg;
