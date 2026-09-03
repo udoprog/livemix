@@ -603,269 +603,6 @@ Three of the defects found this year were dead CSS or dead selectors, found by
 reading rather than by any gate. `AGENTS.md`'s *Nothing gates what a stylesheet
 means* is the standing note; these are the two things that would change it.
 
-- **C2. Finish the hierarchy-selector sweep.** *(unowned, medium, wants eyes on
-  the rendered page)* Roughly 140 child selectors remain: `_matrix.scss` 33,
-  `_input.scss` 20, `_mix.scss` 17, `_controls.scss` 15, `_plugins.scss` 10,
-  `_midi_monitor.scss` 9, `_help.scss` 8, `_surface.scss` 7. Each is a rule whose
-  meaning depends on markup somewhere else, and the failure mode is silent: the
-  selector stops matching and nothing anywhere goes red.
-
-  `9acc5e56` deliberately left two - `.menu-row > .rotary` and `menu-identity`'s
-  own children - on the grounds that they are layout whose result cannot be
-  checked without looking at it. That judgement holds for most of what is left,
-  which is why this is not a sweep. Take one file, convert it, and screenshot the
-  surfaces it draws. `_matrix.scss` is the largest holding and the matrix has the
-  best e2e coverage, so it is the one where a mistake is most likely to be
-  caught.
-
-  The technique for a shared child that has to differ in two places is a custom
-  property handed down by the parent (`--menu-glyph`, `--lead-edge`), written up
-  in `AGENTS.md`.
-
-  **`_matrix.scss` sorted 2026-09-02, and it is not 33 of one thing.** It holds
-  **16 explicit `>` child selectors** (the item's larger count must include
-  descendant forms), and they split sharply by how dangerous each is:
-
-  - **Seven are uniquely named and close to mechanical**: `> .matrix-open`,
-    `> .matrix-filter-name`, `> .matrix-actions`, `> .chain-power`,
-    `> .icon.matrix-kind`, `> run-band.effect`, `> line-meter`. Each names
-    something specific to the matrix, so giving the child a class of its own is a
-    rename rather than a judgement.
-  - **Five are generic names that the child selector is genuinely
-    disambiguating**: two `> run-name`, `> run-band`, `> .name`, `> .meter`.
-    These need the parent to say which one it means - the custom-property
-    technique above, or a class that carries the context.
-  - **Four are `> .icon`, and those are the whole risk.** `"icon` appears **193
-    times** in `crates/web/src`. A `> .icon` rule is doing real work: it styles
-    the matrix's own glyph and nothing else, and converting it wrong either
-    silently stops matching or leaks matrix styling into 193 other places.
-    **Do these last, one at a time, and screenshot after each.**
-
-  That ordering is the actual value here: the seven mechanical ones can go in one
-  commit with a screenshot at the end, and the four `.icon` ones are four
-  separate decisions wearing the same spelling.
-
-  **Re-read 2026-09-03, and the "seven mechanical" split does not survive
-  contact.** The item sorted `_matrix.scss`'s child selectors by whether the
-  child's name is unique, on the reasoning that a uniquely named child does not
-  need its parent and so the `>` can simply go. Checked one at a time against
-  the markup, **not one of the seven is a plain flatten**, and they fail in two
-  different ways.
-
-  **Three of the names are not unique at all**, which the item did not check:
-  `matrix-filter-name` is also written by `mix.rs` (E1f copied the filter bar's
-  shape into the mixer's own bar), `chain-power` is written by `strip.rs` and
-  styled in `_mix.scss` as well as here, and `line-meter` is styled in three
-  stylesheets.
-
-  **Two of those three do leak and one does not, checked properly 2026-09-03 -
-  an earlier version of this note had all three wrong the same way.**
-  `chain-power` really does carry two treatments (`_matrix.scss` twice and
-  `_mix.scss:539`) and `line-meter` is an element name styled in three
-  stylesheets against different ancestors, so the parent is disambiguating in
-  both. **`matrix-filter-name` is not one of them**: all three of its sites -
-  `mix.rs:549`, `routing.rs:2658` and `:2684` - are direct children of a
-  `.matrix-filter` button, because the mixer reuses the whole pill rather than
-  just the word. The mixer therefore *already* receives the rule, and flattening
-  it changes nothing. Not-unique and context-dependent are different questions,
-  and only the second one matters.
-
-  **The other four are uniquely named and the `>` is still load-bearing**, which
-  is the more interesting half. `.matrix-cell[data-slot="line"], [data-slot="head"]
-  > .matrix-open` styles the ellipsis *when it sits directly in a cell*; the same
-  class also sits inside `<div class="matrix-actions">` at `routing.rs:2128`, via
-  the same `ellipsis` call, and is deliberately not styled there. Flatten it and
-  the actions group's ellipsis silently gains `flex: 0 0 auto`. `.matrix-acts-col
-  > .matrix-actions` is the same shape - the parent is the *condition* (this
-  cell is a column), not a coordinate. So is `> .icon.matrix-kind`, whose three
-  rules place the glyph by the cell's `data-slot` and `data-axis`.
-
-  **So the real technique is the one this item already names, and it is needed
-  for all of them rather than for five.** Where the parent carries a condition,
-  the condition has to move onto the child - a modifier class the render writes,
-  or a custom property the parent hands down (`--menu-glyph`, `--lead-edge`).
-  There is no subset that can go in one commit without touching `routing.rs`.
-  **That also means the ordering advice above is wrong**: `_matrix.scss` is not
-  the safe place to start, because every conversion in it is a markup change as
-  well as a stylesheet change.
-
-  **First conversion landed 2026-09-03, and it is the technique working as
-  described.** `.matrix-acts-col > .matrix-actions { flex-direction: column }`
-  is gone; the actions `<div>` now carries `matrix-actions-col` when the run is
-  on the *To* axis, and `.matrix-actions-col` holds the declaration. The
-  condition the parent was standing in for is just `axis == RoutingAxis::To`, so
-  `acts()` computes it in the same `match` that already picks the cell's class
-  and hands it down as a boolean.
-
-  **Verified by looking, since nothing in the suite reads this class.** The
-  `routing-matrix` shot after the change shows the *To* axis with its ellipsis,
-  expand and plugin glyphs stacked in a column and the *From* axis with the same
-  three in a row - which is what the old rule drew. `cargo test -p e2e` is
-  unaffected either way, and **that is the point**: this is precisely the class
-  of change no test can catch, which is why the item asks for eyes.
-
-  **Three down 2026-09-03**, and they came out as three different shapes, which
-  is the argument against ever treating this as a sweep:
-
-  - `.matrix-acts-col > .matrix-actions` - the parent was standing in for
-    *state* (this run is on the To axis), so the state moved onto the child as
-    `matrix-actions-col`.
-  - `.matrix-cell[data-slot=...] > .matrix-open` - the parent was standing in for
-    *placement*. The same `ellipsis` call renders into a cell and into
-    `.matrix-actions`, and only the first was styled, so `ellipsis` and
-    `ellipsis_void` now take the placement as an argument and write
-    `matrix-open-fixed`. **That one is a markup change to a shared function**,
-    which is exactly what this item warned would be needed.
-  - `.matrix-filter > .matrix-filter-name` - the parent was standing in for
-    *nothing*. Every site is already inside a `.matrix-filter`, so the `>` was
-    load-bearing only in appearance and the rule flattened with no other change.
-
-  - `> .icon.matrix-kind`, all three rules - the parent was standing in for the
-    *axis*, and the icon is only ever drawn in a head cell, so `head_icon` takes
-    the axis and writes `matrix-kind-from` or `matrix-kind-to` beside
-    `matrix-kind`. **Checked the cascade before flattening**, because the new
-    `.matrix-kind` is a weaker selector than the scoped one it replaces: nothing
-    else sets `position` on `.icon` (`_icons.scss` has only `mask-position`), so
-    the absolute placement still lands even though `icons` is imported after
-    `matrix`. That check is the part worth copying, not the edit.
-
-  **What is left is the two genuinely shared names** - `chain-power`, which
-  really does carry different treatments in `_matrix.scss` and `_mix.scss`, and
-  `line-meter`, an element name styled in three stylesheets against different
-  ancestors. Those want the custom-property technique rather than a class.
-  Nothing here generalises into a sweep.
-
-  **Where the remaining ones actually live, read 2026-09-03 so the next pass
-  does not start by finding this out.** They are not scattered - they are one
-  nested block. `.matrix-cell[data-slot="line"] > run-band` opens at
-  `_matrix.scss:478` and inside it sit `> run-name`, `&.effect > .chain-power`,
-  `&.effect > .name`, and further down `> line-meter` and `> .meter`. So the
-  five "generic names that the child selector is disambiguating" and two of the
-  `.icon` rules are **children of one structure**, and converting any one of
-  them in isolation means reasoning about the same block again.
-
-  **That makes this a single sitting rather than a queue of small commits**, and
-  it wants the effect band drawn on screen while it happens: an effect slot is
-  the one case where `run-band` carries a power button and a name at once, and
-  it is what `&.effect` exists for. The four already done were separable
-  precisely because they were *outside* this block.
-
-  **The `run-band` block is converted too, 2026-09-03, and it taught the thing
-  worth carrying to the rest of C2.** `> run-name`, `&.effect > .chain-power`,
-  `&.effect > .name`, `> line-meter` and `> .meter` are gone; the band's name is
-  `run-band-name`, the head's is `head-name`, the effect's two controls are
-  `run-effect-power` and `run-effect-name`, and the meters are `run-meter-line`
-  and `run-meter-column` - the element already encodes the axis, since `band()`
-  picks `LineMeter` for *From* and `Meter` for *To*.
-
-  **Two of those broke the page and the suite could not see it.** A scoped
-  selector wins on specificity; a bare class competes on *order*, and
-  `_mix.scss` is imported after `_matrix.scss` with `.meter { position: relative }`
-  and `.chain-power { @include bare-button; }` at the same weight. So the To-axis
-  meters stopped being absolute and the power button grew until the effect's name
-  was squeezed to nothing - **through a green 267/0 run, twice**. Both are fixed
-  by compounding onto the class that must be beaten
-  (`.meter.run-meter-column`, `.chain-power.run-effect-power`), which is still a
-  single-element selector. Written into `AGENTS.md`.
-
-  **How it was caught, since that is the reusable part**: screenshot
-  `routing-effect-slot`, then `git show origin/main:<file>` the two files back,
-  screenshot again, and compare. Guessing from an old screenshot taken at a
-  different commit wasted a round - the seeded port colours differ every run and
-  make two shots look unlike each other for reasons that do not matter.
-
-  **The `> .icon` rules are done too, 2026-09-03 - three of the four.** They
-  were called "the whole risk" because `.icon` appears 193 times, and that is
-  exactly why each converted class is **compounded**: `.icon.matrix-filter-icon`,
-  `.icon.matrix-filter-act-icon`, `.icon.matrix-open-icon`. A bare
-  `.matrix-filter-icon` would have lost `height` to `_icons.scss`'s own
-  `.icon { height: 100% }`, which is imported after `matrix` at equal weight -
-  the same trap as the meters, and the reason the compound is not optional here.
-
-  **The fourth is `.matrix-col > chain-slot.turned > .icon` and it should stay.**
-  The icons inside a `chain-slot` are written by `strip.rs`
-  (`chain-power`, `chain-remove`), and what the rule is reacting to is that the
-  slot is *in a matrix column and turned* - which the strip cannot know and has
-  no business knowing. This is the case `AGENTS.md`'s custom-property technique
-  is actually for, and it would mean giving the global `.icon` a `var()` for one
-  matrix rule. **Left as a child selector deliberately**: the parent really is
-  the thing carrying the information.
-
-  **`_matrix.scss` is down from 33 child selectors to 12**, and the twelve that
-  remain are structural rather than stand-ins: `.matrix-row > .matrix-cell`,
-  `.matrix-cell > chain-slot`, `> run-band`. In those the direct-child
-  relationship *is* the meaning - grid placement - which is what `>` is for.
-  **C2's matrix half is finished.** What the item says about other files
-  (`_input.scss` 20, `_mix.scss` 17, and the rest) is untouched and unmeasured.
-
-  **All 140 sorted mechanically 2026-09-03, and a fifth of them are not work.**
-  Every `>` selector in `crates/web/style` was read and classified. The item's
-  "roughly 140" is exact, but its premise - *each is a rule whose meaning
-  depends on markup somewhere else* - does not hold for all of them:
-
-  | how many | what it is | convertible |
-  |---|---|---|
-  | 19 | **positional or negated** - `row > block:not(:last-child)`, `:first-child` | **no** |
-  | 3 | **universal slot** - `.form-field > *` | **no** |
-  | 27 | **reaches a shared glyph** - `> .icon`, `> .tap` | yes, and this is the risk |
-  | 90 | names a child element or class | one at a time |
-  | 1 | `range-strip.vertical > &` | read it |
-
-  **The 22 in the first two rows cannot become classes at all.** A rule that
-  says "every block in this row except the last" has no class equivalent unless
-  the render starts computing position, which is worse than the selector. They
-  should come off the item's count rather than sit in it looking like debt.
-
-  **The 27 glyph ones are the real hazard and they all want compounding.**
-  `.icon` is styled in `_icons.scss`, which is imported after almost everything,
-  so a bare replacement class loses the cascade - that is what broke the matrix
-  twice. Every one of these becomes `.icon.<name>`, never `.<name>`.
-
-  **The 90 in the middle need reading, and about half will turn out to be a
-  component styling its own anatomy** rather than reaching anywhere: `line-meter
-  > .cover`, `.meter > .meter-peak`, `strip > readouts`. Those are cohesive and
-  should stay. Sorting a file this way before opening it is what made the matrix
-  pass cheap, and it is the first thing to do with each remaining file.
-
-  **The glyph category is finished, 2026-09-03, and with it the part of this
-  item that was a real hazard.** All 27 `> .icon` / `> .tap` rules are gone.
-  `crates/web/style` goes from **140 child selectors to 116**, and the count of
-  rules reaching a shared glyph is **zero**.
-
-  **How, and it is the house pattern rather than the one this item guessed at.**
-  `_glyphs.scss` already existed for exactly this: it is used *after* `_icons.scss`
-  and `_taps.scss`, and its own comment says why - a glyph-sizing rule has to
-  beat `height: 100%`, all three are one class deep, and ties go to source
-  order. So each converted rule became a named class there - `block-glyph`,
-  `help-page-glyph`, `chain-slot-glyph`, `identity-glyph`, `lane-glyph` and the
-  rest - written on the glyph at its render site. **Read `_glyphs.scss` before
-  inventing anything here.**
-
-  Three did not fit that shape and are worth naming:
-
-  - **`.form-label > .icon` matched nothing and is deleted.** The only icon near
-    a form label is the `Help` glyph, which sits inside `.form-help` and is
-    already sized by a descendant rule. Another dead rule, found the way the
-    others were - by asking whether the selector can match before converting it.
-  - **`tap_glyph` feeds three containers that want three sizes**, so it takes
-    `--body-tap` with a default, and `.btn.value-select` and
-    `.plugin-sidechain-pick` set it. That is the `--menu-glyph` technique this
-    item already pointed at, used where a class genuinely cannot serve.
-  - **Two rules keep a parent because the parent is a *state***:
-    `block.link.active .block-glyph` and `.surface-remove:hover
-    .surface-remove-glyph`. `--icon-color` is declared on `.icon` itself, so it
-    cannot be inherited from a parent - the trap already recorded under the
-    danger-glyph decision - and a state cannot be a class on the child.
-
-  **What is left is `>` used as it is meant to be, and this item can close.**
-  Of the 116: **19 are positional or negated** and **3 are universal slots**,
-  neither convertible; about **35 are a component styling its own anatomy**
-  (`line-meter > .cover`, `.meter > .meter-peak`, `strip > readouts`); and the
-  rest are **layout slots** - `.segmented > .btn`, `> .fill`, `> header` - where
-  a container laying out its own direct children is the whole point of `>`.
-  None of those is the failure this item was written for: a *leaf* that can be
-  wrapped and silently lose its rule. That was the glyphs, and they are done.
-
 ### Group D - defects with a diagnosis already done
 
 Not refactors. They are here because each has had the expensive half of the work
@@ -969,6 +706,43 @@ done and would be cheap to pick up.
   (`20260829T210118-Y3aaN85oOhc.*`) is untouched.
 
 ## Decisions kept, so nobody re-litigates them
+
+- **Where a `>` is right and where it is a trap.** C2, finished 2026-09-03.
+  `crates/web/style` went from 140 child selectors to 116, and the twenty-seven
+  that reached a shared glyph - `> .icon`, `> .tap` - are all gone.
+
+  **The distinction the item did not have.** A `>` is fine when the container is
+  laying out its own direct children (`.segmented > .btn`, `row > block:not(:last-child)`,
+  `strip > readouts`) or when a component styles its own anatomy
+  (`line-meter > .cover`). It is a trap when it reaches a **leaf that can be
+  wrapped** - a glyph - because the day somebody nests it one deeper the rule
+  stops matching and nothing goes red. Of the original 140, only the glyphs were
+  that; 19 are positional and cannot be classes at all, 3 are universal slots,
+  and the rest are anatomy or slots.
+
+  **`_glyphs.scss` is the answer and it already existed.** It is used after
+  `_icons.scss` and `_taps.scss` precisely so a one-class glyph rule wins on
+  source order, and its own comment says so. Every converted rule is a named
+  class there, written on the glyph where it is rendered. **Read that file
+  before inventing a mechanism.**
+
+  **Three things that bite, all recorded in `AGENTS.md`:**
+
+  - **A scoped rule moved to a bare class loses the cascade.** `.meter` and
+    `.chain-power` are declared in `_mix.scss`, imported later, at equal
+    specificity - so a bare replacement class silently lost, twice, through a
+    green 267/0 run. Compound it (`.meter.run-meter-column`) or put it in
+    `_glyphs.scss`.
+  - **`--icon-color` cannot be inherited from a parent**, because `.icon`
+    declares it on itself. Anything keyed on a parent *state* therefore has to
+    name the glyph class: `block.link.active .block-glyph`.
+  - **A shared child wanted at three sizes takes a custom property**, not three
+    classes. `tap_glyph` reads `--body-tap`; two containers set it.
+
+  **And a selector nobody could have seen failing**: `.form-label > .icon`
+  matched nothing at all, because the only icon near a form label is the `Help`
+  glyph and that sits inside `.form-help`. Deleted. Ask whether a rule can match
+  before converting it - the same question that found the five under D9.
 
 - **What a count-zero assertion is worth, and the five things it hid.** D9,
   finished 2026-09-03. Twenty-six selectors were only ever asserted at zero;
