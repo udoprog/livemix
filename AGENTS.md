@@ -3616,6 +3616,15 @@ loudly when its own walk breaks instead of passing over an empty scan. Copy that
 assertion along with the shape; a source-scanning test without it is a test that
 quietly stops testing.
 
+**The two sweeps that walk the most are `crates/sweep`**, which `crates/web`
+takes as a dev-dependency and `tools` calls as `check-classes` and `check-l10n`
+- the same reading, once with an assertion behind it and once with somewhere to
+print. The guards went into the crate rather than staying in the tests, so both
+callers get them. It is a shared crate and not a shell-out to `tools` because
+what makes `cargo test -p web` the gate to reach for is that it needs no wasm
+target and no submodules, and `tools` would put `reqwest` and `image` in front
+of it.
+
 ## Testing
 
 **Run targeted suites only, while anybody else is working.** From the user, and

@@ -10,6 +10,9 @@ publish = false
 systray = { path = "../systray" }
 # The encoder half of what `systray` uses to read the icons back.
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+# The dangling-class and dangling-string sweeps. They live in their own crate so
+# that `cargo test -p web` can call them without building any of what follows.
+sweep = { path = "../sweep" }
 
 anyhow = "1.0.102"
 clap = { version = "4.6.1", features = ["derive"] }

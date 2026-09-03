@@ -22,6 +22,10 @@ const LOCALES_GENERATED: &str = "crates/locales/src/generated.rs";
 
 const TAPS_DIR: &str = "crates/web/taps";
 
+const WEB_SRC_DIR: &str = "crates/web/src";
+const WEB_STYLE_DIR: &str = "crates/web/style";
+const WEB_LOCALE: &str = "crates/web/locales/en-US.ftl";
+
 const FLAGS_SCSS: &str = "crates/web/style/_flags_generated.scss";
 const ICONS_SCSS: &str = "crates/web/style/_icons_generated.scss";
 const TAPS_SCSS: &str = "crates/web/style/_taps_generated.scss";
@@ -35,6 +39,9 @@ const GNOME_ICON_DIR: &str = "crates/livemix/assets/gnome-extension/icons";
 
 /// Refresh the bundled datasets and the source/style files generated from them. With no
 /// subcommand it regenerates everything from the committed inputs.
+///
+/// The `check-` subcommands write nothing. They run the sweeps `cargo test -p web` gates
+/// on, and print what those find instead of asserting it.
 #[derive(Parser)]
 #[command(about, long_about = None)]
 struct Cli {
@@ -55,6 +62,12 @@ enum Command {
     DownloadCountries,
     DownloadLocales,
     DownloadAll,
+    /// Report every class the markup writes that no rule, generated name or
+    /// allowance accounts for.
+    CheckClasses,
+    /// Report every localized key the code asks for and the catalog has not
+    /// got, and every key the catalog has that nothing asks for.
+    CheckL10n,
 }
 
 fn main() -> Result<()> {
@@ -82,6 +95,8 @@ fn main() -> Result<()> {
             download_countries(&root)?;
             download_locales(&root)?;
         }
+        Some(Command::CheckClasses) => check_classes(&root)?,
+        Some(Command::CheckL10n) => check_l10n(&root)?,
     }
 
     Ok(())
@@ -363,6 +378,62 @@ fn tray_icons_module() -> String {
     }
 
     o
+}
+
+/// The class sweep with somewhere to print. The verdict is the one
+/// `web::classes` asserts; what this adds is the list, and a file per finding.
+fn check_classes(root: &Path) -> Result<()> {
+    let report = sweep::check_classes(&root.join(WEB_STYLE_DIR), &root.join(WEB_SRC_DIR))?;
+
+    println!(
+        "{} classes written, {} names accounted for by a rule or a generated list.",
+        report.written, report.styled
+    );
+
+    for (class, at) in &report.unaccounted {
+        println!("{at}: {class} is written and nothing styles it");
+    }
+
+    if !report.is_clean() {
+        bail!(
+            "{} classes nothing accounts for. Give one a rule, an entry on the allowance \
+             list with a reason, or delete it.",
+            report.unaccounted.len()
+        );
+    }
+
+    println!("Nothing dangling.");
+    Ok(())
+}
+
+/// The string sweep, both directions at once: half a rename leaves a finding on
+/// one side and none on the other, so printing them together says which half.
+fn check_l10n(root: &Path) -> Result<()> {
+    let report = sweep::check_l10n(&root.join(WEB_LOCALE), &root.join(WEB_SRC_DIR))?;
+
+    println!(
+        "{} keys defined, asked for in {} places.",
+        report.defined, report.asked
+    );
+
+    for (key, at) in &report.missing {
+        println!("{at}: {key} is asked for and the catalog has not got it");
+    }
+
+    for key in &report.dangling {
+        println!("{WEB_LOCALE}: {key} is defined and nothing asks for it");
+    }
+
+    if !report.is_clean() {
+        bail!(
+            "{} keys missing and {} with nothing asking for them.",
+            report.missing.len(),
+            report.dangling.len()
+        );
+    }
+
+    println!("Nothing dangling.");
+    Ok(())
 }
 
 fn download_languages(root: &Path) -> Result<()> {

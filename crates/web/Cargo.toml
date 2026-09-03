@@ -99,3 +99,11 @@ features = [
     "WebSocket",
     "Window",
 ]
+
+[dev-dependencies]
+# The dangling-class and dangling-string sweeps, which `classes.rs` and `l10n.rs`
+# gate on and `cargo run -p tools -- check-classes` prints. A dev-dependency
+# because the wasm build has no use for it, and one crate deep on purpose: this
+# is the gate to reach for before anything that starts a browser, and it stays
+# that only while nothing heavy arrives behind it.
+sweep = { path = "../sweep" }

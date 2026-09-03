@@ -194,26 +194,34 @@ impl L10n {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::*;
 
     const EN: &str = include_str!("../locales/en-US.ftl");
 
-    /// The message keys defined in a `.ftl` source, in file order.
-    fn keys(source: &str) -> Vec<String> {
-        source
-            .lines()
-            .filter_map(|line| {
-                let (key, _) = line.split_once(" = ")?;
-                (!key.starts_with([' ', '#', '.'])).then(|| key.to_owned())
-            })
-            .collect()
+    /// This crate's own directory, taken at compile time rather than from the
+    /// working directory: the same sweep is started from the workspace root by
+    /// `tools`, and a relative `src` means two different places.
+    fn web(part: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(part)
     }
 
+    /// The sweep both directions come from, run once per test rather than
+    /// shared: it reads the crate's sources in about the time an assertion
+    /// takes, and a shared one would make each test's failure the other's.
+    fn strings() -> sweep::Strings {
+        sweep::check_l10n(&web("locales/en-US.ftl"), &web("src")).expect("a sweep of the keys")
+    }
+
+    /// **Every key defined resolves**, which is what lets the sweep read the
+    /// catalog as text: it counts a key as defined, and this says a defined key
+    /// is a key with a reading behind it.
     #[test]
     fn every_english_key_resolves() {
         let l10n = L10n::new(Locale::EN_US);
 
-        for key in keys(EN) {
+        for key in sweep::keys(EN) {
             assert_ne!(l10n.text(&key), key, "en-US key {key} does not resolve");
         }
     }
@@ -221,30 +229,20 @@ mod tests {
     /// **And every key the code asks for exists.**
     #[test]
     fn every_key_the_code_asks_for_exists() {
-        let l10n = L10n::new(Locale::EN_US);
-        let asked = asked_for(&["l10n.text(\"", "l10n.msg(\""]);
+        let missing = strings()
+            .missing
+            .iter()
+            .map(|(key, at)| format!("{at} asks for {key}, which is missing"))
+            .collect::<Vec<_>>();
 
-        assert!(
-            asked.len() > 100,
-            "the scan found {} keys, which means it stopped working rather than \
-             that the application stopped asking for any",
-            asked.len(),
-        );
-
-        for (key, at) in asked {
-            assert_ne!(
-                l10n.text(&key),
-                key,
-                "{at} asks for {key}, which is missing"
-            );
-        }
+        assert!(missing.is_empty(), "{missing:?}");
     }
 
     /// **Both halves of the clock page's vocabulary exist.**
     #[test]
     fn both_clock_vocabularies_are_complete() {
         let l10n = L10n::new(Locale::EN_US);
-        let asked = asked_for(&["self.word(\""]);
+        let asked = sweep::asked_for(&web("src"), &["self.word(\""]).expect("a sweep of the words");
 
         assert!(
             !asked.is_empty(),
@@ -263,103 +261,12 @@ mod tests {
         }
     }
 
-    /// Every key passed as a literal to one of `calls`, with the file it was
-    /// asked in.
-    fn asked_for(calls: &[&str]) -> Vec<(String, String)> {
-        fn used(dir: &std::path::Path, calls: &[&str], into: &mut Vec<(String, String)>) {
-            let entries = std::fs::read_dir(dir).expect("the crate's own sources");
-
-            for entry in entries.flatten() {
-                let path = entry.path();
-
-                if path.is_dir() {
-                    used(&path, calls, into);
-                    continue;
-                }
-
-                if path.extension().is_none_or(|e| e != "rs") {
-                    continue;
-                }
-
-                let source = std::fs::read_to_string(&path).expect("a source file");
-                let where_ = path.display().to_string();
-
-                for call in calls {
-                    for (at, _) in source.match_indices(call) {
-                        let rest = &source[at + call.len()..];
-
-                        let Some(end) = rest.find('"') else {
-                            continue;
-                        };
-
-                        into.push((rest[..end].to_owned(), where_.clone()));
-                    }
-                }
-            }
-        }
-
-        let mut asked = Vec::new();
-        used(std::path::Path::new("src"), calls, &mut asked);
-        asked
-    }
-
-    /// Every `.rs` under `src`, as one string.
-    fn sources() -> String {
-        fn read(dir: &std::path::Path, into: &mut String) {
-            let entries = std::fs::read_dir(dir).expect("the crate's own sources");
-
-            for entry in entries.flatten() {
-                let path = entry.path();
-
-                if path.is_dir() {
-                    read(&path, into);
-                    continue;
-                }
-
-                if path.extension().is_none_or(|e| e != "rs") {
-                    continue;
-                }
-
-                into.push_str(&std::fs::read_to_string(&path).expect("a source file"));
-                into.push('\n');
-            }
-        }
-
-        let mut all = String::new();
-        read(std::path::Path::new("src"), &mut all);
-        all
-    }
-
     /// **And every key in the file is one something asks for.**
     #[test]
     fn every_key_is_one_something_asks_for() {
-        const SUFFIXES: [&str; 3] = ["-hint", "-detail", "-device"];
-        const FAMILIES: [&str; 1] = ["clock-backend-"];
+        let dangling = strings().dangling;
 
-        let sources = sources();
-        let names = keys(EN);
-
-        assert!(
-            names.len() > 100,
-            "the scan found {} keys, which means it stopped working rather than \
-             that the application stopped having any",
-            names.len(),
-        );
-
-        let asked = |key: &str| sources.contains(&format!("\"{key}\""));
-
-        for key in &names {
-            if asked(key) || FAMILIES.iter().any(|family| key.starts_with(family)) {
-                continue;
-            }
-
-            let reached = SUFFIXES.iter().any(|suffix| {
-                key.strip_suffix(suffix)
-                    .is_some_and(|stem| asked(stem) || asked(&format!("{stem}-hint")))
-            });
-
-            assert!(reached, "nothing asks for {key}");
-        }
+        assert!(dangling.is_empty(), "nothing asks for {dangling:?}");
     }
 
     /// **What is read on the surface is written in ASCII punctuation.**
@@ -459,7 +366,7 @@ mod tests {
     #[test]
     fn every_detail_has_the_line_it_explains() {
         let l10n = L10n::new(Locale::EN_US);
-        let details = keys(EN)
+        let details = sweep::keys(EN)
             .into_iter()
             .filter(|key| key.ends_with("-detail"))
             .collect::<Vec<_>>();
