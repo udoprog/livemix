@@ -223,18 +223,10 @@ help-body {
         max-height: none;
     }
 
-    .demo-strips,
-    .demo-bands {
-        display: flex;
-        gap: $padding;
-    }
-
     .demo-strips {
+        display: flex;
         align-items: flex-start;
-    }
-
-    .demo-bands {
-        flex-direction: column;
+        gap: $padding;
     }
 
     .demo-toolbar {

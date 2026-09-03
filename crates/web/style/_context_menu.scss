@@ -68,7 +68,8 @@ menu-group {
 menu-group.columns {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    column-gap: $padding;
+    align-items: center;
+    gap: $padding;
 }
 
 menu-item.menu-offer {

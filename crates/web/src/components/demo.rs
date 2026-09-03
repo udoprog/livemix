@@ -600,7 +600,7 @@ fn MidiDemo() -> Html {
 fn MidiBandsDemo() -> Html {
     html! {
         <Bench desk={Desk::Midi}>
-            <div class="demo-bands">
+            <column>
                 {
                     for MIDI_STRIPS.iter().enumerate().map(|(n, (name, signal))| {
                         let id = PortId::new(n as u64 + 1);
@@ -617,7 +617,7 @@ fn MidiBandsDemo() -> Html {
                         }
                     })
                 }
-            </div>
+            </column>
         </Bench>
     }
 }

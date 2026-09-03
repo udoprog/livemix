@@ -1331,7 +1331,7 @@ impl Component for Routing {
         };
 
         html! {
-            <div class="rows">
+            <column>
                 {self.filter_bar(ctx)}
 
                 <section
@@ -1360,7 +1360,7 @@ impl Component for Routing {
 
                 {self.line_menu(ctx)}
                 {self.add_menu(ctx)}
-            </div>
+            </column>
         }
     }
 }
