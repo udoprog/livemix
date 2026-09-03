@@ -40,7 +40,7 @@ const SENDS_EDIT: &str =
 /// asserting the direction some other way - the same mixer takes on either
 /// direction in turn, never both at once.
 const RECEIVES_EDIT: &str = "//*[@data-window][.//*[@data-test='mix-showing-text']\
-     [starts-with(text(),'Showing feeds')]]//*[@data-test='mix-edit']";
+     [starts-with(text(),'Feeds for')]]//*[@data-test='mix-edit']";
 
 /// The bus strip on the desk, and its menu button, in the mixer that is *not*
 /// showing a bus's sends.
