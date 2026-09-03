@@ -926,6 +926,21 @@ means* is the standing note; these are the two things that would change it.
   ancestors. Those want the custom-property technique rather than a class.
   Nothing here generalises into a sweep.
 
+  **Where the remaining ones actually live, read 2026-09-03 so the next pass
+  does not start by finding this out.** They are not scattered - they are one
+  nested block. `.matrix-cell[data-slot="line"] > run-band` opens at
+  `_matrix.scss:478` and inside it sit `> run-name`, `&.effect > .chain-power`,
+  `&.effect > .name`, and further down `> line-meter` and `> .meter`. So the
+  five "generic names that the child selector is disambiguating" and two of the
+  `.icon` rules are **children of one structure**, and converting any one of
+  them in isolation means reasoning about the same block again.
+
+  **That makes this a single sitting rather than a queue of small commits**, and
+  it wants the effect band drawn on screen while it happens: an effect slot is
+  the one case where `run-band` carries a power button and a name at once, and
+  it is what `&.effect` exists for. The four already done were separable
+  precisely because they were *outside* this block.
+
 ### Group D - defects with a diagnosis already done
 
 Not refactors. They are here because each has had the expensive half of the work
