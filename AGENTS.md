@@ -2052,11 +2052,19 @@ not the permission.
   2026-09-03: `display: flex; gap: $padding`, row across or column down,
   `.gap-sm`/`.gap-lg`/`.gap-none` for a gap other than the default,
   `.center` for `align-items: center` instead of stretch, `.wrap` on a row.
-  `_flow.scss`'s older `.rows`/`.columns` classes did nearly this and are
-  being retired into it file by file, not all at once - most are converted;
-  `routing.rs` is deliberately not, it stays outside this whole effort. Adopt
-  it for a new structural wrapper or a clear one-off offender; it is not a
-  mandate to rewrite every `display: flex` in the stylesheet.
+  **Those five modifiers are the whole vocabulary and it is closed.** A gap
+  outside them - `$padding-xxs`, or the em-based `$text-gap-*` family - stays
+  a scoped override on the element's own class, which outranks the bare
+  `row {}` it sits on; it does not become a sixth modifier. Nine families
+  adopted it in one wave the same day and `_flow.scss`'s older
+  `.rows`/`.columns` retired into it. **When a wrapper takes the element its
+  class gives up what the primitive now provides**, and is deleted outright
+  when nothing else is left - a class still declaring `display: flex` beside a
+  `<row>` is the duplication this replaced. What stays out: the routing matrix
+  (`UI_COMPONENTS.md` §7), grid layouts, single-child `@include center`,
+  `.segmented`'s fused edges, and any class written onto two different
+  elements - `.tab` keeps its own flex because `settings.rs` puts it on a real
+  `<button>`.
 - **`expect` over `allow` for a dead-code allowance**, because `expect` goes red
   once the allowance stops being needed and `allow` sits there for ever after
   the thing it excused has gone. **The exception is an item used only by its own

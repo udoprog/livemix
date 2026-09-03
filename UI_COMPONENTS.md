@@ -3,8 +3,11 @@
 Written as a proposal; §§3–6 landed the same day (33 commits, `928431b8..HEAD`) and
 are now how the codebase reads. **§4's `<col>` is `<column>` in the landed code** —
 `<col>` is HTML's void table-column element and Yew refuses it as a container; the
-Rust names (`col`/`col_with`) stand. `_flow.scss`'s `.rows`/`.columns` are mostly
-retired into it, file by file — `routing.rs` deliberately isn't touched, matching §7.
+Rust names (`col`/`col_with`) stand. `_flow.scss`'s `.rows`/`.columns` are now fully
+retired into it: the adoption wave later the same day converted nine families in
+parallel, taking `display: flex` from 117 rules to 59 and `gap:` from 153 to 113.
+`routing.rs`'s outer stacking wrapper went with them; the matrix itself is
+untouched, matching §7.
 §5's ranked list is mostly done: `EntityTable` covers every table but `inspector`'s
 `.data-table` sibling; `FilterBar` and `Banner` cover every site named; §5.6–5.9's
 small fixes landed too. Not done: §5.7's wider `clickable`-span audit beyond
@@ -299,13 +302,22 @@ already inside a component with its own sizing contract (a `<toggle>`, a
 alone in the first pass and revisiting only if a real duplicate emerges —
 don't solve a problem the data doesn't show yet.
 
-**Adoption is incremental, not a rename sweep.** `<row>`/`<column>` are for
-*new* structural wrappers and for the clearest existing offenders (§5); they
-are not a mandate to touch every one of the 117 `display: flex` sites.
-`<strip>`'s flex-column body (`_mix.scss:68-109`) is a reasonable early
-adopter — it's already exactly `display: flex; flex-direction: column; gap:
-$padding` today — but plenty of the 117 (grid layouts, single-child
-centering, `menu-group`'s own semantics) should stay exactly as they are.
+**Adoption ran as one wave, and the vocabulary above is closed.** This section
+first said adoption would be incremental rather than a sweep; in the event the
+sweep happened, nine families in parallel on 2026-09-03, and 58 of the 117
+`display: flex` rules went. What that settled, for anyone extending this: a gap
+outside the four modifiers — `$padding-xxs`, or any of the em-based
+`$text-gap-*` family — stays a *scoped override on the element's own class*,
+which outranks the bare `row {}` it sits on. That pattern is what let sites the
+first, more cautious pass had declined convert cleanly, and it is why the
+vocabulary did not need a fifth or sixth gap modifier. The sites that remain
+bespoke are listed in §7, plus grid layouts, single-child `@include center`,
+`.segmented`'s fused edges, and any class written onto two different elements
+(`.tab` keeps its own flex because `settings.rs` puts it on a real `<button>`).
+`<strip>`'s inner stacks, named here as the
+obvious early adopter, went in the wave; the `<strip>` shell itself stays
+bespoke per §7, as does `menu-group`, whose own semantics the wave confirmed
+rather than overrode.
 
 ---
 
@@ -484,10 +496,15 @@ Naming these explicitly so they don't get "unified" by accident later.
   matters more here than generic reuse with the rest of the app.
 - **`LinkToggle`** — the matrix's connection cell. Different state model
   (4-state, not boolean), ~10 e2e selectors pinned to its class. See §6.
-- **The strip's chain rail** (`<chain>`/`<chain-slot>`/`<chain-drop>`,
-  `strip.rs:2121-2172`) — the one sub-region of the strip with no shared
-  abstraction, and genuinely unique: nothing else in the app renders an
-  insertable rail of plugin slots. Leave it bespoke.
+- **The strip's chain rail** (`<chain-slot>`/`<chain-drop>`, `strip.rs`'s
+  `chain_rail`) — the one sub-region of the strip with no shared abstraction,
+  and genuinely unique: nothing else in the app renders an insertable rail of
+  plugin slots. The slots and their drop targets stay bespoke. **The wave did
+  take the rail's outer `<chain>` element**, which was a plain stack and is now
+  `<column class="chain">` — genericizing the container, not the rail. That
+  moved a type selector to a class one in both directions: `_mix.scss`'s
+  `chain.adding` became `.chain.adding`, and so did the five e2e files that
+  named the bare tag (`dynamics`, `eq`, `sidechain`, `surface`, `routing`).
 - **`Meter`/`Rotary`/`Slider`** — audio-console controls, already correctly
   shared across strip/matrix/toolbar as domain components, not candidates
   for further genericization into page-layout primitives.

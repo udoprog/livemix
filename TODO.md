@@ -38,8 +38,11 @@ it.
 
 **The thirteen that stood here landed 2026-09-03, and the button audit's last
 four items landed the same day** alongside the row/col layout primitive,
-`EntityTable`, `FilterBar` and `Banner` (`UI_COMPONENTS.md`). No work item
-stands here at the moment; the next one is whoever's to file.
+`EntityTable`, `FilterBar` and `Banner` (`UI_COMPONENTS.md`). The adoption wave
+that followed landed the same day too: nine families converted in parallel,
+`display: flex` down from 117 rules to 59 and `_flow.scss`'s `.rows`/`.columns`
+retired, with what stayed bespoke and why recorded in `UI_COMPONENTS.md` §4.
+No work item stands here at the moment; the next one is whoever's to file.
 
 ## New tasks
 
@@ -57,13 +60,6 @@ or opens a group for it. An entry sits here only until it has been read.
   error - so it is a pre-existing flake in how `strip_menu`'s context-menu
   press reaches the mix window's filter bar, not something this landing
   caused. Not investigated further since it was out of scope for that work.
-
-- **`.midi-filter` (`_midi_monitor.scss`) is dead CSS the class sweep cannot
-  see.** Found 2026-09-03 converting `midi_mappings.rs`'s filter bar to
-  `FilterBar`: no `.rs` source writes that class any more (if it ever
-  independently did), and `crates/sweep`'s `check_classes` only walks
-  markup → styled, so a rule with no writer passes silently. Delete the rule,
-  or find what still needs it.
 
 - **`.settings-window`'s wide-mode rail has empty space under one button.**
   The settings tabs (`Settings::view`) were an `<ol>` of ten; converted
@@ -84,6 +80,30 @@ or opens a group for it. An entry sits here only until it has been read.
   `pressed()` for the rta chips. **Predates the audit**: the buttons had no
   `disabled` either, so this is a guard that never worked rather than one the
   landing broke.
+
+- **`_flow.scss` is named for what it no longer holds.** The `<row>`/`<column>`
+  adoption wave (2026-09-03) retired `.rows`/`.columns` out of it, leaving only
+  `.fill` and `.offscreen` - neither of which is a flow concept, and the second
+  of which is a screen-reader utility. Either fold the two into `style.scss` and
+  drop the file, or rename it for what it now is.
+
+- **`<dca-assign>` has no CSS rule anywhere, so `.assign-list`'s gap is
+  inert.** Found 2026-09-03 during the layout wave. `dcas.rs` renders
+  `<dca-assign class="assign-list">` twice; no stylesheet gives that element a
+  `display`, so it is an unknown element at `display: inline` and the
+  `gap: $padding` on `.assign-list` has never applied. It renders acceptably
+  because the `.assign-rows` children are blocks. Decide whether it wants to be
+  a `<column>` (a real change to how it draws, hence not folded into the wave)
+  or whether the gap should just go.
+
+- **`.tab` is written on two different elements, so it cannot give up its own
+  flex.** `ui/window/render.rs` renders tabs as `<row class="tab ... center">`,
+  but `settings.rs`'s face picker renders `<button class="tab">` - a real
+  button, with `aria-haspopup` and a click handler, that the layout wave
+  correctly left a button. So `.tab` keeps `display: flex` and `align-items:
+  center` for the button's sake, and the `<row>`s carry them redundantly.
+  Converting the settings button to press through a shared component would let
+  the class shed both.
 
 - **The three generated stylesheets disagree with their own generator.** After
   `git submodule update --init --recursive` in a fresh worktree, the first
