@@ -23,9 +23,8 @@ impl fmt::Display for ParseControlError {
 
 impl core::error::Error for ParseControlError {}
 
-/// One identifier, base64 or decimal. Decimal is there to be typed: an address
-/// is entered by hand in the mapping field, and a base64 id is eleven
-/// characters nobody can read back.
+/// One identifier, base64 or decimal. Decimal is there to be typed: a base64 id
+/// is eleven characters nobody can read back.
 fn id(input: &str) -> Option<u64> {
     use base64::Engine as _;
 
@@ -967,9 +966,8 @@ mod tests {
         }
     }
 
-    /// **A decimal identifier reads, because an address is typed by hand.** Not
-    /// a legacy spelling: the mapping field takes one keystroke at a time and a
-    /// base64 id cannot be typed from a strip somebody is looking at.
+    /// A decimal identifier reads because an address is typed by hand, not
+    /// because an older build wrote one.
     #[test]
     fn a_decimal_identifier_reads_because_it_is_typed() {
         assert_eq!(

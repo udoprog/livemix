@@ -1119,8 +1119,8 @@ const CONFIG_FEEDBACK: &str = "[data-test='config-feedback']";
 const CONFIG_CONTROL_PORT: &str = "channel[data-test='config-controller-control']";
 const CONFIG_FEEDBACK_PORT: &str = "channel[data-test='config-controller-feedback']";
 
-/// The feedback side however it is drawn, which is how its **absence** is
-/// asserted: the row is not drawn at all unless the controller is told back.
+/// The feedback side however it is drawn, so its absence can be asserted: there
+/// is no row at all unless the controller is told back.
 const CONFIG_FEEDBACK_ROW: &str = "[data-test='config-controller-feedback']";
 /// The ghost each side offers where its port is joined to nothing, which is the
 /// press that goes and picks the device.

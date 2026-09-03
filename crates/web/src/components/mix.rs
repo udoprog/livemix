@@ -511,8 +511,7 @@ impl Mix {
 
     /// What the section is named after, and the picture that stands with it:
     /// the strip whose routes are on show, or `None` where that strip is gone.
-    /// What a run of strips is called where it is titled, so the routes view
-    /// names its runs the way an ordinary mixer names the same ones.
+    /// What a run of strips is called where it is titled.
     fn group_name(&self, group: Group) -> Html {
         match group {
             Group::Ports(direction) => html! { {direction.long()} },
@@ -632,11 +631,9 @@ impl Mix {
         })
     }
 
-    /// The strips on the other end of one strip's routes, grouped by kind the
-    /// way an ordinary mixer groups its own. The subject stands leftmost
-    /// sending out, so the signal reads left-to-right away from it; it stands
-    /// rightmost coming in, so the signal reads left-to-right into it. It is not
-    /// given a group of its own - it reads as part of the run it stands beside.
+    /// The strips on the other end of one strip's routes, grouped by kind. The
+    /// subject stands at the edge the signal reads towards, in the run beside it
+    /// rather than a group of its own.
     fn route_groups(
         &self,
         ctx: &Context<Self>,

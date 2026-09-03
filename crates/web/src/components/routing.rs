@@ -3111,8 +3111,8 @@ mod tests {
 
     /// A bar with these kinds shown on the rows and the rest turned off. Every
     /// switch starts on, so the narrowing is written as what was pressed away.
-    /// A controller's two sides share one switch, so only the one the bar offers
-    /// is pressed - pressing both would toggle the same answer twice.
+    /// Only the switch the bar offers is pressed: a controller's two sides share
+    /// one answer, and pressing both would toggle it twice.
     fn rows(shown: &[RoutingKind]) -> RoutingKinds {
         RoutingKind::ALL
             .into_iter()
@@ -3403,10 +3403,8 @@ mod tests {
         assert!(showing(kinds, RoutingAxis::From, mouth));
     }
 
-    /// **A controller's two sides share one switch.** `Ctrl` names the ports a
-    /// controller is reached through, the one heard from and the one written to
-    /// alike, so pressing it takes both off the rows and the bar offers no
-    /// second switch for the feedback side.
+    /// `Ctrl` names both of a controller's ports, so pressing it takes the one
+    /// heard from and the one written to off the rows together.
     #[test]
     fn one_switch_governs_both_of_a_controllers_sides() {
         let ear = RoutingKind::Control(Direction::Input);

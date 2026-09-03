@@ -2465,10 +2465,8 @@ mod tests {
         assert_eq!(whole.len(), 4_800, "at its full length");
     }
 
-    /// **Separating a joined take and undoing it leaves one take, not two.**
-    /// `part_snippet` mints a snippet for every part it splits out, so the step
-    /// it remembers has to drop each of them: remembering the original's
-    /// placement alone put its parts back and left the minted ones standing.
+    /// Separating a joined take and undoing it leaves one take: `part_snippet`
+    /// mints a snippet per part, so the step it remembers has to drop each one.
     #[test]
     fn undo_takes_a_separation_back_without_leaving_a_take() {
         let config = crate::config::Config::new();

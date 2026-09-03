@@ -312,9 +312,8 @@ impl SharedState<'_> {
     }
 
     /// Say on a controller's ports what the controller is called and what colour
-    /// it is drawn in. A side is named after what it carries - `Control` is
-    /// heard from, `Feedback` is written to - and that name is what the graph
-    /// publishes the port under.
+    /// it is drawn in. A side is named after what it carries, and that name is
+    /// what the graph publishes the port under.
     fn name_controller_ports(&self, id: ControllerId, held: &Controller) {
         let label = held.label(id);
         let style = held.style();
