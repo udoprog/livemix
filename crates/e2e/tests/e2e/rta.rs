@@ -193,7 +193,7 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
             .await?
     );
 
-    assert!(!driver.find_one_by(RTA_VIEW_BARS).await?.enabled().await?);
+    assert!(driver.find_one_by(RTA_VIEW_BARS).await?.disabled().await?);
 
     driver
         .find_one_by(RTA_VIEW_SPECTROGRAM)
@@ -212,12 +212,12 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
         })
         .await?;
 
-    assert!(driver.find_one_by(RTA_VIEW_BARS).await?.enabled().await?);
+    assert!(!driver.find_one_by(RTA_VIEW_BARS).await?.disabled().await?);
     assert!(
-        driver
+        !driver
             .find_one_by(RTA_VIEW_SPECTROGRAM)
             .await?
-            .enabled()
+            .disabled()
             .await?
     );
 
@@ -245,10 +245,10 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
                 .pressed()
                 .await?
                 && !driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?
-                && !driver
+                && driver
                     .find_one_by(RTA_VIEW_SPECTROGRAM)
                     .await?
-                    .enabled()
+                    .disabled()
                     .await?)
         })
         .await?;

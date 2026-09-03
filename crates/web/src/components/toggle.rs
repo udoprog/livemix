@@ -41,7 +41,9 @@ pub(crate) struct Props {
 
 /// It is a `<toggle>` rather than a button so its text sizes against the form
 /// around it; the press, the focus stop and the keyboard activation a button
-/// gave for free are supplied here instead.
+/// gave for free are supplied here instead. So is the word for being out of
+/// play: an element of ours cannot carry `disabled`, so `disabled` says
+/// `aria-disabled`, which is what a browser test can read.
 #[function_component(Toggle)]
 pub(crate) fn toggle(props: &Props) -> Html {
     let live = !props.disabled;
@@ -60,7 +62,7 @@ pub(crate) fn toggle(props: &Props) -> Html {
             data-control={props.control.clone()}
             data-controller={props.controller.clone()}
             data-unreachable={props.unreachable.then(|| said(true))}
-            aria-disabled={props.aria_disabled.then(|| said(true))}
+            aria-disabled={(props.aria_disabled || props.disabled).then(|| said(true))}
             style={props.style.clone()}
             title={props.title.clone()}
             aria-pressed={props.pressed.map(said)}

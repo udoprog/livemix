@@ -563,6 +563,14 @@ impl TestElement {
         Ok(self.inner.is_enabled().await?)
     }
 
+    /// Whether the control says it is out of play, by `aria-disabled`. This is
+    /// the question to ask of an element of ours: `enabled` reads the form
+    /// control's `disabled`, which a `<toggle>` cannot carry, so it answers
+    /// `true` for one however dead it is.
+    pub async fn disabled(&self) -> Result<bool> {
+        Ok(self.prop("ariaDisabled").await? == "true")
+    }
+
     common!();
 }
 
