@@ -36,21 +36,9 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
-### Compatibility weight to drop
-
-**Backwards compatibility is not a goal here. The user's standing decision,
-restated 2026-09-03: livemix is in progress and nothing has to read what an
-older build wrote.** `AGENTS.md`'s *Workflow* has said it all along - *do not
-contort a design to preserve a stored shape or an existing seam* - and every
-item below is a place the tree contorted anyway. **A stored row that stops
-reading is the accepted cost**, not a reason to stop; say in the commit what
-stopped reading, so nobody meets it as a surprise.
-
-Two shapes are *not* weight and should not be added here. A version envelope
-whose unrecognized version reads as nothing is how a shape is **dropped**, not
-how it is kept. And a field that is additive and defaults costs nothing and
-contorts nothing. What belongs here is a design bent to fit a row that was
-already written.
+**Empty as of 2026-09-03**, the thirteen that stood here having landed. The
+group that held most of them was compatibility weight, and what governs that is
+in `AGENTS.md`'s *Workflow* rather than here, since it outlives any list.
 
 ## New tasks
 

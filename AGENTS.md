@@ -67,6 +67,13 @@ What that permits, and what it does not:
 - **Silence is the failure to avoid.** Where an old row cannot be read, it must
   fail loudly enough to be seen at load rather than one row at a time; that is
   what the version check buys and why it is preferred to reading both spellings.
+- **A default for a missing field is not weight, and stays.** Settled by the
+  user 2026-09-03, over the six in `api` that let a setting written by an older
+  build still load - a port with no `signal` is an audio port, a peer row
+  written before there was an address to store, and four more. A missing field
+  wanting an answer is ordinary and twists nothing; it is a different thing from
+  a design bent to fit a row already written, which is what the list above is
+  for. **Do not re-file them.**
 
 **Edit source with the editing tools, not with inline scripts.** A `sed` over a
 source file is how a splice lands on the wrong match; see *Anchor a splice on
