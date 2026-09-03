@@ -181,7 +181,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | ~~1. The rules become true~~ | ~~**A1**~~ landed | ~~**A2**~~ landed |
 | **2. Tests that cannot fail** | ~~**D8**~~ landed; **D9** *(two left, both D5's to unblock)* | ~~**C4**~~, ~~**C3**~~ landed |
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ landed | ~~**C1**~~ landed |
-| **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed; **C2** open | ~~**B1**~~ landed |
+| **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed; **C2** *(matrix done, other files open)* | ~~**B1**~~ landed |
 | **5. Frame cost, and one seam** | **A3** *(`meter.rs` done, rest open)* | ~~**B5**~~ landed; **D2** |
 | **6. The rest** | ~~**B3**~~, ~~**B4**~~, ~~**B2**~~ all landed | ~~**D7**~~, ~~**D3**~~, ~~**D1**~~ all landed |
 
@@ -964,6 +964,30 @@ means* is the standing note; these are the two things that would change it.
   screenshot again, and compare. Guessing from an old screenshot taken at a
   different commit wasted a round - the seeded port colours differ every run and
   make two shots look unlike each other for reasons that do not matter.
+
+  **The `> .icon` rules are done too, 2026-09-03 - three of the four.** They
+  were called "the whole risk" because `.icon` appears 193 times, and that is
+  exactly why each converted class is **compounded**: `.icon.matrix-filter-icon`,
+  `.icon.matrix-filter-act-icon`, `.icon.matrix-open-icon`. A bare
+  `.matrix-filter-icon` would have lost `height` to `_icons.scss`'s own
+  `.icon { height: 100% }`, which is imported after `matrix` at equal weight -
+  the same trap as the meters, and the reason the compound is not optional here.
+
+  **The fourth is `.matrix-col > chain-slot.turned > .icon` and it should stay.**
+  The icons inside a `chain-slot` are written by `strip.rs`
+  (`chain-power`, `chain-remove`), and what the rule is reacting to is that the
+  slot is *in a matrix column and turned* - which the strip cannot know and has
+  no business knowing. This is the case `AGENTS.md`'s custom-property technique
+  is actually for, and it would mean giving the global `.icon` a `var()` for one
+  matrix rule. **Left as a child selector deliberately**: the parent really is
+  the thing carrying the information.
+
+  **`_matrix.scss` is down from 33 child selectors to 12**, and the twelve that
+  remain are structural rather than stand-ins: `.matrix-row > .matrix-cell`,
+  `.matrix-cell > chain-slot`, `> run-band`. In those the direct-child
+  relationship *is* the meaning - grid placement - which is what `>` is for.
+  **C2's matrix half is finished.** What the item says about other files
+  (`_input.scss` 20, `_mix.scss` 17, and the rest) is untouched and unmeasured.
 
 ### Group D - defects with a diagnosis already done
 

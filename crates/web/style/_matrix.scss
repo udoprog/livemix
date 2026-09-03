@@ -189,6 +189,20 @@ line-meter.run-meter-line {
     opacity: 0.55;
 }
 
+.icon.matrix-filter-icon {
+    height: 70%;
+    --icon-color: currentColor;
+}
+
+.icon.matrix-filter-act-icon {
+    width: 70%;
+    height: 70%;
+}
+
+.icon.matrix-open-icon {
+    height: 70%;
+}
+
 .matrix-filter-name {
     font-size: $text-note;
     font-weight: bold;
@@ -215,11 +229,6 @@ line-meter.run-meter-line {
     user-select: none;
     opacity: 0.6;
 
-    > .icon {
-        height: 70%;
-        --icon-color: currentColor;
-    }
-
     &:hover {
         background: $raised-color;
         opacity: 1;
@@ -236,10 +245,6 @@ line-meter.run-meter-line {
         height: 1.75em;
         padding: 0;
 
-        > .icon {
-            width: 70%;
-            height: 70%;
-        }
     }
 
     &:disabled {
@@ -398,10 +403,6 @@ line-meter.run-meter-line {
     aspect-ratio: 1;
     border-radius: $border-radius-sm;
     opacity: 0.6;
-
-    > .icon {
-        height: 70%;
-    }
 
     &:hover,
     &[aria-pressed='true'] {

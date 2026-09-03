@@ -2300,7 +2300,7 @@ impl Routing {
                 title={line.label.clone()}
                 {onclick}
             >
-                <span class="icon ellipsis-horizontal" />
+                <span class="icon matrix-open-icon ellipsis-horizontal" />
             </button>
         }
     }
@@ -2679,7 +2679,10 @@ impl Routing {
                     {title}
                     {onclick}
                 >
-                    <span class={classes!("icon", which.icon())} aria-hidden="true" />
+                    <span
+                        class={classes!("icon", "matrix-filter-icon", which.icon())}
+                        aria-hidden="true"
+                    />
                     <span class="matrix-filter-name">
                         {self.l10n.text(which.short_key(axis))}
                     </span>
@@ -2705,7 +2708,10 @@ impl Routing {
                     title={self.l10n.text(which.key())}
                     {onclick}
                 >
-                    <span class={classes!("icon", which.icon())} aria-hidden="true" />
+                    <span
+                        class={classes!("icon", "matrix-filter-icon", which.icon())}
+                        aria-hidden="true"
+                    />
                     <span class="matrix-filter-name">{self.l10n.text(which.short_key())}</span>
                 </button>
             }
@@ -2747,7 +2753,10 @@ impl Routing {
                     title={self.l10n.text("window-clear-filter")}
                     onclick={link.callback(move |_: MouseEvent| Msg::Widen(axis))}
                 >
-                    <span class="icon backspace" aria-hidden="true" />
+                    <span
+                        class="icon matrix-filter-icon matrix-filter-act-icon"
+                        aria-hidden="true"
+                    />
                 </button>
             }
         });
