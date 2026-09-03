@@ -87,6 +87,12 @@ first item is for.
   `active` when maximized, no `aria-pressed`), and `config-remove`
   (`render.rs:775`, `active` while the removal is armed) — same wrongness on
   clickable `<span>`s.
+- [ ] **`ControllerName` is a name that is sometimes a press, and its press is
+  sometimes a toggle.** `midi_monitor.rs:737` passes it `active={only}` and
+  `Msg::Only((!only).then_some(…))` (`midi-devices-only`), and it draws that as
+  a raw `<button>` wearing an optional `aria-pressed` (`controllers.rs:1088`).
+  The name that happens to be pressed wants the same treatment as the presses
+  above.
 - [ ] **Decide the closed choices.** `control_menu.rs:383` `control-widget`,
   `settings.rs:846` tabs, `help.rs:264` page rail, `dsp.rs:1290` span chips,
   `settings.rs:1513` jitter depths and `tracks/transport.rs:180`'s tool picker
