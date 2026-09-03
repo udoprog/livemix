@@ -16,7 +16,7 @@ use yew::prelude::*;
 use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::components::seam::{Seam, Seamed};
-use crate::components::{AnalyzerSettings, Expander, Headroom, MeterConfig};
+use crate::components::{AnalyzerSettings, Expander, Headroom, MeterConfig, Toggle};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -1463,16 +1463,16 @@ impl Component for Rta {
                             class={classes!("rta-source", hidden.then_some("rta-source-hidden"))}
                             data-test="rta-source"
                         >
-                            <button
+                            <Toggle
                                 class="rta-source-filter"
-                                data-test="rta-source-filter"
-                                aria-pressed={(!hidden).to_string()}
+                                test="rta-source-filter"
+                                pressed={!hidden}
                                 title={self.l10n.msg(title, &args([("name", name.as_str())]))}
                                 onclick={onfilter}
                             >
                                 <span class="rta-swatch" style={color} />
                                 <span class="rta-source-name">{name.clone()}</span>
-                            </button>
+                            </Toggle>
                             <button
                                 class="rta-source-remove"
                                 data-test="rta-source-remove"
