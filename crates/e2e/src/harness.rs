@@ -7,7 +7,7 @@ use std::future::Future;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use clap::Parser;
@@ -219,8 +219,15 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
     let report = Rc::new(RefCell::new(Report::new(session)));
     let cancel = Rc::new(Cancel::default());
 
+    let grace = Duration::from_secs(u64::from(options.grace));
+
+    let limit = match options.timeout {
+        0 => None,
+        seconds => Some(Duration::from_secs(u64::from(seconds))),
+    };
+
     let mut workers = (0..usize::from(options.parallel).min(total.max(1)))
-        .map(|_| worker(queue.clone(), report.clone(), cancel.clone()))
+        .map(|_| worker(queue.clone(), report.clone(), cancel.clone(), grace, limit))
         .collect::<FuturesUnordered<_>>();
 
     let mut interrupt = pin!(tokio::signal::ctrl_c());
@@ -232,7 +239,12 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
                 None => break,
             },
             _ = &mut interrupt, if !cancel.stopped() => {
-                println!("\ninterrupted: closing the browsers and saving the session");
+                println!(
+                    "\ninterrupted: finishing what is running, then saving the session \
+                     (giving it {}s)",
+                    options.grace
+                );
+
                 cancel.stop();
             }
         }
@@ -357,12 +369,18 @@ impl Report {
 }
 
 /// One browser, and the tests it takes off the queue until there are none or
-/// the run is stopped. A test the stop cuts short is left as it was found, which
-/// is not run rather than failed.
+/// the run is stopped.
+///
+/// A stop does not cut a test short: it is given `grace` to reach its own end,
+/// and what it answers in that time counts. Only a test still running when the
+/// grace is up is dropped, and that one is left as it was found - not run,
+/// rather than a failure it did not earn.
 async fn worker(
     queue: Rc<RefCell<VecDeque<Test>>>,
     report: Rc<RefCell<Report>>,
     cancel: Rc<Cancel>,
+    grace: Duration,
+    limit: Option<Duration>,
 ) -> Result<()> {
     let mut browser = None;
 
@@ -376,12 +394,35 @@ async fn worker(
             None => crate::Browser::open().await?,
         };
 
+        let overrun = async {
+            cancel.wait().await;
+            tokio::time::sleep(grace).await;
+        };
+
+        let running = async {
+            let running = crate::run_one(&mut open, start, setup);
+
+            let Some(limit) = limit else {
+                return running.await;
+            };
+
+            match tokio::time::timeout(limit, running).await {
+                Ok(result) => result,
+                Err(_) => Err(anyhow::anyhow!(
+                    "the test was still running after {}s, which is --timeout",
+                    limit.as_secs()
+                )),
+            }
+        };
+
         let finished = tokio::select! {
-            result = crate::run_one(&mut open, start, setup) => Some(result),
-            () = cancel.wait() => None,
+            result = running => Some(result),
+            () = overrun => None,
         };
 
         let Some(result) = finished else {
+            println!("test {name} ... cut short");
+
             if let Err(error) = open.close().await {
                 tracing::warn!(?error, "closing the browser after an interrupted test");
             }
@@ -407,6 +448,16 @@ async fn worker(
 
 /// How many tests run at once unless the run says otherwise.
 const DEFAULT_PARALLEL: u16 = 2;
+
+/// How long a test that is already running is given to finish after a Ctrl-C,
+/// before it is dropped. Long enough for a test that is waiting on one last
+/// observation, short enough that a hung one does not hold the run open.
+const DEFAULT_GRACE: u16 = 30;
+
+/// How long one test may run before the suite stops waiting for it. A test here
+/// waits on observations that each have a deadline of their own, so one running
+/// this long is stuck rather than slow.
+const DEFAULT_TIMEOUT: u16 = 30;
 
 /// What the run was asked for.
 #[derive(Parser)]
@@ -452,6 +503,14 @@ struct Options {
     /// Run only what did not pass in this session.
     #[arg(long, value_name = "NAME")]
     session: Option<String>,
+
+    /// How long a running test is given to finish after the run is stopped.
+    #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_GRACE)]
+    grace: u16,
+
+    /// How long one test may run before it is failed. Zero waits for ever.
+    #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_TIMEOUT)]
+    timeout: u16,
 
     #[arg(long, hide = true)]
     nocapture: bool,
