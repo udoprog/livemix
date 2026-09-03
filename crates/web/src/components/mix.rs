@@ -572,17 +572,17 @@ impl Mix {
                 .callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
 
             html! {
-                <button
-                    type="button"
-                    class={classes!("matrix-filter", show_all.then_some("active"))}
-                    data-test="mix-showing-all"
-                    aria-pressed={show_all.to_string()}
+                <Toggle
+                    class="matrix-filter"
+                    active={show_all}
+                    pressed={show_all}
+                    test="mix-showing-all"
                     title={self.l10n.text("mix-showing-all-hint")}
                     {onclick}
                 >
                     <icon name="eye" aria-hidden="true" />
                     <span class="matrix-filter-name">{self.l10n.text("mix-showing-all-name")}</span>
-                </button>
+                </Toggle>
             }
         });
 
