@@ -10,7 +10,7 @@ use web_sys::{Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Note, Swatch, Switch, col_with, form};
+use crate::components::{Note, Swatch, Switch, col, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
@@ -270,32 +270,29 @@ impl Component for Inspector {
 
         let ontoggle = ctx.link().callback(Msg::SetBookkeeping);
 
-        col_with(
-            "inspector-page",
-            [
+        col([
+            html! {
+                <Note
+                    text={self.l10n.text("inspector-hint")}
+                    detail={self.l10n.text("inspector-hint-detail")}
+                />
+            },
+            self.filter_row(ctx),
+            form::setting(
+                &self.l10n,
+                "inspector-bookkeeping",
+                "inspector-bookkeeping-hint",
                 html! {
-                    <Note
-                        text={self.l10n.text("inspector-hint")}
-                        detail={self.l10n.text("inspector-hint-detail")}
+                    <Switch
+                        on={self.bookkeeping}
+                        onchange={ontoggle}
+                        test="inspector-bookkeeping"
                     />
                 },
-                self.filter_row(ctx),
-                form::setting(
-                    &self.l10n,
-                    "inspector-bookkeeping",
-                    "inspector-bookkeeping-hint",
-                    html! {
-                        <Switch
-                            on={self.bookkeeping}
-                            onchange={ontoggle}
-                            test="inspector-bookkeeping"
-                        />
-                    },
-                    None,
-                ),
-                html! { <div class="data-table">{rows}</div> },
-            ],
-        )
+                None,
+            ),
+            html! { <div class="data-table">{rows}</div> },
+        ])
     }
 }
 
@@ -673,7 +670,7 @@ impl Inspector {
             };
 
             html! {
-                <div class="data-nested">
+                <column class="data-nested">
                     <div class={self.table_class(ctx)}>
                         <span class="data-heading">{self.l10n.text("inspector-properties")}</span>
                         {self.properties(ctx, &node.props)}
@@ -683,7 +680,7 @@ impl Inspector {
                         <span class="data-heading">{self.l10n.text("inspector-ports")}</span>
                         {port_rows}
                     </div>
-                </div>
+                </column>
             }
         });
 
@@ -710,9 +707,9 @@ impl Inspector {
 
         let body = open.then(|| {
             html! {
-                <div class="data-nested">
+                <column class="data-nested">
                     <div class={self.table_class(ctx)}>{self.properties(ctx, &port.props)}</div>
-                </div>
+                </column>
             }
         });
 

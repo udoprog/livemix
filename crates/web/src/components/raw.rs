@@ -341,7 +341,7 @@ impl Raw {
         html! {
             <div class="entity-row" key={key.to_string()}>
                 <div class="entity-name" data-test="raw-key">{key.to_string()}</div>
-                <div class="entity-cell entity-edit">
+                <row class="entity-cell entity-edit center gap-sm">
                     if expanded {
                         <textarea
                             class={classes!("entity-input", "entity-area", (!valid).then_some("invalid"))}
@@ -371,7 +371,7 @@ impl Raw {
                     if conflict {
                         <Conflict text={self.l10n.text("raw-conflict")} />
                     }
-                </div>
+                </row>
 
                 <div class="actions entity-actions">
                     <button

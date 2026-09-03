@@ -890,7 +890,7 @@ impl Component for Settings {
                 class={classes!("settings-window", self.narrow.then_some("settings-narrow"))}
                 ref={self.root.clone()}
             >
-                <div class="settings-tabs">
+                <column class="settings-tabs gap-sm">
                     <Select<SettingsTab>
                         {current}
                         options={pages}
@@ -898,7 +898,7 @@ impl Component for Settings {
                         prompt={self.l10n.text("window-settings")}
                         onchange={link.callback(Msg::Pick)}
                     />
-                </div>
+                </column>
                 <div class="settings-page">{page}</div>
             </div>
         }
@@ -1403,7 +1403,7 @@ impl Settings {
             "peers-own-key",
             "peers-own-key-hint",
             html! {
-                <div class="form-reading-row">
+                <row class="form-reading-row wrap center gap-sm">
                     <span class="form-reading" data-test="peers-own-key">{key.clone()}</span>
                     <button
                         type="button"
@@ -1415,7 +1415,7 @@ impl Settings {
                         <icon name="clipboard" aria-hidden="true" />
                         <span>{self.l10n.text("peers-copy-key")}</span>
                     </button>
-                </div>
+                </row>
             },
         );
 
@@ -1430,7 +1430,7 @@ impl Settings {
                 "peers-udp",
                 "peers-udp-hint",
                 html! {
-                    <div class="form-reading-row">
+                    <row class="form-reading-row wrap center gap-sm">
                         <Toggle
                             class="btn"
                             test="peers-udp"
@@ -1439,7 +1439,7 @@ impl Settings {
                         >
                             {self.l10n.text("peers-udp")}
                         </Toggle>
-                    </div>
+                    </row>
                 },
             )
         };
@@ -1600,7 +1600,7 @@ impl Settings {
                 <div class="entity-row" data-test="peer" key={id.to_string()}>
                     <span class="entity-name">{name}</span>
 
-                    <span class="entity-cell form-reading-row">
+                    <row class="entity-cell form-reading-row wrap center gap-sm">
                         <span
                             class={classes!("peer-state", state.short())}
                             data-test="peer-state"
@@ -1639,7 +1639,7 @@ impl Settings {
                         if let Some(address) = reading {
                             <span class="form-reading" data-test="peer-address">{address}</span>
                         }
-                    </span>
+                    </row>
 
                     <span class="actions entity-actions">
                         <button
@@ -1695,7 +1695,7 @@ impl Settings {
                         />
                     </span>
 
-                    <span class="entity-cell form-reading-row">
+                    <row class="entity-cell form-reading-row wrap center gap-sm">
                         <input
                             class="entity-input"
                             type="text"
@@ -1715,7 +1715,7 @@ impl Settings {
                             value={draft.key.clone()}
                             onchange={onkey}
                         />
-                    </span>
+                    </row>
 
                     <span class="actions entity-actions">
                         <button
@@ -1958,7 +1958,7 @@ impl Settings {
                 "server-logs",
                 "server-logs-hint",
                 html! {
-                    <div class="form-reading-row">
+                    <row class="form-reading-row wrap center gap-sm">
                         <span class="form-reading" data-test="server-logs">{path}</span>
                         <button
                             type="button"
@@ -1969,7 +1969,7 @@ impl Settings {
                             <icon name="folder-open" aria-hidden="true" />
                             <span>{self.l10n.text("server-logs-open")}</span>
                         </button>
-                    </div>
+                    </row>
                 },
             )
         });
@@ -3222,7 +3222,7 @@ fn db_range(
     };
 
     html! {
-        <div class="form-range">
+        <row class="center gap-lg">
             <input
                 class="form-range-input"
                 type="range"
@@ -3232,7 +3232,7 @@ fn db_range(
                 value={value.to_string()}
                 {oninput} />
             <span class="form-range-value">{label}</span>
-        </div>
+        </row>
     }
 }
 

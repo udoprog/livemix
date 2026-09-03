@@ -296,36 +296,22 @@ input[type='range']::-moz-range-thumb {
     @include raised($warning-color, $lifted: true);
 }
 
-.form-range {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: $padding-lg;
-
-    &-input {
-        flex: 1;
-        min-width: 0;
-    }
-
-    &-value {
-        min-width: 5em;
-        text-align: right;
-        font-weight: bold;
-
-        &.clickable {
-            @include bare-button;
-
-            text-align: right;
-            font-weight: bold;
-        }
-    }
+.form-range-input {
+    flex: 1;
+    min-width: 0;
 }
 
-.form-options {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: $padding-sm;
+.form-range-value {
+    min-width: 5em;
+    text-align: right;
+    font-weight: bold;
+
+    &.clickable {
+        @include bare-button;
+
+        text-align: right;
+        font-weight: bold;
+    }
 }
 
 // A button laid its children out inline and centred them itself; an element of

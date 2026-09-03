@@ -140,16 +140,8 @@
 }
 
 .data-nested {
-    display: flex;
-    flex-direction: column;
-    gap: $padding;
     margin-left: $padding-sm;
     padding-block: $padding-sm;
     padding-inline-start: $padding-lg;
     border-left: $ring-width solid $border-color;
-    min-width: 0;
-}
-
-.inspector-page {
-    min-width: 0;
 }

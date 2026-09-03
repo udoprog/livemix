@@ -410,9 +410,9 @@ impl Component for Config {
                         "config-channel",
                         "config-channel-hint",
                         html! {
-                            <div class="form-options">
+                            <row class="wrap gap-sm">
                                 <ChannelSelect class="btn" value={port.channel} onchange={onchannel} />
-                            </div>
+                            </row>
                         },
                         None,
                     )
@@ -1147,7 +1147,7 @@ fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
     let knob = gain::trim_from_gain(trim);
 
     html! {
-        <div class="form-range">
+        <row class="center gap-lg">
             <input
                 class="form-range-input"
                 type="range"
@@ -1163,7 +1163,7 @@ fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
             >
                 {format!("{} dB", gain::to_trim_db(knob))}
             </button>
-        </div>
+        </row>
     }
 }
 

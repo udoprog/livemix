@@ -11,10 +11,6 @@
 }
 
 .settings-tabs {
-    display: flex;
-    flex-direction: column;
-    gap: $padding-sm;
-    min-width: 0;
     min-height: 0;
     overflow: auto;
     list-style: none;
@@ -65,11 +61,6 @@
 }
 
 .form-reading-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: $padding-sm;
-
     .form-reading {
         flex: 1 1 12rem;
     }
