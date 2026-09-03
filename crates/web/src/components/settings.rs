@@ -1408,15 +1408,14 @@ impl Settings {
                 "peers-udp-hint",
                 html! {
                     <div class="form-reading-row">
-                        <button
-                            type="button"
+                        <Toggle
                             class="btn"
-                            data-test="peers-udp"
-                            aria-pressed={udp_on.to_string()}
+                            test="peers-udp"
+                            pressed={udp_on}
                             onclick={toggle}
                         >
                             {self.l10n.text("peers-udp")}
-                        </button>
+                        </Toggle>
                     </div>
                 },
             )
@@ -1865,15 +1864,14 @@ impl Settings {
                 "server-satellite",
                 "server-satellite-hint",
                 html! {
-                    <button
-                        type="button"
+                    <Toggle
                         class="btn"
-                        data-test="server-satellite"
-                        aria-pressed={on.to_string()}
+                        test="server-satellite"
+                        pressed={on}
                         onclick={link.callback(move |_: MouseEvent| Msg::SetSatellite(!on))}
                     >
                         {self.l10n.text("server-satellite")}
-                    </button>
+                    </Toggle>
                 },
             )
         };
