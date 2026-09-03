@@ -11,7 +11,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::midi_devices;
-use crate::components::{Channel, Inspector, Note, SampleSource};
+use crate::components::{Channel, Inspector, Note, SampleSource, Toggle};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
@@ -476,14 +476,15 @@ impl Rules {
                 .callback(move |_: MouseEvent| Msg::SetEnabled(link, !on));
 
             html! {
-                <button
+                <Toggle
                     class={classes!("btn", on.then_some("btn-primary"))}
                     title={self.l10n.text("rules-enabled-hint")}
-                    data-test="rule-enabled"
+                    test="rule-enabled"
+                    pressed={on}
                     onclick={onenabled}
                 >
                     <icon name="bolt" />
-                </button>
+                </Toggle>
             }
         };
 
