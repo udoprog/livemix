@@ -22,7 +22,7 @@ use crate::l10n::{L10n, args};
 use crate::state::{BusInput, Change, Fader, Listener};
 use crate::ui::{
     Carry, ContextMenu, Help, MenuItem, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter,
-    RoutingKind, RoutingSignal, RulesFilter, WindowKind,
+    RoutingKind, RoutingSignal, RulesFilter, WindowKind, press,
 };
 use crate::wheel::Notch;
 
@@ -2478,8 +2478,11 @@ impl Component for Strip {
                         <readout
                             class="clickable"
                             data-test="position"
+                            role="button"
+                            tabindex="0"
                             title={self.l10n.text("strip-gain-unity")}
                             onclick={unary_gain}
+                            onkeydown={press()}
                         >
                             {gain_display}
                         </readout>
