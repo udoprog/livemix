@@ -544,7 +544,39 @@ number does not.
   cost is not "give ports persistence" because ports already have it. **A6 is
   the item it was originally written as.**
 
-  **Two things for whoever takes it:**
+  **Attempted 2026-09-03, and stopped on a blocker neither the item nor either
+  correction saw: a port may be read by more than one controller.** That is not
+  an accident of the code; it is written down and tested.
+  `shared/monitor.rs`'s `a_port_two_controllers_read_is_written_down_twice` says
+  it in its own words - *"A port may be joined to as many controllers as somebody
+  gives it and each reads what crosses it its own way, so a message is written
+  down once for each - and a line written against the port could not have said
+  which of them read it."* That sentence is the reason the MIDI log's subject is
+  the controller rather than the port, and `controllers_of` returns a `Vec` for
+  the same reason.
+
+  **So `controller: Option<ControllerId>` on the port cannot hold the model.**
+  The reversal needs either a list on the port or a join of its own, and both are
+  a different item from the one written here. **This is the question to put to
+  the user before anybody writes code**: is many-controllers-to-one-port a
+  capability livemix keeps, or is it a property of the model that nothing but a
+  test has ever used? Nothing in the product reaches it - a controller's ports
+  are minted for it by `reconcile_controller_ports`, and
+  `set_controller_config` stops a browser from naming a port at all - so it may
+  well be free to give up. But it is the user's to give up, and the monitor's
+  design leans on it.
+
+  **How far the attempt got, and why none of it was kept.** A port carrying its
+  own `controller` was plumbed end to end - `PortUpdatedEvent`, `shared::Port`,
+  `config::Port`, the browser's mirror, and a `port_config` key, which needs no
+  migration because the `ports` table keeps its three columns. Then
+  `controllers_of` and `owned_ports` were moved onto it, which turned the eleven
+  `shared::monitor` tests red and surfaced the blocker. **The whole of it was
+  reverted rather than left in**: a port that carries a copy of the fact with
+  nothing reading it is the same fact in two places, which is the defect this
+  item exists to remove. What the attempt is worth is written here instead.
+
+  **Two things for whoever takes it, once that question is answered:**
 
   1. **Reverse the reference**: `controller: Option<ControllerId>` on the port,
      `control`/`mouth` go, `controllers_of` becomes a field read,
