@@ -5,12 +5,12 @@ use api::{Color, ConfigField, SessionId, Style};
 
 use yew::prelude::*;
 
-use crate::components::{ColorInput, Confirm, Note, TextInput};
+use crate::components::{ColorInput, Confirm, Note, TextInput, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::Listener;
-use crate::ui::{Help, OpenWindows, WindowKind};
+use crate::ui::{OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     Changed,
@@ -193,40 +193,46 @@ impl Component for SessionConfig {
                         {onkeydown} />
                 </div>
 
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-colour")}
-                        <Help text={self.l10n.text("session-colour-hint")} />
-                    </label>
-                    <ColorInput
-                        value={session.style.color}
-                        onchange={ctx.link().callback(Msg::SetColor)}
-                        onroll={ctx.link().callback(Msg::SetStyle)}
-                        title={self.l10n.text("session-colour-title")} />
-                </div>
+                {form::setting(
+                    &self.l10n,
+                    "config-colour",
+                    "session-colour-hint",
+                    html! {
+                        <ColorInput
+                            value={session.style.color}
+                            onchange={ctx.link().callback(Msg::SetColor)}
+                            onroll={ctx.link().callback(Msg::SetStyle)}
+                            title={self.l10n.text("session-colour-title")} />
+                    },
+                    None,
+                )}
 
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-text-colour")}
-                        <Help text={self.l10n.text("session-text-colour-hint")} />
-                    </label>
-                    <ColorInput
-                        value={session.style.text_color}
-                        onchange={ctx.link().callback(Msg::SetTextColor)}
-                        rollable=false
-                        title={self.l10n.text("session-text-colour-title")} />
-                </div>
+                {form::setting(
+                    &self.l10n,
+                    "config-text-colour",
+                    "session-text-colour-hint",
+                    html! {
+                        <ColorInput
+                            value={session.style.text_color}
+                            onchange={ctx.link().callback(Msg::SetTextColor)}
+                            rollable=false
+                            title={self.l10n.text("session-text-colour-title")} />
+                    },
+                    None,
+                )}
 
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("session-people-label")}
-                        <Help text={self.l10n.text("session-people-hint")} />
-                    </label>
-                    <span class="form-hint session-people">
-                        <icon name="users" />
-                        <span>{self.l10n.msg("session-people", &args([("count", count)]))}</span>
-                    </span>
-                </div>
+                {form::setting(
+                    &self.l10n,
+                    "session-people-label",
+                    "session-people-hint",
+                    html! {
+                        <span class="form-hint session-people">
+                            <icon name="users" />
+                            <span>{self.l10n.msg("session-people", &args([("count", count)]))}</span>
+                        </span>
+                    },
+                    None,
+                )}
             </div>
         }
     }
@@ -264,28 +270,30 @@ impl SessionConfig {
             }
         });
 
-        html! {
-            <div class="form-field">
-                <label class="form-label">
-                    {self.l10n.text("session-remove-heading")}
-                    <Help text={cascade} />
-                </label>
-                <div class="segmented">
-                    <button
-                        ref={self.remove_anchor.clone()}
-                        type="button"
-                        class={classes!("btn", self.arm_remove.then_some("active"))}
-                        onclick={ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(true))}
-                        title={self.l10n.text("session-remove-hint")}
-                        data-test="session-remove"
-                    >
-                        <icon name="trash" />
-                        <span>{self.l10n.text("config-remove")}</span>
-                    </button>
-                </div>
-                {confirm}
-            </div>
-        }
+        form::setting(
+            &self.l10n,
+            "session-remove-heading",
+            "session-remove-cascade",
+            html! {
+                <>
+                    <div class="segmented">
+                        <button
+                            ref={self.remove_anchor.clone()}
+                            type="button"
+                            class={classes!("btn", self.arm_remove.then_some("active"))}
+                            onclick={ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(true))}
+                            title={self.l10n.text("session-remove-hint")}
+                            data-test="session-remove"
+                        >
+                            <icon name="trash" />
+                            <span>{self.l10n.text("config-remove")}</span>
+                        </button>
+                    </div>
+                    {confirm}
+                </>
+            },
+            None,
+        )
     }
 
     /// Store one configuration value against the session. Each key travels on
