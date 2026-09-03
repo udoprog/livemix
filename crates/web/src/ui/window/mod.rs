@@ -19,10 +19,10 @@ use crate::components::FIRST_VIEW;
 use crate::components::controllers;
 use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, Feeding,
-    Flow, Inspector, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix,
-    MixSettings, MixView, MixViewId, Plugins, Raw, Release, Routing, Rta, RtaView, Rules, Section,
-    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
-    SurfaceView, Toggle, Tracks, Wired, nodes,
+    Flow, InlineToggle, Inspector, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor,
+    Mix, MixSettings, MixView, MixViewId, Plugins, Raw, Release, Routing, Rta, RtaView, Rules,
+    Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
+    SurfaceView, Tracks, Wired, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};

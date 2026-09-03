@@ -4,12 +4,12 @@
 
 use super::{
     Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, Controllers,
-    DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, Inspector, KeyboardEvent, Logs,
-    MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings,
+    DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector, KeyboardEvent,
+    Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings,
     MouseEvent, Msg, Plugins, Press, Raw, Rc, ResizeEdges, Routing, RoutingAxis, RoutingFilter,
     Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings, Signal, StripKey, Surface,
-    SurfaceSettings, Toggle, Tracks, Window, WindowKind, WindowManager, Wired, args, classes,
-    controllers, html, nodes,
+    SurfaceSettings, Tracks, Window, WindowKind, WindowManager, Wired, args, classes, controllers,
+    html, nodes,
 };
 
 impl WindowManager {
@@ -403,7 +403,7 @@ impl WindowManager {
                         {tabs}
 
                         <span
-                            class="window-actions"
+                            class="actions window-actions"
                             onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
                             onauxclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
                         >
@@ -817,7 +817,7 @@ impl WindowManager {
 
             return html! {
                 <>
-                    <Toggle
+                    <InlineToggle
                         class={classes!("window-btn", editing.then_some("active"))}
                         pressed={editing}
                         title={self.l10n.text(if editing {
@@ -833,7 +833,7 @@ impl WindowManager {
                         }
                     >
                         <icon name="pencil-square" />
-                    </Toggle>
+                    </InlineToggle>
                     <span
                         class="window-btn"
                         title={self.l10n.text("surface-settings-hint")}
@@ -856,7 +856,7 @@ impl WindowManager {
 
         html! {
             <>
-                <Toggle
+                <InlineToggle
                     class={classes!("window-btn", editing.then_some("active"))}
                     pressed={editing}
                     title={self.l10n.text(if editing { "mix-editing-hint" } else { "mix-edit-hint" })}
@@ -864,7 +864,7 @@ impl WindowManager {
                     onclick={link.callback(move |_: MouseEvent| Msg::SetEditing(view, !editing))}
                 >
                     <icon name="pencil-square" />
-                </Toggle>
+                </InlineToggle>
                 <span
                     class="window-btn"
                     title={self.l10n.text("mix-settings-hint")}

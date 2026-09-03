@@ -568,7 +568,7 @@ impl Mix {
 
             html! {
                 <Toggle
-                    class="matrix-filter"
+                    class="toggle-bar"
                     active={show_all}
                     pressed={show_all}
                     test="mix-showing-all"
@@ -576,7 +576,7 @@ impl Mix {
                     {onclick}
                 >
                     <icon name="eye" class="toggle-glyph" aria-hidden="true" />
-                    <span class="matrix-filter-name">{self.l10n.text("mix-showing-all-name")}</span>
+                    <span>{self.l10n.text("mix-showing-all-name")}</span>
                 </Toggle>
             }
         });
@@ -585,28 +585,34 @@ impl Mix {
 
         Some(html! {
             <div class="filter-bar-line" data-test="mix-showing-bar">
-                <span data-test="mix-showing-text">{self.l10n.text(label)}</span>
+                <span class="phrase">
+                    <span data-test="mix-showing-text">
+                        {self.l10n.text(label)}
+                    </span>
 
-                <span
-                    class="matrix-filter-chip"
-                    style={style.port_style()}
-                    data-test="mix-showing-chip"
-                    title={name.clone()}
-                >
-                    {name}
+                    <span
+                        class="entity-tag"
+                        style={style.port_style()}
+                        data-test="mix-showing-chip"
+                        title={name.clone()}
+                    >
+                        {name}
+                    </span>
                 </span>
 
-                {show_all_toggle}
+                <span class="actions">
+                    {show_all_toggle}
 
-                <button
-                    type="button"
-                    class="btn"
-                    data-test="mix-showing-clear"
-                    title={self.l10n.text("window-clear-filter")}
-                    {onclick}
-                >
-                    <icon name="backspace" aria-hidden="true" />
-                </button>
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test="mix-showing-clear"
+                        title={self.l10n.text("window-clear-filter")}
+                        {onclick}
+                    >
+                        <icon name="backspace" aria-hidden="true" />
+                    </button>
+                </span>
             </div>
         })
     }

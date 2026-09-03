@@ -211,10 +211,7 @@
 }
 
 .window-actions {
-    display: flex;
-    align-items: center;
-    gap: $text-gap-sm;
-    margin-left: auto;
+    margin-inline-start: auto;
 }
 
 .window-btn {

@@ -748,7 +748,7 @@ impl Controllers {
                     value={held.protocol}
                     test="controller-protocol"
                     onchange={link.callback(move |protocol| Msg::SetProtocol(id, protocol))} />
-                <div class="entity-actions">
+                <div class="actions entity-actions">
                     <div class="segmented">
                         if let Some(control) = side(&self.global, id, Direction::Input) {
                             <button
@@ -921,7 +921,7 @@ impl Controllers {
                         &args([("machine", machine.to_string())]),
                     )}
                 </span>
-                <div class="entity-actions">
+                <div class="actions entity-actions">
                     <Toggle
                         class={classes!("btn", local.is_some().then_some("btn-primary"))}
                         test="controller-listen"

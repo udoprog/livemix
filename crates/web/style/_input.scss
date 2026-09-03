@@ -355,6 +355,10 @@ toggle {
         color: $dark-text-color;
     }
 
+    &.active:where(:not(.disabled)):hover {
+        background: theme.lift($primary-color, 20%);
+    }
+
     &.disabled {
         opacity: 0.5;
         cursor: default;
@@ -393,7 +397,6 @@ inline-toggle {
 
     icon {
         height: 70%;
-        --icon-color: currentColor;
     }
 
     &:hover,

@@ -445,12 +445,9 @@ fn drift(axis: RoutingAxis) -> &'static str {
     }
 }
 
-fn ellipsis_void(fixed: bool) -> Html {
+fn ellipsis_void() -> Html {
     html! {
-        <inline-toggle
-            class={classes!(fixed.then_some("matrix-open-fixed"))}
-            aria-hidden="true"
-        />
+        <inline-toggle aria-hidden="true" />
     }
 }
 
@@ -2093,11 +2090,11 @@ impl Routing {
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label)}
 
-                    {self.ellipsis(ctx, run, line, index, true)}
+                    {self.ellipsis(ctx, run, line, index)}
                 } else {
                     {self.band(run, line, axis)}
 
-                    {ellipsis_void(true)}
+                    {ellipsis_void()}
                 }
             </section>
         }
@@ -2149,11 +2146,12 @@ impl Routing {
                 data-kind={run.kind.test()}
             >
                 <div class={classes!(
+                    "actions",
                     "matrix-actions",
                     stacked.then_some("matrix-actions-col"),
                 )}>
                     if let Some(line) = run.lines.first().filter(|line| line.slot.is_none()) {
-                        {self.ellipsis(ctx, run, line, 0, false)}
+                        {self.ellipsis(ctx, run, line, 0)}
                     }
 
                     {self.opener(ctx, run.channels)}
@@ -2245,7 +2243,6 @@ impl Routing {
                 onclick={link.callback(move |_: MouseEvent| Msg::ShowEffect(host, plugin))}
             >
                 <InlineToggle
-                    class="chain-power"
                     test="routing-power"
                     control={engaged.to_string()}
                     pressed={enabled}
@@ -2256,7 +2253,6 @@ impl Routing {
                 <span class="name run-effect-name">{label.to_owned()}</span>
                 if controls {
                     <InlineToggle
-                        class="chain-power"
                         test="routing-in-chain"
                         pressed={in_chain}
                         title={self.l10n.text("routing-in-chain-hint")}
@@ -2270,18 +2266,11 @@ impl Routing {
     }
 
     /// The ellipsis one line of an axis carries.
-    fn ellipsis(
-        &self,
-        ctx: &Context<Self>,
-        run: &Run,
-        line: &Line,
-        index: usize,
-        fixed: bool,
-    ) -> Html {
+    fn ellipsis(&self, ctx: &Context<Self>, run: &Run, line: &Line, index: usize) -> Html {
         let end = line.end;
 
         if index > 0 && run.lines[index - 1].end == end {
-            return ellipsis_void(fixed);
+            return ellipsis_void();
         }
 
         let onclick = ctx.link().callback(move |e: MouseEvent| {
@@ -2291,7 +2280,6 @@ impl Routing {
 
         html! {
             <InlineToggle
-                class={classes!(fixed.then_some("matrix-open-fixed"))}
                 test="routing-line-menu"
                 live=true
                 title={line.label.clone()}
@@ -2707,7 +2695,7 @@ impl Routing {
         let chip = |name: String, style: Style, test: &'static str| {
             html! {
                 <span
-                    class="matrix-filter-chip"
+                    class="entity-tag"
                     style={style.port_style()}
                     data-test={test}
                     data-axis={axis.test()}

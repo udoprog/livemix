@@ -482,7 +482,7 @@ impl Component for MidiMappings {
                             onchange={link.callback(move |on| Msg::SetEnabled(id, on))} />
                     </div>
 
-                    <div class="entity-actions">
+                    <div class="actions entity-actions">
                         <div class="segmented">
                             <button
                                 type="button"

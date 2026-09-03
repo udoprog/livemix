@@ -39,16 +39,6 @@
     user-select: none;
 }
 
-.matrix-filter-chip {
-    @include truncate;
-
-    padding: $padding-xs $padding-sm;
-    border-radius: $border-radius-sm;
-    user-select: none;
-
-    @include port-colour;
-}
-
 icon.matrix-kind {
     flex: 0 0 auto;
     inline-size: 1em;
@@ -308,15 +298,7 @@ icon.matrix-filter-act-icon {
 }
 
 .matrix-actions {
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
     justify-content: center;
-    gap: $padding-sm;
-}
-
-.matrix-open-fixed {
-    flex: 0 0 auto;
 }
 
 .matrix-acts {
@@ -334,7 +316,7 @@ icon.matrix-filter-act-icon {
     padding-block-end: $padding-sm;
 }
 
-.matrix-actions-col {
+.actions.matrix-actions-col {
     flex-direction: column;
 }
 

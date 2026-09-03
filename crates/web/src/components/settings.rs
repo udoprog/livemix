@@ -1603,7 +1603,7 @@ impl Settings {
                         }
                     </span>
 
-                    <span class="entity-actions">
+                    <span class="actions entity-actions">
                         <button
                             ref={armed.then(|| self.peer_anchor.clone()).unwrap_or_default()}
                             type="button"
@@ -1717,7 +1717,7 @@ impl Settings {
                                 />
                             </span>
 
-                            <span class="entity-actions">
+                            <span class="actions entity-actions">
                                 <button
                                     type="button"
                                     class="entity-action entity-action-primary"
@@ -2233,7 +2233,7 @@ impl Settings {
 
                     <span class="entity-cell" data-test="retired-size">{size(take.bytes)}</span>
 
-                    <span class="entity-actions">
+                    <span class="actions entity-actions">
                         <button
                             type="button"
                             class="entity-action"

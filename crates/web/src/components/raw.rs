@@ -373,7 +373,7 @@ impl Raw {
                     }
                 </div>
 
-                <div class="entity-actions">
+                <div class="actions entity-actions">
                     <button
                         type="button"
                         class="entity-action"
