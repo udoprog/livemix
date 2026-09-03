@@ -14,6 +14,7 @@ use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
 use crate::ui::ContextMenu;
+use api::Style;
 
 /// What an empty slot at the end of a run of strips adds when pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,7 +243,7 @@ impl Component for Mix {
                         ))
                     }
                     Feeding::Routes(key, flow) => {
-                        let (name, icon) = self.route_head(key)?;
+                        let (name, icon, _) = self.route_head(key)?;
 
                         let title = self.l10n.msg(
                             match flow {
@@ -485,15 +486,21 @@ impl Mix {
 
     /// What the section is named after, and the picture that stands with it:
     /// the strip whose routes are on show, or `None` where that strip is gone.
-    fn route_head(&self, key: StripKey) -> Option<(String, &'static str)> {
+    fn route_head(&self, key: StripKey) -> Option<(String, &'static str, Style)> {
         Some(match key {
             StripKey::Port(direction, id) => {
                 let ports = self.global.ports().borrow();
-                (ports.get(&id)?.name.clone(), Group::Ports(direction).icon())
+                let port = ports.get(&id)?;
+                (
+                    port.name.clone(),
+                    Group::Ports(direction).icon(),
+                    port.style,
+                )
             }
             StripKey::Bus(id) => {
                 let buses = self.global.buses().borrow();
-                (buses.get(&id)?.name.clone(), Group::Buses.icon())
+                let bus = buses.get(&id)?;
+                (bus.name.clone(), Group::Buses.icon(), bus.style)
             }
             StripKey::Dca(_) => return None,
         })
@@ -510,27 +517,24 @@ impl Mix {
         config: &MixConfig,
         feeding: Feeding,
     ) -> Option<Html> {
-        let text = match feeding {
+        let said = match feeding {
             Feeding::Dca(dca_id) => {
                 let dcas = self.global.dcas().borrow();
 
-                dcas.get(&dca_id).map(|dca| {
-                    self.l10n
-                        .msg("mix-showing-connect", &args([("dca", dca.name.as_str())]))
-                })
+                dcas.get(&dca_id)
+                    .map(|dca| ("mix-showing-connect", dca.name.clone(), dca.style))
             }
-            Feeding::Routes(key, flow) => self.route_head(key).map(|(name, _)| {
-                self.l10n.msg(
-                    match flow {
-                        Flow::Receives => "mix-showing-receives",
-                        Flow::Sends => "mix-showing-sends",
-                    },
-                    &args([("name", name.as_str())]),
-                )
+            Feeding::Routes(key, flow) => self.route_head(key).map(|(name, _, style)| {
+                let label = match flow {
+                    Flow::Receives => "mix-showing-receives",
+                    Flow::Sends => "mix-showing-sends",
+                };
+
+                (label, name, style)
             }),
         };
 
-        let text = text?;
+        let (label, name, style) = said?;
 
         let show_all_toggle = matches!(feeding, Feeding::Routes(..)).then(|| {
             let show_all = config.show_all_routes;
@@ -558,7 +562,16 @@ impl Mix {
 
         Some(html! {
             <div class="filter-bar-line" data-test="mix-showing-bar">
-                <span data-test="mix-showing-text">{text}</span>
+                <span data-test="mix-showing-text">{self.l10n.text(label)}</span>
+
+                <span
+                    class="matrix-filter-chip"
+                    style={style.port_style()}
+                    data-test="mix-showing-chip"
+                    title={name.clone()}
+                >
+                    {name}
+                </span>
 
                 {show_all_toggle}
 

@@ -57,17 +57,6 @@ already written.
 Four found by an investigation on 2026-09-03, each traced to the function that
 does it. **Unowned.**
 
-- [ ] **The feeds and sends bar is a one-off rather than the filter language the
-      app already has.** `Mix::showing_row` (`web/src/components/mix.rs`) draws a
-      standalone `.matrix-filter` button with a hardcoded `eye`/`eye-slash` and
-      the channel's name as plain, uncoloured text. The pattern to copy is
-      `Routing::filters`'s *narrowed to* chip - `.matrix-filter-chip` with
-      `style={style.port_style()}`, which is what drives `--port-color` in
-      `_matrix.scss` and `_entity_table.scss` - beside the segmented
-      `.matrix-filter` row.
-  - [ ] Rebuild the bar on the chip and the channel colouring.
-  - [ ] Keep the clear press; it is the only way back out of a given-over mixer.
-
 - [ ] **The feeds and sends lists lost the mixer's grouping by kind.**
       `Mix::direction_strips` puts one flat list under `mix-group-sends` /
       `mix-group-receives`, because `Mix::route_strips` chains the subject strip

@@ -230,9 +230,9 @@ mix-group-connect = What { $dca } connects to
 # one of these, rather than repeated in the group's own title below it: this is
 # the "you are here" line the filter bar carries, and the clear button beside
 # it is the way back.
-mix-showing-sends = Showing sends for { $name }
-mix-showing-receives = Showing feeds for { $name }
-mix-showing-connect = Showing { $dca }'s connections
+mix-showing-sends = Showing sends for
+mix-showing-receives = Showing feeds for
+mix-showing-connect = Showing connections for
 # The switch from only the far end of a live route to every strip that could
 # take one. Worded and styled like the routing matrix's own filters, since it
 # is the same question - which strips are on show - asked over a smaller run.
