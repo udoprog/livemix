@@ -47,71 +47,34 @@ judged against `AGENTS.md`'s rule that a press which says whether something is
 on is `components::Toggle`. The precedent landed as `a66e7d31` (the showing
 bar's All press). The browser e2e selectors are attribute-only
 (`[data-test='…']`, never `button[data-test=…]`), so swapping the element breaks
-nothing — what breaks is anything `Toggle` does not carry, which is what the
-first item is for.
+nothing — what breaks is anything `Toggle` does not carry, which is why the
+passthroughs landed before any conversion. **Every state-carrying press the
+audit found is converted**; what stands below is what the audit missed and
+what was decided over it.
 
-- [x] **Give `Toggle` the passthroughs the conversions need.** It forwards only
-  `data-test` and `data-output`. The audit found sites carrying `data-control`
-  (`plugins.rs:964`, `routing.rs:2252` — and `data-control` is load-bearing in
-  `surface.rs`'s e2e), `style` and `oncontextmenu`
-  (`midi_monitor.rs:606/1001`), `data-unreachable` (`routing.rs:2661`),
-  `aria-disabled` where `disabled` is conditional (`routing.rs:2567`), and
-  `data-controller` (`midi_monitor.rs:1005`, named by no e2e selector, so the
-  decision is whether it is worth carrying at all). One passthrough decision
-  covers them all.
-- [x] **`controllers.rs`** — `controller-feedback` (824, `SetFeedback(id, !…)`),
-  `controller-share` (839), `controller-listen` (927), `controller-drive`
-  (940, has `disabled`). All inside `div.segmented`; no snags.
-- [x] **`settings.rs`** — `peers-udp` (1415, `SetDatagrams(!udp_on)`) and
-  `server-satellite` (1872, `SetSatellite(!on)`). No snags.
-- [x] **`rules.rs`** — `rule-enabled` (479, `SetEnabled(link, !on)`); the one
-  toggle in the audit carrying **no `aria-pressed` at all**, which the
-  conversion fixes for free.
-- [ ] **`rta.rs`** — `rta-source-filter` (1466, toggles hidden) is converted;
-  `rta-view-*` (1408) is not. The views are `Msg::ToggleReading`, a
-  multi-toggle that must keep one reading on and disables the last one —
-  toggle-shaped, but the constraint wants a decision before converting.
-- [x] **`midi_monitor.rs`** — `midi-source-only` (606) and `midi-device`
-  (1001), both toggling `Msg::Only`.
-- [x] **`routing.rs`** — `matrix-open` (2567, `ToggleOpen`),
-  `routing-power` (2252), `routing-in-chain` (2263), and the two
-  `matrix-filter` runs (2661 kinds, 2695 signals) — the same family as the one
-  already converted in `mix.rs`; the house's own words for those are *two
-  toggles, not a closed choice*.
-- [x] **`plugins.rs`** — `plugin-gate` (964, `SetParam(… Bool(!on))`).
-- [ ] **The spans that say whether something is on.** `window/render.rs:801`
-  `surface-edit` and `:825` `mix-edit` (both flip `!editing`) and
-  `toolbar.rs:1054` `toolbar-dsp` are converted. The same titlebar row holds
-  three the audit missed: `window-float` (`render.rs:405`, flips floating and
-  says it only through its icon), `window-maximize` (`render.rs:411`,
-  `active` when maximized, no `aria-pressed`), and `config-remove`
-  (`render.rs:775`, `active` while the removal is armed) — same wrongness on
-  clickable `<span>`s.
+- [ ] **The bar idiom gets its line in `AGENTS.md`.** Decided 2026-09-03:
+  `logs-folder` (`logs.rs:382`) and `midi-monitor-all`/`midi-monitor-clear`
+  (`midi_monitor.rs:412/422`) are the house shape — a `<toggle>` whose press
+  opens or clears, never carrying `pressed`. Say so beside the form-toggle
+  rule.
+- [ ] **The standing one-of-N strips become `Select` menus.** Decided
+  2026-09-03: the settings tabs (`settings.rs:849`), the help page rail
+  (`help.rs:269`), the dsp span chips (`dsp.rs:1293`), the jitter depths
+  (`settings.rs:1512`) and the transport tool picker
+  (`tracks/transport.rs:180`) each become one button showing the answer.
+  `control-widget` (`control_menu.rs:385`) already lives in a menu and becomes
+  `MenuItem` rows. The e2e selectors naming the tabs (`settings-tab-*`) and
+  the rail (`help-page`) want rewriting with the move.
+- [ ] **`window-float` (`render.rs:405`), `window-maximize` (`:411`) and
+  `config-remove` (`:775`)** — clickable spans saying whether something is on
+  through their icon or an `active` class; the same treatment
+  `surface-edit`, `mix-edit` and `toolbar-dsp` got.
 - [ ] **`ControllerName` is a name that is sometimes a press, and its press is
   sometimes a toggle.** `midi_monitor.rs:737` passes it `active={only}` and
   `Msg::Only((!only).then_some(…))` (`midi-devices-only`), and it draws that as
   a raw `<button>` wearing an optional `aria-pressed` (`controllers.rs:1088`).
   The name that happens to be pressed wants the same treatment as the presses
   above.
-- [ ] **Decide the closed choices.** `control_menu.rs:383` `control-widget`,
-  `settings.rs:846` tabs, `help.rs:264` page rail, `dsp.rs:1290` span chips,
-  `settings.rs:1513` jitter depths and `tracks/transport.rs:180`'s tool picker
-  press nothing off — they are one-of-N choices wearing `aria-pressed` (the
-  tools wearing `components::Toggle` itself). `MenuItem` already takes
-  `pressed` and is the house row for a menu (`control-widget`); the tabs, the
-  rail and the chips want the house pattern named before anything is moved.
-- [ ] **Decide the reverse: `Toggle` under a press that is an action, not a
-  state.** `logs.rs:382` `logs-folder` opens the folder and `midi_monitor.rs`'s
-  `midi-monitor-all` (:412) and `midi-monitor-clear` (:422) reset or clear,
-  none of them carrying `pressed` — a `<toggle>` that never says whether
-  anything is on. The mirror of every conversion above; either the bar idiom
-  gets a line in `AGENTS.md` beside the `toggle-label` one, or they go back to
-  buttons.
-- [ ] **Settle the nested `toggle-label` idiom before touching it.**
-  `address_menu.rs:126` and `settings.rs:2580` nest a
-  `<button class="toggle-label">` inside a `<toggle class="segmented-row">` —
-  the same shape twice, so it reads as deliberate. Either it is the house shape
-  and gets a line in `AGENTS.md`, or it is the same misuse twice.
 
 ## New tasks
 
