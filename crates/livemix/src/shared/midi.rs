@@ -312,25 +312,31 @@ impl SharedState<'_> {
     }
 
     /// Say on a controller's ports what the controller is called and what colour
-    /// it is drawn in.
+    /// it is drawn in. A side is named after what it carries - `Control` is
+    /// heard from, `Feedback` is written to - and that name is what the graph
+    /// publishes the port under.
     fn name_controller_ports(&self, id: ControllerId, held: &Controller) {
-        let name = api::Value::from(held.label(id));
+        let label = held.label(id);
         let style = held.style();
 
-        let ports = self
-            .ports_of(id, Direction::Input)
-            .into_iter()
-            .chain(self.ports_of(id, Direction::Output));
+        let sides = [
+            (Direction::Input, format!("{label} Control")),
+            (Direction::Output, format!("{label} Feedback")),
+        ];
 
-        for port in ports {
-            self.restate_port_config(port, ConfigField::Name.key(), name.clone());
+        for (direction, name) in sides {
+            let name = api::Value::from(name);
 
-            for field in [ConfigField::Color, ConfigField::TextColor] {
-                let Some(value) = style.config(field) else {
-                    continue;
-                };
+            for port in self.ports_of(id, direction) {
+                self.restate_port_config(port, ConfigField::Name.key(), name.clone());
 
-                self.restate_port_config(port, field.key(), api::Value::from(value));
+                for field in [ConfigField::Color, ConfigField::TextColor] {
+                    let Some(value) = style.config(field) else {
+                        continue;
+                    };
+
+                    self.restate_port_config(port, field.key(), api::Value::from(value));
+                }
             }
         }
     }
@@ -1134,19 +1140,28 @@ mod tests {
         state.set_config(Controller::key(id), held.encode().unwrap());
         state.reconcile_controller_ports();
 
-        let ports = state.control_ports();
-        let ports = ports.into_iter().chain(state.feedback_ports());
+        let named = |after: &str| {
+            let sides = [
+                (Direction::Input, format!("{after} Control")),
+                (Direction::Output, format!("{after} Feedback")),
+            ];
 
-        for port in ports.clone() {
-            let ports = state.ports().lock();
-            let port = ports.get(&port).unwrap();
+            for (direction, want) in sides {
+                for port in state.ports_of(id, direction) {
+                    let ports = state.ports().lock();
+                    let port = ports.get(&port).unwrap();
 
-            assert_eq!(
-                port.name, "Minilab",
-                "a controller's port kept a name of its own"
-            );
-            assert_eq!(port.style, held.style(), "and a colour of its own");
-        }
+                    assert_eq!(port.name, want, "a side is named after what it carries");
+                    assert_eq!(
+                        port.style,
+                        held.style(),
+                        "and coloured after its controller"
+                    );
+                }
+            }
+        };
+
+        named("Minilab");
 
         let mut moved = state
             .controllers()
@@ -1159,10 +1174,7 @@ mod tests {
         state.set_config(Controller::key(id), moved.encode().unwrap());
         state.reconcile_controller_ports();
 
-        for port in ports {
-            let ports = state.ports().lock();
-            assert_eq!(ports.get(&port).unwrap().name, "Launchkey");
-        }
+        named("Launchkey");
 
         let bare = ControllerId::new(0x67);
         state.set_config(
@@ -1179,7 +1191,7 @@ mod tests {
 
         assert_eq!(
             state.ports().lock().get(&named).unwrap().name,
-            bare.to_string()
+            format!("{bare} Control")
         );
     }
 
