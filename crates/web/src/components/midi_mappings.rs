@@ -5,8 +5,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, LineMeter, Note, Select,
-    Switch, controllers, mcu, midi_mapping_config,
+    Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, EntityTable, FilterBar,
+    LineMeter, Note, Select, Switch, controllers, mcu, midi_mapping_config,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -559,12 +559,13 @@ impl Component for MidiMappings {
         html! {
             <div class="form">
                 if let Some(only) = narrowed {
-                    <div
-                        class="form-wide filter-bar filter-bar-line"
-                        data-test="midi-filter"
+                    <FilterBar
+                        label={self.l10n.text("midi-filtered")}
+                        class="form-wide filter-bar"
+                        test="midi-filter"
+                        clear_test="midi-filter-clear"
+                        onclear={link.callback(|()| Msg::Narrow(None))}
                     >
-                        <span>{self.l10n.text("midi-filtered")}</span>
-
                         <controllers::ControllerName
                             controller={only}
                             fallback={self.l10n.text("midi-group-gone")}
@@ -577,17 +578,7 @@ impl Component for MidiMappings {
                                 )))
                             })}
                         />
-
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="midi-filter-clear"
-                            title={self.l10n.text("window-clear-filter")}
-                            onclick={link.callback(|_: MouseEvent| Msg::Narrow(None))}
-                        >
-                            <icon name="backspace" aria-hidden="true" />
-                        </button>
-                    </div>
+                    </FilterBar>
                 }
 
                 if !orphans.is_empty() {
@@ -596,36 +587,21 @@ impl Component for MidiMappings {
                         detail={self.l10n.text("midi-orphaned-hint-detail")}
                     />
 
-                    <div
-                        class="entity-table form-wide"
-                        data-test="midi-orphan-table"
-                        style="--entity-columns: auto minmax(0, 1fr);"
-                    >
+                    <EntityTable test="midi-orphan-table" columns="auto minmax(0, 1fr)">
                         { for orphans }
-                    </div>
+                    </EntityTable>
                 }
 
-                <div
-                    class="entity-table form-wide"
-                    data-test="midi-table"
-                    style="--entity-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto;"
+                <EntityTable
+                    test="midi-table"
+                    columns="minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto"
+                    empty={empty.then(|| self.l10n.text("midi-mappings-empty"))}
+                    onadd={link.callback(|_: MouseEvent| Msg::Add)}
+                    add_test="midi-add"
+                    add_title={self.l10n.text("midi-add-hint")}
                 >
-                    if empty {
-                        <span class="entity-empty">{self.l10n.text("midi-mappings-empty")}</span>
-                    } else {
-                        { for rows }
-                    }
-
-                    <button
-                        type="button"
-                        class="entity-ghost"
-                        data-test="midi-add"
-                        title={self.l10n.text("midi-add-hint")}
-                        onclick={link.callback(|_: MouseEvent| Msg::Add)}
-                    >
-                        <icon name="plus" />
-                    </button>
-                </div>
+                    { for rows }
+                </EntityTable>
 
                 if let Some((controller, at)) = self.controller_menu {
                     <ControllerMenu
