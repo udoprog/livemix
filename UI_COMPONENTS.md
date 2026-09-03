@@ -1,10 +1,20 @@
 # UI component unification — taxonomy and proposal
 
-A proposal, not yet a decision. Built from a full inventory of `crates/web/src` (120
-files, 67k lines) and `crates/web/style` (39 SCSS files, 8.6k lines), cross-checked
-against `AGENTS.md`'s existing frontend conventions and current git history. Every
-claim below carries a file:line citation — verify before acting on any of them, the
-way you would any other memory of this codebase.
+Written as a proposal; §§3–6 landed the same day (33 commits, `928431b8..HEAD`) and
+are now how the codebase reads. **§4's `<col>` is `<column>` in the landed code** —
+`<col>` is HTML's void table-column element and Yew refuses it as a container; the
+Rust names (`col`/`col_with`) stand. `_flow.scss`'s `.rows`/`.columns` are mostly
+retired into it, file by file — `routing.rs` deliberately isn't touched, matching §7.
+§5's ranked list is mostly done: `EntityTable` covers every table but `inspector`'s
+`.data-table` sibling; `FilterBar` and `Banner` cover every site named; §5.6–5.9's
+small fixes landed too. Not done: §5.7's wider `clickable`-span audit beyond
+`dcas.rs`, and one cosmetic follow-up in `_settings.scss` (`TODO.md`). Built from a
+full inventory of `crates/web/src` (120 files, 67k lines) and `crates/web/style` (39
+SCSS files, 8.6k lines), cross-checked against `AGENTS.md`'s existing frontend
+conventions and current git history at the time of writing. Every claim below
+carries a file:line citation — verify before acting on any of them, the way you
+would any other memory of this codebase; the ones in §§3–6 describe what motivated
+the landed change, not necessarily today's exact line numbers.
 
 The request this answers: find what's already a real component, find what's a
 one-off pretending not to be, and propose `<row>`/`<column>` as the central layout
