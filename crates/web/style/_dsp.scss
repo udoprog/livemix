@@ -225,10 +225,10 @@
 .expander-action {
     flex: 0 0 auto;
     padding: 0 $padding-sm;
+}
 
-    > .icon {
-        height: 1em;
-    }
+.icon.expander-action-icon {
+    height: 1em;
 }
 
 .toolbar-count {

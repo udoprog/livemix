@@ -45,10 +45,10 @@
 .expander-toggle {
     flex: 0 0 auto;
     padding: 0 $padding-sm;
+}
 
-    > .icon {
-        height: 1em;
-    }
+.icon.expander-toggle-icon {
+    height: 1em;
 }
 
 .expander-body {

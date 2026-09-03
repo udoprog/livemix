@@ -70,6 +70,7 @@ pub(crate) fn Expander(props: &Props) -> Html {
                 >
                     <span class={classes!(
                         "icon",
+                        "expander-toggle-icon",
                         if props.open { "x-mark" } else { "ellipsis-horizontal" },
                     )} />
                 </button>
