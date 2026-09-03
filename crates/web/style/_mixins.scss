@@ -249,6 +249,38 @@
     }
 }
 
+@mixin segmented-blocks {
+    > block,
+    > .rotary {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
+    > block:not(:first-child):not(:last-child) {
+        box-shadow:
+            inset 0 $ring-width 0 0 var(--block-edge),
+            inset 0 (-$ring-width) 0 0 var(--block-edge);
+    }
+
+    > block:first-child:not(:last-child) {
+        box-shadow:
+            inset 0 $ring-width 0 0 var(--block-edge),
+            inset 0 (-$ring-width) 0 0 var(--block-edge),
+            inset $ring-width 0 0 0 var(--block-edge);
+    }
+
+    > block:last-child:not(:first-child) {
+        box-shadow:
+            inset 0 $ring-width 0 0 var(--block-edge),
+            inset 0 (-$ring-width) 0 0 var(--block-edge),
+            inset (-$ring-width) 0 0 0 var(--block-edge);
+    }
+
+    &:has(> block.fill) {
+        @include row-fitted;
+    }
+}
+
 $variants: (
     'success': $success-color,
     'danger': $danger-color,

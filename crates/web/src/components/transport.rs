@@ -7,7 +7,7 @@ use yew::prelude::*;
 use api::TransportCommand;
 
 use crate::Global;
-use crate::components::{Block, ControlAddress, GridMenu, row};
+use crate::components::{Block, ControlAddress, GridMenu, block_row};
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 use crate::state::{GlobalSamples, Listener};
@@ -381,7 +381,7 @@ impl Component for TransportBar {
 
         html! {
             <span class={classes!("transport", ctx.props().class.clone())}>
-                {row([rewind, play, stop, record, returns])}
+                {block_row([rewind, play, stop, record, returns])}
                 {self.clock(ctx, seconds)}
                 {self.bars(seconds)}
                 {self.panic()}
@@ -407,7 +407,7 @@ impl TransportBar {
             return Html::default();
         }
 
-        row([Block::new(
+        block_row([Block::new(
             "panic",
             "midi-panic",
             self.l10n.text("transport-panic-hint"),

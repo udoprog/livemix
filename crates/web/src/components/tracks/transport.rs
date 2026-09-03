@@ -146,7 +146,7 @@ impl Tracks {
                 .anchor(self.remove_takes_anchor.clone())
                 .onclick(link.callback(|_: MouseEvent| Msg::ArmRemoveTakes(true)));
 
-            html! { {row([cut, remove])} }
+            html! { {block_row([cut, remove])} }
         });
 
         let takes = (!self.selected.is_empty()).then(|| {
@@ -159,13 +159,15 @@ impl Tracks {
             .onclick(link.callback(|_: MouseEvent| Msg::Export(true)))
         });
 
-        let export = row([
-            Block::new("export", "export", self.l10n.text("tracks-export"))
-                .icon("arrow-down-tray")
-                .onclick(link.callback(|_: MouseEvent| Msg::Export(false))),
-        ]
-        .into_iter()
-        .chain(takes));
+        let export = block_row(
+            [
+                Block::new("export", "export", self.l10n.text("tracks-export"))
+                    .icon("arrow-down-tray")
+                    .onclick(link.callback(|_: MouseEvent| Msg::Export(false))),
+            ]
+            .into_iter()
+            .chain(takes),
+        );
 
         let config = self.global.tracks_config();
 
@@ -226,7 +228,7 @@ impl Tracks {
                 {edits}
                 {export}
                 {tools}
-                {row([snap, grid])}
+                {block_row([snap, grid])}
                 {self.snap_menu(ctx)}
                 <section class="tracks-zoom">{zoom}</section>
                 {self.zoom_menu(ctx)}

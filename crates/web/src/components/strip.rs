@@ -12,7 +12,7 @@ use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
     MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
-    StripControl, StripKey, TapSelect, channel_name, menu_row_middle, name_length, row,
+    StripControl, StripKey, TapSelect, block_row, channel_name, menu_row_middle, name_length,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -1935,7 +1935,7 @@ impl Component for Strip {
             });
 
             html! {
-                <row class="menu-row">
+                <block-row class="segmented menu-row">
                     {meter}
                     <TapSelect
                         current={source}
@@ -1943,7 +1943,7 @@ impl Component for Strip {
                         help={self.l10n.text("strip-source-tap-hint")}
                         purpose="source-tap"
                         onchange={presses.set_source.clone()} />
-                </row>
+                </block-row>
             }
         });
 
@@ -2262,10 +2262,10 @@ impl Component for Strip {
 
         let knobs = (trim.is_some() || balance.is_some()).then(|| {
             html! {
-                <row>
+                <block-row class="segmented">
                     {trim}
                     {balance}
-                </row>
+                </block-row>
             }
         });
 
@@ -2459,15 +2459,15 @@ impl Component for Strip {
                 {ondrop}
             >
                 {name_band}
-                {row(link_row)}
+                {block_row(link_row)}
 
                 {rail_taps}
 
-                {row(plugins)}
+                {block_row(plugins)}
                 {chain}
-                {row(switches.into_iter().flatten())}
-                {row(midi_switches.into_iter().flatten())}
-                {row(record)}
+                {block_row(switches.into_iter().flatten())}
+                {block_row(midi_switches.into_iter().flatten())}
+                {block_row(record)}
 
                 if look.fader.is_some() && !look.midi {
                     <readouts>
@@ -2523,7 +2523,7 @@ impl Component for Strip {
                 </controls>
 
                 if !look.midi {
-                    {row([analyze])}
+                    {block_row([analyze])}
                 }
             </strip>
 

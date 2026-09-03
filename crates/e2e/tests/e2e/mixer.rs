@@ -1721,7 +1721,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
     driver
         .wait_count(
             "strip[data-target-type='port'] \
-             row:has([data-test='mute']):has([data-test='solo'])",
+             block-row:has([data-test='mute']):has([data-test='solo'])",
             1,
         )
         .await?;
@@ -1729,7 +1729,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
     driver
         .wait_count(
             "strip[data-target-type='port'] \
-             row:has([data-test='record']):not(:has([data-test='mute']))",
+             block-row:has([data-test='record']):not(:has([data-test='mute']))",
             1,
         )
         .await?;

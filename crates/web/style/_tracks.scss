@@ -18,7 +18,7 @@
     border-bottom: 1px solid $border-color;
     flex: 0 0 auto;
 
-    row > block,
+    block-row > block,
     .tab {
         @include control-min-width;
     }
@@ -194,7 +194,7 @@
         @include drop-target($offset: -$focus-ring-width, $radius: 0);
     }
 
-    row {
+    block-row {
         flex-wrap: wrap;
         justify-content: flex-start;
 
@@ -286,7 +286,7 @@ span.tracks-name {
     justify-content: flex-start;
     gap: $padding-sm;
 
-    > row {
+    > block-row {
         flex: 0 1 auto;
         min-width: 0;
     }

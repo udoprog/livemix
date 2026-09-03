@@ -459,7 +459,7 @@ impl Tracks {
                     </div>
                     if room.stacked {
                         <div class="tracks-controls">
-                            {row(mute.into_iter().chain(solo).chain([arm]))}
+                            {block_row(mute.into_iter().chain(solo).chain([arm]))}
                             <Rotary
                                 name={self.l10n.text("tracks-gain")}
                                 label={self.l10n.text("tracks-gain-label")}
@@ -474,7 +474,7 @@ impl Tracks {
                         </div>
                     } else {
                         <div class="tracks-buttons">
-                            {row(mute.into_iter().chain(solo).chain([arm]))}
+                            {block_row(mute.into_iter().chain(solo).chain([arm]))}
                         </div>
                     }
                     {self.lane_menu(ctx, track, room)}
@@ -599,7 +599,7 @@ impl Tracks {
                 }
 
                 <menu-label>{self.l10n.text("tracks-menu-tap")}</menu-label>
-                {row([
+                {block_row([
                     Block::new("source", "lane-menu-source", self.l10n.text("tracks-source-prompt"))
                         .extra("lane-item")
                         .fill()
@@ -616,7 +616,7 @@ impl Tracks {
                 ])}
 
                 <menu-label>{self.l10n.text("tracks-menu-feed")}</menu-label>
-                {row([
+                {block_row([
                     Block::new("source", "lane-menu-feed", self.l10n.text("tracks-feed-prompt"))
                         .extra("lane-item")
                         .fill()
@@ -644,7 +644,7 @@ impl Tracks {
 
                 <menu-label>{self.l10n.text("tracks-menu-lane")}</menu-label>
 
-                {row([menu_block(
+                {block_row([menu_block(
                     "source",
                     "lane-menu-import",
                     self.l10n.text("tracks-import").to_string(),
@@ -654,7 +654,7 @@ impl Tracks {
                     link.callback(move |_: MouseEvent| Msg::Import(track_id)),
                 )])}
 
-                {row([
+                {block_row([
                     Block::new("reorder", "lane-menu-up", self.l10n.text("tracks-move-up"))
                         .icon("chevron-up")
                         .onclick(link.callback(move |_: MouseEvent| Msg::Reorder(track_id, -1))),

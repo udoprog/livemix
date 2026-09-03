@@ -36,7 +36,7 @@ mod midi_monitor;
 pub(crate) use self::midi_monitor::MidiMonitor;
 
 mod block;
-pub(crate) use self::block::{Block, menu_row, menu_row_middle, row};
+pub(crate) use self::block::{Block, block_row, menu_row, menu_row_middle};
 
 mod slider;
 pub(crate) use self::slider::{Scale, Slider};

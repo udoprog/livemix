@@ -35,11 +35,11 @@ input.transport-clock {
 .toolbar-transport {
     gap: $padding-sm;
 
-    > row {
+    > block-row {
         width: 11rem;
     }
 
-    > row:has(> block.panic) {
+    > block-row:has(> block.panic) {
         width: auto;
 
         > block {

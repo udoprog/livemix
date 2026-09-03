@@ -1,4 +1,4 @@
-//! One pressable block, and the row that holds a run of them.
+//! One pressable block, and the run of them that reads as a single control.
 
 use web_sys::MouseEvent;
 use yew::prelude::*;
@@ -159,24 +159,25 @@ impl Block {
     }
 }
 
-/// A run of blocks across one line.
-pub(crate) fn row(blocks: impl IntoIterator<Item = Block>) -> Html {
-    row_of(blocks, Classes::new())
+/// A run of blocks welded into one control: shared edges, and a corner radius
+/// only where the run itself turns.
+pub(crate) fn block_row(blocks: impl IntoIterator<Item = Block>) -> Html {
+    block_row_of(blocks, Classes::new())
 }
 
-/// A run of blocks across one line, sized to their own content rather than
-/// split evenly, for a row standing inside a context menu.
+/// The same, sized to its own content rather than split evenly, for a run
+/// standing inside a context menu.
 pub(crate) fn menu_row(blocks: impl IntoIterator<Item = Block>) -> Html {
-    row_of(blocks, classes!("menu-row"))
+    block_row_of(blocks, classes!("menu-row"))
 }
 
 /// The same, gathered in the middle of the menu rather than started from its
 /// edge, for a run short enough that a left edge reads as a stray.
 pub(crate) fn menu_row_middle(blocks: impl IntoIterator<Item = Block>) -> Html {
-    row_of(blocks, classes!("menu-row", "menu-row-middle"))
+    block_row_of(blocks, classes!("menu-row", "menu-row-middle"))
 }
 
-fn row_of(blocks: impl IntoIterator<Item = Block>, class: Classes) -> Html {
+fn block_row_of(blocks: impl IntoIterator<Item = Block>, class: Classes) -> Html {
     let blocks = blocks.into_iter().map(Block::render).collect::<Vec<_>>();
 
     if blocks.is_empty() {
@@ -184,6 +185,6 @@ fn row_of(blocks: impl IntoIterator<Item = Block>, class: Classes) -> Html {
     }
 
     html! {
-        <row {class}>{for blocks}</row>
+        <block-row class={classes!("segmented", class)}>{for blocks}</block-row>
     }
 }

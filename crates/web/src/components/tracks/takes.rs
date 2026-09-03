@@ -494,7 +494,7 @@ impl Tracks {
                 }
 
                 <menu-label>{self.l10n.text("tracks-menu-heard")}</menu-label>
-                {row([
+                {block_row([
                     menu_block(
                         "mute",
                         "take-mute",
@@ -507,7 +507,7 @@ impl Tracks {
                 ])}
 
                 <menu-label>{self.l10n.text("tracks-menu-playhead")}</menu-label>
-                {row([
+                {block_row([
                     menu_block(
                         "play",
                         "playhead-to-start",
@@ -529,7 +529,7 @@ impl Tracks {
                 ])}
                 if self.can_restack(1) || self.can_restack(-1) {
                     <menu-label>{self.l10n.text("tracks-menu-stack")}</menu-label>
-                    {row([
+                    {block_row([
                         menu_block(
                             "reorder",
                             "raise-take",
