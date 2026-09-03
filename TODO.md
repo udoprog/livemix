@@ -38,16 +38,16 @@ Provided as written; the lead vets them.
   about. Either give it variants that say something the pass does not, or take it
   off the wire; do not fill it in for the sake of the doc.
 
-- **`Block` builds a keydown callback per block per render, and `ui::press`
-  already does that job.** Found while doing A3's transport slice. `Block::render`
-  makes a fresh `Callback::from` for every pressable block, which synthesizes a
-  `MouseEvent` and emits it at the block's own `onclick`. `ui::press` - which
-  `menu-item` and `toggle` already use - clicks the focused element instead, and
-  a `<block>` carries its `onclick` on the element, so the two should come to the
-  same thing. Two reasons it was not just done: `press()` is itself a fresh `Rc`
-  per call and wants to be a shared one before this is a win, and **nothing in
-  the suite presses a block by keyboard**, so the swap would land unverified.
-  Worth a test first, then the change.
+- ~~**`Block` builds a keydown callback per block per render.**~~ **Done
+  2026-09-03**, in the order the note asked for: a test first
+  (`mixer::a_block_is_pressed_by_the_keyboard`, checked against a `Block` with
+  its handler taken off, where it times out), then the change. `ui::press` is one
+  callback for the whole page now - a `thread_local` it clones - so every
+  pressable block shares it instead of minting an `Rc` a render, and `Block` uses
+  it in place of the closure that synthesized a `MouseEvent` at its own
+  `onclick`. **The test's own lesson is worth more than the change**: it left the
+  transport rolling and turned an unrelated mixer test red in the full run while
+  passing on its own. A test that changes the desk puts it back.
 
 ## Open decisions - the user's, not a worker's
 

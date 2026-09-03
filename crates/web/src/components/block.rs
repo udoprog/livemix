@@ -1,6 +1,6 @@
 //! One pressable block, and the row that holds a run of them.
 
-use web_sys::{KeyboardEvent, MouseEvent};
+use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
@@ -127,21 +127,7 @@ impl Block {
 
         let pressable = onclick.is_some() && !unavailable;
 
-        let onkeydown = onclick.as_ref().filter(|_| pressable).map(|onclick| {
-            let onclick = onclick.clone();
-
-            Callback::from(move |e: KeyboardEvent| {
-                if !matches!(e.key().as_str(), "Enter" | " ") {
-                    return;
-                }
-
-                e.prevent_default();
-
-                if let Ok(click) = MouseEvent::new("click") {
-                    onclick.emit(click);
-                }
-            })
-        });
+        let onkeydown = pressable.then(crate::ui::press);
 
         html! {
             <block

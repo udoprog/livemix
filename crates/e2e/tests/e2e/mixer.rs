@@ -2767,6 +2767,50 @@ pub async fn the_readout_closes_when_it_is_left_alone(
     Ok(())
 }
 
+/// **A block is a button to the keyboard as well as the pointer.** Every
+/// pressable block carries `tabindex` and takes Enter, which is the half of a
+/// button an element of the page's own vocabulary does not come with - and
+/// nothing tested it until now.
+#[tracing::instrument(skip_all)]
+pub async fn a_block_is_pressed_by_the_keyboard(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PLAY: &str = "[data-test='play']";
+
+    driver.wait_page("page-mix").await?;
+
+    let play = driver.find_one_by(PLAY).await?;
+
+    ensure!(
+        !play.pressed().await?,
+        "the transport is already rolling, so a press proves nothing"
+    );
+
+    play.focus().await?;
+    play.send_keys("\u{e007}").await?;
+
+    driver
+        .wait_until("the transport to be rolling", async || {
+            Ok(driver.find_one_by(PLAY).await?.pressed().await?)
+        })
+        .await?;
+
+    driver
+        .find_one_by("[data-test='stop']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_until("the transport to be standing still again", async || {
+            Ok(!driver.find_one_by(PLAY).await?.pressed().await?)
+        })
+        .await?;
+
+    Ok(())
+}
+
 /// **The readout opens holding what it read.** The reading is worked out when
 /// the press lands rather than captured when the readout was drawn, so what the
 /// field comes up with is the thing that says the two still agree.

@@ -9,7 +9,19 @@ use yew::{AttrValue, Callback};
 /// Enter or space over a focused element presses it, which is the half of a
 /// button an ordinary element does not come with. Pair it with `tabindex`, or
 /// there is nothing to focus and this never runs.
+///
+/// **One callback for the whole page.** It captures nothing, and a `Callback`
+/// compares by pointer - so a fresh one per render would leave every pressable
+/// element's props unequal to the last frame's and redraw it for nothing.
 pub(crate) fn press() -> Callback<KeyboardEvent> {
+    thread_local! {
+        static PRESS: Callback<KeyboardEvent> = made();
+    }
+
+    PRESS.with(Callback::clone)
+}
+
+fn made() -> Callback<KeyboardEvent> {
     Callback::from(|e: KeyboardEvent| {
         if !matches!(e.key().as_str(), "Enter" | " ") {
             return;
