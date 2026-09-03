@@ -377,18 +377,19 @@ impl ControlMenu {
         });
 
         let widgets = address.widgets().iter().map(|&widget| {
+            let active = widget == current;
             let onclick = link.callback(move |_: MouseEvent| Msg::SetWidget(Some(widget)));
 
             html! {
-                <button
-                    class={classes!("btn", (widget == current).then_some("active"))}
-                    aria-pressed={(widget == current).to_string()}
-                    data-test="control-widget"
-                    data-widget={widget.name()}
+                <MenuItem
+                    {active}
+                    pressed={active}
+                    test="control-widget"
+                    choice={widget.name()}
                     {onclick}
                 >
-                    {self.l10n.text(widget_key(widget))}
-                </button>
+                    <span>{self.l10n.text(widget_key(widget))}</span>
+                </MenuItem>
             }
         });
 
@@ -475,16 +476,17 @@ impl ControlMenu {
                 if !holders.is_empty() {
                     <separator />
 
-                    <menu-group class="segmented">
+                    <menu-label>{self.l10n.text("control-widget")}</menu-label>
+
+                    <menu-group>
                         {for widgets}
 
-                        <button
-                            class="btn"
-                            data-test="control-widget-default"
+                        <MenuItem
+                            test="control-widget-default"
                             onclick={link.callback(|_: MouseEvent| Msg::SetWidget(None))}
                         >
-                            {self.l10n.text("control-widget-default")}
-                        </button>
+                            <span>{self.l10n.text("control-widget-default")}</span>
+                        </MenuItem>
                     </menu-group>
                 }
 

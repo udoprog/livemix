@@ -205,11 +205,11 @@ pub async fn a_cell_is_drawn_as_the_control_allows(
     let offered = driver.find_all(By::Css(WIDGET)).await?;
     ensure!(!offered.is_empty(), "a cell is offered no widget at all");
     driver
-        .wait_count("[data-test='control-widget'][data-widget='fader']", 0)
+        .wait_count("[data-test='control-widget'][data-choice='fader']", 0)
         .await?;
 
     driver
-        .find_one_by("[data-test='control-widget'][data-widget='readout']")
+        .find_one_by("[data-test='control-widget'][data-choice='readout']")
         .await?
         .click()
         .await?;
@@ -259,7 +259,7 @@ pub async fn a_surface_comes_back_with_what_was_put_on_it(
     raise(driver, SURFACE_TAB).await?;
     driver.find_one_by(CONTROL).await?.context_click().await?;
     driver
-        .find_one_by("[data-test='control-widget'][data-widget='readout']")
+        .find_one_by("[data-test='control-widget'][data-choice='readout']")
         .await?
         .click()
         .await?;
@@ -411,7 +411,7 @@ pub async fn a_cell_is_addressable_while_the_surface_is_unlocked(
     driver.wait_count(MENU, 1).await?;
 
     driver
-        .find_one_by("[data-test='control-widget'][data-widget='readout']")
+        .find_one_by("[data-test='control-widget'][data-choice='readout']")
         .await?
         .click()
         .await?;
