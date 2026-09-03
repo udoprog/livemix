@@ -50,17 +50,6 @@ No work item stands here at the moment; the next one is whoever's to file.
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
 
-- **Three `mixer::`/`defaults::` e2e tests time out waiting for
-  `[data-test='mix-showing-chip']`, and it predates this session's landing.**
-  Checked against `928431b8` directly (before any of `UI_COMPONENTS.md`'s work
-  landed): `defaults::a_fresh_livemix_comes_up_as_a_desk`,
-  `mixer::every_channel_shows_what_it_sends_to_and_what_feeds_it` and
-  `mixer::a_route_says_where_it_is_taken_from` fail there too, with the
-  identical "Timed out after 5s waiting for CSS([data-test='mix-showing-chip'])"
-  error - so it is a pre-existing flake in how `strip_menu`'s context-menu
-  press reaches the mix window's filter bar, not something this landing
-  caused. Not investigated further since it was out of scope for that work.
-
 - **`.settings-window`'s wide-mode rail has empty space under one button.**
   The settings tabs (`Settings::view`) were an `<ol>` of ten; converted
   2026-09-03 to one `Select`, the 8-11rem left rail `_settings.scss` reserves
@@ -80,6 +69,16 @@ or opens a group for it. An entry sits here only until it has been read.
   `pressed()` for the rta chips. **Predates the audit**: the buttons had no
   `disabled` either, so this is a guard that never worked rather than one the
   landing broke.
+
+- **A panic in the browser reads as a timeout, and nothing says which.** The
+  three long-standing `mixer::`/`defaults::` failures were a Yew keyed-reconcile
+  panic (fixed 2026-09-03, `4a269fac`): the app died mid-render and every later
+  press was inert, so each test failed with a 5s "waiting for CSS(...)" timeout
+  naming a selector that was never the problem. `TestDriver` already has
+  `watch_for_errors`/`error_seen`, and calling the first at the top of a test
+  turns that into the actual panic and its stack. Worth making the harness do it
+  for every test rather than leaving it opt-in - a page that has panicked cannot
+  satisfy any assertion, so there is no test that would not want to know.
 
 - **`_flow.scss` is named for what it no longer holds.** The `<row>`/`<column>`
   adoption wave (2026-09-03) retired `.rows`/`.columns` out of it, leaving only
