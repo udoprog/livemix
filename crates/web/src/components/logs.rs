@@ -261,7 +261,7 @@ impl Component for Logs {
         });
 
         html! {
-            <div class="rows logs-page">
+            <column class="logs-page">
                 <div class="logs-bar">
                     <Select<api::LogLevel>
                         current={level}
@@ -319,7 +319,7 @@ impl Component for Logs {
                 >
                     {body}
                 </div>
-            </div>
+            </column>
         }
     }
 }

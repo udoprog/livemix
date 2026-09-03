@@ -23,15 +23,15 @@ pub(crate) fn ErrorBox(props: &Props) -> Html {
     let causes = props.error.sources().skip(1);
 
     html! {
-        <div class="columns error-box">
-            <div class="rows fill">
+        <row class="center error-box">
+            <column class="fill">
                 <p>{head}</p>
                 { for causes.map(|e| html! { <p>{e.to_string()}</p> }) }
-            </div>
+            </column>
 
             <button class="btn" {onclick} title={l10n.text("dismiss")}>
                 <icon name="x-mark" />
             </button>
-        </div>
+        </row>
     }
 }

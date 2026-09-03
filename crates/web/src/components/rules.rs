@@ -283,13 +283,13 @@ impl Component for Rules {
         }
 
         html! {
-            <div class="rows rules-page">
+            <column class="rules-page">
                 <Note
                     text={self.l10n.text("rules-hint")}
                     detail={self.l10n.text("rules-hint-detail")}
                 />
                 {for sections}
-            </div>
+            </column>
         }
     }
 }
@@ -384,8 +384,8 @@ impl Rules {
         let arrow = direction_icon(direction);
 
         html! {
-            <div class={classes!("rows", "rules-section", (!present).then_some("absent"))}>
-                <div class="columns">
+            <column class={classes!("rules-section", (!present).then_some("absent"))}>
+                <row class="center">
                     <Channel
                         class="rules-port"
                         {style}
@@ -427,13 +427,13 @@ impl Rules {
                             <span>{self.l10n.text("rules-add")}</span>
                         </button>
                     }
-                </div>
+                </row>
                 if rows.is_empty() && present {
                     <span class="form-hint">{self.l10n.text("rules-none")}</span>
                 } else {
                     {for rows}
                 }
-            </div>
+            </column>
         }
     }
 
@@ -500,8 +500,8 @@ impl Rules {
         };
 
         html! {
-            <div class="rows rules-rule" key={link.to_string()}>
-                <div class="columns">
+            <column class="rules-rule" key={link.to_string()}>
+                <row class="center">
                     <input
                         class={classes!("input-text", "input-rule", parsed.is_err().then_some("invalid"))}
                         type="text"
@@ -525,14 +525,14 @@ impl Rules {
                     >
                         <icon name="trash" />
                     </button>
-                </div>
+                </row>
                 {self.problem(&text, parsed.as_ref().err())}
                 {self.matches(ctx, id, parsed.as_ref().ok(), direction)}
 
                 if !enabled {
                     <span class="form-hint">{self.l10n.text("rules-disabled")}</span>
                 }
-            </div>
+            </column>
         }
     }
 
@@ -601,7 +601,7 @@ impl Rules {
         });
 
         html! {
-            <div class="rows rules-matches">
+            <column class="rules-matches">
                 <span class="rules-matches-heading">
                     {self.l10n.msg("rules-matches", &args([("count", count)]))}
                     <Help text={self.l10n.text("rules-matches-hint")} />
@@ -613,7 +613,7 @@ impl Rules {
                 } else {
                     {inspector}
                 }
-            </div>
+            </column>
         }
     }
 }
