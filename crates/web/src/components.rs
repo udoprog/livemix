@@ -39,7 +39,7 @@ mod block;
 pub(crate) use self::block::{Block, block_row, menu_row, menu_row_middle};
 
 mod layout;
-pub(crate) use self::layout::{col, col_with, row, row_with};
+pub(crate) use self::layout::{col, col_with, row_with};
 
 mod slider;
 pub(crate) use self::slider::{Scale, Slider};

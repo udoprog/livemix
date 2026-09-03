@@ -2,11 +2,6 @@
 
 use yew::prelude::*;
 
-/// Children across, spaced by the house gap.
-pub(crate) fn row(children: impl IntoIterator<Item = Html>) -> Html {
-    row_with(Classes::new(), children)
-}
-
 /// The same, carrying classes of its own: `gap-sm`, `gap-lg`, `gap-none` for a
 /// gap other than the default, `wrap` to let the run fall onto a new line, and
 /// `center` to align items along the cross axis instead of stretching them.

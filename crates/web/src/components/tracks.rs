@@ -8,7 +8,6 @@ use api::{ChannelMap, Insertion, SnippetId, TrackId, TrackTarget, TransportComma
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use yew::prelude::*;
-use yew::virtual_dom::Key;
 
 use musli_web::web03::prelude::*;
 
