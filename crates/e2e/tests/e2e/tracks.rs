@@ -1276,6 +1276,40 @@ pub async fn a_takes_reading_follows_what_it_reads(
     Ok(())
 }
 
+/// **A sideways turn of the wheel moves the timeline by what it was given.**
+/// The gesture carries a fraction of the view and the view turns it into
+/// seconds, so what says the two agree is that the take moves by the pixels the
+/// wheel was turned - whatever the span happens to be.
+#[tracing::instrument(skip_all)]
+pub async fn panning_the_timeline_moves_it_by_what_the_wheel_gave(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 44_100 * 10).await?;
+    fit(driver).await?;
+
+    let before = take_rect(driver).await?;
+    let lane = driver.find_one_by(".tracks-timeline").await?;
+
+    driver.wheel_across(&lane, 100.0).await?;
+
+    driver
+        .wait_until("the take to have moved with the view", async || {
+            Ok(take_rect(driver).await?.0 < before.0 - 1.0)
+        })
+        .await?;
+
+    let after = take_rect(driver).await?;
+    let moved = before.0 - after.0;
+
+    ensure!(
+        (moved - 100.0).abs() < 2.0,
+        "the wheel was turned 100px across and the take moved {moved}px"
+    );
+
+    Ok(())
+}
+
 /// The mark that says where a cut would land, which is the playhead's own ghost.
 const GHOST: &str = ".tracks-ghost";
 

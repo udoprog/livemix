@@ -659,6 +659,28 @@ number does not.
   `meter.rs` written for A3's first slice - and `meter.rs` uses the shared one
   now.
 
+  **The lane head holds its presses too, 2026-09-03**, which is the same fix as
+  the transport bar's and a larger one: a head was building **twenty-three**
+  callbacks per lane per frame - the three blocks, the gain knob, the four name
+  handlers, the aim, the menu, the source picker, five for carrying a lane, and
+  two runs of four for the two grips. They are a `LanePresses` built the first
+  time a lane is drawn and kept in a `RefCell<HashMap<TrackId, Rc<_>>>` until the
+  lane goes, pruned beside `peaks` and `titles`.
+
+  **The wheel is now built once as well**, and that took a small model change:
+  it captured `self.span` to turn a sideways turn into seconds, so it could not
+  outlive a zoom. It carries `Msg::PanAcross(fraction)` instead and the view
+  multiplies by its own span when the press arrives - the same shape as the
+  clock's `EditHere`, and the same reason. **A callback that captures a value
+  cannot be held; one that carries a question can.**
+
+  Guarded by `tracks::panning_the_timeline_moves_it_by_what_the_wheel_gave`,
+  which turns the wheel 100px across and asserts the take moves 100px - the
+  span cancels, so the assertion holds at any zoom and fails loudly if the
+  fraction is not scaled (10px against 100px when the multiply is dropped, which
+  was checked). `e2e` gained `wheel_across`, there being no way to turn a wheel
+  sideways before. `cargo test -p e2e -- tracks::` is 23 passed, 0 failed.
+
 ### Group B - structure: what only one person can work at a time
 
 The team constraint already recorded in `AGENTS.md` - `components/tracks.rs`

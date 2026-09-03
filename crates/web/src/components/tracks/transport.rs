@@ -318,12 +318,14 @@ impl Tracks {
         }
     }
 
-    /// Zooming with the wheel, and panning it sideways.
-    pub(crate) fn zoom_wheel(&self, ctx: &Context<Self>) -> Callback<WheelEvent> {
-        let ruler = self.ruler.clone();
-        let span = self.span;
+    /// Zooming with the wheel, and panning it sideways. **Built once**: a lane
+    /// asks for this on every frame it is drawn, so what it carries is a
+    /// fraction of the view rather than the seconds that fraction is worth,
+    /// which are the view's to work out when the press arrives.
+    pub(crate) fn wheel(link: &html::Scope<Self>, ruler: &NodeRef) -> Callback<WheelEvent> {
+        let ruler = ruler.clone();
 
-        ctx.link().batch_callback(move |e: WheelEvent| {
+        link.batch_callback(move |e: WheelEvent| {
             let sideways = if e.ctrl_key() {
                 e.delta_y()
             } else {
@@ -342,7 +344,7 @@ impl Tracks {
                     return None;
                 }
 
-                return Some(Msg::PanBy(sideways / width * span));
+                return Some(Msg::PanAcross(sideways / width));
             }
 
             let delta = e.delta_y();
@@ -402,7 +404,7 @@ impl Tracks {
             Msg::DropPlayhead
         });
 
-        let onwheel = self.zoom_wheel(ctx);
+        let onwheel = self.wheel.clone();
 
         let count = ruler_ticks(self.ruler_width);
 

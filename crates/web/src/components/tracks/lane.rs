@@ -321,6 +321,16 @@ impl Tracks {
         swept
     }
 
+    /// One lane's presses, made the first time the lane is drawn and kept until
+    /// the lane goes.
+    fn lane_presses(&self, ctx: &Context<Self>, track_id: TrackId) -> Rc<LanePresses> {
+        self.lane_presses
+            .borrow_mut()
+            .entry(track_id)
+            .or_insert_with(|| Rc::new(LanePresses::new(ctx.link(), track_id)))
+            .clone()
+    }
+
     /// One lane: what the track is, and the takes on it.
     pub(crate) fn lane(
         &self,
@@ -329,8 +339,8 @@ impl Tracks {
         lane: usize,
         track: &Track,
     ) -> Html {
-        let link = ctx.link();
         let track_id = track.id;
+        let presses = self.lane_presses(ctx, track_id);
 
         let room = Room::of(self.lane_height(track_id));
 
@@ -349,14 +359,14 @@ impl Tracks {
             .icon("record-circle")
             .pressed(track.armed)
             .address(at(api::TrackControl::Arm), &self.global)
-            .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
+            .onclick(presses.arm.clone());
 
         let mute = Some(
             Block::new("mute", "mute", self.l10n.text("tracks-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(track.muted)
                 .address(at(api::TrackControl::Mute), &self.global)
-                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id))),
+                .onclick(presses.mute.clone()),
         );
 
         let solo = Some(
@@ -364,45 +374,10 @@ impl Tracks {
                 .body(html! { { self.l10n.text("strip-solo-label") } })
                 .pressed(track.soloed)
                 .address(at(api::TrackControl::Solo), &self.global)
-                .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id))),
+                .onclick(presses.solo.clone()),
         );
 
         let (source_anchor, head_anchor) = self.lane_anchors(track_id);
-
-        let ongain = link.callback(move |knob: i32| {
-            let gain = gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS);
-            Msg::SetGain(track_id, gain)
-        });
-
-        let oninput = link.batch_callback(move |e: InputEvent| {
-            let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
-            Some(Msg::Editing(track_id, input.value()))
-        });
-
-        let onblur = link.callback(move |_: FocusEvent| Msg::Rename(track_id));
-
-        let onrename = link.batch_callback(move |e: KeyboardEvent| {
-            match e.key().to_ascii_lowercase().as_str() {
-                "enter" => Some(Msg::Rename(track_id)),
-                "escape" => Some(Msg::Revert(track_id)),
-                _ => None,
-            }
-        });
-
-        let aim = link.batch_callback(move |e: MouseEvent| {
-            let target = e.target_dyn_into::<web_sys::Element>()?;
-
-            if target
-                .closest("button, input, select, textarea, rotary, [contenteditable]")
-                .ok()
-                .flatten()
-                .is_some()
-            {
-                return None;
-            }
-
-            Some(Msg::SelectTrack(track_id))
-        });
 
         let lane_class = classes!(
             "tracks-lane",
@@ -437,32 +412,14 @@ impl Tracks {
                     class={head_class}
                     data-test="lane-head"
                     draggable="true"
-                    ondragstart={link.callback(move |e: DragEvent| {
-                        if let Some(transfer) = e.data_transfer() {
-                            let _ = transfer.set_data("text/plain", "lane");
-                        }
-
-                        Msg::CarryLane(track_id)
-                    })}
-                    ondragend={link.callback(|_: DragEvent| Msg::CarryLaneEnd)}
-                    ondragover={link.callback(move |e: DragEvent| {
-                        e.prevent_default();
-                        Msg::CarryOverLane(track_id)
-                    })}
-                    ondragleave={link.callback(move |_: DragEvent| {
-                        Msg::CarryOffLane(track_id)
-                    })}
-                    ondrop={link.callback(move |e: DragEvent| {
-                        e.prevent_default();
-                        Msg::CarryDropLane(track_id)
-                    })}
-                    onclick={aim}
-                    oncontextmenu={link.callback(move |e: MouseEvent| {
-                        e.prevent_default();
-                        e.stop_propagation();
-                        Msg::LaneMenu(Some(Aimed::of(track_id, &e)))
-                    })}
-                    onpointerdown={|e: PointerEvent| e.stop_propagation()}
+                    ondragstart={presses.carry_start.clone()}
+                    ondragend={presses.carry_end.clone()}
+                    ondragover={presses.carry_over.clone()}
+                    ondragleave={presses.carry_off.clone()}
+                    ondrop={presses.carry_drop.clone()}
+                    onclick={presses.aim.clone()}
+                    oncontextmenu={presses.menu.clone()}
+                    onpointerdown={presses.swallow.clone()}
                 >
                     <div class="tracks-title">
                         if room.stacked {
@@ -477,9 +434,9 @@ impl Tracks {
                                         .unwrap_or_else(|| track.name.clone())
                                 }
                                 placeholder={self.source_name(track)}
-                                {oninput}
-                                {onblur}
-                                onkeydown={onrename}
+                                oninput={presses.name_input.clone()}
+                                onblur={presses.name_blur.clone()}
+                                onkeydown={presses.name_keys.clone()}
                             />
                         } else {
                             <span class="tracks-name" data-test="lane-name">
@@ -493,9 +450,7 @@ impl Tracks {
                                 class="tracks-source"
                                 data-test="lane-source"
                                 title={self.l10n.text("tracks-source-prompt")}
-                                onclick={link.callback(move |_: MouseEvent| {
-                                    Msg::Pick(Some(Picking::Strip(track_id)))
-                                })}
+                                onclick={presses.pick_source.clone()}
                             >
                                 <span class="tracks-strip">{self.source_name(track)}</span>
                                 <span class="tracks-point">{track.insertion.label()}</span>
@@ -515,7 +470,7 @@ impl Tracks {
                                 detent={gain::UNARY as i32}
                                 step={10}
                                 address={at(api::TrackControl::Gain)}
-                                onchange={ongain} />
+                                onchange={presses.gain.clone()} />
                         </div>
                     } else {
                         <div class="tracks-buttons">
@@ -526,27 +481,13 @@ impl Tracks {
                     <span
                         class="tracks-head-grip"
                         data-test="head-grip"
-                        onpointerdown={link.callback(move |e: PointerEvent| {
-                            e.stop_propagation();
-
-                            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
-                                let _ = target.set_pointer_capture(e.pointer_id());
-                            }
-
-                            Msg::GrabHead(e.client_x())
-                        })}
-                        onpointermove={link.callback(|e: PointerEvent| {
-                            e.stop_propagation();
-                            Msg::DragHead(e.client_x())
-                        })}
-                        onpointerup={link.callback(|e: PointerEvent| {
-                            e.stop_propagation();
-                            Msg::DropHead
-                        })}
-                        onpointercancel={link.callback(|_: PointerEvent| Msg::DropHead)}
+                        onpointerdown={presses.grab_head.clone()}
+                        onpointermove={presses.drag_head.clone()}
+                        onpointerup={presses.drop_head.clone()}
+                        onpointercancel={presses.cancel_head.clone()}
                     />
                 </section>
-                <section class="tracks-timeline" onwheel={self.zoom_wheel(ctx)}>
+                <section class="tracks-timeline" onwheel={self.wheel.clone()}>
                     {self.grid_marks()}
                     {takes}
                     {self.playhead_mark()}
@@ -554,24 +495,10 @@ impl Tracks {
                     <span
                         class="tracks-grip"
                         data-test="lane-grip"
-                        onpointerdown={link.callback(move |e: PointerEvent| {
-                            e.stop_propagation();
-
-                            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
-                                let _ = target.set_pointer_capture(e.pointer_id());
-                            }
-
-                            Msg::GrabLane(track_id, e.client_y())
-                        })}
-                        onpointermove={link.callback(|e: PointerEvent| {
-                            e.stop_propagation();
-                            Msg::DragLane(e.client_y())
-                        })}
-                        onpointerup={link.callback(|e: PointerEvent| {
-                            e.stop_propagation();
-                            Msg::DropLane
-                        })}
-                        onpointercancel={link.callback(|_: PointerEvent| Msg::DropLane)}
+                        onpointerdown={presses.grab_lane.clone()}
+                        onpointermove={presses.drag_lane.clone()}
+                        onpointerup={presses.drop_lane.clone()}
+                        onpointercancel={presses.cancel_lane.clone()}
                     />
                 </section>
             </section>

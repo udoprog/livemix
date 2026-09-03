@@ -613,6 +613,24 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Turn the wheel sideways**, which is the pan rather than the zoom. A
+    /// timeline reads `deltaX` as a distance across what is on screen, so this
+    /// is the gesture a trackpad makes and not the one `wheel` makes.
+    pub async fn wheel_across(&self, element: &TestElement, delta: f64) -> Result<()> {
+        tracing::trace!(delta, "Turning the wheel sideways over an element");
+
+        let script = format!(
+            "arguments[0].dispatchEvent(new WheelEvent('wheel', \
+             {{ deltaX: {delta}, bubbles: true, cancelable: true }}))"
+        );
+
+        self.inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
     /// Start watching for anything the page throws.
     pub async fn watch_for_errors(&self) -> Result<()> {
         tracing::trace!("Listening for uncaught errors in the page");

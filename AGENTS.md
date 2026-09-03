@@ -1564,6 +1564,17 @@ Amortize to the greatest degree possible. What that means in practice:
   47 function components and 120 `Callback::from` sites against three `use_memo`
   and no `use_callback` at all, so assume this is costing rather than that it is
   not.
+- **The playhead rides on the samples packet, so a window that draws it redraws
+  on the meter frame by construction.** `SamplesBody` carries `transport`
+  alongside the levels, and `app.rs` absorbs it into `GlobalTransport` **without**
+  emitting `transport_changed`: the redraw that moves the playhead is the samples
+  context bumping. `TransportChanged` is only raised for a *command* - play,
+  stop, seek - so nothing else is coming while the tape rolls. **A window on the
+  frame that appears to read only a sample rate is therefore not necessarily
+  free to come off it**: check whether it draws the playhead first. The tracks
+  window and the transport bar both do, and both keep their frame. The plugin
+  editor does not, which is why A3 could take it off - see *A view is called far
+  more often than it is written*.
 - **A memoized callback holds a stale `UseStateHandle`, so never read the value
   through one.** `use_state` hands back a snapshot of that render's value, and
   `use_callback(deps, ...)` rebuilds only when `deps` change - so

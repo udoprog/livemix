@@ -261,6 +261,137 @@ struct Ask {
     to: u32,
 }
 
+/// Every press one lane's head needs, built once per lane. The window redraws
+/// on the meter frame, and a callback made in `view` is a fresh `Rc` that leaves
+/// each block's props unequal to the last frame's.
+pub(crate) struct LanePresses {
+    pub(crate) arm: Callback<MouseEvent>,
+    pub(crate) mute: Callback<MouseEvent>,
+    pub(crate) solo: Callback<MouseEvent>,
+    pub(crate) gain: Callback<i32>,
+    pub(crate) name_input: Callback<InputEvent>,
+    pub(crate) name_blur: Callback<FocusEvent>,
+    pub(crate) name_keys: Callback<KeyboardEvent>,
+    pub(crate) aim: Callback<MouseEvent>,
+    pub(crate) menu: Callback<MouseEvent>,
+    pub(crate) pick_source: Callback<MouseEvent>,
+    pub(crate) carry_start: Callback<DragEvent>,
+    pub(crate) carry_end: Callback<DragEvent>,
+    pub(crate) carry_over: Callback<DragEvent>,
+    pub(crate) carry_off: Callback<DragEvent>,
+    pub(crate) carry_drop: Callback<DragEvent>,
+    pub(crate) grab_head: Callback<PointerEvent>,
+    pub(crate) drag_head: Callback<PointerEvent>,
+    pub(crate) drop_head: Callback<PointerEvent>,
+    pub(crate) cancel_head: Callback<PointerEvent>,
+    pub(crate) grab_lane: Callback<PointerEvent>,
+    pub(crate) drag_lane: Callback<PointerEvent>,
+    pub(crate) drop_lane: Callback<PointerEvent>,
+    pub(crate) cancel_lane: Callback<PointerEvent>,
+    pub(crate) swallow: Callback<PointerEvent>,
+}
+
+impl LanePresses {
+    fn new(link: &html::Scope<Tracks>, track_id: TrackId) -> Self {
+        Self {
+            arm: link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)),
+            mute: link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id)),
+            solo: link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id)),
+            gain: link.callback(move |knob: i32| {
+                let gain = gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS);
+                Msg::SetGain(track_id, gain)
+            }),
+            name_input: link.batch_callback(move |e: InputEvent| {
+                let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
+                Some(Msg::Editing(track_id, input.value()))
+            }),
+            name_blur: link.callback(move |_: FocusEvent| Msg::Rename(track_id)),
+            name_keys: link.batch_callback(move |e: KeyboardEvent| {
+                match e.key().to_ascii_lowercase().as_str() {
+                    "enter" => Some(Msg::Rename(track_id)),
+                    "escape" => Some(Msg::Revert(track_id)),
+                    _ => None,
+                }
+            }),
+            aim: link.batch_callback(move |e: MouseEvent| {
+                let target = e.target_dyn_into::<web_sys::Element>()?;
+
+                if target
+                    .closest("button, input, select, textarea, rotary, [contenteditable]")
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    return None;
+                }
+
+                Some(Msg::SelectTrack(track_id))
+            }),
+            menu: link.callback(move |e: MouseEvent| {
+                e.prevent_default();
+                e.stop_propagation();
+                Msg::LaneMenu(Some(Aimed::of(track_id, &e)))
+            }),
+            pick_source: link
+                .callback(move |_: MouseEvent| Msg::Pick(Some(Picking::Strip(track_id)))),
+            carry_start: link.callback(move |e: DragEvent| {
+                if let Some(transfer) = e.data_transfer() {
+                    let _ = transfer.set_data("text/plain", "lane");
+                }
+
+                Msg::CarryLane(track_id)
+            }),
+            carry_end: link.callback(|_: DragEvent| Msg::CarryLaneEnd),
+            carry_over: link.callback(move |e: DragEvent| {
+                e.prevent_default();
+                Msg::CarryOverLane(track_id)
+            }),
+            carry_off: link.callback(move |_: DragEvent| Msg::CarryOffLane(track_id)),
+            carry_drop: link.callback(move |e: DragEvent| {
+                e.prevent_default();
+                Msg::CarryDropLane(track_id)
+            }),
+            grab_head: link.callback(move |e: PointerEvent| {
+                e.stop_propagation();
+
+                if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                    let _ = target.set_pointer_capture(e.pointer_id());
+                }
+
+                Msg::GrabHead(e.client_x())
+            }),
+            drag_head: link.callback(|e: PointerEvent| {
+                e.stop_propagation();
+                Msg::DragHead(e.client_x())
+            }),
+            drop_head: link.callback(|e: PointerEvent| {
+                e.stop_propagation();
+                Msg::DropHead
+            }),
+            cancel_head: link.callback(|_: PointerEvent| Msg::DropHead),
+            grab_lane: link.callback(move |e: PointerEvent| {
+                e.stop_propagation();
+
+                if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                    let _ = target.set_pointer_capture(e.pointer_id());
+                }
+
+                Msg::GrabLane(track_id, e.client_y())
+            }),
+            drag_lane: link.callback(|e: PointerEvent| {
+                e.stop_propagation();
+                Msg::DragLane(e.client_y())
+            }),
+            drop_lane: link.callback(|e: PointerEvent| {
+                e.stop_propagation();
+                Msg::DropLane
+            }),
+            cancel_lane: link.callback(|_: PointerEvent| Msg::DropLane),
+            swallow: Callback::from(|e: PointerEvent| e.stop_propagation()),
+        }
+    }
+}
+
 /// A take's tooltip, held beside what it was built from. It is a Fluent format
 /// and two timecodes, and nothing it says moves on the meter frame.
 struct TakeTitle {
@@ -520,6 +651,7 @@ pub(crate) enum Msg {
         pan: bool,
     },
     PanBy(f64),
+    PanAcross(f64),
     Moved {
         shifted: bool,
         at: f64,
@@ -603,6 +735,8 @@ pub(crate) struct Tracks {
     drawn: HashMap<(SnippetId, usize), Ask>,
     retried: HashMap<(SnippetId, usize), u32>,
     titles: RefCell<HashMap<SnippetId, TakeTitle>>,
+    lane_presses: RefCell<HashMap<TrackId, Rc<LanePresses>>>,
+    wheel: Callback<WheelEvent>,
 }
 
 impl Component for Tracks {
@@ -624,6 +758,8 @@ impl Component for Tracks {
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let (errors, _errors_handle) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
+
+        let ruler = NodeRef::default();
 
         Self {
             global,
@@ -651,7 +787,8 @@ impl Component for Tracks {
             anchor: NodeRef::default(),
             pointing: None,
             anchors: RefCell::new(HashMap::new()),
-            ruler: NodeRef::default(),
+            wheel: Tracks::wheel(ctx.link(), &ruler),
+            ruler,
             clipboard: Vec::new(),
             track: None,
             pressed: None,
@@ -684,6 +821,7 @@ impl Component for Tracks {
             drawn: HashMap::new(),
             retried: HashMap::new(),
             titles: RefCell::new(HashMap::new()),
+            lane_presses: RefCell::new(HashMap::new()),
         }
     }
 
@@ -759,6 +897,10 @@ impl Component for Tracks {
                     self.drawn.retain(|(id, _), _| alive(id));
                     self.asking.retain(|(id, _), _| alive(id));
                     self.titles.borrow_mut().retain(|id, _| alive(id));
+
+                    self.lane_presses
+                        .borrow_mut()
+                        .retain(|id, _| tracks.get(id).is_some());
                 }
 
                 self.want_peaks(ctx);
@@ -1524,6 +1666,9 @@ impl Component for Tracks {
                 let was = ruler_ticks(self.ruler_width);
                 self.ruler_width = width;
                 ruler_ticks(width) != was
+            }
+            Msg::PanAcross(fraction) => {
+                Component::update(self, ctx, Msg::PanBy(fraction * self.span))
             }
             Msg::PanBy(seconds) => {
                 let start = (self.start + seconds).max(0.0);
