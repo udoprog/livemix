@@ -798,6 +798,35 @@ means* is the standing note; these are the two things that would change it.
   **C2's matrix half is finished.** What the item says about other files
   (`_input.scss` 20, `_mix.scss` 17, and the rest) is untouched and unmeasured.
 
+  **All 140 sorted mechanically 2026-09-03, and a fifth of them are not work.**
+  Every `>` selector in `crates/web/style` was read and classified. The item's
+  "roughly 140" is exact, but its premise - *each is a rule whose meaning
+  depends on markup somewhere else* - does not hold for all of them:
+
+  | how many | what it is | convertible |
+  |---|---|---|
+  | 19 | **positional or negated** - `row > block:not(:last-child)`, `:first-child` | **no** |
+  | 3 | **universal slot** - `.form-field > *` | **no** |
+  | 27 | **reaches a shared glyph** - `> .icon`, `> .tap` | yes, and this is the risk |
+  | 90 | names a child element or class | one at a time |
+  | 1 | `range-strip.vertical > &` | read it |
+
+  **The 22 in the first two rows cannot become classes at all.** A rule that
+  says "every block in this row except the last" has no class equivalent unless
+  the render starts computing position, which is worse than the selector. They
+  should come off the item's count rather than sit in it looking like debt.
+
+  **The 27 glyph ones are the real hazard and they all want compounding.**
+  `.icon` is styled in `_icons.scss`, which is imported after almost everything,
+  so a bare replacement class loses the cascade - that is what broke the matrix
+  twice. Every one of these becomes `.icon.<name>`, never `.<name>`.
+
+  **The 90 in the middle need reading, and about half will turn out to be a
+  component styling its own anatomy** rather than reaching anywhere: `line-meter
+  > .cover`, `.meter > .meter-peak`, `strip > readouts`. Those are cohesive and
+  should stay. Sorting a file this way before opening it is what made the matrix
+  pass cheap, and it is the first thing to do with each remaining file.
+
 ### Group D - defects with a diagnosis already done
 
 Not refactors. They are here because each has had the expensive half of the work
