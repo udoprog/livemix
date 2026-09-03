@@ -6,7 +6,6 @@
 @use 'reset';
 @use 'matrix';
 @use 'input';
-@use 'flow';
 @use 'layout';
 @use 'controls';
 @use 'mix';
@@ -189,6 +188,22 @@ h6 {
     }
 }
 
+.fill {
+    flex: 1;
+}
+
+.offscreen {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
 /// What a view is narrowed to, and the way out of it. Stands at the top of the
 /// page it narrows.
 .filter-bar {
@@ -338,10 +353,6 @@ toggle.controller-name-press {
 
     @include block-plain;
     @include block-variants($hover: true);
-
-    &-input {
-        background-color: $input-background-color;
-    }
 }
 
 .btn[aria-pressed='true'] {

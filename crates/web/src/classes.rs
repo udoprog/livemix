@@ -1,8 +1,11 @@
-//! The class audit: D4's check, kept. Nothing the markup writes statically goes
-//! unaccounted for - each class literal resolves to a stylesheet rule, a
-//! generated name list, or a hook on the allowance list with a written reason.
-//! The failure it exists for is silent by nature: a selector stops matching and
-//! nothing goes red.
+//! The class audit: D4's check, kept, and its reverse. Nothing the markup
+//! writes statically goes unaccounted for - each class literal resolves to a
+//! stylesheet rule, a generated name list, or a hook on the allowance list
+//! with a written reason - and nothing a rule styles goes unwritten either: a
+//! selector names a class the markup writes, a generated list, an e2e
+//! selector, or a hook on its own allowance list. The failure each side
+//! exists for is silent by nature: a selector stops matching, or a selector
+//! stops being reachable, and nothing goes red either way.
 //!
 //! The sweep itself is `crates/sweep`, so that the same reading answers here and
 //! at `cargo run -p tools -- check-classes`. This stays a test because a test is
@@ -12,6 +15,8 @@
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use sweep::Classes;
+
     /// This crate's own directory, taken at compile time rather than from the
     /// working directory: the same sweep is started from the workspace root by
     /// `tools`, and a relative `src` means two different places.
@@ -19,11 +24,18 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join(part)
     }
 
+    /// The sweep both directions come from, run once per test rather than
+    /// shared: it reads the crate's sources and `crates/e2e` in about the
+    /// time an assertion takes, and a shared one would make each test's
+    /// failure the other's.
+    fn classes() -> Classes {
+        sweep::check_classes(&web("style"), &web("src")).expect("a sweep of the classes")
+    }
+
     /// **Every class the markup writes is styled, generated, or on the list.**
     #[test]
     fn every_written_class_is_styled_or_accounted_for() {
-        let report =
-            sweep::check_classes(&web("style"), &web("src")).expect("a sweep of the classes");
+        let report = classes();
 
         let unaccounted = report
             .unaccounted
@@ -32,9 +44,31 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert!(
-            report.is_clean(),
+            unaccounted.is_empty(),
             "classes nothing accounts for: {unaccounted:?} - give one a rule, \
              an entry on the allowance list with a reason, or delete it",
+        );
+    }
+
+    /// **And every rule that names a class is one the markup writes, a
+    /// generated list, e2e, or the list accounts for.** A rule whose last
+    /// writer disappeared does not stop matching loudly - it just sits there,
+    /// which is exactly how `.midi-filter` and `.card` went unnoticed until a
+    /// reading caught both by accident.
+    #[test]
+    fn every_styled_rule_is_written_or_accounted_for() {
+        let report = classes();
+
+        let dead = report
+            .dead
+            .iter()
+            .map(|(selector, at)| format!("{selector} ({at})"))
+            .collect::<Vec<_>>();
+
+        assert!(
+            dead.is_empty(),
+            "rules nothing writes: {dead:?} - give the class a writer, an \
+             entry on the allowance list with a reason, or delete the rule",
         );
     }
 }

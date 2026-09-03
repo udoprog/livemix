@@ -1,7 +1,9 @@
-//! The two sweeps that look for something left dangling: a class the markup
-//! writes that no rule styles, and a localized string with nothing on the other
-//! side of the pair. Both are pure reading - they are handed the directories to
-//! walk and report what they found, so that one body of code answers both
+//! The two sweeps that look for something left dangling, each read both ways:
+//! a class the markup writes that no rule styles and a rule that styles a
+//! class the markup does not write, a localized string the code asks for that
+//! the catalog does not define and one the catalog defines that nothing asks
+//! for. Both are pure reading - they are handed the directories to walk and
+//! report what they found, so that one body of code answers both
 //! `cargo test -p web` and `cargo run -p tools -- check-classes`.
 //!
 //! Nothing here panics and nothing asserts. A sweep that cannot finish says so
