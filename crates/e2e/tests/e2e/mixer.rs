@@ -2767,6 +2767,34 @@ pub async fn the_readout_closes_when_it_is_left_alone(
     Ok(())
 }
 
+/// **The readout opens holding what it read.** The reading is worked out when
+/// the press lands rather than captured when the readout was drawn, so what the
+/// field comes up with is the thing that says the two still agree.
+#[tracing::instrument(skip_all)]
+pub async fn the_readout_opens_holding_what_it_read(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const READOUT: &str = "[data-test='transport-clock']";
+    const FIELD: &str = "[data-test='transport-clock-field']";
+
+    driver.wait_page("page-mix").await?;
+
+    let said = driver.find_one_by(READOUT).await?.text().await?;
+
+    driver.press_nth(READOUT, 0).await?;
+    driver.wait_count(FIELD, 1).await?;
+
+    let held = driver.find_one_by(FIELD).await?.prop("value").await?;
+
+    ensure!(
+        held == said,
+        "the readout said {said:?} and the field opened holding {held:?}"
+    );
+
+    Ok(())
+}
+
 /// **The cross that closes a tab is inset the same on every side.**
 #[tracing::instrument(skip_all)]
 pub async fn a_tabs_close_button_is_inset_alike_on_every_side(

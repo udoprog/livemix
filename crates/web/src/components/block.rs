@@ -5,6 +5,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::ControlAddress;
+use crate::ui::said;
 
 /// One pressable block, and the whole of what one is.
 pub(crate) struct Block {
@@ -155,10 +156,10 @@ impl Block {
                 )}
                 data-test={test}
                 data-control={address.map(|a| a.to_string())}
-                data-learning={learning.then(|| "true".to_string())}
+                data-learning={learning.then(|| said(true))}
                 role={pressable.then_some("button")}
                 tabindex={pressable.then_some("0")}
-                aria-pressed={toggle.then(|| active.to_string())}
+                aria-pressed={toggle.then(|| said(active))}
                 {title}
                 {onclick}
                 {onkeydown}

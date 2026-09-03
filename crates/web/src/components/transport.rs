@@ -63,6 +63,7 @@ pub(crate) enum Msg {
     ToggleReturn,
     Panic,
     Edit(Option<String>),
+    EditHere,
     GridMenu(Option<(f64, f64)>),
     Typing(String),
     Typed(Option<f64>),
@@ -76,6 +77,40 @@ pub(crate) struct Props {
     pub(crate) class: Classes,
     #[prop_or_default]
     pub(crate) shortcuts: bool,
+}
+
+/// Every press the bar needs, built once. The bar redraws on the meter frame,
+/// and a callback made in `view` is a fresh `Rc` that leaves each block's props
+/// unequal to the last frame's - so the row would redraw whether or not
+/// anything about it had moved.
+struct Presses {
+    rewind: Callback<MouseEvent>,
+    play: Callback<MouseEvent>,
+    stop: Callback<MouseEvent>,
+    record: Callback<MouseEvent>,
+    returns: Callback<MouseEvent>,
+    panic: Callback<MouseEvent>,
+    edit: Callback<MouseEvent>,
+    grid_menu: Callback<MouseEvent>,
+}
+
+impl Presses {
+    fn new(link: &html::Scope<TransportBar>) -> Self {
+        Self {
+            rewind: link
+                .callback(|_: MouseEvent| Msg::Command(TransportCommand::Seek { position: 0 })),
+            play: link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Play)),
+            stop: link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Stop)),
+            record: link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Record)),
+            returns: link.callback(|_: MouseEvent| Msg::ToggleReturn),
+            panic: link.callback(|_: MouseEvent| Msg::Panic),
+            edit: link.callback(|_: MouseEvent| Msg::EditHere),
+            grid_menu: link.callback(|e: MouseEvent| {
+                e.prevent_default();
+                Msg::GridMenu(Some((f64::from(e.client_x()), f64::from(e.client_y()))))
+            }),
+        }
+    }
 }
 
 pub(crate) struct TransportBar {
@@ -93,6 +128,7 @@ pub(crate) struct TransportBar {
     grid_at: Option<(f64, f64)>,
     on_grid_close: Callback<()>,
     keydown: Option<Closure<dyn FnMut(KeyboardEvent)>>,
+    presses: Presses,
 }
 
 impl Component for TransportBar {
@@ -142,6 +178,7 @@ impl Component for TransportBar {
             grid_at: None,
             on_grid_close: ctx.link().callback(|()| Msg::GridMenu(None)),
             keydown,
+            presses: Presses::new(ctx.link()),
         }
     }
 
@@ -168,6 +205,16 @@ impl Component for TransportBar {
             Msg::Frame => self.editing.is_none(),
             Msg::Command(command) => {
                 self.global.set_transport(command);
+                true
+            }
+            Msg::EditHere => {
+                let at = timecode(self.seconds());
+
+                if self.editing.as_deref() == Some(at.as_str()) {
+                    return false;
+                }
+
+                self.editing = Some(at);
                 true
             }
             Msg::Edit(draft) => {
@@ -294,34 +341,31 @@ impl Component for TransportBar {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let link = ctx.link();
         let t = self.global.transport().borrow().transport;
 
         let rewind = Block::new("rewind", "rewind", self.l10n.text("tracks-rewind"))
             .icon("backward")
             .address(self.control(api::GlobalControl::Rewind), &self.global)
-            .onclick(
-                link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Seek { position: 0 })),
-            );
+            .onclick(self.presses.rewind.clone());
 
         let play = Block::new("play", "play", self.l10n.text("tracks-play"))
             .icon("play")
             .pressed(t.playing)
             .address(self.control(api::GlobalControl::Play), &self.global)
-            .onclick(link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Play)));
+            .onclick(self.presses.play.clone());
 
         let stop = Block::new("stop", "stop", self.l10n.text("tracks-stop"))
             .icon("stop")
             .pressed(!t.playing)
             .address(self.control(api::GlobalControl::Stop), &self.global)
-            .onclick(link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Stop)));
+            .onclick(self.presses.stop.clone());
 
         let record = Block::new("record", "record", self.l10n.text("tracks-record"))
             .icon("record-circle")
             .pressed(t.armed)
             .extra(if t.captures() { "capturing" } else { "" })
             .address(self.control(api::GlobalControl::Record), &self.global)
-            .onclick(link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Record)));
+            .onclick(self.presses.record.clone());
 
         let returns = Block::new(
             "rewind",
@@ -331,19 +375,16 @@ impl Component for TransportBar {
         .icon("arrow-uturn-left")
         .pressed(self.global.tracks_config().return_on_stop)
         .address(self.control(api::GlobalControl::ReturnOnStop), &self.global)
-        .onclick(link.callback(|_: MouseEvent| Msg::ToggleReturn));
+        .onclick(self.presses.returns.clone());
 
-        let rate = self.samples.samples().borrow().sample_rate();
-        let rate = if rate == 0 { 48_000.0 } else { f64::from(rate) };
-
-        let seconds = t.position as f64 / rate;
+        let seconds = self.seconds();
 
         html! {
             <span class={classes!("transport", ctx.props().class.clone())}>
                 {row([rewind, play, stop, record, returns])}
                 {self.clock(ctx, seconds)}
-                {self.bars(ctx, seconds)}
-                {self.panic(ctx)}
+                {self.bars(seconds)}
+                {self.panic()}
 
                 if let Some(at) = self.grid_at {
                     <GridMenu {at} onclose={self.on_grid_close.clone()} />
@@ -361,7 +402,7 @@ impl TransportBar {
 
     /// **Where the playhead is, said in bars and beats**, beside the clock and
     /// only while there is a tempo to say it in.
-    fn panic(&self, ctx: &Context<Self>) -> Html {
+    fn panic(&self) -> Html {
         if !self.global.has_midi() {
             return Html::default();
         }
@@ -378,10 +419,10 @@ impl TransportBar {
             },
             &self.global,
         )
-        .onclick(ctx.link().callback(|_: MouseEvent| Msg::Panic))])
+        .onclick(self.presses.panic.clone())])
     }
 
-    fn bars(&self, ctx: &Context<Self>, seconds: f64) -> Html {
+    fn bars(&self, seconds: f64) -> Html {
         let Some(tempo) = self.global.tracks_config().tempo else {
             return Html::default();
         };
@@ -391,19 +432,19 @@ impl TransportBar {
                 class="transport-bars clickable"
                 data-test="transport-bars"
                 title={self.l10n.text("transport-bars-hint")}
-                oncontextmenu={Self::grid_menu(ctx.link())}
+                oncontextmenu={self.presses.grid_menu.clone()}
             >
                 {tempo.label(seconds)}
             </readout>
         }
     }
 
-    /// A right-click asking for the grid menu, wherever the reading is drawn.
-    fn grid_menu(link: &html::Scope<Self>) -> Callback<MouseEvent> {
-        link.callback(|e: MouseEvent| {
-            e.prevent_default();
-            Msg::GridMenu(Some((f64::from(e.client_x()), f64::from(e.client_y()))))
-        })
+    /// Where the playhead is, in seconds, against the graph's rate.
+    fn seconds(&self) -> f64 {
+        let rate = self.samples.samples().borrow().sample_rate();
+        let rate = if rate == 0 { 48_000.0 } else { f64::from(rate) };
+
+        self.global.transport().borrow().transport.position as f64 / rate
     }
 
     /// Where the last take on any lane ends, in frames.
@@ -429,15 +470,13 @@ impl TransportBar {
         }
 
         let Some(draft) = self.editing.clone() else {
-            let start = timecode(seconds);
-
             return html! {
                 <readout
                     class="transport-clock clickable"
                     data-test="transport-clock"
                     title={self.l10n.text("transport-clock-hint")}
-                    onclick={link.callback(move |_: MouseEvent| Msg::Edit(Some(start.clone())))}
-                    oncontextmenu={Self::grid_menu(link)}
+                    onclick={self.presses.edit.clone()}
+                    oncontextmenu={self.presses.grid_menu.clone()}
                 >
                     {timecode(seconds)}
                 </readout>

@@ -27,7 +27,16 @@ the lead writes this file and `AGENTS.md`, and only the lead merges to main.
 
 Provided as written; the lead vets them.
 
-[Pruned as they are done and committed - the record of what landed is `git log`.]
+- **`Block` builds a keydown callback per block per render, and `ui::press`
+  already does that job.** Found while doing A3's transport slice. `Block::render`
+  makes a fresh `Callback::from` for every pressable block, which synthesizes a
+  `MouseEvent` and emits it at the block's own `onclick`. `ui::press` - which
+  `menu-item` and `toggle` already use - clicks the focused element instead, and
+  a `<block>` carries its `onclick` on the element, so the two should come to the
+  same thing. Two reasons it was not just done: `press()` is itself a fresh `Rc`
+  per call and wants to be a shared one before this is a win, and **nothing in
+  the suite presses a block by keyboard**, so the swap would land unverified.
+  Worth a test first, then the change.
 
 ## Open decisions - the user's, not a worker's
 
@@ -630,6 +639,25 @@ number does not.
   meters are drawn, which is exactly what a context the subtree does not carry
   would take away. `dynamics:: eq:: dsp::` is 12 passed, 0 failed, and
   `cargo test -p web` 251.
+
+  **The transport bar builds its presses once, 2026-09-03.** It redraws on the
+  meter frame - `Msg::Frame` returns true unless the clock is being typed in -
+  and it was making six `Callback`s in `view`, so every block's props were
+  unequal to the last frame's and the whole row redrew to move a clock. They are
+  a `Presses` struct built in `create` now, which is the `strip::Presses` pattern
+  `AGENTS.md` already names.
+
+  The clock's own press carried a `String`: it captured `timecode(seconds)` at
+  render so the field could open holding it. It is `Msg::EditHere` now and the
+  reading is worked out when the press lands - the same string, one fewer
+  allocation a frame, and the press carries what it is *on* rather than what it
+  would set. Guarded by `mixer::the_readout_opens_holding_what_it_read`.
+
+  **`Block::render` said "true" with a `to_string`**, on `aria-pressed` and
+  `data-learning`, which every block on the desk paid. Both use `ui::said` now.
+  That helper existed twice - `ui::pressable::said` and a private one in
+  `meter.rs` written for A3's first slice - and `meter.rs` uses the shared one
+  now.
 
 ### Group B - structure: what only one person can work at a time
 

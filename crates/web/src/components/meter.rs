@@ -14,6 +14,7 @@ use crate::components::ballistics::{
 };
 use crate::ctx::link_ctx;
 use crate::stored::is_default;
+use crate::ui::said;
 use crate::{GlobalSamples, gain};
 
 /// The full travel of a meter, in the knob units [`gain::from_gain`] produces.
@@ -489,12 +490,6 @@ pub(crate) struct LineMeterProps {
     pub(crate) channel: Option<usize>,
     #[prop_or_default]
     pub(crate) class: Classes,
-}
-
-/// A boolean as an attribute spells it, without the `String` a `to_string`
-/// would allocate on every meter frame.
-fn said(yes: bool) -> &'static str {
-    if yes { "true" } else { "false" }
 }
 
 /// A channel as the attribute spells it, or nothing where there is no channel.
