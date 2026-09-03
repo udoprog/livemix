@@ -86,6 +86,8 @@ impl Made {
                 open_hint: "mixers-open-hint",
                 open_test: "mixers-open",
                 color_title: "mix-color",
+                configure_hint: "mixers-configure-hint",
+                configure_test: "mixers-configure",
                 send_hint: "mixers-send-hint",
                 send_test: "mixers-send",
                 send_title: "mixers-send-title",
@@ -100,6 +102,8 @@ impl Made {
                 open_hint: "surfaces-open-hint",
                 open_test: "surfaces-open",
                 color_title: "surface-color",
+                configure_hint: "surfaces-configure-hint",
+                configure_test: "surfaces-configure",
                 send_hint: "surfaces-send-hint",
                 send_test: "surfaces-send",
                 send_title: "surfaces-send-title",
@@ -119,6 +123,8 @@ struct Words {
     open_hint: &'static str,
     open_test: &'static str,
     color_title: &'static str,
+    configure_hint: &'static str,
+    configure_test: &'static str,
     send_hint: &'static str,
     send_test: &'static str,
     send_title: &'static str,
@@ -571,6 +577,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     armed: bool,
                     onopen: Callback<MouseEvent>,
                     oncolor: Callback<api::Color>,
+                    onconfigure: Callback<MouseEvent>,
                     onsend: Callback<MouseEvent>,
                     onforget: Callback<MouseEvent>| {
         let words = made.words();
@@ -592,6 +599,15 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     auto={color}
                     title={l10n.text(words.color_title)}
                     onchange={oncolor} />
+                <button
+                    type="button"
+                    class="btn"
+                    data-test={words.configure_test}
+                    title={l10n.text(words.configure_hint)}
+                    onclick={onconfigure}
+                >
+                    <icon name="cog-6-tooth" />
+                </button>
                 <button
                     type="button"
                     class="btn"
@@ -651,6 +667,16 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 Callback::from(move |color| mix_view.set_color(id, color))
             };
 
+            let onconfigure = {
+                let windows = windows.clone();
+                let windows_open = windows_open.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    windows_open.set(false);
+                    windows.show(WindowKind::MixSettings(id));
+                })
+            };
+
             let onsend = {
                 let pane = pane.clone();
                 let forget = forget.clone();
@@ -674,6 +700,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 *forget == Some(made),
                 onopen,
                 oncolor,
+                onconfigure,
                 onsend,
                 onforget,
             )
@@ -724,6 +751,16 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 Callback::from(move |color| surface_view.set_color(id, color))
             };
 
+            let onconfigure = {
+                let windows = windows.clone();
+                let windows_open = windows_open.clone();
+
+                Callback::from(move |_: MouseEvent| {
+                    windows_open.set(false);
+                    windows.show(WindowKind::SurfaceSettings(id));
+                })
+            };
+
             let onsend = {
                 let pane = pane.clone();
                 let forget = forget.clone();
@@ -747,6 +784,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 *forget == Some(made),
                 onopen,
                 oncolor,
+                onconfigure,
                 onsend,
                 onforget,
             )

@@ -64,6 +64,11 @@ const ADD_INPUT: &str = "[data-test='add-input']";
 const MIX_NAME: &str = "[data-test='mix-name']";
 const MIX_TITLE: &str = "[data-window^='mix:'] .window-title-text";
 
+/// Naming a mixer happens in its settings window now, reached through the cog
+/// in the mixer window's titlebar.
+const MIX_SETTINGS: &str = "[data-test='mix-settings']";
+const MIX_SETTINGS_WINDOW: &str = "[data-window^='mix-settings:']";
+
 /// One more panel the toolbar can put on a surface, so that a session can be
 /// arranged into something no other session would arrive at by itself.
 const INSPECTOR_ENTRY: &str = "toolbar-inspector";
@@ -292,8 +297,8 @@ pub async fn a_mixer_is_named_by_the_session_showing_it(
     driver.wait_page("page-mix").await?;
     driver.wait_texts(MIX_TITLE, ["Mixer"]).await?;
 
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.press_nth(MIX_SETTINGS, 0).await?;
+    driver.wait_count(MIX_SETTINGS_WINDOW, 1).await?;
     driver
         .find_one_by(MIX_NAME)
         .await?
@@ -450,8 +455,8 @@ pub async fn a_join_does_not_close_what_the_shipped_arrangement_cannot_name(
 async fn a_named_mixer_and_somewhere_to_send_it(driver: &mut TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.press_nth(MIX_SETTINGS, 0).await?;
+    driver.wait_count(MIX_SETTINGS_WINDOW, 1).await?;
     driver
         .find_one_by(MIX_NAME)
         .await?

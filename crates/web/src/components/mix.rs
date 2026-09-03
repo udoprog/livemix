@@ -7,8 +7,8 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    ColorInput, Feeding, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey,
-    StripTarget, TextInput, Toggle, controllers,
+    Feeding, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey, StripTarget,
+    Toggle, controllers,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -46,7 +46,6 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     SetPage(Group, usize),
     SetConfig(MixConfig),
-    SetColor(api::Color),
     AddPort(Direction, Signal),
     AddBus(Signal),
     AddDca,
@@ -145,10 +144,6 @@ impl Component for Mix {
             }
             Msg::SetConfig(config) => {
                 self.view.set_config(ctx.props().view, config);
-                false
-            }
-            Msg::SetColor(color) => {
-                self.view.set_color(ctx.props().view, color);
                 false
             }
             Msg::SetPage(group, page) => {
@@ -872,17 +867,18 @@ impl Mix {
         }
     }
 
-    /// What this view shows: which groups, at what page size, under what name
-    /// and colour - and, while unlocked, whether the bar carrying all of that
-    /// stays up once locked again.
+    /// What this view shows: which groups, at what page size - and, while
+    /// unlocked, whether the bar carrying all of that stays up once locked
+    /// again. The mixer's name and colour are not here: they are settings
+    /// rather than filters, and the cog opens the window that holds them.
     fn toggles_row(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
         let link = ctx.link();
-        let view = ctx.props().view;
 
         // The tabs abbreviate the way the routing matrix's filters do - the
         // short word beside the glyph and the whole word on the title - since
-        // the bar shares its row with a name field and a squeezed `I...` is
-        // not a word. The short forms are the routing ones; none is minted.
+        // the run of them stands beside a run of page sizes and a squeezed
+        // `I...` is not a word. The short forms are the routing ones; none is
+        // minted.
         let group = |label: &'static str, short: &'static str, shown: bool, next: MixConfig| {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
 
@@ -925,28 +921,6 @@ impl Mix {
             }
         });
 
-        let oninput = {
-            let config = config.clone();
-
-            link.callback(move |name: String| {
-                Msg::SetConfig(MixConfig {
-                    name,
-                    ..config.clone()
-                })
-            })
-        };
-
-        let onreset = {
-            let config = config.clone();
-
-            link.callback(move |()| {
-                Msg::SetConfig(MixConfig {
-                    name: String::new(),
-                    ..config.clone()
-                })
-            })
-        };
-
         let bar_shown = !config.bar_hidden;
         let next = config.with_bar_hidden(bar_shown);
         let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
@@ -967,21 +941,6 @@ impl Mix {
 
         html! {
             <mix-edit-bar>
-                <ColorInput
-                    value={self.view.chosen_color(view)}
-                    auto={self.view.color_of(view)}
-                    title={self.l10n.text("mix-color")}
-                    onchange={link.callback(Msg::SetColor)} />
-
-                <TextInput
-                    test="mix-name"
-                    placeholder={self.view.name_of(view, &self.l10n)}
-                    value={config.name.clone()}
-                    title={self.l10n.text("mix-name-hint")}
-                    reset_title={self.l10n.text("mix-name-reset")}
-                    {onreset}
-                    {oninput} />
-
                 <span class="segmented">
                     {group("mix-group-inputs", "routing-show-inputs-short", config.show_inputs, MixConfig {
                         show_inputs: !config.show_inputs,

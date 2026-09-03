@@ -175,6 +175,8 @@ impl WindowManager {
                     .any(|bus| buses.get(&bus).is_none()),
                 WindowKind::Surface(surface) => !self.surfaces.exists(surface),
                 WindowKind::Mix(view) => !self.view.exists(view),
+                WindowKind::MixSettings(view) => !self.view.exists(view),
+                WindowKind::SurfaceSettings(surface) => !self.surfaces.exists(surface),
                 _ => false,
             })
             .map(|(&id, _)| id)

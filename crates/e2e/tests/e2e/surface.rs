@@ -277,8 +277,10 @@ pub async fn a_surface_comes_back_with_what_was_put_on_it(
     Ok(())
 }
 
-/// What a surface *is* — its name, how wide it reads, and the squares a control
-/// can be moved into — appears only while it is unlocked.
+/// What a surface is *arranged* by — the squares a control can be moved into,
+/// and the bin and grip on every cell — appears only while it is unlocked. The
+/// name and colour are not part of it: they are settings, and they live in the
+/// settings window the cog opens, whatever the lock says.
 #[tracing::instrument(skip_all)]
 pub async fn a_surface_is_arranged_only_while_it_is_unlocked(
     driver: &mut TestDriver,
@@ -289,7 +291,6 @@ pub async fn a_surface_is_arranged_only_while_it_is_unlocked(
     mute_onto_a_new_surface(driver).await?;
 
     raise(driver, SURFACE_TAB).await?;
-    driver.wait_count("[data-test='surface-name']", 0).await?;
     driver.wait_count("[data-test='surface-empty']", 0).await?;
     driver.wait_count("[data-test='surface-remove']", 0).await?;
 
@@ -299,7 +300,6 @@ pub async fn a_surface_is_arranged_only_while_it_is_unlocked(
         .click()
         .await?;
 
-    driver.wait_count("[data-test='surface-name']", 1).await?;
     driver.wait_count("[data-test='surface-remove']", 1).await?;
 
     let empties = driver
@@ -313,7 +313,6 @@ pub async fn a_surface_is_arranged_only_while_it_is_unlocked(
         .await?
         .click()
         .await?;
-    driver.wait_count("[data-test='surface-name']", 0).await?;
     driver.wait_count("[data-test='surface-empty']", 0).await?;
     Ok(())
 }
@@ -406,7 +405,7 @@ pub async fn a_cell_is_addressable_while_the_surface_is_unlocked(
         .await?
         .click()
         .await?;
-    driver.wait_count("[data-test='surface-name']", 1).await?;
+    driver.wait_count("[data-test='surface-remove']", 1).await?;
 
     driver.find_one_by(CONTROL).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
@@ -829,6 +828,44 @@ pub async fn two_untitled_surfaces_are_told_apart_by_colour(
         "both untitled surfaces are drawn in {first}, so the menu offers the \
          same row twice"
     );
+
+    Ok(())
+}
+
+/// A surface's name and colour are settings, not part of the grid: the cog in
+/// the surface window's titlebar opens the window that holds them, and naming
+/// one there is what its titlebar and its row in the windows menu then say.
+#[tracing::instrument(skip_all)]
+pub async fn a_surfaces_settings_are_behind_its_cog(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const COG: &str = "[data-test='surface-settings']";
+    const WINDOW: &str = "[data-window^='surface-settings:']";
+    const NAME: &str = "[data-test='surface-name']";
+    const TAB: &str = "[data-tab^='surface:'] .tab-text";
+    const ROW: &str = "[data-test='surfaces-open']";
+
+    driver.wait_page("page-mix").await?;
+    driver.add_surface().await?;
+
+    // The grid no longer carries the name field, whatever the lock says.
+    driver.wait_count(NAME, 0).await?;
+
+    driver.press_nth(COG, 0).await?;
+    driver.wait_count(WINDOW, 1).await?;
+
+    driver
+        .find_one_by(NAME)
+        .await?
+        .send_keys("Studio\u{e007}")
+        .await?;
+
+    // The surface shares its box with the mixer, so its name reads on its tab.
+    driver.wait_texts(TAB, ["Studio"]).await?;
+
+    driver.open_windows_run("toolbar-surfaces").await?;
+    driver.wait_texts(ROW, ["Studio"]).await?;
 
     Ok(())
 }

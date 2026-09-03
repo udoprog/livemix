@@ -5,10 +5,11 @@
 use super::{
     Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, Controllers,
     DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, Inspector, KeyboardEvent, Logs,
-    MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MouseEvent, Msg,
-    Plugins, Press, Raw, Rc, ResizeEdges, Routing, RoutingAxis, RoutingFilter, Rta, Rules,
-    SECONDARY_BUTTON, SessionConfig, SessionId, Settings, Signal, StripKey, Surface, Toggle,
-    Tracks, Window, WindowKind, WindowManager, Wired, args, classes, controllers, html, nodes,
+    MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings,
+    MouseEvent, Msg, Plugins, Press, Raw, Rc, ResizeEdges, Routing, RoutingAxis, RoutingFilter,
+    Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings, Signal, StripKey, Surface,
+    SurfaceSettings, Toggle, Tracks, Window, WindowKind, WindowManager, Wired, args, classes,
+    controllers, html, nodes,
 };
 
 impl WindowManager {
@@ -175,6 +176,12 @@ impl WindowManager {
             },
             WindowKind::Surface(surface) => html! {
                 <Surface id={surface} disabled={!ctx.props().ready} />
+            },
+            WindowKind::MixSettings(view) => html! {
+                <MixSettings {view} />
+            },
+            WindowKind::SurfaceSettings(surface) => html! {
+                <SurfaceSettings id={surface} />
             },
             WindowKind::Routing(filter) => html! {
                 <Routing
@@ -461,6 +468,15 @@ impl WindowManager {
             return self.surfaces.name_of(surface, &self.l10n);
         }
 
+        if let WindowKind::SurfaceSettings(surface) = id {
+            let name = self.surfaces.name_of(surface, &self.l10n);
+
+            return AttrValue::from(self.l10n.msg(
+                "window-surface-settings-target",
+                &args([("name", name.as_str())]),
+            ));
+        }
+
         if let WindowKind::Mix(view) = id {
             if let Some(feeding) = self.view.feeding(view) {
                 let named = match feeding {
@@ -502,6 +518,15 @@ impl WindowManager {
             }
 
             return self.view.name_of(view, &self.l10n);
+        }
+
+        if let WindowKind::MixSettings(view) = id {
+            let name = self.view.name_of(view, &self.l10n);
+
+            return AttrValue::from(self.l10n.msg(
+                "window-mix-settings-target",
+                &args([("name", name.as_str())]),
+            ));
         }
 
         if let WindowKind::Session = id {
@@ -791,23 +816,35 @@ impl WindowManager {
             let editing = self.surfaces.editing(surface);
 
             return html! {
-                <Toggle
-                    class={classes!("window-btn", editing.then_some("active"))}
-                    pressed={editing}
-                    title={self.l10n.text(if editing {
-                        "surface-editing-hint"
-                    } else {
-                        "surface-edit-hint"
-                    })}
-                    test="surface-edit"
-                    onclick={
-                        link.callback(move |_: MouseEvent| {
-                            Msg::SetSurfaceEditing(surface, !editing)
-                        })
-                    }
-                >
-                    <icon name="pencil-square" />
-                </Toggle>
+                <>
+                    <Toggle
+                        class={classes!("window-btn", editing.then_some("active"))}
+                        pressed={editing}
+                        title={self.l10n.text(if editing {
+                            "surface-editing-hint"
+                        } else {
+                            "surface-edit-hint"
+                        })}
+                        test="surface-edit"
+                        onclick={
+                            link.callback(move |_: MouseEvent| {
+                                Msg::SetSurfaceEditing(surface, !editing)
+                            })
+                        }
+                    >
+                        <icon name="pencil-square" />
+                    </Toggle>
+                    <span
+                        class="window-btn"
+                        title={self.l10n.text("surface-settings-hint")}
+                        data-test="surface-settings"
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::Press(WindowKind::SurfaceSettings(surface), Press::Show)
+                        })}
+                    >
+                        <icon name="cog-6-tooth" />
+                    </span>
+                </>
             };
         }
 
@@ -828,6 +865,16 @@ impl WindowManager {
                 >
                     <icon name="pencil-square" />
                 </Toggle>
+                <span
+                    class="window-btn"
+                    title={self.l10n.text("mix-settings-hint")}
+                    data-test="mix-settings"
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::Press(WindowKind::MixSettings(view), Press::Show)
+                    })}
+                >
+                    <icon name="cog-6-tooth" />
+                </span>
             </>
         }
     }

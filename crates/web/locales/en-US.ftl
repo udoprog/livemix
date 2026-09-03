@@ -237,6 +237,7 @@ mix-bar-name = Toolbar
 mix-bar-hint = Keep this bar up once the controller is locked again
 mix-name-hint = What this mixer is called, which is what tells one tab from another
 mix-name-reset = Give the name up, so the tab is called after nothing but its colour again
+mix-settings-hint = Open this mixer's settings
 mix-group-dcas = DCAs
 # The control ports and the feedback ports, in one run and folded away unless
 # somebody unfolds it. Named for what is on the other end rather than for the
@@ -262,6 +263,7 @@ mixers-title = Mixers
 mixers-hint = Every mixer in this session. Closing the window one is drawn in leaves the mixer itself alone, so this is where it is found again.
 mixers-none = No mixers yet. Make one here.
 mixers-open-hint = Show this mixer
+mixers-configure-hint = Name and colour this mixer
 mixers-send-hint = Put this mixer in another session
 mixers-send-title = Send: { $name }
 mixers-forget-hint = Unmake this mixer (requires confirmation)
@@ -277,17 +279,23 @@ mixers-add-action = Add a mixer
 window-mix-sends = Sends: { $name }
 window-mix-receives = Feeds: { $name }
 window-mix-connect = Connect: { $name }
+window-mix-settings = Mixer settings
+window-mix-settings-target = Mixer settings: { $name }
 
 ## Controller (controller.rs, control.rs, control_menu.rs)
 
 # A grid of live references to controls that live elsewhere. Nothing on one is a
 # copy: a fader here and the fader on its strip are the same fader.
 window-surface = Surface
+window-surface-settings = Surface settings
+window-surface-settings-target = Surface settings: { $name }
 surface-untitled = Surface
 toolbar-surfaces = Every control surface there is, open or not: show one, recolour it, unmake it, or make another
 toolbar-add-surface = Make a control surface: a grid you build by right-clicking controls
 surface-edit-hint = Unlock the surface: move, resize and remove controls
 surface-editing-hint = Lock the surface again, so its controls can be worked
+surface-settings-hint = Open this surface's settings
+surface-name-hint = What this surface is called, which is what tells one tab from another
 surface-empty = Right-click any control, anywhere, to put it here
 surface-resize = Drag to resize, a square at a time
 surface-remove = Take this control off the surface
@@ -311,6 +319,7 @@ surfaces-title = Surfaces
 surfaces-hint = Every control surface in this session. Closing the window one is drawn in leaves the surface itself alone, so this is where it is found again.
 surfaces-none = No surfaces yet. Make one here, or right-click any control.
 surfaces-open-hint = Show this surface
+surfaces-configure-hint = Name and colour this surface
 surfaces-send-hint = Put this surface in another session
 surfaces-send-title = Send: { $name }
 surfaces-forget-hint = Unmake this surface (requires confirmation)

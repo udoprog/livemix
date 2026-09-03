@@ -6,6 +6,11 @@ use e2e::prelude::*;
 /// The mixer's Edit toggle, in its titlebar.
 const EDIT: &str = "[data-test='mix-edit']";
 
+/// The mixer's cog, in its titlebar, and the settings window it opens. The
+/// name and colour live there, not in the filter bar.
+const SETTINGS_COG: &str = "[data-test='mix-settings']";
+const SETTINGS_WINDOW: &str = "[data-window^='mix-settings:']";
+
 /// The row that backs out of either of the windows menu's two runs.
 const WINDOWS_BACK: &str = "[data-test='toolbar-windows-back']";
 
@@ -2618,8 +2623,8 @@ pub async fn a_mixer_is_named_and_coloured_and_the_menu_says_so(
 
     driver.close_menu().await?;
 
-    driver.press_nth(EDIT, 0).await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.press_nth(SETTINGS_COG, 0).await?;
+    driver.wait_count(SETTINGS_WINDOW, 1).await?;
 
     let field = driver.find_one_by(NAME).await?;
     field.clear().await?;
@@ -2627,6 +2632,36 @@ pub async fn a_mixer_is_named_and_coloured_and_the_menu_says_so(
 
     driver.open_windows_run(RUN).await?;
     driver.wait_texts(OPEN, ["Mixer", "Broadcast"]).await?;
+
+    Ok(())
+}
+
+/// **The mixer's settings are behind its cog, not in its filter bar.** Unlocked,
+/// the bar is up and still carries no name field: what it carries filters the
+/// desk, and the cog - in the mixer window, and on each row of the mixers run -
+/// opens the window that holds the rest.
+#[tracing::instrument(skip_all)]
+pub async fn a_mixers_settings_are_behind_its_cog(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const ROW_COG: &str = "[data-test='mixers-configure']";
+    const NAME: &str = "[data-test='mix-name']";
+
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(SETTINGS_WINDOW, 0).await?;
+
+    driver.press_nth(EDIT, 0).await?;
+    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.wait_count(NAME, 0).await?;
+
+    driver.press_nth(SETTINGS_COG, 0).await?;
+    driver.wait_count(SETTINGS_WINDOW, 1).await?;
+    driver.wait_count(NAME, 1).await?;
+
+    driver.open_windows_run("toolbar-mixers").await?;
+    driver.press_nth(ROW_COG, 0).await?;
+    driver.wait_count(SETTINGS_WINDOW, 1).await?;
 
     Ok(())
 }

@@ -1,0 +1,121 @@
+//! The window behind a control surface: what it is called, and what colour it
+//! is drawn in. How wide the grid reads is arranging, and stays in the surface
+//! window; this is where its settings are configured.
+
+use api::Color;
+
+use yew::prelude::*;
+
+use crate::components::{ColorInput, SurfaceId, SurfaceView, TextInput};
+use crate::ctx::link_ctx;
+use crate::l10n::L10n;
+use crate::ui::Help;
+
+pub(crate) enum Msg {
+    SetView(SurfaceView),
+    SetL10n(L10n),
+    SetName(String),
+    ResetName,
+    SetColor(Color),
+}
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct Props {
+    pub(crate) id: SurfaceId,
+}
+
+pub(crate) struct SurfaceSettings {
+    view: SurfaceView,
+    _view_handle: Option<ContextHandle<SurfaceView>>,
+    l10n: L10n,
+    _l10n_handle: Option<ContextHandle<L10n>>,
+}
+
+impl Component for SurfaceSettings {
+    type Message = Msg;
+    type Properties = Props;
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let link = ctx.link();
+
+        let (view, _view_handle) = link_ctx(link, link.callback(Msg::SetView));
+        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+
+        Self {
+            view,
+            _view_handle,
+            l10n,
+            _l10n_handle,
+        }
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
+        let id = ctx.props().id;
+
+        match msg {
+            Msg::SetView(view) => {
+                self.view = view;
+                true
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
+            }
+            Msg::SetName(name) => {
+                self.view
+                    .set_config(id, self.view.config(id).with_name(name));
+                false
+            }
+            Msg::ResetName => {
+                self.view
+                    .set_config(id, self.view.config(id).with_name(String::new()));
+                false
+            }
+            Msg::SetColor(color) => {
+                self.view.set_color(id, color);
+                false
+            }
+        }
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let id = ctx.props().id;
+
+        if !self.view.exists(id) {
+            return Html::default();
+        }
+
+        let config = self.view.config(id);
+        let link = ctx.link();
+
+        html! {
+            <div class="form">
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("config-name")}
+                        <Help text={self.l10n.text("surface-name-hint")} />
+                    </label>
+                    <TextInput
+                        test="surface-name"
+                        placeholder={self.view.name_of(id, &self.l10n)}
+                        value={config.name.clone()}
+                        reset_title={self.l10n.text("surface-name-reset")}
+                        onreset={link.callback(|()| Msg::ResetName)}
+                        oninput={link.callback(Msg::SetName)} />
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("config-colour")}
+                        <Help text={self.l10n.text("surface-color")} />
+                    </label>
+                    <ColorInput
+                        value={self.view.chosen_color(id)}
+                        auto={self.view.color_of(id)}
+                        title={self.l10n.text("surface-color")}
+                        onchange={link.callback(Msg::SetColor)} />
+                </div>
+            </div>
+        }
+    }
+}

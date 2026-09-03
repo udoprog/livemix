@@ -19,9 +19,10 @@ use crate::components::FIRST_VIEW;
 use crate::components::controllers;
 use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, Feeding,
-    Flow, Inspector, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixView,
-    MixViewId, Plugins, Raw, Release, Routing, Rta, RtaView, Rules, Section, SessionConfig,
-    Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Toggle, Tracks, Wired, nodes,
+    Flow, Inspector, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix,
+    MixSettings, MixView, MixViewId, Plugins, Raw, Release, Routing, Rta, RtaView, Rules, Section,
+    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
+    SurfaceView, Toggle, Tracks, Wired, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
@@ -35,7 +36,9 @@ use crate::ui::{ContextMenu, MenuItem};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum WindowKind {
     Mix(MixViewId),
+    MixSettings(MixViewId),
     Surface(SurfaceId),
+    SurfaceSettings(SurfaceId),
     Tracks,
     Rta,
     Plugin(ChainHost, PluginId),
@@ -339,6 +342,7 @@ impl WindowKind {
             WindowKind::Dsp => (480.0, 640.0),
             WindowKind::Mix(_) => (1024.0, 720.0),
             WindowKind::Surface(_) => (720.0, 560.0),
+            WindowKind::MixSettings(_) | WindowKind::SurfaceSettings(_) => (480.0, 400.0),
             WindowKind::Routing(_) => (1024.0, 640.0),
             WindowKind::Rules(_) => (640.0, 640.0),
             WindowKind::Inspector => (560.0, 720.0),
@@ -365,7 +369,9 @@ impl WindowKind {
     fn key(self) -> AttrValue {
         match self {
             WindowKind::Mix(view) => AttrValue::from(format!("mix:{view}")),
+            WindowKind::MixSettings(view) => AttrValue::from(format!("mix-settings:{view}")),
             WindowKind::Surface(id) => AttrValue::from(format!("surface:{id}")),
+            WindowKind::SurfaceSettings(id) => AttrValue::from(format!("surface-settings:{id}")),
             WindowKind::Rta => AttrValue::Static("rta"),
             WindowKind::Tracks => AttrValue::Static("tracks"),
             WindowKind::Settings => AttrValue::Static("settings"),
@@ -454,7 +460,9 @@ impl WindowKind {
     pub(crate) fn icon(self) -> &'static str {
         match self {
             WindowKind::Mix(_) => "adjustments-vertical",
+            WindowKind::MixSettings(_) => "cog-6-tooth",
             WindowKind::Surface(_) => "squares-2x2",
+            WindowKind::SurfaceSettings(_) => "cog-6-tooth",
             WindowKind::Rta => "chart-bar",
             WindowKind::Tracks => "film",
             WindowKind::Config => "adjustments-vertical",
@@ -483,7 +491,9 @@ impl WindowKind {
     fn title(self, global: &Global, l10n: &L10n) -> AttrValue {
         match self {
             WindowKind::Mix(_) => l10n.text("window-mix"),
+            WindowKind::MixSettings(_) => l10n.text("window-mix-settings"),
             WindowKind::Surface(_) => l10n.text("window-surface"),
+            WindowKind::SurfaceSettings(_) => l10n.text("window-surface-settings"),
             WindowKind::Rta => l10n.text("window-rta"),
             WindowKind::Tracks => l10n.text("window-tracks"),
             WindowKind::Settings => l10n.text("window-settings"),

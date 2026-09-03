@@ -55,6 +55,12 @@ pub(crate) use self::control_menu::ControlMenu;
 mod mix;
 pub(crate) use self::mix::Mix;
 
+mod mix_settings;
+pub(crate) use self::mix_settings::MixSettings;
+
+mod surface_settings;
+pub(crate) use self::surface_settings::SurfaceSettings;
+
 mod mix_view;
 pub(crate) use self::mix_view::{
     Drag, FIRST_VIEW, Feeding, Group, Landing, MixConfig, MixConfigs, MixView, MixViewId, StripKey,

@@ -4,8 +4,7 @@ use web_sys::HtmlElement;
 use yew::prelude::*;
 
 use crate::components::{
-    Cell, ColorInput, Control, MAX_SPAN, NumberSelect, SurfaceConfig, SurfaceId, SurfaceView,
-    TextInput,
+    Cell, Control, MAX_SPAN, NumberSelect, SurfaceConfig, SurfaceId, SurfaceView,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
@@ -42,8 +41,6 @@ pub(crate) enum Msg {
     Move(PointerEvent),
     Up(PointerEvent),
     Remove(usize),
-    SetName(String),
-    SetColor(api::Color),
     SetColumns(usize),
     SetRows(usize),
 }
@@ -222,15 +219,6 @@ impl Component for Surface {
                     .set_config(id, self.view.config(id).without_cell(index));
                 false
             }
-            Msg::SetName(name) => {
-                self.view
-                    .set_config(id, self.view.config(id).with_name(name));
-                false
-            }
-            Msg::SetColor(color) => {
-                self.view.set_color(id, color);
-                false
-            }
             Msg::SetColumns(columns) => {
                 self.view
                     .set_config(id, self.view.config(id).with_columns(columns));
@@ -353,25 +341,8 @@ impl Component for Surface {
         );
 
         let bar = editing.then(|| {
-            let oninput = link.callback(Msg::SetName);
-            let onreset = link.callback(|()| Msg::SetName(String::new()));
-
             html! {
                 <div class="surface-bar">
-                    <ColorInput
-                        value={self.view.chosen_color(id)}
-                        auto={self.view.color_of(id)}
-                        title={self.l10n.text("surface-color")}
-                        onchange={link.callback(Msg::SetColor)} />
-
-                    <TextInput
-                        test="surface-name"
-                        placeholder={self.l10n.text("surface-untitled")}
-                        value={config.name.clone()}
-                        reset_title={self.l10n.text("surface-name-reset")}
-                        {onreset}
-                        {oninput} />
-
                     <NumberSelect
                         current={config.columns}
                         options={COLUMN_CHOICES.to_vec()}

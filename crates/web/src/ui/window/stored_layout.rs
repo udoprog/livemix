@@ -147,7 +147,9 @@ impl StoredEffect {
 #[musli(Text, name_all = "kebab-case")]
 enum StoredWindowKind {
     Mix,
+    MixSettings,
     Surface,
+    SurfaceSettings,
     Tracks,
     Rta,
     PortPlugins,
@@ -350,7 +352,13 @@ impl StoredWindow {
 
         let (kind, view) = match *kind {
             WindowKind::Mix(view) => (StoredWindowKind::Mix, Some(view.to_string())),
+            WindowKind::MixSettings(view) => {
+                (StoredWindowKind::MixSettings, Some(view.to_string()))
+            }
             WindowKind::Surface(id) => (StoredWindowKind::Surface, Some(id.to_string())),
+            WindowKind::SurfaceSettings(id) => {
+                (StoredWindowKind::SurfaceSettings, Some(id.to_string()))
+            }
             WindowKind::Rta => (StoredWindowKind::Rta, None),
             WindowKind::Tracks => (StoredWindowKind::Tracks, None),
             WindowKind::Settings => (StoredWindowKind::Settings, None),
@@ -459,8 +467,17 @@ impl StoredWindow {
                     .and_then(|id| id.parse().ok())
                     .unwrap_or(FIRST_VIEW),
             ),
+            StoredWindowKind::MixSettings => WindowKind::MixSettings(
+                self.view
+                    .as_deref()
+                    .and_then(|id| id.parse().ok())
+                    .unwrap_or(FIRST_VIEW),
+            ),
             StoredWindowKind::Surface => {
                 WindowKind::Surface(self.view.as_deref().and_then(|id| id.parse().ok())?)
+            }
+            StoredWindowKind::SurfaceSettings => {
+                WindowKind::SurfaceSettings(self.view.as_deref().and_then(|id| id.parse().ok())?)
             }
             StoredWindowKind::Rta => WindowKind::Rta,
             StoredWindowKind::Tracks => WindowKind::Tracks,
