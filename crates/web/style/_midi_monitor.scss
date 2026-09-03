@@ -214,11 +214,6 @@
     text-overflow: ellipsis;
     cursor: pointer;
 
-    > .icon {
-        flex: 0 0 auto;
-        height: 1em;
-    }
-
     &:hover {
         text-decoration: underline;
     }

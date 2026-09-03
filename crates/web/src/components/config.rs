@@ -1189,7 +1189,7 @@ pub(crate) fn tap_glyph(insertion: Insertion) -> Html {
     let name = Insertion::from_tap_index(insertion.tap_index()).short();
 
     html! {
-        <span class={classes!("tap", name)} />
+        <span class={classes!("tap", "body-tap", name)} />
     }
 }
 

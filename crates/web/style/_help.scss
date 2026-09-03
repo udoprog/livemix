@@ -35,12 +35,6 @@ help-panel {
         align-items: flex-start;
         gap: $text-gap;
 
-        > .icon {
-            flex: 0 0 auto;
-            height: 1.6em;
-            color: $primary-color;
-        }
-
         h2 {
             margin: 0;
             color: $heading-color;
@@ -139,12 +133,6 @@ help-rail {
     border-radius: $border-radius;
     color: $hint-color;
     text-align: left;
-
-    > .icon {
-        flex: 0 0 auto;
-        height: 1.1em;
-        --icon-color: currentColor;
-    }
 
     > .fill {
         @include truncate;

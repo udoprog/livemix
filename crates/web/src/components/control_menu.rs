@@ -536,7 +536,7 @@ impl ControlMenu {
                                             Msg::OpenController(controller)
                                         })}
                                     >
-                                        <span class="icon menu-glyph signal" aria-hidden="true" />
+                                        <span class="icon identity-glyph signal" aria-hidden="true" />
                                         <controllers::ControllerName
                                             {controller}
                                             class="fill"

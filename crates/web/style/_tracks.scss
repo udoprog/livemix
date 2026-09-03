@@ -303,11 +303,6 @@ span.tracks-name {
 
     @include control-min-width;
 
-    > .icon {
-        flex: 0 0 auto;
-        height: 1.1em;
-        margin: 0;
-    }
 }
 
 .lane-item-label {

@@ -144,7 +144,7 @@ where
             >
                 {current.and_then(|choice| choice.glyph.clone())}
                 <span class="fill">{current.map(|choice| choice.label.clone())}</span>
-                <span class="icon chevron-down" />
+                <span class="icon value-select-glyph chevron-down" />
             </button>
         },
     };

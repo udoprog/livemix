@@ -181,7 +181,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | ~~1. The rules become true~~ | ~~**A1**~~ landed | ~~**A2**~~ landed |
 | **2. Tests that cannot fail** | ~~**D8**~~, ~~**D9**~~ both landed | ~~**C4**~~, ~~**C3**~~ landed |
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ done and pruned | ~~**C1**~~ landed |
-| **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed; **C2** *(matrix done, other files open)* | ~~**B1**~~ landed |
+| **4. Stylesheet integrity, and the big split** | ~~**D4**~~, ~~**C2**~~ both landed | ~~**B1**~~ landed |
 | **5. Frame cost, and one seam** | **A3** *(`meter.rs` done, rest open)* | ~~**B5**~~ landed; **D2** |
 | **6. The rest** | ~~**B3**~~, ~~**B4**~~, ~~**B2**~~ all done and pruned | ~~**D7**~~, ~~**D3**~~, ~~**D1**~~ all landed |
 
@@ -826,6 +826,45 @@ means* is the standing note; these are the two things that would change it.
   > .cover`, `.meter > .meter-peak`, `strip > readouts`. Those are cohesive and
   should stay. Sorting a file this way before opening it is what made the matrix
   pass cheap, and it is the first thing to do with each remaining file.
+
+  **The glyph category is finished, 2026-09-03, and with it the part of this
+  item that was a real hazard.** All 27 `> .icon` / `> .tap` rules are gone.
+  `crates/web/style` goes from **140 child selectors to 116**, and the count of
+  rules reaching a shared glyph is **zero**.
+
+  **How, and it is the house pattern rather than the one this item guessed at.**
+  `_glyphs.scss` already existed for exactly this: it is used *after* `_icons.scss`
+  and `_taps.scss`, and its own comment says why - a glyph-sizing rule has to
+  beat `height: 100%`, all three are one class deep, and ties go to source
+  order. So each converted rule became a named class there - `block-glyph`,
+  `help-page-glyph`, `chain-slot-glyph`, `identity-glyph`, `lane-glyph` and the
+  rest - written on the glyph at its render site. **Read `_glyphs.scss` before
+  inventing anything here.**
+
+  Three did not fit that shape and are worth naming:
+
+  - **`.form-label > .icon` matched nothing and is deleted.** The only icon near
+    a form label is the `Help` glyph, which sits inside `.form-help` and is
+    already sized by a descendant rule. Another dead rule, found the way the
+    others were - by asking whether the selector can match before converting it.
+  - **`tap_glyph` feeds three containers that want three sizes**, so it takes
+    `--body-tap` with a default, and `.btn.value-select` and
+    `.plugin-sidechain-pick` set it. That is the `--menu-glyph` technique this
+    item already pointed at, used where a class genuinely cannot serve.
+  - **Two rules keep a parent because the parent is a *state***:
+    `block.link.active .block-glyph` and `.surface-remove:hover
+    .surface-remove-glyph`. `--icon-color` is declared on `.icon` itself, so it
+    cannot be inherited from a parent - the trap already recorded under the
+    danger-glyph decision - and a state cannot be a class on the child.
+
+  **What is left is `>` used as it is meant to be, and this item can close.**
+  Of the 116: **19 are positional or negated** and **3 are universal slots**,
+  neither convertible; about **35 are a component styling its own anatomy**
+  (`line-meter > .cover`, `.meter > .meter-peak`, `strip > readouts`); and the
+  rest are **layout slots** - `.segmented > .btn`, `> .fill`, `> header` - where
+  a container laying out its own direct children is the whole point of `>`.
+  None of those is the failure this item was written for: a *leaf* that can be
+  wrapped and silently lose its rule. That was the glyphs, and they are done.
 
 ### Group D - defects with a diagnosis already done
 

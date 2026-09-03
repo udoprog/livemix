@@ -192,10 +192,6 @@ input[type='range']::-moz-range-thumb {
     color: $heading-color;
 }
 
-.form-label > .icon {
-    height: 1em;
-}
-
 .form-heading {
     font-size: $text-sm;
     font-weight: bold;
@@ -431,10 +427,11 @@ toggle.toggle-bar {
     padding-inline: $padding;
     text-align: start;
 
-    > .icon {
-        flex: 0 0 auto;
-        height: 1em;
-    }
+}
+
+.icon.form-switch-icon {
+    flex: 0 0 auto;
+    height: 1em;
 }
 
 .form-switch-check {
@@ -482,19 +479,16 @@ toggle.toggle-bar {
     border: $ring-width solid $border-color;
     border-radius: $border-radius-sm;
     background: $sunken-color;
-
-    > .icon {
-        height: 100%;
-    }
 }
 
 .form-switch-check.active > .switch-box {
     border-color: $primary-color;
     background: $primary-color;
+}
 
-    > .icon {
-        --icon-color: #{$dark-text-color};
-    }
+.icon.switch-check-icon {
+    height: 100%;
+    --icon-color: #{$dark-text-color};
 }
 
 .card {
@@ -579,6 +573,8 @@ toggle.segmented-item:not(:last-child) {
 }
 
 .btn.value-select {
+    --body-tap: 1.5em;
+
     justify-content: space-between;
 
     background-color: $input-background-color;
@@ -587,12 +583,4 @@ toggle.segmented-item:not(:last-child) {
 
     @include ring($border-color);
 
-    > .icon {
-        height: 1em;
-    }
-
-    > .tap {
-        height: 1.5em;
-        --icon-color: currentColor;
-    }
 }

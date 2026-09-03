@@ -22,3 +22,78 @@
     flex: 0 0 auto;
     height: 1em;
 }
+
+.block-glyph {
+    height: 60%;
+    --icon-color: currentColor;
+}
+
+.help-header-glyph {
+    flex: 0 0 auto;
+    height: 1.6em;
+    color: $primary-color;
+}
+
+.help-page-glyph {
+    flex: 0 0 auto;
+    height: 1.1em;
+    --icon-color: currentColor;
+}
+
+.value-select-glyph {
+    height: 1em;
+}
+
+.midi-answer-glyph {
+    flex: 0 0 auto;
+    height: 1em;
+}
+
+.group-title-glyph {
+    flex: 0 0 auto;
+}
+
+.chain-slot-glyph {
+    height: 80%;
+    --icon-color: currentColor;
+}
+
+.out-chain-glyph,
+.out-tap-glyph {
+    height: 1em;
+}
+
+.surface-remove-glyph {
+    height: 60%;
+    --icon-color: #{$danger-color};
+}
+
+.surface-remove:hover .surface-remove-glyph {
+    --icon-color: #{$light-text-color};
+}
+
+
+.channel-glyph {
+    height: 50%;
+}
+
+.body-tap {
+    flex: 0 0 auto;
+    height: var(--body-tap, 78%);
+    --icon-color: currentColor;
+}
+
+.identity-glyph {
+    height: 1.1em;
+    --icon-color: currentColor;
+}
+
+.lane-glyph {
+    flex: 0 0 auto;
+    height: 1.1em;
+    margin: 0;
+}
+
+block.link.active .block-glyph {
+    --icon-color: #{$success-color};
+}

@@ -567,7 +567,7 @@ impl Plugins {
                             data-test="plugin-out-chain"
                             title={self.l10n.text("fx-out-chain-hint")}
                         >
-                            <span class="icon link" aria-hidden="true" />
+                            <span class="icon out-chain-glyph link" aria-hidden="true" />
                             <span>{self.l10n.text("fx-out-chain")}</span>
                         </span>
                     }
@@ -594,7 +594,10 @@ impl Plugins {
                                     Msg::ShowEffectRoutes(id)
                                 })}
                             >
-                                <span class="icon arrow-turn-down-right" aria-hidden="true" />
+                                <span
+                                    class="icon out-tap-glyph arrow-turn-down-right"
+                                    aria-hidden="true"
+                                />
                                 <span>{name}</span>
                             </button>
                         }

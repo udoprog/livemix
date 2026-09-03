@@ -397,7 +397,7 @@ impl Tracks {
                                 Callback::from(move |_: MouseEvent| crate::ui::copy(&path))
                             }}
                         >
-                            <span class="icon clipboard-document" />
+                            <span class="icon identity-glyph clipboard-document" />
                         </button>
                     </menu-identity>
                 }

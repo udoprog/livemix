@@ -28,10 +28,6 @@ channel {
         }
     }
 
-    > .icon {
-        height: 50%;
-    }
-
     > line-meter {
         position: absolute;
         left: 0;
@@ -182,9 +178,6 @@ group {
         background-color: $input-background-color;
         padding: $padding-sm;
 
-        > .icon {
-            flex: 0 0 auto;
-        }
     }
 
     .group-name {
@@ -492,11 +485,6 @@ chain-slot {
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-    }
-
-    > .icon {
-        height: 80%;
-        --icon-color: currentColor;
     }
 
     &.bypassed {

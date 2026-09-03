@@ -281,7 +281,7 @@ impl Component for Surface {
                             onpointerdown={self.stop.clone()}
                             onclick={onremove}
                         >
-                            <span class="icon trash" />
+                            <span class="icon surface-remove-glyph trash" />
                         </span>
                         </>
                     }

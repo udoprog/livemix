@@ -395,7 +395,7 @@ impl Rules {
                         data_test="rules-filter"
                         onclick={onfilter}
                     >
-                        <span class={classes!("icon", arrow)} />
+                        <span class={classes!("icon", "channel-glyph", arrow)} />
                         <span>{label.to_owned()}</span>
                     </Channel>
                     <span class="rules-direction fill">

@@ -269,7 +269,10 @@ pub(crate) fn Help(props: &Props) -> Html {
                     aria-pressed={(n == index).to_string()}
                     {onclick}
                 >
-                    <span class={classes!("icon", entry.kind.icon())} aria-hidden="true" />
+                    <span
+                        class={classes!("icon", "help-page-glyph", entry.kind.icon())}
+                        aria-hidden="true"
+                    />
                     <span class="fill">{entry.title.clone()}</span>
                 </button>
             }
@@ -323,7 +326,10 @@ pub(crate) fn Help(props: &Props) -> Html {
         <help-overlay data-test="help" data-asked={props.asked.to_string()}>
             <help-panel class={classes!(props.asked.then_some("help-manual"))}>
                 <header class="columns">
-                    <span class={classes!("icon", page.kind.icon())} aria-hidden="true" />
+                    <span
+                        class={classes!("icon", "help-header-glyph", page.kind.icon())}
+                        aria-hidden="true"
+                    />
 
                     <div class="rows fill">
                         <h2 data-test="help-title">{page.title.clone()}</h2>

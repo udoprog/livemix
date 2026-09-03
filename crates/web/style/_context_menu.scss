@@ -230,11 +230,6 @@ menu-identity {
 
     // A glyph is a mask painted with --icon-color, so it does not follow the
     // button it stands on unless it is told to.
-    .btn > .icon {
-        height: 1.1em;
-
-        --icon-color: currentColor;
-    }
 }
 
 data {

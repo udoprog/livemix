@@ -376,6 +376,11 @@ line-meter.run-meter-line {
     }
 }
 
+.matrix-col > chain-slot.turned .chain-slot-glyph {
+    height: auto;
+    width: 80%;
+}
+
 .matrix-col > chain-slot.turned {
     @include vertical-text;
 
@@ -384,10 +389,6 @@ line-meter.run-meter-line {
     width: 1.35em;
     padding: $padding-sm 0;
 
-    > .icon {
-        height: auto;
-        width: 80%;
-    }
 }
 
 .matrix-open {

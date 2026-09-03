@@ -14,16 +14,6 @@ block {
 
     @include pressable;
 
-    > .icon {
-        height: 60%;
-        --icon-color: currentColor;
-    }
-
-    > .tap {
-        height: 78%;
-        --icon-color: currentColor;
-    }
-
     &.unavailable {
         opacity: 0.5;
         pointer-events: none;
@@ -188,10 +178,6 @@ block.link {
 
 block.shown {
     @include block-variant($primary-color, $hover: true);
-}
-
-block.link.active > .icon {
-    --icon-color: #{$success-color};
 }
 
 block.control-plain {

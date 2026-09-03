@@ -949,7 +949,7 @@ impl MidiMonitor {
                                     Msg::ShowMapping(id)
                                 })}
                             >
-                                <span class="icon link" aria-hidden="true" />
+                                <span class="icon midi-answer-glyph link" aria-hidden="true" />
                                 <span>{self.control_name(mapping.control)}</span>
                             </button>
                         }

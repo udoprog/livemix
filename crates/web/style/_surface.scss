@@ -113,13 +113,6 @@ $surface-handle: 20px;
   height: auto;
   min-height: $input-height;
 
-  > .icon {
-    max-height: $input-height * 0.6;
-  }
-
-  > .tap {
-    max-height: $input-height * 0.78;
-  }
 }
 
 .control-missing {
@@ -179,17 +172,9 @@ $surface-handle: 20px;
   background: rgba($dark-color, 0.65);
   cursor: pointer;
 
-  > .icon {
-    height: 60%;
-    --icon-color: #{$danger-color};
-  }
-
   &:hover {
     background: $danger-color;
 
-    > .icon {
-      --icon-color: #{$light-text-color};
-    }
   }
 }
 
@@ -216,3 +201,11 @@ $surface-handle: 20px;
   pointer-events: none;
 }
 
+
+.control > block .block-glyph {
+  max-height: $input-height * 0.6;
+}
+
+.control > block .body-tap {
+  max-height: $input-height * 0.78;
+}

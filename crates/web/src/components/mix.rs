@@ -263,7 +263,10 @@ impl Component for Mix {
                 return Some(html! {
                     <group>
                         <h4 class="group-title">
-                            <span class={classes!("icon", icon)} aria-hidden="true" />
+                            <span
+                                class={classes!("icon", "group-title-glyph", icon)}
+                                aria-hidden="true"
+                            />
                             <span class="group-name" data-test="sends-title">{title}</span>
                         </h4>
 

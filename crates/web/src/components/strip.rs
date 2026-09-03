@@ -2034,7 +2034,7 @@ impl Component for Strip {
                     >
                         <button
                             type="button"
-                            class="chain-power icon power"
+                            class="chain-power chain-slot-glyph icon power"
                             data-control={power.to_string()}
                             onclick={onpower}
                         />
@@ -2042,7 +2042,7 @@ impl Component for Strip {
                         if adding {
                             <button
                                 type="button"
-                                class="chain-remove icon trash"
+                                class="chain-remove chain-slot-glyph icon trash"
                                 data-test="plugin-remove"
                                 title={self.l10n.text("config-remove")}
                                 onclick={onremove}
