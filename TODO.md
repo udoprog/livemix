@@ -78,15 +78,6 @@ or opens a group for it. An entry sits here only until it has been read.
   of which is a screen-reader utility. Either fold the two into `style.scss` and
   drop the file, or rename it for what it now is.
 
-- **`<dca-assign>` has no CSS rule anywhere, so `.assign-list`'s gap is
-  inert.** Found 2026-09-03 during the layout wave. `dcas.rs` renders
-  `<dca-assign class="assign-list">` twice; no stylesheet gives that element a
-  `display`, so it is an unknown element at `display: inline` and the
-  `gap: $padding` on `.assign-list` has never applied. It renders acceptably
-  because the `.assign-rows` children are blocks. Decide whether it wants to be
-  a `<column>` (a real change to how it draws, hence not folded into the wave)
-  or whether the gap should just go.
-
 - **The three generated stylesheets disagree with their own generator.** After
   `git submodule update --init --recursive` in a fresh worktree, the first
   build runs `tools scss` and rewrites `_flags_generated.scss`,
