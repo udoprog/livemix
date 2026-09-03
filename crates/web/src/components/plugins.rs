@@ -111,6 +111,7 @@ pub(crate) struct Plugins {
     root: NodeRef,
     active: bool,
     listeners: Option<Listeners>,
+    rate: u32,
 }
 
 impl Component for Plugins {
@@ -129,6 +130,8 @@ impl Component for Plugins {
         let (windows, _windows_handle) =
             link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
+        let rate = samples.samples().borrow().sample_rate();
+
         Self {
             global,
             _global_handle,
@@ -146,6 +149,7 @@ impl Component for Plugins {
             root: NodeRef::default(),
             active: false,
             listeners: None,
+            rate,
         }
     }
 
@@ -228,7 +232,11 @@ impl Component for Plugins {
             }
             Msg::SetSamples(samples) => {
                 self.samples = samples;
-                true
+
+                let rate = self.samples.samples().borrow().sample_rate();
+                let moved = rate != self.rate;
+                self.rate = rate;
+                moved
             }
             Msg::SetOpenWindows(windows) => {
                 self.windows = windows;
@@ -457,14 +465,11 @@ impl Plugins {
 impl Plugins {
     /// The controls for one plugin, plus whatever it has to show for itself.
     fn editor(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
-        let id = plugin.id;
-
-        let (levels, rate) = {
-            let borrow = self.samples.samples().borrow();
-            (borrow.plugin(id), borrow.sample_rate())
+        let rate = if self.rate > 0 {
+            self.rate as f32
+        } else {
+            48_000.0
         };
-
-        let rate = if rate > 0 { rate as f32 } else { 48_000.0 };
 
         let body = match plugin.kind {
             PluginKind::Eq => self.equalizer(ctx, plugin, rate),
@@ -491,7 +496,7 @@ impl Plugins {
 
                 html! {
                     <>
-                        { plugin_curve::transfer(plugin, levels) }
+                        { plugin_curve::transfer(plugin) }
                         { self.sidechain(ctx, plugin) }
                         <div class="plugin-params">{ for controls }</div>
                     </>

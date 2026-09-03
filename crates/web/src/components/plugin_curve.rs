@@ -8,7 +8,7 @@ use dsp::{BandShape, Coeffs, Pass};
 use yew::prelude::*;
 
 use crate::components::{MeterConfig, meter_stops};
-use crate::state::Plugin;
+use crate::state::{GlobalSamples, Plugin};
 
 /// How finely the equalizer response is sampled across the plot.
 const EQ_CURVE_POINTS: usize = 640;
@@ -602,10 +602,30 @@ const UNIT: &str = "dB";
 
 /// The visualization a dynamics plugin has, beyond its own controls: a level
 /// against a level, which nothing else on screen does.
-pub(crate) fn transfer(plugin: &Plugin, levels: api::PluginLevels) -> Html {
+pub(crate) fn transfer(plugin: &Plugin) -> Html {
+    html! { <LiveTransfer plugin={plugin.clone()} /> }
+}
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct LiveTransferProps {
+    pub(crate) plugin: Plugin,
+}
+
+/// The transfer curve, taking the meter frame itself rather than being handed
+/// it. **Where the levels arrive is the whole point**: an editor given them
+/// redraws every parameter row of every plugin sixty times a second to move one
+/// dot, and nothing else on that window moves on the frame.
+#[function_component(LiveTransfer)]
+pub(crate) fn live_transfer(props: &LiveTransferProps) -> Html {
+    let Some(samples) = use_context::<GlobalSamples>() else {
+        return Html::default();
+    };
+
+    let levels = samples.samples().borrow().plugin(props.plugin.id);
+
     html! {
         <TransferCurve
-            plugin={plugin.clone()}
+            plugin={props.plugin.clone()}
             input_db={levels.input}
             output_db={levels.output}
             detector_db={levels.detector}

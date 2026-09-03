@@ -610,6 +610,27 @@ number does not.
   vary with zoom and scroll rather than with the frame. **`plugins.rs` is next in
   frame-rate order.**
 
+  **`plugins.rs` came off the frame entirely, 2026-09-03, which is better than
+  amortizing it.** The editor was redrawing on every `Msg::SetSamples` - so every
+  parameter row of the open plugin, its callbacks and its address strings, sixty
+  times a second - and the only thing on that window which moves on the frame is
+  the dynamics transfer curve. The levels now reach the curve directly:
+  `LiveTransfer` takes `GlobalSamples` from context and reads the plugin's levels
+  itself, where before they were handed down from `Plugins::editor`. `SetSamples`
+  redraws the editor only when the graph's **sample rate** has moved, which is
+  what the EQ curve is drawn against and is the one other thing the samples
+  context carries for this window.
+
+  **So the counted allocations in that file were never the item.** They are still
+  there and they are now paid when a parameter changes, which is a press - the
+  rate they were being paid at was the whole defect. **Where a window redraws for
+  one moving dot, move the dot, not the strings.**
+
+  Guarded by what was already there: `dynamics::` asserts the plot and its run of
+  meters are drawn, which is exactly what a context the subtree does not carry
+  would take away. `dynamics:: eq:: dsp::` is 12 passed, 0 failed, and
+  `cargo test -p web` 251.
+
 ### Group B - structure: what only one person can work at a time
 
 The team constraint already recorded in `AGENTS.md` - `components/tracks.rs`
