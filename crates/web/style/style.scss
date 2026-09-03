@@ -404,6 +404,18 @@ toolbar {
     gap: $text-gap-sm;
 }
 
+toggle.toolbar-item {
+    flex: 0 0 auto;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+
+    &:not(.disabled):hover {
+        background: none;
+    }
+}
+
 .toolbar-solo {
     display: flex;
     align-items: center;
