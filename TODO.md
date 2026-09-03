@@ -36,9 +36,9 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
-**The thirteen that stood here landed 2026-09-03.** The
-group that held most of them was compatibility weight, and what governs that is
-in `AGENTS.md`'s *Workflow* rather than here, since it outlives any list.
+**The thirteen that stood here landed 2026-09-03.** The group that held most of
+them was compatibility weight, and what governs that is in `AGENTS.md`'s
+*Workflow* rather than here, since it outlives any list.
 
 ### The form toggle is `<toggle>`, and the audit of every `<button>` says where it is not
 
@@ -52,29 +52,36 @@ passthroughs landed before any conversion. **Every state-carrying press the
 audit found is converted**; what stands below is what the audit missed and
 what was decided over it.
 
+Cited by function throughout, not by line: the landing on 2026-09-03 moved every
+line this item was first written against.
+
 - [ ] **The bar idiom gets its line in `AGENTS.md`.** Decided 2026-09-03:
-  `logs-folder` (`logs.rs:382`) and `midi-monitor-all`/`midi-monitor-clear`
-  (`midi_monitor.rs:412/422`) are the house shape — a `<toggle>` whose press
+  `logs-folder` (`Logs::folder`) and `midi-monitor-all`/`midi-monitor-clear`
+  (in `MidiMonitor::view`'s bar) are the house shape — a `<toggle>` whose press
   opens or clears, never carrying `pressed`. Say so beside the form-toggle
   rule.
 - [ ] **The standing one-of-N strips become `Select` menus.** Decided
-  2026-09-03: the settings tabs (`settings.rs:849`), the help page rail
-  (`help.rs:269`), the dsp span chips (`dsp.rs:1293`), the jitter depths
-  (`settings.rs:1512`) and the transport tool picker
-  (`tracks/transport.rs:180`) each become one button showing the answer.
-  `control-widget` (`control_menu.rs:385`) already lives in a menu and becomes
-  `MenuItem` rows. The e2e selectors naming the tabs (`settings-tab-*`) and
-  the rail (`help-page`) want rewriting with the move.
-- [ ] **`window-float` (`render.rs:405`), `window-maximize` (`:411`) and
-  `config-remove` (`:775`)** — clickable spans saying whether something is on
-  through their icon or an `active` class; the same treatment
-  `surface-edit`, `mix-edit` and `toolbar-dsp` got.
+  2026-09-03: the settings tabs (`Settings::view`), the help page rail
+  (`components::Help`), the dsp span chips (`Dsp::chart`), the jitter depths
+  (`Settings::network_page`, `peers-jitter-*`) and the transport tool picker
+  (`Transport::transport`, `tracks-tools`) each become one button showing the
+  answer. `control-widget` (`ControlMenu::render`) already lives in a menu and
+  becomes `MenuItem` rows. The e2e selectors naming the tabs
+  (`settings-tab-*`) and the rail (`help-page`) want rewriting with the move.
+- [ ] **The titlebar's clickable spans.** `window-float` and `window-maximize`
+  (`WindowManager::render_window`) and `config-remove`
+  (`WindowManager::window_tools`) say whether something is on through their
+  icon or an `active` class, and want the treatment `surface-edit`, `mix-edit`
+  and `toolbar-dsp` got. **`mix-settings` and `surface-settings` are in the
+  same run and are not part of this**: they landed with the mixer's settings
+  cog and only ever open a window, so they are the bar idiom above rather than
+  a press carrying state.
 - [ ] **`ControllerName` is a name that is sometimes a press, and its press is
-  sometimes a toggle.** `midi_monitor.rs:737` passes it `active={only}` and
-  `Msg::Only((!only).then_some(…))` (`midi-devices-only`), and it draws that as
-  a raw `<button>` wearing an optional `aria-pressed` (`controllers.rs:1088`).
-  The name that happens to be pressed wants the same treatment as the presses
-  above.
+  sometimes a toggle.** `MidiMonitor::device_list` passes it `active={only}`
+  and `Msg::Only((!only).then_some(…))` (`midi-devices-only`), and
+  `components::ControllerName` draws that as a raw `<button>` wearing an
+  optional `aria-pressed`. The name that happens to be pressed wants the same
+  treatment as the presses above.
 
 ## New tasks
 
