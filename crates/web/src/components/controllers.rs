@@ -9,7 +9,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     ColorInput, ConfigTarget, Confirm, ControllerMenu, LineMeter, Meter, ProtocolSelect,
-    SampleSource,
+    SampleSource, Toggle,
 };
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
@@ -821,11 +821,10 @@ impl Controllers {
                         <icon name="cog-6-tooth" />
                     </button>
                     <div class="segmented">
-                    <button
-                        type="button"
+                    <Toggle
                         class={classes!("btn", held.feedback.then_some("btn-primary"))}
-                        data-test="controller-feedback"
-                        aria-pressed={held.feedback.to_string()}
+                        test="controller-feedback"
+                        pressed={held.feedback}
                         title={match held.feedback {
                             true => self.l10n.text("controllers-feedback-on"),
                             false => self.l10n.text("controllers-feedback-off"),
@@ -835,19 +834,18 @@ impl Controllers {
                         })}
                     >
                         <icon name="arrow-uturn-left" />
-                    </button>
-                    <button
-                        type="button"
+                    </Toggle>
+                    <Toggle
                         class={classes!("btn", held.advertise.then_some("btn-primary"))}
-                        data-test="controller-share"
-                        aria-pressed={held.advertise.to_string()}
+                        test="controller-share"
+                        pressed={held.advertise}
                         title={self.l10n.text("controllers-share-hint")}
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::Share(id, !advertise)
                         })}
                     >
                         <icon name="globe-alt" />
-                    </button>
+                    </Toggle>
                     </div>
                     <button
                         ref={anchor}
@@ -924,24 +922,22 @@ impl Controllers {
                     )}
                 </span>
                 <div class="entity-actions">
-                    <button
-                        type="button"
+                    <Toggle
                         class={classes!("btn", local.is_some().then_some("btn-primary"))}
-                        data-test="controller-listen"
-                        aria-pressed={local.is_some().to_string()}
+                        test="controller-listen"
+                        pressed={local.is_some()}
                         title={self.l10n.text("controllers-listen-hint")}
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::Listen(machine, remote, taken_up)
                         })}
                     >
                         <icon name="signal" />
-                    </button>
+                    </Toggle>
                     if device.feedback {
-                        <button
-                            type="button"
+                        <Toggle
                             class={classes!("btn", driving.then_some("btn-primary"))}
-                            data-test="controller-drive"
-                            aria-pressed={driving.to_string()}
+                            test="controller-drive"
+                            pressed={driving}
                             disabled={elsewhere || local.is_none()}
                             title={self.l10n.text(match elsewhere {
                                 true => "controllers-drive-taken",
@@ -952,7 +948,7 @@ impl Controllers {
                             })}
                         >
                             <icon name="arrow-uturn-left" />
-                        </button>
+                        </Toggle>
                     }
                 </div>
             </div>

@@ -50,7 +50,7 @@ bar's All press). The browser e2e selectors are attribute-only
 nothing — what breaks is anything `Toggle` does not carry, which is what the
 first item is for.
 
-- [ ] **Give `Toggle` the passthroughs the conversions need.** It forwards only
+- [x] **Give `Toggle` the passthroughs the conversions need.** It forwards only
   `data-test` and `data-output`. The audit found sites carrying `data-control`
   (`plugins.rs:964`, `routing.rs:2252` — and `data-control` is load-bearing in
   `surface.rs`'s e2e), `style` and `oncontextmenu`
