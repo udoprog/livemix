@@ -7,7 +7,7 @@ claim below carries a file:line citation — verify before acting on any of them
 way you would any other memory of this codebase.
 
 The request this answers: find what's already a real component, find what's a
-one-off pretending not to be, and propose `<row>`/`<col>` as the central layout
+one-off pretending not to be, and propose `<row>`/`<column>` as the central layout
 primitive with a small, consistent gap vocabulary. What follows does that, but the
 single most important finding is that **the name `<row>` is already taken by
 something unrelated** — see §3 before reading §4, or the rest reads as if it
@@ -17,7 +17,7 @@ contradicts itself.
 1. [Taxonomy — what already exists](#1-taxonomy--what-already-exists)
 2. [The case for unification, quantified](#2-the-case-for-unification-quantified)
 3. [`<row>` already means something else](#3-row-already-means-something-else)
-4. [Proposal: `<row>` and `<col>`](#4-proposal-row-and-col)
+4. [Proposal: `<row>` and `<column>`](#4-proposal-row-and-column)
 5. [Consolidation targets, ranked](#5-consolidation-targets-ranked)
 6. [The toggle/switch family: finish what's started](#6-the-toggleswitch-family-finish-whats-started)
 7. [What stays custom, on purpose](#7-what-stays-custom-on-purpose)
@@ -86,7 +86,7 @@ the real gaps — §5 ranks them.
 
 **Rightly bespoke.** The routing matrix (`components/routing.rs`, 3,398
 lines) is a real CSS Grid with computed `grid-template-columns`, not a
-flexbox stack — a `<row>`/`<col>` primitive wouldn't help its mechanics and
+flexbox stack — a `<row>`/`<column>` primitive wouldn't help its mechanics and
 shouldn't try. The channel strip (`components/strip.rs`, 2,641 lines) is
 already the model to imitate elsewhere: a bespoke shell (`<strip>`) built
 from shared atoms (`row()`, `MenuItem`, `Rotary`, `Slider`, `Meter`,
@@ -114,7 +114,7 @@ is checkable, not just a feeling — here's the check.
  …   long tail, two-value shorthands, row-gap/column-gap variants
 ```
 
-Two families are visible here, and a `<row>`/`<col>` proposal should only
+Two families are visible here, and a `<row>`/`<column>` proposal should only
 claim one of them: `$padding-*` (px, 1/2/4/6/10/14) is **structural** gap
 between block-level children; `$text-gap-*` (em, 0.125/0.25/0.5) is
 **inline** gap between an icon and the word next to it, scaled to that
@@ -135,7 +135,7 @@ That data supports "over half," but supports it as **"most declared gaps
 already agree on a value that a shared primitive could default to,"** not as
 "most flex rules are interchangeable" — plenty of the 117 carry other
 responsibilities (fixed widths, box-shadow dividers, grid, alignment) that a
-generic `<row>`/`<col>` correctly should not try to absorb. §4 is scoped
+generic `<row>`/`<column>` correctly should not try to absorb. §4 is scoped
 accordingly.
 
 **Duplication beyond layout**, all with concrete sites (detailed in §5):
@@ -205,7 +205,7 @@ than behind:
 2. Rename `block.rs`'s `row()`/`row_of()` to name what it actually is —
    `blocks()`/`segmented_blocks()` is honest; keep it `pub(crate)` and
    keep its 36 call sites working via a straight rename, not a redesign.
-3. `<row>` and `<col>` are now free, and mean only what §4 proposes.
+3. `<row>` and `<column>` are now free, and mean only what §4 proposes.
 
 Blast radius: `block.rs`'s producer functions plus 3 direct `<row>` uses in
 markup (per the component inventory) — all routed through one file, not a
@@ -213,10 +213,16 @@ sweep across the tree.
 
 ---
 
-## 4. Proposal: `<row>` and `<col>`
+## 4. Proposal: `<row>` and `<column>`
 
 Two new elements, one Rust module, a default gap, and a handful of
 modifiers — matching the scope of the ask exactly.
+
+**Implemented as `<row>`/`<column>`, not `<row>`/`<col>` as first drafted here.**
+`<col>` is HTML's void table-column element — Yew's `html!` refuses it outright
+("the tag `<col>` is a void element and cannot have children"). The Rust
+functions keep the names `col()`/`col_with()` below; only the emitted element
+differs.
 
 ```rust
 // crates/web/src/components/layout.rs
@@ -234,25 +240,25 @@ pub(crate) fn col(children: impl IntoIterator<Item = Html>) -> Html {
 }
 
 pub(crate) fn col_with(class: impl Into<Classes>, children: impl IntoIterator<Item = Html>) -> Html {
-    html! { <col class={class.into()}>{ for children }</col> }
+    html! { <column class={class.into()}>{ for children }</column> }
 }
 ```
 
 ```scss
 // _layout.scss
 
-row, col {
+row, column {
     display: flex;
     gap: $padding;      // the unmarked, most common value — 34 of ~152 sites already agree
     min-width: 0;
 }
 
 row { flex-direction: row; }
-col { flex-direction: column; }
+column { flex-direction: column; }
 
-row.gap-sm, col.gap-sm { gap: $padding-sm; }   // second most common value (25 sites)
-row.gap-lg, col.gap-lg { gap: $padding-lg; }
-row.gap-none, col.gap-none { gap: 0; }
+row.gap-sm, column.gap-sm { gap: $padding-sm; }   // second most common value (25 sites)
+row.gap-lg, column.gap-lg { gap: $padding-lg; }
+row.gap-none, column.gap-none { gap: 0; }
 row.wrap { flex-wrap: wrap; }
 ```
 
@@ -262,8 +268,17 @@ account for a much smaller share of sites (8 + 3 + 3) and are better left as
 genuine one-off exceptions (scoped override CSS at the call site) than
 promoted into the shared vocabulary; a "handful" stops being one past four
 or five entries. `.fill` already exists and already means "grow along the
-parent's main axis" (`AGENTS.md:2029`) — it composes with `<row>`/`<col>`
+parent's main axis" (`AGENTS.md:2029`) — it composes with `<row>`/`<column>`
 unchanged, no new work needed there.
+
+**A near-duplicate already existed and needs retiring into this**:
+`_flow.scss`'s `.rows`/`.columns` classes (`display: flex; gap: $padding`,
+with `.columns` also setting `align-items: center`) do almost exactly this
+job already, at 22 call sites across 9 files — missed by the original
+inventory in §1. `align-items: center` isn't folded into bare `<row>`'s
+default (safer to keep `stretch` as the default and let something explicit
+opt in) — the retirement adds a `.center` modifier for the sites that need
+it. Not yet done; see §8.
 
 **Left open, on purpose:** whether `$text-gap-*` (the em-based, inline
 icon+word family — 58 combined sites) gets a `<row>` modifier
@@ -274,7 +289,7 @@ already inside a component with its own sizing contract (a `<toggle>`, a
 alone in the first pass and revisiting only if a real duplicate emerges —
 don't solve a problem the data doesn't show yet.
 
-**Adoption is incremental, not a rename sweep.** `<row>`/`<col>` are for
+**Adoption is incremental, not a rename sweep.** `<row>`/`<column>` are for
 *new* structural wrappers and for the clearest existing offenders (§5); they
 are not a mandate to touch every one of the 117 `display: flex` sites.
 `<strip>`'s flex-column body (`_mix.scss:68-109`) is a reasonable early
@@ -300,7 +315,7 @@ parent `.form`'s two-column grid (`_input.scss:167-181`). This is a
 deliberate, working mechanism — the fix here is Rust-level (route these 55
 sites through the existing builder for a single source of truth on the
 label/control pairing), **not** a layout replacement, and definitely not a
-`<row>`/`<col>` candidate. Mechanical, file-by-file, low risk.
+`<row>`/`<column>` candidate. Mechanical, file-by-file, low risk.
 
 ### 5.2 FilterBar — new component, 4 duplicate implementations
 "Narrowed to one thing, with a clear button" is hand-built independently at
@@ -453,7 +468,7 @@ Naming these explicitly so they don't get "unified" by accident later.
 
 - **The routing matrix's grid** (`routing.rs`) — a real CSS Grid with a
   computed `grid-template-columns`, one `<section class="matrix-row">` per
-  line via grid auto-placement. Not flexbox, not a `<row>`/`<col>`
+  line via grid auto-placement. Not flexbox, not a `<row>`/`<column>`
   candidate. Per `AGENTS.md:3460`, the matrix and the patchbay are
   deliberately kept styled identically to each other — that constraint
   matters more here than generic reuse with the rest of the app.
@@ -488,7 +503,7 @@ unchecked in `TODO.md`. Recommended order:
    `.segmented`, free the element names) — small, contained to `block.rs`
    + `_controls.scss`, and everything else here depends on the names being
    free first.
-2. **§4's `<row>`/`<col>` introduction** — new code, additive, no existing
+2. **§4's `<row>`/`<column>` introduction** — new code, additive, no existing
    markup required to change yet.
 3. **§5.1 (`form::setting` adoption) and §5.6 (reset-button dedup)** — pure
    mechanical wins, no e2e selector risk, can run in parallel with 1-2.
