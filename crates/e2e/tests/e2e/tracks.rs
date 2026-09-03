@@ -734,53 +734,46 @@ pub async fn a_closed_window_leaves_no_callback_behind(
     Ok(())
 }
 
-/// The two tools, and the group they stand in.
-const TOOL_HAND: &str = "[data-test='tool-hand']";
-const TOOL_CUT: &str = "[data-test='tool-cut']";
-const TOOLS_GROUPED: &str = ".segmented > [data-test='tool-hand'] + [data-test='tool-cut']";
+/// The tool picker, which is one button saying which tool is in hand, and the
+/// one answer lit behind it once it is open.
+const TOOLS: &str = "[data-test='tracks-tools']";
+const TOOL_LIT: &str = "[data-test='select-option'].active";
 
-/// **The tools are one group, and exactly one of them is lit.** A mode nothing
-/// on screen names is a window that has stopped answering presses for no reason
-/// the hand can see, so what is asserted is the lamp rather than only the
-/// behaviour behind it.
+/// Take up one tool: open the picker, and press that tool's answer.
+async fn take_up(driver: &TestDriver, tool: &str) -> Result<()> {
+    driver.choose("tracks-tools", tool).await
+}
+
+/// **The picker names the tool in hand, and exactly one answer is lit behind
+/// it.** A mode nothing on screen names is a window that has stopped answering
+/// presses for no reason the hand can see, so what is asserted is what the
+/// picker says rather than only the behaviour behind it.
 #[tracing::instrument(skip_all)]
-pub async fn one_tool_is_lit_and_the_two_stand_together(
+pub async fn the_picker_names_the_tool_in_hand(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(TRACKS_ENTRY).await?;
 
-    driver.wait_count(TOOLS_GROUPED, 1).await?;
+    driver.wait_texts(TOOLS, ["Hand"]).await?;
 
-    let lit = async || {
-        let hand = driver.find_one_by(TOOL_HAND).await?.pressed().await?;
-        let cut = driver.find_one_by(TOOL_CUT).await?.pressed().await?;
-        Ok::<_, anyhow::Error>((hand, cut))
-    };
-
-    ensure!(
-        lit().await? == (true, false),
-        "the hand is not the tool livemix comes up with"
-    );
-
-    driver.find_one_by(TOOL_CUT).await?.click().await?;
-
+    driver.press_nth(TOOLS, 0).await?;
+    driver.wait_texts(TOOL_LIT, ["Hand"]).await?;
     driver
-        .wait_until("the cut tool to be the one lit", async || {
-            Ok(lit().await? == (false, true))
-        })
+        .press_nth("[data-test='select-option'][data-choice='cut']", 0)
         .await?;
 
+    driver.wait_texts(TOOLS, ["Razor"]).await?;
     driver.snapshot("tracks-tools").await?;
 
-    driver.find_one_by(TOOL_HAND).await?.click().await?;
-
+    driver.press_nth(TOOLS, 0).await?;
+    driver.wait_texts(TOOL_LIT, ["Razor"]).await?;
     driver
-        .wait_until("the hand to be the one lit again", async || {
-            Ok(lit().await? == (true, false))
-        })
+        .press_nth("[data-test='select-option'][data-choice='hand']", 0)
         .await?;
+
+    driver.wait_texts(TOOLS, ["Hand"]).await?;
 
     Ok(())
 }
@@ -829,7 +822,7 @@ pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
         bail!("there is not exactly one take to cut: {was:?}");
     };
 
-    driver.find_one_by(TOOL_CUT).await?.click().await?;
+    take_up(driver, "cut").await?;
 
     driver.find_one_by(TAKE).await?.click().await?;
     driver.wait_count(TAKE, 2).await?;
@@ -875,7 +868,7 @@ pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
     driver.find_one_by(RULER).await?.click().await?;
     driver.wait_count(TAKE, 3).await?;
 
-    driver.find_one_by(TOOL_HAND).await?.click().await?;
+    take_up(driver, "hand").await?;
     driver.find_one_by(RULER).await?.click().await?;
 
     driver.press_nth(TAKE, 0).await?;
@@ -1324,9 +1317,9 @@ pub async fn the_razor_says_where_it_would_cut(
 
     driver.wait_count(GHOST, 0).await?;
 
-    driver.find_one_by(TOOL_CUT).await?.click().await?;
+    take_up(driver, "cut").await?;
 
-    driver.find_one_by(TOOL_CUT).await?.hover().await?;
+    driver.find_one_by(TOOLS).await?.hover().await?;
     driver.wait_count(GHOST, 0).await?;
 
     driver.find_one_by(TAKE).await?.hover().await?;
@@ -1337,10 +1330,10 @@ pub async fn the_razor_says_where_it_would_cut(
         })
         .await?;
 
-    driver.find_one_by(TOOL_HAND).await?.click().await?;
+    take_up(driver, "hand").await?;
     driver.wait_count(GHOST, 0).await?;
 
-    driver.find_one_by(TOOL_HAND).await?.hover().await?;
+    driver.find_one_by(TOOLS).await?.hover().await?;
     driver.find_one_by(TAKE).await?.hover().await?;
     driver.wait_count(GHOST, 0).await?;
 
@@ -1370,10 +1363,10 @@ pub async fn a_stack_of_takes_is_joined_into_a_crossfade(
     import_take_of(driver, session, 44_100 * 4).await?;
     fit(driver).await?;
 
-    driver.find_one_by(TOOL_CUT).await?.click().await?;
+    take_up(driver, "cut").await?;
     driver.find_one_by(TAKE).await?.click().await?;
     driver.wait_count(TAKE, 2).await?;
-    driver.find_one_by(TOOL_HAND).await?.click().await?;
+    take_up(driver, "hand").await?;
 
     driver.wait_count(CROSSING, 0).await?;
 

@@ -22,6 +22,11 @@
     .tab {
         @include control-min-width;
     }
+
+    > .btn.value-select {
+        flex: 0 0 auto;
+        width: 8em;
+    }
 }
 
 .tracks-zoom {

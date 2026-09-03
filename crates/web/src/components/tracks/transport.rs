@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::components::{Choice, Select};
+
 impl Tracks {
     /// Where the playhead is, drawn.
     pub(crate) fn playhead_mark(&self) -> Html {
@@ -171,30 +173,31 @@ impl Tracks {
 
         let config = self.global.tracks_config();
 
-        let tools = html! {
-            <span class="segmented" data-test="tracks-tools">
-                {for [
-                    (Tool::Hand, "tool-hand", "hand-raised", "tracks-tool-hand"),
-                    (Tool::Cut, "tool-cut", "scissors", "tracks-tool-cut"),
-                ]
-                .into_iter()
-                .map(|(tool, test, icon, title)| {
-                    let active = self.tool == tool;
+        let tools = {
+            let options = vec![
+                Choice::new(Tool::Hand, self.l10n.text("tracks-tool-hand"))
+                    .key("hand")
+                    .hint(self.l10n.text("tracks-tool-hand-hint"))
+                    .glyph(html! {
+                        <icon name="hand-raised" class="menu-glyph" aria-hidden="true" />
+                    }),
+                Choice::new(Tool::Cut, self.l10n.text("tracks-tool-cut"))
+                    .key("cut")
+                    .hint(self.l10n.text("tracks-tool-cut-hint"))
+                    .glyph(html! {
+                        <icon name="scissors" class="menu-glyph" aria-hidden="true" />
+                    }),
+            ];
 
-                    html! {
-                        <Toggle
-                            class={classes!("toggle-bar", "segmented-item")}
-                            {active}
-                            pressed={active}
-                            {test}
-                            title={self.l10n.text(title)}
-                            onclick={link.callback(move |_: MouseEvent| Msg::SetTool(tool))}
-                        >
-                            <icon name={icon} class="toggle-glyph" />
-                        </Toggle>
-                    }
-                })}
-            </span>
+            html! {
+                <Select<Tool>
+                    current={self.tool}
+                    {options}
+                    prompt={self.l10n.text("tracks-tool")}
+                    test="tracks-tools"
+                    onchange={link.callback(Msg::SetTool)}
+                />
+            }
         };
 
         let snap = Block::new("snap", "snap", self.l10n.text("tracks-snap"))

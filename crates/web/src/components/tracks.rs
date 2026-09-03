@@ -14,8 +14,8 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, ControlAddress, GridMenu, Readout, Rotary, Swatch, TextInput, Toggle, TransportBar,
-    Waveform, block_row, insertion_toggle, menu_row, menu_tap_glyph, tap_glyph, timecode,
+    Block, ControlAddress, GridMenu, Readout, Rotary, Swatch, TextInput, TransportBar, Waveform,
+    block_row, insertion_toggle, menu_row, menu_tap_glyph, tap_glyph, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
