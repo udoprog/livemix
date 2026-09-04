@@ -41,6 +41,20 @@ impl Curve {
         }
     }
 
+    /// Whether this curve is a step rather than a slope, which is what an
+    /// infinite ratio makes an expander: unity on one side of the knee and the
+    /// whole range on the other, with nothing in between for a smoothed level to
+    /// land on.
+    #[inline]
+    fn steps(self) -> bool {
+        match self {
+            Curve::Compressor { .. } => false,
+            Curve::Expander { ratio, range, .. } => {
+                ratio >= dsp::INFINITE_RATIO && range.max(0.0) > 0.0
+            }
+        }
+    }
+
     /// The level at which the curve starts doing something, which is also what
     /// a hold time counts from.
     #[inline]
@@ -114,6 +128,7 @@ pub(super) struct Shaper {
     open: [bool; MAX_CHANNELS],
     key: [KeyState; MAX_CHANNELS],
     gain: [Vec<f32>; MAX_CHANNELS],
+    ramped: [f32; MAX_CHANNELS],
 }
 
 impl Default for Shaper {
@@ -124,6 +139,7 @@ impl Default for Shaper {
             open: [false; MAX_CHANNELS],
             key: [KeyState::default(); MAX_CHANNELS],
             gain: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
+            ramped: [0.0; MAX_CHANNELS],
         }
     }
 }
@@ -141,6 +157,7 @@ impl Shaper {
 
         self.hold = [0; MAX_CHANNELS];
         self.open = [false; MAX_CHANNELS];
+        self.ramped = [0.0; MAX_CHANNELS];
     }
 
     /// Compute and apply the gain for one block, reporting the operating point.
@@ -164,6 +181,7 @@ impl Shaper {
             open,
             key,
             gain: gains,
+            ramped,
         } = self;
 
         let band = config.key;
@@ -180,6 +198,7 @@ impl Shaper {
                 hold,
                 open,
                 gains,
+                ramped,
                 config,
                 detector_channels,
                 |_channel, index| {
@@ -200,6 +219,7 @@ impl Shaper {
                 hold,
                 open,
                 gains,
+                ramped,
                 config,
                 detector_channels,
                 |channel, index| {
@@ -211,6 +231,7 @@ impl Shaper {
                 hold,
                 open,
                 gains,
+                ramped,
                 config,
                 detector_channels,
                 |_channel, index| {
@@ -234,6 +255,7 @@ impl Shaper {
                 hold,
                 open,
                 gains,
+                ramped,
                 config,
                 detector_channels,
                 |channel, index| {
@@ -301,11 +323,13 @@ impl Shaper {
         holds: &mut [u32; MAX_CHANNELS],
         opens: &mut [bool; MAX_CHANNELS],
         gains: &mut [Vec<f32>; MAX_CHANNELS],
+        rampeds: &mut [f32; MAX_CHANNELS],
         config: &Config,
         detector_channels: usize,
         mut detect: impl FnMut(usize, usize) -> f32,
     ) -> (f32, f32) {
         let mut peak = Peak::new();
+        let ramp = Ramp::of(config);
 
         if config.hold == 0 && config.hysteresis <= 0.0 {
             let curve = PreparedCurve::new(config.curve);
@@ -316,6 +340,7 @@ impl Shaper {
                 };
 
                 let follower = &mut followers[channel];
+                let ramped = &mut rampeds[channel];
 
                 for (index, gain) in gain.iter_mut().enumerate() {
                     let sample = detect(channel, index);
@@ -323,6 +348,10 @@ impl Shaper {
                         follower.process(sample, config.detector, config.attack, config.release);
 
                     *gain = curve.gain(level, None, &mut peak);
+
+                    if let Some(ramp) = ramp {
+                        *gain = ramp.step(ramped, *gain);
+                    }
                 }
             }
 
@@ -346,6 +375,7 @@ impl Shaper {
             let follower = &mut followers[channel];
             let hold = &mut holds[channel];
             let open = &mut opens[channel];
+            let ramped = &mut rampeds[channel];
 
             for (index, gain) in gain.iter_mut().enumerate() {
                 let sample = detect(channel, index);
@@ -377,6 +407,10 @@ impl Shaper {
                 } else {
                     closed_curve.gain(level, input_db, &mut peak)
                 };
+
+                if let Some(ramp) = ramp {
+                    *gain = ramp.step(ramped, *gain);
+                }
             }
         }
 
@@ -480,6 +514,59 @@ impl PreparedCurve {
         } else {
             dsp::from_db(output_db - input_db)
         }
+    }
+}
+
+/// How near its target a ramp has to get before it is simply put there. A gate
+/// whose range says silence has to reach silence, and a one-pole only ever
+/// approaches; this is a hundred and forty decibels down, which is under what
+/// [`dsp::SILENCE_DB`] calls nothing at all.
+const RAMP_SETTLED: f32 = 1.0e-7;
+
+/// The ramp a stepped curve is opened and shut with.
+///
+/// Every other curve is smoothed by the follower in front of it: the level rises
+/// over the attack, and a slope turns that into a gain that rises with it. A
+/// step has no slope to do that, so the gain lands on one side or the other
+/// within a sample however slowly the level moved, which is a click. Running the
+/// same one-pole on the gain itself makes that a fade: the gate opens over the
+/// attack and shuts over the release.
+#[derive(Debug, Clone, Copy)]
+struct Ramp {
+    attack: f32,
+    release: f32,
+}
+
+impl Ramp {
+    /// The ramp a configuration wants, which is none at all unless its curve
+    /// steps - a slope is already smooth, and a ramp on it would be the attack
+    /// counted twice.
+    #[inline]
+    fn of(config: &Config) -> Option<Self> {
+        config.curve.steps().then_some(Self {
+            attack: config.attack,
+            release: config.release,
+        })
+    }
+
+    /// Move one sample nearer `target`, keeping where it got to.
+    #[inline]
+    fn step(self, held: &mut f32, target: f32) -> f32 {
+        let coeff = if target > *held {
+            self.attack
+        } else {
+            self.release
+        };
+
+        let next = target + coeff * (*held - target);
+
+        *held = if (next - target).abs() < RAMP_SETTLED {
+            target
+        } else {
+            next
+        };
+
+        *held
     }
 }
 
@@ -986,6 +1073,82 @@ mod tests {
                 "sample {index} got in: {sample}"
             );
         }
+    }
+
+    /// **A gate opens as a fade and shuts as one.** An infinite ratio is a step,
+    /// and a step is what the follower in front of it cannot smooth: the level
+    /// takes the whole attack to cross the threshold and then the gain goes from
+    /// nothing to unity between two samples, which is a click. Both edges are
+    /// read here as the biggest jump between neighbouring samples, which is the
+    /// whole level when the gate steps and a fraction of it when it fades.
+    #[test]
+    fn a_gate_at_an_infinite_ratio_opens_and_shuts_as_a_fade() {
+        let config = Config {
+            curve: Curve::Expander {
+                threshold: -20.0,
+                ratio: dsp::INFINITE_RATIO,
+                knee: 0.0,
+                range: -dsp::SILENCE_DB,
+            },
+            attack: dsp::dynamics::time_coeff(5.0, RATE),
+            release: dsp::dynamics::time_coeff(20.0, RATE),
+            ..Config::default()
+        };
+
+        let biggest_jump = |block: &[f32]| {
+            block
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0f32, f32::max)
+        };
+
+        let frames = MAX_BLOCK_FRAMES;
+        let loud = dsp::from_db(-6.0);
+        let quiet = dsp::from_db(-30.0);
+
+        let mut shaper = Shaper::default();
+
+        let mut opening = vec![vec![loud; frames]];
+        process(&mut shaper, &config, &mut opening);
+
+        assert!(
+            opening[0][frames - 1] > loud * 0.999,
+            "the gate never opened: {}",
+            opening[0][frames - 1]
+        );
+
+        assert!(
+            biggest_jump(&opening[0]) < loud * 0.01,
+            "the gate opened in one step of {}",
+            biggest_jump(&opening[0])
+        );
+
+        // The level drops under the threshold without going away, so what the
+        // gate does on the way down can be read off the audio at all. Three
+        // blocks, because a fade to silence is longer than one holds.
+        let mut shutting = Vec::new();
+
+        for _ in 0..3 {
+            let mut block = vec![vec![quiet; frames]];
+            process(&mut shaper, &config, &mut block);
+            shutting.extend_from_slice(&block[0]);
+        }
+
+        assert!(
+            shutting[0] > quiet * 0.99,
+            "the gate was already shut on the first sample under the threshold: {}",
+            shutting[0]
+        );
+
+        // All the way to nothing, rather than to a trickle a one-pole would
+        // leave for ever: a range this deep is silence and has to reach it.
+        assert_eq!(shutting[shutting.len() - 1], 0.0);
+
+        assert!(
+            biggest_jump(&shutting) < quiet * 0.01,
+            "the gate shut in one step of {}",
+            biggest_jump(&shutting)
+        );
     }
 
     /// A key filter changes what the detector hears and nothing about what comes
