@@ -222,6 +222,76 @@ impl<'a> Blocks<'a> {
     pub(crate) fn get_mut(&mut self, channel: usize) -> Option<&mut [f32]> {
         self.channels.get_mut(channel)?.as_deref_mut()
     }
+
+    /// Nothing at all, which is what an input the chain is not feeding reads
+    /// until something is routed into it.
+    #[inline]
+    pub(crate) fn silence(&mut self) {
+        for channel in 0..self.len {
+            let Some(block) = self.get_mut(channel) else {
+                continue;
+            };
+
+            block.fill(0.0);
+        }
+    }
+
+    /// Take `source` as this signal, channel for channel as far as both reach.
+    #[inline]
+    pub(crate) fn copy_from(&mut self, source: &Blocks<'_>) {
+        self.mix_from(source, false);
+    }
+
+    /// Add `source` to this signal, which is how several of a plugin's outputs
+    /// join one chain.
+    #[inline]
+    pub(crate) fn add_from(&mut self, source: &Blocks<'_>) {
+        self.mix_from(source, true);
+    }
+
+    #[inline]
+    fn mix_from(&mut self, source: &Blocks<'_>, add: bool) {
+        for channel in 0..self.len {
+            let Some(from) = source.get(channel) else {
+                continue;
+            };
+
+            let Some(to) = self.get_mut(channel) else {
+                continue;
+            };
+
+            let len = to.len().min(from.len());
+
+            if !add {
+                to[..len].copy_from_slice(&from[..len]);
+                continue;
+            }
+
+            for (to, from) in to[..len].iter_mut().zip(&from[..len]) {
+                *to += *from;
+            }
+        }
+    }
+
+    /// Take a signal this plugin only listens to as its own, which is how an
+    /// input reads off a strip rather than off the chain.
+    #[inline]
+    pub(crate) fn take_signal(&mut self, source: &Signal<'_>) {
+        for channel in 0..self.len {
+            let Some(to) = self.get_mut(channel) else {
+                continue;
+            };
+
+            let Some(from) = source.get(channel) else {
+                to.fill(0.0);
+                continue;
+            };
+
+            let len = to.len().min(from.len());
+            to[..len].copy_from_slice(&from[..len]);
+            to[len..].fill(0.0);
+        }
+    }
 }
 
 /// A signal a plugin only listens to.
@@ -283,6 +353,15 @@ impl<'a> Aux<'a> {
         let mut inputs = [const { Control::Internal }; dsp::MAX_INPUTS];
         inputs[dsp::INPUT_SIDECHAIN] = Control::External(signal);
         Self { inputs }
+    }
+
+    /// A plugin's inputs with nothing at all reaching its detector, which is a
+    /// detector input taken off the chain and keyed off nowhere else. A signal
+    /// carrying no channels reads as silence everywhere it is sampled, so this
+    /// is the keyed case rather than a state of its own.
+    #[inline]
+    pub(crate) fn silent() -> Self {
+        Self::keyed(Signal::default())
     }
 
     /// What is feeding one of the plugin's inputs.

@@ -482,7 +482,7 @@ fn handles(
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{Insertion, PluginId, PluginKind, Sidechain, Value};
+    use api::{Insertion, PluginId, PluginKind, Value};
     use dsp::eq;
 
     use crate::l10n::{L10n, Locale};
@@ -498,9 +498,8 @@ mod tests {
             order: 0,
             enabled: true,
             settings: BTreeMap::new(),
-            sidechain: Sidechain::NONE,
-            output: 0,
-            in_chain: true,
+            keys: Vec::new(),
+            ports: api::ChainPorts::DEFAULT,
             taps: Vec::new(),
         }
     }

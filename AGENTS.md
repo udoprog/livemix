@@ -113,8 +113,8 @@ changing all five, in this order:
 
 Entities: **ports** (in/out, mono/stereo), **buses**, **bus input links** (a
 send), **bus output links**, **direct outs** (`port_output_links`), **DCAs**,
-**graph links**, **plugins** (`port_plugins` / `bus_plugins`), **plugin
-sidechains**, **plugin taps**, **tracks**, **snippets**, **sessions**.
+**graph links**, **plugins** (`port_plugins` / `bus_plugins`), **plugin keys**,
+**plugin taps**, **tracks**, **snippets**, **sessions**.
 
 ### A strip is a row and a keyed table
 
@@ -380,22 +380,44 @@ silence — so a UI drawing a plugin's output meters *asks*
 (`api::SetPluginOutViewRequest` / `RemovePluginOutViewRequest`, the analyzer
 views' transient shape: keyed `(client, view)`, purged on disconnect, replayed
 to a fresh backend by `initialize`). `Processor::refresh_taps` folds watched
-plugins' non-main outputs into the rendered set beside what the chains and taps
-already need, so the rendering costs exactly as long as a bar is on a screen.
-The frontend's one door is `components::PluginOutsWatch`.
+plugins' outputs into the rendered set beside what the chains and taps already
+need, so the rendering costs exactly as long as a bar is on a screen. The main
+output is in that set: what the chain carries away is a *sum* now, so the block
+the plugin worked in place is no longer the main output's own reading. The
+frontend's one door is `components::PluginOutsWatch`.
 
-**Whether the chain carries on with a plugin at all is its own answer**
-(`in_chain`, `ConfigField::InChain` in `PLUGIN_ROW`,
-`api::SetPluginInChainRequest`; togglable both in the routing window
-(`routing-in-chain`) and on the plugin's own editor (`plugin-in-chain`), one
-switch saying the same words in both places). Off is
-an effect in a *send*: it runs, its detector reads, its taps deliver and its
-analyzer draws — and the strip goes on carrying what it was carrying
-(`plugins::Bypass::restore`, last in the slot so everything reading what the
-plugin made has already read it). A different question from `Plugin::output`,
-which asks *which* of several outputs the chain reads. On by default, which is
-what a plugin in a chain means, so `PluginUpdatedEvent::in_chain` defaults to
-`true` rather than to `bool`'s own false.
+**Which of a plugin's own ports the chain runs through is a mask per side**
+(`api::ChainPorts`, `ConfigField::ChainIn` / `ChainOut` in `PLUGIN_ROW`,
+`api::SetPluginChainPortRequest`; one switch per port, togglable in the routing
+window (`routing-in-chain`, on every line an effect puts on either axis) and on
+the plugin's own editor (`plugin-port-chain`, a row per port), saying the same
+words in both places).
+
+- **An input joined to the chain is fed by it.** The main audio input is the
+  block the slot works in place; the detector input joined to the chain reads
+  that same block, which is what *its own input* has always meant.
+- **An output joined to the chain carries it on, and several joined outputs
+  sum** into it (`Blocks::add_from`). `Chain::chain_outputs` asks for every
+  joined output past the main one to be rendered, because only the main output
+  is worked in place and the rest are read back out of a scratch.
+- **No output joined is an effect in a *send***: it runs, its detector reads,
+  its taps deliver and its analyzer draws — and the strip goes on carrying what
+  it was carrying (`plugins::Bypass::restore`, last in the slot so everything
+  reading what the plugin made has already read it).
+
+`ChainPorts::DEFAULT` is every input joined and the main output alone;
+`ChainPorts::trim` cuts a stored mask back to what the plugin actually
+declares, so a mask kept against one kind cannot join a port of another.
+
+**A port taken off the chain is wired from the routing window instead.** Every
+input a plugin declares can be keyed off a strip (`api::PluginKey`, the input
+index beside the triple a sidechain has always been — a source, the point on it
+the signal is taken from, and the fold; `port_plugin_keys` / `bus_plugin_keys`,
+`api::SetPluginKeyRequest`), and every output stands on the source axis with its
+taps. **Keying an input takes it off the chain in the same move**, and clearing
+the key puts it back: the chain wins wherever it is joined, so a key that
+changed nothing would be one decision asking for two presses. An input that is
+neither joined nor keyed reads silence (`Aux::silent`, `Blocks::silence`).
 
 ### Buses, direct outs, sessions
 

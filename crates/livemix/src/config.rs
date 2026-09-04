@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget, Direction,
-    GraphLinkId, Insertion, Kind, MidiMeter, PluginId, PluginKind, PluginTap, Polarity, PortId,
-    RecordingId, Rule, SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value,
-    ValueExt,
+    BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget,
+    Direction, GraphLinkId, Insertion, Kind, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap,
+    Polarity, PortId, RecordingId, Rule, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget,
+    Value, ValueExt,
 };
 
 use crate::shared;
@@ -793,9 +793,8 @@ pub(crate) struct Plugin {
     pub(crate) order: u32,
     pub(crate) enabled: bool,
     pub(crate) settings: BTreeMap<ConfigKey, Value>,
-    pub(crate) sidechain: Sidechain,
-    pub(crate) output: u8,
-    pub(crate) in_chain: bool,
+    pub(crate) keys: Vec<PluginKey>,
+    pub(crate) ports: ChainPorts,
     pub(crate) taps: Vec<PluginTap>,
 }
 
@@ -809,9 +808,8 @@ impl Plugin {
             self.order,
             self.enabled,
             self.settings.clone(),
-            self.sidechain,
-            self.output,
-            self.in_chain,
+            self.keys.clone(),
+            self.ports,
             self.taps.clone(),
         )
     }

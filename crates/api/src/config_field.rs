@@ -99,7 +99,8 @@ fields! {
     Highpass = "highpass",
     Lowpass = "lowpass",
     Output = "output",
-    InChain = "in-chain",
+    ChainIn = "chain-in",
+    ChainOut = "chain-out",
     Damping = "damping",
     Decay = "decay",
     Diffusion = "diffusion",
@@ -328,8 +329,8 @@ impl ConfigField {
         ConfigField::Insertion,
         ConfigField::Ord,
         ConfigField::Enabled,
-        ConfigField::Output,
-        ConfigField::InChain,
+        ConfigField::ChainIn,
+        ConfigField::ChainOut,
     ];
 
     /// Everything one lane keeps in `track_config`, which is everything about

@@ -4,7 +4,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use api::{ChannelMap, ConfigField, ConfigKey, Insertion, Kind, Polarity, ValueExt};
+use api::{ChannelMap, ConfigField, ConfigKey, Direction, Insertion, Kind, Polarity, ValueExt};
 
 use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
@@ -824,13 +824,39 @@ impl Raw {
                     self.global.set_plugin_enabled(host, id, enabled);
                 }
             }
-            ConfigField::Output => {
-                if let Some(output) = value.and_then(|v| v.as_i64()) {
-                    self.global.set_plugin_output(
-                        host,
-                        id,
-                        output.clamp(0, i64::from(u8::MAX)) as u8,
-                    );
+            ConfigField::ChainIn | ConfigField::ChainOut => {
+                let Some(mask) = value.and_then(|v| v.as_i64()) else {
+                    return false;
+                };
+
+                let side = match field {
+                    ConfigField::ChainIn => Direction::Input,
+                    _ => Direction::Output,
+                };
+
+                let wanted = mask.clamp(0, i64::from(u8::MAX)) as u8;
+
+                let Some(standing) = self
+                    .global
+                    .plugins()
+                    .borrow()
+                    .chain(host)
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.ports.mask(side))
+                else {
+                    return false;
+                };
+
+                for index in 0..u8::BITS as u8 {
+                    let bit = 1 << index;
+
+                    if standing & bit == wanted & bit {
+                        continue;
+                    }
+
+                    self.global
+                        .set_plugin_chain_port(host, id, side, index, wanted & bit != 0);
                 }
             }
             _ => return false,

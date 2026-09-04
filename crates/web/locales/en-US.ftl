@@ -1185,12 +1185,10 @@ fx-sidechain-hint = Which strip this detector listens to
 fx-sidechain-prompt = Key from
 fx-sidechain-tap = Tapped at
 fx-sidechain-tap-hint = Where on the source strip this detector listens
-fx-output = Chain carries
-fx-output-hint = Which of this plugin's outputs the rest of the strip reads
+fx-ins = Inputs
+fx-ins-hint = What feeds each input, and whether the strip does
 fx-outs = Outputs
-fx-outs-hint = What each output is producing, and where it is delivered
-fx-out-chain = Chain
-fx-out-chain-hint = The strip carries on with this output
+fx-outs-hint = What each output is producing, and where it goes
 fx-out-tap-missing = Port unavailable
 eq-highpass = High pass
 eq-lowpass = Low pass
@@ -1704,7 +1702,7 @@ routing-unreachable = Nothing the rows are showing can reach these
 # which is the menu alone: on an axis the head above it already says the strip.
 routing-effect = { $kind } on { $host }
 routing-in-chain = In the chain
-routing-in-chain-hint = Whether the strip carries on with what this effect produced. Off, the effect still runs and its outputs still go where they are tapped, and the strip carries on with what it was carrying.
+routing-in-chain-hint = Whether the strip runs through this port. An input in the chain is fed by the strip; an output in the chain is what the strip carries on with, and where more than one is, they are added together. A port out of the chain is wired here instead.
 # The way from a row of the patchbay to what the device behind it actually says
 # about itself. It opens the inspector already narrowed to that device, by a
 # rule naming it, which is the rule a link to it would be made of.

@@ -5,10 +5,11 @@ use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget, DcaId, DcaTarget,
-    DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion, Kind, MeterLevels,
-    MidiMeter, PluginId, PluginKind, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget,
-    SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value, ValueExt,
+    BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget,
+    DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion,
+    Kind, MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap, Polarity, PortId,
+    RecordingId, Rule, SampleTarget, SessionId, Sidechain, Signal, SnippetId, Style, TrackId,
+    TrackTarget, Value, ValueExt,
 };
 use musli::{Decode, Encode};
 use musli_web::api::ChannelId;
@@ -2698,7 +2699,7 @@ mod tests {
         let plugins = state.plugins().lock();
         let plugin = plugins.get(&host).and_then(|chain| chain.first()).unwrap();
 
-        assert!(plugin.in_chain);
+        assert_eq!(plugin.ports, api::ChainPorts::DEFAULT.trim(1, 1));
     }
 
     #[test]
@@ -2754,9 +2755,9 @@ mod tests {
     }
 
     /// A plugin is built from what was stored for it, and what was stored may
-    /// name an output this build no longer has.
+    /// name a port this build no longer has.
     #[test]
-    fn an_output_this_build_does_not_have_is_dropped() {
+    fn a_port_this_build_does_not_have_is_dropped() {
         let port = PortId::new(20);
 
         let plugin = Plugin::from_state(
@@ -2766,17 +2767,37 @@ mod tests {
             0,
             true,
             Default::default(),
-            api::Sidechain::NONE,
-            7,
-            true,
+            vec![
+                api::PluginKey::new(0, port, Insertion::PostFader, ChannelMap::AUTO),
+                api::PluginKey::new(7, port, Insertion::PostFader, ChannelMap::AUTO),
+            ],
+            api::ChainPorts {
+                inputs: 0b111,
+                outputs: 0b111,
+            },
             vec![
                 PluginTap::new(0, port, ChannelMap::AUTO),
                 PluginTap::new(7, port, ChannelMap::AUTO),
             ],
         );
 
-        assert_eq!(plugin.output, 0);
+        assert_eq!(
+            plugin.ports,
+            api::ChainPorts {
+                inputs: 0b1,
+                outputs: 0b1,
+            }
+        );
         assert_eq!(plugin.taps, [PluginTap::new(0, port, ChannelMap::AUTO)]);
+        assert_eq!(
+            plugin.keys,
+            [api::PluginKey::new(
+                0,
+                port,
+                Insertion::PostFader,
+                ChannelMap::AUTO
+            )]
+        );
     }
 
     #[test]

@@ -983,9 +983,8 @@ impl Component for App {
                         order,
                         enabled,
                         settings,
-                        sidechain,
-                        output,
-                        in_chain,
+                        keys,
+                        ports,
                         taps,
                     }) => {
                         if !self.global.plugins().borrow_mut().update(
@@ -997,9 +996,8 @@ impl Component for App {
                                 order,
                                 enabled,
                                 settings: settings.into_iter().collect(),
-                                sidechain,
-                                output,
-                                in_chain,
+                                keys,
+                                ports,
                                 taps,
                             },
                         ) {

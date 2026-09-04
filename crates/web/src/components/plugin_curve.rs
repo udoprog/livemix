@@ -493,7 +493,7 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                     prominent=true
                 />
 
-                if plugin.sidechain.is_keyed() {
+                if plugin.keyed(dsp::INPUT_SIDECHAIN) {
                     <DynamicsLevel
                         label="key"
                         value_db={props.detector_db}

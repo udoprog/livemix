@@ -497,10 +497,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::atomic::Ordering;
 
-    use api::{
-        ChainHost, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain, Value,
-        ValueExt,
-    };
+    use api::{ChainHost, Insertion, PluginId, PluginKind, PortId, SampleTarget, Value, ValueExt};
     use musli_web::api::ChannelId;
 
     use super::ClientEvent;
@@ -578,9 +575,8 @@ mod tests {
                 order: 0,
                 enabled: true,
                 settings: BTreeMap::new(),
-                sidechain: Sidechain::NONE,
-                output: 0,
-                in_chain: true,
+                keys: Vec::new(),
+                ports: api::ChainPorts::DEFAULT,
                 taps: Vec::new(),
             }],
         );

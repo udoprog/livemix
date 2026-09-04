@@ -7,8 +7,8 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 
 use api::{
-    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MeterLevels, PluginId, PluginKind,
-    PluginTap, Polarity, PortId as ApiPortId, Sidechain, Signal, Value,
+    BusId as ApiBusId, ChainHost, ChainPorts, ChannelMap, Direction, Insertion, Kind, MeterLevels,
+    PluginId, PluginKey, PluginKind, PluginTap, Polarity, PortId as ApiPortId, Signal, Value,
 };
 
 use crate::plugins::ConfigKey;
@@ -433,13 +433,23 @@ type TestPlayback = (
     Arc<std::sync::atomic::AtomicU64>,
 );
 
+/// A plugin whose chain carries on with one output alone, which is what a rig
+/// pointing a chain at an output is asking for.
+fn carrying(output: u8) -> ChainPorts {
+    ChainPorts {
+        outputs: 0,
+        ..ChainPorts::DEFAULT
+    }
+    .join(Direction::Output, usize::from(output), true)
+}
+
 /// Everything the rig needs to restate a plugin it attached itself.
 type Attached = Option<(
     Target,
     PluginKind,
     BTreeMap<ConfigKey, Value>,
-    Sidechain,
-    u8,
+    Vec<PluginKey>,
+    ChainPorts,
     Vec<PluginTap>,
 )>;
 
@@ -621,9 +631,8 @@ impl Rig {
             0,
             enabled,
             settings,
-            Sidechain::NONE,
-            dsp::OUTPUT_MAIN as u8,
-            true,
+            Vec::new(),
+            ChainPorts::DEFAULT,
             Vec::new(),
         )];
 
@@ -647,34 +656,37 @@ impl Rig {
         insertion: Insertion,
     ) {
         let source = self.mixer.inputs[self.inputs[source].slot].id;
-        let link = Sidechain::new(source, insertion, ChannelMap::AUTO);
+        let key = PluginKey::new(
+            dsp::INPUT_SIDECHAIN as u8,
+            source,
+            insertion,
+            ChannelMap::AUTO,
+        );
 
-        self.attach_builtin(target, kind, settings, link);
+        self.attach_builtin(target, kind, settings, vec![key]);
     }
 
-    /// Attach one builtin to a target with nothing keying it, so its detector
-    /// reads its own input.
+    /// Attach one builtin to a target, reading off whatever `keys` say and off
+    /// the chain everywhere else. A keyed input is taken off the chain here as
+    /// the control plane's own `set_plugin_key` takes it off: the chain wins
+    /// wherever it is joined, so a rig that left both on would be keying
+    /// nothing.
     pub fn attach_builtin(
         &mut self,
         target: Target,
         kind: PluginKind,
         settings: BTreeMap<ConfigKey, Value>,
-        sidechain: Sidechain,
+        keys: Vec<PluginKey>,
     ) {
-        self.attach_routed_builtin(
-            target,
-            kind,
-            settings,
-            sidechain,
-            dsp::OUTPUT_MAIN as u8,
-            Vec::new(),
-            true,
-            true,
-        );
+        let ports = keys.iter().fold(ChainPorts::DEFAULT, |ports, key| {
+            ports.join(Direction::Input, usize::from(key.input), false)
+        });
+
+        self.attach_routed_builtin(target, kind, settings, keys, ports, Vec::new(), true);
     }
 
-    /// Attach one builtin with its chain pointed at `output`, and each of
-    /// `taps` (an output and the rig output port it is delivered to)
+    /// Attach one builtin with the chain carrying on with `output` alone, and
+    /// each of `taps` (an output and the rig output port it is delivered to)
     /// delivering.
     pub fn tap_builtin(
         &mut self,
@@ -696,23 +708,54 @@ impl Rig {
             target,
             kind,
             settings,
-            Sidechain::NONE,
-            output,
+            Vec::new(),
+            carrying(output),
             taps,
-            true,
             true,
         );
     }
 
+    /// Attach one builtin with the chain running through exactly `outputs`,
+    /// which is how a test asks for more than one of them at once and so for
+    /// the sum of them.
+    pub fn carry_builtin(
+        &mut self,
+        target: Target,
+        kind: PluginKind,
+        settings: BTreeMap<ConfigKey, Value>,
+        outputs: impl IntoIterator<Item = u8>,
+    ) {
+        let ports = outputs.into_iter().fold(
+            ChainPorts {
+                outputs: 0,
+                ..ChainPorts::DEFAULT
+            },
+            |ports, output| ports.join(Direction::Output, usize::from(output), true),
+        );
+
+        self.place_builtin(target, kind, settings, ports);
+    }
+
+    /// Attach one builtin standing in its chain exactly as `ports` says, which
+    /// is what a test asks for when the inputs matter as much as the outputs.
+    pub fn place_builtin(
+        &mut self,
+        target: Target,
+        kind: PluginKind,
+        settings: BTreeMap<ConfigKey, Value>,
+        ports: ChainPorts,
+    ) {
+        self.attach_routed_builtin(target, kind, settings, Vec::new(), ports, Vec::new(), true);
+    }
+
     /// The same, with the chain **not** carrying on with what the plugin
     /// produced: it runs, its taps deliver, and the strip goes on with what it
-    /// was carrying. See [`api::SetPluginInChainRequest`].
+    /// was carrying. See [`api::SetPluginChainPortRequest`].
     pub fn tap_builtin_out_of_chain(
         &mut self,
         target: Target,
         kind: PluginKind,
         settings: BTreeMap<ConfigKey, Value>,
-        output: u8,
         taps: impl IntoIterator<Item = (u8, usize, ChannelMap)>,
     ) {
         let taps = taps
@@ -727,11 +770,13 @@ impl Rig {
             target,
             kind,
             settings,
-            Sidechain::NONE,
-            output,
+            Vec::new(),
+            ChainPorts {
+                outputs: 0,
+                ..ChainPorts::DEFAULT
+            },
             taps,
             true,
-            false,
         );
     }
 
@@ -740,13 +785,11 @@ impl Rig {
     /// from the same stored plugin with one field changed, so the slot keeps its
     /// identity and its state.
     pub fn set_attached_builtin_enabled(&mut self, enabled: bool) {
-        let Some((target, kind, settings, sidechain, output, taps)) = self.attached.clone() else {
+        let Some((target, kind, settings, keys, ports, taps)) = self.attached.clone() else {
             panic!("nothing has been attached to engage or bypass");
         };
 
-        self.attach_routed_builtin(
-            target, kind, settings, sidechain, output, taps, enabled, true,
-        );
+        self.attach_routed_builtin(target, kind, settings, keys, ports, taps, enabled);
     }
 
     /// Watch or stop watching the attached plugin's outputs, exactly as a
@@ -784,18 +827,17 @@ impl Rig {
         target: Target,
         kind: PluginKind,
         settings: BTreeMap<ConfigKey, Value>,
-        sidechain: Sidechain,
-        output: u8,
+        keys: Vec<PluginKey>,
+        ports: ChainPorts,
         taps: Vec<PluginTap>,
         enabled: bool,
-        in_chain: bool,
     ) {
         self.attached = Some((
             target,
             kind,
             settings.clone(),
-            sidechain,
-            output,
+            keys.clone(),
+            ports,
             taps.clone(),
         ));
 
@@ -806,9 +848,8 @@ impl Rig {
             0,
             enabled,
             settings,
-            sidechain,
-            output,
-            in_chain,
+            keys,
+            ports,
             taps,
         )];
 
@@ -1428,9 +1469,8 @@ impl Builder {
                 0,
                 true,
                 settings,
-                Sidechain::NONE,
-                dsp::OUTPUT_MAIN as u8,
-                true,
+                Vec::new(),
+                ChainPorts::DEFAULT,
                 Vec::new(),
             )];
 
@@ -1513,9 +1553,8 @@ impl Builder {
                 0,
                 true,
                 settings,
-                Sidechain::NONE,
-                dsp::OUTPUT_MAIN as u8,
-                true,
+                Vec::new(),
+                ChainPorts::DEFAULT,
                 Vec::new(),
             )];
 

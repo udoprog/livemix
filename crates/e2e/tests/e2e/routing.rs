@@ -592,7 +592,7 @@ const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
 const SHOW_FX: &str = "[data-test='routing-fx']:not([aria-disabled])";
 const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
 /// The same press on the other axis. Kept apart since `Opened::Effects` grew an
-/// axis: an effect's outputs are rows and its detector is a column, so each side
+/// axis: an effect's outputs are rows and its inputs are columns, so each side
 /// is asked for on its own head.
 const SHOW_FX_TO: &str = "[data-axis='to'] [data-test='routing-fx']:not([aria-disabled])";
 
@@ -647,15 +647,21 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
     );
 
     driver.press_nth(SHOW_FX_TO, 0).await?;
-    driver.wait_count(EFFECT_COLUMN, 1).await?;
+    driver.wait_count(EFFECT_COLUMN, 2).await?;
 
-    driver.wait_count(SLOT, 2).await?;
+    driver.wait_count(SLOT, 3).await?;
     driver
-        .wait_count(&format!("{SLOT}.pre-fader, {SLOT}.post-fader"), 2)
+        .wait_count(&format!("{SLOT}.pre-fader, {SLOT}.post-fader"), 3)
         .await?;
 
-    let band = driver.find_one_by(EFFECT_COLUMN_BAND).await?.rect().await?;
-    let menu = driver.find_one_by(EFFECT_COLUMN_MENU).await?.rect().await?;
+    let bands = driver.find_all(By::Css(EFFECT_COLUMN_BAND)).await?;
+    let menus = driver.find_all(By::Css(EFFECT_COLUMN_MENU)).await?;
+
+    let (Some(band), Some(menu)) = (bands.first(), menus.first()) else {
+        bail!("an effect on the column axis drew neither a band nor a menu");
+    };
+
+    let (band, menu) = (band.rect().await?, menu.rect().await?);
 
     ensure!(
         menu.y + menu.height / 2.0 > band.y + band.height / 2.0,
@@ -667,10 +673,10 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
         band.height,
     );
 
-    driver.wait_count(KEY_CELL, 1).await?;
+    driver.wait_count(KEY_CELL, 2).await?;
     driver.wait_count(KEY_ON, 0).await?;
 
-    driver.press_nth(KEY_CELL, 0).await?;
+    driver.press_nth(KEY_CELL, 1).await?;
     driver.wait_count(KEY_ON, 1).await?;
     driver.snapshot("routing-effect").await?;
 
@@ -680,13 +686,13 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
 
     driver.reload().await?;
     driver.wait_count(EFFECT, 1).await?;
-    driver.wait_count(EFFECT_COLUMN, 1).await?;
+    driver.wait_count(EFFECT_COLUMN, 2).await?;
     driver.wait_count(KEY_ON, 1).await?;
     driver.wait_count(TAP_ON, 1).await?;
 
     driver.press_nth(SHOW_FX_FROM, 0).await?;
     driver.wait_count(EFFECT, 0).await?;
-    driver.wait_count(EFFECT_COLUMN, 1).await?;
+    driver.wait_count(EFFECT_COLUMN, 2).await?;
 
     driver.press_nth(SHOW_FX_TO, 0).await?;
     driver.wait_count(EFFECT_COLUMN, 0).await?;
@@ -739,41 +745,43 @@ pub async fn an_effects_slot_carries_the_rails_own_controls(
     driver.wait_count(EFFECT, 1).await?;
 
     driver.press_nth(SHOW_FX_TO, 0).await?;
-    driver.wait_count(EFFECT_COLUMN, 1).await?;
+    driver.wait_count(EFFECT_COLUMN, 2).await?;
 
-    driver.wait_count(IN_CHAIN, 1).await?;
-    driver.wait_count(POWER, 2).await?;
+    driver.wait_count(IN_CHAIN, 3).await?;
+    driver.wait_count(POWER, 3).await?;
 
     driver.snapshot("routing-effect-slot").await?;
 
+    let carried = format!("{EFFECT} [data-test='routing-in-chain']");
+
     ensure!(
-        driver.find_one_by(IN_CHAIN).await?.pressed().await?,
+        driver.find_one_by(&carried).await?.pressed().await?,
         "an effect came up already taken out of the chain it is in"
     );
 
-    driver.press_nth(IN_CHAIN, 0).await?;
+    driver.press_nth(&carried, 0).await?;
 
     driver
         .wait_until("the effect to be taken out of its chain", async || {
-            Ok(!driver.find_one_by(IN_CHAIN).await?.pressed().await?)
+            Ok(!driver.find_one_by(&carried).await?.pressed().await?)
         })
         .await?;
 
     driver.press_nth(POWER, 0).await?;
 
     driver
-        .wait_count("[data-test='routing-line'] run-band.effect.bypassed", 2)
+        .wait_count("[data-test='routing-line'] run-band.effect.bypassed", 3)
         .await?;
 
     driver.reload().await?;
 
     driver
-        .wait_count("[data-test='routing-line'] run-band.effect.bypassed", 2)
+        .wait_count("[data-test='routing-line'] run-band.effect.bypassed", 3)
         .await?;
 
     driver
         .wait_until("the effect to come back out of its chain", async || {
-            Ok(!driver.find_one_by(IN_CHAIN).await?.pressed().await?)
+            Ok(!driver.find_one_by(&carried).await?.pressed().await?)
         })
         .await?;
 

@@ -1,8 +1,9 @@
 //! Moving a control the server was only told the *name* of.
 
 use api::{
-    ChainHost, ChannelMap, ControlAddress, ControlTarget, Direction, GlobalControl, PluginControl,
-    PortId, RouteAddress, Sidechain, StripControl, TrackControl, TrackTarget, crossing,
+    ChainHost, ChannelMap, ControlAddress, ControlTarget, Direction, GlobalControl, Insertion,
+    PluginControl, PluginKey, PortId, RouteAddress, StripControl, TrackControl, TrackTarget,
+    crossing,
 };
 
 use super::SharedState;
@@ -247,29 +248,38 @@ impl SharedState<'_> {
                 self.set_port_output_channels(source, port, channels)
             }
             RouteAddress::Key {
-                host, plugin, port, ..
+                host,
+                plugin,
+                input,
+                port,
+                ..
             } => {
                 let insertion = self
                     .plugins()
                     .lock()
                     .get(&host)
                     .and_then(|c| c.iter().find(|p| p.id == plugin))
-                    .map(|p| p.sidechain.insertion);
+                    .map(|p| {
+                        p.keys
+                            .iter()
+                            .find(|key| key.input == input)
+                            .map_or(Insertion::PostFader, |key| key.insertion)
+                    });
 
                 let Some(insertion) = insertion else {
                     return;
                 };
 
-                let sidechain = if channels
+                let key = if channels
                     .resolve(widths.0, widths.1)
                     .is_empty(widths.0, widths.1)
                 {
-                    Sidechain::NONE
+                    PluginKey::new(input, PortId::EMPTY, insertion, channels)
                 } else {
-                    Sidechain::new(port, insertion, channels)
+                    PluginKey::new(input, port, insertion, channels)
                 };
 
-                self.set_plugin_sidechain(host, plugin, sidechain)
+                self.set_plugin_key(host, plugin, key)
             }
             RouteAddress::Tap {
                 host,
@@ -328,7 +338,11 @@ impl SharedState<'_> {
                 Some((map, widths))
             }
             RouteAddress::Key {
-                host, plugin, port, ..
+                host,
+                plugin,
+                input,
+                port,
+                ..
             } => {
                 let width = self.chain_width(host)?;
                 let source = self.ports().lock().get(&port)?.kind.channels();
@@ -337,10 +351,13 @@ impl SharedState<'_> {
                 let plugins = self.plugins().lock();
                 let plugin = plugins.get(&host)?.iter().find(|p| p.id == plugin)?;
 
-                let map = if plugin.sidechain.port == port {
-                    plugin.sidechain.channels.resolve(widths.0, widths.1)
-                } else {
-                    ChannelMap::NONE
+                let map = match plugin
+                    .keys
+                    .iter()
+                    .find(|key| key.input == input && key.port == port)
+                {
+                    Some(key) => key.channels.resolve(widths.0, widths.1),
+                    None => ChannelMap::NONE,
                 };
 
                 Some((map, widths))

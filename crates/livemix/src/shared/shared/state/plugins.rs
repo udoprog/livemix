@@ -9,9 +9,8 @@ pub struct Plugin {
     pub(crate) order: u32,
     pub(crate) enabled: bool,
     settings: BTreeMap<ConfigKey, Value>,
-    pub(crate) sidechain: Sidechain,
-    pub(crate) output: u8,
-    pub(crate) in_chain: bool,
+    pub(crate) keys: Vec<PluginKey>,
+    pub(crate) ports: ChainPorts,
     pub(crate) taps: Vec<PluginTap>,
     pub(crate) levels: Arc<AtomicPluginLevels>,
     pub(crate) meters: Arc<AtomicPluginMeters>,
@@ -28,9 +27,8 @@ impl Plugin {
             order,
             true,
             BTreeMap::new(),
-            Sidechain::NONE,
-            dsp::OUTPUT_MAIN as u8,
-            true,
+            Vec::new(),
+            ChainPorts::DEFAULT,
             Vec::new(),
         )
     }
@@ -44,9 +42,8 @@ impl Plugin {
             order: self.order,
             enabled: self.enabled,
             settings: self.settings.clone(),
-            sidechain: self.sidechain,
-            output: self.output,
-            in_chain: self.in_chain,
+            keys: self.keys.clone(),
+            ports: self.ports,
             taps: self.taps.clone(),
             levels: AtomicPluginLevels::shared(),
             meters: AtomicPluginMeters::shared(),
@@ -63,9 +60,8 @@ impl Plugin {
         order: u32,
         enabled: bool,
         mut settings: BTreeMap<ConfigKey, Value>,
-        sidechain: Sidechain,
-        output: u8,
-        in_chain: bool,
+        mut keys: Vec<PluginKey>,
+        ports: ChainPorts,
         mut taps: Vec<PluginTap>,
     ) -> Self {
         let descriptor = dsp::descriptor(kind);
@@ -86,12 +82,9 @@ impl Plugin {
         settings.retain(|key, _| descriptor.params.iter().any(|param| key.matches(param.key)));
 
         taps.retain(|tap| descriptor.has_output(tap.output as usize));
+        keys.retain(|key| key.is_keyed() && (key.input as usize) < descriptor.inputs.len());
 
-        let output = if descriptor.has_output(output as usize) {
-            output
-        } else {
-            dsp::OUTPUT_MAIN as u8
-        };
+        let ports = ports.trim(descriptor.inputs.len(), descriptor.outputs.len());
 
         Self {
             id,
@@ -100,9 +93,8 @@ impl Plugin {
             order,
             enabled,
             settings,
-            sidechain,
-            output,
-            in_chain,
+            keys,
+            ports,
             taps,
             levels: AtomicPluginLevels::shared(),
             meters: AtomicPluginMeters::shared(),
@@ -389,7 +381,9 @@ impl<'a> SharedState<'a> {
                         return;
                     };
 
-                    plugin.sidechain = keyable(to, plugin.sidechain);
+                    plugin
+                        .keys
+                        .retain(|key| keyable(to, key.source()).is_keyed());
                     plugin.taps.retain(|tap| tappable(to, *tap));
 
                     let destination = plugins.entry(to).or_default();
@@ -414,7 +408,7 @@ impl<'a> SharedState<'a> {
                     };
 
                     let mut copy = original.duplicate(copy_id);
-                    copy.sidechain = keyable(to, copy.sidechain);
+                    copy.keys.retain(|key| keyable(to, key.source()).is_keyed());
                     copy.taps.retain(|tap| tappable(to, *tap));
 
                     let destination = plugins.entry(to).or_default();
@@ -454,15 +448,65 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::PluginsChanged(host));
     }
 
-    /// Key a plugin's detector off another port, or off its own input again.
-    pub(crate) fn set_plugin_sidechain(
+    /// **Read one of a plugin's inputs off another port, or off the chain
+    /// again.** Keying an input takes it off the chain in the same move, since
+    /// the chain wins wherever it is joined and a key that changed nothing would
+    /// be a switch thrown twice for one decision.
+    pub(crate) fn set_plugin_key(&self, host: ChainHost, plugin_id: PluginId, key: PluginKey) {
+        let source = keyable(host, key.source());
+
+        let key = PluginKey::new(key.input, source.port, source.insertion, source.channels);
+
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(plugin) = plugins
+                .get_mut(&host)
+                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
+            else {
+                return;
+            };
+
+            if usize::from(key.input) >= dsp::descriptor(plugin.kind).inputs.len() {
+                return;
+            }
+
+            let standing = plugin.keys.iter().position(|k| k.input == key.input);
+
+            let joined = !key.is_keyed();
+
+            let ports = plugin
+                .ports
+                .join(Direction::Input, usize::from(key.input), joined);
+
+            let moved = plugin.ports != ports;
+            plugin.ports = ports;
+
+            match (standing, key.is_keyed()) {
+                (Some(index), true) if plugin.keys[index] == key && !moved => return,
+                (Some(index), true) => plugin.keys[index] = key,
+                (Some(index), false) => {
+                    plugin.keys.remove(index);
+                }
+                (None, true) => plugin.keys.push(key),
+                (None, false) if !moved => return,
+                (None, false) => {}
+            }
+        }
+
+        self.notify(ClientEvent::PluginsChanged(host));
+    }
+
+    /// Join one of a plugin's own ports to the chain it stands in, or take it
+    /// off.
+    pub(crate) fn set_plugin_chain_port(
         &self,
         host: ChainHost,
         plugin_id: PluginId,
-        sidechain: Sidechain,
+        side: Direction,
+        index: u8,
+        joined: bool,
     ) {
-        let sidechain = keyable(host, sidechain);
-
         {
             let mut plugins = self.inner.plugins.lock();
 
@@ -473,63 +517,24 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            if dsp::descriptor(plugin.kind).inputs.len() <= dsp::INPUT_SIDECHAIN {
-                return;
-            }
+            let descriptor = dsp::descriptor(plugin.kind);
 
-            if plugin.sidechain == sidechain {
-                return;
-            }
-
-            plugin.sidechain = sidechain;
-        }
-
-        self.notify(ClientEvent::PluginsChanged(host));
-    }
-
-    /// Choose which of a plugin's outputs carries on down the chain it sits in.
-    pub(crate) fn set_plugin_output(&self, host: ChainHost, plugin_id: PluginId, output: u8) {
-        {
-            let mut plugins = self.inner.plugins.lock();
-
-            let Some(plugin) = plugins
-                .get_mut(&host)
-                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
-            else {
-                return;
+            let declared = match side {
+                Direction::Input => descriptor.inputs.len(),
+                Direction::Output => descriptor.outputs.len(),
             };
 
-            if !dsp::descriptor(plugin.kind).has_output(output as usize) {
+            if usize::from(index) >= declared {
                 return;
             }
 
-            if plugin.output == output {
+            let ports = plugin.ports.join(side, usize::from(index), joined);
+
+            if plugin.ports == ports {
                 return;
             }
 
-            plugin.output = output;
-        }
-
-        self.notify(ClientEvent::PluginsChanged(host));
-    }
-
-    /// Say whether the chain carries on with what one plugin produced.
-    pub(crate) fn set_plugin_in_chain(&self, host: ChainHost, plugin_id: PluginId, in_chain: bool) {
-        {
-            let mut plugins = self.inner.plugins.lock();
-
-            let Some(plugin) = plugins
-                .get_mut(&host)
-                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
-            else {
-                return;
-            };
-
-            if plugin.in_chain == in_chain {
-                return;
-            }
-
-            plugin.in_chain = in_chain;
+            plugin.ports = ports;
         }
 
         self.notify(ClientEvent::PluginsChanged(host));

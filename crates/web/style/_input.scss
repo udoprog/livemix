@@ -593,10 +593,6 @@ toggle.toggle-field {
     cursor: default;
 }
 
-toggle.segmented-item:not(:last-child) {
-    border-right-width: 0;
-}
-
 .btn.value-select {
     --body-tap: 1.5em;
 

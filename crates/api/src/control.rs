@@ -375,6 +375,7 @@ pub enum RouteAddress {
     Key {
         host: ChainHost,
         plugin: PluginId,
+        input: u8,
         port: PortId,
         from: Option<usize>,
         to: Option<usize>,
@@ -465,12 +466,13 @@ impl fmt::Display for RouteAddress {
             RouteAddress::Key {
                 host,
                 plugin,
+                input,
                 port,
                 from,
                 to,
             } => write!(
                 f,
-                "key:{}:{plugin}:{port}:{}:{}",
+                "key:{}:{plugin}:{input}:{port}:{}:{}",
                 host_of(host),
                 channel_of(from),
                 channel_of(to)
@@ -549,13 +551,14 @@ impl FromStr for RouteAddress {
                 }
             }
             "key" => {
-                let [_, kind, host, plugin, port, from, to] = parts.as_slice() else {
+                let [_, kind, host, plugin, input, port, from, to] = parts.as_slice() else {
                     return Err(ParseControlError);
                 };
 
                 RouteAddress::Key {
                     host: host_from(&format!("{kind}:{host}"))?,
                     plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
+                    input: input.parse().map_err(|_| ParseControlError)?,
                     port: PortId::new(id(port).ok_or(ParseControlError)?),
                     from: channel_from(from)?,
                     to: channel_from(to)?,
@@ -824,6 +827,7 @@ mod tests {
                 route: RouteAddress::Key {
                     host: ChainHost::Port { id: PortId::new(2) },
                     plugin: PluginId::new(7),
+                    input: 1,
                     port: PortId::new(9),
                     from: None,
                     to: Some(1),

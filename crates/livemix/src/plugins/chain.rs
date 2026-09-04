@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use api::{ChainHost, Insertion, PluginId, PluginKind, PluginTap, Sidechain, Value};
+use api::{
+    ChainHost, ChainPorts, Direction, Insertion, PluginId, PluginKey, PluginKind, PluginTap,
+    Sidechain, Value,
+};
 
 use crate::audio_math as math;
 use crate::meter::PeakMeter;
@@ -22,9 +25,8 @@ struct Slot {
     enabled: bool,
     engaged: GainSmoother,
     plugin: Box<dyn Plugin>,
-    sidechain: Sidechain,
-    output: u8,
-    in_chain: bool,
+    keys: Vec<PluginKey>,
+    ports: ChainPorts,
     taps: Vec<PluginTap>,
     settings: BTreeMap<ConfigKey, Value>,
     configured: bool,
@@ -42,9 +44,8 @@ impl Slot {
         id: PluginId,
         kind: PluginKind,
         enabled: bool,
-        sidechain: Sidechain,
-        output: u8,
-        in_chain: bool,
+        keys: Vec<PluginKey>,
+        ports: ChainPorts,
         taps: Vec<PluginTap>,
         settings: BTreeMap<ConfigKey, Value>,
         levels: Arc<AtomicPluginLevels>,
@@ -55,9 +56,8 @@ impl Slot {
             id,
             kind,
             enabled,
-            sidechain,
-            output,
-            in_chain,
+            keys,
+            ports,
             taps,
             engaged: GainSmoother::new(if enabled { 1.0 } else { 0.0 }),
             plugin: super::instantiate(kind),
@@ -70,6 +70,18 @@ impl Slot {
             spectrum_cell,
             spectrum: None,
         }
+    }
+
+    /// What one of this slot's inputs reads off a strip, where it reads off one
+    /// at all.
+    #[inline]
+    fn key(&self, input: usize) -> Option<Sidechain> {
+        let input = u8::try_from(input).ok()?;
+
+        self.keys
+            .iter()
+            .find(|key| key.input == input)
+            .map(|key| key.source())
     }
 
     /// Whether this slot is anywhere in circuit, including part-way through
@@ -179,25 +191,32 @@ impl Chain {
     /// Every link this chain's plugins are keyed by.
     #[inline]
     pub(crate) fn sidechain_sources(&self) -> impl Iterator<Item = Sidechain> + '_ {
-        self.slots.iter().map(|slot| slot.sidechain)
+        self.slots
+            .iter()
+            .flat_map(|slot| slot.keys.iter().map(|key| key.source()))
     }
 
     /// Every output of this chain's plugins that has to be rendered for the
-    /// chain's own sake, which is one a slot is pointed at.
+    /// chain's own sake, which is every one joined to it beyond the main
+    /// output: the main output is the block the plugin works in place, where a
+    /// joined output beyond it is only ever read back out of a scratch.
     #[inline]
     pub(crate) fn chain_outputs(
         &self,
         host: ChainHost,
     ) -> impl Iterator<Item = (ChainHost, PluginId, u8)> + '_ {
-        self.slots
-            .iter()
-            .filter(|slot| slot.output as usize != dsp::OUTPUT_MAIN)
-            .map(move |slot| (host, slot.id, slot.output))
+        self.slots.iter().flat_map(move |slot| {
+            (dsp::OUTPUT_MAIN + 1..dsp::MAX_OUTPUTS)
+                .filter(move |output| slot.ports.joined(Direction::Output, *output))
+                .map(move |output| (host, slot.id, output as u8))
+        })
     }
 
     /// Every output of this chain's plugins that has to be rendered because a
     /// view is *reading* it: a meter beside an output's name reads only what is
-    /// rendered, so a view showing a plugin's outputs asks for all of them.
+    /// rendered, so a view showing a plugin's outputs asks for all of them --
+    /// the main output included, since what the chain carries away is now a sum
+    /// rather than any one output of the plugin that made it.
     #[inline]
     pub(crate) fn watched_outputs<'a>(
         &'a self,
@@ -208,7 +227,7 @@ impl Chain {
             .iter()
             .filter(move |slot| wanted(slot.id))
             .flat_map(move |slot| {
-                (dsp::OUTPUT_MAIN + 1..dsp::descriptor(slot.kind).outputs.len())
+                (0..dsp::descriptor(slot.kind).outputs.len())
                     .map(move |output| (host, slot.id, output as u8))
             })
     }
@@ -265,7 +284,10 @@ impl Chain {
 
             let crossfading = start != 1.0 || end != 1.0;
 
-            if crossfading || !slot.in_chain {
+            let straight = slot.ports.joined(Direction::Input, dsp::INPUT_AUDIO)
+                && slot.ports.outputs == ChainPorts::DEFAULT.outputs;
+
+            if crossfading || !straight {
                 bypass.capture(audio);
             }
 
@@ -275,9 +297,26 @@ impl Chain {
                 taps.outs(host, slot.id, audio.channels(), ctx.frames)
             };
 
-            let aux = match sidechains.signal(slot.sidechain) {
-                Some(signal) => Aux::keyed(signal),
-                None => Aux::default(),
+            if !slot.ports.joined(Direction::Input, dsp::INPUT_AUDIO) {
+                match slot
+                    .key(dsp::INPUT_AUDIO)
+                    .and_then(|k| sidechains.signal(k))
+                {
+                    Some(signal) => audio.take_signal(&signal),
+                    None => audio.silence(),
+                }
+            }
+
+            let aux = if slot.ports.joined(Direction::Input, dsp::INPUT_SIDECHAIN) {
+                Aux::default()
+            } else {
+                match slot
+                    .key(dsp::INPUT_SIDECHAIN)
+                    .and_then(|k| sidechains.signal(k))
+                {
+                    Some(signal) => Aux::keyed(signal),
+                    None => Aux::silent(),
+                }
             };
 
             let mut levels = Levels::default();
@@ -299,21 +338,23 @@ impl Chain {
                 }
             }
 
-            if slot.output as usize != dsp::OUTPUT_MAIN
-                && let Some(source) = outs.get(slot.output as usize)
-            {
-                for channel in 0..audio.channels() {
-                    let Some(from) = source.get(channel) else {
-                        continue;
-                    };
+            let mut carried = slot.ports.joined(Direction::Output, dsp::OUTPUT_MAIN);
 
-                    let Some(to) = audio.get_mut(channel) else {
-                        continue;
-                    };
-
-                    let len = to.len().min(from.len());
-                    to[..len].copy_from_slice(&from[..len]);
+            for output in dsp::OUTPUT_MAIN + 1..dsp::MAX_OUTPUTS {
+                if !slot.ports.joined(Direction::Output, output) {
+                    continue;
                 }
+
+                let Some(source) = outs.get(output) else {
+                    continue;
+                };
+
+                match carried {
+                    true => audio.add_from(source),
+                    false => audio.copy_from(source),
+                }
+
+                carried = true;
             }
 
             if crossfading {
@@ -379,7 +420,7 @@ impl Chain {
                 );
             }
 
-            if !slot.in_chain {
+            if !carried {
                 bypass.restore(audio);
             }
 
@@ -418,9 +459,8 @@ impl Chain {
                     want.id,
                     want.kind,
                     want.enabled,
-                    want.sidechain,
-                    want.output,
-                    want.in_chain,
+                    want.keys.clone(),
+                    want.ports,
                     want.taps.clone(),
                     want.settings.clone(),
                     want.levels.clone(),
@@ -434,9 +474,9 @@ impl Chain {
             }
 
             slot.enabled = want.enabled;
-            slot.sidechain = want.sidechain;
-            slot.output = want.output;
-            slot.in_chain = want.in_chain;
+            slot.keys.clear();
+            slot.keys.extend_from_slice(&want.keys);
+            slot.ports = want.ports;
             slot.taps.clear();
             slot.taps.extend_from_slice(&want.taps);
             slot.engaged
@@ -468,9 +508,8 @@ struct Wanted {
     id: PluginId,
     kind: PluginKind,
     enabled: bool,
-    sidechain: Sidechain,
-    output: u8,
-    in_chain: bool,
+    keys: Vec<PluginKey>,
+    ports: ChainPorts,
     taps: Vec<PluginTap>,
     settings: BTreeMap<ConfigKey, Value>,
     levels: Arc<AtomicPluginLevels>,
@@ -552,9 +591,8 @@ impl Inserts {
                     id: p.id,
                     kind: p.kind,
                     enabled: p.enabled,
-                    sidechain: p.sidechain,
-                    output: p.output,
-                    in_chain: p.in_chain,
+                    keys: p.keys.clone(),
+                    ports: p.ports,
                     meters: p.meters.clone(),
                     taps: p.taps.clone(),
                     settings: p
@@ -604,7 +642,7 @@ impl Inserts {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{PluginId, PluginKind, Sidechain, Value};
+    use api::{ChainPorts, PluginId, PluginKind, Value};
 
     use crate::shared::{AtomicPluginLevels, AtomicPluginMeters, AtomicSpectrum};
 
@@ -616,9 +654,8 @@ mod tests {
             id,
             PluginKind::Eq,
             true,
-            Sidechain::NONE,
-            dsp::OUTPUT_MAIN as u8,
-            true,
+            Vec::new(),
+            ChainPorts::DEFAULT,
             Vec::new(),
             BTreeMap::new(),
             AtomicPluginLevels::shared(),

@@ -394,11 +394,16 @@ fn check_classes(root: &Path) -> Result<()> {
         println!("{at}: {class} is written and nothing styles it");
     }
 
+    for (selector, at) in &report.dead {
+        println!("{at}: {selector} is a rule and nothing writes it");
+    }
+
     if !report.is_clean() {
         bail!(
-            "{} classes nothing accounts for. Give one a rule, an entry on the allowance \
-             list with a reason, or delete it.",
-            report.unaccounted.len()
+            "{} classes nothing accounts for and {} rules nothing writes. Give one a rule \
+             or a writer, an entry on the allowance list with a reason, or delete it.",
+            report.unaccounted.len(),
+            report.dead.len()
         );
     }
 

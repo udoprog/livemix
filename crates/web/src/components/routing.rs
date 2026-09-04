@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::{
-    BusId, ChainHost, ChannelMap, ControllerId, Direction, GlobalId, GraphLinkId, GraphNode,
-    GraphPort, Kind, PluginId, PluginKind, PluginTap, PortId, Rule, Sidechain, Signal, Style,
+    BusId, ChainHost, ChainPorts, ChannelMap, ControllerId, Direction, GlobalId, GraphLinkId,
+    GraphNode, GraphPort, Insertion, Kind, PluginId, PluginKey, PluginKind, PluginTap, PortId,
+    Rule, Signal, Style,
 };
 use musli_web::web03::prelude::*;
 
@@ -49,6 +50,7 @@ pub(crate) enum Cell {
     Key {
         host: ChainHost,
         plugin: PluginId,
+        input: u8,
         port: PortId,
         from: Option<usize>,
         to: Option<usize>,
@@ -95,7 +97,7 @@ pub(crate) enum End {
     Port(PortId),
     Bus(BusId),
     Out(ChainHost, PluginId, u8),
-    Key(ChainHost, PluginId),
+    In(ChainHost, PluginId, u8),
     Graph(Endpoints),
 }
 
@@ -106,7 +108,7 @@ impl End {
         match self {
             End::Port(_) => "arrow-right-end-on-rectangle",
             End::Bus(_) => "rectangle-stack",
-            End::Out(..) | End::Key(..) => "puzzle-piece",
+            End::Out(..) | End::In(..) => "puzzle-piece",
             End::Graph(_) => "cpu-chip",
         }
     }
@@ -144,9 +146,10 @@ struct Slot {
     plugin: PluginId,
     kind: PluginKind,
     enabled: bool,
-    in_chain: bool,
+    side: Direction,
+    index: u8,
+    joined: bool,
     post_fader: bool,
-    controls: bool,
 }
 
 /// What kind of thing a run is about. Drawn nowhere; it is what a browser test
@@ -260,12 +263,13 @@ impl Crossing {
                 from: a,
                 to: b,
             }),
-            (End::Port(port), End::Key(host, _)) if host == (ChainHost::Port { id: port }) => {
+            (End::Port(port), End::In(host, ..)) if host == (ChainHost::Port { id: port }) => {
                 Self::Void("routing-void-key")
             }
-            (End::Port(port), End::Key(host, plugin)) => Self::Route(Cell::Key {
+            (End::Port(port), End::In(host, plugin, input)) => Self::Route(Cell::Key {
                 host,
                 plugin,
+                input,
                 port,
                 from: a,
                 to: b,
@@ -382,7 +386,7 @@ fn end_name(global: &Global, end: End) -> Option<String> {
         End::Port(id) => global.ports().borrow().get(&id).map(|p| p.name.clone()),
         End::Bus(id) => global.buses().borrow().get(&id).map(|b| b.name.clone()),
         End::Graph(row) => published_name(global, row),
-        End::Out(..) | End::Key(..) => None,
+        End::Out(..) | End::In(..) => None,
     }
 }
 
@@ -482,9 +486,9 @@ struct Effect {
     kind: PluginKind,
     host_name: String,
     width: usize,
-    sidechain: Sidechain,
+    keys: Vec<PluginKey>,
     taps: Vec<PluginTap>,
-    in_chain: bool,
+    ports: ChainPorts,
     enabled: bool,
     post_fader: bool,
 }
@@ -513,14 +517,17 @@ fn tap_delivery(effect: &Effect, output: u8, port: PortId, width: usize) -> Chan
     }
 }
 
-/// What one effect's detector actually reads from one port, which is nothing at
-/// all unless it is keyed off that port.
-fn key_delivery(effect: &Effect, port: PortId, width: usize) -> ChannelMap {
-    if effect.sidechain.port != port {
-        return ChannelMap::NONE;
+/// What one of an effect's inputs actually reads from one port, which is
+/// nothing at all unless it is keyed off that port.
+fn key_delivery(effect: &Effect, input: u8, port: PortId, width: usize) -> ChannelMap {
+    match effect
+        .keys
+        .iter()
+        .find(|key| key.input == input && key.port == port)
+    {
+        Some(key) => key.channels.resolve(width, effect.width),
+        None => ChannelMap::NONE,
     }
-
-    effect.sidechain.channels.resolve(width, effect.width)
 }
 
 /// **A crossing, as an address that can be stored and learned.**
@@ -563,12 +570,14 @@ impl Cell {
             Cell::Key {
                 host,
                 plugin,
+                input,
                 port,
                 from,
                 to,
             } => api::RouteAddress::Key {
                 host,
                 plugin,
+                input,
                 port,
                 from,
                 to,
@@ -629,7 +638,11 @@ fn route_delivery(
             ))
         }
         api::RouteAddress::Key {
-            host, plugin, port, ..
+            host,
+            plugin,
+            input,
+            port,
+            ..
         } => {
             let width = chain_width(&ports, &buses, host)?;
             let source = ports.get(&port)?.kind.channels();
@@ -637,10 +650,12 @@ fn route_delivery(
             let plugins = global.plugins().borrow();
             let effect = plugins.chain(host).iter().find(|p| p.id == plugin)?;
 
-            let map = if effect.sidechain.port == port {
-                effect.sidechain.channels.resolve(source, width)
-            } else {
-                ChannelMap::NONE
+            let map = match effect
+                .key(usize::from(input))
+                .filter(|key| key.port == port)
+            {
+                Some(key) => key.channels.resolve(source, width),
+                None => ChannelMap::NONE,
             };
 
             Some((map, (source, width)))
@@ -785,7 +800,11 @@ pub(crate) fn write_route(
             global.set_port_output_channels(source, port, channels)
         }
         api::RouteAddress::Key {
-            host, plugin, port, ..
+            host,
+            plugin,
+            input,
+            port,
+            ..
         } => {
             let insertion = global
                 .plugins()
@@ -793,7 +812,10 @@ pub(crate) fn write_route(
                 .chain(host)
                 .iter()
                 .find(|p| p.id == plugin)
-                .map(|p| p.sidechain.insertion)?;
+                .map(|p| {
+                    p.key(usize::from(input))
+                        .map_or(Insertion::PostFader, |key| key.insertion)
+                })?;
 
             let channels = if map != ChannelMap::NONE {
                 channels
@@ -803,16 +825,16 @@ pub(crate) fn write_route(
                 ChannelMap::NONE.crossed(from, to, widths, true)
             };
 
-            let sidechain = if channels
+            let key = if channels
                 .resolve(widths.0, widths.1)
                 .is_empty(widths.0, widths.1)
             {
-                Sidechain::NONE
+                PluginKey::new(input, PortId::EMPTY, insertion, channels)
             } else {
-                Sidechain::new(port, insertion, channels)
+                PluginKey::new(input, port, insertion, channels)
             };
 
-            global.set_plugin_sidechain(host, plugin, sidechain)
+            global.set_plugin_key(host, plugin, key)
         }
         api::RouteAddress::Tap {
             host,
@@ -904,7 +926,7 @@ pub(crate) enum Msg {
     Widen(RoutingAxis),
     OnlyEffect(ChainHost, PluginId),
     Toggle(Cell),
-    ToggleInChain(ChainHost, PluginId),
+    ToggleChainPort(ChainHost, PluginId, Direction, u8),
     TogglePluginEnabled(ChainHost, PluginId),
     ShowEffect(ChainHost, PluginId),
     ToggleKind(RoutingAxis, RoutingKind),
@@ -1098,7 +1120,7 @@ impl Component for Routing {
                         }
                     }
                     End::Bus(id) => self.global.remove_bus(id),
-                    End::Out(..) | End::Key(..) | End::Graph(..) => {}
+                    End::Out(..) | End::In(..) | End::Graph(..) => {}
                 }
 
                 self.line_at = None;
@@ -1155,13 +1177,15 @@ impl Component for Routing {
                 self.open_windows.open_at(host, plugin);
                 false
             }
-            Msg::ToggleInChain(host, plugin) => {
+            Msg::ToggleChainPort(host, plugin, side, index) => {
                 let Some(effect) = self.effect_of(host, plugin) else {
                     return false;
                 };
 
+                let joined = effect.ports.joined(side, usize::from(index));
+
                 self.global
-                    .set_plugin_in_chain(host, plugin, !effect.in_chain);
+                    .set_plugin_chain_port(host, plugin, side, index, !joined);
                 true
             }
             Msg::TogglePluginEnabled(host, plugin) => {
@@ -1712,88 +1736,71 @@ impl Routing {
         })
     }
 
-    /// What one effect contributes to one axis: its outputs on the way out, its
-    /// detector on the way in.
+    /// What one effect contributes to one axis: every output it declares on the
+    /// way out, and every input on the way in. A port the chain does not run
+    /// through is wired here or it is wired nowhere, so all of them stand on the
+    /// matrix rather than the detector alone.
     fn effect_lines(&self, effect: &Effect, axis: RoutingAxis) -> Vec<Line> {
         let opened = self.opened(Opened::Channels { host: effect.host }) && effect.width > 1;
         let channels = if opened { effect.width } else { 1 };
 
-        let slot = |controls| Slot {
-            host: effect.host,
-            plugin: effect.id,
-            kind: effect.kind,
-            enabled: effect.enabled,
-            in_chain: effect.in_chain,
-            post_fader: effect.post_fader,
-            controls,
-        };
+        let side = axis.desk().opposite();
 
         let named = |label: &str, channel: Option<usize>| match channel {
             Some(channel) => format!("{label} {}", effect.side(channel)),
             None => label.to_owned(),
         };
 
-        match axis {
-            RoutingAxis::To => {
-                let descriptor = dsp::descriptor(effect.kind);
+        let descriptor = dsp::descriptor(effect.kind);
 
-                if !descriptor.takes_sidechain() {
-                    return Vec::new();
+        let ports: Vec<&'static str> = match side {
+            Direction::Input => descriptor.inputs.iter().map(|input| input.name).collect(),
+            Direction::Output => descriptor.outputs.iter().map(|out| out.name).collect(),
+        };
+
+        ports
+            .into_iter()
+            .enumerate()
+            .flat_map(|(index, name)| {
+                let index = index as u8;
+                (0..channels).map(move |channel| (index, name, channel))
+            })
+            .map(|(index, name, channel)| {
+                let label = format!("{} {name}", effect.kind.tag());
+
+                let end = match side {
+                    Direction::Input => End::In(effect.host, effect.id, index),
+                    Direction::Output => End::Out(effect.host, effect.id, index),
+                };
+
+                let source = match side {
+                    Direction::Input => SampleSource::None,
+                    Direction::Output => SampleSource::PluginOut(effect.host, effect.id, index),
+                };
+
+                Line {
+                    end,
+                    side: None,
+                    controller: None,
+                    channel: opened.then_some(channel),
+                    width: effect.width,
+                    signal: Signal::Audio,
+                    control: false,
+                    label: named(&label, opened.then_some(channel)),
+                    source,
+                    slot: Some(Slot {
+                        host: effect.host,
+                        plugin: effect.id,
+                        kind: effect.kind,
+                        enabled: effect.enabled,
+                        side,
+                        index,
+                        joined: effect.ports.joined(side, usize::from(index)),
+                        post_fader: effect.post_fader,
+                    }),
                 }
-
-                let port = descriptor
-                    .inputs
-                    .get(dsp::INPUT_SIDECHAIN)
-                    .map_or("", |input| input.name);
-
-                (0..channels)
-                    .map(|channel| Line {
-                        end: End::Key(effect.host, effect.id),
-                        side: None,
-                        controller: None,
-                        channel: opened.then_some(channel),
-                        width: effect.width,
-                        signal: Signal::Audio,
-                        control: false,
-                        label: named(
-                            &format!("{} {port}", effect.kind.tag()),
-                            opened.then_some(channel),
-                        ),
-                        source: SampleSource::None,
-                        slot: Some(slot(false)),
-                    })
-                    .collect()
-            }
-            RoutingAxis::From => {
-                let outs = dsp::descriptor(effect.kind).outputs;
-
-                outs.iter()
-                    .enumerate()
-                    .flat_map(|(index, out)| {
-                        let output = index as u8;
-
-                        (0..channels).map(move |channel| (output, out, channel))
-                    })
-                    .map(|(output, out, channel)| {
-                        let label = format!("{} {}", effect.kind.tag(), out.name);
-
-                        Line {
-                            end: End::Out(effect.host, effect.id, output),
-                            side: None,
-                            controller: None,
-
-                            channel: opened.then_some(channel),
-                            width: effect.width,
-                            signal: Signal::Audio,
-                            control: false,
-                            label: named(&label, opened.then_some(channel)),
-                            source: SampleSource::PluginOut(effect.host, effect.id, output),
-                            slot: Some(slot(true)),
-                        }
-                    })
-                    .collect()
-            }
-        }
+            })
+            .collect()
     }
 
     /// Whether one channel's effects are on show.
@@ -1938,13 +1945,17 @@ impl Routing {
                 source.direct_delivery(port)
             }
             Cell::Key {
-                host, plugin, port, ..
+                host,
+                plugin,
+                input,
+                port,
+                ..
             } => {
                 let Some(effect) = effect(host, plugin) else {
                     return false;
                 };
 
-                key_delivery(effect, port, widths.0)
+                key_delivery(effect, input, port, widths.0)
             }
             Cell::Tap {
                 host,
@@ -2192,17 +2203,19 @@ impl Routing {
         }
     }
 
-    /// One effect's band: what it is, the presses that bypass it and take it
-    /// out of the chain, and a press on the band itself that opens its window.
+    /// One effect's band: what it is, the presses that bypass it and take the
+    /// port this line stands for out of the chain, and a press on the band
+    /// itself that opens its window.
     fn slot(&self, ctx: &Context<Self>, slot: Slot, label: &str) -> Html {
         let Slot {
             host,
             plugin,
             kind,
             enabled,
-            in_chain,
+            side,
+            index,
+            joined,
             post_fader,
-            controls,
         } = slot;
 
         let link = ctx.link();
@@ -2214,7 +2227,7 @@ impl Routing {
 
         let chain = link.callback(move |e: MouseEvent| {
             e.stop_propagation();
-            Msg::ToggleInChain(host, plugin)
+            Msg::ToggleChainPort(host, plugin, side, index)
         });
 
         let engaged = api::ControlAddress::Plugin {
@@ -2251,16 +2264,14 @@ impl Routing {
                     <icon name="power" />
                 </InlineToggle>
                 <span class="name run-effect-name">{label.to_owned()}</span>
-                if controls {
-                    <InlineToggle
-                        test="routing-in-chain"
-                        pressed={in_chain}
-                        title={self.l10n.text("routing-in-chain-hint")}
-                        onclick={chain}
-                    >
-                        <icon name={if in_chain { "link" } else { "arrow-turn-down-right" }} />
-                    </InlineToggle>
-                }
+                <InlineToggle
+                    test="routing-in-chain"
+                    pressed={joined}
+                    title={self.l10n.text("routing-in-chain-hint")}
+                    onclick={chain}
+                >
+                    <icon name={if joined { "link" } else { "arrow-turn-down-right" }} />
+                </InlineToggle>
             </run-band>
         }
     }
@@ -2310,7 +2321,7 @@ impl Routing {
 
         let owner = match end {
             End::Port(id) => controllers::owner(&self.global, id).map(|(id, _)| id),
-            End::Bus(..) | End::Out(..) | End::Key(..) | End::Graph(..) => None,
+            End::Bus(..) | End::Out(..) | End::In(..) | End::Graph(..) => None,
         };
 
         let removable = owner.is_none() && matches!(end, End::Port(_) | End::Bus(_));
@@ -2318,7 +2329,7 @@ impl Routing {
         let open_windows = self.open_windows.clone();
 
         let name = match end {
-            End::Out(host, plugin, _) | End::Key(host, plugin) => self
+            End::Out(host, plugin, _) | End::In(host, plugin, _) => self
                 .effect_of(host, plugin)
                 .map(|effect| self.effect_name(&effect)),
             End::Port(_) | End::Bus(_) | End::Graph(_) => end_name(&self.global, end),
@@ -2347,7 +2358,7 @@ impl Routing {
                     vec![Msg::LineMenu(None)]
                 })
             }
-            (End::Out(host, plugin, _) | End::Key(host, plugin), _) => {
+            (End::Out(host, plugin, _) | End::In(host, plugin, _), _) => {
                 link.batch_callback(move |_: MouseEvent| {
                     vec![Msg::ShowEffect(host, plugin), Msg::LineMenu(None)]
                 })
@@ -2369,7 +2380,7 @@ impl Routing {
         };
 
         let only_effect = match end {
-            End::Out(host, plugin, _) | End::Key(host, plugin) => {
+            End::Out(host, plugin, _) | End::In(host, plugin, _) => {
                 Some(link.batch_callback(move |_: MouseEvent| {
                     vec![Msg::OnlyEffect(host, plugin), Msg::LineMenu(None)]
                 }))
@@ -2397,7 +2408,7 @@ impl Routing {
                     )
                 })
             }
-            End::Bus(_) | End::Out(..) | End::Key(..) => None,
+            End::Bus(_) | End::Out(..) | End::In(..) => None,
         };
 
         let rules = rules.map(|(window, key)| {
@@ -2436,7 +2447,7 @@ impl Routing {
                     (onclick, watched)
                 })
             }
-            End::Port(_) | End::Bus(_) | End::Out(..) | End::Key(..) => None,
+            End::Port(_) | End::Bus(_) | End::Out(..) | End::In(..) => None,
         };
 
         let inspect = match end {
@@ -2447,7 +2458,7 @@ impl Routing {
                     vec![Msg::Inspect(rule.clone()), Msg::LineMenu(None)]
                 })
             }),
-            End::Port(_) | End::Bus(_) | End::Out(..) | End::Key(..) => None,
+            End::Port(_) | End::Bus(_) | End::Out(..) | End::In(..) => None,
         };
 
         html! {
@@ -2601,9 +2612,9 @@ impl Routing {
                     kind: plugin.kind,
                     host_name: host_name.clone(),
                     width,
-                    sidechain: plugin.sidechain,
+                    keys: plugin.keys.clone(),
                     taps: plugin.taps.clone(),
-                    in_chain: plugin.in_chain,
+                    ports: plugin.ports,
                     enabled: plugin.enabled,
                     post_fader: plugin.insertion.is_post_fader(),
                 });

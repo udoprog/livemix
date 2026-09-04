@@ -82,32 +82,23 @@
     }
 }
 
-.plugin-output {
-    font-size: $text-detail;
-
-    > .plugin-output-name {
-        flex: 0 0 auto;
-    }
-
-    > .segmented {
-        flex: 1 1 auto;
-        min-width: 0;
-    }
-}
-
-.plugin-outs {
+.plugin-ports {
     font-size: $text-detail;
 }
 
-.plugin-outs-name {
+.plugin-ports-name {
     color: $hint-color;
 }
 
-.plugin-out-row {
+.plugin-port-row {
     > channel {
         flex: 0 0 auto;
         min-width: $field-width-sm;
         max-width: $channel-max;
+    }
+
+    > inline-toggle {
+        flex: 0 0 auto;
     }
 
     > row {
@@ -115,16 +106,8 @@
     }
 }
 
-.plugin-out-chain {
-    display: inline-flex;
-    align-items: center;
-    gap: $text-gap-sm;
-    opacity: 0.7;
-    white-space: nowrap;
-
-}
-
-.chip.plugin-out-tap {
+.chip.plugin-out-tap,
+.chip.plugin-port-key {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;

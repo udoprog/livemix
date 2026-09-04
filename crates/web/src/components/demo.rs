@@ -43,7 +43,7 @@ use std::rc::Rc;
 
 use api::{
     ChainHost, Channel as ChannelLabel, Direction, GlobalId, Insertion, Kind, MeterLevels,
-    PluginId, PluginKind, Polarity, PortId, SampleTarget, Sidechain, Signal, Style,
+    PluginId, PluginKind, Polarity, PortId, SampleTarget, Signal, Style,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
@@ -347,9 +347,8 @@ fn effects_desk() -> Global {
                     order: n as u32,
                     enabled: true,
                     settings: BTreeMap::new(),
-                    sidechain: Sidechain::NONE,
-                    output: 0,
-                    in_chain: true,
+                    keys: Vec::new(),
+                    ports: api::ChainPorts::DEFAULT,
                     taps: Vec::new(),
                 },
             );

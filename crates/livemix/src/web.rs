@@ -1315,9 +1315,8 @@ async fn handler(
                 .settings()
                 .map(|(key, value)| (key.to_string(), value.clone()))
                 .collect(),
-            sidechain: p.sidechain,
-            output: p.output,
-            in_chain: p.in_chain,
+            keys: p.keys.clone(),
+            ports: p.ports,
             taps: p.taps.clone(),
         })
     }
@@ -1921,30 +1920,27 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::Request::SetPluginSidechain => {
-                let Some(request) = incoming.read::<api::SetPluginSidechainRequest>() else {
+            api::Request::SetPluginKey => {
+                let Some(request) = incoming.read::<api::SetPluginKeyRequest>() else {
                     return Ok(());
                 };
 
-                shared.set_plugin_sidechain(request.host, request.plugin_id, request.sidechain);
+                shared.set_plugin_key(request.host, request.plugin_id, request.key);
 
                 outgoing.write(api::Empty);
             }
-            api::Request::SetPluginOutput => {
-                let Some(request) = incoming.read::<api::SetPluginOutputRequest>() else {
+            api::Request::SetPluginChainPort => {
+                let Some(request) = incoming.read::<api::SetPluginChainPortRequest>() else {
                     return Ok(());
                 };
 
-                shared.set_plugin_output(request.host, request.plugin_id, request.output);
-
-                outgoing.write(api::Empty);
-            }
-            api::Request::SetPluginInChain => {
-                let Some(request) = incoming.read::<api::SetPluginInChainRequest>() else {
-                    return Ok(());
-                };
-
-                shared.set_plugin_in_chain(request.host, request.plugin_id, request.in_chain);
+                shared.set_plugin_chain_port(
+                    request.host,
+                    request.plugin_id,
+                    request.side,
+                    request.index,
+                    request.joined,
+                );
 
                 outgoing.write(api::Empty);
             }

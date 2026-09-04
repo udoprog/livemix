@@ -1486,12 +1486,7 @@ fn a_key_from_a_port_that_never_runs_is_silence() {
     settle(&mut keyed);
 
     let mut internal = build();
-    internal.attach_builtin(
-        Target::Input(0),
-        PluginKind::Compressor,
-        config,
-        api::Sidechain::NONE,
-    );
+    internal.attach_builtin(Target::Input(0), PluginKind::Compressor, config, Vec::new());
     internal.feed(0, &programme);
     settle(&mut internal);
 
@@ -2072,6 +2067,106 @@ fn a_watched_output_reads_without_being_routed() {
     );
 }
 
+/// **More than one output joined to the chain is the sum of them.** Read against
+/// each output carried on its own, so the claim is arithmetic rather than a
+/// number somebody wrote down.
+#[test]
+fn several_outputs_joined_to_the_chain_are_summed() {
+    use api::PluginKind;
+
+    let build = || {
+        Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build()
+    };
+
+    let programme = ramp_block(64);
+    let config = plugin_settings(&[("mix", 100.0)]);
+
+    let carrying = |outputs: &[u8]| {
+        let mut rig = build();
+        rig.carry_builtin(
+            Target::Input(0),
+            PluginKind::Reverb,
+            config.clone(),
+            outputs.to_vec(),
+        );
+        rig.feed(0, &programme);
+        settle(&mut rig);
+        rig.published(0, 0).to_vec()
+    };
+
+    let wet = carrying(&[dsp::OUTPUT_MAIN as u8]);
+    let dry = carrying(&[dsp::OUTPUT_DRY as u8]);
+    let both = carrying(&[dsp::OUTPUT_MAIN as u8, dsp::OUTPUT_DRY as u8]);
+
+    assert_eq!(dry, programme, "the dry output is what arrived");
+
+    for (index, ((both, wet), dry)) in both.iter().zip(&wet).zip(&dry).enumerate() {
+        assert!(
+            (both - (wet + dry)).abs() < 1e-6,
+            "frame {index}: two outputs joined gave {both}, not {wet} + {dry}"
+        );
+    }
+}
+
+/// **An input taken off the chain is not fed by it**, and with nothing routed
+/// into it the plugin works silence -- so a slot fed by nothing and carrying its
+/// main output leaves the strip silent rather than untouched. Untouched is what
+/// taking the *output* off the chain says, and the two must not read alike.
+#[test]
+fn an_input_off_the_chain_is_fed_nothing() {
+    use api::PluginKind;
+
+    let build = || {
+        Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build()
+    };
+
+    let programme = ramp_block(64);
+
+    let mut rig = build();
+    rig.place_builtin(
+        Target::Input(0),
+        PluginKind::Eq,
+        plugin_settings(&[]),
+        api::ChainPorts {
+            inputs: 0,
+            ..api::ChainPorts::DEFAULT
+        },
+    );
+    rig.feed(0, &programme);
+    settle(&mut rig);
+
+    assert!(
+        rig.published(0, 0).iter().all(|s| s.abs() < 1e-6),
+        "a slot fed by nothing carried something onward"
+    );
+
+    let mut fed = build();
+    fed.place_builtin(
+        Target::Input(0),
+        PluginKind::Eq,
+        plugin_settings(&[]),
+        api::ChainPorts::DEFAULT,
+    );
+    fed.feed(0, &programme);
+    settle(&mut fed);
+
+    assert_eq!(fed.published(0, 0), &programme[..]);
+}
+
 /// A slot the chain does not carry on with leaves the strip carrying what it was
 /// carrying, and still delivers everywhere it is tapped.
 #[test]
@@ -2098,7 +2193,6 @@ fn a_slot_out_of_the_chain_leaves_the_strip_alone_and_still_delivers() {
         Target::Input(0),
         PluginKind::Reverb,
         config.clone(),
-        dsp::OUTPUT_MAIN as u8,
         [(dsp::OUTPUT_DRY as u8, 1, ChannelMap::AUTO)],
     );
     sent.feed(0, &programme);

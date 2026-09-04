@@ -278,7 +278,7 @@ e2e::harness! {
         a_link_carries_where_it_is_tapped,
         the_matrix_makes_and_breaks_a_link(graph),
         the_matrix_taps_a_plugin_output_into_ports,
-        only_a_plugin_with_several_outputs_chooses_one,
+        every_port_of_a_plugin_is_shown_and_switched,
         an_effect_is_taken_out_of_its_chain_from_its_own_window,
         the_routing_window_follows_an_effects_own_switch,
         an_effects_window_reads_its_outputs_and_links,

@@ -1170,28 +1170,22 @@ pub struct SetPluginEnabledRequest {
     pub enabled: bool,
 }
 
-/// Key a plugin's detector off another port, or off its own signal again.
+/// Read one of a plugin's inputs off another port, or off nothing again.
 #[derive(Debug, Encode, Decode)]
-pub struct SetPluginSidechainRequest {
+pub struct SetPluginKeyRequest {
     pub host: ChainHost,
     pub plugin_id: PluginId,
-    pub sidechain: Sidechain,
+    pub key: PluginKey,
 }
 
-/// Choose which of a plugin's outputs carries on down the chain it sits in.
+/// Join one of a plugin's own ports to the chain it stands in, or take it off.
 #[derive(Debug, Encode, Decode)]
-pub struct SetPluginOutputRequest {
+pub struct SetPluginChainPortRequest {
     pub host: ChainHost,
     pub plugin_id: PluginId,
-    pub output: u8,
-}
-
-/// Whether the chain carries on with what one plugin produced.
-#[derive(Debug, Encode, Decode)]
-pub struct SetPluginInChainRequest {
-    pub host: ChainHost,
-    pub plugin_id: PluginId,
-    pub in_chain: bool,
+    pub side: Direction,
+    pub index: u8,
+    pub joined: bool,
 }
 
 /// Deliver one of a plugin's outputs to an output port, or stop delivering it.
@@ -1721,20 +1715,9 @@ pub struct PluginUpdatedEvent {
     pub order: u32,
     pub enabled: bool,
     pub settings: Vec<(String, Value)>,
-    pub sidechain: Sidechain,
-    pub output: u8,
-    #[musli(default = in_chain, skip_encoding_if = is_in_chain)]
-    pub in_chain: bool,
+    pub keys: Vec<PluginKey>,
+    pub ports: ChainPorts,
     pub taps: Vec<PluginTap>,
-}
-
-/// What [`PluginUpdatedEvent::in_chain`] is when nobody has said otherwise.
-fn in_chain() -> bool {
-    true
-}
-
-fn is_in_chain(in_chain: &bool) -> bool {
-    *in_chain
 }
 
 /// A plugin has been removed.

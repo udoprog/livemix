@@ -2,7 +2,7 @@
 //! itself. The chain rail that puts a plugin here lives on the strip itself.
 
 use api::{
-    ChainHost, Direction, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain, Style,
+    ChainHost, Direction, Insertion, PluginId, PluginKey, PluginKind, PortId, SampleTarget, Style,
 };
 use dsp::{ParamDesc, Setting, Unit, eq, expander, generator};
 use wasm_bindgen::JsCast;
@@ -12,8 +12,8 @@ use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
-    Channel, Choice, ControlAddress, PluginOutsWatch, SampleSource, Select, Slider, Switch,
-    TapSelect, Toggle, plugin_curve, row_with, tap_glyph,
+    Channel, Choice, ControlAddress, InlineToggle, PluginOutsWatch, SampleSource, Select, Slider,
+    Switch, TapSelect, Toggle, plugin_curve, row_with, tap_glyph,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
@@ -60,11 +60,10 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     SetSamples(GlobalSamples),
     SetParam(PluginId, &'static ParamDesc, Setting),
-    SetSidechain(PluginId, Sidechain),
+    SetSidechain(PluginId, PluginKey),
     SetSidechainTap(PluginId, Insertion),
     ToggleSidechain(bool),
-    SetOutput(PluginId, u8),
-    ToggleInChain(PluginId),
+    ToggleChainPort(PluginId, Direction, u8),
     ShowEffectRoutes(PluginId),
     SelectSection(Section),
     ToggleSection(PluginId, Section),
@@ -246,9 +245,9 @@ impl Component for Plugins {
                 self.set_param(ctx, plugin_id, param, value);
                 true
             }
-            Msg::SetSidechain(plugin_id, sidechain) => {
+            Msg::SetSidechain(plugin_id, key) => {
                 self.sidechain_open = false;
-                self.global.set_plugin_sidechain(host, plugin_id, sidechain);
+                self.global.set_plugin_key(host, plugin_id, key);
                 true
             }
             Msg::SetSidechainTap(plugin_id, insertion) => {
@@ -256,27 +255,31 @@ impl Component for Plugins {
                     return false;
                 };
 
-                let sidechain =
-                    Sidechain::new(plugin.sidechain.port, insertion, plugin.sidechain.channels);
+                let current = plugin.key(dsp::INPUT_SIDECHAIN).unwrap_or_default();
 
-                self.global.set_plugin_sidechain(host, plugin_id, sidechain);
+                let key = PluginKey::new(
+                    dsp::INPUT_SIDECHAIN as u8,
+                    current.port,
+                    insertion,
+                    current.channels,
+                );
+
+                self.global.set_plugin_key(host, plugin_id, key);
                 true
             }
             Msg::ToggleSidechain(open) => {
                 self.sidechain_open = open;
                 true
             }
-            Msg::SetOutput(plugin_id, output) => {
-                self.global.set_plugin_output(host, plugin_id, output);
-                true
-            }
-            Msg::ToggleInChain(plugin_id) => {
+            Msg::ToggleChainPort(plugin_id, side, index) => {
                 let Some(plugin) = self.plugin(host, plugin_id) else {
                     return false;
                 };
 
+                let joined = plugin.ports.joined(side, usize::from(index));
+
                 self.global
-                    .set_plugin_in_chain(host, plugin_id, !plugin.in_chain);
+                    .set_plugin_chain_port(host, plugin_id, side, index, !joined);
                 true
             }
             Msg::ShowEffectRoutes(plugin_id) => {
@@ -535,18 +538,71 @@ impl Plugins {
 
         html! {
             <column class="plugin-editor" data-test="plugin-editor">
-                {self.chain_output(ctx, plugin)}
                 {body}
-                {self.outs_panel(ctx, plugin)}
+                {self.ports_panel(ctx, plugin)}
             </column>
         }
     }
 
-    /// What each of this plugin's outputs is producing, and where it goes: the
-    /// links standing on each, read from where the effect is worked.
-    fn outs_panel(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
+    /// **Every port the plugin has, and how each stands.** An input or an output
+    /// joined to the chain is fed by it or carries it on -- and where more than
+    /// one output is joined, they sum -- while a port taken off the chain is
+    /// wired from the routing window, which is what a press on the port itself
+    /// opens.
+    fn ports_panel(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
+        let sides = [Direction::Input, Direction::Output]
+            .into_iter()
+            .map(|side| self.side_panel(ctx, plugin, side));
+
+        html! {
+            <column class="plugin-ports gap-sm" data-test="plugin-ports">
+                { for sides }
+                <PluginOutsWatch host={ctx.props().host} plugin={plugin.id} />
+            </column>
+        }
+    }
+
+    /// One side of the plugin: a row per port it declares there.
+    fn side_panel(&self, ctx: &Context<Self>, plugin: &Plugin, side: Direction) -> Html {
+        let count = plugin.port_count(side);
+
+        if count == 0 {
+            return Html::default();
+        }
+
+        let (name, hint) = match side {
+            Direction::Input => ("fx-ins", "fx-ins-hint"),
+            Direction::Output => ("fx-outs", "fx-outs-hint"),
+        };
+
+        let rows = (0..count).map(|index| self.port_row(ctx, plugin, side, index));
+
+        html! {
+            <>
+                <span class="plugin-ports-name" title={self.l10n.text(hint)}>
+                    {self.l10n.text(name)}
+                </span>
+                { for rows }
+            </>
+        }
+    }
+
+    /// One port of the plugin: what it is called, whether the chain runs
+    /// through it, and everything standing on it.
+    fn port_row(
+        &self,
+        ctx: &Context<Self>,
+        plugin: &Plugin,
+        side: Direction,
+        index: usize,
+    ) -> Html {
         let host = ctx.props().host;
         let id = plugin.id;
+        let link = ctx.link();
+
+        let Some(name) = plugin.port_name(side, index) else {
+            return Html::default();
+        };
 
         let style = match host {
             ChainHost::Port { id } => self.global.ports().borrow().get(&id).map(|p| p.style),
@@ -554,153 +610,115 @@ impl Plugins {
         }
         .unwrap_or_default();
 
-        let ports = self.global.ports().borrow();
-        let link = ctx.link();
+        let joined = plugin.ports.joined(side, index);
+        let port = index as u8;
+
         let open = link.callback(move |()| Msg::ShowEffectRoutes(id));
 
-        let rows = plugin
-            .outputs()
-            .iter()
-            .enumerate()
-            .map(|(index, out)| {
-                let output = index as u8;
+        let source = match side {
+            Direction::Input => SampleSource::None,
+            Direction::Output => SampleSource::PluginOut(host, id, port),
+        };
 
-                let chain = (plugin.in_chain && plugin.output == output).then(|| {
-                    html! {
-                        <span
-                            class="plugin-out-chain"
-                            data-test="plugin-out-chain"
-                            title={self.l10n.text("fx-out-chain-hint")}
-                        >
-                            <icon name="link" class="out-chain-glyph" aria-hidden="true" />
-                            <span>{self.l10n.text("fx-out-chain")}</span>
-                        </span>
-                    }
-                });
-
-                let taps = plugin
-                    .taps
-                    .iter()
-                    .filter(|tap| tap.output == output)
-                    .map(|tap| {
-                        let (name, style) = match ports.get(&tap.port) {
-                            Some(port) => (AttrValue::from(port.name.clone()), port.style),
-                            None => (self.l10n.text("fx-out-tap-missing"), Style::default()),
-                        };
-
-                        html! {
-                            <button
-                                type="button"
-                                key={tap.port.to_string()}
-                                class="chip plugin-out-tap"
-                                style={style.port_style()}
-                                title={self.l10n.text("window-routing-open")}
-                                data-test="plugin-out-tap"
-                                onclick={link.callback(move |_: MouseEvent| {
-                                    Msg::ShowEffectRoutes(id)
-                                })}
-                            >
-                                <icon
-                                    name="arrow-turn-down-right" class="out-tap-glyph"
-                                    aria-hidden="true"
-                                />
-                                <span>{name}</span>
-                            </button>
-                        }
-                    })
-                    .collect::<Vec<_>>();
-
-                let chips = chain.into_iter().chain(taps);
-
-                html! {
-                    <row
-                        class="plugin-out-row center"
-                        data-test="plugin-out-row"
-                        key={output.to_string()}
-                    >
-                        <Channel
-                            {style}
-                            source={SampleSource::PluginOut(host, id, output)}
-                            onclick={Some(open.clone())}
-                            title={self.l10n.text("window-routing-open")}
-                        >{out.name}</Channel>
-                        {row_with("wrap gap-sm", chips)}
-                    </row>
-                }
-            })
-            .collect::<Vec<_>>();
+        let chips = match side {
+            Direction::Input => self.key_chips(ctx, plugin, port),
+            Direction::Output => self.tap_chips(ctx, plugin, port),
+        };
 
         html! {
-            <column class="plugin-outs gap-sm" data-test="plugin-outs">
-                <span class="plugin-outs-name" title={self.l10n.text("fx-outs-hint")}>
-                    {self.l10n.text("fx-outs")}
-                </span>
-                {for rows}
-                <PluginOutsWatch {host} plugin={id} />
-            </column>
+            <row
+                class="plugin-port-row center"
+                data-test="plugin-port-row"
+                data-side={side.port_name()}
+                data-port={port.to_string()}
+                key={format!("{}:{port}", side.port_name())}
+            >
+                <Channel
+                    {style}
+                    {source}
+                    onclick={Some(open)}
+                    title={self.l10n.text("window-routing-open")}
+                >{name}</Channel>
+                <InlineToggle
+                    test="plugin-port-chain"
+                    pressed={joined}
+                    title={self.l10n.text("routing-in-chain-hint")}
+                    onclick={link.callback(move |e: MouseEvent| {
+                        e.stop_propagation();
+                        Msg::ToggleChainPort(id, side, port)
+                    })}
+                >
+                    <icon name={if joined { "link" } else { "arrow-turn-down-right" }} />
+                </InlineToggle>
+                {row_with("wrap gap-sm", chips)}
+            </row>
         }
     }
 
-    /// The plugin's place in the run it is standing in: whether the chain
-    /// carries on with what it produced at all, and — where it makes more than
-    /// one thing — which of its outputs.
-    fn chain_output(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
-        let outputs = plugin.outputs();
+    /// What one of the plugin's inputs is reading, where it reads off a strip.
+    fn key_chips(&self, ctx: &Context<Self>, plugin: &Plugin, input: u8) -> Vec<Html> {
+        let Some(key) = plugin.key(usize::from(input)).filter(|key| key.is_keyed()) else {
+            return Vec::new();
+        };
 
         let id = plugin.id;
-        let link = ctx.link();
-        let current = plugin.output;
+        let ports = self.global.ports().borrow();
 
-        let choice = (outputs.len() >= 2).then(|| {
-            let buttons = outputs.iter().enumerate().map(|(index, out)| {
-                let output = index as u8;
-                let active = output == current;
-                let onclick = link.callback(move |_: MouseEvent| Msg::SetOutput(id, output));
+        let (name, style) = match ports.get(&key.port) {
+            Some(port) => (AttrValue::from(port.name.clone()), port.style),
+            None => (self.l10n.text("fx-out-tap-missing"), Style::default()),
+        };
+
+        vec![html! {
+            <button
+                type="button"
+                class="chip plugin-port-key"
+                style={style.port_style()}
+                title={self.l10n.text("window-routing-open")}
+                data-test="plugin-port-key"
+                onclick={ctx.link().callback(move |_: MouseEvent| Msg::ShowEffectRoutes(id))}
+            >
+                <icon name="arrow-turn-down-right" class="out-tap-glyph" aria-hidden="true" />
+                <span>{name}</span>
+            </button>
+        }]
+    }
+
+    /// Everywhere one of the plugin's outputs is delivered.
+    fn tap_chips(&self, ctx: &Context<Self>, plugin: &Plugin, output: u8) -> Vec<Html> {
+        let id = plugin.id;
+        let link = ctx.link();
+        let ports = self.global.ports().borrow();
+
+        plugin
+            .taps
+            .iter()
+            .filter(|tap| tap.output == output)
+            .map(|tap| {
+                let (name, style) = match ports.get(&tap.port) {
+                    Some(port) => (AttrValue::from(port.name.clone()), port.style),
+                    None => (self.l10n.text("fx-out-tap-missing"), Style::default()),
+                };
 
                 html! {
-                    <Toggle
-                        class="segmented-item"
-                        {active}
-                        pressed={active}
-                        test="plugin-output"
-                        output={output.to_string()}
-                        {onclick}
+                    <button
+                        type="button"
+                        key={tap.port.to_string()}
+                        class="chip plugin-out-tap"
+                        style={style.port_style()}
+                        title={self.l10n.text("window-routing-open")}
+                        data-test="plugin-out-tap"
+                        onclick={link.callback(move |_: MouseEvent| Msg::ShowEffectRoutes(id))}
                     >
-                        {out.name}
-                    </Toggle>
+                        <icon
+                            name="arrow-turn-down-right" class="out-tap-glyph"
+                            aria-hidden="true"
+                        />
+                        <span>{name}</span>
+                    </button>
                 }
-            });
-
-            html! {
-                <>
-                    <span
-                        class="plugin-output-name"
-                        title={self.l10n.text("fx-output-hint")}
-                    >{self.l10n.text("fx-output")}</span>
-                    <div class="segmented" title={self.l10n.text("fx-output-hint")}>
-                        { for buttons }
-                    </div>
-                </>
-            }
-        });
-
-        let in_chain = plugin.in_chain;
-
-        html! {
-            <row class="plugin-output center">
-                {choice}
-                <Toggle
-                    active={in_chain}
-                    pressed={in_chain}
-                    test="plugin-in-chain"
-                    title={self.l10n.text("routing-in-chain-hint")}
-                    onclick={link.callback(move |_: MouseEvent| Msg::ToggleInChain(id))}
-                >
-                    <icon name={if in_chain { "link" } else { "arrow-turn-down-right" }} />
-                    <span>{self.l10n.text("routing-in-chain")}</span>
-                </Toggle>
-            </row>
-        }
+            })
+            .collect()
     }
 
     /// Which section of an equalizer is being worked on.
@@ -827,7 +845,7 @@ impl Plugins {
 
         let id = plugin.id;
         let host = ctx.props().host;
-        let current = plugin.sidechain;
+        let current = plugin.key(dsp::INPUT_SIDECHAIN).unwrap_or_default();
         let link = ctx.link();
 
         let own = match host {
@@ -854,7 +872,12 @@ impl Plugins {
 
         let option = |port_id: PortId, name: AttrValue, style: Style, active: bool| {
             let keyed = !port_id.is_empty();
-            let link_to = Sidechain::new(port_id, current.insertion, current.channels);
+            let link_to = PluginKey::new(
+                dsp::INPUT_SIDECHAIN as u8,
+                port_id,
+                current.insertion,
+                current.channels,
+            );
             let onclick = link.callback(move |_: MouseEvent| Msg::SetSidechain(id, link_to));
 
             html! {

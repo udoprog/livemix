@@ -13,10 +13,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget, Direction,
-    GraphLinkId, Insertion, Kind, MidiMeter, PluginId, PluginKind, PluginTap, Polarity, PortId,
-    RecordingId, SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, Value,
-    ValueExt,
+    BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget,
+    Direction, GraphLinkId, Insertion, Kind, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap,
+    Polarity, PortId, RecordingId, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget,
+    Value, ValueExt,
 };
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
@@ -114,8 +114,8 @@ struct Read {
 
     #[sql = "SELECT id, port_id, kind FROM port_plugins"]
     select_port_plugins: TypedStatement<(), (PluginId, PortId, String)>,
-    #[sql = "SELECT plugin_id, source_port, insertion, channels FROM port_plugin_sidechains"]
-    select_port_plugin_sidechains: TypedStatement<(), (PluginId, PortId, Insertion, ChannelMap)>,
+    #[sql = "SELECT plugin_id, input, source_port, insertion, channels FROM port_plugin_keys"]
+    select_port_plugin_keys: TypedStatement<(), (PluginId, i64, PortId, Insertion, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM port_plugin_taps"]
     select_port_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM port_plugin_config"]
@@ -123,8 +123,8 @@ struct Read {
 
     #[sql = "SELECT id, bus_id, kind FROM bus_plugins"]
     select_bus_plugins: TypedStatement<(), (PluginId, BusId, String)>,
-    #[sql = "SELECT plugin_id, source_port, insertion, channels FROM bus_plugin_sidechains"]
-    select_bus_plugin_sidechains: TypedStatement<(), (PluginId, PortId, Insertion, ChannelMap)>,
+    #[sql = "SELECT plugin_id, input, source_port, insertion, channels FROM bus_plugin_keys"]
+    select_bus_plugin_keys: TypedStatement<(), (PluginId, i64, PortId, Insertion, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM bus_plugin_taps"]
     select_bus_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM bus_plugin_config"]
@@ -280,13 +280,13 @@ struct Write {
     upsert_port_plugin_tap: TypedStatement<(PluginId, i64, PortId, ChannelMap), ()>,
     #[sql = "DELETE FROM port_plugin_taps WHERE plugin_id = ?"]
     delete_port_plugin_taps: TypedStatement<(PluginId,), ()>,
-    #[sql = "INSERT INTO port_plugin_sidechains (plugin_id, source_port, insertion, channels)"]
-    #[sql = "VALUES (?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(plugin_id) DO UPDATE SET source_port = excluded.source_port,"]
+    #[sql = "INSERT INTO port_plugin_keys (plugin_id, input, source_port, insertion, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id, input) DO UPDATE SET source_port = excluded.source_port,"]
     #[sql = "insertion = excluded.insertion, channels = excluded.channels"]
-    upsert_port_plugin_sidechain: TypedStatement<(PluginId, PortId, Insertion, ChannelMap), ()>,
-    #[sql = "DELETE FROM port_plugin_sidechains WHERE plugin_id = ?"]
-    delete_port_plugin_sidechain: TypedStatement<(PluginId,), ()>,
+    upsert_port_plugin_key: TypedStatement<(PluginId, i64, PortId, Insertion, ChannelMap), ()>,
+    #[sql = "DELETE FROM port_plugin_keys WHERE plugin_id = ?"]
+    delete_port_plugin_keys: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO port_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_port_plugin_setting: TypedStatement<(PluginId, String, String), ()>,
@@ -302,13 +302,13 @@ struct Write {
     upsert_bus_plugin_tap: TypedStatement<(PluginId, i64, PortId, ChannelMap), ()>,
     #[sql = "DELETE FROM bus_plugin_taps WHERE plugin_id = ?"]
     delete_bus_plugin_taps: TypedStatement<(PluginId,), ()>,
-    #[sql = "INSERT INTO bus_plugin_sidechains (plugin_id, source_port, insertion, channels)"]
-    #[sql = "VALUES (?, ?, ?, ?)"]
-    #[sql = "ON CONFLICT(plugin_id) DO UPDATE SET source_port = excluded.source_port,"]
+    #[sql = "INSERT INTO bus_plugin_keys (plugin_id, input, source_port, insertion, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id, input) DO UPDATE SET source_port = excluded.source_port,"]
     #[sql = "insertion = excluded.insertion, channels = excluded.channels"]
-    upsert_bus_plugin_sidechain: TypedStatement<(PluginId, PortId, Insertion, ChannelMap), ()>,
-    #[sql = "DELETE FROM bus_plugin_sidechains WHERE plugin_id = ?"]
-    delete_bus_plugin_sidechain: TypedStatement<(PluginId,), ()>,
+    upsert_bus_plugin_key: TypedStatement<(PluginId, i64, PortId, Insertion, ChannelMap), ()>,
+    #[sql = "DELETE FROM bus_plugin_keys WHERE plugin_id = ?"]
+    delete_bus_plugin_keys: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO bus_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_bus_plugin_setting: TypedStatement<(PluginId, String, String), ()>,
@@ -454,10 +454,10 @@ enum Op {
         id: PluginId,
         kind: PluginKind,
     },
-    SetPluginSidechain {
+    ReplacePluginKeys {
         host: ChainHost,
         id: PluginId,
-        sidechain: Option<Sidechain>,
+        keys: Vec<PluginKey>,
     },
     ReplacePluginTaps {
         host: ChainHost,
@@ -1680,28 +1680,32 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                     }
                 }
             },
-            Op::SetPluginSidechain {
-                host,
-                id,
-                sidechain,
-            } => match (host, sidechain) {
-                (ChainHost::Port { .. }, Some(s)) => {
-                    w.upsert_port_plugin_sidechain.execute((
-                        id,
-                        s.port,
-                        s.insertion,
-                        s.channels,
-                    ))?;
+            Op::ReplacePluginKeys { host, id, keys } => match host {
+                ChainHost::Port { .. } => {
+                    w.delete_port_plugin_keys.execute((id,))?;
+
+                    for key in keys {
+                        w.upsert_port_plugin_key.execute((
+                            id,
+                            i64::from(key.input),
+                            key.port,
+                            key.insertion,
+                            key.channels,
+                        ))?;
+                    }
                 }
-                (ChainHost::Port { .. }, None) => {
-                    w.delete_port_plugin_sidechain.execute((id,))?;
-                }
-                (ChainHost::Bus { .. }, Some(s)) => {
-                    w.upsert_bus_plugin_sidechain
-                        .execute((id, s.port, s.insertion, s.channels))?;
-                }
-                (ChainHost::Bus { .. }, None) => {
-                    w.delete_bus_plugin_sidechain.execute((id,))?;
+                ChainHost::Bus { .. } => {
+                    w.delete_bus_plugin_keys.execute((id,))?;
+
+                    for key in keys {
+                        w.upsert_bus_plugin_key.execute((
+                            id,
+                            i64::from(key.input),
+                            key.port,
+                            key.insertion,
+                            key.channels,
+                        ))?;
+                    }
                 }
             },
             Op::RemovePlugin { host, id } => match host {
@@ -1806,7 +1810,7 @@ fn op_name(op: &Op) -> &'static str {
         Op::RemoveDca(..) => "RemoveDca",
         Op::AssignDcaTarget { .. } => "AssignDcaTarget",
         Op::RemovePortConfig { .. } => "RemovePortConfig",
-        Op::SetPluginSidechain { .. } => "SetPluginSidechain",
+        Op::ReplacePluginKeys { .. } => "ReplacePluginKeys",
         Op::ReplacePluginTaps { .. } => "ReplacePluginTaps",
         Op::UpsertPlugin { .. } => "UpsertPlugin",
         Op::UpsertPluginSetting { .. } => "UpsertPluginSetting",
@@ -2140,8 +2144,8 @@ pub(crate) fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Opt
         ConfigField::Insertion => Value::i64(p.insertion.to_stored()),
         ConfigField::Ord => Value::i64(i64::from(p.order)),
         ConfigField::Enabled => Value::i64(i64::from(p.enabled)),
-        ConfigField::Output => Value::i64(i64::from(p.output)),
-        ConfigField::InChain => Value::i64(i64::from(p.in_chain)),
+        ConfigField::ChainIn => Value::i64(i64::from(p.ports.inputs)),
+        ConfigField::ChainOut => Value::i64(i64::from(p.ports.outputs)),
         _ => return None,
     })
 }
@@ -2166,10 +2170,10 @@ fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin
         }
     }
 
-    ops.push(Op::SetPluginSidechain {
+    ops.push(Op::ReplacePluginKeys {
         host,
         id: p.id,
-        sidechain: p.sidechain.is_keyed().then_some(p.sidechain),
+        keys: p.keys.clone(),
     });
 
     ops.push(Op::ReplacePluginTaps {
@@ -2503,7 +2507,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     }
 
     let mut port_settings = load_settings(r.select_port_plugin_config.query()?)?;
-    let mut port_sidechains = load_sidechains(r.select_port_plugin_sidechains.query()?)?;
+    let mut port_keys = load_keys(r.select_port_plugin_keys.query()?)?;
     let mut port_taps = load_taps(r.select_port_plugin_taps.query()?)?;
     let mut plugins: BTreeMap<ChainHost, Vec<Plugin>> = BTreeMap::new();
     let mut q = r.select_port_plugins.query()?;
@@ -2521,13 +2525,13 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 id,
                 kind,
                 port_settings.remove(&id).unwrap_or_default(),
-                port_sidechains.remove(&id).unwrap_or(Sidechain::NONE),
+                port_keys.remove(&id).unwrap_or_default(),
                 port_taps.remove(&id).unwrap_or_default(),
             ));
     }
 
     let mut bus_settings = load_settings(r.select_bus_plugin_config.query()?)?;
-    let mut bus_sidechains = load_sidechains(r.select_bus_plugin_sidechains.query()?)?;
+    let mut bus_keys = load_keys(r.select_bus_plugin_keys.query()?)?;
     let mut bus_taps = load_taps(r.select_bus_plugin_taps.query()?)?;
     let mut q = r.select_bus_plugins.query()?;
 
@@ -2544,7 +2548,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 id,
                 kind,
                 bus_settings.remove(&id).unwrap_or_default(),
-                bus_sidechains.remove(&id).unwrap_or(Sidechain::NONE),
+                bus_keys.remove(&id).unwrap_or_default(),
                 bus_taps.remove(&id).unwrap_or_default(),
             ));
     }
@@ -2716,7 +2720,7 @@ fn plugin_from(
     id: PluginId,
     kind: PluginKind,
     mut settings: BTreeMap<ConfigKey, Value>,
-    sidechain: Sidechain,
+    keys: Vec<PluginKey>,
     taps: Vec<api::PluginTap>,
 ) -> Plugin {
     let mut plugin = Plugin {
@@ -2726,9 +2730,8 @@ fn plugin_from(
         order: 0,
         enabled: true,
         settings: BTreeMap::new(),
-        sidechain,
-        output: 0,
-        in_chain: true,
+        keys,
+        ports: ChainPorts::DEFAULT,
         taps,
     };
 
@@ -2745,8 +2748,8 @@ fn plugin_from(
             ConfigField::Insertion => plugin.insertion = Insertion::from_stored(value),
             ConfigField::Ord => plugin.order = value as u32,
             ConfigField::Enabled => plugin.enabled = value != 0,
-            ConfigField::Output => plugin.output = value.try_into().unwrap_or(0),
-            ConfigField::InChain => plugin.in_chain = value != 0,
+            ConfigField::ChainIn => plugin.ports.inputs = value.try_into().unwrap_or(0),
+            ConfigField::ChainOut => plugin.ports.outputs = value.try_into().unwrap_or(0),
             _ => {}
         }
     }
@@ -2778,14 +2781,22 @@ fn load_settings(
     Ok(settings)
 }
 
-/// Collect a sidechain table into a link per plugin.
-fn load_sidechains(
-    mut q: sqll::BoundStatement<'_, (), (PluginId, PortId, Insertion, ChannelMap)>,
-) -> Result<BTreeMap<PluginId, Sidechain>> {
-    let mut links = BTreeMap::new();
+/// Collect a key table into the keys standing on each plugin.
+fn load_keys(
+    mut q: sqll::BoundStatement<'_, (), (PluginId, i64, PortId, Insertion, ChannelMap)>,
+) -> Result<BTreeMap<PluginId, Vec<PluginKey>>> {
+    let mut links: BTreeMap<_, Vec<_>> = BTreeMap::new();
 
-    while let Some((plugin_id, port, insertion, channels)) = q.next()? {
-        links.insert(plugin_id, Sidechain::new(port, insertion, channels));
+    while let Some((plugin_id, input, port, insertion, channels)) = q.next()? {
+        let Ok(input) = u8::try_from(input) else {
+            tracing::warn!(?plugin_id, input, "Skipping key on an impossible input");
+            continue;
+        };
+
+        links
+            .entry(plugin_id)
+            .or_default()
+            .push(PluginKey::new(input, port, insertion, channels));
     }
 
     Ok(links)
@@ -3024,9 +3035,8 @@ mod tests {
                 order: 0,
                 enabled: true,
                 settings: BTreeMap::from([(ConfigField::Mix.key(), Value::f64(0.3))]),
-                sidechain: Sidechain::NONE,
-                output: 0,
-                in_chain: true,
+                keys: Vec::new(),
+                ports: ChainPorts::DEFAULT,
                 taps: Vec::new(),
             }],
         );
@@ -3078,9 +3088,8 @@ mod tests {
                 order: 0,
                 enabled: true,
                 settings: BTreeMap::new(),
-                sidechain: Sidechain::NONE,
-                output: 0,
-                in_chain: true,
+                keys: Vec::new(),
+                ports: ChainPorts::DEFAULT,
                 taps: Vec::new(),
             }],
         );
@@ -4217,62 +4226,71 @@ mod tests {
         Ok(())
     }
 
-    /// Which output a chain carries on with, and everywhere its outputs are
-    /// delivered, survive a round trip, and a tap that has been taken away goes
-    /// with it rather than being left behind by an op that only ever writes.
+    /// Which of a plugin's ports the chain runs through, everywhere its outputs
+    /// are delivered, and everywhere its inputs read, survive a round trip --
+    /// and a tap or a key that has been taken away goes with it rather than
+    /// being left behind by an op that only ever writes.
     #[tokio::test]
-    async fn plugin_outputs_and_taps_roundtrip() -> Result<()> {
+    async fn plugin_ports_taps_and_keys_roundtrip() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
 
         let host = ChainHost::Port {
             id: PortId::new(10),
         };
 
-        let plugin = |output: i64, taps: Vec<PluginTap>| {
+        let plugin = |outputs: i64, taps: Vec<PluginTap>, keys: Vec<PluginKey>| {
             vec![
                 Op::UpsertPlugin {
                     host,
                     id: PluginId::new(100),
                     kind: PluginKind::Reverb,
                 },
-                plugin_setting(host, 100, "output", Value::i64(output)),
+                plugin_setting(host, 100, "chain-out", Value::i64(outputs)),
                 Op::ReplacePluginTaps {
                     host,
                     id: PluginId::new(100),
                     taps,
+                },
+                Op::ReplacePluginKeys {
+                    host,
+                    id: PluginId::new(100),
+                    keys,
                 },
             ]
         };
 
         let dry = PluginTap::new(1, PortId::new(20), ChannelMap::AUTO);
         let wet = PluginTap::new(2, PortId::new(21), ChannelMap::from_bits(0b11));
+        let key = PluginKey::new(0, PortId::new(20), Insertion::PreFader, ChannelMap::AUTO);
 
         {
             let mut w = db.pool.clone().exclusive().await?;
             let mut ops = vec![test_port(10), test_port(20), test_port(21)];
-            ops.extend(plugin(2, vec![dry, wet]));
+            ops.extend(plugin(0b101, vec![dry, wet], vec![key]));
             apply_ops(&mut w, ops)?;
         }
 
         let config = db.load().await?;
         let stored = &config.plugins[&host][0];
 
-        assert_eq!(stored.output, 2);
+        assert_eq!(stored.ports.outputs, 0b101);
 
         let mut taps = stored.taps.clone();
         taps.sort_by_key(|tap| tap.output);
         assert_eq!(taps, vec![dry, wet]);
+        assert_eq!(stored.keys, vec![key]);
 
         {
             let mut w = db.pool.clone().exclusive().await?;
-            apply_ops(&mut w, plugin(0, vec![wet]))?;
+            apply_ops(&mut w, plugin(0b1, vec![wet], Vec::new()))?;
         }
 
         let config = db.load().await?;
         let stored = &config.plugins[&host][0];
 
-        assert_eq!(stored.output, 0);
+        assert_eq!(stored.ports.outputs, 0b1);
         assert_eq!(stored.taps, vec![wet]);
+        assert!(stored.keys.is_empty());
 
         Ok(())
     }

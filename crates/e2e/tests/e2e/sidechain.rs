@@ -68,9 +68,16 @@ const KEY_OFF: &str = "[data-test='routing-key-cell'] .link-toggle.off";
 const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
 const TAP_OFF: &str = "[data-test='routing-tap-cell'] .link-toggle.off";
 
-/// The control in the effects window that says which output the rest of the
-/// strip reads.
-const PLUGIN_OUTPUT: &str = "[data-test='plugin-output']";
+/// One row of the ports panel in an effect's own window, and the switch on it
+/// saying whether the strip runs through that port.
+const PORT_ROW: &str = "[data-test='plugin-port-row']";
+const PORT_CHAIN: &str = "[data-test='plugin-port-chain']";
+
+/// The switch for one named port, which is how a test says *the wet output*
+/// rather than *the third row*.
+fn port_chain(side: &str, port: u8) -> String {
+    format!("{PORT_ROW}[data-side='{side}'][data-port='{port}'] {PORT_CHAIN}")
+}
 
 /// Make `count` input ports, leaving the surface locked again afterwards.
 async fn add_inputs(driver: &mut TestDriver, count: usize) -> Result<()> {
@@ -292,10 +299,10 @@ pub async fn the_matrix_makes_and_breaks_a_link(
     driver.wait_count(ROUTING_EFFECT, 1).await?;
 
     driver.press_nth(SHOW_FX_TO, 0).await?;
-    driver.wait_count(KEY_CELL, 1).await?;
+    driver.wait_count(KEY_CELL, 2).await?;
     driver.wait_count(KEY_ON, 0).await?;
 
-    driver.find_one_by(KEY_OFF).await?.click().await?;
+    driver.press_nth(KEY_OFF, 1).await?;
     driver.wait_count(KEY_ON, 1).await?;
 
     driver
@@ -349,9 +356,11 @@ pub async fn the_matrix_taps_a_plugin_output_into_ports(
     Ok(())
 }
 
-/// Only a plugin with more than one output is asked which one the chain carries.
+/// **Every port a plugin has is on its own window, and the chain runs through
+/// the ones switched into it.** More than one output switched in is a sum, so
+/// the switches are free rather than one-hot.
 #[tracing::instrument(skip_all)]
-pub async fn only_a_plugin_with_several_outputs_chooses_one(
+pub async fn every_port_of_a_plugin_is_shown_and_switched(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -363,30 +372,45 @@ pub async fn only_a_plugin_with_several_outputs_chooses_one(
     add_plugin(driver, COMPRESSOR).await?;
     open_plugin(driver, COMPRESSOR).await?;
     driver.wait_count(EDITOR, 1).await?;
-    driver.wait_count(PLUGIN_OUTPUT, 0).await?;
+
+    driver.wait_count(PORT_ROW, 3).await?;
 
     add_plugin(driver, REVERB).await?;
     open_plugin(driver, REVERB).await?;
 
     driver.wait_count(EDITOR, 1).await?;
-    driver.wait_count(PLUGIN_OUTPUT, 3).await?;
-
+    driver.wait_count(PORT_ROW, 4).await?;
     driver.wait_count(EDITOR_TAB, 2).await?;
+    driver.snapshot("plugin-ports").await?;
 
-    let main = "[data-test='plugin-output'][data-output='0']";
-    let wet = "[data-test='plugin-output'][data-output='2']";
+    let main = port_chain("output", 0);
+    let wet = port_chain("output", 2);
 
     driver
-        .wait_until("the main output to be the one chosen", async || {
-            driver.find_one_by(main).await?.pressed().await
+        .wait_until(
+            "the main output to be the one the strip carries",
+            async || {
+                Ok(driver.find_one_by(&main).await?.pressed().await?
+                    && !driver.find_one_by(&wet).await?.pressed().await?)
+            },
+        )
+        .await?;
+
+    driver.press_nth(&wet, 0).await?;
+
+    driver
+        .wait_until("both outputs to be summed into the strip", async || {
+            Ok(driver.find_one_by(&main).await?.pressed().await?
+                && driver.find_one_by(&wet).await?.pressed().await?)
         })
         .await?;
 
-    driver.find_one_by(wet).await?.click().await?;
+    driver.press_nth(&main, 0).await?;
 
     driver
-        .wait_until("the wet output to be the one chosen", async || {
-            driver.find_one_by(wet).await?.pressed().await
+        .wait_until("the wet output to be the one left carrying", async || {
+            Ok(!driver.find_one_by(&main).await?.pressed().await?
+                && driver.find_one_by(&wet).await?.pressed().await?)
         })
         .await?;
 
@@ -398,8 +422,9 @@ pub async fn only_a_plugin_with_several_outputs_chooses_one(
     driver.find_one_by(slot).await?.click().await?;
 
     driver
-        .wait_until("the stored output to come back", async || {
-            driver.find_one_by(wet).await?.pressed().await
+        .wait_until("the stored ports to come back", async || {
+            Ok(!driver.find_one_by(&main).await?.pressed().await?
+                && driver.find_one_by(&wet).await?.pressed().await?)
         })
         .await?;
 
@@ -412,7 +437,6 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const EDITOR_IN_CHAIN: &str = "[data-test='plugin-in-chain']";
     const ROUTING_IN_CHAIN: &str = "[data-test='routing-in-chain']";
 
     driver.wait_page("page-mix").await?;
@@ -432,7 +456,7 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
         })
         .await?;
 
-    driver.press_nth(EDITOR_IN_CHAIN, 0).await?;
+    driver.press_nth(&port_chain("output", 0), 0).await?;
 
     driver
         .wait_until("the matrix to follow the effect's own switch", async || {
@@ -447,14 +471,14 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
     Ok(())
 }
 
-/// An effect's own window reads its outputs and the links standing on them.
+/// An effect's own window reads its ports and the links standing on them.
 #[tracing::instrument(skip_all)]
 pub async fn an_effects_window_reads_its_outputs_and_links(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const OUT_ROW: &str = "[data-test='plugin-out-row']";
-    const OUT_CHAIN: &str = "[data-test='plugin-out-chain']";
+    const OUT_ROW: &str = "[data-test='plugin-port-row'][data-side='output']";
+    const IN_ROW: &str = "[data-test='plugin-port-row'][data-side='input']";
     const OUT_TAP: &str = "[data-test='plugin-out-tap']";
 
     driver.wait_page("page-mix").await?;
@@ -464,8 +488,8 @@ pub async fn an_effects_window_reads_its_outputs_and_links(
     open_plugin(driver, REVERB).await?;
     driver.wait_count(EDITOR, 1).await?;
 
+    driver.wait_count(IN_ROW, 1).await?;
     driver.wait_count(OUT_ROW, 3).await?;
-    driver.wait_count(OUT_CHAIN, 1).await?;
     driver.wait_count(OUT_TAP, 0).await?;
 
     driver.open_window("toolbar-routing").await?;
@@ -481,14 +505,16 @@ pub async fn an_effects_window_reads_its_outputs_and_links(
 }
 
 /// Whether the chain carries on with an effect is on the effect's own window,
-/// beside which output it carries — the same switch the routing window offers,
-/// saying the same words, because it is the same fact about the same slot.
+/// against the port that carries it — the same switch the routing window
+/// offers, saying the same words, because it is the same fact about the same
+/// port of the same slot.
 #[tracing::instrument(skip_all)]
 pub async fn an_effect_is_taken_out_of_its_chain_from_its_own_window(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const IN_CHAIN: &str = "[data-test='plugin-in-chain']";
+    let in_chain = port_chain("output", 0);
+    let in_chain = in_chain.as_str();
 
     driver.wait_page("page-mix").await?;
     add_inputs(driver, 1).await?;
@@ -499,15 +525,15 @@ pub async fn an_effect_is_taken_out_of_its_chain_from_its_own_window(
     driver.wait_count(EDITOR, 1).await?;
 
     ensure!(
-        driver.find_one_by(IN_CHAIN).await?.pressed().await?,
+        driver.find_one_by(in_chain).await?.pressed().await?,
         "an effect came up already taken out of the chain it is in"
     );
 
-    driver.press_nth(IN_CHAIN, 0).await?;
+    driver.press_nth(in_chain, 0).await?;
 
     driver
         .wait_until("the effect to be taken out of its chain", async || {
-            Ok(!driver.find_one_by(IN_CHAIN).await?.pressed().await?)
+            Ok(!driver.find_one_by(in_chain).await?.pressed().await?)
         })
         .await?;
 
@@ -518,7 +544,7 @@ pub async fn an_effect_is_taken_out_of_its_chain_from_its_own_window(
 
     driver
         .wait_until("the effect to come back out of its chain", async || {
-            Ok(!driver.find_one_by(IN_CHAIN).await?.pressed().await?)
+            Ok(!driver.find_one_by(in_chain).await?.pressed().await?)
         })
         .await?;
 

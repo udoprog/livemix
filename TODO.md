@@ -114,20 +114,23 @@ and a controller speaks **one protocol** - which is settled and written into
 
 ## Operational - the user's to settle
 
-- **`worktree-agent-a4dfc04f635dbc427` is finished and unmerged**, as of
-  2026-09-04, at `bb1c8a04` — "The chain is a set of a plugin's outputs, and
-  they are summed". It reworks a plugin's in-chain setting from one exclusive
-  output into a per-output set that is summed, splits the plugin editor's foot
-  into inputs and outputs sections each with its own press into the routing
-  matrix, and fixes `tools check-classes`, which computed a dead-rule list and
-  then printed the other one. Its own run says 284/284 e2e; four headline tests
-  were re-run in the worktree by the lead and pass. **Landing it is the user's
-  call**; three things in it are the agent's judgement rather than anybody's
-  instruction, and are worth a look before it goes in: an output's meter now
-  reads that output rather than the chain block, `ConfigField::Output` had to
-  stay because the same name is a plugin descriptor parameter key, and it
-  argues no `ChannelMap` belongs in the summing because every output renders
-  into a scratch at the chain's own width.
+- **`worktree-agent-a4dfc04f635dbc427` is finished, unmerged and now overtaken**,
+  as of 2026-09-05. It sits at `bb1c8a04` — "The chain is a set of a plugin's
+  outputs, and they are summed" — and reworks a plugin's in-chain setting from
+  one exclusive output into a per-output set that is summed, splits the plugin
+  editor's foot into inputs and outputs sections each with its own press into
+  the routing matrix, and fixes `tools check-classes`, which computed a
+  dead-rule list and then printed the other one.
+
+  Main has since grown the same feature from the user's own instruction, and a
+  wider one: `api::ChainPorts` is a mask **per side**, so inputs carry the
+  switch too, every input a plugin declares is keyable (`api::PluginKey`
+  replacing the single `Sidechain` column) and stands on the routing window's
+  destination axis, and the in-chain switch is on every line an effect puts on
+  either axis. See the plugin-ports section of `AGENTS.md`. **What to do with
+  the branch is the user's call**; the two are not mergeable side by side, and
+  the one thing in it worth reading before it is dropped is the check-classes
+  fix, which main does not have.
 
 - **Two of the user's own branches want deleting**, decided 2026-09-03. Neither
   is merged and neither is wanted: `worktree-cut-tool` is the earlier draft of

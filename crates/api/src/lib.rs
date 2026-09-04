@@ -382,21 +382,15 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    pub type SetPluginSidechain;
-    impl Endpoint for SetPluginSidechain {
-        impl Request for SetPluginSidechainRequest;
+    pub type SetPluginKey;
+    impl Endpoint for SetPluginKey {
+        impl Request for SetPluginKeyRequest;
         type Response<'de> = Empty;
     }
 
-    pub type SetPluginOutput;
-    impl Endpoint for SetPluginOutput {
-        impl Request for SetPluginOutputRequest;
-        type Response<'de> = Empty;
-    }
-
-    pub type SetPluginInChain;
-    impl Endpoint for SetPluginInChain {
-        impl Request for SetPluginInChainRequest;
+    pub type SetPluginChainPort;
+    impl Endpoint for SetPluginChainPort {
+        impl Request for SetPluginChainPortRequest;
         type Response<'de> = Empty;
     }
 
@@ -1732,6 +1726,158 @@ impl Sidechain {
     #[inline]
     pub const fn is_keyed(self) -> bool {
         !self.port.is_empty()
+    }
+}
+
+/// **Where one of a plugin's inputs reads from when the chain is not feeding
+/// it.** The triple a sidechain has always been -- a strip, the point on it the
+/// signal is taken from, and the fold onto the input's channels -- said of
+/// whichever of the plugin's inputs carries it rather than of the detector
+/// alone.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct PluginKey {
+    pub input: u8,
+    pub port: PortId,
+    pub insertion: Insertion,
+    pub channels: ChannelMap,
+}
+
+impl PluginKey {
+    /// A key on `input` reading `port` at `insertion`, folded by `channels`.
+    #[inline]
+    pub const fn new(input: u8, port: PortId, insertion: Insertion, channels: ChannelMap) -> Self {
+        Self {
+            input,
+            port,
+            insertion,
+            channels,
+        }
+    }
+
+    /// Whether this names a source at all.
+    #[inline]
+    pub const fn is_keyed(self) -> bool {
+        !self.port.is_empty()
+    }
+
+    /// The source alone, which is what the mixer keeps one copy of however many
+    /// inputs read it.
+    #[inline]
+    pub const fn source(self) -> Sidechain {
+        Sidechain::new(self.port, self.insertion, self.channels)
+    }
+}
+
+/// **Which of a plugin's own ports are joined to the chain it stands in.** An
+/// input joined to the chain reads what the chain carries where the plugin
+/// stands; an output joined to it carries the chain onward, and where more than
+/// one output is joined they sum into it. One bit per port, indexed as the
+/// plugin's descriptor indexes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct ChainPorts {
+    pub inputs: u8,
+    pub outputs: u8,
+}
+
+impl Default for ChainPorts {
+    #[inline]
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl ChainPorts {
+    /// How a plugin stands in a chain until somebody says otherwise: fed by the
+    /// chain on every input it declares, and carrying it on with its main
+    /// output alone -- the output at index zero, which every plugin has. The
+    /// inputs are set wide because [`ChainPorts::trim`] cuts them back to what
+    /// the plugin actually has.
+    pub const DEFAULT: Self = Self {
+        inputs: u8::MAX,
+        outputs: 0b1,
+    };
+
+    /// Nothing joined either way: a plugin the chain runs past.
+    pub const NONE: Self = Self {
+        inputs: 0,
+        outputs: 0,
+    };
+
+    /// The bit a port at `index` stands in, or nothing where the index is
+    /// further along than a mask reaches.
+    #[inline]
+    const fn bit(index: usize) -> Option<u8> {
+        if index >= u8::BITS as usize {
+            return None;
+        }
+
+        Some(1 << index)
+    }
+
+    /// The mask for one side of the plugin.
+    #[inline]
+    pub const fn mask(self, side: Direction) -> u8 {
+        match side {
+            Direction::Input => self.inputs,
+            Direction::Output => self.outputs,
+        }
+    }
+
+    /// Whether the port at `index` on `side` is joined to the chain.
+    #[inline]
+    pub const fn joined(self, side: Direction, index: usize) -> bool {
+        match Self::bit(index) {
+            Some(bit) => self.mask(side) & bit != 0,
+            None => false,
+        }
+    }
+
+    /// The same ports with the one at `index` on `side` joined or taken off.
+    #[inline]
+    pub const fn join(self, side: Direction, index: usize, joined: bool) -> Self {
+        let Some(bit) = Self::bit(index) else {
+            return self;
+        };
+
+        let mask = self.mask(side);
+
+        let mask = if joined { mask | bit } else { mask & !bit };
+
+        match side {
+            Direction::Input => Self {
+                inputs: mask,
+                ..self
+            },
+            Direction::Output => Self {
+                outputs: mask,
+                ..self
+            },
+        }
+    }
+
+    /// The same ports with everything a plugin does not declare cleared, so a
+    /// mask stored against one kind of plugin cannot join a port of another.
+    #[inline]
+    pub const fn trim(self, inputs: usize, outputs: usize) -> Self {
+        const fn keep(mask: u8, count: usize) -> u8 {
+            if count >= u8::BITS as usize {
+                return mask;
+            }
+
+            mask & (((1u16 << count) - 1) as u8)
+        }
+
+        Self {
+            inputs: keep(self.inputs, inputs),
+            outputs: keep(self.outputs, outputs),
+        }
+    }
+
+    /// Every joined port on one side, in index order.
+    #[inline]
+    pub fn ports(self, side: Direction) -> impl Iterator<Item = u8> {
+        let mask = self.mask(side);
+        (0..u8::BITS as u8).filter(move |index| mask & (1 << index) != 0)
     }
 }
 

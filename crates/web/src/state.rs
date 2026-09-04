@@ -9,10 +9,11 @@ use crate::components::StripLayoutConfig;
 use crate::error::{Error, ErrorSink, Message};
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget, DcaId, DcaTarget,
-    Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, MidiMeter, PluginId,
-    PluginKind, PluginLevels, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget,
-    SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, TransportState, ValueExt,
+    BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget,
+    DcaId, DcaTarget, Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, MidiMeter,
+    PluginId, PluginKey, PluginKind, PluginLevels, PluginTap, Polarity, PortId, RecordingId, Rule,
+    SampleTarget, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget, TransportState,
+    ValueExt,
 };
 use musli_web::web03::prelude::*;
 
@@ -648,9 +649,8 @@ pub(crate) struct Plugin {
     pub(crate) order: u32,
     pub(crate) enabled: bool,
     pub(crate) settings: BTreeMap<String, api::Value>,
-    pub(crate) sidechain: Sidechain,
-    pub(crate) output: u8,
-    pub(crate) in_chain: bool,
+    pub(crate) keys: Vec<PluginKey>,
+    pub(crate) ports: ChainPorts,
     pub(crate) taps: Vec<PluginTap>,
 }
 
@@ -696,6 +696,45 @@ impl Plugin {
     #[inline]
     pub(crate) fn outputs(&self) -> &'static [dsp::OutputDesc] {
         dsp::descriptor(self.kind).outputs
+    }
+
+    /// Every input this plugin has, in the order its descriptor declares them.
+    #[inline]
+    pub(crate) fn inputs(&self) -> &'static [dsp::InputDesc] {
+        dsp::descriptor(self.kind).inputs
+    }
+
+    /// How many ports this plugin declares on one side of itself.
+    #[inline]
+    pub(crate) fn port_count(&self, side: Direction) -> usize {
+        match side {
+            Direction::Input => self.inputs().len(),
+            Direction::Output => self.outputs().len(),
+        }
+    }
+
+    /// What the port at `index` on one side of this plugin is called, where the
+    /// plugin declares one there.
+    #[inline]
+    pub(crate) fn port_name(&self, side: Direction, index: usize) -> Option<&'static str> {
+        match side {
+            Direction::Input => self.inputs().get(index).map(|input| input.name),
+            Direction::Output => self.outputs().get(index).map(|out| out.name),
+        }
+    }
+
+    /// What one of this plugin's inputs reads off a strip, where it reads off
+    /// one at all.
+    #[inline]
+    pub(crate) fn key(&self, input: usize) -> Option<PluginKey> {
+        let input = u8::try_from(input).ok()?;
+        self.keys.iter().find(|key| key.input == input).copied()
+    }
+
+    /// Whether one of this plugin's inputs reads off a strip.
+    #[inline]
+    pub(crate) fn keyed(&self, input: usize) -> bool {
+        self.key(input).is_some_and(PluginKey::is_keyed)
     }
 
     /// The current value of one parameter, as the number a control works in.
@@ -2339,24 +2378,50 @@ impl Global {
         );
     }
 
-    /// Key a plugin's detector off another strip, or off its own input again.
-    pub(crate) fn set_plugin_sidechain(
-        &self,
-        host: ChainHost,
-        plugin_id: PluginId,
-        sidechain: Sidechain,
-    ) {
-        let sidechain = match host {
-            ChainHost::Port { id } if id == sidechain.port => Sidechain::NONE,
-            _ if !sidechain.is_keyed() => Sidechain::NONE,
-            _ => sidechain,
+    /// **Read one of a plugin's inputs off another strip, or off the chain
+    /// again.** Keying an input takes it off the chain in the same move; see
+    /// the server's own `set_plugin_key`.
+    pub(crate) fn set_plugin_key(&self, host: ChainHost, plugin_id: PluginId, key: PluginKey) {
+        let key = match host {
+            ChainHost::Port { id } if id == key.port => {
+                PluginKey::new(key.input, api::PortId::EMPTY, key.insertion, key.channels)
+            }
+            _ => key,
         };
 
         let changed = self
             .plugins()
             .borrow_mut()
             .get_mut(host, plugin_id)
-            .is_some_and(|plugin| set(&mut plugin.sidechain, Some(sidechain)));
+            .is_some_and(|plugin| {
+                let standing = plugin.keys.iter().position(|k| k.input == key.input);
+
+                let ports =
+                    plugin
+                        .ports
+                        .join(Direction::Input, usize::from(key.input), !key.is_keyed());
+
+                let moved = set(&mut plugin.ports, Some(ports));
+
+                let keys = match (standing, key.is_keyed()) {
+                    (Some(index), true) if plugin.keys[index] == key => false,
+                    (Some(index), true) => {
+                        plugin.keys[index] = key;
+                        true
+                    }
+                    (Some(index), false) => {
+                        plugin.keys.remove(index);
+                        true
+                    }
+                    (None, true) => {
+                        plugin.keys.push(key);
+                        true
+                    }
+                    (None, false) => false,
+                };
+
+                keys || moved
+            });
 
         if changed {
             self.plugins_changed(Change::One(host));
@@ -2364,22 +2429,32 @@ impl Global {
 
         self.send(
             Message::UpdatingPlugins,
-            api::SetPluginSidechainRequest {
+            api::SetPluginKeyRequest {
                 host,
                 plugin_id,
-                sidechain,
+                key,
             },
         );
     }
 
-    /// Choose which of a plugin's outputs carries on down the chain it sits in.
-    pub(crate) fn set_plugin_output(&self, host: ChainHost, plugin_id: PluginId, output: u8) {
+    /// Join one of a plugin's own ports to the chain it stands in, or take it
+    /// off.
+    pub(crate) fn set_plugin_chain_port(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        side: Direction,
+        index: u8,
+        joined: bool,
+    ) {
         let changed = self
             .plugins()
             .borrow_mut()
             .get_mut(host, plugin_id)
-            .filter(|plugin| dsp::descriptor(plugin.kind).has_output(output as usize))
-            .is_some_and(|plugin| set(&mut plugin.output, Some(output)));
+            .is_some_and(|plugin| {
+                let ports = plugin.ports.join(side, usize::from(index), joined);
+                set(&mut plugin.ports, Some(ports))
+            });
 
         if !changed {
             return;
@@ -2389,34 +2464,12 @@ impl Global {
 
         self.send(
             Message::UpdatingPlugins,
-            api::SetPluginOutputRequest {
+            api::SetPluginChainPortRequest {
                 host,
                 plugin_id,
-                output,
-            },
-        );
-    }
-
-    /// Say whether the chain carries on with what one plugin produced.
-    pub(crate) fn set_plugin_in_chain(&self, host: ChainHost, plugin_id: PluginId, in_chain: bool) {
-        let changed = self
-            .plugins()
-            .borrow_mut()
-            .get_mut(host, plugin_id)
-            .is_some_and(|plugin| set(&mut plugin.in_chain, Some(in_chain)));
-
-        if !changed {
-            return;
-        }
-
-        self.plugins_changed(Change::One(host));
-
-        self.send(
-            Message::UpdatingPlugins,
-            api::SetPluginInChainRequest {
-                host,
-                plugin_id,
-                in_chain,
+                side,
+                index,
+                joined,
             },
         );
     }
