@@ -894,9 +894,18 @@ pub async fn an_opened_window_lands_in_the_centre_or_on_the_right(
         driver.open_window(entry).await?;
     }
 
-    let center = driver.find_all(By::Css(&format!("{CENTER_DOCK} > .window"))).await?.len();
-    let right = driver.find_all(By::Css(&format!("{RIGHT_DOCK} > .window"))).await?.len();
-    let left = driver.find_all(By::Css(".window-dock-left > .window")).await?.len();
+    let center = driver
+        .find_all(By::Css(&format!("{CENTER_DOCK} > .window")))
+        .await?
+        .len();
+    let right = driver
+        .find_all(By::Css(&format!("{RIGHT_DOCK} > .window")))
+        .await?
+        .len();
+    let left = driver
+        .find_all(By::Css(".window-dock-left > .window"))
+        .await?
+        .len();
     let floating = driver.find_all(By::Css(".window-floating")).await?.len();
 
     ensure!(

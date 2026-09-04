@@ -33,7 +33,9 @@ const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu'
 
 async fn arm(driver: &TestDriver, index: usize) -> Result<()> {
     driver.context_press_nth(STRIP_MENU, index).await?;
-    driver.press_nth("menu block[data-test='record']", 0).await?;
+    driver
+        .press_nth("menu block[data-test='record']", 0)
+        .await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count("menu", 0).await
 }
