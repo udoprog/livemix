@@ -11,7 +11,9 @@ untouched, matching §7.
 §5's ranked list is mostly done: `EntityTable` covers every table but `inspector`'s
 `.data-table` sibling; `FilterBar` and `Banner` cover every site named; §5.6–5.9's
 small fixes landed too. Not done: §5.7's wider `clickable`-span audit beyond
-`dcas.rs`, and one cosmetic follow-up in `_settings.scss` (`TODO.md`). Built from a
+`dcas.rs`. §§9-11 were added later, after the standing-choice wave, the strip
+width work and a review of what their CSS had introduced; each says what it
+found rather than proposing anything. Built from a
 full inventory of `crates/web/src` (120 files, 67k lines) and `crates/web/style` (39
 SCSS files, 8.6k lines), cross-checked against `AGENTS.md`'s existing frontend
 conventions and current git history at the time of writing. Every claim below
@@ -36,6 +38,8 @@ contradicts itself.
 7. [What stays custom, on purpose](#7-what-stays-custom-on-purpose)
 8. [Sequencing](#8-sequencing)
 9. [Standing choices: the answers on the page](#9-standing-choices-the-answers-on-the-page)
+10. [Grips: dividers that are dragged](#10-grips-dividers-that-are-dragged)
+11. [Measurements the Rust knows and the stylesheet needs](#11-measurements-the-rust-knows-and-the-stylesheet-needs)
 
 ---
 
@@ -363,6 +367,15 @@ single active filter).
 5.2 lands (it's the clear button *inside* the filter bar in 4 of 5 cases).
 
 ### 5.4 `EntityTable` builder — biggest structural win, moderate risk
+**Landed, and the row's shape changed with it.** `.entity-row` was
+`display: contents`, which aligns cells and leaves nothing to paint: no rule
+between rows, no hover, and a row gap (4px) *smaller* than the column gap
+(6px), so the cells grouped into columns rather than rows. It is now a real
+element spanning the grid and taking its columns back with
+`grid-template-columns: subgrid` — the same shape the reorder rows always had.
+A table inside a `.form.narrow` drops to one column with it. The proposal as
+written follows.
+
 `.entity-table`/`.entity-row`/`.entity-actions`/`.entity-ghost`/`.entity-empty`
 (`_entity_table.scss`) is a real, well-designed CSS-Grid vocabulary with
 **no Rust builder behind it** — every view hand-writes the wrapper:
@@ -613,6 +626,20 @@ It is a class rather than a new element on purpose: a class outranks the bare
 `menu` type selector, so the standing rules win without `!important` and
 without touching the popover's own.
 
+### One concept, two words, and why
+
+`Settings` marks the wide state (`.settings-window.standing`) and `Help` marks
+the narrow one (`.help-content.folded`). That reads as an inconsistency and is
+not one: each marks whichever state is the **exception for that window**. A
+settings window lives in a side dock and is usually folded; a help panel is a
+`min(58rem, 100%)` overlay and is usually standing. The class is the deviation,
+so the common case needs no class and no negation selector — which is the same
+reason `_flow.scss`'s reverse guard was taken out rather than multiplied.
+
+If you add a third window with a page list, mark whichever state is unusual
+*for it*, and do not reach for a negation to make the word match its
+neighbours.
+
 ### The trap this introduces
 
 **A bare `[data-test='select-option']` selector is no longer "a menu is open".**
@@ -634,3 +661,76 @@ that silently changes meaning.
 - **Anything with a draft, a field, or an `extra` row.** `Select` grows those
   through `ContextMenu`; the standing faces deliberately do not — an answer
   list that can also hold a form is a menu, and should say so.
+
+---
+
+## 10. Grips: dividers that are dragged
+
+Found while reviewing what §9's wave and the strip-width work had added. There
+were **three** implementations of the same thing, each written out in full:
+
+| Rule | File | Divides | Axis |
+|---|---|---|---|
+| `.seam` | `_controls.scss` | two things stacked in one box (`components/seam.rs`) | horizontal |
+| `.window-dock-seam` | `style.scss` | a side dock from the centre | vertical |
+| `strip-grip` | `_mix.scss` | a strip from the next one, while editing | vertical |
+
+All three are the same idea: an absolutely-positioned strip of nothing sitting
+over a boundary, invisible until a hand is on it, then one 2px dotted line down
+its middle at `rgba($light-text-color, 0.4)`, `opacity: 0` → `1` on hover or
+while held. Roughly 45 lines of it, three times, differing only in axis, in
+which pseudo-element carried the line (`::after` in one, `::before` in two),
+and in what "held" was called (`.seam-active`, `.window-dock-seam-active`,
+`.active`).
+
+**They are now one `@mixin grip($vertical)`** (`_mixins.scss`). The mixin owns
+`position: absolute`, `touch-action: none`, the cursor for its axis, the line,
+and the hover. The caller owns three things, because all three genuinely
+differ: **where the grip sits** (the insets and the thickness), **its
+`z-index`**, and **the selector for being held** — a grip whose held state has
+a different name is still the same grip, and forcing one name would have meant
+renaming classes that e2e reads.
+
+The horizontal line moved from `::after` to `::before` and gained the 1px
+centring offset the vertical ones always had. Both are invisible in use; the
+second is a correction, not a change of intent.
+
+**Adding a fourth: include the mixin.** If a grip needs something the mixin
+does not give it, that is the signal to widen the mixin rather than to write
+the block out again — the three copies existed because each author found the
+previous one by accident, if at all.
+
+---
+
+## 11. Measurements the Rust knows and the stylesheet needs
+
+A pattern with no name until now, and there are five of it:
+
+| Property | Set by | Read by |
+|---|---|---|
+| `--entity-columns` | `EntityTable`'s `columns` prop | `.entity-table`'s `grid-template-columns` |
+| `--strip-units` | `strip.rs` from the strip's stored width | `strip`'s `width` and its name-band `clamp()` |
+| `--name-len` | `strip.rs`, the length of the name | the same `clamp()` |
+| `--pop-left` / `--pop-top` | `ui/popover.rs` after measuring | `menu`'s `left` / `top` |
+| `--port-color` | wherever a port is drawn | `@include port-colour` |
+
+**The rule they share**: the stylesheet owns the *rule*, and the Rust supplies
+only a *number the stylesheet cannot know*. `--strip-units` is a count; the
+stylesheet decides that a unit is 32px and that the name band scales with the
+width. That is why none of these is an inline `width:` or `left:` written out
+in Rust — a component that writes a finished value has taken the rule with it,
+and the stylesheet can no longer change how the thing is drawn.
+
+**Give every one a fallback** (`var(--strip-units, 2)`). A component that has
+not measured yet, a demo that builds the element by hand, and a test fixture
+all render before the property is set, and a `var()` with no fallback collapses
+the whole declaration.
+
+**The cost, stated plainly**: `$strip-unit: 32px` in `_variables.scss` and
+`STRIP_UNIT: f64 = 32.0` in `strip.rs` are the same number written twice,
+because a drag has to turn a distance in pixels into a count of units and the
+Rust cannot read a Sass variable. `$strip-width` is likewise `$strip-unit * 2`
+where `api::STRIP_UNITS` is `2`. Nothing checks that the pairs agree. Neither
+is generated today, which is the honest state of it: if a third pair appears,
+generate them the way `_icons_generated.scss` is generated rather than adding
+another.
