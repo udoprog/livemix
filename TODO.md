@@ -45,18 +45,6 @@ retired, with what stayed bespoke and why recorded in `UI_COMPONENTS.md` §4.
 
 ### Surface
 
-- [ ] **A strip's own settings window never drops to one column.** *Claimed by
-  the `strip layout` session 2026-09-04*, which is rebuilding that window and
-  will fold the fix in; unclaim it if that work is abandoned. `Settings`
-  measures itself and adds `.narrow` to its form under 30rem, which is what
-  puts a value under its label instead of squeezed beside it. `Config` — the
-  window a strip's cog opens — renders a bare `.form` and has no width watch at
-  all, so in a side dock at the default fifth of the screen its value column is
-  about eight characters wide and "Drops with the rest" wraps over four lines.
-  Seen in the `strip-parts-shown` snapshot. `Config` wants the same
-  `SizeWatch` + `form_class()` pair `Settings` already has, or the narrowing
-  wants lifting out of `Settings` so both windows read it the same way.
-
 - [ ] **§5.7's `clickable`-span audit stops at `dcas.rs`.** The only item of
   `UI_COMPONENTS.md` §5 that never landed, and it is recorded nowhere but in
   that document's header note. A span with `class="clickable"`, `role="button"`

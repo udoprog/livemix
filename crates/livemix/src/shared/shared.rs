@@ -1520,6 +1520,19 @@ fn units_config(units: u32) -> Option<Value> {
     Some(Value::i64(i64::from(units)))
 }
 
+/// A strip's layout, which the desk carries and never reads: which parts a
+/// strip draws and where is the browser's own vocabulary, so the row crosses
+/// whole. Told apart by the JSON it writes rather than by comparing two
+/// [`Value`]s, which musli-json is free to give different number kinds.
+fn set_layout(current: &mut Option<Value>, value: &Value) -> bool {
+    if current.as_ref().and_then(ValueExt::to_json) == value.to_json() {
+        return false;
+    }
+
+    *current = Some(value.clone());
+    true
+}
+
 /// A persistent link between a livemix port and an external PipeWire port.
 #[derive(Debug, Clone)]
 pub(crate) struct GraphLink {

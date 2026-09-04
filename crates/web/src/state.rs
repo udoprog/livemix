@@ -5,6 +5,7 @@ use std::rc::{Rc, Weak};
 
 use yew::prelude::*;
 
+use crate::components::StripLayoutConfig;
 use crate::error::{Error, ErrorSink, Message};
 
 use api::{
@@ -118,6 +119,12 @@ fn strip_units(value: &api::Value) -> Option<u32> {
     ))
 }
 
+/// A stored layout, or the arrangement livemix ships where the row cannot be
+/// read at all — a version this build does not know, or a row written by hand.
+fn strip_layout(value: &api::Value) -> Option<Option<StripLayoutConfig>> {
+    Some(StripLayoutConfig::decode(value))
+}
+
 fn set<T>(field: &mut T, value: Option<T>) -> bool
 where
     T: PartialEq,
@@ -185,8 +192,7 @@ pub(crate) struct Bus {
     pub(crate) desktop: bool,
     pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
-    pub(crate) show_arm: bool,
-    pub(crate) show_rotaries: bool,
+    pub(crate) layout: Option<StripLayoutConfig>,
     pub(crate) inputs: HashMap<PortId, BusInput>,
     pub(crate) outputs: HashMap<PortId, BusOutput>,
 }
@@ -204,8 +210,7 @@ impl Bus {
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
-            ConfigField::ShowArm => set(&mut self.show_arm, value.as_bool()),
-            ConfigField::ShowRotaries => set(&mut self.show_rotaries, value.as_bool()),
+            ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             _ => false,
         }
     }
@@ -256,6 +261,7 @@ pub(crate) struct Dca {
     pub(crate) solo_safe: bool,
     pub(crate) desktop: bool,
     pub(crate) width: u32,
+    pub(crate) layout: Option<StripLayoutConfig>,
 }
 
 impl Dca {
@@ -271,6 +277,7 @@ impl Dca {
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
+            ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             _ => false,
         }
     }
@@ -521,9 +528,7 @@ pub(crate) struct Port {
     pub(crate) device: bool,
     pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
-    pub(crate) show_arm: bool,
-    pub(crate) show_polarity: bool,
-    pub(crate) show_rotaries: bool,
+    pub(crate) layout: Option<StripLayoutConfig>,
     pub(crate) outputs: HashMap<PortId, PortOutput>,
 }
 
@@ -569,9 +574,7 @@ impl Port {
             ConfigField::Device => set(&mut self.device, value.as_bool()),
             ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
-            ConfigField::ShowArm => set(&mut self.show_arm, value.as_bool()),
-            ConfigField::ShowPolarity => set(&mut self.show_polarity, value.as_bool()),
-            ConfigField::ShowRotaries => set(&mut self.show_rotaries, value.as_bool()),
+            ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             _ => false,
         }
     }
@@ -4910,9 +4913,7 @@ mod tests {
                 device: false,
                 midi: MidiMeter::Auto,
                 width: api::STRIP_UNITS,
-                show_arm: false,
-                show_polarity: false,
-                show_rotaries: false,
+                layout: None,
                 fader: Fader::default(),
                 outputs: HashMap::new(),
             }),
@@ -4956,6 +4957,7 @@ mod tests {
                     solo_safe: false,
                     desktop: false,
                     width: api::STRIP_UNITS,
+                    layout: None,
                 }),
             };
 

@@ -73,8 +73,7 @@ impl Config {
             desktop: true,
             midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
-            show_arm: false,
-            show_rotaries: false,
+            layout: None,
             inputs: BTreeMap::new(),
             outputs: BTreeMap::new(),
         }
@@ -114,9 +113,7 @@ impl Config {
             device: false,
             midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
-            show_arm: false,
-            show_polarity: false,
-            show_rotaries: false,
+            layout: None,
             outputs: BTreeMap::new(),
         }];
 
@@ -148,9 +145,7 @@ impl Config {
                 device: false,
                 midi: MidiMeter::Auto,
                 width: api::STRIP_UNITS,
-                show_arm: false,
-                show_polarity: false,
-                show_rotaries: false,
+                layout: None,
                 outputs: BTreeMap::new(),
             });
 
@@ -255,9 +250,7 @@ pub(crate) struct Port {
     pub(crate) device: bool,
     pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
-    pub(crate) show_arm: bool,
-    pub(crate) show_polarity: bool,
-    pub(crate) show_rotaries: bool,
+    pub(crate) layout: Option<Value>,
     pub(crate) outputs: BTreeMap<PortId, shared::PortOutput>,
 }
 
@@ -317,20 +310,8 @@ impl Port {
                     self.width = strip_units(width);
                 }
             }
-            ConfigField::ShowArm => {
-                if let Some(show) = value.as_bool() {
-                    self.show_arm = show;
-                }
-            }
-            ConfigField::ShowPolarity => {
-                if let Some(show) = value.as_bool() {
-                    self.show_polarity = show;
-                }
-            }
-            ConfigField::ShowRotaries => {
-                if let Some(show) = value.as_bool() {
-                    self.show_rotaries = show;
-                }
+            ConfigField::StripLayout => {
+                self.layout = Some(value.clone());
             }
             ConfigField::Ord => {
                 if let Some(ord) = value.as_i64() {
@@ -430,9 +411,7 @@ impl Port {
         port.device = self.device;
         port.midi = self.midi;
         port.width = self.width;
-        port.show_arm = self.show_arm;
-        port.show_polarity = self.show_polarity;
-        port.show_rotaries = self.show_rotaries;
+        port.layout = self.layout.clone();
         port
     }
 }
@@ -450,6 +429,7 @@ pub(crate) struct Dca {
     pub(crate) solo_safe: bool,
     pub(crate) desktop: bool,
     pub(crate) width: u32,
+    pub(crate) layout: Option<Value>,
     pub(crate) targets: BTreeSet<DcaTarget>,
 }
 
@@ -478,6 +458,9 @@ impl Dca {
                 if let Some(width) = value.as_i64() {
                     self.width = strip_units(width);
                 }
+            }
+            ConfigField::StripLayout => {
+                self.layout = Some(value.clone());
             }
             ConfigField::Ord => {
                 if let Some(ord) = value.as_i64() {
@@ -526,6 +509,7 @@ impl Dca {
 
         dca.desktop = self.desktop;
         dca.width = self.width;
+        dca.layout = self.layout.clone();
         dca
     }
 }
@@ -680,8 +664,7 @@ pub(crate) struct Bus {
     pub(crate) desktop: bool,
     pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
-    pub(crate) show_arm: bool,
-    pub(crate) show_rotaries: bool,
+    pub(crate) layout: Option<Value>,
     pub(crate) inputs: BTreeMap<PortId, BusInput>,
     pub(crate) outputs: BTreeMap<PortId, BusOutput>,
 }
@@ -717,15 +700,8 @@ impl Bus {
                     self.width = strip_units(width);
                 }
             }
-            ConfigField::ShowArm => {
-                if let Some(show) = value.as_bool() {
-                    self.show_arm = show;
-                }
-            }
-            ConfigField::ShowRotaries => {
-                if let Some(show) = value.as_bool() {
-                    self.show_rotaries = show;
-                }
+            ConfigField::StripLayout => {
+                self.layout = Some(value.clone());
             }
             ConfigField::Ord => {
                 if let Some(ord) = value.as_i64() {
@@ -798,8 +774,7 @@ impl Bus {
 
         bus.desktop = self.desktop;
         bus.width = self.width;
-        bus.show_arm = self.show_arm;
-        bus.show_rotaries = self.show_rotaries;
+        bus.layout = self.layout.clone();
         bus.midi = self.midi;
         bus
     }

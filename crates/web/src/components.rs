@@ -44,6 +44,14 @@ pub(crate) use self::layout::{col, col_with, row_with};
 mod slider;
 pub(crate) use self::slider::{Scale, Slider};
 
+mod strip_layout;
+pub(crate) use self::strip_layout::{
+    StripLayout, StripLayoutConfig, StripTemplate, StripTemplates, StripWidget, TemplateView,
+};
+
+mod layout_editor;
+pub(crate) use self::layout_editor::LayoutEditor;
+
 mod surface_view;
 pub(crate) use self::surface_view::{
     Cell, MAX_SPAN, SurfaceConfig, SurfaceConfigs, SurfaceId, SurfaceView,

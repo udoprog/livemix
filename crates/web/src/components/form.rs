@@ -6,6 +6,19 @@ use crate::components::{Choice, Select};
 use crate::l10n::L10n;
 use crate::ui::Help;
 
+/// How narrow a form has to get before a value drops under its label instead of
+/// being squeezed beside it. A form here is paragraphs of explanation, and what
+/// is left of one squeezed in beside a value cannot be read at all, which is
+/// worse than the value dropping under its label.
+pub(crate) const NARROW_BELOW: f64 = 30.0 * 16.0;
+
+/// The class a form wears, which says whether it has the room to lay a value
+/// beside its label. Both windows holding one read it from here, so a value
+/// that drops in the settings drops in a strip's settings at the same width.
+pub(crate) fn class(narrow: bool) -> Classes {
+    classes!("form", narrow.then_some("narrow"))
+}
+
 /// One named setting, restored to `reset` by a double-click anywhere in it.
 pub(crate) fn setting(
     l10n: &L10n,

@@ -2267,9 +2267,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             device: false,
             midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
-            show_arm: false,
-            show_polarity: false,
-            show_rotaries: false,
+            layout: None,
             outputs: BTreeMap::new(),
         });
     }
@@ -2376,8 +2374,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 desktop: false,
                 midi: MidiMeter::Auto,
                 width: api::STRIP_UNITS,
-                show_arm: false,
-                show_rotaries: false,
+                layout: None,
                 inputs: BTreeMap::new(),
                 outputs: BTreeMap::new(),
             },
@@ -2461,6 +2458,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 solo_safe: false,
                 desktop: false,
                 width: api::STRIP_UNITS,
+                layout: None,
                 targets: BTreeSet::new(),
             },
         );

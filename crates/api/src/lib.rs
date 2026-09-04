@@ -17,7 +17,7 @@ use yew::virtual_dom::{Key, VNode};
 mod config_field;
 pub use self::config_field::{
     ConfigField, UnknownConfigField, dock_key, dock_of, graph_link_key, graph_link_of, mix_key,
-    mix_of, surface_key, surface_of, window_key, window_of,
+    mix_of, strip_template_key, strip_template_of, surface_key, surface_of, window_key, window_of,
 };
 
 mod config_key;
@@ -953,6 +953,10 @@ id! {
     /// One control surface of the workspace: a grid of live references to
     /// controls that live somewhere else.
     pub struct SurfaceId;
+    /// One strip layout the whole desk can borrow: the rows a strip is built
+    /// from and what stands in each of their columns, and nothing about any one
+    /// strip.
+    pub struct StripTemplateId;
     /// One control surface: what it is called, what it looks like, and which of
     /// the desk's ports are joined to it.
     pub struct ControllerId;

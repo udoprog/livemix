@@ -20,7 +20,8 @@ use crate::ui::{
 use crate::components::Toolbar;
 use crate::components::{
     AnalyzerConfig, ConfigTarget, ControlMenu, Drag, Feeding, Flow, Help, MeterConfig, MixConfigs,
-    MixView, MixViewId, StripKey, SurfaceConfigs, SurfaceId, SurfaceView,
+    MixView, MixViewId, StripKey, StripTemplates, SurfaceConfigs, SurfaceId, SurfaceView,
+    TemplateView,
 };
 
 use crate::{Fader, Global, GlobalSamples, Port};
@@ -44,6 +45,7 @@ pub(crate) enum Msg {
     SetMixConfig(MixConfigs),
     SetEditing(MixViewId, bool),
     SetSurfaceConfig(SurfaceConfigs),
+    SetTemplates(StripTemplates),
     SetSurfaceEditing(SurfaceId, bool),
     SetDrag(Option<Drag>),
     JoinSession(SessionId),
@@ -222,6 +224,7 @@ pub(crate) struct App {
     onsetediting: Callback<(MixViewId, bool)>,
     onsetsurfaceconfig: Callback<SurfaceConfigs>,
     onsetsurfaceediting: Callback<(SurfaceId, bool)>,
+    onsettemplates: Callback<StripTemplates>,
     onsetdrag: Callback<Option<Drag>>,
     onsetcarried: Callback<Option<Carried>>,
     onshowtutorial: Callback<()>,
@@ -249,6 +252,7 @@ pub(crate) struct App {
     editing: Rc<BTreeSet<MixViewId>>,
     surfaces: Rc<SurfaceConfigs>,
     surface_editing: Rc<BTreeSet<SurfaceId>>,
+    templates: Rc<StripTemplates>,
     drag: Option<Drag>,
     session: SessionId,
 }
@@ -333,6 +337,16 @@ impl App {
                 |(key, payload)| Some((api::surface_of(key)?, SurfaceConfigs::decode(payload)?)),
             ));
 
+        let templates =
+            StripTemplates::from_rows(self.global.configs().borrow().iter().filter_map(
+                |(key, payload)| {
+                    Some((
+                        api::strip_template_of(key)?,
+                        StripTemplates::decode(payload)?,
+                    ))
+                },
+            ));
+
         let changed = self.meters != meters
             || self.analyzer != analyzer
             || self.graph != graph
@@ -343,7 +357,8 @@ impl App {
             || self.theme != theme
             || self.status != status
             || *self.mix != mix
-            || *self.surfaces != surfaces;
+            || *self.surfaces != surfaces
+            || *self.templates != templates;
 
         self.meters = meters;
         self.analyzer = analyzer;
@@ -356,6 +371,7 @@ impl App {
         self.status = status;
         self.mix = Rc::new(mix);
         self.surfaces = Rc::new(surfaces);
+        self.templates = Rc::new(templates);
         changed
     }
 
@@ -482,6 +498,7 @@ impl Component for App {
             onsetmixconfig: link.callback(Msg::SetMixConfig),
             onsetediting: link.callback(|(view, editing)| Msg::SetEditing(view, editing)),
             onsetsurfaceconfig: link.callback(Msg::SetSurfaceConfig),
+            onsettemplates: link.callback(Msg::SetTemplates),
             onsetsurfaceediting: link.callback(|(id, editing)| Msg::SetSurfaceEditing(id, editing)),
             onsetdrag: link.callback(Msg::SetDrag),
             onsetcarried: link.callback(Msg::SetCarried),
@@ -510,6 +527,7 @@ impl Component for App {
             editing: Rc::new(BTreeSet::new()),
             surfaces: Rc::new(SurfaceConfigs::default()),
             surface_editing: Rc::new(BTreeSet::new()),
+            templates: Rc::new(StripTemplates::default()),
             drag: None,
             session: crate::session::load(),
         }
@@ -727,9 +745,7 @@ impl Component for App {
                                     device: false,
                                     midi: api::MidiMeter::Auto,
                                     width: api::STRIP_UNITS,
-                                    show_arm: false,
-                                    show_polarity: false,
-                                    show_rotaries: false,
+                                    layout: None,
                                     outputs: HashMap::new(),
                                 });
 
@@ -799,8 +815,7 @@ impl Component for App {
                                     solo_safe,
                                     record,
                                     width: api::STRIP_UNITS,
-                                    show_arm: false,
-                                    show_rotaries: false,
+                                    layout: None,
                                     desktop: false,
                                     midi: api::MidiMeter::Auto,
                                     fader: Fader { gain, mute, solo },
@@ -897,6 +912,7 @@ impl Component for App {
                                     solo_safe,
                                     desktop: false,
                                     width: api::STRIP_UNITS,
+                                    layout: None,
                                     fader: Fader { gain, mute, solo },
                                 });
 
@@ -1741,6 +1757,37 @@ impl Component for App {
                 self.surfaces = Rc::new(surfaces);
                 true
             }
+            Msg::SetTemplates(templates) => {
+                if *self.templates == templates {
+                    return false;
+                }
+
+                for id in templates.ids() {
+                    if self.templates.ids().contains(&id)
+                        && self.templates.get(id) == templates.get(id)
+                    {
+                        continue;
+                    }
+
+                    if let Some(value) = templates.encode(id) {
+                        self.global.set_config(
+                            api::strip_template_key(id),
+                            value,
+                            StripTemplates::SCOPE,
+                        );
+                    }
+                }
+
+                for id in self.templates.ids() {
+                    if !templates.ids().contains(&id) {
+                        self.global
+                            .remove_config(api::strip_template_key(id), StripTemplates::SCOPE);
+                    }
+                }
+
+                self.templates = Rc::new(templates);
+                true
+            }
             Msg::SetSurfaceEditing(id, editing) => {
                 if self.surface_editing.contains(&id) == editing {
                     return false;
@@ -1809,6 +1856,8 @@ impl Component for App {
             self.onsetsurfaceediting.clone(),
         );
 
+        let template_view = TemplateView::new(self.templates.clone(), self.onsettemplates.clone());
+
         let carry = Carry::new(self.carried, self.onsetcarried.clone());
 
         html! {
@@ -1819,6 +1868,7 @@ impl Component for App {
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
                     <ContextProvider<PortalHost> context={self.portal.clone()}>
                     <ContextProvider<MixView> context={mix_view}>
+                    <ContextProvider<TemplateView> context={template_view}>
                     <ContextProvider<SurfaceView> context={surface_view}>
                     <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<Carry> context={carry}>
@@ -1877,6 +1927,7 @@ impl Component for App {
                     </ContextProvider<Carry>>
                     </ContextProvider<OpenWindows>>
                     </ContextProvider<SurfaceView>>
+                    </ContextProvider<TemplateView>>
                     </ContextProvider<MixView>>
                     </ContextProvider<PortalHost>>
                     </ContextProvider<ErrorSink>>

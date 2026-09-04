@@ -1106,16 +1106,13 @@ config-solo-safe-hint = Whether an in-place solo leaves this strip standing, and
 config-solo-safe-on = Survives a solo
 config-solo-safe-off = Drops with the rest
 config-strip-title = On the strip
-config-strip-hint = How wide this strip stands, and what it shows.
-config-strip-hint-detail = A strip shows a fader, a meter and the switches that belong to the mix. Everything else is in the strip's own menu, where a right-click reaches it without taking room on the surface. Put one back on the strip here when it is something you reach for while mixing rather than while setting up. Width is counted in units: two is what a strip has always been, and a wider one gives the name and the meters more room without changing anything else about it.
+config-strip-hint = How wide this strip stands, and what it is built out of.
+config-strip-hint-detail = A strip is a stack of rows under its name, and each row can be split into columns. Every part of a strip goes in one of those cells - the fader, the meter, the mute and solo, the arm, the trim, the balance, the analyzer - and anything you leave out is still in the strip's own menu, which a right-click on the name reaches. A part this strip has nothing for is simply not drawn, so one layout suits a channel, a bus and a group alike. Width is counted in units: two is what a strip has always been, and a wider one gives the name and the meters more room without changing anything else about it.
 config-width = Width
 config-width-hint = How many units wide the strip stands. Two is the usual. A strip can also be pulled wider by its edge while the mixer is being edited.
-config-show-arm = Show the arm button
-config-show-arm-hint = Put the record arm on the strip, under the mute and solo. It is always in the strip's menu.
-config-show-polarity = Show polarity
-config-show-polarity-hint = Put the polarity switch for each channel on the strip. It is always in the strip's menu.
-config-show-rotaries = Show trim and balance
-config-show-rotaries-hint = Put the trim and balance knobs on the strip. They are always in the strip's menu.
+config-layout-source = Layout
+config-layout-source-hint = Whether this strip is built out of its own rows or borrows a template. A template is a layout the whole desk shares, so changing one changes every strip that borrows it; its own rows are this strip's alone. Templates are made under Strip layouts in the settings. Width is never part of a template - a strip keeps its own whichever way this is set.
+config-layout-own = Its own rows
 config-desktop = Desktop control
 config-desktop-hint = Whether the desktop offers this strip as a volume control: a slider in the panel with the mute and the solo beside it. Meant for the handful of things you think of as "the sound" (a microphone, the speakers, a group) rather than for every channel on the desk, since a panel holding thirty sliders is no longer a panel.
 config-desktop-on = In the panel
@@ -2005,3 +2002,45 @@ midi-config-range-high-hint = Where the top of the hardware puts this control.
 midi-config-range-whole = Use the whole travel
 midi-config-invert = Inverted
 midi-config-invert-hint = The two ends the other way round, so the control closes as the hardware opens.
+
+# What a strip is built out of. Every part of a strip is one of these, and a
+# layout puts them in rows and columns; the name band is not on the list,
+# because a right-click on it is how the strip's own menu is reached and a
+# strip that had put it away would have no way back.
+strip-widget-link = Group assignment
+strip-widget-taps = Tap points
+strip-widget-chain = Effects
+strip-widget-switches = Mute and solo
+strip-widget-arm = Record arm
+strip-widget-polarity = Polarity
+strip-widget-trim = Trim
+strip-widget-balance = Balance
+strip-widget-fader = Fader
+strip-widget-analyze = Analyzer
+# The editor itself. A row is a line across the strip and a column is a place in
+# that line; a cell holding nothing keeps the space, so the parts either side of
+# it stay where they were put.
+strip-layout-cell = What stands here
+strip-layout-nothing = Nothing
+strip-layout-empty = Nothing is on this strip yet. Add a row to start putting things on it.
+strip-layout-add-row = Add a row
+strip-layout-add-column = Split this row into another column
+strip-layout-remove-column = Remove this column
+strip-layout-row = Row { $row }
+strip-layout-row-up = Move up
+strip-layout-row-down = Move down
+strip-layout-row-remove = Remove this row
+# Layouts the whole desk shares. Kept apart from a strip's own rows so that one
+# arrangement can be given to a whole desk at once, and changed in one place
+# afterwards.
+strip-templates-title = Strip layouts
+strip-templates-hint = Layouts a strip can borrow instead of building its own.
+strip-templates-hint-detail = A layout is rows of columns with a part of a strip in each cell. Made here, it can be borrowed by any number of strips, and changing it changes all of them at once. A layout says nothing about width: every strip keeps its own, so the same layout suits a narrow channel and a wide master. A strip is pointed at one from its own settings.
+strip-templates-none = No layouts yet.
+strip-template-add = Add a layout
+strip-template-name = Name
+strip-template-untitled = Layout
+strip-template-open = Edit this layout
+strip-template-remove = Remove
+strip-template-remove-prompt = Remove this layout?
+strip-template-remove-cost = Every strip borrowing { $name } goes back to its own rows.

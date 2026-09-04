@@ -2997,10 +2997,8 @@ mod tests {
             midi: MidiMeter::Auto,
             fader: Fader::default(),
             width: api::STRIP_UNITS,
-        show_arm: false,
-        show_polarity: false,
-        show_rotaries: false,
-        outputs: HashMap::new(),
+            layout: None,
+            outputs: HashMap::new(),
         }
     }
 

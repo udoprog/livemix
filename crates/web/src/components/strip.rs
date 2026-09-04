@@ -12,8 +12,8 @@ use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
     MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
-    StripControl, StripKey, TapSelect, block_row, channel_name, col_with, menu_row_middle,
-    name_length,
+    StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates, StripWidget, TapSelect,
+    TemplateView, block_row, channel_name, col_with, menu_row_middle, name_length,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -383,6 +383,7 @@ pub(crate) enum Msg {
     SetMixView(MixView),
     SetOpenWindows(OpenWindows),
     SetCarry(Carry),
+    SetTemplates(TemplateView),
     SetInput(u32),
     SetTrim(i32),
     SetBalance(i32),
@@ -470,12 +471,9 @@ struct Look {
     balance: Option<f32>,
     polarity: Option<Polarity>,
     record: Option<bool>,
-    /// How wide the strip stands, in units, and which of the three parts that
-    /// are only ever in the menu it also stands on the strip itself.
+    /// How wide the strip stands, in units, and which parts it stands where.
     width: u32,
-    show_arm: bool,
-    show_polarity: bool,
-    show_rotaries: bool,
+    layout: StripLayout,
     receives: Option<bool>,
     sends: Option<bool>,
     linked: Option<bool>,
@@ -486,6 +484,16 @@ struct Look {
     plugins_open: bool,
     chain: Vec<ChainSlot>,
     enabled_plugins: usize,
+}
+
+/// What a strip draws, out of what its own row says and what the template it
+/// borrows holds. A strip that has said nothing draws the arrangement livemix
+/// ships.
+fn layout_of(config: Option<&StripLayoutConfig>, templates: &StripTemplates) -> StripLayout {
+    match config {
+        Some(config) => config.resolve(templates),
+        None => StripLayout::shipped(),
+    }
 }
 
 /// The two ends of a send, in signal order.
@@ -501,6 +509,7 @@ impl Look {
     fn of(
         global: &Global,
         view: &MixView,
+        templates: &StripTemplates,
         id: MixViewId,
         target: StripTarget,
         chain_editing: bool,
@@ -552,9 +561,7 @@ impl Look {
                     balance: port.kind.is_stereo().then_some(port.balance),
                     record: (!midi).then_some(port.record),
                     width: port.width,
-                    show_arm: port.show_arm,
-                    show_polarity: port.show_polarity,
-                    show_rotaries: port.show_rotaries,
+                    layout: layout_of(port.layout.as_ref(), templates),
                     receives: Some(matches!(direction, Direction::Output)),
                     sends: Some(matches!(direction, Direction::Input)),
                     linked: ridden(DcaTarget::Port { id: port_id }),
@@ -603,9 +610,7 @@ impl Look {
                     polarity: None,
                     record: None,
                     width,
-                    show_arm: false,
-                    show_polarity: false,
-                    show_rotaries: false,
+                    layout: StripLayout::default(),
                     receives: None,
                     sends: None,
                     linked: editing.then_some(routed),
@@ -639,9 +644,7 @@ impl Look {
                     polarity: None,
                     record: Some(bus.record),
                     width: bus.width,
-                    show_arm: bus.show_arm,
-                    show_polarity: false,
-                    show_rotaries: bus.show_rotaries,
+                    layout: layout_of(bus.layout.as_ref(), templates),
                     receives: Some(true),
                     sends: Some(true),
                     linked: ridden(DcaTarget::Bus { id: bus_id }),
@@ -675,9 +678,7 @@ impl Look {
                     polarity: None,
                     record: None,
                     width: dca.width,
-                    show_arm: false,
-                    show_polarity: false,
-                    show_rotaries: false,
+                    layout: layout_of(dca.layout.as_ref(), templates),
                     receives: Some(true),
                     sends: Some(false),
                     linked: None,
@@ -730,9 +731,7 @@ impl Look {
                     polarity: None,
                     record: None,
                     width,
-                    show_arm: false,
-                    show_polarity: false,
-                    show_rotaries: false,
+                    layout: StripLayout::default(),
                     receives: None,
                     sends: None,
                     linked: editing.then(|| {
@@ -775,9 +774,7 @@ impl Look {
                     polarity: None,
                     record: None,
                     width: far.width,
-                    show_arm: false,
-                    show_polarity: false,
-                    show_rotaries: false,
+                    layout: StripLayout::default(),
                     receives: None,
                     sends: None,
                     linked: editing.then(|| {
@@ -857,6 +854,8 @@ pub(crate) struct Strip {
     _l10n_handle: Option<ContextHandle<L10n>>,
     carry: Carry,
     _carry_handle: Option<ContextHandle<Carry>>,
+    templates: TemplateView,
+    _templates_handle: Option<ContextHandle<TemplateView>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
@@ -1050,6 +1049,7 @@ impl Strip {
         let look = Look::of(
             &self.global,
             &self.view,
+            self.templates.templates(),
             ctx.props().view,
             ctx.props().target,
             self.chain_editing,
@@ -1149,6 +1149,8 @@ impl Component for Strip {
 
         let (carry, _carry_handle) = link_ctx(link, link.callback(Msg::SetCarry));
 
+        let (templates, _templates_handle) = link_ctx(link, link.callback(Msg::SetTemplates));
+
         let _ports = global.on_ports(link.callback(Msg::PortsChanged));
         let _buses = global.on_buses(link.callback(Msg::BusesChanged));
         let _dcas = global.on_dcas(link.callback(Msg::DcasChanged));
@@ -1160,6 +1162,7 @@ impl Component for Strip {
         let look = Look::of(
             &global,
             &view,
+            templates.templates(),
             ctx.props().view,
             ctx.props().target,
             chain_editing,
@@ -1181,6 +1184,8 @@ impl Component for Strip {
             _l10n_handle,
             carry,
             _carry_handle,
+            templates,
+            _templates_handle,
             _ports,
             _buses,
             _dcas,
@@ -1227,6 +1232,10 @@ impl Component for Strip {
             }
             Msg::SetOpenWindows(windows) => {
                 self.windows = windows;
+                self.reread(ctx)
+            }
+            Msg::SetTemplates(templates) => {
+                self.templates = templates;
                 self.reread(ctx)
             }
             Msg::SetCarry(carry) => {
@@ -2416,51 +2425,54 @@ impl Component for Strip {
         let knobs = (trim.is_some() || balance.is_some()).then(|| {
             html! {
                 <block-row class="segmented">
-                    {trim}
-                    {balance}
+                    {trim.clone()}
+                    {balance.clone()}
                 </block-row>
             }
         });
 
-        let polarity = look.polarity.into_iter().flat_map(|polarity| {
-            let channels = look.channels;
-            let l10n = self.l10n.clone();
-            let link = link.clone();
+        let polarity =
+            look.polarity
+                .into_iter()
+                .flat_map(|polarity| {
+                    let channels = look.channels;
+                    let l10n = self.l10n.clone();
+                    let link = link.clone();
 
-            (0..channels).map(move |channel| {
-                let inverted = polarity.inverted(channel);
+                    (0..channels).map(move |channel| {
+                        let inverted = polarity.inverted(channel);
 
-                let name = channel_name(channels, channel, &l10n);
+                        let name = channel_name(channels, channel, &l10n);
 
-                let title = l10n.msg(
-                    if inverted {
-                        "strip-polarity-restore"
-                    } else {
-                        "strip-polarity-invert"
-                    },
-                    &args([("channel", &*name)]),
-                );
+                        let title = l10n.msg(
+                            if inverted {
+                                "strip-polarity-restore"
+                            } else {
+                                "strip-polarity-invert"
+                            },
+                            &args([("channel", &*name)]),
+                        );
 
-                Block::new("polarity", "polarity", title)
-                    .icon(if inverted {
-                        "minus-circle"
-                    } else {
-                        "ellipsis-horizontal-circle"
+                        Block::new("polarity", "polarity", title)
+                            .icon(if inverted {
+                                "minus-circle"
+                            } else {
+                                "ellipsis-horizontal-circle"
+                            })
+                            .pressed(inverted)
+                            .address(
+                                ControlAddress::Strip {
+                                    strip: target.strip(),
+                                    control: StripControl::Polarity { channel },
+                                },
+                                &self.global,
+                            )
+                            .onclick(link.callback(move |_: MouseEvent| {
+                                Msg::SetPolarity(channel, !inverted)
+                            }))
                     })
-                    .pressed(inverted)
-                    .address(
-                        ControlAddress::Strip {
-                            strip: target.strip(),
-                            control: StripControl::Polarity { channel },
-                        },
-                        &self.global,
-                    )
-                    .onclick(
-                        link.callback(move |_: MouseEvent| Msg::SetPolarity(channel, !inverted)),
-                    )
-            })
-        })
-        .collect::<Vec<_>>();
+                })
+                .collect::<Vec<_>>();
 
         let confirm = self.confirm_remove.then(|| {
             html! {
@@ -2520,7 +2532,133 @@ impl Component for Strip {
 
         let menu_record = record.clone();
         let menu_polarity = polarity.clone();
-        let menu_knobs = knobs.clone();
+        let menu_knobs = knobs;
+
+        let readouts = (look.fader.is_some() && !look.midi).then(|| {
+            html! {
+                <column class="gap-none" data-test="readouts">
+                    <readout
+                        class="clickable"
+                        data-test="position"
+                        role="button"
+                        tabindex="0"
+                        title={self.l10n.text("strip-gain-unity")}
+                        onclick={unary_gain}
+                        onkeydown={press()}
+                    >
+                        {gain_display}
+                    </readout>
+
+                    <PeakReadout
+                        sample_source={target.sample()}
+                        class={classes!((!signal).then_some("unavailable"))}
+                        title={self.l10n.text("strip-peak")} />
+                </column>
+            }
+        });
+
+        let controls = html! {
+            <controls>
+                <meters class={classes!((look.channels < 2).then_some("mono"))}>
+                    if look.audio {
+                        { for (0..look.channels.max(1)).map(|channel| html! {
+                            <Meter
+                                sample_source={target.sample()}
+                                channel={channel}
+                                midi=false
+                                class={classes!((!signal).then_some("unavailable"))} />
+                        }) }
+                    }
+
+                    if look.midi {
+                        <Meter
+                            sample_source={target.sample()}
+                            channel={0usize}
+                            midi=true
+                            class={classes!((!signal).then_some("unavailable"))} />
+                    }
+                </meters>
+
+                if look.fader.is_some() && !look.midi {
+                    <Slider
+                        value={self.gain.get() as i32}
+                        min={0}
+                        max={MAX as i32}
+                        detent={gain::UNARY as i32}
+                        scale={Scale::Fader}
+                        notch={NOTCH}
+                        disabled={ctx.props().disabled}
+                        address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Gain })}
+                        onchange={presses.set_gain.clone()} />
+                }
+            </controls>
+        };
+
+        let has_chain = target.host().filter(|_| !look.midi).is_some();
+
+        let drawn = |widget: StripWidget| -> Option<Html> {
+            Some(match widget {
+                StripWidget::Link => block_row([link_row.clone()?]),
+                StripWidget::Taps => rail_taps.clone()?,
+                StripWidget::Chain if has_chain => html! {
+                    <>
+                        {block_row(plugins.clone())}
+                        {chain.clone()}
+                    </>
+                },
+                StripWidget::Chain => return None,
+                StripWidget::Switches if look.midi => block_row(midi_switches.clone()?),
+                StripWidget::Switches => block_row(switches.clone()?),
+                StripWidget::Arm => block_row([record.clone()?]),
+                StripWidget::Polarity if polarity.is_empty() => return None,
+                StripWidget::Polarity => menu_row_middle(polarity.clone()),
+                StripWidget::Trim => html! {
+                    <block-row class="segmented">{trim.clone()?}</block-row>
+                },
+                StripWidget::Balance => html! {
+                    <block-row class="segmented">{balance.clone()?}</block-row>
+                },
+                StripWidget::Fader => html! {
+                    <>
+                        {readouts.clone()}
+                        {controls.clone()}
+                    </>
+                },
+                StripWidget::Analyze if look.midi => return None,
+                StripWidget::Analyze => block_row([analyze.clone()]),
+            })
+        };
+
+        let rows = look
+            .layout
+            .rows()
+            .iter()
+            .map(|row| {
+                let mut grow = None;
+                let mut cells = Vec::new();
+
+                for cell in row.cells() {
+                    let Some(widget) = *cell else {
+                        continue;
+                    };
+
+                    let Some(drawn) = drawn(widget) else {
+                        continue;
+                    };
+
+                    grow = grow.or_else(|| widget.grow());
+                    cells.push(html! { <column class="strip-cell">{drawn}</column> });
+                }
+
+                if cells.is_empty() {
+                    return Html::default();
+                }
+
+                html! {
+                    <row class="strip-row" data-grow={grow}>{for cells}</row>
+                }
+            })
+            .collect::<Vec<_>>();
 
         let strip_menu = self.menu_open.then(|| {
             let wired = routes_in.is_some() || routes_out.is_some() || rules.is_some();
@@ -2624,86 +2762,8 @@ impl Component for Strip {
                 {ondrop}
             >
                 {name_band}
-                {block_row(link_row)}
 
-                {rail_taps}
-
-                {block_row(plugins)}
-                {chain}
-                {block_row(switches.into_iter().flatten())}
-                {block_row(midi_switches.into_iter().flatten())}
-
-                if look.show_arm {
-                    {block_row(record)}
-                }
-
-                if look.show_polarity {
-                    {menu_row_middle(polarity)}
-                }
-
-                if look.show_rotaries {
-                    {knobs}
-                }
-
-                if look.fader.is_some() && !look.midi {
-                    <column class="gap-none" data-test="readouts">
-                        <readout
-                            class="clickable"
-                            data-test="position"
-                            role="button"
-                            tabindex="0"
-                            title={self.l10n.text("strip-gain-unity")}
-                            onclick={unary_gain}
-                            onkeydown={press()}
-                        >
-                            {gain_display}
-                        </readout>
-
-                        <PeakReadout
-                            sample_source={target.sample()}
-                            class={classes!((!signal).then_some("unavailable"))}
-                            title={self.l10n.text("strip-peak")} />
-                    </column>
-                }
-
-                <controls>
-                    <meters class={classes!((look.channels < 2).then_some("mono"))}>
-                        if look.audio {
-                            { for (0..look.channels.max(1)).map(|channel| html! {
-                                <Meter
-                                    sample_source={target.sample()}
-                                    channel={channel}
-                                    midi=false
-                                    class={classes!((!signal).then_some("unavailable"))} />
-                            }) }
-                        }
-
-                        if look.midi {
-                            <Meter
-                                sample_source={target.sample()}
-                                channel={0usize}
-                                midi=true
-                                class={classes!((!signal).then_some("unavailable"))} />
-                        }
-                    </meters>
-
-                    if look.fader.is_some() && !look.midi {
-                        <Slider
-                            value={self.gain.get() as i32}
-                            min={0}
-                            max={MAX as i32}
-                            detent={gain::UNARY as i32}
-                            scale={Scale::Fader}
-                            notch={NOTCH}
-                            disabled={ctx.props().disabled}
-                            address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Gain })}
-                            onchange={presses.set_gain.clone()} />
-                    }
-                </controls>
-
-                if !look.midi {
-                    {block_row([analyze])}
-                }
+                { for rows }
 
                 if look.editing {
                     <strip-grip

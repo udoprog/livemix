@@ -24,8 +24,8 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, Choice,
-    Confirm, EntityTable, Face, Note, NumberField, PageMenu, Select, Switch, TapSelect, TextInput,
-    Toggle, form, include_current,
+    Confirm, EntityTable, Face, LayoutEditor, Note, NumberField, PageMenu, Select, StripLayout,
+    StripTemplate, Switch, TapSelect, TemplateView, TextInput, Toggle, form, include_current,
 };
 use wasm_bindgen::JsValue;
 
@@ -50,11 +50,12 @@ pub(crate) enum SettingsTab {
     Tracks,
     RetiredTakes,
     Layout,
+    Strips,
     Network,
 }
 
 impl SettingsTab {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Meters,
         Self::Analyzer,
         Self::Solo,
@@ -65,6 +66,7 @@ impl SettingsTab {
         Self::Network,
         Self::Startup,
         Self::Layout,
+        Self::Strips,
     ];
 
     /// The message this page is named by. A key rather than the name itself:
@@ -81,6 +83,7 @@ impl SettingsTab {
             Self::Tracks => "tracks-title",
             Self::RetiredTakes => "retired-title",
             Self::Layout => "layout-title",
+            Self::Strips => "strip-templates-title",
         }
     }
 
@@ -97,6 +100,7 @@ impl SettingsTab {
             Self::Tracks => "tracks",
             Self::RetiredTakes => "retired",
             Self::Layout => "layout",
+            Self::Strips => "strip-templates",
         }
     }
 
@@ -114,15 +118,10 @@ impl SettingsTab {
             Self::Tracks => "film",
             Self::RetiredTakes => "trash",
             Self::Layout => "rectangle-group",
+            Self::Strips => "view-columns",
         }
     }
 }
-
-/// How narrow the *page* has to get before the form drops to one column. A page
-/// here is paragraphs of explanation, and what is left of one squeezed in
-/// beside a value cannot be read at all, which is worse than the value dropping
-/// under its label.
-const NARROW_BELOW: f64 = 30.0 * 16.0;
 
 /// How wide the window has to get before the page list stands open down the
 /// side instead of folding into one button. Under this the two would share a
@@ -138,6 +137,13 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     SetMixView(MixView),
     SetTheme(Theme),
+    SetTemplateView(TemplateView),
+    AddTemplate,
+    OpenTemplate(Option<api::StripTemplateId>),
+    SetTemplateName(api::StripTemplateId, String),
+    SetTemplateLayout(api::StripTemplateId, StripLayout),
+    ArmRemoveTemplate(Option<api::StripTemplateId>),
+    RemoveTemplate(api::StripTemplateId),
     SetStatus(StatusItem, bool),
     SetWidth(f64),
     Pick(SettingsTab),
@@ -254,6 +260,11 @@ pub(crate) struct Settings {
     retired_directory: Rc<str>,
     confirm_retired: Option<RetiredTarget>,
     retired_anchor: NodeRef,
+    templates: TemplateView,
+    _templates_handle: Option<ContextHandle<TemplateView>>,
+    template_open: Option<api::StripTemplateId>,
+    confirm_template: Option<api::StripTemplateId>,
+    template_anchor: NodeRef,
 }
 
 /// Which of the three fields under the peer list moved.
@@ -310,6 +321,9 @@ impl Component for Settings {
 
         let (view, _view_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetMixView));
 
+        let (templates, _templates_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetTemplateView));
+
         Self {
             global,
             _global_handle,
@@ -345,6 +359,11 @@ impl Component for Settings {
             retired_directory: Rc::from(""),
             confirm_retired: None,
             retired_anchor: NodeRef::default(),
+            templates,
+            _templates_handle,
+            template_open: None,
+            confirm_template: None,
+            template_anchor: NodeRef::default(),
             peer_anchor: NodeRef::default(),
         }
     }
@@ -400,6 +419,61 @@ impl Component for Settings {
                 true
             }
             Msg::SetTheme(theme) => self.store_theme(ctx, ThemeConfig { theme }),
+            Msg::SetTemplateView(templates) => {
+                self.templates = templates;
+                true
+            }
+            Msg::AddTemplate => {
+                let templates = self.templates.templates();
+                let id = templates.new_id();
+
+                self.templates
+                    .set(templates.with(id, StripTemplate::default()));
+
+                self.template_open = Some(id);
+                true
+            }
+            Msg::OpenTemplate(id) => {
+                self.template_open = id;
+                true
+            }
+            Msg::SetTemplateName(id, name) => {
+                let templates = self.templates.templates();
+
+                let Some(template) = templates.get(id) else {
+                    return false;
+                };
+
+                self.templates
+                    .set(templates.with(id, template.with_name(name)));
+                false
+            }
+            Msg::SetTemplateLayout(id, layout) => {
+                let templates = self.templates.templates();
+
+                let Some(template) = templates.get(id) else {
+                    return false;
+                };
+
+                self.templates
+                    .set(templates.with(id, template.with_layout(layout)));
+
+                false
+            }
+            Msg::ArmRemoveTemplate(id) => {
+                self.confirm_template = id;
+                true
+            }
+            Msg::RemoveTemplate(id) => {
+                self.templates.set(self.templates.templates().without(id));
+                self.confirm_template = None;
+
+                if self.template_open == Some(id) {
+                    self.template_open = None;
+                }
+
+                true
+            }
             Msg::SetStatus(item, shown) => {
                 self.store_status(ctx, props.status.showing(item, shown))
             }
@@ -412,7 +486,7 @@ impl Component for Settings {
                     width
                 };
 
-                let narrow = left < NARROW_BELOW;
+                let narrow = left < form::NARROW_BELOW;
 
                 if self.narrow == narrow && self.standing == standing {
                     return false;
@@ -910,6 +984,7 @@ impl Component for Settings {
             SettingsTab::Tracks => self.tracks_page(ctx),
             SettingsTab::RetiredTakes => self.retired_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
+            SettingsTab::Strips => self.strip_templates_page(ctx),
         };
 
         html! {
@@ -937,7 +1012,7 @@ impl Component for Settings {
 impl Settings {
     /// A page's own form, narrowed the same way the window around it is.
     fn form_class(&self) -> Classes {
-        classes!("form", self.narrow.then_some("narrow"))
+        form::class(self.narrow)
     }
 
     /// How every meter on the surface moves. One stored value, which every
@@ -2508,6 +2583,122 @@ impl Settings {
                 />
 
                 {for StatusItem::ALL.into_iter().map(|item| self.status_row(ctx, item))}
+            </div>
+        }
+    }
+
+    /// The templates a strip can borrow instead of saying its own rows, and the
+    /// one editor they are built in. Global rather than per session, because
+    /// the strip that borrows one is.
+    fn strip_templates_page(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let templates = self.templates.templates();
+        let ids = templates.ids();
+
+        let rows = ids.clone().into_iter().map(|id| {
+            let open = self.template_open == Some(id);
+            let armed = self.confirm_template == Some(id);
+            let name = templates.get(id).map(|t| t.name.clone()).unwrap_or_default();
+
+            let confirm = armed.then(|| {
+                html! {
+                    <Confirm
+                        prompt={self.l10n.text("strip-template-remove-prompt")}
+                        cost={self.l10n.msg(
+                            "strip-template-remove-cost",
+                            &args([("name", self.templates.name_of(id, &self.l10n).as_str())]),
+                        )}
+                        action={self.l10n.text("strip-template-remove")}
+                        anchor={self.template_anchor.clone()}
+                        onconfirm={link.callback(move |()| Msg::RemoveTemplate(id))}
+                        oncancel={link.callback(|()| Msg::ArmRemoveTemplate(None))}
+                        test="strip-template-remove-confirm"
+                    />
+                }
+            });
+
+            html! {
+                <div class="entity-row" data-test="strip-template-row" key={id.to_string()}>
+                    <span class="entity-name">
+                        <TextInput
+                            value={name}
+                            test="strip-template-name"
+                            title={self.l10n.text("strip-template-name")}
+                            placeholder={self.l10n.text("strip-template-untitled")}
+                            onchange={link.callback(move |name| Msg::SetTemplateName(id, name))}
+                        />
+                    </span>
+
+                    <span class="actions entity-actions">
+                        <button
+                            type="button"
+                            class={classes!("entity-action", open.then_some("entity-action-primary"))}
+                            data-test="strip-template-open"
+                            title={self.l10n.text("strip-template-open")}
+                            onclick={link.callback(move |_: MouseEvent| {
+                                Msg::OpenTemplate((!open).then_some(id))
+                            })}
+                        >
+                            <icon name="pencil-square" />
+                        </button>
+
+                        <button
+                            ref={armed.then(|| self.template_anchor.clone()).unwrap_or_default()}
+                            type="button"
+                            class="entity-action"
+                            data-test="strip-template-remove"
+                            title={self.l10n.text("strip-template-remove")}
+                            onclick={link.callback(move |_: MouseEvent| {
+                                Msg::ArmRemoveTemplate(Some(id))
+                            })}
+                        >
+                            <icon name="trash" />
+                        </button>
+
+                        {confirm}
+                    </span>
+                </div>
+            }
+        });
+
+        let editor = self.template_open.and_then(|id| {
+            let template = templates.get(id)?;
+
+            Some(html! {
+                <>
+                    <div class="form-heading">
+                        {self.templates.name_of(id, &self.l10n)}
+                    </div>
+
+                    <LayoutEditor
+                        test="strip-template-layout"
+                        layout={template.layout.clone()}
+                        onchange={link.callback(move |layout| Msg::SetTemplateLayout(id, layout))}
+                    />
+                </>
+            })
+        });
+
+        html! {
+            <div class={self.form_class()}>
+                <Note
+                    text={self.l10n.text("strip-templates-hint")}
+                    detail={self.l10n.text("strip-templates-hint-detail")}
+                />
+
+                <EntityTable
+                    test="strip-templates-table"
+                    columns="minmax(0, 1fr) auto"
+                    empty={ids.is_empty().then(|| self.l10n.text("strip-templates-none"))}
+                    empty_test="strip-templates-none"
+                    onadd={link.callback(|_: MouseEvent| Msg::AddTemplate)}
+                    add_test="strip-template-add"
+                    add_title={self.l10n.text("strip-template-add")}
+                >
+                    {for rows}
+                </EntityTable>
+
+                {editor}
             </div>
         }
     }

@@ -72,9 +72,7 @@ pub struct Port {
     pub(crate) device: bool,
     pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
-    pub(crate) show_arm: bool,
-    pub(crate) show_polarity: bool,
-    pub(crate) show_rotaries: bool,
+    pub(crate) layout: Option<Value>,
     pub(crate) outputs: HashMap<PortId, PortOutput>,
     pub(crate) record: bool,
     pub(crate) control: Arc<AtomicState>,
@@ -154,9 +152,7 @@ impl Port {
             device: false,
             midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
-            show_arm: false,
-            show_polarity: false,
-            show_rotaries: false,
+            layout: None,
             outputs: HashMap::new(),
             record: false,
             control: AtomicState::shared(state),
@@ -199,9 +195,7 @@ impl Port {
             ConfigField::Device => set_flag(&mut self.device, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
             ConfigField::Width => set_units(&mut self.width, value),
-            ConfigField::ShowArm => set_flag(&mut self.show_arm, value),
-            ConfigField::ShowPolarity => set_flag(&mut self.show_polarity, value),
-            ConfigField::ShowRotaries => set_flag(&mut self.show_rotaries, value),
+            ConfigField::StripLayout => set_layout(&mut self.layout, value),
             ConfigField::Controller => match read_controllers(value) {
                 controllers if controllers != self.controllers => {
                     self.controllers = controllers;
@@ -223,9 +217,7 @@ impl Port {
             ConfigField::Device => return flag_config(self.device),
             ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
             ConfigField::Width => return units_config(self.width),
-            ConfigField::ShowArm => return flag_config(self.show_arm),
-            ConfigField::ShowPolarity => return flag_config(self.show_polarity),
-            ConfigField::ShowRotaries => return flag_config(self.show_rotaries),
+            ConfigField::StripLayout => return self.layout.clone(),
             ConfigField::Controller => return controllers_config(&self.controllers),
             _ => return None,
         };

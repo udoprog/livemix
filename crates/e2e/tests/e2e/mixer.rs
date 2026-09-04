@@ -1963,25 +1963,59 @@ pub async fn the_arrows_walk_a_menu_by_rows_not_by_buttons(
     Ok(())
 }
 
-/// A strip, its own menu, and the three parts its settings can put back on it.
+/// A strip, its own menu, the rows it is built out of, and one part a layout can
+/// put on it that the shipped arrangement leaves off.
 const A_STRIP: &str = "strip[data-target-type='port']";
 const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const STRIP_ROWS: &str = "strip[data-target-type='port'] .strip-row";
 const ON_STRIP_ARM: &str = "strip[data-target-type='port'] block[data-test='record']";
 const ON_STRIP_POLARITY: &str = "strip[data-target-type='port'] block[data-test='polarity']";
 const ON_STRIP_ROTARY: &str = "strip[data-target-type='port'] [data-test='rotary']";
-
-/// The switches that put them there, on the strip's settings window.
-const SHOW_ARM: &str = "[data-test='config-show-arm']";
-const SHOW_POLARITY: &str = "[data-test='config-show-polarity']";
-const SHOW_ROTARIES: &str = "[data-test='config-show-rotaries']";
 const STRIP_WIDTH: &str = "[data-test='config-width']";
 
-/// **What a strip shows is a setting, and what it does not show is in its
-/// menu.** The arm, the polarity switches and the two knobs start off the
-/// strip: a surface with everything on every strip is unreadable, and the menu
-/// reaches all three whatever the setting says.
+/// The two editors that say what stands where: the strip's own, and the one on
+/// the page a template is made on. Two of them can be on screen at once, so
+/// every selector below says which.
+const STRIP_LAYOUT: &str = "[data-test='config-layout']";
+const TEMPLATE_LAYOUT: &str = "[data-test='strip-template-layout']";
+
+/// How many rows the arrangement livemix ships puts in a layout: the group
+/// assignment, the tap points, the effects, the mute and solo, the fader and the
+/// analyzer, one to a row. Written out rather than read from `StripLayout`,
+/// which is the frontend's: a test asserts what the page draws.
+const SHIPPED_ROWS: usize = 6;
+
+/// One row of an editor, one cell of one, and the two ghosts that grow it.
+fn rows_of(editor: &str) -> String {
+    format!("{editor} [data-test='layout-row']")
+}
+
+fn cells_of(editor: &str) -> String {
+    format!("{editor} [data-test='layout-cell']")
+}
+
+fn add_row_of(editor: &str) -> String {
+    format!("{editor} [data-test='layout-add-row']")
+}
+
+fn add_column_of(editor: &str) -> String {
+    format!("{editor} [data-test='layout-add-column']")
+}
+
+/// Answering one cell of an editor, which every cell is a picker of.
+async fn put_in_cell(driver: &TestDriver, editor: &str, cell: usize, widget: &str) -> Result<()> {
+    driver.press_nth(&cells_of(editor), cell).await?;
+
+    let answer = format!("[data-test='select-option'][data-choice='{widget}']");
+    driver.press_nth(&answer, 0).await
+}
+
+/// **A strip is built out of the rows its layout says**, and a row is split into
+/// columns by the ghost at its end. The arm is off the arrangement livemix
+/// ships, so putting it on is a press in the editor and a part arriving on the
+/// strip; the trim then joins its row rather than opening one of its own.
 #[tracing::instrument(skip_all)]
-pub async fn a_strip_shows_the_parts_its_settings_say(
+pub async fn a_strip_is_built_out_of_the_rows_its_layout_says(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -1992,36 +2026,182 @@ pub async fn a_strip_shows_the_parts_its_settings_say(
     driver.wait_count(INPUT_PORTS, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    for hidden in [ON_STRIP_ARM, ON_STRIP_POLARITY, ON_STRIP_ROTARY] {
-        driver.wait_count(hidden, 0).await?;
-    }
+    driver.wait_count(ON_STRIP_ARM, 0).await?;
+
+    // A strip draws only the rows it has something for, so how many that is is
+    // read rather than counted: an input port has no group assignment to show
+    // and no source tap to pick.
+    let drawn = driver.find_all(By::Css(STRIP_ROWS)).await?.len();
 
     driver.strip_menu(STRIP_MENU, 0, "config").await?;
 
-    for (switch, shown) in [
-        (SHOW_ARM, ON_STRIP_ARM),
-        (SHOW_POLARITY, ON_STRIP_POLARITY),
-        (SHOW_ROTARIES, ON_STRIP_ROTARY),
-    ] {
-        driver.press_nth(switch, 0).await?;
+    driver
+        .wait_count(&rows_of(STRIP_LAYOUT), SHIPPED_ROWS)
+        .await?;
+    driver
+        .wait_count(&cells_of(STRIP_LAYOUT), SHIPPED_ROWS)
+        .await?;
 
-        driver
-            .wait_until("the part to arrive on the strip", async || {
-                Ok(!driver.find_all(By::Css(shown)).await?.is_empty())
-            })
-            .await?;
+    driver.press_nth(&add_row_of(STRIP_LAYOUT), 0).await?;
+
+    driver
+        .wait_count(&cells_of(STRIP_LAYOUT), SHIPPED_ROWS + 1)
+        .await?;
+
+    put_in_cell(driver, STRIP_LAYOUT, SHIPPED_ROWS, "arm").await?;
+
+    driver.wait_count(ON_STRIP_ARM, 1).await?;
+    driver.wait_count(STRIP_ROWS, drawn + 1).await?;
+
+    driver
+        .press_nth(&add_column_of(STRIP_LAYOUT), SHIPPED_ROWS)
+        .await?;
+
+    driver
+        .wait_count(&cells_of(STRIP_LAYOUT), SHIPPED_ROWS + 2)
+        .await?;
+
+    put_in_cell(driver, STRIP_LAYOUT, SHIPPED_ROWS + 1, "trim").await?;
+
+    driver.wait_count(ON_STRIP_ROTARY, 1).await?;
+    driver.wait_count(STRIP_ROWS, drawn + 1).await?;
+
+    driver.snapshot("strip-layout-columns").await?;
+
+    Ok(())
+}
+
+/// **What a layout leaves off the strip is still in the strip's own menu.** The
+/// arm, the polarity switches and the two knobs are not on the arrangement
+/// livemix ships, and this is what makes leaving them off harmless: the menu
+/// reaches all of them whatever the layout says. The polarity is the one whose
+/// press has a state of its own to read back - a strip's arm is a proxy for the
+/// lanes tapping it, and there are none here.
+#[tracing::instrument(skip_all)]
+pub async fn a_part_left_off_the_strip_is_still_in_its_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const IN_MENU_ARM: &str = "menu block[data-test='record']";
+    const IN_MENU_POLARITY: &str = "menu block[data-test='polarity']";
+    const IN_MENU_ROTARY: &str = "menu [data-test='rotary']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for off in [ON_STRIP_ARM, ON_STRIP_POLARITY, ON_STRIP_ROTARY] {
+        driver.wait_count(off, 0).await?;
     }
 
-    driver.snapshot("strip-parts-shown").await?;
+    driver.context_press_nth(STRIP_MENU, 0).await?;
 
-    for (switch, hidden) in [
-        (SHOW_ARM, ON_STRIP_ARM),
-        (SHOW_POLARITY, ON_STRIP_POLARITY),
-        (SHOW_ROTARIES, ON_STRIP_ROTARY),
-    ] {
-        driver.press_nth(switch, 0).await?;
-        driver.wait_count(hidden, 0).await?;
-    }
+    driver.wait_count(IN_MENU_ARM, 1).await?;
+
+    let knobs = driver.find_all(By::Css(IN_MENU_ROTARY)).await?;
+
+    ensure!(
+        !knobs.is_empty(),
+        "the strip's menu held no trim and no balance"
+    );
+
+    let switches = driver.find_all(By::Css(IN_MENU_POLARITY)).await?;
+
+    ensure!(
+        !switches.is_empty(),
+        "the strip's menu held no polarity switch"
+    );
+
+    let before = switches[0].pressed().await?;
+
+    driver.press_nth(IN_MENU_POLARITY, 0).await?;
+
+    driver
+        .wait_until("the polarity to invert from the menu", async || {
+            let switches = driver.find_all(By::Css(IN_MENU_POLARITY)).await?;
+            let Some(first) = switches.first() else {
+                return Ok(false);
+            };
+
+            Ok(first.pressed().await? != before)
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// **A layout can be made once and borrowed by a strip**, which is what a
+/// template is: the same editor on a page of the settings, and a strip pointed
+/// at it draws its rows instead of its own.
+#[tracing::instrument(skip_all)]
+pub async fn a_strip_can_borrow_a_layout_made_once(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.wait_count(ON_STRIP_ARM, 0).await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver.choose("settings-tab", "strip-templates").await?;
+
+    driver
+        .wait_count("[data-test='strip-templates-none']", 1)
+        .await?;
+
+    driver
+        .press_nth("[data-test='strip-template-add']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='strip-template-row']", 1)
+        .await?;
+
+    driver
+        .wait_count(&cells_of(TEMPLATE_LAYOUT), SHIPPED_ROWS)
+        .await?;
+
+    driver.press_nth(&add_row_of(TEMPLATE_LAYOUT), 0).await?;
+
+    driver
+        .wait_count(&cells_of(TEMPLATE_LAYOUT), SHIPPED_ROWS + 1)
+        .await?;
+
+    put_in_cell(driver, TEMPLATE_LAYOUT, SHIPPED_ROWS, "arm").await?;
+
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+
+    driver
+        .wait_count(&rows_of(STRIP_LAYOUT), SHIPPED_ROWS)
+        .await?;
+
+    driver.open_choices("config-layout-source").await?;
+
+    let borrowed = driver
+        .find_all(By::Css(
+            "menu [data-test='select-option']:not([data-choice='own'])",
+        ))
+        .await?;
+
+    ensure!(
+        borrowed.len() == 1,
+        "the strip was offered {} layouts to borrow, not the one that was made",
+        borrowed.len()
+    );
+
+    borrowed[0].click().await?;
+
+    driver.wait_count(ON_STRIP_ARM, 1).await?;
+    driver.wait_count(&rows_of(STRIP_LAYOUT), 0).await?;
+
+    driver.snapshot("strip-layout-template").await?;
 
     Ok(())
 }

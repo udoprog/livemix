@@ -1,0 +1,79 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.layout-editor {
+    grid-column: 1 / -1;
+    min-width: 0;
+}
+
+.layout-empty {
+    color: $hint-color;
+    font-size: $text-sm;
+}
+
+.layout-row {
+    align-items: stretch;
+    min-width: 0;
+}
+
+.layout-row-menu {
+    @include row-action;
+
+    align-self: stretch;
+}
+
+layout-cell {
+    flex: 1 1 0;
+    min-width: 0;
+
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
+
+    padding: $padding-xs $padding-sm;
+    border-radius: $border-radius-sm;
+    background-color: $input-background-color;
+    color: $text-color;
+    font-size: $text-row;
+    cursor: pointer;
+    user-select: none;
+
+    @include ring($border-color);
+
+    &:hover,
+    &:focus-visible {
+        @include ring($primary-color);
+    }
+
+    &:focus {
+        outline: none;
+    }
+}
+
+.layout-cell-glyph {
+    flex: 0 0 auto;
+    height: 1em;
+    --icon-color: currentColor;
+}
+
+.layout-cell-name {
+    min-width: 0;
+    @include truncate;
+}
+
+.layout-add {
+    @include ghost-add;
+
+    flex: 0 0 auto;
+    padding: $padding-xs $padding-sm;
+    border-radius: $border-radius-sm;
+}
+
+.layout-add-row {
+    @include ghost-add;
+
+    gap: $text-gap-sm;
+    padding: $padding-sm;
+    border-radius: $border-radius-sm;
+    font-size: $text-row;
+}

@@ -1,0 +1,280 @@
+//! Building a strip out of rows and columns, by pressing them.
+
+use yew::prelude::*;
+
+use crate::components::strip_layout::{MAX_COLUMNS, MAX_ROWS, StripLayout, StripWidget};
+use crate::components::{Choice, Face, Select};
+use crate::ctx::link_ctx;
+use crate::l10n::{L10n, args};
+use crate::ui::{ContextMenu, MenuItem, press};
+
+pub(crate) enum Msg {
+    SetL10n(L10n),
+    AddRow,
+    AddColumn(usize),
+    SetWidget(usize, usize, Option<StripWidget>),
+    RemoveColumn(usize, usize),
+    RowMenu(Option<usize>),
+    MoveRow(usize, bool),
+    RemoveRow(usize),
+}
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct Props {
+    pub(crate) layout: StripLayout,
+    pub(crate) onchange: Callback<StripLayout>,
+    /// What a browser test reads this editor's own rows under. Two of them can
+    /// be on screen at once - a strip's settings beside the page its templates
+    /// are made on - so the wrapper is named by whoever put it there.
+    pub(crate) test: AttrValue,
+}
+
+/// The editor for one strip's rows, wherever the rows are stored — a strip's own
+/// settings and a template's page hand it the same layout and take the same
+/// answer back, so a template is built exactly the way a strip is.
+pub(crate) struct LayoutEditor {
+    l10n: L10n,
+    _l10n_handle: Option<ContextHandle<L10n>>,
+    row_menu: Option<usize>,
+    row_anchor: NodeRef,
+}
+
+impl Component for LayoutEditor {
+    type Message = Msg;
+    type Properties = Props;
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
+
+        Self {
+            l10n,
+            _l10n_handle,
+            row_menu: None,
+            row_anchor: NodeRef::default(),
+        }
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+        let layout = &ctx.props().layout;
+
+        let next = match msg {
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                return true;
+            }
+            Msg::RowMenu(row) => {
+                self.row_menu = row;
+                return true;
+            }
+            Msg::AddRow => layout.with_row(),
+            Msg::AddColumn(row) => layout.with_column(row),
+            Msg::SetWidget(row, col, widget) => layout.with_widget(row, col, widget),
+            Msg::RemoveColumn(row, col) => layout.without_column(row, col),
+            Msg::MoveRow(row, down) => {
+                self.row_menu = None;
+                layout.moved(row, down)
+            }
+            Msg::RemoveRow(row) => {
+                self.row_menu = None;
+                let mut next = layout.clone();
+
+                while next.rows().len() > row && !next.rows()[row].cells().is_empty() {
+                    next = next.without_column(row, 0);
+                }
+
+                next
+            }
+        };
+
+        ctx.props().onchange.emit(next);
+        true
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let layout = &ctx.props().layout;
+
+        let options =
+            Some(Choice::new(None, self.l10n.text("strip-layout-nothing")).key("nothing"))
+                .into_iter()
+                .chain(StripWidget::ALL.map(|widget| {
+                    Choice::new(Some(widget), self.l10n.text(widget.label()))
+                        .key(widget.name())
+                        .glyph(html! { <icon name={widget.icon()} class="menu-glyph" /> })
+                }))
+                .collect::<Vec<_>>();
+
+        let rows = layout.rows().iter().enumerate().map(|(index, row)| {
+            let cells = row.cells().iter().enumerate().map(|(col, cell)| {
+                let widget = *cell;
+
+                let label = match widget {
+                    Some(widget) => self.l10n.text(widget.label()),
+                    None => self.l10n.text("strip-layout-nothing"),
+                };
+
+                let button = {
+                    let label = label.clone();
+
+                    let glyph = widget.map(|widget| {
+                        html! { <icon name={widget.icon()} class="layout-cell-glyph" /> }
+                    });
+
+                    Callback::from(move |face: Face| {
+                        html! {
+                            <layout-cell
+                                ref={face.anchor}
+                                data-test="layout-cell"
+                                data-widget={widget.map(StripWidget::name)}
+                                role="button"
+                                tabindex="0"
+                                aria-expanded={face.open.to_string()}
+                                onclick={face.onclick}
+                                onkeydown={press()}
+                            >
+                                {glyph.clone()}
+                                <span class="layout-cell-name">{label.clone()}</span>
+                            </layout-cell>
+                        }
+                    })
+                };
+
+                let onremove = link.callback(move |_: MouseEvent| Msg::RemoveColumn(index, col));
+                let remove_label = self.l10n.text("strip-layout-remove-column");
+
+                let extra = Callback::from(move |close: Callback<()>| {
+                    let onremove = onremove.clone().reform(move |event: MouseEvent| {
+                        close.emit(());
+                        event
+                    });
+
+                    html! {
+                        <menu-group>
+                            <MenuItem danger=true test="layout-remove-column" onclick={onremove}>
+                                <icon name="trash" class="menu-glyph danger" />
+                                <span>{remove_label.clone()}</span>
+                            </MenuItem>
+                        </menu-group>
+                    }
+                });
+
+                html! {
+                    <Select<Option<StripWidget>>
+                        key={col}
+                        current={widget}
+                        options={options.clone()}
+                        prompt={self.l10n.text("strip-layout-cell")}
+                        headed=false
+                        button={button}
+                        extra={extra}
+                        onchange={link.callback(move |widget| Msg::SetWidget(index, col, widget))}
+                    />
+                }
+            });
+
+            let full = row.cells().len() >= MAX_COLUMNS;
+
+            html! {
+                <row class="layout-row gap-sm" data-test="layout-row" key={index}>
+                    <button
+                        type="button"
+                        class="layout-row-menu"
+                        ref={(self.row_menu == Some(index)).then(|| self.row_anchor.clone()).unwrap_or_default()}
+                        data-test="layout-row-menu"
+                        title={self.l10n.msg("strip-layout-row", &args([("row", index + 1)]))}
+                        onclick={link.callback(move |_: MouseEvent| Msg::RowMenu(Some(index)))}
+                    >
+                        <icon name="bars-3" />
+                    </button>
+
+                    { for cells }
+
+                    if !full {
+                        <button
+                            type="button"
+                            class="layout-add"
+                            data-test="layout-add-column"
+                            title={self.l10n.text("strip-layout-add-column")}
+                            onclick={link.callback(move |_: MouseEvent| Msg::AddColumn(index))}
+                        >
+                            <icon name="plus" />
+                        </button>
+                    }
+                </row>
+            }
+        });
+
+        let row_menu = self.row_menu.map(|index| {
+            let last = index + 1 >= layout.rows().len();
+
+            html! {
+                <ContextMenu
+                    icon="bars-3"
+                    prompt={self.l10n.msg("strip-layout-row", &args([("row", index + 1)]))}
+                    anchor={self.row_anchor.clone()}
+                    on_close={link.callback(|()| Msg::RowMenu(None))}
+                >
+                    <menu-group>
+                        <MenuItem
+                            disabled={index == 0}
+                            test="layout-row-up"
+                            onclick={link.callback(move |_: MouseEvent| Msg::MoveRow(index, false))}
+                        >
+                            <icon name="arrow-up" class="menu-glyph" />
+                            <span>{self.l10n.text("strip-layout-row-up")}</span>
+                        </MenuItem>
+
+                        <MenuItem
+                            disabled={last}
+                            test="layout-row-down"
+                            onclick={link.callback(move |_: MouseEvent| Msg::MoveRow(index, true))}
+                        >
+                            <icon name="arrow-down" class="menu-glyph" />
+                            <span>{self.l10n.text("strip-layout-row-down")}</span>
+                        </MenuItem>
+                    </menu-group>
+
+                    <separator />
+
+                    <menu-group>
+                        <MenuItem
+                            danger=true
+                            test="layout-row-remove"
+                            onclick={link.callback(move |_: MouseEvent| Msg::RemoveRow(index))}
+                        >
+                            <icon name="trash" class="menu-glyph danger" />
+                            <span>{self.l10n.text("strip-layout-row-remove")}</span>
+                        </MenuItem>
+                    </menu-group>
+                </ContextMenu>
+            }
+        });
+
+        html! {
+            <>
+            <column class="layout-editor gap-sm" data-test={ctx.props().test.clone()}>
+                if layout.rows().is_empty() {
+                    <span class="layout-empty">{self.l10n.text("strip-layout-empty")}</span>
+                }
+
+                { for rows }
+
+                if layout.rows().len() < MAX_ROWS {
+                    <button
+                        type="button"
+                        class="layout-add-row"
+                        data-test="layout-add-row"
+                        title={self.l10n.text("strip-layout-add-row")}
+                        onclick={link.callback(|_: MouseEvent| Msg::AddRow)}
+                    >
+                        <icon name="plus" />
+                        <span>{self.l10n.text("strip-layout-add-row")}</span>
+                    </button>
+                }
+            </column>
+
+            {row_menu}
+            </>
+        }
+    }
+}

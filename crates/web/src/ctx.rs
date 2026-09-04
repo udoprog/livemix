@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use yew::html::Scope;
 use yew::prelude::*;
 
-use crate::components::{AnalyzerConfig, MeterConfig, MixView, SurfaceView};
+use crate::components::{AnalyzerConfig, MeterConfig, MixView, SurfaceView, TemplateView};
 use crate::error::{Error, ErrorSink};
 use crate::l10n::{L10n, Locale};
 use crate::state::{Global, GlobalSamples};
@@ -101,6 +101,12 @@ impl ContextFallback for MixView {
 impl ContextFallback for SurfaceView {
     fn fallback() -> Self {
         SurfaceView::detached()
+    }
+}
+
+impl ContextFallback for TemplateView {
+    fn fallback() -> Self {
+        TemplateView::detached()
     }
 }
 

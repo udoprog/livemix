@@ -8,15 +8,16 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, MidiSelect,
-    Note, NumberField, ProtocolSelect, SampleSource, Switch, TapSelect, Toggle, choices,
-    controllers, form, nodes,
+    Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, LayoutEditor,
+    MidiSelect, Note, NumberField, ProtocolSelect, SampleSource, Select, StripLayoutConfig,
+    TapSelect, TemplateView, Toggle, choices, controllers, form, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{
     Help, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
+    SizeWatch,
 };
 use crate::{Global, gain};
 
@@ -82,9 +83,9 @@ pub(crate) enum Msg {
     SetFeedback(bool),
     SetAdvertise(bool),
     SetWidth(u32),
-    SetShowArm(bool),
-    SetShowPolarity(bool),
-    SetShowRotaries(bool),
+    SetLayout(StripLayoutConfig),
+    SetTemplateView(TemplateView),
+    SetFormWidth(f64),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -104,6 +105,11 @@ pub(crate) struct Config {
     _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
+    templates: TemplateView,
+    _templates_handle: Option<ContextHandle<TemplateView>>,
+    root: NodeRef,
+    size: SizeWatch,
+    narrow: bool,
     name: Option<String>,
 }
 
@@ -125,6 +131,9 @@ impl Component for Config {
         let (open_windows, _open_windows_handle) =
             link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
+        let (templates, _templates_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetTemplateView));
+
         Self {
             global,
             _global_handle,
@@ -137,6 +146,11 @@ impl Component for Config {
             _l10n_handle,
             open_windows,
             _open_windows_handle,
+            templates,
+            _templates_handle,
+            root: NodeRef::default(),
+            size: SizeWatch::new(),
+            narrow: false,
             name: None,
         }
     }
@@ -147,6 +161,15 @@ impl Component for Config {
         }
 
         true
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        self.size
+            .measure(&self.root, ctx.link().callback(Msg::SetFormWidth));
+    }
+
+    fn destroy(&mut self, _: &Context<Self>) {
+        self.size.disconnect();
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
@@ -274,25 +297,26 @@ impl Component for Config {
                 self.set_config_value(ctx, ConfigField::Width, api::Value::i64(i64::from(width)));
                 false
             }
-            Msg::SetShowArm(show) => {
-                self.set_config_value(ctx, ConfigField::ShowArm, api::Value::i64(i64::from(show)));
+            Msg::SetLayout(layout) => {
+                if let Some(value) = layout.encode() {
+                    self.set_config_value(ctx, ConfigField::StripLayout, value);
+                }
+
                 false
             }
-            Msg::SetShowPolarity(show) => {
-                self.set_config_value(
-                    ctx,
-                    ConfigField::ShowPolarity,
-                    api::Value::i64(i64::from(show)),
-                );
-                false
+            Msg::SetTemplateView(templates) => {
+                self.templates = templates;
+                true
             }
-            Msg::SetShowRotaries(show) => {
-                self.set_config_value(
-                    ctx,
-                    ConfigField::ShowRotaries,
-                    api::Value::i64(i64::from(show)),
-                );
-                false
+            Msg::SetFormWidth(width) => {
+                let narrow = width < form::NARROW_BELOW;
+
+                if self.narrow == narrow {
+                    return false;
+                }
+
+                self.narrow = narrow;
+                true
             }
             Msg::SetMidi(midi) => {
                 self.set_config_value(ctx, ConfigField::Midi, api::Value::i64(midi.to_stored()));
@@ -823,51 +847,59 @@ impl Component for Config {
             )
         });
 
-        let shows = |label: &'static str,
-                     hint: &'static str,
-                     test: &'static str,
-                     shown: bool,
-                     onchange: Callback<bool>,
-                     onreset: Callback<()>| {
-            self.setting(
-                label,
-                self.l10n.text(hint),
-                html! { <Switch on={shown} {test} {onchange} /> },
-                onreset,
-            )
-        };
+        let layout_fields = self.layout(ctx).map(|layout| {
+            let options = Some(Choice::new(None, self.l10n.text("config-layout-own")).key("own"))
+                .into_iter()
+                .chain(self.templates.templates().ids().into_iter().map(|id| {
+                    Choice::new(Some(id), self.templates.name_of(id, &self.l10n))
+                        .key(id.to_string())
+                }))
+                .collect::<Vec<_>>();
 
-        let show_arm_field = self.show_arm(ctx).map(|shown| {
-            shows(
-                "config-show-arm",
-                "config-show-arm-hint",
-                "config-show-arm",
-                shown,
-                ctx.link().callback(Msg::SetShowArm),
-                ctx.link().callback(|()| Msg::SetShowArm(false)),
-            )
-        });
+            let source = {
+                let chosen = layout.clone();
+                let cleared = layout.clone();
 
-        let show_polarity_field = self.show_polarity(ctx).map(|shown| {
-            shows(
-                "config-show-polarity",
-                "config-show-polarity-hint",
-                "config-show-polarity",
-                shown,
-                ctx.link().callback(Msg::SetShowPolarity),
-                ctx.link().callback(|()| Msg::SetShowPolarity(false)),
-            )
-        });
+                self.setting(
+                    "config-layout-source",
+                    self.l10n.text("config-layout-source-hint"),
+                    html! {
+                        <Select<Option<api::StripTemplateId>>
+                            current={layout.template()}
+                            {options}
+                            prompt={self.l10n.text("config-layout-source")}
+                            headed=false
+                            test="config-layout-source"
+                            onchange={ctx.link().callback(move |template| {
+                                Msg::SetLayout(chosen.with_template(template))
+                            })}
+                        />
+                    },
+                    ctx.link()
+                        .callback(move |()| Msg::SetLayout(cleared.with_template(None))),
+                )
+            };
 
-        let show_rotaries_field = self.show_rotaries(ctx).map(|shown| {
-            shows(
-                "config-show-rotaries",
-                "config-show-rotaries-hint",
-                "config-show-rotaries",
-                shown,
-                ctx.link().callback(Msg::SetShowRotaries),
-                ctx.link().callback(|()| Msg::SetShowRotaries(false)),
-            )
+            let editor = layout.template().is_none().then(|| {
+                let held = layout.clone();
+
+                html! {
+                    <LayoutEditor
+                        test="config-layout"
+                        layout={layout.custom().clone()}
+                        onchange={ctx.link().callback(move |rows| {
+                            Msg::SetLayout(held.with_custom(rows))
+                        })}
+                    />
+                }
+            });
+
+            html! {
+                <>
+                    {source}
+                    {editor}
+                </>
+            }
         });
 
         let midi_field = self.midi(ctx).map(|midi| {
@@ -906,7 +938,7 @@ impl Component for Config {
         });
 
         html! {
-            <div class="form">
+            <div ref={self.root.clone()} class={form::class(self.narrow)}>
                 {identity_fields}
                 {controller_fields}
                 {meter_field}
@@ -928,9 +960,7 @@ impl Component for Config {
                 }
 
                 {width_field}
-                {show_arm_field}
-                {show_polarity_field}
-                {show_rotaries_field}
+                {layout_fields}
             </div>
         }
     }
@@ -1116,54 +1146,20 @@ impl Config {
         }
     }
 
-    /// Whether the arm button stands on the strip as well as in its menu.
-    fn show_arm(&self, ctx: &Context<Self>) -> Option<bool> {
-        match ctx.props().target {
-            ConfigTarget::Port(id) => {
-                let ports = self.global.ports().borrow();
-                let port = ports.get(&id)?;
-                (!port.signal.is_midi()).then_some(port.show_arm)
+    /// What this strip is built out of: the template it borrows, or the rows it
+    /// says itself. A strip that has never said reads the arrangement livemix
+    /// ships, which is what the editor then opens on.
+    fn layout(&self, ctx: &Context<Self>) -> Option<StripLayoutConfig> {
+        let stored = match ctx.props().target {
+            ConfigTarget::Port(id) => self.global.ports().borrow().get(&id)?.layout.clone(),
+            ConfigTarget::Bus(id) => self.global.buses().borrow().get(&id)?.layout.clone(),
+            ConfigTarget::Dca(id) => self.global.dcas().borrow().get(&id)?.layout.clone(),
+            ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
+                return None;
             }
-            ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.show_arm),
-            ConfigTarget::Dca(..)
-            | ConfigTarget::BusInput(..)
-            | ConfigTarget::Controller(..)
-            | ConfigTarget::Node(..) => None,
-        }
-    }
+        };
 
-    /// The same for the polarity switches, which only an input has.
-    fn show_polarity(&self, ctx: &Context<Self>) -> Option<bool> {
-        match ctx.props().target {
-            ConfigTarget::Port(id) => {
-                let ports = self.global.ports().borrow();
-                let port = ports.get(&id)?;
-
-                (!port.signal.is_midi() && matches!(port.direction, Direction::Input))
-                    .then_some(port.show_polarity)
-            }
-            ConfigTarget::Bus(..)
-            | ConfigTarget::Dca(..)
-            | ConfigTarget::BusInput(..)
-            | ConfigTarget::Controller(..)
-            | ConfigTarget::Node(..) => None,
-        }
-    }
-
-    /// And for the trim and balance knobs.
-    fn show_rotaries(&self, ctx: &Context<Self>) -> Option<bool> {
-        match ctx.props().target {
-            ConfigTarget::Port(id) => {
-                let ports = self.global.ports().borrow();
-                let port = ports.get(&id)?;
-                (!port.signal.is_midi()).then_some(port.show_rotaries)
-            }
-            ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.show_rotaries),
-            ConfigTarget::Dca(..)
-            | ConfigTarget::BusInput(..)
-            | ConfigTarget::Controller(..)
-            | ConfigTarget::Node(..) => None,
-        }
+        Some(stored.unwrap_or_default())
     }
 
     /// Whether this strip draws a MIDI meter beside its audio one.

@@ -101,8 +101,7 @@ pub struct Bus {
     pub(crate) desktop: bool,
     pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
-    pub(crate) show_arm: bool,
-    pub(crate) show_rotaries: bool,
+    pub(crate) layout: Option<Value>,
     pub(crate) inputs: HashMap<PortId, BusInput>,
     pub(crate) outputs: HashMap<PortId, BusOutput>,
     pub(crate) record: bool,
@@ -148,8 +147,7 @@ impl Bus {
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
             ConfigField::Width => set_units(&mut self.width, value),
-            ConfigField::ShowArm => set_flag(&mut self.show_arm, value),
-            ConfigField::ShowRotaries => set_flag(&mut self.show_rotaries, value),
+            ConfigField::StripLayout => set_layout(&mut self.layout, value),
             _ => false,
         }
     }
@@ -162,8 +160,7 @@ impl Bus {
             ConfigField::Desktop => return flag_config(self.desktop),
             ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
             ConfigField::Width => return units_config(self.width),
-            ConfigField::ShowArm => return flag_config(self.show_arm),
-            ConfigField::ShowRotaries => return flag_config(self.show_rotaries),
+            ConfigField::StripLayout => return self.layout.clone(),
             _ => return None,
         };
 
@@ -197,8 +194,7 @@ impl Bus {
             desktop: false,
             midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
-            show_arm: false,
-            show_rotaries: false,
+            layout: None,
             record: false,
             inputs: HashMap::new(),
             outputs: HashMap::new(),
