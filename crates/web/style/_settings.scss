@@ -16,6 +16,11 @@
         grid-template-columns: 14rem minmax(0, 1fr);
         grid-template-rows: minmax(0, 1fr);
         grid-template-areas: "pages page";
+
+        > .settings-tabs {
+            flex-direction: column;
+            flex-wrap: nowrap;
+        }
     }
 }
 
@@ -30,11 +35,6 @@
     .tab {
         width: auto;
     }
-}
-
-.settings-window.standing > .settings-tabs {
-    flex-direction: column;
-    flex-wrap: nowrap;
 }
 
 .settings-page {

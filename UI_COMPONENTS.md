@@ -93,6 +93,13 @@ from the above but not itself reused.
 `AGENTS.md:1540`; wrapping them in a Rust builder would be a regression, not
 an improvement.
 
+**Added to the vocabulary since.** `<strip-grip>` (§10, the strip's resize
+edge) and `menu.page-menu` (§9, the popover `<menu>` with its popover-ness
+undone). Both are elements rather than `<div class="…">`, and `page-menu` is a
+class on an existing element precisely because a class outranks the bare `menu`
+type selector — which is what lets the standing rules win without
+`!important`.
+
 **The gap.** There is no shared table/grid component. `.data-table` and
 `.entity-table` (`_data_table.scss`, `_entity_table.scss`) are elaborate,
 well-designed CSS-Grid systems with a real vocabulary (`.entity-row`,
