@@ -50,6 +50,7 @@ where
                 data-test="select-option"
                 data-choice={choice.key.clone()}
                 title={choice.hint.clone().unwrap_or_else(|| choice.label.clone())}
+                aria-label={(!props.named).then(|| choice.label.clone())}
                 role="button"
                 tabindex="0"
                 aria-pressed={said(active)}

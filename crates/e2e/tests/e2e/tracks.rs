@@ -737,9 +737,14 @@ pub async fn a_closed_window_leaves_no_callback_behind(
 }
 
 /// The tool picker, which is both tools standing on the row with the one in
-/// hand lit, and the lit one on its own.
+/// hand lit, and the lit one on its own. A tool wears a glyph and says its name
+/// in its title rather than beside it, so which one is lit is read by its key.
 const TOOLS: &str = "[data-test='tracks-tools']";
 const TOOL_LIT: &str = "[data-test='tracks-tools'] [data-test='select-option'].active";
+
+fn lit(tool: &str) -> String {
+    format!("{TOOL_LIT}[data-choice='{tool}']")
+}
 
 /// Take up one tool: press that tool, which is already on the row.
 async fn take_up(driver: &TestDriver, tool: &str) -> Result<()> {
@@ -758,14 +763,17 @@ pub async fn the_picker_names_the_tool_in_hand(
     driver.wait_page("page-mix").await?;
     driver.open_window(TRACKS_ENTRY).await?;
 
-    driver.wait_texts(TOOL_LIT, ["Hand"]).await?;
+    driver.wait_count(TOOL_LIT, 1).await?;
+    driver.wait_count(&lit("hand"), 1).await?;
 
     take_up(driver, "cut").await?;
-    driver.wait_texts(TOOL_LIT, ["Razor"]).await?;
+    driver.wait_count(&lit("cut"), 1).await?;
+    driver.wait_count(TOOL_LIT, 1).await?;
     driver.snapshot("tracks-tools").await?;
 
     take_up(driver, "hand").await?;
-    driver.wait_texts(TOOL_LIT, ["Hand"]).await?;
+    driver.wait_count(&lit("hand"), 1).await?;
+    driver.wait_count(TOOL_LIT, 1).await?;
 
     Ok(())
 }

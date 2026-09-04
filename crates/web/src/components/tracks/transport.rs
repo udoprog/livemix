@@ -193,6 +193,7 @@ impl Tracks {
                 <ChoiceBar<Tool>
                     current={self.tool}
                     {options}
+                    named={false}
                     prompt={self.l10n.text("tracks-tool")}
                     test="tracks-tools"
                     onchange={link.callback(Msg::SetTool)}
