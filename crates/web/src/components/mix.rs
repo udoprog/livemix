@@ -151,7 +151,7 @@ impl Component for Mix {
                 false
             }
             Msg::AddPort(direction, signal) => {
-                self.global.add_port(direction, Kind::Mono, signal);
+                self.global.add_port(direction, Kind::Stereo, signal);
                 self.add_at = None;
                 true
             }

@@ -507,9 +507,11 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    /// The strip's menu button, and the trim knob that is now behind it.
+    /// The strip's menu button, and the trim knob that is now behind it. Named
+    /// by the control it carries: a stereo channel's menu holds a balance knob
+    /// beside it, and either would answer to `.rotary` alone.
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control]";
+    const TRIM: &str = ".rotary[data-control$='/trim']";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
@@ -558,7 +560,7 @@ pub async fn a_right_click_inside_a_menu_leaves_it_standing(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control]";
+    const TRIM: &str = ".rotary[data-control$='/trim']";
     const HEADER: &str = "menu menu-header";
 
     driver.wait_page("page-mix").await?;
@@ -644,7 +646,7 @@ pub async fn the_menu_names_the_control_it_was_opened_over(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control]";
+    const TRIM: &str = ".rotary[data-control$='/trim']";
     const HEADER: &str = "menu.control-menu menu-header";
     const HELP: &str = "menu.control-menu menu-header .form-help";
 
@@ -690,8 +692,8 @@ pub async fn a_knob_is_drawn_to_the_box_it_is_given(
     _: &mut Session,
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const TRIM: &str = ".rotary[data-control]";
-    const DIAL: &str = ".rotary-dial";
+    const TRIM: &str = ".rotary[data-control$='/trim']";
+    const DIAL: &str = ".rotary[data-control$='/trim'] .rotary-dial";
     const FILLED: &str = ".rotary-fill .rotary-dial";
 
     driver.set_window_size(1400, 1000).await?;

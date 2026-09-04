@@ -1106,7 +1106,7 @@ impl Component for Routing {
             }
             Msg::AddPort(direction, signal) => {
                 self.add_at = None;
-                self.global.add_port(direction, api::Kind::Mono, signal);
+                self.global.add_port(direction, api::Kind::Stereo, signal);
                 true
             }
             Msg::AddBus(signal) => {

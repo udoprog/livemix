@@ -113,7 +113,7 @@
 .window-joining {
     background: theme.alpha($primary-color, 25%);
 
-    @include dashed-ring(rgba($primary-color, 0.75));
+    @include dashed-ring(theme.alpha($primary-color, 75%));
 }
 
 .window-ghost {
@@ -157,7 +157,7 @@
         left: 0;
         right: 0;
         top: -$ring-width;
-        border-top: 2px dotted rgba($light-text-color, 0.4);
+        border-top: 2px dotted theme.alpha($light-text-color, 40%);
         opacity: 0;
         pointer-events: none;
     }
@@ -219,7 +219,7 @@
 
     &.active {
         opacity: 1;
-        background: rgba($primary-color, 0.35);
+        background: theme.alpha($primary-color, 35%);
         --icon-color: #{$light-text-color};
     }
 }

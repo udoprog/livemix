@@ -418,6 +418,7 @@ line-meter {
     overflow-y: auto;
 
     &.empty {
+        margin-top: 0;
         overflow: hidden;
     }
 }

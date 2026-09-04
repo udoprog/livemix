@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -59,7 +60,7 @@ help-overlay {
 
 .help-hit {
     border-radius: $border-radius-sm;
-    background: rgba($warning-color, 0.28);
+    background: theme.alpha($warning-color, 28%);
     color: inherit;
 }
 

@@ -128,6 +128,8 @@ e2e::harness! {
         a_turned_page_is_remembered_across_a_reload,
         send_to_fader_is_remembered_across_a_reload,
         a_send_strip_is_the_same_height_as_the_strips_beside_it,
+        a_send_strip_fills_the_height_it_is_given,
+        a_channel_added_to_the_desk_is_stereo,
         a_send_strip_keeps_the_controls_an_input_strip_has,
         strips_fill_the_height_of_the_window_they_are_in,
         the_status_bar_opens_another_mixer,

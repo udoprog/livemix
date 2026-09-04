@@ -2606,7 +2606,7 @@ impl Component for Strip {
                         {chain.clone()}
                     </>
                 },
-                StripWidget::Chain => return None,
+                StripWidget::Chain => chain.clone(),
                 StripWidget::Switches if look.midi => block_row(midi_switches.clone()?),
                 StripWidget::Switches => block_row(switches.clone()?),
                 StripWidget::Arm => block_row([record.clone()?]),

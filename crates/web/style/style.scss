@@ -85,7 +85,7 @@ html {
 }
 
 ::selection {
-    background: rgba($primary-color, 0.35);
+    background: theme.alpha($primary-color, 35%);
 }
 
 body {
@@ -618,10 +618,10 @@ toggle.toolbar-item {
 }
 
 .tab.tab-ghost {
-    @include dashed-ring(rgba($primary-color, 0.75));
+    @include dashed-ring(theme.alpha($primary-color, 75%));
 
     background: theme.alpha($primary-color, 25%);
-    color: rgba($light-text-color, 0.75);
+    color: theme.alpha($light-text-color, 75%);
     pointer-events: none;
 }
 

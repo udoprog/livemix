@@ -167,12 +167,26 @@ pub async fn a_mono_strip_meter_is_as_wide_as_a_stereo_pair(
         .await?
         .click()
         .await?;
-    driver.wait_count(ANY_MONO, 1).await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
     driver
         .find_one_by("[data-test='mix-edit']")
         .await?
         .click()
         .await?;
+
+    driver
+        .strip_menu(
+            "strip[data-target-type='port'] [data-test='strip-menu']",
+            0,
+            "config",
+        )
+        .await?;
+    driver.choose("kind", "mono").await?;
+    driver.close_menu().await?;
+
+    driver.wait_count(ANY_MONO, 1).await?;
 
     let mono = driver.find_one_by(ANY_MONO).await?;
     let wide = px(&mono.css("width").await?);

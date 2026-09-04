@@ -15,7 +15,9 @@ const PORT_STRIPS: &str = "strip[data-target-type='port']";
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 
 /// The rules window, and the three presses one rule carries: add another,
-/// wire it again, and take it away.
+/// wire it again, and take it away. A channel gets a section of its own, so a
+/// stereo port - which is what a channel added to the desk is - draws two of
+/// everything a section carries.
 const RULES_WINDOW: &str = "[data-window^='rules:']";
 const RULE_ADD: &str = "[data-test='rule-add']";
 const RULE_INPUT: &str = "[data-test='rule-input']";
@@ -57,8 +59,8 @@ pub async fn a_rule_can_be_asked_for_again(
 ) -> Result<()> {
     open_rules(driver).await?;
 
-    driver.wait_count("[data-test='rules-filter']", 1).await?;
-    driver.wait_count(RULE_ADD, 1).await?;
+    driver.wait_count("[data-test='rules-filter']", 2).await?;
+    driver.wait_count(RULE_ADD, 2).await?;
     driver.wait_count(RULE_REAPPLY, 0).await?;
 
     driver.press_nth(RULE_ADD, 0).await?;

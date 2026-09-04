@@ -90,7 +90,7 @@
             bottom: 0;
             left: 50%;
             margin-left: -$ring-width;
-            border-left: 2px dotted rgba($light-text-color, 0.4);
+            border-left: 2px dotted theme.alpha($light-text-color, 40%);
         }
     } @else {
         cursor: ns-resize;
@@ -100,7 +100,7 @@
             right: 0;
             top: 50%;
             margin-top: -$ring-width;
-            border-top: 2px dotted rgba($light-text-color, 0.4);
+            border-top: 2px dotted theme.alpha($light-text-color, 40%);
         }
     }
 
@@ -251,7 +251,7 @@
 
     &:hover,
     &:focus-visible {
-        background: rgba($primary-color, 0.12);
+        background: theme.alpha($primary-color, 12%);
         color: $primary-color;
     }
 

@@ -62,9 +62,9 @@ pub async fn a_midi_channel_is_metered_as_midi_and_an_audio_one_is_not(
     driver.wait_page("page-mix").await?;
     add_both(driver).await?;
 
-    driver.wait_count(STRIP_BARS, 2).await?;
+    driver.wait_count(STRIP_BARS, 3).await?;
     driver.wait_count(STRIP_MIDI_BARS, 1).await?;
-    driver.wait_count(STRIP_AUDIO_BARS, 1).await?;
+    driver.wait_count(STRIP_AUDIO_BARS, 2).await?;
 
     Ok(())
 }
@@ -111,7 +111,7 @@ pub async fn a_meter_publishes_its_reading_to_the_page(
     driver.wait_page("page-mix").await?;
     add_both(driver).await?;
 
-    driver.wait_count(STRIP_BARS, 2).await?;
+    driver.wait_count(STRIP_BARS, 3).await?;
 
     for bar in driver.find_all(By::Css(STRIP_BARS)).await? {
         let level = bar.attr("data-level").await?;
@@ -150,7 +150,7 @@ pub async fn a_channel_can_be_told_it_carries_midi(
     driver.wait_count(PORT_STRIPS, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    driver.wait_count(STRIP_AUDIO_BARS, 1).await?;
+    driver.wait_count(STRIP_AUDIO_BARS, 2).await?;
     driver.wait_count(STRIP_MIDI_BARS, 0).await?;
 
     driver.strip_menu(PORT_MENU, 0, "config").await?;
@@ -160,13 +160,13 @@ pub async fn a_channel_can_be_told_it_carries_midi(
     driver.find_one_by(MIDI_ALWAYS).await?.click().await?;
 
     driver.wait_count(STRIP_MIDI_BARS, 1).await?;
-    driver.wait_count(STRIP_AUDIO_BARS, 1).await?;
+    driver.wait_count(STRIP_AUDIO_BARS, 2).await?;
 
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
 
     driver.wait_count(STRIP_MIDI_BARS, 1).await?;
-    driver.wait_count(STRIP_AUDIO_BARS, 1).await?;
+    driver.wait_count(STRIP_AUDIO_BARS, 2).await?;
 
     Ok(())
 }

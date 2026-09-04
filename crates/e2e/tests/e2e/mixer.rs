@@ -1156,6 +1156,79 @@ pub async fn a_send_strip_is_the_same_height_as_the_strips_beside_it(
     Ok(())
 }
 
+/// A send strip has no chain of its own, and the chain rail is what fills the
+/// height a strip is given, so its controls stopped partway down the window and
+/// left the rest of the strip blank. It gets an empty rail in the chain's place
+/// instead, which fills the same way. The height of the strip element cannot see
+/// this - strips stretch to the run they stand in whatever is drawn inside them -
+/// so this reads how far down the last row reaches.
+#[tracing::instrument(skip_all)]
+pub async fn a_send_strip_fills_the_height_it_is_given(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1280, 1400).await?;
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.strip_menu(BUS_MENU, 0, "receives").await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+
+    driver.snapshot("send-strip-filled").await?;
+
+    let strip = driver.find_one_by(INPUT_STRIPS).await?.rect().await?;
+
+    let last = format!("{INPUT_STRIPS} > .strip-row:last-of-type");
+    driver.wait_count(&last, 1).await?;
+    let last = driver.find_one_by(&last).await?.rect().await?;
+
+    ensure!(strip.height > 0.0, "the send strip has no height at all");
+
+    let filled = last.y + last.height - strip.y;
+
+    ensure!(
+        filled / strip.height > 0.9,
+        "a send strip's rows come to {filled}px in a {strip}px strip, so what it \
+         draws stops short of the height it was given",
+        strip = strip.height
+    );
+
+    Ok(())
+}
+
+/// A channel made from the desk is stereo, which is what the channels a fresh
+/// desk ships with are. It was made mono, so the one strip somebody added by
+/// hand was the only mono thing on the desk and had to be set over by hand.
+#[tracing::instrument(skip_all)]
+pub async fn a_channel_added_to_the_desk_is_stereo(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    let meters = format!("{INPUT_PORTS} meters");
+    driver.wait_count(&meters, 1).await?;
+    driver.wait_count(&format!("{meters}.mono"), 0).await?;
+
+    Ok(())
+}
+
 /// A send strip is the input port's own strip, so it is still an input strip: it
 /// can be hidden from the view and taken off the controller, just as it can in the
 /// inputs column. Losing those made the same port removable in one mixer and not
@@ -1693,7 +1766,9 @@ pub async fn a_strips_settings_are_behind_its_menu(
     _: &mut Session,
 ) -> Result<()> {
     /// Everything that moved, by the `data-test` each carries wherever it is
-    /// drawn. The trim is a `rotary`, and a mono input has exactly the one. The
+    /// drawn. Two of them come per channel rather than per strip - the balance
+    /// is a `rotary` beside the trim, and polarity is a switch for each leg -
+    /// so a stereo input draws two of those and one of everything else. The
     /// arm joined them: three of these are put back on the strip one at a time
     /// from the strip's own settings, and all three start off it.
     const MOVED: [&str; 8] = [
@@ -1739,8 +1814,10 @@ pub async fn a_strips_settings_are_behind_its_menu(
     driver.context_press_nth(PORT_MENU, 0).await?;
 
     for test in MOVED.into_iter().chain([METER_TAP]) {
+        let expected = usize::from(matches!(test, "rotary" | "polarity")) + 1;
+
         driver
-            .wait_count(&format!("menu [data-test='{test}']"), 1)
+            .wait_count(&format!("menu [data-test='{test}']"), expected)
             .await?;
     }
 
@@ -1748,16 +1825,20 @@ pub async fn a_strips_settings_are_behind_its_menu(
 
     driver.snapshot("strip-menu").await?;
 
-    let polarity = driver
-        .find_one_by("menu [data-test='polarity']")
-        .await?
-        .rect()
+    let switches = driver
+        .find_all(By::Css("menu [data-test='polarity']"))
         .await?;
+
+    let (Some(first), Some(last)) = (switches.first(), switches.last()) else {
+        bail!("the menu holds no polarity switch");
+    };
+
+    let (first, last) = (first.rect().await?, last.rect().await?);
 
     let menu = driver.find_one_by("menu").await?.rect().await?;
 
-    let left = polarity.x - menu.x;
-    let right = (menu.x + menu.width) - (polarity.x + polarity.width);
+    let left = first.x - menu.x;
+    let right = (menu.x + menu.width) - (last.x + last.width);
 
     ensure!(
         (left - right).abs() < 2.0,

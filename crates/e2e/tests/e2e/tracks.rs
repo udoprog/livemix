@@ -406,7 +406,7 @@ pub async fn a_lane_says_what_it_records_the_way_a_take_says_what_it_holds(
     );
 
     ensure!(
-        said.contains('1'),
+        said.contains("Channels\n2"),
         "a lane records the width of the strip it taps: {said:?}"
     );
 

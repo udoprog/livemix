@@ -409,7 +409,7 @@ pub async fn the_edit_window_draws_the_same_tap_button(
     let layout = driver.find_one_by(LAYOUT).await?.text().await?;
     ensure!(!layout.is_empty(), "the layout button names no answer");
 
-    driver.choose("kind", "stereo").await?;
+    driver.choose("kind", "mono").await?;
 
     driver
         .wait_until("the layout button to name the new answer", async || {

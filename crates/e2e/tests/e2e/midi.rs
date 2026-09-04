@@ -171,13 +171,14 @@ pub async fn a_controls_mappings_are_cleared_from_its_own_menu(
 }
 
 /// The trim knob on a strip's own menu, which is the rotary this suite can
-/// reach, and the round strip its range is drawn as.
+/// reach, and the round strip its range is drawn as. Named by the control it
+/// carries, since a stereo channel's menu holds a balance knob beside it.
 const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-const MENU_TRIM: &str = "menu .rotary";
+const MENU_TRIM: &str = "menu .rotary[data-control$='/trim']";
 const RANGE_ROUND: &str = "[data-test='range-strip'].round";
 /// The dial the ring goes around, which is what says whether it is the right
 /// size rather than merely the right shape.
-const MENU_TRIM_DIAL: &str = "menu .rotary .rotary-dial";
+const MENU_TRIM_DIAL: &str = "menu .rotary[data-control$='/trim'] .rotary-dial";
 
 /// **A knob's range can be edited**, which is what the bug was: the strip was a
 /// three-pixel bar drawn *under* a round knob, so anywhere a hand actually went

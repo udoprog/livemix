@@ -152,7 +152,7 @@
     position: absolute;
     z-index: 3;
     border: 1px solid $link-color;
-    background: rgba($link-color, 0.15);
+    background: theme.alpha($link-color, 15%);
     pointer-events: none;
 }
 
@@ -343,7 +343,7 @@ span.tracks-name {
     }
 
     .tracks-timeline {
-        background: rgba($primary-color, 0.05);
+        background: theme.alpha($primary-color, 5%);
     }
 }
 
@@ -550,7 +550,7 @@ $take-band: 10px;
     bottom: 0;
     z-index: 2;
 
-    background: rgba($link-color, 0.12);
+    background: theme.alpha($link-color, 12%);
 
     svg {
         width: 100%;
@@ -574,7 +574,7 @@ $take-band: 10px;
     }
 
     &:hover {
-        background: rgba($link-color, 0.2);
+        background: theme.alpha($link-color, 20%);
     }
 }
 .tracks-seam-grip {

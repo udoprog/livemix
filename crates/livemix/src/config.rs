@@ -56,10 +56,12 @@ impl Config {
     /// The bus everything is eventually mixed into, freshly made and not yet
     /// inserted anywhere.
     fn main_bus() -> Bus {
+        let id = BusId::random();
+
         Bus {
-            id: BusId::random(),
+            id,
             name: String::from("main"),
-            style: Style::default(),
+            style: Style::seeded(id.get()),
             order: 0,
             kind: Kind::Stereo,
             signal: Signal::Audio,
@@ -79,9 +81,11 @@ impl Config {
         }
     }
 
-    /// The desk a freshly initialised livemix comes up with: four mono input
+    /// The desk a freshly initialised livemix comes up with: four stereo input
     /// channels, each in a colour of its own, summed into the `main` bus and
-    /// delivered from there to a stereo `main` output.
+    /// delivered from there to a stereo `main` output. The bus and the output
+    /// are coloured the same way everything else on the desk is, from their own
+    /// identifiers.
     pub(crate) fn default_desk() -> Self {
         let mut config = Self::empty();
         let mut main = Self::main_bus();
@@ -96,7 +100,7 @@ impl Config {
             channel: Channel::Mono,
             kind: Kind::Stereo,
             signal: Signal::Audio,
-            style: Style::default(),
+            style: Style::seeded(main_out_id.get()),
             controllers: Vec::new(),
             name: String::from("main"),
             gain: 1.0,
@@ -1206,9 +1210,9 @@ impl GraphLink {
 
 #[cfg(test)]
 mod tests {
-    use api::{ConfigField, ConfigKey, RecordingId, SnippetId, Value};
+    use api::{Color, ConfigField, ConfigKey, RecordingId, SnippetId, Value};
 
-    use super::Snippet;
+    use super::{Config, Snippet};
 
     /// A stored take with nothing said about it, which is what the `snippets`
     /// row alone leaves standing.
@@ -1295,5 +1299,31 @@ mod tests {
 
         assert_eq!(shared.len(), 8_000);
         assert_eq!(a.end().saturating_sub(b.start), 1_000);
+    }
+
+    /// **Everything the shipped desk comes up with wears a colour of its own**,
+    /// the main bus and the main output included, and they are coloured the
+    /// same way a strip added later is.
+    #[test]
+    fn the_shipped_desk_colours_every_strip_on_it() {
+        let config = Config::default_desk();
+
+        for port in &config.ports {
+            assert_ne!(
+                port.style.color,
+                Color::EMPTY,
+                "port {} has no colour",
+                port.name
+            );
+        }
+
+        for bus in config.buses.values() {
+            assert_ne!(
+                bus.style.color,
+                Color::EMPTY,
+                "bus {} has no colour",
+                bus.name
+            );
+        }
     }
 }

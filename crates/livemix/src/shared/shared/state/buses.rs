@@ -120,7 +120,7 @@ impl Bus {
             name,
             kind,
             signal,
-            Style::default(),
+            Style::seeded(id.get()),
             State::default(),
             0.0,
             Insertion::PostFaderEffects,
