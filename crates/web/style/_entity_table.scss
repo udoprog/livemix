@@ -6,15 +6,11 @@
     display: grid;
     grid-template-columns: var(--entity-columns, auto minmax(0, 1fr) auto);
     align-items: center;
-    gap: $padding-sm $padding;
+    gap: 0 $padding;
     min-width: 0;
 }
 
 .entity-row {
-    display: contents;
-}
-
-.entity-row-reorder {
     display: grid;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
@@ -22,6 +18,22 @@
     row-gap: $padding-sm;
     min-width: 0;
 
+    padding-block: $padding-sm;
+
+    & + & {
+        border-top: $ring-width solid $border-color;
+    }
+
+    &:hover {
+        background: $hover-background-color;
+    }
+}
+
+.form.narrow .entity-table {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.entity-row-reorder {
     &.dragging {
         @include carried;
     }
@@ -39,6 +51,7 @@
     @include ghost-add;
 
     grid-column: 1 / -1;
+    margin-top: $padding-sm;
     padding: $padding-sm;
     border-radius: $border-radius-sm;
 }
@@ -46,6 +59,7 @@
 .entity-empty {
     grid-column: 1 / -1;
     min-width: 0;
+    padding-block: $padding-sm;
     color: $hint-color;
     font-size: $text-sm;
 }
@@ -53,6 +67,7 @@
 .entity-heading {
     grid-column: 1 / -1;
     min-width: 0;
+    padding-bottom: $padding-sm;
     color: $heading-color;
     font-weight: bold;
     font-size: $text-sm;

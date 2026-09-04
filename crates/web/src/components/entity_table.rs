@@ -32,9 +32,15 @@ pub(crate) struct Props {
 /// **A list whose rows are edited, acted on and added to**, which is what
 /// `.data-table` is not: that one is a reading.
 ///
-/// The wrapper is the whole grid. A row is `display: contents`, so its cells are
-/// this table's own columns and `columns` is the only thing that shapes them —
-/// which is why a row that borrowed the reading table's grid came out wrapped.
+/// The wrapper is the whole grid and `columns` is the only thing that shapes it
+/// — which is why a row that borrowed the reading table's grid came out wrapped.
+/// A row spans the whole of it and takes those columns back through
+/// `grid-template-columns: subgrid`, so a cell still lands in the table's own
+/// column while the row stays an element of its own: something to hang a rule
+/// between rows on, and a hover. It was `display: contents`, which is the same
+/// alignment and nothing to paint, and a five-column list of set-aside takes
+/// read as one smear because of it.
+///
 /// The add is a ghost where the thing goes and it is a bare `+`, said here once
 /// rather than at every foot.
 #[function_component]

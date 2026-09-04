@@ -86,6 +86,8 @@ pub async fn the_raw_page_lists_the_stored_keys(
         })
         .await?;
 
+    driver.snapshot("raw-page").await?;
+
     Ok(())
 }
 
