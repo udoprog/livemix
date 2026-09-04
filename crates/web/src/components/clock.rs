@@ -270,6 +270,7 @@ impl Component for ClockStatus {
                 <span
                     ref={self.anchor.clone()}
                     class="toolbar-item clickable"
+                    data-test="toolbar-clock"
                     {title}
                     role="button"
                     tabindex="0"

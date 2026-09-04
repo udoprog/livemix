@@ -204,6 +204,12 @@ pub(crate) use self::inline_toggle::InlineToggle;
 mod select;
 pub(crate) use self::select::{Choice, Face, Select, choices, include_current};
 
+mod page_menu;
+pub(crate) use self::page_menu::PageMenu;
+
+mod choice_bar;
+pub(crate) use self::choice_bar::ChoiceBar;
+
 mod number_field;
 pub(crate) use self::number_field::NumberField;
 

@@ -982,6 +982,24 @@ layout-reset = Reset the layout
 layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
 layout-reset-action = Reset
 
+status-title = Status bar
+status-hint = What the bar along the top of the screen shows.
+status-hint-detail = The bar is where the desk says how it is doing: whether it is connected, what its buffers are set to, whether the audio is keeping up, and what is being recorded. Anything you do not need is taken off it here, and the room goes to what is left. The windows button and the warning mark stay whatever you choose: a menu you cannot reach and a fault nobody is told about are worse than a crowded bar. Taking the transport off hides the buttons only, so the keys that play and stop still work.
+status-connection = Connection
+status-connection-hint = Whether this screen is talking to the server, and which format it asked for.
+status-clock = Buffer size
+status-clock-hint = What the graph's buffer is set to, and the sizes it can be moved to.
+status-dsp = Audio health
+status-dsp-hint = How much of each cycle the audio is taking, and how many it has dropped in the last minute.
+status-transport = Transport
+status-transport-hint = Play, stop, rewind and record, with the clock beside them. The keys keep working when the buttons are off.
+status-solo = Clear solo
+status-solo-hint = The button that appears while something is soloed, which takes everything back out of solo.
+status-session = Session
+status-session-hint = Which session this screen is looking through, and the ones it can be moved to.
+status-language = Language
+status-language-hint = Which language the desk is read in.
+
 # Which desk the controller is read on. Beside the arrangement rather than on a page
 # of its own: both are what the workspace looks like and both are the session's.
 theme = Appearance
@@ -1294,6 +1312,7 @@ tracks-zoom-focus-pointer = The pointer
 tracks-return-toggle = On stop, go back to where the pass began
 tracks-return = Return on stop
 tracks-return-hint = Where the playhead goes when you stop. Back to where the pass began is what you want when rehearsing the same passage; leaving it where it stopped is what you want when you are stopping in order to find a moment.
+toolbar-dsp-window = Show how the audio is doing: cycle times, what has been dropped, and what caused it
 toolbar-inspector = Show what the graph publishes: every node, its ports, and their properties
 toolbar-raw = Show what livemix has actually stored, key by key
 toolbar-logs = Show what the server has been logging, as it logs it

@@ -10,10 +10,12 @@ const GRID_BUTTON: &str = "[data-test='grid']";
 
 /// The menu that button opens, and the one button in it the spacings are behind:
 /// it reads the spacing in force, and its own menu holds a row per stop plus the
-/// field for anything else.
+/// field for anything else. The stops are read *inside a menu*: the tools beside
+/// the grid button are answers too - a `ChoiceBar` standing on the row - and
+/// they are on the page whether anything is open or not.
 const GRID_SPACING: &str = "[data-test='grid-spacing']";
-const GRID_STOP: &str = "[data-test='select-option']";
-const GRID_STOP_ON: &str = "[data-test='select-option'].active";
+const GRID_STOP: &str = "menu [data-test='select-option']";
+const GRID_STOP_ON: &str = "menu [data-test='select-option'].active";
 const GRID_CUSTOM: &str = "[data-test='grid-spacing-custom']";
 
 /// Making the first lane, which is a press on the *mixer*: a channel that is
@@ -734,20 +736,20 @@ pub async fn a_closed_window_leaves_no_callback_behind(
     Ok(())
 }
 
-/// The tool picker, which is one button saying which tool is in hand, and the
-/// one answer lit behind it once it is open.
+/// The tool picker, which is both tools standing on the row with the one in
+/// hand lit, and the lit one on its own.
 const TOOLS: &str = "[data-test='tracks-tools']";
-const TOOL_LIT: &str = "[data-test='select-option'].active";
+const TOOL_LIT: &str = "[data-test='tracks-tools'] [data-test='select-option'].active";
 
-/// Take up one tool: open the picker, and press that tool's answer.
+/// Take up one tool: press that tool, which is already on the row.
 async fn take_up(driver: &TestDriver, tool: &str) -> Result<()> {
     driver.choose("tracks-tools", tool).await
 }
 
-/// **The picker names the tool in hand, and exactly one answer is lit behind
-/// it.** A mode nothing on screen names is a window that has stopped answering
-/// presses for no reason the hand can see, so what is asserted is what the
-/// picker says rather than only the behaviour behind it.
+/// **Both tools stand on the row, and exactly one of them is lit.** A mode
+/// nothing on screen names is a window that has stopped answering presses for
+/// no reason the hand can see, so what is asserted is what the row says rather
+/// than only the behaviour behind it.
 #[tracing::instrument(skip_all)]
 pub async fn the_picker_names_the_tool_in_hand(
     driver: &mut TestDriver,
@@ -756,24 +758,14 @@ pub async fn the_picker_names_the_tool_in_hand(
     driver.wait_page("page-mix").await?;
     driver.open_window(TRACKS_ENTRY).await?;
 
-    driver.wait_texts(TOOLS, ["Hand"]).await?;
-
-    driver.press_nth(TOOLS, 0).await?;
     driver.wait_texts(TOOL_LIT, ["Hand"]).await?;
-    driver
-        .press_nth("[data-test='select-option'][data-choice='cut']", 0)
-        .await?;
 
-    driver.wait_texts(TOOLS, ["Razor"]).await?;
+    take_up(driver, "cut").await?;
+    driver.wait_texts(TOOL_LIT, ["Razor"]).await?;
     driver.snapshot("tracks-tools").await?;
 
-    driver.press_nth(TOOLS, 0).await?;
-    driver.wait_texts(TOOL_LIT, ["Razor"]).await?;
-    driver
-        .press_nth("[data-test='select-option'][data-choice='hand']", 0)
-        .await?;
-
-    driver.wait_texts(TOOLS, ["Hand"]).await?;
+    take_up(driver, "hand").await?;
+    driver.wait_texts(TOOL_LIT, ["Hand"]).await?;
 
     Ok(())
 }

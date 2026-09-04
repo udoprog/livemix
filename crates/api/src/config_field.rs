@@ -121,6 +121,7 @@ fields! {
     Solo = "solo",
     Layout = "layout",
     Theme = "theme",
+    StatusBar = "status-bar",
     Server = "server",
     Dock = "dock",
     Left = "left",

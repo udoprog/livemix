@@ -20,6 +20,7 @@ use super::{
 };
 
 use crate::Global;
+use crate::status::{StatusConfig, StatusItem};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct ToolbarProps {
@@ -34,6 +35,7 @@ pub(crate) struct ToolbarProps {
     pub(crate) session: SessionId,
     pub(crate) onsetsession: Callback<SessionId>,
     pub(crate) onshowtutorial: Callback<()>,
+    pub(crate) status: StatusConfig,
 }
 
 /// Which face of the windows menu is showing.
@@ -136,6 +138,11 @@ struct Words {
     forget_confirm: &'static str,
 }
 
+/// **What the bar shows is a setting; what it can do is not.** Every item
+/// `StatusItem` names is drawn only where `props.status` says so, but the
+/// windows menu and the error mark are never among them, and the transport is
+/// taken away with a class rather than left out: its keys are the desk's, and a
+/// row that is not rendered is not listening for them.
 #[function_component]
 pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
     let l10n = use_ctx::<L10n>();
@@ -466,6 +473,30 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 id.icon(),
                 "window-midi-monitor",
                 "toolbar-midi-monitor",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_dsp = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Dsp);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Dsp);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Dsp.icon(),
+                "window-dsp",
+                "toolbar-dsp-window",
                 *open,
                 onclick.clone(),
             )
@@ -1027,6 +1058,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     </menu-group>
                     <menu-label>{l10n.text("windows-underneath")}</menu-label>
                     <menu-group>
+                        {(*entry_dsp).clone()}
                         {(*entry_inspector).clone()}
                         {(*entry_raw).clone()}
                         {(*entry_logs).clone()}
@@ -1047,7 +1079,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         ("signal-slash", "danger", l10n.text("toolbar-disconnected"))
     };
 
-    let dsp = props.ready.then(|| {
+    let dsp = (props.ready && props.status.shows(StatusItem::Dsp)).then(|| {
         let t = global.timings().borrow();
 
         let total = t.health.total();
@@ -1100,22 +1132,28 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         }
     });
 
+    let status = &props.status;
+
     html! {
         <toolbar>
-            <icon name={icon} class={icon_color} {title} />
-            if props.format != musli_web::api::Format::Descriptive {
-                <span class="text">{"/"}</span>
-                <span
-                    class="chip"
-                    data-test="toolbar-format"
-                    title={l10n.msg("toolbar-format", &args([("format", props.format.name())]))}
-                >
-                    {props.format.name()}
-                </span>
+            if status.shows(StatusItem::Connection) {
+                <icon name={icon} class={icon_color} {title} />
+                if props.format != musli_web::api::Format::Descriptive {
+                    <span class="text">{"/"}</span>
+                    <span
+                        class="chip"
+                        data-test="toolbar-format"
+                        title={l10n.msg("toolbar-format", &args([("format", props.format.name())]))}
+                    >
+                        {props.format.name()}
+                    </span>
+                }
             }
 
             if let Some(error) = &props.error {
-                <span class="text">{"/"}</span>
+                if status.shows(StatusItem::Connection) {
+                    <span class="text">{"/"}</span>
+                }
                 <icon
                     ref={anchor.clone()}
                     name="exclamation-triangle" class="danger clickable"
@@ -1139,10 +1177,19 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 }
             }
 
-            <ClockStatus config={props.graph} />
+            if status.shows(StatusItem::Clock) {
+                <ClockStatus config={props.graph} />
+            }
             {dsp}
 
-            <TransportBar ready={props.ready} class="toolbar-transport" shortcuts={true} />
+            <TransportBar
+                ready={props.ready}
+                class={classes!(
+                    "toolbar-transport",
+                    (!status.shows(StatusItem::Transport)).then_some("away"),
+                )}
+                shortcuts={true}
+            />
             <icon
                 ref={windows_anchor.clone()}
                 name="bars-3" class="clickable"
@@ -1180,12 +1227,18 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
             }
 
             <span class="toolbar-end">
-                <ClearSolo ready={props.ready} />
-                <SessionSelector
-                    current={props.session}
-                    ready={props.ready}
-                    onselect={props.onsetsession.clone()} />
-                <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
+                if status.shows(StatusItem::Solo) {
+                    <ClearSolo ready={props.ready} />
+                }
+                if status.shows(StatusItem::Session) {
+                    <SessionSelector
+                        current={props.session}
+                        ready={props.ready}
+                        onselect={props.onsetsession.clone()} />
+                }
+                if status.shows(StatusItem::Language) {
+                    <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
+                }
             </span>
         </toolbar>
     }

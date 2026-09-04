@@ -87,6 +87,7 @@ e2e::harness! {
         a_device_leads_to_the_page_that_configures_it(timings),
         a_narrow_panels_values_stay_inside_it,
         a_charts_corner_readings_stay_inside_it(timings),
+        the_windows_menu_names_the_health_panel,
     },
     eq::{
         a_band_is_sharpened_by_scrolling_its_handle,
@@ -258,6 +259,8 @@ e2e::harness! {
         a_menu_answers_the_keyboard,
         the_desk_can_be_read_in_daylight(desk),
         neither_desk_is_one_flat_sheet(desk),
+        the_status_bar_shows_what_the_layout_page_says,
+        the_settings_pages_stand_open_when_there_is_room,
     },
     sidechain::{
         only_a_detector_is_offered_a_sidechain,

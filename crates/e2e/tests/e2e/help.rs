@@ -108,9 +108,11 @@ pub async fn the_introduction_can_be_asked_for_again(
     Ok(())
 }
 
-/// The rail down the side of the manual, which is one button saying which page
-/// is open, and the pages behind it. A `Select`'s answers only exist while it is
-/// open, so a count of them opens the button first.
+/// The rail down the side of the manual: a standing `<menu>` of pages where the
+/// panel is wide enough for one, and one button with the pages behind it where
+/// it is not. Either way there is exactly one of it, so a count says the manual
+/// is open; a count of the *pages* opens the rail first, since a folded one
+/// keeps them until it is asked.
 const RAIL: &str = "[data-test='help-rail']";
 const PAGES: &str = "[data-test='select-option']";
 const PAGE: &str = "[data-test='select-option'][data-choice='port-matching']";
@@ -143,7 +145,7 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
     driver.wait_count(RAIL, 1).await?;
     driver.wait_texts(TITLE, ["Welcome to livemix"]).await?;
 
-    driver.press_nth(RAIL, 0).await?;
+    driver.open_choices("help-rail").await?;
 
     driver
         .wait_until("the rail to open on its pages", async || {

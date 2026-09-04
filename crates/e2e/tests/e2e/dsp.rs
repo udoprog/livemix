@@ -3,11 +3,12 @@
 
 use e2e::prelude::*;
 
-/// **The toolbar's own indicator**, which is what opens this window — the DSP
-/// panel is not in the windows menu, because the reading that says whether to
-/// look at it is already on the bar. It toggles rather than shows: it stands for
-/// the window rather than naming something to look at.
+/// **The toolbar's own indicator**, which is one way into this window: it
+/// toggles rather than shows, standing for the window rather than naming
+/// something to look at. It is also an item the status bar can be told to stop
+/// showing, which is why the windows menu names the panel as well.
 const DSP_INDICATOR: &str = "[data-test='toolbar-dsp']";
+const DSP_ENTRY: &str = "toolbar-dsp-window";
 const DSP_WINDOW: &str = "[data-window='dsp']";
 
 /// The two charts. The second is what these tests are about; the first is here
@@ -49,6 +50,24 @@ const CONFIGURE: &str = "[data-test='dsp-section-device-e2e-playback'] \
 /// picker names the page it is at, which is how a test says which one opened.
 const SETTINGS_WINDOW: &str = "[data-window='settings']";
 const AUDIO_PAGE: &str = "[data-test='settings-tab'][data-choice='audio']";
+
+/// **The health panel is named in the windows menu, like every other window.**
+/// The bar's indicator is a reading that can be switched off, so it is not on
+/// its own a way in; a window nothing lists is a window that stops existing the
+/// moment its one shortcut is taken away.
+#[tracing::instrument(skip_all)]
+pub async fn the_windows_menu_names_the_health_panel(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(DSP_WINDOW, 0).await?;
+
+    driver.open_window(DSP_ENTRY).await?;
+    driver.wait_count(DSP_WINDOW, 1).await?;
+
+    Ok(())
+}
 
 async fn open_dsp(driver: &TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;

@@ -14,6 +14,7 @@ mod param;
 mod query;
 mod session;
 mod state;
+mod status;
 mod stored;
 mod theme;
 mod ui;

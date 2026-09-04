@@ -84,6 +84,11 @@ help-overlay {
 .help-content {
     gap: $padding-xl;
     min-height: 0;
+
+    &.folded {
+        flex-direction: column;
+        gap: $padding;
+    }
 }
 
 .help-nav {
@@ -94,6 +99,10 @@ help-overlay {
     > .btn.value-select {
         flex: 0 0 auto;
     }
+}
+
+.help-content.folded > .help-nav {
+    width: auto;
 }
 
 .help-position {

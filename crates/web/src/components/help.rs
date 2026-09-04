@@ -8,12 +8,12 @@ use api::TutorialConfig;
 use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
-use crate::components::{Choice, Select, col_with, row_with};
+use crate::components::{Choice, PageMenu, col_with, row_with};
 use crate::ctx::use_ctx;
 use crate::help::{self, Page};
 use crate::l10n::L10n;
 use crate::state::Global;
-use crate::ui::{PortalHost, markdown};
+use crate::ui::{PortalHost, markdown, use_width};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -22,11 +22,23 @@ pub(crate) struct Props {
     pub(crate) onclose: Callback<()>,
 }
 
+/// How wide the panel has to be before the rail stands open down its side.
+/// Under this it folds back into one button over the page it is turning, which
+/// is the whole width there is.
+const STANDING_ABOVE: f64 = 44.0 * 16.0;
+
+/// **The manual is read beside its rail, or over it.** Which one is a matter of
+/// how much room the panel actually got, not of what asked for it: the same
+/// pages, the same names, the same keys, standing where there is room for them
+/// and folded into one button where there is not.
 #[function_component]
 pub(crate) fn Help(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
     let global = use_ctx::<Global>();
     let portal = use_ctx::<PortalHost>();
+
+    let panel = use_node_ref();
+    let standing = use_width(&panel) >= STANDING_ABOVE;
 
     let at = use_state(|| 0usize);
     let closed = use_state(|| false);
@@ -281,9 +293,10 @@ pub(crate) fn Help(props: &Props) -> Html {
         };
 
         html! {
-            <Select<usize>
+            <PageMenu<usize>
                 current={index}
                 {options}
+                {standing}
                 prompt={l10n.text("help-page")}
                 test="help-rail"
                 {onchange}
@@ -334,7 +347,10 @@ pub(crate) fn Help(props: &Props) -> Html {
 
     portal.draw(html! {
         <help-overlay data-test="help" data-asked={props.asked.to_string()}>
-            <column class={classes!("help-panel", props.asked.then_some("help-manual"))}>
+            <column
+                ref={panel.clone()}
+                class={classes!("help-panel", props.asked.then_some("help-manual"))}
+            >
                 <header>
                     <icon
                         name={page.kind.icon()} class="help-header-glyph"
@@ -357,7 +373,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </button>
                 </header>
 
-                <row class="help-content">
+                <row class={classes!("help-content", (!standing).then_some("folded"))}>
                     if search.is_some() || rail.is_some() {
                         <column class="help-nav">
                             {search}

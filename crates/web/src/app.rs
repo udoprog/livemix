@@ -11,6 +11,7 @@ use yew::prelude::*;
 use crate::error::{Error, ErrorSink, Message, RcError};
 use crate::l10n::{L10n, Locale};
 use crate::state::{Change, Entry, GlobalTimings, Listener};
+use crate::status::StatusConfig;
 use crate::theme::ThemeConfig;
 use crate::ui::{
     Carried, Carry, OpenWindows, PortalHost, Press, Ticker, WindowKind, WindowManager,
@@ -242,6 +243,7 @@ pub(crate) struct App {
     tracks: api::TracksConfig,
     tutorial: TutorialConfig,
     theme: ThemeConfig,
+    status: StatusConfig,
     tutorial_asked: bool,
     mix: Rc<MixConfigs>,
     editing: Rc<BTreeSet<MixViewId>>,
@@ -302,13 +304,20 @@ impl App {
             )
         };
 
-        let theme = self
-            .global
-            .session_configs()
-            .borrow()
-            .get(&ThemeConfig::KEY)
-            .and_then(ThemeConfig::decode)
-            .unwrap_or_default();
+        let (theme, status) = {
+            let session = self.global.session_configs().borrow();
+
+            (
+                session
+                    .get(&ThemeConfig::KEY)
+                    .and_then(ThemeConfig::decode)
+                    .unwrap_or_default(),
+                session
+                    .get(&StatusConfig::KEY)
+                    .and_then(StatusConfig::decode)
+                    .unwrap_or_default(),
+            )
+        };
 
         if self.theme != theme {
             crate::theme::apply(theme.theme);
@@ -332,6 +341,7 @@ impl App {
             || self.tracks != tracks
             || self.tutorial != tutorial
             || self.theme != theme
+            || self.status != status
             || *self.mix != mix
             || *self.surfaces != surfaces;
 
@@ -343,6 +353,7 @@ impl App {
         self.tracks = tracks;
         self.tutorial = tutorial;
         self.theme = theme;
+        self.status = status;
         self.mix = Rc::new(mix);
         self.surfaces = Rc::new(surfaces);
         changed
@@ -493,6 +504,7 @@ impl Component for App {
             tracks: api::TracksConfig::default(),
             tutorial: TutorialConfig::default(),
             theme: ThemeConfig::default(),
+            status: StatusConfig::default(),
             tutorial_asked: false,
             mix: Rc::new(MixConfigs::default()),
             editing: Rc::new(BTreeSet::new()),
@@ -1817,6 +1829,7 @@ impl Component for App {
                                 graph={self.graph}
                                 session={self.session}
                                 onsetsession={self.onjoinsession.clone()}
+                                status={self.status.clone()}
                             />
 
                             if ready || self.ever_ready {
@@ -1829,6 +1842,7 @@ impl Component for App {
                                     server={self.server.clone()}
                                     tracks={self.tracks.clone()}
                                     theme={self.theme}
+                                    status={self.status.clone()}
                                     session={self.session}
                                     {ready}
                                     onwebsocketerror={self.onwebsocketerror.clone()}

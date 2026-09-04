@@ -12,8 +12,10 @@ const SETTINGS_ENTRY: &str = "toolbar-settings";
 /// every page below is reached by answering it.
 const SETTINGS_TAB: &str = "settings-tab";
 
-/// The same button as a selector, for the one test that opens the picker to
-/// read what it offers rather than to answer it.
+/// The picker as a selector, for the one test that reads what it offers rather
+/// than answering it. It is the button where the window is narrow and the
+/// standing `<menu>` where it is not, so what it counts is "the picker is
+/// there" either way.
 const TAB_BUTTON: &str = "[data-test='settings-tab']";
 
 /// The analyzer page, its range row, and the field in that row's menu for a
@@ -281,7 +283,7 @@ pub async fn the_backend_and_its_buffers_are_one_page(
     driver.open_window(SETTINGS_ENTRY).await?;
 
     driver.wait_count(TAB_BUTTON, 1).await?;
-    driver.press_nth(TAB_BUTTON, 0).await?;
+    driver.open_choices(SETTINGS_TAB).await?;
 
     for gone in [
         "[data-test='select-option'][data-choice='backend']",
@@ -808,6 +810,94 @@ pub async fn every_settings_page_is_read_in_a_dock(
         driver.choose(SETTINGS_TAB, page).await?;
         driver.snapshot(name).await?;
     }
+
+    Ok(())
+}
+
+/// The page list in each of its two shapes, and the press that changes which
+/// one there is room for. Docked, the settings window is a fifth of the screen
+/// and the list is one button; maximized, it stands open down the side.
+const TAB_MENU: &str = "menu[data-test='settings-tab']";
+const TAB_FOLDED: &str = "button[data-test='settings-tab']";
+const MAXIMIZE: &str = "[data-window='settings'] [data-test='window-maximize']";
+
+/// **The page list stands open where there is room for it and folds where there
+/// is not**, and turns the page either way. See `UI_COMPONENTS.md` §9.
+#[tracing::instrument(skip_all)]
+pub async fn the_settings_pages_stand_open_when_there_is_room(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+
+    driver.wait_count(TAB_FOLDED, 1).await?;
+    driver.wait_count(TAB_MENU, 0).await?;
+
+    driver.press_nth(MAXIMIZE, 0).await?;
+
+    driver.wait_count(TAB_MENU, 1).await?;
+    driver.wait_count(TAB_FOLDED, 0).await?;
+    driver.snapshot("settings-standing").await?;
+
+    driver.choose(SETTINGS_TAB, TRACKS_PAGE).await?;
+    driver
+        .wait_count(
+            &format!("[data-test='settings-tab'][data-choice='{TRACKS_PAGE}']"),
+            1,
+        )
+        .await?;
+
+    driver.press_nth(MAXIMIZE, 0).await?;
+
+    driver.wait_count(TAB_FOLDED, 1).await?;
+    driver.wait_count(TAB_MENU, 0).await?;
+
+    Ok(())
+}
+
+/// The switches on the layout page that take an item off the status bar, and
+/// the two items themselves as the bar draws them.
+const STATUS_CLOCK: &str = "[data-test='status-clock']";
+const STATUS_DSP: &str = "[data-test='status-dsp']";
+const BAR_CLOCK: &str = "[data-test='toolbar-clock']";
+const BAR_DSP: &str = "[data-test='toolbar-dsp']";
+
+/// The windows button, which is never a setting: see `components::Toolbar`.
+const BAR_WINDOWS: &str = "[data-test='toolbar-windows']";
+
+/// **What the status bar shows is a setting, and the bar answers it at once.**
+/// The bar is the one row every window is opened from, so an item switched off
+/// has to go and the windows button has to stay - a bar that emptied itself of
+/// the way back would be unusable rather than tidy.
+#[tracing::instrument(skip_all)]
+pub async fn the_status_bar_shows_what_the_layout_page_says(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.wait_count(BAR_CLOCK, 1).await?;
+    driver.wait_count(BAR_DSP, 1).await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
+
+    driver.press_nth(STATUS_CLOCK, 0).await?;
+    driver.wait_count(BAR_CLOCK, 0).await?;
+    driver.wait_count(BAR_DSP, 1).await?;
+
+    driver.press_nth(STATUS_DSP, 0).await?;
+    driver.wait_count(BAR_DSP, 0).await?;
+    driver.wait_count(BAR_WINDOWS, 1).await?;
+
+    driver.snapshot("status-bar-narrowed").await?;
+
+    driver.press_nth(STATUS_CLOCK, 0).await?;
+    driver.press_nth(STATUS_DSP, 0).await?;
+
+    driver.wait_count(BAR_CLOCK, 1).await?;
+    driver.wait_count(BAR_DSP, 1).await?;
 
     Ok(())
 }

@@ -1282,6 +1282,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
                 "Controllers",
                 "Mappings",
                 "Traffic",
+                "DSP health",
                 "Inspector",
                 "Stored settings",
                 "Log",

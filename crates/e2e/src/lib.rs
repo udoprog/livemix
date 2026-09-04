@@ -1005,21 +1005,43 @@ impl TestDriver {
             .await
     }
 
-    /// Answer a `components::Select`: open the button called `test` and press
-    /// the answer named `choice`.
+    /// Answer a picker: press the answer named `choice`, opening the button
+    /// called `test` first where the answers are behind one.
+    ///
+    /// A `components::Select` keeps its answers behind a button, so they exist
+    /// only while it is open. A `PageMenu` with room to stand open and a
+    /// `ChoiceBar` never had a button at all, and their answers are on the page
+    /// already. Which of the three is on screen is a matter of how wide the
+    /// window got, so this asks rather than assumes.
     pub async fn choose(&self, test: &str, choice: &str) -> Result<()> {
-        tracing::trace!(test, choice, "Answering a select");
+        tracing::trace!(test, choice, "Answering a picker");
+
+        let answer = format!("[data-test='select-option'][data-choice='{choice}']");
+
+        if self.find_all(By::Css(answer.clone())).await?.is_empty() {
+            self.press_nth(By::Css(format!("[data-test='{test}']")), 0)
+                .await?;
+        }
+
+        self.press_nth(By::Css(answer), 0).await
+    }
+
+    /// Bring a picker's answers into view without answering it, for a test that
+    /// reads what is on offer. A no-op where they are already standing; see
+    /// [`TestDriver::choose`].
+    pub async fn open_choices(&self, test: &str) -> Result<()> {
+        tracing::trace!(test, "Opening a picker");
+
+        if !self
+            .find_all(By::Css("[data-test='select-option']"))
+            .await?
+            .is_empty()
+        {
+            return Ok(());
+        }
 
         self.press_nth(By::Css(format!("[data-test='{test}']")), 0)
-            .await?;
-
-        self.press_nth(
-            By::Css(format!(
-                "[data-test='select-option'][data-choice='{choice}']"
-            )),
-            0,
-        )
-        .await
+            .await
     }
 
     /// Bring the window whose tab reads `name` to the front of the box it shares.

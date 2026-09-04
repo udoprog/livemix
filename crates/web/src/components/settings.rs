@@ -24,14 +24,15 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, Choice,
-    Confirm, EntityTable, Face, Note, NumberField, Select, Switch, TapSelect, TextInput, Toggle,
-    form, include_current,
+    Confirm, EntityTable, Face, Note, NumberField, PageMenu, Select, Switch, TapSelect, TextInput,
+    Toggle, form, include_current,
 };
 use wasm_bindgen::JsValue;
 
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
+use crate::status::{StatusConfig, StatusItem};
 use crate::theme::{Theme, ThemeConfig};
 use crate::ui::{Help, SizeWatch};
 
@@ -117,18 +118,28 @@ impl SettingsTab {
     }
 }
 
-/// How narrow the window has to get before the form drops to one column. A
-/// page here is paragraphs of explanation, and what is left of one squeezed in
-/// beside a value cannot be read at all, which is worse than the value
-/// dropping under its label.
+/// How narrow the *page* has to get before the form drops to one column. A page
+/// here is paragraphs of explanation, and what is left of one squeezed in
+/// beside a value cannot be read at all, which is worse than the value dropping
+/// under its label.
 const NARROW_BELOW: f64 = 30.0 * 16.0;
+
+/// How wide the window has to get before the page list stands open down the
+/// side instead of folding into one button. Under this the two would share a
+/// width that leaves neither readable.
+const STANDING_ABOVE: f64 = 40.0 * 16.0;
+
+/// What the standing list takes out of the window, gap included, so that the
+/// form is measured by what is actually left for it. See `_settings.scss`.
+const STANDING_WIDTH: f64 = 15.0 * 16.0;
 
 pub(crate) enum Msg {
     Changed,
     SetL10n(L10n),
     SetMixView(MixView),
     SetTheme(Theme),
-    SetNarrow(bool),
+    SetStatus(StatusItem, bool),
+    SetWidth(f64),
     Pick(SettingsTab),
     SetDatagrams(bool),
     SetDatagramHost(String),
@@ -202,6 +213,7 @@ pub(crate) struct Props {
     pub(crate) server: api::ServerConfig,
     pub(crate) tracks: api::TracksConfig,
     pub(crate) theme: ThemeConfig,
+    pub(crate) status: StatusConfig,
     pub(crate) ontab: Callback<SettingsTab>,
     pub(crate) onresetlayout: Callback<()>,
 }
@@ -225,8 +237,9 @@ pub(crate) struct Settings {
     device_sizes_open: bool,
     device_sizes_anchor: NodeRef,
     root: NodeRef,
-    width: SizeWatch,
+    size: SizeWatch,
     narrow: bool,
+    standing: bool,
     host_menu: bool,
     host_anchor: NodeRef,
     datagram_host_menu: bool,
@@ -316,8 +329,9 @@ impl Component for Settings {
             device_sizes_open: false,
             device_sizes_anchor: NodeRef::default(),
             root: NodeRef::default(),
-            width: SizeWatch::new(),
+            size: SizeWatch::new(),
             narrow: false,
+            standing: false,
             host_menu: false,
             host_anchor: NodeRef::default(),
             datagram_host_menu: false,
@@ -359,11 +373,8 @@ impl Component for Settings {
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, first: bool) {
-        self.width.observe(
-            &self.root,
-            NARROW_BELOW,
-            ctx.link().callback(Msg::SetNarrow),
-        );
+        self.size
+            .measure(&self.root, ctx.link().callback(Msg::SetWidth));
 
         if matches!(ctx.props().tab, SettingsTab::RetiredTakes) && (first || self.retired.is_none())
         {
@@ -372,7 +383,7 @@ impl Component for Settings {
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
-        self.width.disconnect();
+        self.size.disconnect();
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
@@ -389,12 +400,26 @@ impl Component for Settings {
                 true
             }
             Msg::SetTheme(theme) => self.store_theme(ctx, ThemeConfig { theme }),
-            Msg::SetNarrow(narrow) => {
-                if self.narrow == narrow {
+            Msg::SetStatus(item, shown) => {
+                self.store_status(ctx, props.status.showing(item, shown))
+            }
+            Msg::SetWidth(width) => {
+                let standing = width >= STANDING_ABOVE;
+
+                let left = if standing {
+                    width - STANDING_WIDTH
+                } else {
+                    width
+                };
+
+                let narrow = left < NARROW_BELOW;
+
+                if self.narrow == narrow && self.standing == standing {
                     return false;
                 }
 
                 self.narrow = narrow;
+                self.standing = standing;
                 true
             }
             Msg::Pick(tab) => {
@@ -843,7 +868,9 @@ impl Component for Settings {
             .map(|tab| {
                 Choice::new(tab, self.l10n.text(tab.label()))
                     .key(tab.test_name())
-                    .glyph(html! { <icon name={tab.icon()} aria-hidden="true" /> })
+                    .glyph(html! {
+                        <icon name={tab.icon()} class="menu-glyph" aria-hidden="true" />
+                    })
             })
             .collect::<Vec<_>>();
 
@@ -886,12 +913,17 @@ impl Component for Settings {
         };
 
         html! {
-            <div class="settings-window" ref={self.root.clone()}>
+            <div
+                class={classes!("settings-window", self.standing.then_some("standing"))}
+                ref={self.root.clone()}
+            >
                 <column class="settings-tabs gap-sm">
-                    <Select<SettingsTab>
+                    <PageMenu<SettingsTab>
                         {current}
                         options={pages}
+                        standing={self.standing}
                         {button}
+                        test="settings-tab"
                         prompt={self.l10n.text("window-settings")}
                         onchange={link.callback(Msg::Pick)}
                     />
@@ -2467,8 +2499,36 @@ impl Settings {
                         <span>{self.l10n.text("layout-reset-action")}</span>
                     </button>
                 })}
+
+                <div class="form-heading">{self.l10n.text("status-title")}</div>
+
+                <Note
+                    text={self.l10n.text("status-hint")}
+                    detail={self.l10n.text("status-hint-detail")}
+                />
+
+                {for StatusItem::ALL.into_iter().map(|item| self.status_row(ctx, item))}
             </div>
         }
+    }
+
+    /// One item of the status bar, switched on or off. Everything the bar can
+    /// be told to stop showing is here; what is not on the list is not a
+    /// setting, and [`Toolbar`](crate::components::Toolbar) says why.
+    fn status_row(&self, ctx: &Context<Self>, item: StatusItem) -> Html {
+        let link = ctx.link();
+        let shown = ctx.props().status.shows(item);
+
+        self.setting(
+            item.label(),
+            item.hint(),
+            self.switch(
+                item.test(),
+                shown,
+                link.callback(move |shown| Msg::SetStatus(item, shown)),
+            ),
+            Some(link.callback(move |()| Msg::SetStatus(item, true))),
+        )
     }
 
     fn autostart(&self) -> GlobalAutostart {
@@ -2773,6 +2833,22 @@ impl Settings {
     }
 
     /// Store which desk this browser reads. See [`Settings::store_meters`].
+    /// Store what the status bar shows. See [`Settings::store_theme`].
+    fn store_status(&mut self, ctx: &Context<Self>, next: StatusConfig) -> bool {
+        if next == ctx.props().status {
+            return false;
+        }
+
+        let Some(payload) = next.encode() else {
+            return false;
+        };
+
+        self.global
+            .set_config(StatusConfig::KEY, payload, StatusConfig::SCOPE);
+
+        false
+    }
+
     fn store_theme(&mut self, ctx: &Context<Self>, next: ThemeConfig) -> bool {
         if next == ctx.props().theme {
             return false;

@@ -28,6 +28,7 @@ use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Global, Listener};
+use crate::status::StatusConfig;
 use crate::theme::ThemeConfig;
 use crate::ui::{ContextMenu, MenuItem};
 
@@ -845,6 +846,7 @@ pub(crate) struct Props {
     pub(crate) server: api::ServerConfig,
     pub(crate) tracks: api::TracksConfig,
     pub(crate) theme: ThemeConfig,
+    pub(crate) status: StatusConfig,
     pub(crate) session: SessionId,
     pub(crate) ready: bool,
     #[prop_or_default]

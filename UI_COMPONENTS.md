@@ -35,6 +35,7 @@ contradicts itself.
 6. [The toggle/switch family: finish what's started](#6-the-toggleswitch-family-finish-whats-started)
 7. [What stays custom, on purpose](#7-what-stays-custom-on-purpose)
 8. [Sequencing](#8-sequencing)
+9. [Standing choices: the answers on the page](#9-standing-choices-the-answers-on-the-page)
 
 ---
 
@@ -546,3 +547,90 @@ Throughout: this is a shared checkout with other active sessions (`git log`
 shows continuous same-day activity) — check who's active in the hot files
 before starting each phase, the way this proposal itself was researched
 around that.
+
+---
+
+## 9. Standing choices: the answers on the page
+
+Added after §§1–8, and landed with the section: `Select<T>` was the only way to
+ask a question, and it puts every answer behind a `ContextMenu`. That is the
+right shape for a question with a lot of answers, or one asked rarely — but it
+was also being used for two answers on a row the hand is already in, and for a
+window's own list of pages, where the menu is a press between the reader and
+something that had room to be visible the whole time.
+
+**The abstraction is `Choice<T>`, and it now has three faces.** `Choice`
+(`components/select.rs`) already carried everything an answer is — value,
+label, glyph, `key` (what a test presses it by), `hint` — and `choices()`
+already built the run of `MenuItem` rows from it. Nothing about that is
+menu-specific, so the two new components take the same `Vec<Choice<T>>` and
+the same `onchange`, and differ only in where the answers stand:
+
+| Component | File | Answers live | Use for |
+|---|---|---|---|
+| `Select<T>` | `components/select.rs` | behind a button, in a `ContextMenu` | many answers, or a question asked rarely |
+| `PageMenu<T>` | `components/page_menu.rs` | in a `<menu class="page-menu">` beside the content, **or** behind a button when there is no room | a window's own list of pages |
+| `ChoiceBar<T>` | `components/choice_bar.rs` | on the row, as a `block_row` of `<block class="choice">` | a short settled run switched between: a mode, a tool, a view |
+
+### What makes this one concept rather than three components
+
+Three things are deliberately identical across all of them, and each is load-bearing:
+
+1. **The answer is the same element to a test.** Every answer, in every face,
+   is `data-test="select-option"` carrying `data-choice={Choice::key}`. A test
+   presses a tool on the tracks row exactly as it presses a page of the
+   settings, and `TestDriver::choose` works against all three: it presses the
+   answer directly, and opens the button first only where the answer is not
+   already on the page. `TestDriver::open_choices` is the same rule for a test
+   that wants to *read* what is on offer.
+2. **The picker names where it is.** `PageMenu` puts `data-choice` for the
+   current page on the standing `<menu>` as well as on the folded button, so
+   `[data-test='settings-tab'][data-choice='audio']` says "the settings are
+   open at the audio page" whatever the width. Without that, every width change
+   is a silent break in a selector that reads correct.
+3. **Width decides the face, not the caller.** `PageMenu` takes `standing:
+   bool` and nothing else about layout; the window measures itself and says.
+   `Settings` measures `.settings-window` through `SizeWatch` and
+   `ui::size::use_width` does the same for `Help`, which is a function
+   component. Both thresholds are named constants beside the component that
+   owns them (`STANDING_ABOVE`), because they are answers about *readability at
+   a width*, not magic numbers.
+
+### Where the folded/standing pair is used
+
+`Settings` and `Help` are the two windows with a list of their own pages, and
+both now stand it open when there is room:
+
+- `.settings-window` is a grid of two named areas (`pages`, `page`) stacked
+  when folded and side by side under `.standing` (`_settings.scss`).
+- `.help-content` is a `<row>` that becomes a column under `.folded`
+  (`_help.scss`); the nav column already existed, and the rail inside it is
+  what changed.
+
+`menu.page-menu` is the popover `<menu>` with its popover-ness undone —
+`position: static`, `visibility: visible`, no lift, a sunken ground and a ring.
+It is a class rather than a new element on purpose: a class outranks the bare
+`menu` type selector, so the standing rules win without `!important` and
+without touching the popover's own.
+
+### The trap this introduces
+
+**A bare `[data-test='select-option']` selector is no longer "a menu is open".**
+Two tests were written against exactly that reading and both broke: `settings`
+counts the answers at 0 to say a chooser is shut, and `tracks` did the same for
+the grid stops while the tool bar now stands two answers on the same row. The
+fix is to say *where* — `menu [data-test='select-option']` for answers that are
+in a popover, or scope to the picker (`[data-test='tracks-tools'] …`). Worth
+checking before adding a standing face anywhere else: the count is the thing
+that silently changes meaning.
+
+### When not to reach for the standing faces
+
+- **A question with more answers than the side can hold.** The rows scroll, but
+  a rail that is mostly scrollbar is worse than a button.
+- **A question asked once.** A setting chosen at setup and left alone is not
+  worth permanent screen. `Select` is still the default; standing is the
+  exception you can point at a reason for.
+- **Anything with a draft, a field, or an `extra` row.** `Select` grows those
+  through `ContextMenu`; the standing faces deliberately do not — an answer
+  list that can also hold a form is a menu, and should say so.

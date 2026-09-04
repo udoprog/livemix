@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::components::{Choice, Select};
+use crate::components::{Choice, ChoiceBar};
 
 impl Tracks {
     /// Where the playhead is, drawn.
@@ -179,18 +179,18 @@ impl Tracks {
                     .key("hand")
                     .hint(self.l10n.text("tracks-tool-hand-hint"))
                     .glyph(html! {
-                        <icon name="hand-raised" class="menu-glyph" aria-hidden="true" />
+                        <icon name="hand-raised" class="block-glyph" aria-hidden="true" />
                     }),
                 Choice::new(Tool::Cut, self.l10n.text("tracks-tool-cut"))
                     .key("cut")
                     .hint(self.l10n.text("tracks-tool-cut-hint"))
                     .glyph(html! {
-                        <icon name="scissors" class="menu-glyph" aria-hidden="true" />
+                        <icon name="scissors" class="block-glyph" aria-hidden="true" />
                     }),
             ];
 
             html! {
-                <Select<Tool>
+                <ChoiceBar<Tool>
                     current={self.tool}
                     {options}
                     prompt={self.l10n.text("tracks-tool")}

@@ -135,6 +135,17 @@ block.link {
     }
 }
 
+block.choice {
+    @include block-plain;
+
+    gap: $text-gap-sm;
+    padding: 0 $padding;
+}
+
+.choice-bar {
+    flex: 0 0 auto;
+}
+
 block.shown {
     @include block-variant($primary-color, $hover: true);
 }
