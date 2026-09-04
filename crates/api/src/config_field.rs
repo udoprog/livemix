@@ -43,6 +43,9 @@ fields! {
     Color = "color",
     TextColor = "text-color",
     Desktop = "desktop",
+    ShowArm = "show-arm",
+    ShowPolarity = "show-polarity",
+    ShowRotaries = "show-rotaries",
     Device = "device",
     Midi = "midi",
     Controller = "controller",
@@ -165,7 +168,7 @@ impl ConfigField {
     pub const CACHE: [ConfigField; 2] = [ConfigField::Timings, ConfigField::History];
 
     /// The configuration a port carries, in the order a dialog lays it out.
-    pub const PORT: [ConfigField; 8] = [
+    pub const PORT: [ConfigField; 12] = [
         ConfigField::Controller,
         ConfigField::Name,
         ConfigField::Channel,
@@ -174,11 +177,19 @@ impl ConfigField {
         ConfigField::Desktop,
         ConfigField::Device,
         ConfigField::Midi,
+        ConfigField::Width,
+        ConfigField::ShowArm,
+        ConfigField::ShowPolarity,
+        ConfigField::ShowRotaries,
     ];
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 20] = [
+    pub const PORT_ROW: [ConfigField; 24] = [
+        ConfigField::Width,
+        ConfigField::ShowArm,
+        ConfigField::ShowPolarity,
+        ConfigField::ShowRotaries,
         ConfigField::Controller,
         ConfigField::Ord,
         ConfigField::Kind,
@@ -204,7 +215,10 @@ impl ConfigField {
     /// Everything one bus keeps in `bus_config`. A bus is a mix rather than a
     /// place in the graph, so it has no channel and no direction — which leaves
     /// its row as nothing but an identifier.
-    pub const BUS_ROW: [ConfigField; 14] = [
+    pub const BUS_ROW: [ConfigField; 17] = [
+        ConfigField::Width,
+        ConfigField::ShowArm,
+        ConfigField::ShowRotaries,
         ConfigField::Ord,
         ConfigField::Kind,
         ConfigField::Name,
@@ -224,7 +238,8 @@ impl ConfigField {
     /// Everything one DCA keeps in `dca_config`. A DCA carries no signal, so
     /// there is no width, no meter, no analyzer and no balance: it is a fader,
     /// a name and a pair of colours.
-    pub const DCA_ROW: [ConfigField; 9] = [
+    pub const DCA_ROW: [ConfigField; 10] = [
+        ConfigField::Width,
         ConfigField::Ord,
         ConfigField::Name,
         ConfigField::Color,
@@ -249,12 +264,15 @@ impl ConfigField {
 
     /// The configuration a bus carries. A bus is a mix rather than a place in
     /// the graph, so it has no channel.
-    pub const BUS: [ConfigField; 5] = [
+    pub const BUS: [ConfigField; 8] = [
         ConfigField::Name,
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Desktop,
         ConfigField::Midi,
+        ConfigField::Width,
+        ConfigField::ShowArm,
+        ConfigField::ShowRotaries,
     ];
 
     /// The configuration a session carries: what it is called, and the colours
@@ -268,11 +286,12 @@ impl ConfigField {
     /// The configuration a DCA carries. A DCA carries no signal at all, so it
     /// has neither a channel nor a layout: it is a name, a colour pair, and a
     /// fader.
-    pub const DCA: [ConfigField; 4] = [
+    pub const DCA: [ConfigField; 5] = [
         ConfigField::Name,
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Desktop,
+        ConfigField::Width,
     ];
 
     /// The configuration a recording track carries: what it is called, and the

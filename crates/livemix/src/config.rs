@@ -72,6 +72,9 @@ impl Config {
             analyze: false,
             desktop: true,
             midi: MidiMeter::Auto,
+            width: api::STRIP_UNITS,
+            show_arm: false,
+            show_rotaries: false,
             inputs: BTreeMap::new(),
             outputs: BTreeMap::new(),
         }
@@ -110,6 +113,10 @@ impl Config {
             desktop: false,
             device: false,
             midi: MidiMeter::Auto,
+            width: api::STRIP_UNITS,
+            show_arm: false,
+            show_polarity: false,
+            show_rotaries: false,
             outputs: BTreeMap::new(),
         }];
 
@@ -140,6 +147,10 @@ impl Config {
                 desktop: false,
                 device: false,
                 midi: MidiMeter::Auto,
+                width: api::STRIP_UNITS,
+                show_arm: false,
+                show_polarity: false,
+                show_rotaries: false,
                 outputs: BTreeMap::new(),
             });
 
@@ -243,7 +254,16 @@ pub(crate) struct Port {
     pub(crate) desktop: bool,
     pub(crate) device: bool,
     pub(crate) midi: MidiMeter,
+    pub(crate) width: u32,
+    pub(crate) show_arm: bool,
+    pub(crate) show_polarity: bool,
+    pub(crate) show_rotaries: bool,
     pub(crate) outputs: BTreeMap<PortId, shared::PortOutput>,
+}
+
+/// A stored width, coerced to a count of units a strip is usable at.
+fn strip_units(width: i64) -> u32 {
+    api::clamp_strip_units(u32::try_from(width).unwrap_or(api::STRIP_UNITS))
 }
 
 impl Port {
@@ -290,6 +310,26 @@ impl Port {
                     && !self.signal.is_midi()
                 {
                     self.device = device;
+                }
+            }
+            ConfigField::Width => {
+                if let Some(width) = value.as_i64() {
+                    self.width = strip_units(width);
+                }
+            }
+            ConfigField::ShowArm => {
+                if let Some(show) = value.as_bool() {
+                    self.show_arm = show;
+                }
+            }
+            ConfigField::ShowPolarity => {
+                if let Some(show) = value.as_bool() {
+                    self.show_polarity = show;
+                }
+            }
+            ConfigField::ShowRotaries => {
+                if let Some(show) = value.as_bool() {
+                    self.show_rotaries = show;
                 }
             }
             ConfigField::Ord => {
@@ -389,6 +429,10 @@ impl Port {
         port.desktop = self.desktop;
         port.device = self.device;
         port.midi = self.midi;
+        port.width = self.width;
+        port.show_arm = self.show_arm;
+        port.show_polarity = self.show_polarity;
+        port.show_rotaries = self.show_rotaries;
         port
     }
 }
@@ -405,6 +449,7 @@ pub(crate) struct Dca {
     pub(crate) solo: bool,
     pub(crate) solo_safe: bool,
     pub(crate) desktop: bool,
+    pub(crate) width: u32,
     pub(crate) targets: BTreeSet<DcaTarget>,
 }
 
@@ -427,6 +472,11 @@ impl Dca {
             ConfigField::Desktop => {
                 if let Some(desktop) = value.as_bool() {
                     self.desktop = desktop;
+                }
+            }
+            ConfigField::Width => {
+                if let Some(width) = value.as_i64() {
+                    self.width = strip_units(width);
                 }
             }
             ConfigField::Ord => {
@@ -475,6 +525,7 @@ impl Dca {
         );
 
         dca.desktop = self.desktop;
+        dca.width = self.width;
         dca
     }
 }
@@ -628,6 +679,9 @@ pub(crate) struct Bus {
     pub(crate) analyze: bool,
     pub(crate) desktop: bool,
     pub(crate) midi: MidiMeter,
+    pub(crate) width: u32,
+    pub(crate) show_arm: bool,
+    pub(crate) show_rotaries: bool,
     pub(crate) inputs: BTreeMap<PortId, BusInput>,
     pub(crate) outputs: BTreeMap<PortId, BusOutput>,
 }
@@ -656,6 +710,21 @@ impl Bus {
             ConfigField::Midi => {
                 if let Some(midi) = value.as_i64() {
                     self.midi = MidiMeter::from_stored(midi);
+                }
+            }
+            ConfigField::Width => {
+                if let Some(width) = value.as_i64() {
+                    self.width = strip_units(width);
+                }
+            }
+            ConfigField::ShowArm => {
+                if let Some(show) = value.as_bool() {
+                    self.show_arm = show;
+                }
+            }
+            ConfigField::ShowRotaries => {
+                if let Some(show) = value.as_bool() {
+                    self.show_rotaries = show;
                 }
             }
             ConfigField::Ord => {
@@ -728,6 +797,9 @@ impl Bus {
         );
 
         bus.desktop = self.desktop;
+        bus.width = self.width;
+        bus.show_arm = self.show_arm;
+        bus.show_rotaries = self.show_rotaries;
         bus.midi = self.midi;
         bus
     }

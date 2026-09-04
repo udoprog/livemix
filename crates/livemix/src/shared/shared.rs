@@ -1499,6 +1499,27 @@ fn flag_config(flag: bool) -> Option<Value> {
     Some(Value::i64(i64::from(flag)))
 }
 
+/// A strip's width, which is only ever a count of units and is clamped to a
+/// range a strip is still usable across. See [`api::clamp_strip_units`].
+fn set_units(current: &mut u32, value: &Value) -> bool {
+    let Some(units) = value.as_i64() else {
+        return false;
+    };
+
+    let units = api::clamp_strip_units(u32::try_from(units).unwrap_or(api::STRIP_UNITS));
+
+    if units == *current {
+        return false;
+    }
+
+    *current = units;
+    true
+}
+
+fn units_config(units: u32) -> Option<Value> {
+    Some(Value::i64(i64::from(units)))
+}
+
 /// A persistent link between a livemix port and an external PipeWire port.
 #[derive(Debug, Clone)]
 pub(crate) struct GraphLink {

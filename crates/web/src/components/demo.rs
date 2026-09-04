@@ -225,6 +225,10 @@ fn strip(
         desktop: false,
         device: false,
         midi: api::MidiMeter::Auto,
+        width: api::STRIP_UNITS,
+        show_arm: false,
+        show_polarity: false,
+        show_rotaries: false,
         outputs: HashMap::new(),
     }
 }

@@ -149,7 +149,8 @@ $meter-midi-color: #ffe14a;
 $meter-midi-out-color: #f2603c;
 $vertical-header-max: 12em;
 $channel-max: 16em;
-$strip-width: 64px;
+$strip-unit: 32px;
+$strip-width: $strip-unit * 2;
 
 $fader-height: 400px;
 $fader-height-min: 64px;

@@ -9,7 +9,8 @@ use yew::prelude::*;
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, MidiSelect,
-    ProtocolSelect, SampleSource, TapSelect, Toggle, choices, controllers, form, nodes,
+    Note, NumberField, ProtocolSelect, SampleSource, Switch, TapSelect, Toggle, choices,
+    controllers, form, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -80,6 +81,10 @@ pub(crate) enum Msg {
     SetProtocol(MidiProtocol),
     SetFeedback(bool),
     SetAdvertise(bool),
+    SetWidth(u32),
+    SetShowArm(bool),
+    SetShowPolarity(bool),
+    SetShowRotaries(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -262,6 +267,31 @@ impl Component for Config {
             }
             Msg::SetDevice(device) => {
                 self.set_config_value(ctx, ConfigField::Device, api::Value::i64(i64::from(device)));
+                false
+            }
+            Msg::SetWidth(width) => {
+                let width = api::clamp_strip_units(width);
+                self.set_config_value(ctx, ConfigField::Width, api::Value::i64(i64::from(width)));
+                false
+            }
+            Msg::SetShowArm(show) => {
+                self.set_config_value(ctx, ConfigField::ShowArm, api::Value::i64(i64::from(show)));
+                false
+            }
+            Msg::SetShowPolarity(show) => {
+                self.set_config_value(
+                    ctx,
+                    ConfigField::ShowPolarity,
+                    api::Value::i64(i64::from(show)),
+                );
+                false
+            }
+            Msg::SetShowRotaries(show) => {
+                self.set_config_value(
+                    ctx,
+                    ConfigField::ShowRotaries,
+                    api::Value::i64(i64::from(show)),
+                );
                 false
             }
             Msg::SetMidi(midi) => {
@@ -775,6 +805,71 @@ impl Component for Config {
             )
         });
 
+        let width_field = self.width(ctx).map(|width| {
+            self.setting(
+                "config-width",
+                self.l10n.text("config-width-hint"),
+                html! {
+                    <NumberField<u32>
+                        value={Some(width)}
+                        min={api::STRIP_UNITS_MIN}
+                        max={api::STRIP_UNITS_MAX}
+                        test="config-width"
+                        title={self.l10n.text("config-width")}
+                        on_commit={ctx.link().callback(Msg::SetWidth)}
+                    />
+                },
+                ctx.link().callback(|()| Msg::SetWidth(api::STRIP_UNITS)),
+            )
+        });
+
+        let shows = |label: &'static str,
+                     hint: &'static str,
+                     test: &'static str,
+                     shown: bool,
+                     onchange: Callback<bool>,
+                     onreset: Callback<()>| {
+            self.setting(
+                label,
+                self.l10n.text(hint),
+                html! { <Switch on={shown} {test} {onchange} /> },
+                onreset,
+            )
+        };
+
+        let show_arm_field = self.show_arm(ctx).map(|shown| {
+            shows(
+                "config-show-arm",
+                "config-show-arm-hint",
+                "config-show-arm",
+                shown,
+                ctx.link().callback(Msg::SetShowArm),
+                ctx.link().callback(|()| Msg::SetShowArm(false)),
+            )
+        });
+
+        let show_polarity_field = self.show_polarity(ctx).map(|shown| {
+            shows(
+                "config-show-polarity",
+                "config-show-polarity-hint",
+                "config-show-polarity",
+                shown,
+                ctx.link().callback(Msg::SetShowPolarity),
+                ctx.link().callback(|()| Msg::SetShowPolarity(false)),
+            )
+        });
+
+        let show_rotaries_field = self.show_rotaries(ctx).map(|shown| {
+            shows(
+                "config-show-rotaries",
+                "config-show-rotaries-hint",
+                "config-show-rotaries",
+                shown,
+                ctx.link().callback(Msg::SetShowRotaries),
+                ctx.link().callback(|()| Msg::SetShowRotaries(false)),
+            )
+        });
+
         let midi_field = self.midi(ctx).map(|midi| {
             let onchange = ctx.link().callback(Msg::SetMidi);
 
@@ -821,8 +916,21 @@ impl Component for Config {
                 {desktop_field}
                 {device_field}
                 {midi_field}
-                    {connect_field}
+                {connect_field}
                 {dcas_field}
+
+                if width_field.is_some() {
+                    <div class="form-heading">{self.l10n.text("config-strip-title")}</div>
+                    <Note
+                        text={self.l10n.text("config-strip-hint")}
+                        detail={self.l10n.text("config-strip-hint-detail")}
+                    />
+                }
+
+                {width_field}
+                {show_arm_field}
+                {show_polarity_field}
+                {show_rotaries_field}
             </div>
         }
     }
@@ -990,6 +1098,68 @@ impl Config {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.device),
             ConfigTarget::Bus(..)
             | ConfigTarget::Dca(..)
+            | ConfigTarget::BusInput(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..) => None,
+        }
+    }
+
+    /// How wide this strip stands, in units.
+    fn width(&self, ctx: &Context<Self>) -> Option<u32> {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.width),
+            ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.width),
+            ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.width),
+            ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
+                None
+            }
+        }
+    }
+
+    /// Whether the arm button stands on the strip as well as in its menu.
+    fn show_arm(&self, ctx: &Context<Self>) -> Option<bool> {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => {
+                let ports = self.global.ports().borrow();
+                let port = ports.get(&id)?;
+                (!port.signal.is_midi()).then_some(port.show_arm)
+            }
+            ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.show_arm),
+            ConfigTarget::Dca(..)
+            | ConfigTarget::BusInput(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..) => None,
+        }
+    }
+
+    /// The same for the polarity switches, which only an input has.
+    fn show_polarity(&self, ctx: &Context<Self>) -> Option<bool> {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => {
+                let ports = self.global.ports().borrow();
+                let port = ports.get(&id)?;
+
+                (!port.signal.is_midi() && matches!(port.direction, Direction::Input))
+                    .then_some(port.show_polarity)
+            }
+            ConfigTarget::Bus(..)
+            | ConfigTarget::Dca(..)
+            | ConfigTarget::BusInput(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..) => None,
+        }
+    }
+
+    /// And for the trim and balance knobs.
+    fn show_rotaries(&self, ctx: &Context<Self>) -> Option<bool> {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => {
+                let ports = self.global.ports().borrow();
+                let port = ports.get(&id)?;
+                (!port.signal.is_midi()).then_some(port.show_rotaries)
+            }
+            ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.show_rotaries),
+            ConfigTarget::Dca(..)
             | ConfigTarget::BusInput(..)
             | ConfigTarget::Controller(..)
             | ConfigTarget::Node(..) => None,

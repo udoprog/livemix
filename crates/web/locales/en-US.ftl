@@ -461,6 +461,8 @@ strip-inspect-title = Inspect
 # they sit in the signal rather than what either does — and was only half true,
 # since a bus has a balance and no head at all. They are split by the kind of
 # answer each gives: a polarity is a switch, and a trim and a balance are levels.
+strip-record-title = Record
+strip-resize = { $units } units wide. Pull to make it wider or narrower.
 strip-polarity-title = Polarity
 # Holds whichever of the two the strip has: an input port is trimmed, a stereo
 # one is balanced, a stereo bus is balanced and not trimmed. So not "Trim and
@@ -1103,6 +1105,17 @@ config-solo-safe = Solo safe
 config-solo-safe-hint = Whether an in-place solo leaves this strip standing, and whether it is in the cue whenever anything is soloed. A reverb return or a talkback wants both: a channel auditioned without its return is not what that channel sounds like, and a talkback that went away the moment anything was soloed would go away exactly when it was wanted. On a DCA this exempts every strip under it.
 config-solo-safe-on = Survives a solo
 config-solo-safe-off = Drops with the rest
+config-strip-title = On the strip
+config-strip-hint = How wide this strip stands, and what it shows.
+config-strip-hint-detail = A strip shows a fader, a meter and the switches that belong to the mix. Everything else is in the strip's own menu, where a right-click reaches it without taking room on the surface. Put one back on the strip here when it is something you reach for while mixing rather than while setting up. Width is counted in units: two is what a strip has always been, and a wider one gives the name and the meters more room without changing anything else about it.
+config-width = Width
+config-width-hint = How many units wide the strip stands. Two is the usual. A strip can also be pulled wider by its edge while the mixer is being edited.
+config-show-arm = Show the arm button
+config-show-arm-hint = Put the record arm on the strip, under the mute and solo. It is always in the strip's menu.
+config-show-polarity = Show polarity
+config-show-polarity-hint = Put the polarity switch for each channel on the strip. It is always in the strip's menu.
+config-show-rotaries = Show trim and balance
+config-show-rotaries-hint = Put the trim and balance knobs on the strip. They are always in the strip's menu.
 config-desktop = Desktop control
 config-desktop-hint = Whether the desktop offers this strip as a volume control: a slider in the panel with the mute and the solo beside it. Meant for the handful of things you think of as "the sound" (a microphone, the speakers, a group) rather than for every channel on the desk, since a panel holding thirty sliders is no longer a panel.
 config-desktop-on = In the panel

@@ -8,6 +8,7 @@ pub struct Dca {
     pub(crate) style: Style,
     pub(crate) state: State,
     pub(crate) desktop: bool,
+    pub(crate) width: u32,
     pub(crate) targets: BTreeSet<DcaTarget>,
     pub(crate) control: Arc<AtomicState>,
 }
@@ -40,6 +41,7 @@ impl Dca {
             style,
             state,
             desktop: false,
+            width: api::STRIP_UNITS,
             targets,
             control: AtomicState::shared(state),
         }
@@ -62,6 +64,7 @@ impl Dca {
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
+            ConfigField::Width => set_units(&mut self.width, value),
             _ => false,
         }
     }
@@ -72,6 +75,7 @@ impl Dca {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             ConfigField::Desktop => return flag_config(self.desktop),
+            ConfigField::Width => return units_config(self.width),
             _ => return None,
         };
 

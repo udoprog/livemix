@@ -8,6 +8,7 @@ use crate::components::ControlAddress;
 use crate::ui::said;
 
 /// One pressable block, and the whole of what one is.
+#[derive(Clone)]
 pub(crate) struct Block {
     purpose: &'static str,
     test: &'static str,

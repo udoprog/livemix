@@ -88,6 +88,10 @@ mod tests {
             desktop: false,
             device: false,
             midi: MidiMeter::Auto,
+            width: api::STRIP_UNITS,
+            show_arm: false,
+            show_polarity: false,
+            show_rotaries: false,
             fader: Fader::default(),
             outputs: HashMap::new(),
         });

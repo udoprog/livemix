@@ -70,10 +70,12 @@ strip {
     flex-direction: column;
     gap: $padding;
 
+    position: relative;
+
     font-size: $font-size-sm;
     border-radius: $border-radius;
 
-    width: $strip-width;
+    width: calc(var(--strip-units, 2) * #{$strip-unit});
 
     >channel>span {
         min-width: 0;
@@ -81,7 +83,10 @@ strip {
 
         font-size: clamp(
             #{$font-size-xs},
-            calc(#{$strip-width - $padding-lg * 2} / (var(--name-len, 6) * #{$glyph-advance})),
+            calc(
+                (var(--strip-units, 2) * #{$strip-unit} - #{$padding-lg * 2}) /
+                (var(--name-len, 6) * #{$glyph-advance})
+            ),
             $text-base
         );
     }
@@ -212,6 +217,35 @@ page {
     &.target {
         background-color: theme.lift($primary-color, 45%);
         color: $dark-text-color;
+    }
+}
+
+strip-grip {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -$padding-sm;
+    z-index: 1;
+
+    display: block;
+    width: $padding-lg;
+    cursor: ew-resize;
+    touch-action: none;
+
+    &::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 50%;
+        margin-left: -$ring-width;
+        border-left: 2px dotted rgba($light-text-color, 0.4);
+        opacity: 0;
+    }
+
+    &:hover::before,
+    &.active::before {
+        opacity: 1;
     }
 }
 

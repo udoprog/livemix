@@ -391,6 +391,9 @@ pub(crate) enum Msg {
     ToggleSolo,
     ToggleAnalyze,
     ToggleRecord,
+    ResizeGrab(i32, f64, u32),
+    ResizeMove(i32, f64),
+    ResizeRelease,
     SetMeter(Insertion),
     OpenConfig,
     OpenRoutes(RoutingAxis),
@@ -467,6 +470,12 @@ struct Look {
     balance: Option<f32>,
     polarity: Option<Polarity>,
     record: Option<bool>,
+    /// How wide the strip stands, in units, and which of the three parts that
+    /// are only ever in the menu it also stands on the strip itself.
+    width: u32,
+    show_arm: bool,
+    show_polarity: bool,
+    show_rotaries: bool,
     receives: Option<bool>,
     sends: Option<bool>,
     linked: Option<bool>,
@@ -542,6 +551,10 @@ impl Look {
                     source: None,
                     balance: port.kind.is_stereo().then_some(port.balance),
                     record: (!midi).then_some(port.record),
+                    width: port.width,
+                    show_arm: port.show_arm,
+                    show_polarity: port.show_polarity,
+                    show_rotaries: port.show_rotaries,
                     receives: Some(matches!(direction, Direction::Output)),
                     sends: Some(matches!(direction, Direction::Input)),
                     linked: ridden(DcaTarget::Port { id: port_id }),
@@ -565,9 +578,9 @@ impl Look {
                 let routed = send.is_some_and(|send| send.enabled);
                 let state = send.unwrap_or(&unrouted);
 
-                let (name, style) = match flow {
-                    Flow::Receives => (from.name.clone(), from.style),
-                    Flow::Sends => (bus.name.clone(), bus.style),
+                let (name, style, width) = match flow {
+                    Flow::Receives => (from.name.clone(), from.style, from.width),
+                    Flow::Sends => (bus.name.clone(), bus.style, bus.width),
                 };
 
                 Look {
@@ -589,6 +602,10 @@ impl Look {
                     balance: bus.kind.is_stereo().then_some(state.balance),
                     polarity: None,
                     record: None,
+                    width,
+                    show_arm: false,
+                    show_polarity: false,
+                    show_rotaries: false,
                     receives: None,
                     sends: None,
                     linked: editing.then_some(routed),
@@ -621,6 +638,10 @@ impl Look {
                     balance: bus.kind.is_stereo().then_some(bus.balance),
                     polarity: None,
                     record: Some(bus.record),
+                    width: bus.width,
+                    show_arm: bus.show_arm,
+                    show_polarity: false,
+                    show_rotaries: bus.show_rotaries,
                     receives: Some(true),
                     sends: Some(true),
                     linked: ridden(DcaTarget::Bus { id: bus_id }),
@@ -653,6 +674,10 @@ impl Look {
                     balance: None,
                     polarity: None,
                     record: None,
+                    width: dca.width,
+                    show_arm: false,
+                    show_polarity: false,
+                    show_rotaries: false,
                     receives: Some(true),
                     sends: Some(false),
                     linked: None,
@@ -671,9 +696,21 @@ impl Look {
                 let ports = global.ports().borrow();
                 let to = ports.get(&port_id)?;
 
-                let (name, style, channels, fader) = match flow {
-                    Flow::Sends => (to.name.clone(), to.style, to.kind.channels(), to.fader),
-                    Flow::Receives => (bus.name.clone(), bus.style, bus.kind.channels(), bus.fader),
+                let (name, style, channels, fader, width) = match flow {
+                    Flow::Sends => (
+                        to.name.clone(),
+                        to.style,
+                        to.kind.channels(),
+                        to.fader,
+                        to.width,
+                    ),
+                    Flow::Receives => (
+                        bus.name.clone(),
+                        bus.style,
+                        bus.kind.channels(),
+                        bus.fader,
+                        bus.width,
+                    ),
                 };
 
                 Look {
@@ -692,6 +729,10 @@ impl Look {
                     balance: None,
                     polarity: None,
                     record: None,
+                    width,
+                    show_arm: false,
+                    show_polarity: false,
+                    show_rotaries: false,
                     receives: None,
                     sends: None,
                     linked: editing.then(|| {
@@ -733,6 +774,10 @@ impl Look {
                     balance: None,
                     polarity: None,
                     record: None,
+                    width: far.width,
+                    show_arm: false,
+                    show_polarity: false,
+                    show_rotaries: false,
                     receives: None,
                     sends: None,
                     linked: editing.then(|| {
@@ -787,6 +832,20 @@ impl Look {
     }
 }
 
+/// One unit of a strip's width, in CSS pixels. The stylesheet's `$strip-unit`,
+/// said again here because a drag has to turn a distance into a count of them.
+const STRIP_UNIT: f64 = 32.0;
+
+/// A strip being pulled wider by its edge, and what it was when the pull
+/// started - the width follows the whole distance travelled rather than each
+/// step, so a drag that comes back where it began leaves the strip alone.
+#[derive(Debug, Clone, Copy)]
+struct Resize {
+    pointer: i32,
+    from: f64,
+    units: u32,
+}
+
 pub(crate) struct Strip {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
@@ -812,6 +871,8 @@ pub(crate) struct Strip {
     remove_anchor: NodeRef,
     menu_open: bool,
     menu_anchor: NodeRef,
+    grip: NodeRef,
+    resize: Option<Resize>,
     chain_editing: bool,
     plugin_menu: Option<PluginId>,
     plugin_menu_anchor: NodeRef,
@@ -925,6 +986,34 @@ impl Presses {
 }
 
 impl Strip {
+    /// Store how wide this strip stands, where that is not what it stands at
+    /// already. A drag reports every pointer move, and a width that has not
+    /// moved a whole unit is the same width.
+    fn set_width(&self, ctx: &Context<Self>, units: u32) {
+        let target = ctx.props().target.config();
+
+        let at = match target {
+            ConfigTarget::Port(id) => self.global.ports().borrow().get(&id).map(|p| p.width),
+            ConfigTarget::Bus(id) => self.global.buses().borrow().get(&id).map(|b| b.width),
+            ConfigTarget::Dca(id) => self.global.dcas().borrow().get(&id).map(|d| d.width),
+            _ => None,
+        };
+
+        if at == Some(units) {
+            return;
+        }
+
+        let key = api::ConfigField::Width.key();
+        let value = api::Value::i64(i64::from(units));
+
+        match target {
+            ConfigTarget::Port(id) => self.global.set_port_config(id, key, value),
+            ConfigTarget::Bus(id) => self.global.set_bus_config(id, key, value),
+            ConfigTarget::Dca(id) => self.global.set_dca_config(id, key, value),
+            _ => (),
+        }
+    }
+
     /// Whether the traffic window is listening to this port.
     fn watched(&self, port: PortId) -> bool {
         self.global
@@ -1106,6 +1195,8 @@ impl Component for Strip {
             remove_anchor: NodeRef::default(),
             menu_open: false,
             menu_anchor: NodeRef::default(),
+            grip: NodeRef::default(),
+            resize: None,
             chain_editing,
             plugin_menu: None,
             plugin_menu_anchor: NodeRef::default(),
@@ -1548,6 +1639,31 @@ impl Component for Strip {
 
                 false
             }
+            Msg::ResizeGrab(pointer, from, units) => {
+                self.resize = Some(Resize {
+                    pointer,
+                    from,
+                    units,
+                });
+                true
+            }
+            Msg::ResizeMove(pointer, at) => {
+                let Some(resize) = self.resize else {
+                    return false;
+                };
+
+                if resize.pointer != pointer {
+                    return false;
+                }
+
+                let moved = (at - resize.from) / STRIP_UNIT;
+                let units = (f64::from(resize.units) + moved).round().max(0.0);
+                let units = api::clamp_strip_units(units as u32);
+
+                self.set_width(ctx, units);
+                false
+            }
+            Msg::ResizeRelease => self.resize.take().is_some(),
             Msg::ArmRemove(armed) => {
                 self.confirm_remove = armed;
                 true
@@ -2224,6 +2340,39 @@ impl Component for Strip {
             }
         };
 
+        let onresizedown = {
+            let grip = self.grip.clone();
+            let units = look.width;
+
+            link.batch_callback(move |e: PointerEvent| {
+                if e.button() != 0 {
+                    return None;
+                }
+
+                e.prevent_default();
+                e.stop_propagation();
+
+                let element = grip.cast::<web_sys::HtmlElement>()?;
+                _ = element.set_pointer_capture(e.pointer_id());
+
+                Some(Msg::ResizeGrab(
+                    e.pointer_id(),
+                    f64::from(e.client_x()),
+                    units,
+                ))
+            })
+        };
+
+        let onresizemove = link.batch_callback(|e: PointerEvent| {
+            if e.buttons() == 0 {
+                return None;
+            }
+
+            Some(Msg::ResizeMove(e.pointer_id(), f64::from(e.client_x())))
+        });
+
+        let onresizeup = link.callback(|_: PointerEvent| Msg::ResizeRelease);
+
         let (ondragover, ondrop) = match look.reorder.filter(|_| !self.carry.is_carrying()) {
             Some(_) => (Some(presses.drag_over.clone()), Some(presses.drop.clone())),
             None => (None, None),
@@ -2310,7 +2459,8 @@ impl Component for Strip {
                         link.callback(move |_: MouseEvent| Msg::SetPolarity(channel, !inverted)),
                     )
             })
-        });
+        })
+        .collect::<Vec<_>>();
 
         let confirm = self.confirm_remove.then(|| {
             html! {
@@ -2368,6 +2518,10 @@ impl Component for Strip {
             }
         });
 
+        let menu_record = record.clone();
+        let menu_polarity = polarity.clone();
+        let menu_knobs = knobs.clone();
+
         let strip_menu = self.menu_open.then(|| {
             let wired = routes_in.is_some() || routes_out.is_some() || rules.is_some();
             let mixers = receives.is_some() || sends.is_some();
@@ -2415,14 +2569,19 @@ impl Component for Strip {
                         {raw}
                     </menu-group>
 
-                    if look.polarity.is_some() {
-                        <menu-label>{self.l10n.text("strip-polarity-title")}</menu-label>
-                        {menu_row_middle(polarity)}
+                    if menu_record.is_some() {
+                        <menu-label>{self.l10n.text("strip-record-title")}</menu-label>
+                        {menu_row_middle(menu_record)}
                     }
 
-                    if knobs.is_some() {
+                    if look.polarity.is_some() {
+                        <menu-label>{self.l10n.text("strip-polarity-title")}</menu-label>
+                        {menu_row_middle(menu_polarity)}
+                    }
+
+                    if menu_knobs.is_some() {
                         <menu-label>{self.l10n.text("strip-levels-title")}</menu-label>
-                        {knobs}
+                        {menu_knobs}
                     }
 
                     if meter.is_some() {
@@ -2458,6 +2617,8 @@ impl Component for Strip {
                 data-test="strip"
                 data-target-type={target.kind()}
                 data-signal={look.midi.then_some("midi")}
+                data-units={look.width.to_string()}
+                style={format!("--strip-units: {};", look.width)}
                 class={classes}
                 {ondragover}
                 {ondrop}
@@ -2471,7 +2632,18 @@ impl Component for Strip {
                 {chain}
                 {block_row(switches.into_iter().flatten())}
                 {block_row(midi_switches.into_iter().flatten())}
-                {block_row(record)}
+
+                if look.show_arm {
+                    {block_row(record)}
+                }
+
+                if look.show_polarity {
+                    {menu_row_middle(polarity)}
+                }
+
+                if look.show_rotaries {
+                    {knobs}
+                }
 
                 if look.fader.is_some() && !look.midi {
                     <column class="gap-none" data-test="readouts">
@@ -2531,6 +2703,22 @@ impl Component for Strip {
 
                 if !look.midi {
                     {block_row([analyze])}
+                }
+
+                if look.editing {
+                    <strip-grip
+                        ref={self.grip.clone()}
+                        class={classes!(self.resize.is_some().then_some("active"))}
+                        data-test="strip-resize"
+                        title={self.l10n.msg(
+                            "strip-resize",
+                            &args([("units", look.width.to_string())]),
+                        )}
+                        onpointerdown={onresizedown}
+                        onpointermove={onresizemove}
+                        onpointerup={onresizeup.clone()}
+                        onpointercancel={onresizeup}
+                    />
                 }
             </strip>
 

@@ -25,7 +25,18 @@ const GRID_CUSTOM: &str = "[data-test='grid-spacing-custom']";
 const EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
-const STRIP_RECORD: &str = "strip[data-target-type='port'] [data-test='record']";
+/// The strip's own menu, and the arm inside it. The arm is not on the strip
+/// until its settings put it there, so this is how a channel is armed. The row
+/// is a block rather than a menu item and leaves the menu standing, the way the
+/// polarity switches beside it do, so this puts it away again.
+const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+
+async fn arm(driver: &TestDriver, index: usize) -> Result<()> {
+    driver.context_press_nth(STRIP_MENU, index).await?;
+    driver.press_nth("menu block[data-test='record']", 0).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count("menu", 0).await
+}
 const LANE_HEAD: &str = "[data-test='lane-head']";
 
 /// The pair on the lane menu that says what it records: which strip, and where
@@ -99,7 +110,7 @@ pub async fn a_named_button_takes_the_room_the_glyph_beside_it_does_not(
     driver.wait_count(PORT_STRIPS, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    driver.press_nth(STRIP_RECORD, 0).await?;
+    arm(driver, 0).await?;
 
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
@@ -188,7 +199,7 @@ async fn import_take_of(
     driver.find_one_by(ADD_INPUT).await?.click().await?;
     driver.wait_count(PORT_STRIPS, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.press_nth(STRIP_RECORD, 0).await?;
+    arm(driver, 0).await?;
 
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
@@ -549,7 +560,7 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
 
     driver.wait_page("page-mix").await?;
 
-    driver.press_nth(STRIP_RECORD, 0).await?;
+    arm(driver, 0).await?;
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
@@ -615,8 +626,8 @@ pub async fn a_lane_is_dragged_into_place_by_its_head(
 
     driver.wait_page("page-mix").await?;
 
-    driver.press_nth(STRIP_RECORD, 0).await?;
-    driver.press_nth(STRIP_RECORD, 1).await?;
+    arm(driver, 0).await?;
+    arm(driver, 1).await?;
 
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 2).await?;

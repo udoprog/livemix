@@ -989,6 +989,22 @@ pub const MIN_TRIM: f32 = 0.063_095_734;
 /// [`MAX_TRIM_DB`] as a linear gain. See [`MIN_TRIM`].
 pub const MAX_TRIM: f32 = 15.848_932;
 
+/// How wide a strip is, in units. One unit is what the stylesheet calls
+/// `$strip-unit`; a strip that has never been resized is [`STRIP_UNITS`] of
+/// them, which is the width every strip used to be.
+pub const STRIP_UNITS: u32 = 2;
+
+/// Narrow enough that a fader and a meter still fit, and wide enough that a
+/// name band is worth reading.
+pub const STRIP_UNITS_MIN: u32 = 1;
+pub const STRIP_UNITS_MAX: u32 = 8;
+
+/// Coerce a strip width into the supported range.
+#[inline]
+pub fn clamp_strip_units(units: u32) -> u32 {
+    units.clamp(STRIP_UNITS_MIN, STRIP_UNITS_MAX)
+}
+
 /// Coerce a linear trim gain into the supported range.
 #[inline]
 pub fn clamp_trim(trim: f32) -> f32 {

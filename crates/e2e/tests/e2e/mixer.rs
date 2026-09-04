@@ -1693,8 +1693,10 @@ pub async fn a_strips_settings_are_behind_its_menu(
     _: &mut Session,
 ) -> Result<()> {
     /// Everything that moved, by the `data-test` each carries wherever it is
-    /// drawn. The trim is a `rotary`, and a mono input has exactly the one.
-    const MOVED: [&str; 7] = [
+    /// drawn. The trim is a `rotary`, and a mono input has exactly the one. The
+    /// arm joined them: three of these are put back on the strip one at a time
+    /// from the strip's own settings, and all three start off it.
+    const MOVED: [&str; 8] = [
         "config",
         "routes-in",
         "routes-out",
@@ -1702,6 +1704,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
         "sends",
         "polarity",
         "rotary",
+        "record",
     ];
 
     /// The tap point, which is drawn as the settings widget in a menu rather
@@ -1723,14 +1726,6 @@ pub async fn a_strips_settings_are_behind_its_menu(
         .wait_count(
             "strip[data-target-type='port'] \
              block-row:has([data-test='mute']):has([data-test='solo'])",
-            1,
-        )
-        .await?;
-
-    driver
-        .wait_count(
-            "strip[data-target-type='port'] \
-             block-row:has([data-test='record']):not(:has([data-test='mute']))",
             1,
         )
         .await?;
@@ -1777,6 +1772,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
                 "Wiring",
                 "Mixers",
                 "Inspect",
+                "Record",
                 "Polarity",
                 "Levels",
                 "Metered from",
@@ -1963,6 +1959,145 @@ pub async fn the_arrows_walk_a_menu_by_rows_not_by_buttons(
 
     driver.press_key(Key::Escape).await?;
     driver.wait_count(MENU, 0).await?;
+
+    Ok(())
+}
+
+/// A strip, its own menu, and the three parts its settings can put back on it.
+const A_STRIP: &str = "strip[data-target-type='port']";
+const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const ON_STRIP_ARM: &str = "strip[data-target-type='port'] block[data-test='record']";
+const ON_STRIP_POLARITY: &str = "strip[data-target-type='port'] block[data-test='polarity']";
+const ON_STRIP_ROTARY: &str = "strip[data-target-type='port'] [data-test='rotary']";
+
+/// The switches that put them there, on the strip's settings window.
+const SHOW_ARM: &str = "[data-test='config-show-arm']";
+const SHOW_POLARITY: &str = "[data-test='config-show-polarity']";
+const SHOW_ROTARIES: &str = "[data-test='config-show-rotaries']";
+const STRIP_WIDTH: &str = "[data-test='config-width']";
+
+/// **What a strip shows is a setting, and what it does not show is in its
+/// menu.** The arm, the polarity switches and the two knobs start off the
+/// strip: a surface with everything on every strip is unreadable, and the menu
+/// reaches all three whatever the setting says.
+#[tracing::instrument(skip_all)]
+pub async fn a_strip_shows_the_parts_its_settings_say(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for hidden in [ON_STRIP_ARM, ON_STRIP_POLARITY, ON_STRIP_ROTARY] {
+        driver.wait_count(hidden, 0).await?;
+    }
+
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+
+    for (switch, shown) in [
+        (SHOW_ARM, ON_STRIP_ARM),
+        (SHOW_POLARITY, ON_STRIP_POLARITY),
+        (SHOW_ROTARIES, ON_STRIP_ROTARY),
+    ] {
+        driver.press_nth(switch, 0).await?;
+
+        driver
+            .wait_until("the part to arrive on the strip", async || {
+                Ok(!driver.find_all(By::Css(shown)).await?.is_empty())
+            })
+            .await?;
+    }
+
+    driver.snapshot("strip-parts-shown").await?;
+
+    for (switch, hidden) in [
+        (SHOW_ARM, ON_STRIP_ARM),
+        (SHOW_POLARITY, ON_STRIP_POLARITY),
+        (SHOW_ROTARIES, ON_STRIP_ROTARY),
+    ] {
+        driver.press_nth(switch, 0).await?;
+        driver.wait_count(hidden, 0).await?;
+    }
+
+    Ok(())
+}
+
+/// **A strip is as many units wide as it is told**, and the width is set from
+/// its own settings as well as pulled at its edge.
+#[tracing::instrument(skip_all)]
+pub async fn a_strip_is_as_wide_as_its_units_say(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    let narrow = driver.find_one_by(A_STRIP).await?.rect().await?.width;
+
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+
+    let field = driver.find_one_by(STRIP_WIDTH).await?;
+    field.clear().await?;
+    field.send_keys("4\u{e007}").await?;
+
+    driver
+        .wait_until("the strip to stand wider", async || {
+            Ok(driver.find_one_by(A_STRIP).await?.rect().await?.width > narrow + 1.0)
+        })
+        .await?;
+
+    let wide = driver.find_one_by(A_STRIP).await?.rect().await?.width;
+
+    ensure!(
+        (wide - narrow * 2.0).abs() < 2.0,
+        "two units drew {narrow}px and four drew {wide}px, which is not twice it"
+    );
+
+    driver.snapshot("strip-wide").await?;
+
+    Ok(())
+}
+
+/// **A strip is pulled wider by its edge while the mixer is being edited**, and
+/// the grip is not there when it is not.
+#[tracing::instrument(skip_all)]
+pub async fn a_strip_is_resized_by_its_edge_while_editing(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const GRIP: &str = "strip[data-target-type='port'] [data-test='strip-resize']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    driver.wait_count(GRIP, 1).await?;
+
+    let before = driver.find_one_by(A_STRIP).await?.rect().await?.width;
+
+    driver.find_one_by(GRIP).await?.drag_by(64, 0).await?;
+
+    driver
+        .wait_until("the strip to follow the pull", async || {
+            Ok(driver.find_one_by(A_STRIP).await?.rect().await?.width > before + 1.0)
+        })
+        .await?;
+
+    driver.drop_held().await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count("[data-test='add-input']", 0).await?;
+    driver.wait_count(GRIP, 0).await?;
 
     Ok(())
 }

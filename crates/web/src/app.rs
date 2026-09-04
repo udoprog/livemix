@@ -726,6 +726,10 @@ impl Component for App {
                                     desktop: false,
                                     device: false,
                                     midi: api::MidiMeter::Auto,
+                                    width: api::STRIP_UNITS,
+                                    show_arm: false,
+                                    show_polarity: false,
+                                    show_rotaries: false,
                                     outputs: HashMap::new(),
                                 });
 
@@ -794,6 +798,9 @@ impl Component for App {
                                     balance,
                                     solo_safe,
                                     record,
+                                    width: api::STRIP_UNITS,
+                                    show_arm: false,
+                                    show_rotaries: false,
                                     desktop: false,
                                     midi: api::MidiMeter::Auto,
                                     fader: Fader { gain, mute, solo },
@@ -889,6 +896,7 @@ impl Component for App {
                                     targets: BTreeSet::new(),
                                     solo_safe,
                                     desktop: false,
+                                    width: api::STRIP_UNITS,
                                     fader: Fader { gain, mute, solo },
                                 });
 
