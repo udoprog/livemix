@@ -45,7 +45,9 @@ retired, with what stayed bespoke and why recorded in `UI_COMPONENTS.md` §4.
 
 ### Surface
 
-- [ ] **A strip's own settings window never drops to one column.** `Settings`
+- [ ] **A strip's own settings window never drops to one column.** *Claimed by
+  the `strip layout` session 2026-09-04*, which is rebuilding that window and
+  will fold the fix in; unclaim it if that work is abandoned. `Settings`
   measures itself and adds `.narrow` to its form under 30rem, which is what
   puts a value under its label instead of squeezed beside it. `Config` — the
   window a strip's cog opens — renders a bare `.form` and has no width watch at
