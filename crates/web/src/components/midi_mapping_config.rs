@@ -5,8 +5,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    AddressField, Choice, Confirm, ControlAddress, ControlAddressExt, NumberField, RangeStrip,
-    Select, Switch, Toggle, controllers, form, mcu, midi_mappings, named,
+    AddressField, Choice, Confirm, ControlAddress, ControlAddressExt, Number, NumberField,
+    RangeStrip, Select, Switch, Toggle, controllers, form, mcu, midi_mappings, named,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -653,11 +653,11 @@ impl MidiMappingConfig {
                 "midi-config-number",
                 html! {
                     <NumberField<u8>
-                        value={Some(trigger.controller)}
-                        min={0u8}
-                        max={127u8}
-                        title={self.l10n.text("midi-trigger-number-hint")}
-                        test="midi-trigger-number"
+                        number={
+                            Number::new(Some(trigger.controller), 0, 127)
+                                .title(self.l10n.text("midi-trigger-number-hint"))
+                                .test("midi-trigger-number")
+                        }
                         on_commit={link.callback(move |number: u8| {
                             Msg::SetTrigger(api::Trigger {
                                 controller: number,
@@ -677,11 +677,11 @@ impl MidiMappingConfig {
                 "midi-config-channel",
                 html! {
                     <NumberField<u8>
-                        value={Some(trigger.channel + 1)}
-                        min={1u8}
-                        max={16u8}
-                        title={self.l10n.text("midi-trigger-channel-hint")}
-                        test="midi-trigger-channel"
+                        number={
+                            Number::new(Some(trigger.channel + 1), 1, 16)
+                                .title(self.l10n.text("midi-trigger-channel-hint"))
+                                .test("midi-trigger-channel")
+                        }
                         on_commit={link.callback(move |channel: u8| {
                             Msg::SetTrigger(api::Trigger {
                                 channel: channel.saturating_sub(1),
@@ -791,11 +791,11 @@ impl MidiMappingConfig {
                 "midi-config-range-low",
                 html! {
                     <NumberField<i32>
-                        value={Some(low)}
-                        min={span.0}
-                        max={span.1}
-                        title={self.l10n.text("midi-config-range-low-hint")}
-                        test="midi-range-low"
+                        number={
+                            Number::new(Some(low), span.0, span.1)
+                                .title(self.l10n.text("midi-config-range-low-hint"))
+                                .test("midi-range-low")
+                        }
                         on_commit={link.callback(move |low| {
                             Msg::SetRange(Some(api::MidiRange { low, high }))
                         })} />
@@ -807,11 +807,11 @@ impl MidiMappingConfig {
                 "midi-config-range-high",
                 html! {
                     <NumberField<i32>
-                        value={Some(high)}
-                        min={span.0}
-                        max={span.1}
-                        title={self.l10n.text("midi-config-range-high-hint")}
-                        test="midi-range-high"
+                        number={
+                            Number::new(Some(high), span.0, span.1)
+                                .title(self.l10n.text("midi-config-range-high-hint"))
+                                .test("midi-range-high")
+                        }
                         on_commit={link.callback(move |high| {
                             Msg::SetRange(Some(api::MidiRange { low, high }))
                         })} />

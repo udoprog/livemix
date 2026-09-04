@@ -5,50 +5,238 @@ use core::str::FromStr;
 
 use yew::prelude::*;
 
-#[derive(Properties, PartialEq)]
-pub(crate) struct Props<T: PartialEq + Clone + 'static> {
-    pub(crate) value: Option<T>,
-    pub(crate) min: T,
-    pub(crate) max: T,
-    pub(crate) on_commit: Callback<T>,
-    pub(crate) title: AttrValue,
-    #[prop_or_default]
-    pub(crate) test: Option<AttrValue>,
+/// What a typed number is: the range it is held to, what it is read in, and what
+/// the number typed into it means as a value.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Number<T> {
+    value: AttrValue,
+    min: AttrValue,
+    max: AttrValue,
+    step: Option<AttrValue>,
+    unit: Option<AttrValue>,
+    title: Option<AttrValue>,
+    test: Option<AttrValue>,
+    parse: Callback<String, Option<T>>,
 }
 
+impl<T> Number<T>
+where
+    T: Display + FromStr + PartialOrd + Copy + 'static,
+{
+    /// A value of its own kind, held to `min..=max`.
+    pub(crate) fn new(value: Option<T>, min: T, max: T) -> Self {
+        Self::over(value, min, max, |value| value)
+    }
+}
+
+impl<T: 'static> Number<T> {
+    /// A number that is not itself the value it stands for: a rate under an
+    /// `Option`, where `Auto` is the answer beside it.
+    pub(crate) fn over<N>(value: Option<N>, min: N, max: N, held: impl Fn(N) -> T + 'static) -> Self
+    where
+        N: Display + FromStr + PartialOrd + Copy + 'static,
+    {
+        Self {
+            value: value.map(text).unwrap_or_default(),
+            min: text(min),
+            max: text(max),
+            step: None,
+            unit: None,
+            title: None,
+            test: None,
+            parse: Callback::from(move |typed: String| {
+                let value = typed.trim().parse::<N>().ok()?;
+                (min <= value && value <= max).then(|| held(value))
+            }),
+        }
+    }
+
+    /// The same field, counting in `step` rather than in ones.
+    pub(crate) fn step(self, step: impl Into<AttrValue>) -> Self {
+        Self {
+            step: Some(step.into()),
+            ..self
+        }
+    }
+
+    /// The same field, saying beside itself what it is read in.
+    pub(crate) fn unit(self, unit: impl Into<AttrValue>) -> Self {
+        Self {
+            unit: Some(unit.into()),
+            ..self
+        }
+    }
+
+    /// The same field, saying what it is for.
+    pub(crate) fn title(self, title: impl Into<AttrValue>) -> Self {
+        Self {
+            title: Some(title.into()),
+            ..self
+        }
+    }
+
+    /// The same field, answering to a name.
+    pub(crate) fn test(self, test: impl Into<AttrValue>) -> Self {
+        Self {
+            test: Some(test.into()),
+            ..self
+        }
+    }
+
+    /// The same field, named after the picker it stands under where it has no
+    /// name of its own: the answers are `select-option` and the field beside
+    /// them is the picker's own name with `-custom` on it.
+    pub(crate) fn under(self, picker: Option<&AttrValue>) -> Self {
+        match (&self.test, picker) {
+            (None, Some(picker)) => self.test(format!("{picker}-custom")),
+            _ => self,
+        }
+    }
+
+    /// What `typed` means, or nothing where it is not a number this field takes.
+    pub(crate) fn read(&self, typed: &str) -> Option<T> {
+        self.parse.emit(typed.to_owned())
+    }
+}
+
+fn text(value: impl Display) -> AttrValue {
+    AttrValue::from(value.to_string())
+}
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct Props<T: PartialEq + Clone + 'static> {
+    pub(crate) number: Number<T>,
+    pub(crate) on_commit: Callback<T>,
+}
+
+/// **What is typed is held here**, rather than read back off the value the field
+/// was given. Yew writes a value it is handed straight into the field whenever
+/// the two disagree, so a window that repaints while the field is being typed
+/// into - an analyzer, which repaints every frame - would take back every
+/// keystroke as it arrived.
+///
+/// A number the field does not take is kept and marked rather than put back,
+/// for the same reason: what is put back is what the next repaint would type
+/// over the top of, and a field that empties itself the moment it is cleared is
+/// one nothing can be typed into.
 #[function_component]
 pub(crate) fn NumberField<T>(props: &Props<T>) -> Html
 where
-    T: PartialEq + PartialOrd + Clone + Display + FromStr + 'static,
+    T: PartialEq + Clone + 'static,
 {
-    let on_commit = props.on_commit.clone();
-    let min = props.min.clone();
-    let max = props.max.clone();
+    let number = &props.number;
+    let typed = use_state_eq(|| number.value.clone());
 
-    let commit = Callback::from(move |e: Event| {
-        let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+    {
+        let typed = typed.clone();
 
-        let Ok(value) = input.value().trim().parse::<T>() else {
-            return;
-        };
+        use_effect_with(number.value.clone(), move |value| typed.set(value.clone()));
+    }
 
-        if value < min || value > max {
-            return;
-        }
+    let oninput = {
+        let typed = typed.clone();
 
-        on_commit.emit(value);
-    });
+        Callback::from(move |e: InputEvent| {
+            let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+            typed.set(AttrValue::from(input.value()));
+        })
+    };
+
+    let onchange = {
+        let typed = typed.clone();
+        let number = number.clone();
+        let on_commit = props.on_commit.clone();
+
+        Callback::from(move |e: Event| {
+            let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+            let value = input.value();
+
+            typed.set(AttrValue::from(value.clone()));
+
+            if let Some(commit) = number.read(&value) {
+                on_commit.emit(commit);
+            }
+        })
+    };
+
+    let unread = !typed.is_empty() && number.read(&typed).is_none();
+
+    let field = html! {
+        <input
+            class={classes!("input-text", unread.then_some("invalid"))}
+            type="number"
+            min={number.min.clone()}
+            max={number.max.clone()}
+            step={number.step.clone()}
+            value={(*typed).clone()}
+            data-test={number.test.clone()}
+            title={number.title.clone()}
+            {oninput}
+            {onchange}
+        />
+    };
+
+    let Some(unit) = number.unit.clone() else {
+        return field;
+    };
 
     html! {
-        <input
-            class="input-text"
-            type="number"
-            min={props.min.to_string()}
-            max={props.max.to_string()}
-            value={props.value.as_ref().map(T::to_string).unwrap_or_default()}
-            data-test={props.test.clone()}
-            title={props.title.clone()}
-            onchange={commit}
-        />
+        <label class="input-unit" title={number.title.clone()}>
+            {field}
+            <span class="input-unit-mark">{unit}</span>
+        </label>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use yew::AttrValue;
+
+    use super::Number;
+
+    /// **A number outside the range is not a value at all.** The field is what
+    /// stands between a typed depth and a plot drawn over a range nothing else
+    /// in the application would ever ask for.
+    #[test]
+    fn a_number_outside_the_range_is_not_read() {
+        let range = Number::new(Some(54u32), 30, 144);
+
+        assert_eq!(range.read("66"), Some(66));
+        assert_eq!(range.read(" 66 "), Some(66));
+        assert_eq!(range.read("30"), Some(30));
+        assert_eq!(range.read("144"), Some(144));
+        assert_eq!(range.read("29"), None);
+        assert_eq!(range.read("145"), None);
+        assert_eq!(range.read(""), None);
+        assert_eq!(range.read("-66"), None);
+        assert_eq!(range.read("sixty six"), None);
+    }
+
+    /// **The number typed is not always the value it stands for**: a rate is one
+    /// answer among others, and `Auto` is the one that is not a number.
+    #[test]
+    fn a_number_that_is_not_itself_the_value_is_held_as_one() {
+        let rate = Number::over(Some(48_000u32), 8_000, 384_000, Some);
+
+        assert_eq!(rate.read("44100"), Some(Some(44_100)));
+        assert_eq!(rate.read("100"), None);
+    }
+
+    /// **A field is named after the picker it stands under**, so that a test
+    /// reaches it without either side spelling the other's name out.
+    #[test]
+    fn a_field_with_no_name_takes_the_pickers() {
+        let picker = AttrValue::from("analyzer-range");
+
+        let named = Number::new(Some(54u32), 30, 144).under(Some(&picker));
+        assert_eq!(named.test.as_deref(), Some("analyzer-range-custom"));
+
+        let own = Number::new(Some(54u32), 30, 144)
+            .test("clock-size-custom")
+            .under(Some(&picker));
+        assert_eq!(own.test.as_deref(), Some("clock-size-custom"));
+
+        let alone = Number::new(Some(54u32), 30, 144).under(None);
+        assert_eq!(alone.test, None);
     }
 }

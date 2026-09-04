@@ -51,7 +51,7 @@ const CLOCK_ENFORCE: &str = "[data-test='clock-enforce']";
 /// The sample rate, which is the same shape one row down: the answer, the list
 /// behind it, and a field for one the list does not have.
 const CLOCK_RATE: &str = "[data-test='clock-wanted-rate']";
-const CLOCK_RATE_CUSTOM: &str = "[data-test='clock-rate-custom']";
+const CLOCK_RATE_CUSTOM: &str = "[data-test='clock-wanted-rate-custom']";
 const SELECT_OPTION: &str = "[data-test='select-option']";
 
 /// Two of the settings that used to be a pair of buttons apiece.

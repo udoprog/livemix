@@ -6,7 +6,7 @@ use api::{GraphClockEvent, GraphConfig};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::NumberField;
+use crate::components::{Number, NumberField};
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
@@ -136,12 +136,13 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
             <menu-form class="clock-option-custom">
                 <NumberField<u32>
-                    value={props.quantum}
-                    min={GraphConfig::MIN_QUANTUM}
-                    max={GraphConfig::MAX_QUANTUM}
+                    number={
+                        Number::new(props.quantum, GraphConfig::MIN_QUANTUM, GraphConfig::MAX_QUANTUM)
+                            .title(l10n.text("clock-custom"))
+                            .unit(l10n.text("unit-frames"))
+                            .test("clock-size-custom")
+                    }
                     {on_commit}
-                    title={l10n.text("clock-custom")}
-                    test="clock-size-custom"
                 />
             </menu-form>
         </ContextMenu>

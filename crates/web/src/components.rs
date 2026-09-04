@@ -219,7 +219,7 @@ mod choice_bar;
 pub(crate) use self::choice_bar::ChoiceBar;
 
 mod number_field;
-pub(crate) use self::number_field::NumberField;
+pub(crate) use self::number_field::{Number, NumberField};
 
 mod number_select;
 pub(crate) use self::number_select::NumberSelect;

@@ -2,7 +2,7 @@
 
 use yew::prelude::*;
 
-use crate::components::ControlAddress;
+use crate::components::{ControlAddress, Number, NumberField};
 use crate::ui::{ContextMenu, MenuItem};
 
 /// One answer a [`Select`] offers.
@@ -77,6 +77,11 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     pub(crate) test: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) button: Option<Callback<Face, Html>>,
+    /// The answer that is not on the list, for a set that is only nearly
+    /// closed: a field under the answers taking any number in its range. See
+    /// [`Number`].
+    #[prop_or_default]
+    pub(crate) custom: Option<Number<T>>,
     #[prop_or_default]
     pub(crate) extra: Option<Callback<Callback<()>, Html>>,
 }
@@ -122,7 +127,7 @@ where
         .iter()
         .find(|choice| choice.value == props.current);
 
-    let rows = choices(&props.current, &props.options, on_choose);
+    let rows = choices(&props.current, &props.options, on_choose.clone());
 
     let button = match &props.button {
         Some(draw) => draw.emit(Face {
@@ -162,6 +167,15 @@ where
                     {on_close}
                 >
                     {rows}
+
+                    if let Some(number) = &props.custom {
+                        <menu-form>
+                            <NumberField<T>
+                                number={number.clone().under(props.test.as_ref())}
+                                on_commit={on_choose.clone()}
+                            />
+                        </menu-form>
+                    }
 
                     {props.extra.as_ref().map(|draw| draw.emit({
                         let open = open.clone();

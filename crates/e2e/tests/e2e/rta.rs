@@ -276,6 +276,12 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
 const SETTINGS_TOGGLE: &str = "[data-window='rta'] [data-test='rta-settings-toggle']";
 const RANGE_ROW: &str = "[data-window='rta'] [data-test='setting-analyzer-range']";
 
+/// The button in that row, and the field behind it for a depth none of the
+/// offered ones is. The field is in a menu, which is drawn outside the window
+/// it was opened from, so it is not reached through the analyzer's own.
+const RANGE_PICK: &str = "[data-window='rta'] [data-test='analyzer-range']";
+const RANGE_CUSTOM: &str = "[data-test='analyzer-range-custom']";
+
 /// And the same row on the page, which has to agree with it.
 const PAGE_RANGE: &str = "[data-window='settings'] [data-test='setting-analyzer-range']";
 
@@ -345,6 +351,19 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
         .wait_until("the analyzer to follow the page", async || {
             let said = driver.find_all_texts(RANGE_ROW).await?.join(" ");
             Ok(said.contains("36"))
+        })
+        .await?;
+
+    driver.find_one_by(RANGE_PICK).await?.click().await?;
+
+    let field = driver.find_one_by(RANGE_CUSTOM).await?;
+    field.clear().await?;
+    field.send_keys("66\u{e007}").await?;
+
+    driver
+        .wait_until("the analyzer to be read at the typed depth", async || {
+            let said = driver.find_all_texts(RANGE_ROW).await?.join(" ");
+            Ok(said.contains("66"))
         })
         .await?;
 

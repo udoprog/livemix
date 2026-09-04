@@ -5,7 +5,7 @@ use api::TracksConfig;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, Select};
+use crate::components::{Choice, Number, Select};
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 use crate::state::{Change, Listener};
@@ -113,43 +113,10 @@ impl Component for GridMenu {
 
         let spacing = (config.has_grid() && config.bar().is_none()).then_some(current);
 
-        let custom = {
-            let link = link.clone();
-            let title = self.l10n.text("tracks-grid-custom");
-
-            Callback::from(move |close: Callback<()>| {
-                let link = link.clone();
-
-                let commit = Callback::from(move |e: Event| {
-                    let input: web_sys::HtmlInputElement = e.target_unchecked_into();
-
-                    let Ok(grid) = input.value().trim().parse::<f64>() else {
-                        return;
-                    };
-
-                    if !(TracksConfig::MIN_GRID..=TracksConfig::MAX_GRID).contains(&grid) {
-                        return;
-                    }
-
-                    close.emit(());
-                    link.send_message(Msg::SetGrid(grid));
-                });
-
-                html! {
-                    <input
-                        type="number"
-                        class="input-text"
-                        data-test="grid-spacing-custom"
-                        min={TracksConfig::MIN_GRID.to_string()}
-                        max={TracksConfig::MAX_GRID.to_string()}
-                        step="0.05"
-                        value={format!("{current}")}
-                        title={title.clone()}
-                        onchange={commit}
-                    />
-                }
-            })
-        };
+        let custom = Number::new(spacing, TracksConfig::MIN_GRID, TracksConfig::MAX_GRID)
+            .step("0.05")
+            .title(self.l10n.text("tracks-grid-custom"))
+            .unit(self.l10n.text("unit-seconds"));
 
         let tempo = config.tempo.unwrap_or_default();
         let musical = config.tempo.is_some();
@@ -184,7 +151,7 @@ impl Component for GridMenu {
                         help={self.l10n.text("tracks-grid-spacing-hint")}
                         onchange={link.callback(Msg::SetGrid)}
                         test="grid-spacing"
-                        extra={custom} />
+                        custom={Some(custom)} />
                 </menu-form>
 
                 <menu-label>{self.l10n.text("tracks-grid-beats")}</menu-label>

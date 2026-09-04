@@ -1153,6 +1153,15 @@ input-reset = Give this up and go back to the default
 # The field beside the offered numbers in a `NumberSelect`, for the one that is
 # not on the list.
 number-custom = Or type one
+# What a typed number is read in, said beside the field it is typed into so that
+# a number is never entered into a field that does not say what it means. A
+# symbol reads the same in every language; a word does not, which is why these
+# are messages rather than text in the markup.
+unit-db = dB
+unit-frames = frames
+unit-hz = Hz
+unit-seconds = s
+unit-units = units
 
 ## Plugin chains and the equalizer (strip.rs, plugins.rs, eq.rs)
 
@@ -1911,8 +1920,8 @@ tracks-grid-spacing = Every
 tracks-grid-spacing-hint = How far apart the lines are. The stops are the ones worth reaching for; anything else is typed into the field under them, and three quarters of a second is an ordinary thing to place against.
 # The field under the stops, which is a tooltip now rather than a label: it
 # stands in the menu the stops are in, under a heading that already asks the
-# question, so what is left to say is the unit.
-tracks-grid-custom = Any other interval, in seconds
+# question, and the field says the unit beside itself.
+tracks-grid-custom = Any other interval
 tracks-grid-beats = Beats
 tracks-tempo-use = Use a tempo
 tracks-tempo-bpm = Tempo

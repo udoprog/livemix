@@ -1160,7 +1160,7 @@ foot of it filed under the name of one of its own answers.
 
 **The block size and the rate are both settings, and both are nearly closed
 sets** — a handful of answers and a field for one that is not among them
-(`components::NumberField`, under `Select`'s `extra`; `GraphConfig::CHOICES` and
+(`components::Number`, as `Select`'s `custom`; `GraphConfig::CHOICES` and
 `::RATES`). Powers of two and the two rate families are what everything else
 thinks in, and neither is what a machine is limited to: a WASAPI endpoint counts
 in multiples of a `fundamental` that is often 480, and a graph takes any number
@@ -1539,6 +1539,31 @@ one call for the mounted `Confirm`, reporting no anchor, and no second call ever
 came. It is the second way the memoization work bit - the first being that
 `VNode`'s `PartialEq` walks into a `NodeRef`, so anything carrying
 `children: Html` compares unequal every render whatever you do to its callbacks.
+
+### A field holds what is typed into it, not what it was handed
+
+Yew writes a value it is handed straight into an `<input>` whenever the two
+disagree - `Value::apply_diff` reads the live DOM value back and sets it - so a
+**controlled field is retyped from its props on every render its component
+makes**. In a window that repaints on its own that is not a rare race but the
+normal case: the analyzer repaints every frame it is fed, and each repaint took
+back the keystroke that had just arrived, which is why a range could be chosen
+from the list and never typed.
+
+So a field that is typed into keeps what is typed in state of its own, seeded
+from the value beside it and resynced only when *that* changes
+(`components::NumberField`). Everything else about a typed number - the range it
+is held to, the unit it reads in, what the number means as a value - is
+`components::Number`, which is what `Select`'s `custom` takes: the tail of a set
+that is only nearly closed, drawn as a field under the answers and named after
+the picker above it (`analyzer-range` gives `analyzer-range-custom`). A number
+typed straight into a form row is the same `Number` with no picker over it.
+
+**A field says what it is read in.** `Number::unit` puts the unit beside the
+field (`unit-db`, `unit-hz`, `unit-frames`, `unit-seconds`, `unit-units`), so
+nobody types 66 into a box and has to guess whether the answer is in decibels or
+in frames. The tooltip is then free to say what the field is *for* rather than
+what it counts in.
 
 ### How tall a glyph stands is the container's business
 

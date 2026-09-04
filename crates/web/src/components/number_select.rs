@@ -2,7 +2,7 @@
 
 use yew::prelude::*;
 
-use crate::components::{Choice, NumberField, Select, include_current};
+use crate::components::{Choice, Number, Select, include_current};
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
@@ -37,33 +37,8 @@ pub(crate) fn NumberSelect(props: &Props) -> Html {
         props.current.to_string(),
     );
 
-    let current = props.current;
-    let (min, max) = (props.min, props.max);
-    let test = props.test.clone();
-
-    let extra = {
-        let onchange = props.onchange.clone();
-
-        Callback::from(move |close: Callback<()>| {
-            let onchange = onchange.clone();
-
-            let on_commit = Callback::from(move |value| {
-                close.emit(());
-                onchange.emit(value);
-            });
-
-            html! {
-                <NumberField<usize>
-                    value={Some(current)}
-                    {min}
-                    {max}
-                    {on_commit}
-                    title={l10n.text("number-custom")}
-                    test={test.clone().map(|test| AttrValue::from(format!("{test}-custom")))}
-                />
-            }
-        })
-    };
+    let custom =
+        Number::new(Some(props.current), props.min, props.max).title(l10n.text("number-custom"));
 
     html! {
         <Select<usize>
@@ -73,7 +48,7 @@ pub(crate) fn NumberSelect(props: &Props) -> Html {
             help={props.help.clone()}
             onchange={props.onchange.clone()}
             test={props.test.clone()}
-            {extra}
+            custom={Some(custom)}
         />
     }
 }

@@ -3,8 +3,8 @@
 use yew::prelude::*;
 
 use crate::components::{
-    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Attack, Choice, MAX_RANGE, MIN_RANGE,
-    NumberField, RANGE_CHOICES, Release, form, include_current, range_label,
+    AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Attack, Choice, MAX_RANGE, MIN_RANGE, Number,
+    RANGE_CHOICES, Release, form, include_current, range_label,
 };
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
@@ -38,29 +38,9 @@ pub(crate) fn AnalyzerSettings(props: &Props) -> Html {
         props.analyzer.range.to_string(),
     );
 
-    let range_field = use_callback(
-        (props.onrange.clone(), props.analyzer.range),
-        move |close: Callback<()>, (onrange, current)| {
-            let onrange = onrange.clone();
-            let current = *current;
-
-            let on_commit = Callback::from(move |range: AnalyzerRange| {
-                close.emit(());
-                onrange.emit(range);
-            });
-
-            html! {
-                <NumberField<AnalyzerRange>
-                    value={Some(current)}
-                    min={MIN_RANGE}
-                    max={MAX_RANGE}
-                    {on_commit}
-                    title={AttrValue::from("dB")}
-                    test="analyzer-range-custom"
-                />
-            }
-        },
-    );
+    let range_field = Number::new(Some(props.analyzer.range), MIN_RANGE, MAX_RANGE)
+        .title(l10n.text("number-custom"))
+        .unit(l10n.text("unit-db"));
 
     let schemes = AnalyzerScheme::ALL
         .into_iter()

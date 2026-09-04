@@ -2,7 +2,7 @@
 
 use yew::prelude::*;
 
-use crate::components::{Choice, Select};
+use crate::components::{Choice, Number, Select};
 use crate::l10n::L10n;
 use crate::ui::Help;
 
@@ -110,7 +110,7 @@ pub(crate) fn chooser_with<T>(
     current: T,
     on_change: Callback<T>,
     reset: Callback<()>,
-    extra: Option<Callback<Callback<()>, Html>>,
+    custom: Option<Number<T>>,
 ) -> Html
 where
     T: Copy + PartialEq + 'static,
@@ -123,7 +123,7 @@ where
             help={l10n.text(hint)}
             test={key}
             onchange={on_change}
-            {extra}
+            {custom}
         />
     };
 

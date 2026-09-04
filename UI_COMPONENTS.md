@@ -74,7 +74,8 @@ the positioning primitive underneath both menus and help bubbles.
 
 **Tier 3 — form atoms.** `form::setting`/`chooser`/`chooser_with`
 (`components/form.rs`, 83 lines) build a labeled `.form-field` row.
-`TextInput` (104 lines, 6 sites), `NumberField<T>` (54 lines, 8 sites),
+`TextInput` (104 lines, 6 sites), `NumberField<T>`/`Number<T>` (8 sites, the
+descriptor also being what `Select`'s `custom` takes),
 `ColorInput` (122 lines, 8 sites), `Swatch` (28 lines, 6 sites), `Note` (29
 lines, 31 sites, renders `.form-hint`).
 
@@ -591,6 +592,16 @@ the same `onchange`, and differ only in where the answers stand:
 | `Select<T>` | `components/select.rs` | behind a button, in a `ContextMenu` | many answers, or a question asked rarely |
 | `PageMenu<T>` | `components/page_menu.rs` | in a `<menu class="page-menu">` beside the content, **or** behind a button when there is no room | a window's own list of pages |
 | `ChoiceBar<T>` | `components/choice_bar.rs` | on the row, as a `block_row` of `<block class="choice">` | a short settled run switched between: a mode, a tool, a view |
+
+**And one face that is not an answer at all.** A set that is only *nearly*
+closed - a range, a buffer size, a rate, a grid spacing - takes `Select`'s
+`custom`, which is a `components::Number<T>`: the range a typed number is held
+to, the unit it reads in, and what the number means as a value. It draws as a
+field under the answers, named after the picker above it (`analyzer-range` gives
+`analyzer-range-custom`) exactly as the answers are all `select-option`, and it
+commits through the same `onchange` an answer does. `select::include_current`
+remains the other half of the pattern: a typed value has to go on the list or
+the button that names its answer by looking it up goes blank.
 
 ### What makes this one concept rather than three components
 

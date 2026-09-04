@@ -9,7 +9,7 @@ use yew::prelude::*;
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, LayoutEditor,
-    MidiSelect, Note, NumberField, ProtocolSelect, SampleSource, Select, StripLayoutConfig,
+    MidiSelect, Note, Number, NumberField, ProtocolSelect, SampleSource, Select, StripLayoutConfig,
     TapSelect, TemplateView, Toggle, choices, controllers, form, nodes,
 };
 use crate::ctx::link_ctx;
@@ -835,11 +835,12 @@ impl Component for Config {
                 self.l10n.text("config-width-hint"),
                 html! {
                     <NumberField<u32>
-                        value={Some(width)}
-                        min={api::STRIP_UNITS_MIN}
-                        max={api::STRIP_UNITS_MAX}
-                        test="config-width"
-                        title={self.l10n.text("config-width")}
+                        number={
+                            Number::new(Some(width), api::STRIP_UNITS_MIN, api::STRIP_UNITS_MAX)
+                                .title(self.l10n.text("config-width"))
+                                .unit(self.l10n.text("unit-units"))
+                                .test("config-width")
+                        }
                         on_commit={ctx.link().callback(Msg::SetWidth)}
                     />
                 },

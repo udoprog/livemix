@@ -24,7 +24,7 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, Choice,
-    Confirm, EntityTable, Face, LayoutEditor, Note, NumberField, PageMenu, Select, StripLayout,
+    Confirm, EntityTable, Face, LayoutEditor, Note, Number, PageMenu, Select, StripLayout,
     StripTemplate, Switch, TapSelect, TemplateView, TextInput, Toggle, form, include_current,
 };
 use wasm_bindgen::JsValue;
@@ -2829,13 +2829,13 @@ impl Settings {
         current: T,
         on_change: Callback<T>,
         reset: Callback<()>,
-        extra: Option<Callback<Callback<()>, Html>>,
+        custom: Option<Number<T>>,
     ) -> Html
     where
         T: Copy + PartialEq + 'static,
     {
         form::chooser_with(
-            &self.l10n, key, hint, options, current, on_change, reset, extra,
+            &self.l10n, key, hint, options, current, on_change, reset, custom,
         )
     }
 
@@ -2924,29 +2924,9 @@ impl Settings {
             include_current(&mut options, current, hz(rate), rate.to_string());
         }
 
-        let extra = {
-            let onchange = link.callback(|rate| Msg::SetRate(Some(rate)));
-
-            Callback::from(move |close: Callback<()>| {
-                let onchange = onchange.clone();
-
-                let on_commit = Callback::from(move |rate: u32| {
-                    close.emit(());
-                    onchange.emit(rate);
-                });
-
-                html! {
-                    <NumberField<u32>
-                        value={current}
-                        min={GraphConfig::MIN_RATE}
-                        max={GraphConfig::MAX_RATE}
-                        {on_commit}
-                        title={AttrValue::from("Hz")}
-                        test="clock-rate-custom"
-                    />
-                }
-            })
-        };
+        let custom = Number::over(current, GraphConfig::MIN_RATE, GraphConfig::MAX_RATE, Some)
+            .title(self.l10n.text("number-custom"))
+            .unit(self.l10n.text("unit-hz"));
 
         self.chooser_with(
             "clock-wanted-rate",
@@ -2955,7 +2935,7 @@ impl Settings {
             current,
             link.callback(Msg::SetRate),
             link.callback(|()| Msg::SetRate(GraphConfig::default().rate)),
-            Some(extra),
+            Some(custom),
         )
     }
 
