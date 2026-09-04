@@ -175,9 +175,9 @@ impl Tracks {
 
         let tools = {
             let options = vec![
-                Choice::new(Tool::Hand, self.l10n.text("tracks-tool-hand"))
+                Choice::new(Tool::Hand, self.l10n.text("tracks-tool-drag"))
                     .key("hand")
-                    .hint(self.l10n.text("tracks-tool-hand-hint"))
+                    .hint(self.l10n.text("tracks-tool-drag-hint"))
                     .glyph(html! {
                         <icon name="hand-raised" class="block-glyph" aria-hidden="true" />
                     }),
