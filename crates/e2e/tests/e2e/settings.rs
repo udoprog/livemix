@@ -856,6 +856,97 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
     Ok(())
 }
 
+/// The two docks a window is allowed to arrive in, and the reset that puts the
+/// arrangement back to the one livemix ships.
+const CENTER_DOCK: &str = ".window-dock-center";
+const RIGHT_DOCK: &str = ".window-dock-right";
+const LAYOUT_RESET: &str = "[data-test='layout-reset']";
+
+/// **Every window opened from the menu arrives in the centre or on the right**,
+/// as a tab of whatever is already there rather than as a box of its own under
+/// it. Checked from the shipped arrangement, which is where somebody who has
+/// just pressed Reset is.
+#[tracing::instrument(skip_all)]
+pub async fn an_opened_window_lands_in_the_centre_or_on_the_right(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
+    driver.press_nth(LAYOUT_RESET, 0).await?;
+
+    driver.wait_count("[data-window='settings']", 0).await?;
+
+    for entry in [
+        SETTINGS_ENTRY,
+        "toolbar-inspector",
+        "toolbar-logs",
+        "toolbar-dsp-window",
+        "toolbar-raw",
+        "toolbar-routing",
+        "toolbar-rules",
+        "toolbar-tracks",
+        "toolbar-controllers",
+        "toolbar-midi",
+        "toolbar-midi-monitor",
+    ] {
+        driver.open_window(entry).await?;
+    }
+
+    let center = driver.find_all(By::Css(&format!("{CENTER_DOCK} > .window"))).await?.len();
+    let right = driver.find_all(By::Css(&format!("{RIGHT_DOCK} > .window"))).await?.len();
+    let left = driver.find_all(By::Css(".window-dock-left > .window")).await?.len();
+    let floating = driver.find_all(By::Css(".window-floating")).await?.len();
+
+    ensure!(
+        left == 0 && floating == 0,
+        "{left} windows on the left and {floating} floating, from a shipped arrangement"
+    );
+
+    ensure!(
+        center == 1 && right == 1,
+        "the centre holds {center} boxes and the right {right}, where each should be one          box with the rest tabbed into it"
+    );
+
+    driver.snapshot("windows-landed").await?;
+
+    Ok(())
+}
+
+/// **A reset gives back the arrangement livemix ships, not the one it was
+/// asked to forget.** A window that has been moved says so and is left where it
+/// was put ever after - which is right until the whole arrangement is thrown
+/// away, and then it is the one thing that survives it.
+#[tracing::instrument(skip_all)]
+pub async fn a_reset_forgets_where_a_window_was_put(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const FLOAT: &str = "[data-window='settings'] [data-test='window-float']";
+    const SETTINGS_WINDOW: &str = "[data-window='settings']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+
+    driver.press_nth(FLOAT, 0).await?;
+    driver.wait_count(".window-floating", 1).await?;
+
+    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
+    driver.press_nth(LAYOUT_RESET, 0).await?;
+    driver.wait_count(SETTINGS_WINDOW, 0).await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.wait_count(SETTINGS_WINDOW, 1).await?;
+
+    driver.wait_count(".window-floating", 0).await?;
+    driver
+        .wait_count(&format!("{RIGHT_DOCK} {SETTINGS_WINDOW}"), 1)
+        .await?;
+
+    Ok(())
+}
+
 /// The switches on the layout page that take an item off the status bar, and
 /// the two items themselves as the bar draws them.
 const STATUS_CLOCK: &str = "[data-test='status-clock']";
@@ -976,6 +1067,8 @@ pub async fn a_set_aside_take_is_listed_with_the_way_to_remove_it(
     driver.wait_count(RETIRED_ROW, 1).await?;
     driver.wait_count(RETIRED_REMOVE_ALL, 1).await?;
     driver.wait_count(RETIRED_EMPTY, 0).await?;
+
+    driver.snapshot("retired-page").await?;
 
     Ok(())
 }

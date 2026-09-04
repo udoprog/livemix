@@ -2501,11 +2501,13 @@ impl Component for WindowManager {
                 true
             }
             Msg::ResetLayout => {
-                for window in self.windows.values_mut() {
-                    window.open = false;
-                }
-
                 let layout = self.shipped();
+
+                for id in self.windows.keys().copied().collect::<Vec<_>>() {
+                    if !layout.windows.contains_key(&id) {
+                        self.forget(id);
+                    }
+                }
 
                 for (id, window) in layout.windows {
                     self.windows.insert(id, window);
