@@ -313,28 +313,15 @@ fader-thumb {
 }
 
 .seam {
-    position: absolute;
+    @include grip($vertical: false);
+
     left: 0;
     right: 0;
     height: $padding * 2;
     transform: translateY(-50%);
     z-index: 5;
-    cursor: ns-resize;
-    touch-action: none;
 
-    &::after {
-        content: '';
-        position: absolute;
-        left: 0;
-        right: 0;
-        top: 50%;
-        border-top: 2px dotted rgba($light-text-color, 0.4);
-        opacity: 0;
-        pointer-events: none;
-    }
-
-    &:hover::after,
-    &-active::after {
+    &-active::before {
         opacity: 1;
     }
 }

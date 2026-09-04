@@ -67,6 +67,48 @@
     box-shadow: inset 0 0 0 $width $color;
 }
 
+/// A divider dragged to move what it divides: nothing until a hand is on it,
+/// then one dotted line down its middle. The caller places it and says when it
+/// is being held, since where a grip sits and what "held" is called differ with
+/// what it divides.
+@mixin grip($vertical: true) {
+    position: absolute;
+    touch-action: none;
+
+    &::before {
+        content: '';
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    @if $vertical {
+        cursor: ew-resize;
+
+        &::before {
+            top: 0;
+            bottom: 0;
+            left: 50%;
+            margin-left: -$ring-width;
+            border-left: 2px dotted rgba($light-text-color, 0.4);
+        }
+    } @else {
+        cursor: ns-resize;
+
+        &::before {
+            left: 0;
+            right: 0;
+            top: 50%;
+            margin-top: -$ring-width;
+            border-top: 2px dotted rgba($light-text-color, 0.4);
+        }
+    }
+
+    &:hover::before {
+        opacity: 1;
+    }
+}
+
 @mixin raised($edge: $border-color, $lifted: false) {
     @if $lifted {
         box-shadow:

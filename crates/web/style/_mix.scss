@@ -221,29 +221,14 @@ page {
 }
 
 strip-grip {
-    position: absolute;
+    @include grip;
+
     top: 0;
     bottom: 0;
     right: -$padding-sm;
     z-index: 1;
-
-    display: block;
     width: $padding-lg;
-    cursor: ew-resize;
-    touch-action: none;
 
-    &::before {
-        content: '';
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        left: 50%;
-        margin-left: -$ring-width;
-        border-left: 2px dotted rgba($light-text-color, 0.4);
-        opacity: 0;
-    }
-
-    &:hover::before,
     &.active::before {
         opacity: 1;
     }
