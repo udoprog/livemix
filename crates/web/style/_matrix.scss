@@ -3,7 +3,7 @@
 @use 'mixins' as *;
 
 .matrix {
-    font-size: $font-size-detail;
+    font-size: $font-size-sm;
     display: grid;
 
     width: max-content;
@@ -189,7 +189,7 @@ icon.matrix-filter-act-icon {
 }
 
 .matrix-filter-name {
-    font-size: $text-note;
+    font-size: $text-base;
     font-weight: bold;
     line-height: 1;
     white-space: nowrap;

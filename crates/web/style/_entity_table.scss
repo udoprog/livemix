@@ -151,12 +151,13 @@
     width: 100%;
     min-width: 0;
     padding: $padding-sm $padding;
-    border: $ring-width solid transparent;
     border-radius: $border-radius-sm;
     background: transparent;
     color: $text-color;
     font-family: $monospace-font;
-    font-size: $text-base;
+    font-size: $text-sm;
+
+    @include ring(var(--entity-edge, transparent));
 
     &:hover {
         background: $hover-background-color;
@@ -165,16 +166,16 @@
     &:focus {
         outline: none;
         background: $hover-background-color;
-        border-color: $border-color;
+        --entity-edge: #{$border-color};
     }
 
     &:focus-visible {
-        @include ring($primary-color);
+        --entity-edge: #{$primary-color};
     }
 
     &.invalid,
     &.invalid:focus {
-        border-color: $danger-color;
+        --entity-edge: #{$danger-color};
     }
 }
 

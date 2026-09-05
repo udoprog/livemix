@@ -30,9 +30,10 @@
     overflow: auto;
 
     background: $sunken-color;
-    border: $ring-width solid $border-color;
     border-radius: $border-radius;
     padding: $padding-sm;
+
+    @include ring($border-color);
 }
 
 .log-line {

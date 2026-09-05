@@ -8,7 +8,7 @@ input {
     accent-color: $primary-color;
 
     &[type=checkbox] {
-        border: $ring-width solid $border-color;
+        @include ring($border-color);
     }
 }
 
@@ -298,7 +298,7 @@ input[type='range']::-moz-range-thumb {
     max-width: min(#{$popover-max-width}, calc(100vw - #{$padding-xl}));
     padding: $padding $padding-lg;
 
-    font-size: $font-size-detail;
+    font-size: $font-size-sm;
     font-weight: normal;
     color: $text-color;
 
@@ -344,12 +344,13 @@ toggle {
 
     @include control-height($property: min-height);
 
-    border: $ring-width solid $border-color;
     border-radius: $border-radius;
     background: $input-background-color;
     color: $text-color;
     cursor: pointer;
     user-select: none;
+
+    @include ring($border-color);
 
     &:not(.disabled):hover {
         background: $raised-color;
@@ -449,15 +450,12 @@ inline-toggle {
     gap: $text-gap-sm;
     min-width: 0;
     padding: $padding-sm $padding;
-    border: $ring-width solid $border-color;
     border-radius: $border-radius;
     background: $input-background-color;
     text-align: center;
     white-space: nowrap;
-}
 
-.format > .format-field:not(:last-child) {
-    border-right-width: 0;
+    @include ring($border-color);
 }
 
 .form-switch {
@@ -519,15 +517,20 @@ icon.form-switch-icon {
     inline-size: 1em;
     block-size: 1em;
 
-    border: $ring-width solid $border-color;
     border-radius: $border-radius-sm;
     background: $sunken-color;
+
+    @include ring(var(--switch-edge, #{$border-color}));
 }
 
 .form-switch-check.active > .switch-box {
     @include lit;
 
-    border-color: transparent;
+    --switch-edge: transparent;
+}
+
+.form-switch-bare:hover:not(:disabled) > .switch-box {
+    --switch-edge: #{$primary-color};
 }
 
 icon.switch-check-icon {
@@ -554,10 +557,6 @@ toggle.segmented-row {
 
     &.active {
         --lead-edge: #{theme.alpha($dark-text-color, 25%)};
-    }
-
-    &:not(:last-child) {
-        border-bottom-width: 0;
     }
 }
 

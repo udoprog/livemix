@@ -20,13 +20,13 @@
 }
 
 input.transport-clock {
-    border: 1px solid $border-color;
     color: $text-color;
     font-size: inherit;
 
     &:focus {
-        border-color: $link-color;
         outline: none;
+
+        @include ring($link-color);
     }
 }
 

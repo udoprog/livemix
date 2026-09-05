@@ -27,19 +27,20 @@
     gap: $padding;
 
     padding: $padding-xs $padding-sm;
-    border: $ring-width solid transparent;
     border-radius: $border-radius-sm;
     background: none;
     color: $text-color;
     text-align: left;
     cursor: pointer;
 
+    @include ring(transparent);
+
     &:hover {
         background: $hover-color;
     }
 
     &.active {
-        border-color: $primary-color;
+        @include ring($primary-color);
         background: $hover-color;
     }
 }
@@ -133,9 +134,10 @@
     overflow: auto;
 
     background: $sunken-color;
-    border: $ring-width solid $border-color;
     border-radius: $border-radius;
     padding: $padding-sm;
+
+    @include ring($border-color);
 }
 
 .midi-line {

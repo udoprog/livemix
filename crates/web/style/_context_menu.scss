@@ -65,7 +65,7 @@ menu-header {
     padding: $padding-sm $padding-lg;
     border-bottom: $ring-width solid $border-color;
     color: $light-text-color;
-    font-size: $text-note;
+    font-size: $text-row;
 
     .focus {
         font-weight: bold;
@@ -129,7 +129,7 @@ menu-note {
     display: block;
     padding: $padding-xs $padding;
     color: $hint-color;
-    font-size: $text-note;
+    font-size: $text-row;
     line-height: $line-height-prose;
 }
 
@@ -255,7 +255,7 @@ data {
     min-width: 0;
     @include truncate;
     font-family: $monospace-font;
-    font-size: $text-note;
+    font-size: $text-row;
     color: $light-text-color;
     user-select: text;
     cursor: text;

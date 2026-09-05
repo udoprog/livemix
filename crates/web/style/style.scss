@@ -207,9 +207,10 @@ h6 {
     margin-block-end: $padding-lg;
     padding: $padding-lg;
 
-    border: 1px solid theme.fade($border-color, 40%);
     border-radius: $border-radius-lg;
     background-color: theme.sink($background-color, 10%);
+
+    @include ring(theme.fade($border-color, 40%));
 
     font-size: $text-detail;
 }
@@ -327,7 +328,7 @@ toggle.controller-name-press {
     text-wrap: nowrap;
 
     min-height: 0;
-    padding: $padding;
+    padding: 0 $padding-lg;
 
     @include control-height;
 
