@@ -94,11 +94,9 @@ impl Tracks {
             }
         };
 
-        if matches!(landing, Landing::Take) {
-            offer(self.global.transport().borrow().transport.position);
-        }
-
-        if !matches!(landing, Landing::Note) {
+        // The edges of other takes, offered to the two landings that are
+        // placed against them.
+        let offer_edges = |offer: &mut dyn FnMut(u64)| {
             let tracks = self.global.tracks().borrow();
 
             for snippet in tracks.values().flat_map(|t| t.snippets.values()) {
@@ -109,15 +107,24 @@ impl Tracks {
                 offer(snippet.at);
                 offer(snippet.at.saturating_add(snippet.len()));
             }
+        };
+
+        match landing {
+            // A note lands on the grid and on nothing else: it is placed
+            // inside a take that has already been placed against the edges.
+            Landing::Note => {}
+            Landing::Playhead => offer_edges(&mut offer),
+            Landing::Take => {
+                offer(self.global.transport().borrow().transport.position);
+                offer_edges(&mut offer);
+            }
         }
 
-        if best.is_some() {
-            return best;
-        }
+        best.or_else(|| {
+            let grid = config.has_grid().then(|| config.grid() * self.rate())?;
 
-        let grid = config.has_grid().then(|| config.grid() * self.rate())?;
-
-        (grid >= 1.0).then(|| ((frame as f64 / grid).round() * grid).max(0.0) as u64)
+            (grid >= 1.0).then(|| ((frame as f64 / grid).round() * grid).max(0.0) as u64)
+        })
     }
 
     /// Note where a drag on the playhead has reached.
