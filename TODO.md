@@ -36,21 +36,23 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
+### Surface
+
+- [ ] **`clock.rs`'s toolbar clock is the last hand-rolled press**, found
+  finishing §5.7's audit 2026-09-05. It is a `<span class="toolbar-item
+  clickable">` carrying `role`, `tabindex`, `aria-haspopup`, `aria-expanded` and
+  `onkeydown={press()}` written out - a toolbar menu opener, exactly like the
+  windows button and the error triangle beside it, which are now `InlineToggle`
+  with `expanded`. It was left because it carries *text* rather than a glyph, so
+  `InlineToggle` would change both the element and what `.toolbar-item` styles.
+  It wants a text variant of the same press, or a restyle that lets the existing
+  one carry a word. With that, §5.7 has nothing left in it.
+
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
-
-- **`clock.rs`'s toolbar clock is the last hand-rolled press**, found finishing
-  §5.7's audit 2026-09-05. It is a `<span class="toolbar-item clickable">` with
-  `role`, `tabindex`, `aria-haspopup`, `aria-expanded` and `onkeydown={press()}`
-  written out - a toolbar menu opener, exactly like the windows button and the
-  error triangle beside it, which are now `InlineToggle` with `expanded`. It was
-  left because it carries *text* rather than a glyph, so `InlineToggle` would
-  change both the element and what `.toolbar-item` styles. It wants a text
-  variant of the same press, or a restyle that lets the existing one carry a
-  word.
 
 ## Open decisions - the user's, not a worker's
 
