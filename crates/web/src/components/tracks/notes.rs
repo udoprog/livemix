@@ -45,7 +45,10 @@ impl RollBox {
     }
 }
 
-/// A drag over the notes of one take.
+/// A drag over the notes of one take. `span` is where the notes it holds begin
+/// and end on the transport, measured once when the press arrives: it is what
+/// the snap reads, and working it out again on every pointer event would walk
+/// the take's notes at pointer rate.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct NoteDrag {
     snippet: SnippetId,
@@ -54,6 +57,7 @@ pub(crate) struct NoteDrag {
     from_at: f64,
     from_y: f64,
     roll: RollBox,
+    span: Option<(u64, u64)>,
     nudge: Nudge,
 }
 
@@ -315,6 +319,7 @@ impl Tracks {
             from_at,
             from_y,
             roll,
+            span: self.picked_span(snippet_id, part),
             nudge: Nudge::default(),
         });
 
@@ -358,6 +363,7 @@ impl Tracks {
         };
 
         let frames = ((at - drag.from_at) * self.span * self.rate()).round() as i64;
+        let frames = self.landed(&drag, frames);
         let semitones = ((drag.from_y - y) / drag.roll.row.max(f64::EPSILON)).round() as i32;
 
         let nudge = match drag.grab {
@@ -393,6 +399,64 @@ impl Tracks {
 
         self.note_drag = Some(NoteDrag { nudge, ..drag });
         true
+    }
+
+    /// **Where a note drag has reached once snapping has had its say**, which
+    /// is the arithmetic a take's own drag does over the ends it moves: the
+    /// head for a head, the tail for a tail, and whichever lands closer for a
+    /// move.
+    fn landed(&self, drag: &NoteDrag, raw: i64) -> i64 {
+        let Some((head, tail)) = drag.span else {
+            return raw;
+        };
+
+        let head = head.saturating_add_signed(raw);
+        let tail = tail.saturating_add_signed(raw);
+
+        let (on_head, on_tail) = match drag.grab {
+            Grab::Body => (
+                self.snap_point(head, Landing::Note),
+                self.snap_point(tail, Landing::Note),
+            ),
+            Grab::Head => (self.snap_point(head, Landing::Note), None),
+            Grab::Tail => (None, self.snap_point(tail, Landing::Note)),
+            Grab::Velocity => (None, None),
+        };
+
+        match (on_head, on_tail) {
+            (Some(on_head), Some(on_tail)) => {
+                if on_head.abs_diff(head) <= on_tail.abs_diff(tail) {
+                    raw + (on_head as i64 - head as i64)
+                } else {
+                    raw + (on_tail as i64 - tail as i64)
+                }
+            }
+            (Some(on_head), None) => raw + (on_head as i64 - head as i64),
+            (None, Some(on_tail)) => raw + (on_tail as i64 - tail as i64),
+            (None, None) => raw,
+        }
+    }
+
+    /// Where the picked notes of one take begin and end on the transport.
+    fn picked_span(&self, snippet_id: SnippetId, part: usize) -> Option<(u64, u64)> {
+        let roll = self.roll.as_ref()?;
+        let notes = self.notes.get(&(snippet_id, part))?;
+        let (start, offset) = self.part_origin(snippet_id, part)?;
+
+        let mut head = u64::MAX;
+        let mut tail = 0;
+
+        for note in notes
+            .iter()
+            .filter(|note| roll.picked.contains(&note.key()))
+        {
+            let at = start.saturating_add(note.at.saturating_sub(offset));
+
+            head = head.min(at);
+            tail = tail.max(at.saturating_add(note.len));
+        }
+
+        (head <= tail).then_some((head, tail))
     }
 
     /// **The notes of the take being edited that are picked**, as the desk
@@ -661,6 +725,8 @@ impl Tracks {
 
         let note = self.drawn_note(snippet_id, part, roll.pitch_at(y), {
             let frame = self.frames_of(fraction);
+            let frame = self.snap_point(frame, Landing::Note).unwrap_or(frame);
+
             frame.saturating_sub(start).saturating_add(offset)
         });
 

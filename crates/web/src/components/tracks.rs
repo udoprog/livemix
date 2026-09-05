@@ -222,6 +222,7 @@ impl Room {
 pub(crate) enum Landing {
     Take,
     Playhead,
+    Note,
 }
 
 /// What a fade shape is called on the menu that picks it.

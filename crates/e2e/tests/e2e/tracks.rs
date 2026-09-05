@@ -1490,6 +1490,10 @@ const NOTES_ALL: &str = "[data-test='notes-all']";
 const NOTES_LOUDER: &str = "[data-test='notes-louder']";
 const LANE_FIT_NOTES: &str = "[data-test='lane-menu-fit-notes']";
 
+/// The toggle that says whether an edit lands on something or where it was
+/// let go, which is the transport bar's and covers takes and notes alike.
+const SNAP: &str = "[data-test='snap']";
+
 /// Stepping back through the desk's own history of take edits, which is where
 /// a note edit is recorded alongside a take that was moved.
 const UNDO: &str = "[data-test='undo']";
@@ -2067,6 +2071,162 @@ pub async fn alt_and_shift_pan_the_keyboard(
         .await?;
 
     Ok(())
+}
+
+/// **What one second of the timeline is worth in pixels, and one grid step in
+/// frames**, both read off the seeded take rather than assumed: a note sounds
+/// for half the gap between two of them, and the gap is
+/// [`e2e::MIDI_STEP_SECONDS`] seconds.
+async fn scale(driver: &TestDriver) -> Result<(f64, u64)> {
+    let held = e2e::MIDI_STEP_SECONDS as f64 / 2.0;
+    let across = first_note(driver).await?.rect().await?.width / held;
+
+    let starts = starts(driver).await?;
+
+    let step = starts
+        .get(1)
+        .zip(starts.first())
+        .map(|(second, first)| second.saturating_sub(*first))
+        .context("the roll drew fewer than two notes")?;
+
+    Ok((across, step / e2e::MIDI_STEP_SECONDS))
+}
+
+/// **How far a note is nudged, in seconds.** A move is snapped by whichever of
+/// the note's ends lands closer, the way a take's own move is, so this is a
+/// distance that leaves the head much the nearer of the two: a seeded note
+/// sounds for two and a half seconds, and a move of a whole one would carry its
+/// end onto a line of its own.
+const NUDGE: f64 = 1.1;
+
+/// **Note edits land on the grid when snapping is on**, which is the setting a
+/// take move already honours. Move, resize and draw are one question and are
+/// asserted over one fixture; turning it off again is what says the check can
+/// go red, since a note the fixture seeded is already on a whole second.
+#[tracing::instrument(skip_all)]
+pub async fn note_edits_land_on_the_grid_when_snapping_is_on(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let (across, grid) = scale(driver).await?;
+    ensure!(grid > 0, "a grid step of no frames");
+
+    let by = |seconds: f64| (seconds * across).round() as i64 - 8;
+
+    snapping(driver, true).await?;
+
+    let was = starts(driver).await?;
+
+    first_note(driver).await?.drag_by(by(NUDGE), 0).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the note to have been moved along", async || {
+            Ok(starts(driver).await? != was)
+        })
+        .await?;
+
+    let moved = starts(driver).await?;
+
+    ensure!(
+        moved.first().is_some_and(|at| at % grid == 0),
+        "a snapped move left the note off the grid: {moved:?} against {grid}"
+    );
+
+    let held = driver.find_all_attrs(NOTE, "data-len").await?;
+
+    driver
+        .find_all(By::Css(format!("{NOTE} .piano-note-tail")))
+        .await?
+        .get(1)
+        .context("a note draws no tail to take hold of")?
+        .drag_by(by(NUDGE), 0)
+        .await?;
+
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the note to have been made longer", async || {
+            Ok(driver.find_all_attrs(NOTE, "data-len").await? != held)
+        })
+        .await?;
+
+    let ends = ends(driver).await?;
+
+    ensure!(
+        ends.get(1).is_some_and(|end| end % grid == 0),
+        "a snapped resize left the note ending off the grid: {ends:?} against {grid}"
+    );
+
+    let roll = driver.find_one_by(ROLL).await?;
+    let over = roll.rect().await?;
+
+    roll.double_click_by(-(over.width / 4.0) as i64, -(over.height * 0.3) as i64)
+        .await?;
+
+    driver.wait_count(NOTE, SEEDED_NOTES + 1).await?;
+
+    let drawn = driver
+        .find_all_attrs(PICKED_NOTE, "data-at")
+        .await?
+        .first()
+        .and_then(|at| at.parse::<u64>().ok())
+        .context("the note that was drawn is not the one that is picked")?;
+
+    ensure!(
+        drawn % grid == 0,
+        "a drawn note landed off the grid: {drawn} against {grid}"
+    );
+
+    snapping(driver, false).await?;
+
+    let was = starts(driver).await?;
+
+    first_note(driver).await?.drag_by(by(NUDGE), 0).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the note to have been moved along again", async || {
+            Ok(starts(driver).await? != was)
+        })
+        .await?;
+
+    let free = starts(driver).await?;
+
+    ensure!(
+        free.first().is_some_and(|at| at % grid != 0),
+        "the same move landed on the grid with snapping off: {free:?} against {grid}"
+    );
+
+    Ok(())
+}
+
+/// Turn the snap on or off and wait for the toggle to say so: the setting is
+/// the desk's and comes back over the wire, so a gesture sent on the press
+/// would be measured against whichever answer arrived first.
+async fn snapping(driver: &TestDriver, want: bool) -> Result<()> {
+    driver.find_one_by(SNAP).await?.click().await?;
+
+    driver
+        .wait_until(format!("the snap to read as {want}"), async || {
+            Ok(driver.find_one_by(SNAP).await?.pressed().await? == want)
+        })
+        .await
+}
+
+/// Where each note the roll is drawing stops sounding, in frames of its
+/// recording.
+async fn ends(driver: &TestDriver) -> Result<Vec<u64>> {
+    let at = driver.find_all_attrs(NOTE, "data-at").await?;
+    let len = driver.find_all_attrs(NOTE, "data-len").await?;
+
+    Ok(at
+        .iter()
+        .zip(&len)
+        .filter_map(|(at, len)| Some(at.parse::<u64>().ok()? + len.parse::<u64>().ok()?))
+        .collect())
 }
 
 /// **A double-click on empty roll draws a note there**, which is the one

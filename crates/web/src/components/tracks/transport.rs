@@ -67,8 +67,13 @@ impl Tracks {
         self.held(self.aimed(drag))
     }
 
-    /// The nearest thing `frame` would land on, if snapping is on and anything
-    /// is near enough.
+    /// **The nearest thing `frame` would land on**, if snapping is on and
+    /// anything is near enough.
+    ///
+    /// A note lands on the grid and on nothing else. The playhead and the edges
+    /// of other takes are what a take is placed against, and a note is placed
+    /// inside a take that has already been placed against them; the ruler's own
+    /// lines are the only thing a note is read off.
     pub(crate) fn snap_point(&self, frame: u64, landing: Landing) -> Option<u64> {
         let config = self.global.tracks_config();
 
@@ -93,7 +98,7 @@ impl Tracks {
             offer(self.global.transport().borrow().transport.position);
         }
 
-        {
+        if !matches!(landing, Landing::Note) {
             let tracks = self.global.tracks().borrow();
 
             for snippet in tracks.values().flat_map(|t| t.snippets.values()) {

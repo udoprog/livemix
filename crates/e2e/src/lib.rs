@@ -1848,7 +1848,7 @@ impl Session {
     /// lane with five notes inside it.
     pub fn write_midi(&self, name: &str, notes: u8) -> Result<std::path::PathBuf> {
         const RATE: u32 = 48_000;
-        const STEP: u64 = 5 * RATE as u64;
+        const STEP: u64 = MIDI_STEP_SECONDS * RATE as u64;
 
         let mut messages = Vec::new();
 
@@ -1884,6 +1884,11 @@ impl Session {
 
 /// The lowest note a seeded MIDI take carries, which is middle C.
 pub const MIDI_LOW: u8 = 60;
+
+/// **How many seconds apart a seeded take's notes are struck**, each sounding
+/// for half of that. It is what lets a test read the timeline's own scale off
+/// the drawing instead of assuming a rate or a window width.
+pub const MIDI_STEP_SECONDS: u64 = 5;
 
 pub trait IntoBy {
     fn into_by(self) -> By;
