@@ -62,6 +62,60 @@ instead.
 decides how far apart the lines it can land on are. Given a tempo, the ruler
 reads in bars instead of time.
 
+## Notes and the piano roll
+
+A lane whose channel carries MIDI has no waveform to draw, so its takes are
+drawn as a **piano roll** instead. How a MIDI channel is made, and what it can
+be wired to, is on [MIDI](midi).
+
+### What the roll shows
+
+The roll is one row per semitone: the black keys drawn darker, and every
+octave marked. A note is a box standing on its own row, running from where it
+starts to where it ends, and its colour says how hard it was struck. Resting
+on a note says the same in words - `C4 96` - rather than in a sentence, so it
+reads the same in every language.
+
+A lane does not show the whole keyboard. It shows the range its notes need,
+with a semitone of room either side, so a take reads correctly the moment it
+is drawn; a lane with nothing on it yet shows two octaves either side of
+middle C, which is where a keyboard is played. Holding Alt and scrolling
+zooms the range, keeping whatever note is under the pointer where it is, and
+Alt and Shift and scrolling moves the range up and down the keyboard instead.
+**Fit the notes**, on the lane's own menu, gives the fitted range back.
+
+Time on a MIDI lane is the timeline's own business: the same grid, the same
+snap and the same zoom as the audio lanes beside it. A note edit is an
+ordinary desk edit too, so the keyboard shortcuts over the window - undo,
+select all, Escape to clear the selection - work over notes as they work over
+takes.
+
+### The gestures over the roll
+
+- **Move.** Press a note and drag it: it moves in time and in pitch, and
+  lands on the grid when snapping is on. Pressing while holding Ctrl, Shift
+  or Cmd adds the note to what is already picked, and a drag then moves
+  everything picked as one.
+- **Trim.** A note has a head and a tail, and dragging either changes its
+  length: the head drag moves where it starts, the tail drag moves where it
+  ends, both snapping the way a move does.
+- **Draw.** Double-click where there is no note and one is drawn there, one
+  step of the grid long and struck as hard as the take's last note was, so
+  drawing into a part matches what is already there. A take with nothing in
+  it lends the middle of the range.
+- **Velocity.** Hold Alt and drag a note up or down to play it harder or
+  softer. **Louder** and **softer**, on the lane's menu, move the picked
+  notes a step at a time instead.
+- **Delete.** Delete or Backspace takes the picked notes out of the take.
+- **Pick many.** Holding Alt and dragging across the empty roll picks every
+  note the sweep covers; **Select all** on the lane's menu picks every note
+  in the take.
+
+Everything on that list except the plain press is a gesture under Alt or a
+double-click, which is why none of it is visible on the roll itself. The
+lane's own menu says what can be done with the notes of the take it belongs
+to, including the fit and the velocity steps above.
+
 ## Crossfades
 
 A take is not always one unbroken piece of audio. Cutting and rejoining takes
