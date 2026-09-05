@@ -230,54 +230,36 @@ away is what a rebinding does.
 
 ### MIDI playback
 
-**From the adversarial review of `origin/main..main`, 2026-09-05**, and claimed
-the same day. **Every one of these was traced from source and none was
-demonstrated** - that review ran no tests, by its own account, because nothing
-existing covers two overlapping takes or a lane muted mid-take. So each is a
-claim until a failing test says otherwise, and an item that turns out not to
-reproduce is closed by saying so, not by a fix. A fix for a defect that was not
-there is worse than the report was.
+**The four defects the adversarial review found here landed 2026-09-05**
+(`b8df3dcd`, `98348d37`, `40a58c19`, `20c2da86`), each reproduced with a failing
+test first. Two things came out of the fixing that are not yet done.
 
-- [ ] **Two overlapping MIDI takes feed the playback ring out of frame order.**
-  `store::play_events` walks the takes in the order `play` sorted them, which is
-  `(ord, at, id)` - and `ord` is *recording* order, one past the highest on the
-  lane. Two takes that overlap in time therefore write their windows one after
-  the other rather than merged, so the ring carries frames that go backwards,
-  and `Playback::poll_events` reads it sequentially and **breaks** on the first
-  record it is not due to play. What follows either stalls for the rest of the
-  window or arrives all at once at offset zero. An ordinary punch-in is enough.
-  The audio side sums stacked takes; the MIDI side has no merge, and nothing
-  asserts the ring is monotonic in `frame`. Merge on the disk side and sort by
-  `(frame, rank)` - `midi::rank_of` already spells the rank - with the buffer on
-  `Scratchpad`, because the audio thread may not allocate. `play`'s own sort by
-  `ord` is right for audio, where it decides crossfade layering, so it stays.
+Worth keeping from that round, because it is the reason the tests are worth
+their space: the fourth defect - a ring-full rewinding `read_to` - was expected
+to be closed by fixing the first two, and **was not**. Fixing the ordering
+narrowed the duplicate to one boundary frame and fixing the mute removed the
+backlog that would trigger it, but the residual was still a note-on written
+twice with one note-off to its name. It took 16,000 messages in one window to
+show, and it showed.
 
-- [ ] **Unmuting a MIDI lane mid-take fires everything it missed in one cycle.**
-  `poll_events` returns early while `!audible`, leaving `pending` and `taken`
-  untouched and never draining, while `position` goes on advancing. Muting does
-  not move `arrangement` - `arrangement_of` hashes snippets and the note
-  revision, not `Track.muted` - so nothing clears the state. On unmute every
-  buffered record is in the past, so each is emitted at offset zero: up to
-  `EVENT_COUNT` in one cycle and the rest counted as dropped. This lands on the
-  one control this file records as actually acting on a MIDI lane. Keep draining
-  and keep advancing `taken` while inaudible, without pushing to `out`.
+- [ ] **`play_events` merges takes by frame but not by rank.** The window is
+  sorted `sort_by_key(|s| s.frame)`. The sort is stable, so within one frame the
+  takes keep the order `play` walked them in - which is the right answer for a
+  punch-in, where the earlier take's release precedes the later take's strike,
+  and **the wrong one when the later take is what releases**, giving on-then-off.
+  `midi::rank_of` already spells the rule and is private. Make it `pub(crate)`,
+  carry a `rank` on `store::Span`, sort by `(frame, rank)`. One line each side.
+  **Left undone deliberately**: `midi.rs` was another worker's file that day, and
+  reaching into it would have put two hands in one file to save a rebase.
 
-- [ ] **`ready` on a `Playback` may no longer mean "has an audio block".**
-  `poll_events` sets it for a MIDI lane, and the audio accessors do not filter on
-  signal, so a MIDI lane is handed to `fold`; `Playbacks::want` reuses a
-  `Playback` by id across a format change without resetting `block`. **Two things
-  decide this and neither is established**: whether a MIDI-targeted
-  `PortChannel`'s buffer ever reaches the transport, and whether re-pointing a
-  lane at a differently-signalled target is reachable from the surface. Adjudicate
-  before changing anything; the invariant is muddled either way.
-
-- [ ] **A ring-full during `play_events` may rewind `read_to` and duplicate.**
-  The failed write sets `read_to` to the frame that did not fit, so messages
-  already written at higher frames are written again next pass - a duplicate
-  strike whose release arrives once, which is a latched note. No realistic
-  trigger was constructed; it wants 256 KB of MIDI inside one read-ahead window.
-  **Likely closed by the two items above**, and the honest outcome may be to say
-  so rather than to write code.
+- [ ] **A MIDI input port's channel buffer is routed as audio.** Every audio
+  guard downstream of an input port tests the *destination's*
+  `carries_events(format)` and never the source's, so a MIDI input port's
+  `PortChannel::buffer` is fed to buses and direct outs like any other. **It is
+  silent today** - the lane playback that used to write samples into it was
+  fixed in `40a58c19` - so this is a fault waiting for the next writer rather
+  than a defect anybody can hear. The asymmetry is the tell: `Buses::mix` does
+  skip MIDI buses outright, and the input side does not.
 
 ### Note edits and undo
 
@@ -528,6 +510,14 @@ works. None of them blocks the piano roll.
   measured with a deadlock nobody would find. Revisit only with a measurement.
 
 ## Operational - the user's to settle
+
+- **A worker in a worktree reported that plain `git` was refused**, 2026-09-05,
+  and worked around it by calling `/usr/bin/git` for every command. Its account:
+  the `rtk` hook rewrites `git ...` to `rtk git ...`, and the worktree guard then
+  refuses that. **Reported rather than reproduced** - it comes from one session's
+  experience and was not checked from here, so it is written down as a claim. If
+  it is real it costs every worktree agent the same discovery, and the fix is in
+  the hook rather than in anybody's instructions.
 
 - **Two of the user's own branches want deleting**, decided 2026-09-03. Neither
   is merged and neither is wanted: `worktree-cut-tool` is the earlier draft of
