@@ -148,6 +148,26 @@ or opens a group for it. An entry sits here only until it has been read.
   rather than a page of its own. `60-midi.md` is where an instrument that feeds
   the desk belongs.
 
+- **The `In chain` line carries no meter, and there is nothing to give it.**
+  Found 2026-09-06 while metering the plugin ports: every other line of a run
+  now draws one, because the server already pushed `SampleTarget::PluginIn` and
+  `PluginOut` for every declared port and only the drawing was missing. `In
+  chain` (`End::Chain`) is the exception — it keeps `SampleSource::None`
+  because **there is no `SampleTarget` for a chain point at all**, so this is a
+  server-side addition rather than the drawing gap the rest of it was. It shows
+  as the one band in a run without a bar. Whether a chain point is even a thing
+  a meter can be put on is the first question.
+
+- **Three orphaned doc comments in `routing.rs`** — above `struct Effect`,
+  `fn head_icon` and `fn filters` — each a truncated paragraph stranded above
+  the next item's real doc, and each warning under
+  `clippy::empty_line_after_doc_comments`. They look like residue from a
+  comment-strip pass. A fourth above `drift` went with the ellipsis on
+  2026-09-06; these three were left because deleting somebody else's stranded
+  prose is not the same job as deleting your own. Read what each was
+  describing before removing it - one of them may be a claim worth keeping
+  somewhere real.
+
 - **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
   next pass does not have to rediscover its own edges. The pass covered the MIDI
   recording and playback path, the piano roll, undo, and the request handlers,
