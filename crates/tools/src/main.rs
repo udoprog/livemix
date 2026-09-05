@@ -7,9 +7,10 @@ use clap::{Parser, Subcommand};
 
 mod generate;
 mod icon;
+mod vendor;
 
-const FLAG_ICONS_DIR: &str = "3rdparty/flag-icons/flags/4x3";
-const HEROICONS_DIR: &str = "3rdparty/heroicons/optimized/24/solid";
+const FLAGS_DIR: &str = "crates/web/flags";
+const ICONS_DIR: &str = "crates/web/icons";
 
 const ISO639_TAB: &str = "crates/iso639/data/iso-639-3.tab";
 const ISO639_TO_3166: &str = "crates/iso639/data/to-3166.csv";
@@ -57,10 +58,14 @@ enum Command {
     Iso639,
     Iso3166,
     Locales,
+    /// Redraw livemix's own icon: the tray, the favicon and the desktop entry.
     Icons,
     DownloadLanguages,
     DownloadCountries,
     DownloadLocales,
+    /// Refresh the vendored SVG sets from the revisions `vendor.rs` pins, and
+    /// rewrite the attribution manifest beside their licences.
+    DownloadIcons,
     DownloadAll,
     /// Report every class the markup writes that no rule, generated name or
     /// allowance accounts for.
@@ -90,10 +95,12 @@ fn main() -> Result<()> {
         Some(Command::DownloadLanguages) => download_languages(&root)?,
         Some(Command::DownloadCountries) => download_countries(&root)?,
         Some(Command::DownloadLocales) => download_locales(&root)?,
+        Some(Command::DownloadIcons) => download_icons(&root)?,
         Some(Command::DownloadAll) => {
             download_languages(&root)?;
             download_countries(&root)?;
             download_locales(&root)?;
+            download_icons(&root)?;
         }
         Some(Command::CheckClasses) => check_classes(&root)?,
         Some(Command::CheckL10n) => check_l10n(&root)?,
@@ -135,15 +142,15 @@ fn is_root(dir: &Path) -> bool {
     dir.join("Cargo.toml").is_file() && dir.join("crates").is_dir()
 }
 
-/// Confirm a 3rdparty submodule is initialized by probing a path that only exists once it
-/// has been checked out.
-fn ensure_submodule(root: &Path, probe: &str) -> Result<PathBuf> {
-    let path = root.join(probe);
+/// A vendored SVG set, which is committed and so is only ever missing because somebody
+/// deleted it. Re-fetching is a command rather than a repair, since it goes to the network.
+fn vendored(root: &Path, relative: &str) -> Result<PathBuf> {
+    let path = root.join(relative);
 
     if !path.is_dir() {
         bail!(
-            "3rdparty submodule is not initialized (missing {}).\n\
-             Run: git submodule update --init --recursive",
+            "The vendored SVGs are missing ({}).\n\
+             Run: cargo run -p tools -- download-icons",
             path.display()
         );
     }
@@ -156,8 +163,8 @@ fn ensure_submodule(root: &Path, probe: &str) -> Result<PathBuf> {
 /// `trunk serve` makes while a stylesheet is being worked on — where the rest of
 /// these are run by hand, once, when an input changes.
 fn generate_scss(root: &Path) -> Result<()> {
-    let flags_dir = ensure_submodule(root, FLAG_ICONS_DIR)?;
-    let icons_dir = ensure_submodule(root, HEROICONS_DIR)?;
+    let flags_dir = vendored(root, FLAGS_DIR)?;
+    let icons_dir = vendored(root, ICONS_DIR)?;
     let taps_dir = root.join(TAPS_DIR);
 
     if !taps_dir.is_dir() {
@@ -195,7 +202,7 @@ fn generate_scss(root: &Path) -> Result<()> {
 }
 
 fn generate_iso639(root: &Path, mapping_path: Option<&Path>) -> Result<()> {
-    let flags_dir = ensure_submodule(root, FLAG_ICONS_DIR)?;
+    let flags_dir = vendored(root, FLAGS_DIR)?;
 
     let tab = read_input(root, ISO639_TAB)?;
     let to_3166 = read_input(root, ISO639_TO_3166)?;
@@ -216,7 +223,7 @@ fn generate_iso639(root: &Path, mapping_path: Option<&Path>) -> Result<()> {
 }
 
 fn generate_iso3166(root: &Path) -> Result<()> {
-    let flags_dir = ensure_submodule(root, FLAG_ICONS_DIR)?;
+    let flags_dir = vendored(root, FLAGS_DIR)?;
 
     let csv = read_input(root, ISO3166_CSV)?;
     write_file(
@@ -464,6 +471,15 @@ fn download_countries(root: &Path) -> Result<()> {
 
 fn download_locales(root: &Path) -> Result<()> {
     write_file(&root.join(LOCALES_JSON), &generate::download_locales()?)
+}
+
+/// Refresh the vendored SVGs. The heroicons set is taken whole; the flags are
+/// taken per defined language, which is why this reads the ISO 639 mapping
+/// before it fetches anything.
+fn download_icons(root: &Path) -> Result<()> {
+    let to_3166 = read_input(root, ISO639_TO_3166)?;
+    let flags = generate::flag_codes(&to_3166, vendor::FALLBACK_FLAG)?;
+    vendor::sync(root, &flags)
 }
 
 fn read_input(root: &Path, relative: &str) -> Result<String> {

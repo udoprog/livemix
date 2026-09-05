@@ -12,7 +12,8 @@ ignore = [
 ]
 
 # Regenerate the flag/icon Sass name lists from the bundled SVGs before compiling
-# styles, so they stay in sync with the 3rdparty submodules without hand-maintenance.
+# styles, so they stay in sync with what `download-icons` vendored without
+# hand-maintenance.
 [[hooks]]
 stage = "pre_build"
 command = "cargo"

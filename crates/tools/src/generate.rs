@@ -151,28 +151,52 @@ pub fn iso639_module(tab: &str, to_3166: &str, flags_dir: &Path) -> Result<(Stri
     Ok((o, mapping))
 }
 
+/// A row of the ISO 639 -> ISO 3166-1 mapping: which country's flag stands for a language.
+#[derive(Debug, Deserialize)]
+struct FlagRow {
+    #[serde(rename = "iso-639-3")]
+    iso_639_3: String,
+    #[serde(rename = "iso-639-1", default)]
+    iso_639_1: Option<String>,
+    #[serde(rename = "iso-3166-1")]
+    iso_3166_1: String,
+}
+
+/// The flag stems livemix vendors: every country the mapping points a language at, plus the
+/// fallback drawn for a language it points nowhere.
+///
+/// **Derived rather than listed**, and that is the point of it. The mapping is what gives a
+/// `Language` its flag, so a language added to `Locale::ALL` later already has its row here and
+/// the next sync fetches its flag without anybody noticing it was needed.
+pub fn flag_codes(csv: &str, fallback: &str) -> Result<BTreeSet<String>> {
+    let mut codes = BTreeSet::from([fallback.to_ascii_lowercase()]);
+
+    let mut reader = csv::Reader::from_reader(csv.as_bytes());
+
+    for (index, row) in reader.deserialize::<FlagRow>().enumerate() {
+        let row = row.with_context(|| anyhow!("Reading entry #{index}"))?;
+        let code = row.iso_3166_1.trim().to_ascii_lowercase();
+
+        if !code.is_empty() {
+            codes.insert(code);
+        }
+    }
+
+    Ok(codes)
+}
+
 /// Build the ISO 639-1 -> ISO 3166-1 flag-code map, keeping only entries whose target country
 /// has a flag asset in `flags_dir`.
 fn flag_map(
     csv: &str,
     flags_dir: &Path,
 ) -> Result<(BTreeMap<String, String>, BTreeMap<String, String>)> {
-    #[derive(Debug, Deserialize)]
-    struct Row {
-        #[serde(rename = "iso-639-3")]
-        iso_639_3: String,
-        #[serde(rename = "iso-639-1", default)]
-        iso_639_1: Option<String>,
-        #[serde(rename = "iso-3166-1")]
-        iso_3166_1: String,
-    }
-
     let mut map1 = BTreeMap::new();
     let mut map3 = BTreeMap::new();
 
     let mut reader = csv::Reader::from_reader(csv.as_bytes());
 
-    for (index, row) in reader.deserialize::<Row>().enumerate() {
+    for (index, row) in reader.deserialize::<FlagRow>().enumerate() {
         let row = row.with_context(|| anyhow!("Reading entry #{index}"))?;
 
         let iso3166_1 = row.iso_3166_1.trim();

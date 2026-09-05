@@ -73,7 +73,7 @@ const ALLOWED: &[(&str, &str)] = &[
 /// live for a reason written here rather than by a rule of their own. Useful
 /// only while it stays short: the class sweep's `written` half already covers
 /// `classes!(…)`, a `class` prop and a `format!`, so a real entry here is set
-/// from JS, drawn by a submodule's own generated stylesheet, or read only by
+/// from JS, drawn by a vendored set's own generated stylesheet, or read only by
 /// `crates/e2e` as a selector.
 const STYLED_ONLY: &[(&str, &str)] = &[];
 

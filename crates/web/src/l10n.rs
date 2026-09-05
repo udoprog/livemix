@@ -403,4 +403,28 @@ mod tests {
         assert_eq!(Locale::from_code("en-US"), Some(Locale::EN_US));
         assert_eq!(Locale::from_code("nope"), None);
     }
+
+    /// **A locale livemix has no flag for draws the UN flag**, rather than an
+    /// `<flag>` with nothing behind it. livemix vendors the flags its defined
+    /// languages resolve to, so this is what a locale added since the last
+    /// `download-icons` looks like — and it is invisible when it regresses,
+    /// which is why it is pinned here.
+    #[test]
+    fn an_unvendored_flag_falls_back_to_the_united_nations() {
+        assert_eq!(Locale::EN_US.flag(), "US");
+
+        for locale in Locale::ALL {
+            assert_ne!(
+                locale.flag(),
+                Locale::UNKNOWN_FLAG,
+                "{locale} is shipped and its flag is not vendored"
+            );
+        }
+
+        let unvendored = Locale::from_iso("eng-AQ").expect("a locale with no vendored flag");
+        assert_eq!(unvendored.flag(), Locale::UNKNOWN_FLAG);
+
+        let unmapped = Locale::from_iso("aaa").expect("a language with no country of its own");
+        assert_eq!(unmapped.flag(), Locale::UNKNOWN_FLAG);
+    }
 }

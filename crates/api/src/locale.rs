@@ -84,19 +84,34 @@ impl Locale {
         }
     }
 
-    /// The flag CSS class to render for this locale (an ISO 3166-1 alpha-2 code
-    /// such as `"US"`). Uses the country's flag when a country is set, otherwise
-    /// the language's own default flag. `None` when no flag is available.
-    pub fn flag(&self) -> Option<&'static str> {
-        if !self.country.is_default() {
-            return self
-                .country
+    /// The flag drawn for a locale livemix has not vendored a flag for: the
+    /// United Nations flag, which reads as "not this one yet" where an empty box
+    /// reads as a hole in the toolbar.
+    ///
+    /// **It is a temporal answer, not a glyph for "unknown country".** livemix
+    /// ships the flags its defined languages resolve to and nothing else, so a
+    /// locale drawing this one is a locale added since the vendored set was last
+    /// refreshed; `cargo run -p tools -- download-icons` fetches it.
+    pub const UNKNOWN_FLAG: &'static str = "UN";
+
+    /// The flag to render for this locale: an ISO 3166-1 alpha-2 code such as
+    /// `"US"`, the country's when a country is set and the language's own
+    /// default otherwise, or [`Locale::UNKNOWN_FLAG`] where neither is vendored.
+    ///
+    /// Both sources are themselves derived from the vendored set — `has_flag`
+    /// and a language's `flag` are written by reading the directory — so what
+    /// this returns is always a flag the stylesheet has a rule for.
+    pub fn flag(&self) -> &'static str {
+        let vendored = if self.country.is_default() {
+            self.language.to_iso().and_then(|l| l.flag)
+        } else {
+            self.country
                 .to_iso()
                 .filter(|c| c.has_flag)
-                .map(|c| c.alpha2);
-        }
+                .map(|c| c.alpha2)
+        };
 
-        self.language.to_iso().and_then(|l| l.flag)
+        vendored.unwrap_or(Self::UNKNOWN_FLAG)
     }
 
     /// Build from a `language[-country]` ISO code (case-insensitive), e.g.

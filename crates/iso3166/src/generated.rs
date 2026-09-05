@@ -262,12 +262,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "AD",
         name: "Andorra",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AE",
         name: "United Arab Emirates",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AF",
@@ -277,12 +277,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "AG",
         name: "Antigua and Barbuda",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AI",
         name: "Anguilla",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AL",
@@ -302,37 +302,37 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "AQ",
         name: "Antarctica",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AR",
         name: "Argentina",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AS",
         name: "American Samoa",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AT",
         name: "Austria",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AU",
         name: "Australia",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AW",
         name: "Aruba",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AX",
         name: "Åland Islands",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "AZ",
@@ -347,7 +347,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "BB",
         name: "Barbados",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BD",
@@ -362,7 +362,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "BF",
         name: "Burkina Faso",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BG",
@@ -372,7 +372,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "BH",
         name: "Bahrain",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BI",
@@ -382,22 +382,22 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "BJ",
         name: "Benin",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BL",
         name: "Saint Barthélemy",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BM",
         name: "Bermuda",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BN",
         name: "Brunei Darussalam",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BO",
@@ -407,17 +407,17 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "BQ",
         name: "Bonaire, Sint Eustatius and Saba",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BR",
         name: "Brazil",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BS",
         name: "Bahamas",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BT",
@@ -427,7 +427,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "BV",
         name: "Bouvet Island",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "BW",
@@ -442,7 +442,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "BZ",
         name: "Belize",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CA",
@@ -452,7 +452,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "CC",
         name: "Cocos (Keeling) Islands",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CD",
@@ -467,7 +467,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "CG",
         name: "Congo",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CH",
@@ -477,22 +477,22 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "CI",
         name: "Côte d'Ivoire",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CK",
         name: "Cook Islands",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CL",
         name: "Chile",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CM",
         name: "Cameroon",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CN",
@@ -502,37 +502,37 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "CO",
         name: "Colombia",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CR",
         name: "Costa Rica",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CU",
         name: "Cuba",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CV",
         name: "Cabo Verde",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CW",
         name: "Curaçao",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CX",
         name: "Christmas Island",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CY",
         name: "Cyprus",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "CZ",
@@ -557,22 +557,22 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "DM",
         name: "Dominica",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "DO",
         name: "Dominican Republic",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "DZ",
         name: "Algeria",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "EC",
         name: "Ecuador",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "EE",
@@ -582,12 +582,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "EG",
         name: "Egypt",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "EH",
         name: "Western Sahara",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "ER",
@@ -617,12 +617,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "FK",
         name: "Falkland Islands (Malvinas)",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "FM",
         name: "Micronesia, Federated States of",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "FO",
@@ -637,7 +637,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "GA",
         name: "Gabon",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GB",
@@ -647,7 +647,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "GD",
         name: "Grenada",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GE",
@@ -657,12 +657,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "GF",
         name: "French Guiana",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GG",
         name: "Guernsey",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GH",
@@ -672,7 +672,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "GI",
         name: "Gibraltar",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GL",
@@ -682,22 +682,22 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "GM",
         name: "Gambia",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GN",
         name: "Guinea",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GP",
         name: "Guadeloupe",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GQ",
         name: "Equatorial Guinea",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GR",
@@ -707,12 +707,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "GS",
         name: "South Georgia and the South Sandwich Islands",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GT",
         name: "Guatemala",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GU",
@@ -722,27 +722,27 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "GW",
         name: "Guinea-Bissau",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "GY",
         name: "Guyana",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "HK",
         name: "Hong Kong",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "HM",
         name: "Heard Island and McDonald Islands",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "HN",
         name: "Honduras",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "HR",
@@ -787,12 +787,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "IO",
         name: "British Indian Ocean Territory",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "IQ",
         name: "Iraq",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "IR",
@@ -812,17 +812,17 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "JE",
         name: "Jersey",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "JM",
         name: "Jamaica",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "JO",
         name: "Jordan",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "JP",
@@ -847,22 +847,22 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "KI",
         name: "Kiribati",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "KM",
         name: "Comoros",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "KN",
         name: "Saint Kitts and Nevis",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "KP",
         name: "Korea, Democratic People's Republic of",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "KR",
@@ -872,12 +872,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "KW",
         name: "Kuwait",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "KY",
         name: "Cayman Islands",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "KZ",
@@ -892,17 +892,17 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "LB",
         name: "Lebanon",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "LC",
         name: "Saint Lucia",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "LI",
         name: "Liechtenstein",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "LK",
@@ -912,7 +912,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "LR",
         name: "Liberia",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "LS",
@@ -937,32 +937,32 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "LY",
         name: "Libya",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MA",
         name: "Morocco",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MC",
         name: "Monaco",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MD",
         name: "Moldova, Republic of",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "ME",
         name: "Montenegro",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MF",
         name: "Saint Martin (French part)",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MG",
@@ -997,27 +997,27 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "MO",
         name: "Macao",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MP",
         name: "Northern Mariana Islands",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MQ",
         name: "Martinique",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MR",
         name: "Mauritania",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MS",
         name: "Montserrat",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MT",
@@ -1027,7 +1027,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "MU",
         name: "Mauritius",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MV",
@@ -1042,7 +1042,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "MX",
         name: "Mexico",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "MY",
@@ -1052,7 +1052,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "MZ",
         name: "Mozambique",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "NA",
@@ -1062,17 +1062,17 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "NC",
         name: "New Caledonia",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "NE",
         name: "Niger",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "NF",
         name: "Norfolk Island",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "NG",
@@ -1082,7 +1082,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "NI",
         name: "Nicaragua",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "NL",
@@ -1107,7 +1107,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "NU",
         name: "Niue",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "NZ",
@@ -1117,12 +1117,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "OM",
         name: "Oman",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "PA",
         name: "Panama",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "PE",
@@ -1157,22 +1157,22 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "PM",
         name: "Saint Pierre and Miquelon",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "PN",
         name: "Pitcairn",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "PR",
         name: "Puerto Rico",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "PS",
         name: "Palestine, State of",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "PT",
@@ -1182,7 +1182,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "PW",
         name: "Palau",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "PY",
@@ -1192,12 +1192,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "QA",
         name: "Qatar",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "RE",
         name: "Réunion",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "RO",
@@ -1227,17 +1227,17 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "SB",
         name: "Solomon Islands",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SC",
         name: "Seychelles",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SD",
         name: "Sudan",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SE",
@@ -1247,12 +1247,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "SG",
         name: "Singapore",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SH",
         name: "Saint Helena, Ascension and Tristan da Cunha",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SI",
@@ -1262,7 +1262,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "SJ",
         name: "Svalbard and Jan Mayen",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SK",
@@ -1272,12 +1272,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "SL",
         name: "Sierra Leone",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SM",
         name: "San Marino",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SN",
@@ -1292,32 +1292,32 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "SR",
         name: "Suriname",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SS",
         name: "South Sudan",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "ST",
         name: "Sao Tome and Principe",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SV",
         name: "El Salvador",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SX",
         name: "Sint Maarten (Dutch part)",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SY",
         name: "Syrian Arab Republic",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "SZ",
@@ -1327,22 +1327,22 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "TC",
         name: "Turks and Caicos Islands",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "TD",
         name: "Chad",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "TF",
         name: "French Southern Territories",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "TG",
         name: "Togo",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "TH",
@@ -1357,12 +1357,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "TK",
         name: "Tokelau",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "TL",
         name: "Timor-Leste",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "TM",
@@ -1372,7 +1372,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "TN",
         name: "Tunisia",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "TO",
@@ -1387,17 +1387,17 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "TT",
         name: "Trinidad and Tobago",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "TV",
         name: "Tuvalu",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "TW",
         name: "Taiwan, Province of China",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "TZ",
@@ -1417,7 +1417,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "UM",
         name: "United States Minor Outlying Islands",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "US",
@@ -1427,7 +1427,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "UY",
         name: "Uruguay",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "UZ",
@@ -1442,22 +1442,22 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "VC",
         name: "Saint Vincent and the Grenadines",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "VE",
         name: "Venezuela, Bolivarian Republic of",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "VG",
         name: "Virgin Islands (British)",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "VI",
         name: "Virgin Islands (U.S.)",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "VN",
@@ -1472,7 +1472,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "WF",
         name: "Wallis and Futuna",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "WS",
@@ -1482,12 +1482,12 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "YE",
         name: "Yemen",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "YT",
         name: "Mayotte",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "ZA",
@@ -1497,7 +1497,7 @@ pub(super) const ENTRIES: &[Country] = &[
     Country {
         alpha2: "ZM",
         name: "Zambia",
-        has_flag: true,
+        has_flag: false,
     },
     Country {
         alpha2: "ZW",
