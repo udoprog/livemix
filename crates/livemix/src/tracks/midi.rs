@@ -194,6 +194,26 @@ fn rank_of(kind: u32, data: &[u8]) -> u8 {
     }
 }
 
+/// **A note as a file can hold it and a reader can find it again.**
+///
+/// A pitch or a channel wider than the bits MIDI has for it is masked, and a
+/// velocity of zero is a release rather than a strike. A note of no length is
+/// the one that bites: its release falls on the frame its own strike does and
+/// sorts before it, so the take reads back with a strike nothing closes and the
+/// note runs to the end. The browser already clamps to a frame in
+/// `piano_roll::Nudge`; this is the same floor on the side that writes the file,
+/// and it is applied to a removal as well so a history step naming an
+/// out-of-range note still finds what was written for it.
+fn playable(note: &api::Note) -> api::Note {
+    api::Note {
+        at: note.at,
+        len: note.len.max(1),
+        channel: note.channel & 0x0f,
+        note: note.note & 0x7f,
+        velocity: note.velocity.clamp(1, 0x7f),
+    }
+}
+
 /// A whole MIDI take, read back. Small enough to hold: a busy minute of playing
 /// is a few thousand messages of three bytes each.
 #[derive(Debug, Default)]
@@ -328,6 +348,8 @@ impl Take {
         let mut removed = Vec::new();
 
         for want in remove {
+            let want = playable(want);
+
             let Some(held) = paired.iter().find(|p| p.note.key() == want.key()) else {
                 continue;
             };
@@ -368,18 +390,21 @@ impl Take {
         }
 
         for note in add {
-            let channel = note.channel & 0x0f;
-            let pitch = note.note & 0x7f;
-            let velocity = note.velocity.clamp(1, 0x7f);
+            let note = playable(note);
 
             entries.push((
                 note.at,
                 1,
                 MIDI_1_0,
-                vec![NOTE_ON | channel, pitch, velocity],
+                vec![NOTE_ON | note.channel, note.note, note.velocity],
             ));
 
-            entries.push((note.end(), 0, MIDI_1_0, vec![NOTE_OFF | channel, pitch, 0]));
+            entries.push((
+                note.end(),
+                0,
+                MIDI_1_0,
+                vec![NOTE_OFF | note.channel, note.note, 0],
+            ));
         }
 
         entries.sort_by_key(|&(frame, rank, _, _)| (frame, rank));
@@ -841,6 +866,37 @@ mod tests {
 
         let (back, _) = after.edited(720, &[moved], &removed);
         assert_eq!(decode(&back).expect("reads").notes(240), was);
+    }
+
+    /// **A note of no length is a note, not a note that never ends.** Its
+    /// release falls on the frame its strike does and sorts before it, so
+    /// reading the file back finds a strike nothing closes and gives it the
+    /// whole take.
+    #[test]
+    fn a_note_of_no_length_still_ends() {
+        let storage = written(&[]);
+        let take = open(&storage, &path()).expect("a take to read");
+
+        let (bytes, _) = take.edited(0, &[], &[note(0, 0, 60, 100)]);
+        let after = decode(&bytes).expect("reads");
+
+        assert_eq!(after.notes(48_000), [note(0, 1, 60, 100)]);
+    }
+
+    /// **A pitch outside the seven bits MIDI has for it is masked the same way
+    /// coming back out as it was going in**, so the history step that names an
+    /// added note still finds it.
+    #[test]
+    fn a_pitch_out_of_range_can_be_taken_back_out() {
+        let storage = written(&[]);
+        let take = open(&storage, &path()).expect("a take to read");
+
+        let asked = note(0, 240, 200, 100);
+        let (bytes, _) = take.edited(0, &[], &[asked]);
+        let after = decode(&bytes).expect("reads");
+
+        let (_, removed) = after.edited(240, &[asked], &[]);
+        assert_eq!(removed, [note(0, 240, 200 & 0x7f, 100)]);
     }
 
     /// **A note re-struck the instant the last one ended is two notes.** The
