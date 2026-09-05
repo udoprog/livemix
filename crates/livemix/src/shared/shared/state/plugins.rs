@@ -246,9 +246,12 @@ impl AtomicPluginLevels {
     }
 }
 
-/// A lock-free meter level for a single target, one per channel.
+/// A lock-free meter level per port of one plugin, one reading per channel.
+/// Both sides: a port is a port, and an input reading nothing is the fastest way
+/// to see that a key was never wired.
 #[derive(Debug)]
 pub struct AtomicPluginMeters {
+    inputs: [AtomicMeter; dsp::MAX_INPUTS],
     outputs: [AtomicMeter; dsp::MAX_OUTPUTS],
 }
 
@@ -256,28 +259,39 @@ impl AtomicPluginMeters {
     /// A fresh set, all silent.
     #[inline]
     pub(crate) fn shared() -> Arc<Self> {
+        let silent = || AtomicMeter {
+            bits: AtomicU64::new(AtomicMeter::pack(MeterLevels::default())),
+            midi: AtomicU32::new(0f32.to_bits()),
+        };
+
         Arc::new(Self {
-            outputs: std::array::from_fn(|_| AtomicMeter {
-                bits: AtomicU64::new(AtomicMeter::pack(MeterLevels::default())),
-                midi: AtomicU32::new(0f32.to_bits()),
-            }),
+            inputs: std::array::from_fn(|_| silent()),
+            outputs: std::array::from_fn(|_| silent()),
         })
     }
 
-    /// The level one output is producing.
+    /// The level one port on one side is carrying.
     #[inline]
-    pub(crate) fn load(&self, output: usize) -> MeterLevels {
-        match self.outputs.get(output) {
+    pub(crate) fn load(&self, side: Direction, index: usize) -> MeterLevels {
+        match self.side(side).get(index) {
             Some(meter) => meter.load(),
             None => MeterLevels::default(),
         }
     }
 
-    /// Store the latest level for one output.
+    /// Store the latest level for one port.
     #[inline]
-    pub(crate) fn store(&self, output: usize, levels: MeterLevels) {
-        if let Some(meter) = self.outputs.get(output) {
+    pub(crate) fn store(&self, side: Direction, index: usize, levels: MeterLevels) {
+        if let Some(meter) = self.side(side).get(index) {
             meter.store(levels);
+        }
+    }
+
+    #[inline]
+    fn side(&self, side: Direction) -> &[AtomicMeter] {
+        match side {
+            Direction::Input => &self.inputs,
+            Direction::Output => &self.outputs,
         }
     }
 }

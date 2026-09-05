@@ -901,6 +901,30 @@ impl Processor {
             .collect::<Vec<_>>();
 
         self.taps.want(rendered.into_iter().chain(watched), routes);
+
+        // The same demand, said to the chains themselves: a plugin nobody is
+        // looking at does not read its own ports.
+        let watching = self.plugin_out_views.values().copied().collect::<Vec<_>>();
+
+        let looking = |host: ChainHost| {
+            let watching = &watching;
+            move |id: PluginId| watching.iter().any(|&(h, p)| h == host && p == id)
+        };
+
+        for port in self.inputs.iter_mut() {
+            let host = ChainHost::Port { id: port.id };
+            port.inserts.set_metered(looking(host));
+        }
+
+        for port in self.outputs.iter_mut() {
+            let host = ChainHost::Port { id: port.id };
+            port.inserts.set_metered(looking(host));
+        }
+
+        for bus in self.buses.iter_mut() {
+            let host = ChainHost::Bus { id: bus.id };
+            bus.inserts.set_metered(looking(host));
+        }
     }
 
     /// Say which plugin one rendered view is reading the outputs of, and render

@@ -28,6 +28,11 @@ struct Slot {
     keys: Vec<PluginKey>,
     ports: ChainPorts,
     width: PluginWidth,
+    /// **Whether anything is looking at this plugin's ports.** A meter nobody
+    /// can see is a peak scan per port per block for nothing, so the reading is
+    /// taken only while an editor is open on it -- the same demand that decides
+    /// which of its outputs are rendered at all.
+    metered: bool,
     /// The block the plugin works when it is not working the strip's own: its
     /// own width, provisioned here on the control plane because the audio thread
     /// cannot allocate one.
@@ -37,7 +42,7 @@ struct Slot {
     configured: bool,
     rate: f32,
     levels: Arc<AtomicPluginLevels>,
-    meters: [[PeakMeter; MAX_CHANNELS]; dsp::MAX_OUTPUTS],
+    meters: Meters,
     meter_cells: Arc<AtomicPluginMeters>,
     spectrum_cell: Arc<AtomicSpectrum>,
     spectrum: Option<SpectrumTap>,
@@ -65,6 +70,7 @@ impl Slot {
             keys,
             ports,
             width,
+            metered: false,
             work: Scratch::preallocated(),
             taps,
             engaged: GainSmoother::new(if enabled { 1.0 } else { 0.0 }),
@@ -73,7 +79,7 @@ impl Slot {
             configured: false,
             rate: 0.0,
             levels,
-            meters: [[PeakMeter::default(); MAX_CHANNELS]; dsp::MAX_OUTPUTS],
+            meters: Meters::default(),
             meter_cells,
             spectrum_cell,
             spectrum: None,
@@ -125,6 +131,103 @@ impl Slot {
     }
 }
 
+/// **A peak meter per channel of every port a plugin has, both sides.** A port
+/// is a port: an input reads what reaches it and an output reads what leaves,
+/// and the editor draws both the same way.
+struct Meters {
+    inputs: [[PeakMeter; MAX_CHANNELS]; dsp::MAX_INPUTS],
+    outputs: [[PeakMeter; MAX_CHANNELS]; dsp::MAX_OUTPUTS],
+}
+
+impl Default for Meters {
+    fn default() -> Self {
+        Self {
+            inputs: [[PeakMeter::default(); MAX_CHANNELS]; dsp::MAX_INPUTS],
+            outputs: [[PeakMeter::default(); MAX_CHANNELS]; dsp::MAX_OUTPUTS],
+        }
+    }
+}
+
+impl Meters {
+    /// Let every reading fall by one cycle's worth.
+    fn decay_by(&mut self, decay: f32) {
+        for port in self.inputs.iter_mut().chain(self.outputs.iter_mut()) {
+            for meter in port {
+                meter.decay_by(decay);
+            }
+        }
+    }
+
+    /// Take the peak of every channel of one port.
+    fn read(&mut self, side: Direction, index: usize, blocks: &Blocks<'_>) {
+        let Some(port) = self.port(side, index) else {
+            return;
+        };
+
+        for channel in 0..blocks.channels().min(MAX_CHANNELS) {
+            let Some(block) = blocks.get(channel) else {
+                continue;
+            };
+
+            port[channel].attack(math::peak_abs(block));
+        }
+    }
+
+    /// The same, for a signal a plugin only listens to.
+    fn read_signal(&mut self, side: Direction, index: usize, signal: &super::Signal<'_>) {
+        let Some(port) = self.port(side, index) else {
+            return;
+        };
+
+        for channel in 0..signal.channels().min(MAX_CHANNELS) {
+            let Some(block) = signal.get(channel) else {
+                continue;
+            };
+
+            port[channel].attack(math::peak_abs(block));
+        }
+    }
+
+    /// **What a detector input is carrying.** Its own signal where it is keyed
+    /// off somewhere, and the block the chain is feeding the plugin where it is
+    /// not -- which is what *its own input* has always meant.
+    fn read_aux(&mut self, index: usize, aux: &Aux<'_>, chain: &Blocks<'_>) {
+        match aux.signal(index) {
+            Some(signal) => self.read_signal(Direction::Input, index, &signal),
+            None => self.read(Direction::Input, index, chain),
+        }
+    }
+
+    /// What one port's channels are reading now.
+    fn levels(&self, side: Direction, index: usize) -> api::MeterLevels {
+        let Some(port) = self.side(side).get(index) else {
+            return api::MeterLevels::default();
+        };
+
+        api::MeterLevels {
+            left: port[0].level(),
+            right: port[1].level(),
+            midi: 0.0,
+        }
+    }
+
+    #[inline]
+    fn side(&self, side: Direction) -> &[[PeakMeter; MAX_CHANNELS]] {
+        match side {
+            Direction::Input => &self.inputs,
+            Direction::Output => &self.outputs,
+        }
+    }
+
+    #[inline]
+    fn port(&mut self, side: Direction, index: usize) -> Option<&mut [PeakMeter; MAX_CHANNELS]> {
+        match side {
+            Direction::Input => self.inputs.get_mut(index),
+            Direction::Output => self.outputs.get_mut(index),
+        }
+    }
+}
+
 /// **What one slot does to the block it has been handed**, which is the same
 /// whether that block is the strip's own or a scratch of the plugin's own width.
 /// A free function rather than a method because the scratch is a field of the
@@ -132,7 +235,7 @@ impl Slot {
 #[allow(clippy::too_many_arguments)]
 fn run(
     plugin: &mut dyn Plugin,
-    meters: &mut [[PeakMeter; MAX_CHANNELS]; dsp::MAX_OUTPUTS],
+    meters: &mut Meters,
     tap: Option<&mut SpectrumTap>,
     work: &mut Blocks<'_>,
     aux: &Aux<'_>,
@@ -161,13 +264,7 @@ fn run(
         }
     }
 
-    for channel in 0..work.channels().min(MAX_CHANNELS) {
-        let Some(block) = work.get(channel) else {
-            continue;
-        };
-
-        meters[dsp::OUTPUT_MAIN][channel].attack(math::peak_abs(block));
-    }
+    meters.read(Direction::Output, dsp::OUTPUT_MAIN, work);
 }
 
 /// An ordered run of plugins at one insertion point.
@@ -187,11 +284,7 @@ impl Chain {
             slot.advance(ctx, cycle_nanos, alpha);
             active |= slot.engaged();
 
-            for output in &mut slot.meters {
-                for meter in output {
-                    meter.decay_by(decay);
-                }
-            }
+            slot.meters.decay_by(decay);
 
             if let Some(tap) = &mut slot.spectrum {
                 tap.begin_cycle();
@@ -212,6 +305,16 @@ impl Chain {
                 (true, false) => slot.spectrum = None,
                 _ => {}
             }
+        }
+    }
+
+    /// **Say which plugins anything is drawing the ports of.** A meter nobody
+    /// can see is a peak scan per port per block for nothing, so the reading is
+    /// taken only while an editor is open on the plugin -- the same demand that
+    /// decides which of its outputs are rendered at all.
+    pub(crate) fn set_metered(&mut self, wanted: impl Fn(PluginId) -> bool) {
+        for slot in &mut self.slots {
+            slot.metered = wanted(slot.id);
         }
     }
 
@@ -290,20 +393,12 @@ impl Chain {
         not(any(test, feature = "bench")),
         expect(dead_code, reason = "read by the mixer's test rig alone")
     )]
-    pub(crate) fn plugin_meter(&self, output: u8) -> api::MeterLevels {
+    pub(crate) fn plugin_meter(&self, side: Direction, index: u8) -> api::MeterLevels {
         let Some(slot) = self.slots.first() else {
             return api::MeterLevels::default();
         };
 
-        let Some(meters) = slot.meters.get(output as usize) else {
-            return api::MeterLevels::default();
-        };
-
-        api::MeterLevels {
-            left: meters[0].level(),
-            right: meters[1].level(),
-            midi: 0.0,
-        }
+        slot.meters.levels(side, index as usize)
     }
 
     /// Every output of this chain's plugins that is delivered to a port.
@@ -382,8 +477,14 @@ impl Chain {
 
             let mut levels = Levels::default();
             let ports = slot.ports;
+            let metered = slot.metered;
 
             if straight {
+                if metered {
+                    slot.meters.read(Direction::Input, dsp::INPUT_AUDIO, audio);
+                    slot.meters.read_aux(dsp::INPUT_KEY, &aux, audio);
+                }
+
                 let Slot {
                     plugin,
                     meters,
@@ -422,6 +523,11 @@ impl Chain {
                     }
                     (false, Some(signal)) => scratch.take_signal(&signal),
                     (false, None) => scratch.silence(),
+                }
+
+                if metered {
+                    meters.read(Direction::Input, dsp::INPUT_AUDIO, &scratch);
+                    meters.read_aux(dsp::INPUT_KEY, &aux, &scratch);
                 }
 
                 run(
@@ -485,27 +591,23 @@ impl Chain {
                 }
             }
 
+            // An output that is rendered at all is rendered because something
+            // asked, so reading it costs a scan over a block that already
+            // exists. See `Taps::want`.
             for output in dsp::OUTPUT_MAIN + 1..dsp::MAX_OUTPUTS {
                 if let Some(blocks) = outs.get(output) {
-                    for channel in 0..blocks.channels().min(MAX_CHANNELS) {
-                        let Some(block) = blocks.get(channel) else {
-                            continue;
-                        };
-
-                        slot.meters[output][channel].attack(math::peak_abs(block));
-                    }
+                    slot.meters.read(Direction::Output, output, blocks);
                 }
             }
 
-            for output in 0..dsp::MAX_OUTPUTS {
-                slot.meter_cells.store(
-                    output,
-                    api::MeterLevels {
-                        left: slot.meters[output][0].level(),
-                        right: slot.meters[output][1].level(),
-                        midi: 0.0,
-                    },
-                );
+            for (side, count) in [
+                (Direction::Input, dsp::MAX_INPUTS),
+                (Direction::Output, dsp::MAX_OUTPUTS),
+            ] {
+                for index in 0..count {
+                    slot.meter_cells
+                        .store(side, index, slot.meters.levels(side, index));
+                }
             }
 
             if let Some((input, output)) = levels.audio() {
@@ -700,6 +802,13 @@ impl Inserts {
     pub(crate) fn set_taps(&mut self, wanted: impl Fn(PluginId) -> bool + Copy) {
         self.pre.set_taps(wanted);
         self.post.set_taps(wanted);
+    }
+
+    /// Say which plugins across both chains anything is drawing the ports of.
+    #[inline]
+    pub(crate) fn set_metered(&mut self, wanted: impl Fn(PluginId) -> bool + Copy) {
+        self.pre.set_metered(wanted);
+        self.post.set_metered(wanted);
     }
 
     /// Advance both chains' banks over a cycle that fed them nothing.

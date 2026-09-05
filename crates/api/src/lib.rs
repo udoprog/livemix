@@ -1345,6 +1345,12 @@ pub enum SampleTarget {
         id: PluginId,
         output: u8,
     },
+    #[musli(Text, name = "plugin-in")]
+    PluginIn {
+        host: ChainHost,
+        id: PluginId,
+        input: u8,
+    },
 }
 
 impl SampleTarget {
@@ -1352,7 +1358,9 @@ impl SampleTarget {
     #[inline]
     pub fn tap(self, insertion: Insertion) -> Insertion {
         match self {
-            SampleTarget::Plugin { .. } | SampleTarget::PluginOut { .. } => Insertion::Unknown,
+            SampleTarget::Plugin { .. }
+            | SampleTarget::PluginOut { .. }
+            | SampleTarget::PluginIn { .. } => Insertion::Unknown,
             _ => insertion,
         }
     }

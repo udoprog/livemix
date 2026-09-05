@@ -765,7 +765,9 @@ impl Component for Rta {
                     SampleTarget::BusInput { bus, port } => {
                         self.global.set_bus_input_analyze(bus, port, false)
                     }
-                    SampleTarget::Plugin { .. } | SampleTarget::PluginOut { .. } => {}
+                    SampleTarget::Plugin { .. }
+                    | SampleTarget::PluginOut { .. }
+                    | SampleTarget::PluginIn { .. } => {}
                 }
 
                 return false;
@@ -1643,13 +1645,15 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue 
             port.map(|port| AttrValue::from(format!("{bus}: {port}")))
                 .unwrap_or(bus)
         }
-        SampleTarget::Plugin { host, id } | SampleTarget::PluginOut { host, id, .. } => global
+        SampleTarget::Plugin { host, id }
+        | SampleTarget::PluginOut { host, id, .. }
+        | SampleTarget::PluginIn { host, id, .. } => global
             .plugins()
             .borrow()
             .chain(host)
             .iter()
             .find(|p| p.id == id)
-            .map(|p| AttrValue::from(p.kind.label()))
+            .map(|p| AttrValue::from(p.title().to_owned()))
             .unwrap_or_else(|| l10n.text("rta-unnamed-plugin")),
     }
 }

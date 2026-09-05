@@ -434,6 +434,20 @@ output is in that set: what the chain carries away is a *sum* now, so the block
 the plugin worked in place is no longer the main output's own reading. The
 frontend's one door is `components::PluginOutsWatch`.
 
+**A port is a port, so both sides carry a meter** — `api::SampleTarget::PluginIn`
+beside `PluginOut`, a bank per side in `AtomicPluginMeters`, and the editor draws
+each through the same `Channel` every other port on the desk is drawn through.
+**The two sides are gated differently, and the reason is which readings already
+exist.** An output that is rendered at all is rendered *because something asked*,
+so reading it is a scan over a block that is in hand either way — routed or
+watched, exactly as `an_effects_outputs_read_what_they_are_producing` and
+`a_watched_output_reads_without_being_routed` pin it. Nothing but the editor ever
+wants an *input's* reading, so that scan is taken only while a view is open on
+the plugin (`Chain::set_metered`, off the same `plugin_out_views` demand). Gating
+the outputs on the view as well looks tidier and is wrong: it silences the meter
+of an output that is being delivered somewhere, which is what the first of those
+two tests caught.
+
 **Which of a plugin's own ports the chain runs through is a mask per side**
 (`api::ChainPorts`, `ConfigField::ChainIn` / `ChainOut` in `PLUGIN_ROW`,
 `api::SetPluginChainPortRequest`; one switch per port, togglable in the routing

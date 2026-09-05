@@ -795,8 +795,11 @@ impl Plugins {
 
         let open = link.callback(move |()| Msg::ShowPortRoutes(id, side));
 
+        // A port is a port: both sides carry a meter, and both read it the same
+        // way. What is rendered for them is asked for by `PluginOutsWatch`
+        // below, so nothing is measured while this editor is shut.
         let source = match side {
-            Direction::Input => SampleSource::None,
+            Direction::Input => SampleSource::PluginIn(host, id, port),
             Direction::Output => SampleSource::PluginOut(host, id, port),
         };
 

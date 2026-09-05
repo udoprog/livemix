@@ -411,6 +411,16 @@ impl<'a> Aux<'a> {
     pub(crate) fn get(&self, input: usize) -> Control<'a> {
         self.inputs.get(input).copied().unwrap_or_default()
     }
+
+    /// The signal feeding one input from somewhere other than the chain, where
+    /// it is fed from somewhere else at all.
+    #[inline]
+    pub(crate) fn signal(&self, input: usize) -> Option<Signal<'a>> {
+        match self.get(input) {
+            Control::External(signal) => Some(signal),
+            Control::Internal => None,
+        }
+    }
 }
 
 /// Where a plugin's outputs go this cycle, beyond the block it is processing.

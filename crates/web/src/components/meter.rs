@@ -107,6 +107,7 @@ pub(crate) enum SampleSource {
     BusInput(BusId, PortId),
     Bus(BusId),
     PluginOut(ChainHost, PluginId, u8),
+    PluginIn(ChainHost, PluginId, u8),
 }
 
 impl SampleSource {
@@ -120,6 +121,9 @@ impl SampleSource {
             SampleSource::Bus(id) => Some(SampleTarget::Bus { id }),
             SampleSource::PluginOut(host, id, output) => {
                 Some(SampleTarget::PluginOut { host, id, output })
+            }
+            SampleSource::PluginIn(host, id, input) => {
+                Some(SampleTarget::PluginIn { host, id, input })
             }
         }
     }

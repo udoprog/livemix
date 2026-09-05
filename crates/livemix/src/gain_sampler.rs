@@ -69,14 +69,27 @@ impl GainSampler {
 
             for (&host, chain) in plugins.iter() {
                 for plugin in chain {
-                    for output in 0..dsp::descriptor(plugin.kind).outputs.len() {
+                    let descriptor = dsp::descriptor(plugin.kind);
+
+                    for input in 0..descriptor.inputs.len() {
+                        self.samples.push((
+                            SampleTarget::PluginIn {
+                                host,
+                                id: plugin.id,
+                                input: input as u8,
+                            },
+                            plugin.meters.load(api::Direction::Input, input),
+                        ));
+                    }
+
+                    for output in 0..descriptor.outputs.len() {
                         self.samples.push((
                             SampleTarget::PluginOut {
                                 host,
                                 id: plugin.id,
                                 output: output as u8,
                             },
-                            plugin.meters.load(output),
+                            plugin.meters.load(api::Direction::Output, output),
                         ));
                     }
                 }

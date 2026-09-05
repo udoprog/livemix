@@ -1045,6 +1045,11 @@ impl Rig {
     /// What one of the attached plugin's outputs last published, which is what
     /// the routing matrix draws beside that output's name.
     pub fn plugin_meter(&self, output: u8) -> MeterLevels {
+        self.plugin_port_meter(api::Direction::Output, output)
+    }
+
+    /// What one of the attached plugin's ports is reading, either side.
+    pub fn plugin_port_meter(&self, side: api::Direction, index: u8) -> MeterLevels {
         let Some((target, ..)) = self.attached.as_ref() else {
             panic!("nothing has been attached to meter");
         };
@@ -1055,7 +1060,7 @@ impl Rig {
             Target::Output(i) => &self.mixer.outputs[self.outputs[*i].slot].inserts,
         };
 
-        inserts.pre.plugin_meter(output)
+        inserts.pre.plugin_meter(side, index)
     }
 
     /// The spectrum this target last published, as magnitudes per band, along

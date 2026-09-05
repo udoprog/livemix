@@ -1,7 +1,7 @@
 //! Cycle-level tests: a whole `process` call driven over a synthetic transport,
 //! asserting on the samples that actually come out.
 
-use api::{ChannelMap, Insertion, Kind, SoloRouting};
+use api::{ChannelMap, Direction, Insertion, Kind, SoloRouting};
 
 use crate::shared::State;
 
@@ -2011,6 +2011,57 @@ fn an_effects_outputs_read_what_they_are_producing() {
     );
 
     assert_eq!(rig.plugin_meter(dsp::OUTPUT_WET as u8).left, 0.0);
+}
+
+/// **A plugin's inputs read too, and only while somebody is looking.** An input
+/// is a port like any other and the editor draws a meter beside it — but unlike
+/// an output, nothing else ever needs the reading, so taking it is a scan per
+/// port per block that a shut window would be paying for nothing.
+#[test]
+fn an_effects_inputs_read_while_they_are_watched() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.tap_builtin(
+        Target::Input(0),
+        PluginKind::Reverb,
+        plugin_settings(&[("mix", 100.0)]),
+        dsp::OUTPUT_MAIN as u8,
+        [],
+    );
+
+    rig.feed(0, &ramp_block(64));
+    settle(&mut rig);
+
+    assert_eq!(
+        rig.plugin_port_meter(Direction::Input, dsp::INPUT_AUDIO as u8)
+            .left,
+        0.0,
+        "an input read while nothing was drawing it"
+    );
+
+    rig.watch_attached_outputs(true);
+    rig.feed(0, &ramp_block(64));
+    settle(&mut rig);
+
+    assert!(
+        (rig.plugin_port_meter(Direction::Input, dsp::INPUT_AUDIO as u8)
+            .left
+            - 1.0)
+            .abs()
+            < 0.01,
+        "a watched input read {} rather than the block it was handed",
+        rig.plugin_port_meter(Direction::Input, dsp::INPUT_AUDIO as u8)
+            .left
+    );
 }
 
 /// An output nothing routes still reads while something is watching it.
