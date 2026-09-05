@@ -49,24 +49,6 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
-**Every one of those frames is the light theme** - headless Firefox renders
-`prefers-color-scheme: light` and no e2e test sets `data-theme`. So anything
-below that talks about dark comes from the token values and not from a picture,
-and **the dark theme has never been looked at**. Forcing `data-theme` for one run
-would close that cheaply, and the worker on the first item was told to do it.
-
-- [ ] **Colour says the wrong thing.** *Claimed 2026-09-05*, and a box here
-  says landed, not claimed. Six spellings of
-  "on", with raw `$primary-color` on the view filters that are on all show while
-  mute and solo get `block-variant`'s 30%; `--meter-unlit-color` translucent, so
-  every meter ghosts its own green-amber-red ramp at silence; `Style::of_hue`'s
-  0.72 saturation over an unreserved hue wheel, so a strip's name band is louder
-  than its own meter and seeded bands land on the record red; three rules putting
-  red where nothing is wrong (`.transfer-level-prominent`, `fader-thumb::after`'s
-  hardcoded `#f63d3d`, `.tracks-playhead`); and `.member-token`'s
-  `$light-text-color` on saturated fills, ~2.2:1 in dark and the only place that
-  pattern is broken.
-
 - [ ] **Geometry and the type scale.** All measured, none claimed.
   - `strip > .strip-row[data-grow='fader']` is `flex: 0 1 $fader-height`, so
     **spare height goes to an empty plugin chain and never to the fader** -
@@ -198,7 +180,7 @@ away is what a rebinding does.
 
 **The four defects the adversarial review found here landed 2026-09-05**
 (`b8df3dcd`, `98348d37`, `40a58c19`, `20c2da86`), each reproduced with a failing
-test first. Two things came out of the fixing that are not yet done.
+test first. One thing came out of the fixing that is not yet done.
 
 Worth keeping from that round, because it is the reason the tests are worth
 their space: the fourth defect - a ring-full rewinding `read_to` - was expected
@@ -207,18 +189,6 @@ narrowed the duplicate to one boundary frame and fixing the mute removed the
 backlog that would trigger it, but the residual was still a note-on written
 twice with one note-off to its name. It took 16,000 messages in one window to
 show, and it showed.
-
-- [ ] **`play_events` merges takes by frame but not by rank.** The window is
-  sorted `sort_by_key(|s| s.frame)`. The sort is stable, so within one frame the
-  takes keep the order `play` walked them in - which is the right answer for a
-  punch-in, where the earlier take's release precedes the later take's strike,
-  and **the wrong one when the later take is what releases**, giving on-then-off.
-  `midi::rank_of` already spells the rule and is private. Make it `pub(crate)`,
-  carry a `rank` on `store::Span`, sort by `(frame, rank)`. One line each side.
-  **Left undone deliberately**: `midi.rs` was another worker's file that day, and
-  reaching into it would have put two hands in one file to save a rebase. **That
-  worker is finished and the file is free**, so this is now a small item with
-  nothing in front of it.
 
 - [ ] **A MIDI input port's channel buffer is routed as audio.** Every audio
   guard downstream of an input port tests the *destination's*
