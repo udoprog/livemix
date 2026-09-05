@@ -13,6 +13,17 @@ pub(crate) fn name_length(name: &str) -> AttrValue {
     AttrValue::from(format!("--name-len: {}", name.width().max(1)))
 }
 
+/// Which side of a stereo pair a channel is, in the short form a label or a
+/// column head has room for. A channel with no pair to be a side of is M, and
+/// that is the only answer it gets anywhere.
+pub(crate) fn channel_side(channel: usize, width: usize) -> &'static str {
+    match width {
+        0..=1 => "M",
+        _ if channel == 0 => "L",
+        _ => "R",
+    }
+}
+
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct ChannelProps {
     #[prop_or_default]

@@ -216,16 +216,6 @@ impl Bus {
         }
     }
 
-    /// The label for one channel of this bus: the side alone, since wherever a
-    /// bus is read a channel at a time it is named once over the run of them.
-    pub(crate) fn channel_side(&self, channel: usize) -> String {
-        if !self.kind.is_stereo() {
-            return self.name.clone();
-        }
-
-        if channel == 0 { "L" } else { "R" }.to_owned()
-    }
-
     /// The assignments an input link shows in the routing matrix: what it
     /// actually delivers, or nothing at all when it is disabled.
     pub(crate) fn input_delivery(&self, from: &Port) -> ChannelMap {
@@ -598,16 +588,6 @@ impl Port {
     pub(crate) fn absent_channel_label(&self, channel: usize) -> String {
         let side = if channel == 0 { "L" } else { "R" };
         format!("{} {side}", self.name)
-    }
-
-    /// The label one channel wears where the port is already named beside it:
-    /// the side alone, since the name is standing over the pair.
-    pub(crate) fn channel_side(&self, channel: usize) -> String {
-        if !self.kind.is_stereo() {
-            return self.name.clone();
-        }
-
-        if channel == 0 { "L" } else { "R" }.to_owned()
     }
 
     /// The channels of this port, as indices.

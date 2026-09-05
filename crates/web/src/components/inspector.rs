@@ -10,7 +10,7 @@ use web_sys::{Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Note, Swatch, Switch, col, form};
+use crate::components::{Note, Swatch, Switch, channel_side, col, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
@@ -450,7 +450,7 @@ impl Inspector {
                                 {onclick}
                             >
                                 <span class="fill">
-                                    {port.channel_side(channel as usize)}
+                                    {channel_side(channel as usize, port.kind.channels())}
                                 </span>
                                 {mark}
                             </MenuItem>

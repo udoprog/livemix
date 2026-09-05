@@ -11,7 +11,7 @@ use yew::prelude::*;
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
     Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch, SampleSource,
-    Select, Slider, Switch, TapSelect, TextInput, Toggle, plugin_curve, row_with,
+    Select, Slider, Switch, TapSelect, TextInput, Toggle, channel_side, plugin_curve, row_with,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -42,15 +42,6 @@ fn voice_amount(selected: usize) -> &'static str {
         voice::RADIO => "fx-voice-drive",
         voice::UNDERWATER | voice::ALIEN => "fx-voice-sweep",
         _ => "fx-voice-amount",
-    }
-}
-
-/// Which side of a pair a channel is, where there is a pair to be a side of.
-fn side_name(channel: usize, width: usize) -> String {
-    match width {
-        0..=1 => "M".to_owned(),
-        _ if channel == 0 => "L".to_owned(),
-        _ => "R".to_owned(),
     }
 }
 
@@ -873,7 +864,7 @@ impl Plugins {
         let heads = (0..widths.1).map(|to| {
             html! {
                 <span class="plugin-chain-head" key={format!("to:{to}")}>
-                    {side_name(to, widths.1)}
+                    {channel_side(to, widths.1)}
                 </span>
             }
         });
@@ -881,7 +872,7 @@ impl Plugins {
         let rows = (0..widths.0).flat_map(move |from| {
             let head = html! {
                 <span class="plugin-chain-head" key={format!("from:{from}")}>
-                    {side_name(from, widths.0)}
+                    {channel_side(from, widths.0)}
                 </span>
             };
 
@@ -889,8 +880,8 @@ impl Plugins {
                 let title = AttrValue::from(self.l10n.msg(
                     "fx-chain-cross",
                     &args([
-                        ("from", side_name(from, widths.0)),
-                        ("to", side_name(to, widths.1)),
+                        ("from", channel_side(from, widths.0)),
+                        ("to", channel_side(to, widths.1)),
                     ]),
                 ));
 

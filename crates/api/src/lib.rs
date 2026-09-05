@@ -1648,9 +1648,10 @@ impl Direction {
         }
     }
 
-    /// Basis to use for port name.
+    /// Basis to use for port name, and the word the surface writes when it says
+    /// which side of a plugin a port is on.
     #[inline]
-    pub fn port_name(&self) -> &'static str {
+    pub fn port_name(self) -> &'static str {
         match self {
             Direction::Input => "input",
             Direction::Output => "output",

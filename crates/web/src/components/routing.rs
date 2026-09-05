@@ -15,7 +15,7 @@ use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
     ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, PluginOutsWatch,
-    SampleSource, Toggle, controllers, nodes, plugin_icon,
+    SampleSource, Toggle, channel_side, controllers, nodes, plugin_icon,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -506,14 +506,6 @@ fn published_name(global: &Global, row: Endpoints) -> Option<String> {
     Some(nodes.get(&id)?.name()?.to_owned())
 }
 
-/// **Which side of the desk a port line stands for**, written on the cell.
-fn side_name(side: Direction) -> &'static str {
-    match side {
-        Direction::Input => "input",
-        Direction::Output => "output",
-    }
-}
-
 /// The room a press leaves on a line that does not carry one: a run's menu is
 /// on its head, and an effect's line beside it does carry one, so a cell without
 /// the room is a different shape from its neighbour.
@@ -579,23 +571,6 @@ struct Effect {
     ports: ChainPorts,
     enabled: bool,
     post_fader: bool,
-}
-
-impl Effect {
-    /// Which side of the effect a channel is, or the effect itself where it
-    /// carries only one.
-    fn side(&self, channel: usize) -> String {
-        if self.width < 2 {
-            return self.name.clone();
-        }
-
-        side_of(channel).to_owned()
-    }
-}
-
-/// Which side of a stereo pair a channel is.
-fn side_of(channel: usize) -> &'static str {
-    if channel == 0 { "L" } else { "R" }
 }
 
 /// What one of an effect's outputs actually delivers into one destination.
@@ -1651,7 +1626,6 @@ impl Routing {
                     port.kind,
                     port.signal,
                     controllers::is_connected(&self.global, port.id),
-                    |channel| port.channel_side(channel),
                     SampleSource::Port(port.id),
                     Some(direction),
                 )
@@ -1692,7 +1666,6 @@ impl Routing {
                     bus.kind,
                     bus.signal,
                     false,
-                    |channel| bus.channel_side(channel),
                     SampleSource::Bus(bus.id),
                     None,
                 )
@@ -1844,7 +1817,6 @@ impl Routing {
         kind: Kind,
         signal: Signal,
         control: bool,
-        named: impl Fn(usize) -> String,
         source: SampleSource,
         side: Option<Direction>,
     ) -> Vec<Line> {
@@ -1885,7 +1857,7 @@ impl Routing {
                 width,
                 signal,
                 control,
-                label: named(channel),
+                label: channel_side(channel, width).to_owned(),
                 source,
                 slot: None,
             })
@@ -1983,7 +1955,7 @@ impl Routing {
                 signal: Signal::Audio,
                 control: false,
                 label: match opened {
-                    true => format!("{label} {}", side_of(channel)),
+                    true => format!("{label} {}", channel_side(channel, width)),
                     false => label.to_string(),
                 },
                 source: SampleSource::None,
@@ -1999,7 +1971,7 @@ impl Routing {
         let side = axis.desk().opposite();
 
         let named = |label: &str, channel: Option<usize>| match channel {
-            Some(channel) => format!("{label} {}", effect.side(channel)),
+            Some(channel) => format!("{label} {}", channel_side(channel, effect.width)),
             None => label.to_owned(),
         };
 
@@ -2288,7 +2260,7 @@ impl Routing {
                 data-slot="head"
                 data-axis={axis.test()}
                 data-kind={run.kind.test()}
-                data-side={run.lines.first().and_then(|line| line.side).map(side_name)}
+                data-side={run.lines.first().and_then(|line| line.side).map(Direction::port_name)}
             >
                 {self.head_icon(run, axis)}
 
@@ -2379,7 +2351,7 @@ impl Routing {
                 data-slot="line"
                 data-axis={axis.test()}
                 data-kind={self.line_kind(run, line)}
-                data-side={line.side.map(side_name)}
+                data-side={line.side.map(Direction::port_name)}
                 data-node={self.node_name(run)}
             >
                 if let Some(slot) = line.slot {
@@ -2438,7 +2410,7 @@ impl Routing {
                 {style}
                 data-test="routing-actions"
                 data-axis={axis.test()}
-                data-side={run.lines.first().and_then(|line| line.side).map(side_name)}
+                data-side={run.lines.first().and_then(|line| line.side).map(Direction::port_name)}
                 data-kind={run.kind.test()}
             >
                 <div class={classes!(
