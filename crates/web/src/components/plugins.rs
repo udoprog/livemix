@@ -567,9 +567,10 @@ impl Plugins {
                 }
             }
             PluginKind::Pitch => {
-                // An interval and a frequency shift are two different questions
-                // over the same output, so the shifter offers whichever pair the
-                // mode reads and never all three.
+                // Three modes over one output, asking two different questions:
+                // an interval, spelled either way, or a shift in hertz. The
+                // shifter offers whichever controls the mode reads and never all
+                // of them.
                 let interval = plugin.count_at(pitch::MODE).max(0) as usize == pitch::TWELVE_TET;
 
                 let controls = plugin

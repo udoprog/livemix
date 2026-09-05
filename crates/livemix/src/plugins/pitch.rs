@@ -1,11 +1,13 @@
-//! A pitch shifter, asked two ways.
+//! A pitch shifter, asked three ways.
 //!
-//! In `12-TET` the shift is an interval: every partial is multiplied by one
-//! ratio, so what goes in comes back out a musical distance away. In `Frequency`
-//! the shift is a number of hertz *added* to every partial, which is a different
-//! construction and a different sound -- the partials no longer stand in whole
-//! ratios to one another, so a voice stops being a voice and starts being a
-//! bell. See [`dsp::descriptor::pitch::MODES`].
+//! `12-TET` and `Hertz` are one operation and two questions: every partial is
+//! multiplied by one ratio, so what goes in comes back out a musical distance
+//! away, and the distance is spelled either as an interval or as a number of
+//! hertz against whatever is playing. `Frequency` is a different operation --
+//! the hertz are *added* to every partial rather than multiplied through, so the
+//! partials no longer stand in whole ratios to one another and a voice stops
+//! being a voice and starts being a bell. See
+//! [`dsp::descriptor::pitch::MODES`].
 
 use std::collections::BTreeMap;
 
@@ -41,11 +43,15 @@ impl Default for Config {
     }
 }
 
-/// **What the wet path is doing about a mode that changed.** The two modes are
-/// unrelated signal paths, so taking up the other one is a dip rather than a
-/// splice: the wet output falls to silence, the paths are cleared and the new
-/// mode adopted, and it rises again. The same arrangement the voice changer uses
-/// for the same reason.
+/// **What the wet path is doing about a mode that changed.** The delay line and
+/// the all-pass pair are unrelated signal paths, so crossing between them is a
+/// dip rather than a splice: the wet output falls to silence, the paths are
+/// cleared and the new mode adopted, and it rises again. The same arrangement
+/// the voice changer uses for the same reason.
+///
+/// Moving between two modes on the *same* path -- `12-TET` and `Hertz`, which
+/// are one question asked two ways -- is not a swap at all. Only the ratio the
+/// delay line is handed changes, and that is the thing it is built to be handed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Swap {
     Settled,
@@ -88,11 +94,16 @@ impl Default for Pitch {
 }
 
 impl Pitch {
-    /// The ratio the interval asks for, which is the same call the editor's
-    /// reading is written from.
+    /// **The ratio the delay line is handed**, which the two harmonic modes
+    /// spell differently and resolve to the same number. `playing` rather than
+    /// the configured mode, because a swap takes the other one up part-way
+    /// through a block.
     #[inline]
-    fn ratio(&self) -> f32 {
-        param::ratio_of(self.config.notes, self.config.cents)
+    fn ratio(&self, fundamental: Option<f32>) -> f32 {
+        match self.playing {
+            param::HERTZ => param::ratio_from_hz(self.config.shift, fundamental),
+            _ => param::ratio_of(self.config.notes, self.config.cents),
+        }
     }
 }
 
@@ -113,7 +124,14 @@ impl Plugin for Pitch {
         };
 
         if mode != self.playing && self.swap == Swap::Settled {
-            self.swap = Swap::Falling(mode);
+            if param::is_harmonic(mode) == param::is_harmonic(self.playing) {
+                // The same signal path, so there is nothing to cross between and
+                // nothing to dip for: the delay line goes on running and is
+                // handed a ratio arrived at another way.
+                self.playing = mode;
+            } else {
+                self.swap = Swap::Falling(mode);
+            }
         }
     }
 
@@ -133,18 +151,23 @@ impl Plugin for Pitch {
             return;
         }
 
-        let ratio = self.ratio();
-
         // The search is the expensive part, so it runs once a block rather than
-        // once a sample, and only where the interval path is the one running.
-        // Which of the two paths that is has to be read *per sample*, though: a
-        // swap takes up the other one part-way through a block, and a path
-        // latched for the whole of it would splice at the boundary.
-        if self.playing == param::TWELVE_TET {
+        // once a sample, and only where a path that reads it is running or about
+        // to be. Which path that is has to be read *per sample*, though: a swap
+        // takes up the other one part-way through a block, and a path latched
+        // for the whole of it would splice at the boundary.
+        let searching = param::is_harmonic(self.playing)
+            || matches!(self.swap, Swap::Falling(mode) if param::is_harmonic(mode));
+
+        if searching {
             self.shift.search(rate);
         }
 
         let window = self.shift.window(rate);
+
+        // Both harmonic modes resolve to one ratio, and the one asked for in
+        // hertz is read against the note the search just found.
+        let fundamental = self.shift.fundamental(rate);
 
         // A pure frequency shift is a single-sideband mix, so the oscillator
         // runs at the shift itself rather than at some multiple of it.
@@ -203,6 +226,11 @@ impl Plugin for Pitch {
             let angle = core::f32::consts::TAU * self.phase;
             let (sin, cos) = (angle.sin(), angle.cos());
 
+            // Read here rather than above the loop, because the swap above may
+            // have taken up the other mode on this very frame.
+            let harmonic = param::is_harmonic(self.playing);
+            let ratio = self.ratio(fundamental);
+
             for channel in 0..channels {
                 let dry = match audio.get(channel).and_then(|block| block.get(frame)) {
                     Some(sample) => *sample,
@@ -218,7 +246,7 @@ impl Plugin for Pitch {
                     self.shift.feed(dry);
                 }
 
-                let wet = if self.playing == param::TWELVE_TET {
+                let wet = if harmonic {
                     self.shift.process(channel, dry, ratio, window)
                 } else {
                     match self.frequency.get_mut(channel) {
@@ -374,7 +402,7 @@ mod tests {
     use api::{PluginKind, Value};
     use dsp::descriptor::pitch as param;
 
-    use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Pitch, Plugin, Shifter};
+    use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Pitch, Plugin, Shifter, Swap};
 
     const RATE: f32 = 48_000.0;
 
@@ -497,6 +525,76 @@ mod tests {
                 "{notes} notes and {cents:+} cents put the tone on bin {at}, not {expected}"
             );
         }
+    }
+
+    /// **An interval asked for in hertz is still an interval.** `Hertz` reads
+    /// the note that is playing and shifts by the ratio that puts it that many
+    /// hertz higher -- so the partial lands where the hertz say, and the
+    /// harmonic above it lands on *its* own ratio rather than the same hertz.
+    /// That second half is what tells this from `Frequency`.
+    #[test]
+    fn a_shift_in_hertz_moves_the_note_by_that_many_hertz() {
+        let step = RATE / N as f32;
+
+        // Bin 30 and its octave, and a shift of a whole thirty bins -- so the
+        // fundamental doubles and the harmonic has to double with it.
+        let (low, high) = (30usize, 60usize);
+
+        let source: Vec<f32> = (0..N * 14)
+            .map(|i| {
+                let at = i as f32 * core::f32::consts::TAU / RATE;
+                ((at * low as f32 * step).sin() + (at * high as f32 * step).sin()) * 0.25
+            })
+            .collect();
+
+        let mut plugin = configured(&[
+            (param::MODE, param::HERTZ as f32),
+            (param::SHIFT, low as f32 * step),
+        ]);
+
+        let mut blocks = source.chunks(N);
+
+        for chunk in blocks.by_ref().take(12) {
+            let mut warm = chunk.to_vec();
+            run(&mut plugin, &mut warm);
+        }
+
+        let mut block = blocks.next().unwrap().to_vec();
+        run(&mut plugin, &mut block);
+
+        assert_eq!(peak(&block), low * 2, "the note did not double");
+
+        // The harmonic doubled too, which is the ratio holding: a frequency
+        // shift would have put it thirty bins up, at 90.
+        assert!(bin(&block, high * 2) > bin(&block, high + low) * 4.0);
+    }
+
+    /// **`Hertz` and `12-TET` are one path, so crossing between them is not a
+    /// swap.** The delay line goes on running and is handed a ratio arrived at
+    /// another way; dipping the wet output for that would be a mute nobody
+    /// asked for.
+    #[test]
+    fn the_two_harmonic_modes_are_taken_up_without_a_dip() {
+        let mut plugin = configured(&[(param::NOTES, 5.0)]);
+
+        assert_eq!(plugin.playing, param::TWELVE_TET);
+
+        plugin.reconfigure(
+            &settings(&[(param::MODE, param::HERTZ as f32), (param::SHIFT, 20.0)]),
+            &control(),
+        );
+
+        assert_eq!(plugin.playing, param::HERTZ, "a dip was taken for nothing");
+        assert_eq!(plugin.swap, Swap::Settled);
+        assert_eq!(plugin.fade, 1.0);
+
+        // Where the path really does change, it dips.
+        plugin.reconfigure(
+            &settings(&[(param::MODE, param::FREQUENCY as f32)]),
+            &control(),
+        );
+
+        assert_eq!(plugin.swap, Swap::Falling(param::FREQUENCY));
     }
 
     /// **A pure frequency shift adds hertz where an interval multiplies them.**

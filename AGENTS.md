@@ -365,12 +365,25 @@ used to be a *voice* — `voice::PITCH`, with a `cents` control the editor showe
 and hid by which voice was picked, which is a second plugin wearing the first
 one's face. It is `PluginKind::Pitch` now, and the voice changer has neither.
 
-**An interval and a frequency shift are not the same operation.** `12-TET`
-multiplies every partial by one ratio, which is the delay line; `Frequency`
-*adds* the same hertz to every partial, which takes them off the harmonic series
-and is a different construction — a pair of all-pass chains standing a quarter
-cycle apart, mixed against a quadrature oscillator. Two modes over one output,
-so the editor offers whichever pair the mode reads.
+**An interval and a frequency shift are not the same operation.** `12-TET` and
+`Hertz` multiply every partial by one ratio, which is the delay line; they are
+one question asked two ways, an interval or a number of hertz against whatever
+is playing, and `pitch::ratio_of` / `ratio_from_hz` are where the two spellings
+become one number. `Frequency` *adds* the same hertz to every partial instead,
+which takes them off the harmonic series and is a different construction — a
+pair of all-pass chains standing a quarter cycle apart, mixed against a
+quadrature oscillator. Three modes over one output, so the editor offers
+whichever controls the mode reads, and crossing between the two *paths* dips
+while moving between the two spellings does not (`pitch::is_harmonic`).
+
+**The search takes the shortest period, not the best-correlating one.** Every
+whole multiple of a period correlates about as well as the period itself, so
+which one wins is decided by noise — and the window is indifferent, since a
+multiple is still a whole number of periods. `Hertz` is not: locking an octave
+low reads the note an octave low and asks for twice the ratio. So `OCTAVE_MARGIN`
+takes the lowest lag scoring within a margin of the best, and the refinement
+reaches three decimated steps rather than one, because at the slow end the coarse
+search holds barely two periods and can sit that far short.
 
 **The eight all-pass coefficients were found by search and are checked by
 measurement**, not by reading them. Where the two chains are not a quarter cycle

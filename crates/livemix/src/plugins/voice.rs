@@ -698,9 +698,16 @@ mod tests {
         let source = tone(220.0, 1024 * 17);
         let mut blocks = source.chunks(1024);
 
+        // The sample the switch happens *after*, so that the first step measured
+        // is the one across the switch rather than one against silence. Seeded
+        // at zero this read whatever the ninth block happened to open on, which
+        // is a full-scale step on a tone and says nothing about a splice.
+        let mut last = 0.0f32;
+
         for chunk in blocks.by_ref().take(8) {
             let mut block = chunk.to_vec();
             run(&mut plugin, &mut block);
+            last = block.last().copied().unwrap_or(0.0);
         }
 
         plugin.reconfigure(
@@ -709,7 +716,6 @@ mod tests {
         );
 
         let mut worst = 0.0f32;
-        let mut last = 0.0f32;
 
         for chunk in blocks.take(8) {
             let mut block = chunk.to_vec();

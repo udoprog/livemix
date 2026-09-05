@@ -35,6 +35,12 @@ const MAX_HZ: f32 = 1000.0;
 /// avoid.
 const QUIET: f32 = 1e-4;
 
+/// How close to the best correlation a shorter lag has to come before it is
+/// taken instead. High enough that only a real period displaces the winner, low
+/// enough that the small loss a true fundamental takes against its own octave --
+/// which is what the noise in a held note costs it -- does not hide it.
+const OCTAVE_MARGIN: f32 = 0.9;
+
 /// The full-rate history the refinement reads, which has to hold the longest
 /// period it looks for and the support it correlates over on top.
 const FULL: usize = 2048;
@@ -134,7 +140,11 @@ impl Pitch {
 
         let decimated = rate / DECIMATE as f32;
         let min_lag = ((decimated / MAX_HZ).ceil() as usize).max(2);
-        let max_lag = ((decimated / MIN_HZ).floor() as usize).min(HISTORY / 2 - 2);
+
+        // Rounded *up*, so that the slowest pitch the range names is inside it.
+        // A lag floored here is shorter than the period at `MIN_HZ`, which put
+        // the bottom of the range a few percent sharp of what was playing.
+        let max_lag = ((decimated / MIN_HZ).ceil() as usize).min(HISTORY / 2 - 2);
 
         if min_lag >= max_lag {
             return;
@@ -159,11 +169,13 @@ impl Pitch {
             if norm > 0.0 { sum / norm } else { 0.0 }
         };
 
+        let mut scores = [0.0f32; HISTORY];
         let mut best = min_lag;
         let mut best_score = f32::MIN;
 
         for lag in min_lag..=max_lag {
             let score = correlate(lag);
+            scores[lag] = score;
 
             if score > best_score {
                 best_score = score;
@@ -174,6 +186,20 @@ impl Pitch {
         // Nothing periodic enough to lock to; what is there is kept.
         if best_score < 0.5 {
             return;
+        }
+
+        // **The shortest period that is nearly as good, not the best one.**
+        // Every whole multiple of a period correlates about as well as the
+        // period itself, so which of them wins is decided by noise -- and the
+        // window does not care, since a multiple is still a whole number of
+        // periods. A shift asked for *in hertz* does care: locking an octave
+        // low reads the note an octave low and doubles the ratio it asks for.
+        // So the lowest lag within a margin of the best takes it.
+        for lag in min_lag..best {
+            if scores[lag] >= best_score * OCTAVE_MARGIN {
+                best = lag;
+                break;
+            }
         }
 
         self.refine(best * DECIMATE);
@@ -212,8 +238,16 @@ impl Pitch {
             if norm > 0.0 { sum / norm } else { 0.0 }
         };
 
-        let low = coarse.saturating_sub(DECIMATE).max(1);
-        let high = (coarse + DECIMATE).min(base - 1);
+        // **Wider than one decimated step**, because the coarse search is not
+        // reliably within one of the answer: at the slow end of the range its
+        // history holds barely two periods, and the peak it picks can sit two or
+        // three steps short. A refinement that could not reach past one step
+        // left the bottom of the range a few percent sharp -- which the window
+        // does not care about and a shift asked for in hertz does.
+        const REACH: usize = DECIMATE * 3;
+
+        let low = coarse.saturating_sub(REACH).max(1);
+        let high = (coarse + REACH).min(base - 1);
 
         if low >= high {
             return;
@@ -422,6 +456,19 @@ impl Shift {
         self.pitch.search(rate);
     }
 
+    /// **What is going through, in hertz**, or nothing where nothing periodic
+    /// has been found. The same lock the window is taken from, which is why the
+    /// search takes the shortest period rather than the best-correlating one:
+    /// see `OCTAVE_MARGIN`.
+    #[inline]
+    pub(crate) fn fundamental(&self, rate: f32) -> Option<f32> {
+        if rate <= 0.0 || self.pitch.period < 1.0 {
+            return None;
+        }
+
+        Some(rate / self.pitch.period)
+    }
+
     /// **The window to lock the two reads to**, in samples.
     ///
     /// **An even number of periods, never an odd one.** The two reads sit half a
@@ -458,5 +505,49 @@ impl Shift {
             Some(shifter) => shifter.process(input, ratio, window),
             None => input,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Shift;
+
+    const RATE: f32 = 48_000.0;
+
+    /// **The search finds the note, not one of its octaves.** Every whole
+    /// multiple of a period correlates about as well as the period, so the
+    /// winner used to be whichever noise favoured -- which the window is
+    /// indifferent to and a shift asked for in hertz is not. A reading an octave
+    /// out here is a shift of twice or half what was asked for.
+    #[test]
+    fn the_lock_reads_the_note_that_is_playing() {
+        for hz in [70.0f32, 110.0, 220.0, 440.0, 700.0] {
+            let mut shift = Shift::default();
+
+            for index in 0..(RATE as usize / 4) {
+                let at = index as f32 * core::f32::consts::TAU * hz / RATE;
+
+                // Not a bare sine: a tone with harmonics is what makes the
+                // octave error tempting in the first place.
+                shift.feed((at.sin() + (at * 2.0).sin() * 0.5 + (at * 3.0).sin() * 0.3) * 0.3);
+            }
+
+            shift.search(RATE);
+
+            let found = shift.fundamental(RATE).expect("a tone has a period");
+
+            assert!(
+                (found / hz - 1.0).abs() < 0.02,
+                "a {hz} Hz tone read as {found} Hz"
+            );
+        }
+    }
+
+    /// Silence has no note in it, and nothing is what that reads as.
+    #[test]
+    fn silence_has_no_note_in_it() {
+        let shift = Shift::default();
+        assert_eq!(shift.fundamental(RATE), None);
+        assert_eq!(shift.fundamental(0.0), None);
     }
 }

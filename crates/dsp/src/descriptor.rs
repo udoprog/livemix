@@ -890,20 +890,35 @@ static VOICE: PluginDescriptor = PluginDescriptor {
 
 /// Parameter indices and layout for the pitch shifter.
 pub mod pitch {
-    /// **The two things "shift the pitch" can mean**, which are different
-    /// enough that one control cannot say both.
+    /// **The three things "shift the pitch" can mean**, which are different
+    /// enough that one control cannot say them all.
     ///
-    /// A shift in [`TWELVE_TET`] multiplies every partial by the same ratio, so
-    /// a voice stays a voice an interval away: that is the musical answer, and
-    /// it is dialled the way an interval is spelled, in notes and cents of
-    /// twelve-tone equal temperament. A shift in [`FREQUENCY`] *adds* the same
-    /// number of hertz to every partial instead, which pulls them off the
+    /// [`TWELVE_TET`] and [`HERTZ`] are the same operation asked two ways: every
+    /// partial is multiplied by one ratio, so a voice stays a voice a distance
+    /// away. The first spells that distance as an interval, in notes and cents
+    /// of twelve-tone equal temperament, which is how a musician says it; the
+    /// second spells it as a number of hertz *against whatever is playing*,
+    /// which is how a detune is asked for -- two hertz off a held note is a
+    /// beat, and saying that as an interval means knowing the note first.
+    ///
+    /// [`FREQUENCY`] is a different operation. It *adds* the same number of
+    /// hertz to every partial instead of multiplying, which pulls them off the
     /// harmonic series they were on -- inharmonic by construction, and the
     /// reason a frequency shifter sounds like metal rather than like a singer.
-    pub static MODES: &[&str] = &["12-TET", "Frequency"];
+    pub static MODES: &[&str] = &["12-TET", "Hertz", "Frequency"];
 
     pub const TWELVE_TET: usize = 0;
-    pub const FREQUENCY: usize = 1;
+    pub const HERTZ: usize = 1;
+    pub const FREQUENCY: usize = 2;
+
+    /// **Whether a mode shifts by multiplying**, which is the delay line, as
+    /// against adding, which is the pair of all-pass chains. The two are
+    /// unrelated signal paths and crossing between them is a dip; moving between
+    /// two modes on the same side of this is not.
+    #[inline]
+    pub fn is_harmonic(mode: usize) -> bool {
+        matches!(mode, TWELVE_TET | HERTZ)
+    }
 
     /// How far the interval reaches, an octave either way, and the fine control
     /// beside it: a hundred cents is one note, so the two together cover every
@@ -911,7 +926,8 @@ pub mod pitch {
     pub const MAX_NOTES: i64 = 12;
     pub const MAX_CENTS: f32 = 100.0;
 
-    /// How far a pure frequency shift reaches, either way.
+    /// How far a shift in hertz reaches, either way. Read against a partial in
+    /// [`HERTZ`] and against the whole spectrum in [`FREQUENCY`].
     pub const MAX_SHIFT_HZ: f32 = 1000.0;
 
     /// **The ratio an interval asks for**, which is the one number the shifter
@@ -919,6 +935,31 @@ pub mod pitch {
     #[inline]
     pub fn ratio_of(notes: i64, cents: f32) -> f32 {
         ((notes as f32 + cents / 100.0) / 12.0).exp2()
+    }
+
+    /// **The same ratio, asked for in hertz against what is playing.** A shift
+    /// of `hz` on a `fundamental`-hertz note is the ratio that puts it `hz`
+    /// higher, and every partial above it moves by the same ratio rather than by
+    /// the same hertz -- which is what keeps it a note.
+    ///
+    /// Held to the travel [`ratio_of`] reaches, because the two modes ask the
+    /// same machinery for the same thing and one of them must not be able to ask
+    /// for more: a thousand hertz off a low note is an interval no shifter of
+    /// this construction can make. Where nothing periodic is playing there is no
+    /// note to be a number of hertz away from, and the answer is unity.
+    #[inline]
+    pub fn ratio_from_hz(hz: f32, fundamental: Option<f32>) -> f32 {
+        let Some(fundamental) = fundamental.filter(|f| *f > 0.0) else {
+            return 1.0;
+        };
+
+        let ratio = (fundamental + hz) / fundamental;
+
+        if !ratio.is_finite() {
+            return 1.0;
+        }
+
+        ratio.clamp(ratio_of(-MAX_NOTES, 0.0), ratio_of(MAX_NOTES, 0.0))
     }
 
     pub const MODE: usize = 0;
@@ -934,8 +975,8 @@ pub mod pitch {
 // A shift you dial rather than pick. The voice changer next door shifts too,
 // but it does so by preset -- a different question asked of the same
 // machinery. `notes` and `cents` are read only in `12-TET` and `shift` only in
-// `Frequency`, so the editor offers whichever pair the mode reads and never
-// all three.
+// the other two, so the editor offers whichever of them the mode reads and
+// never all three.
 static PITCH_PARAMS: &[ParamDesc] = &[
     ParamDesc::choice("mode", pitch::MODES, pitch::TWELVE_TET),
     ParamDesc::whole("notes", -pitch::MAX_NOTES, pitch::MAX_NOTES, 0, Unit::Count),
@@ -1126,6 +1167,32 @@ mod tests {
 
         let param = descriptor(PluginKind::Pitch).params[pitch::MODE];
         assert_eq!(param.unit, Unit::Choice(pitch::MODES));
+    }
+
+    /// **An interval asked for in hertz is the same interval.** `Hertz` and
+    /// `12-TET` hand the shifter one number by two routes, so a shift that put
+    /// a note somewhere the interval would not is the two disagreeing.
+    #[test]
+    fn a_shift_in_hertz_is_the_interval_that_reaches_it() {
+        // An octave up on a 220 Hz note is +220 Hz, and an octave down is -110.
+        assert!((pitch::ratio_from_hz(220.0, Some(220.0)) - 2.0).abs() < 1e-5);
+        assert!((pitch::ratio_from_hz(-110.0, Some(220.0)) - 0.5).abs() < 1e-5);
+
+        // The same hertz is a different interval on a different note, which is
+        // the whole reason this is asked against what is playing.
+        assert!(pitch::ratio_from_hz(20.0, Some(100.0)) > pitch::ratio_from_hz(20.0, Some(400.0)));
+
+        // Nothing periodic playing is no note to be a distance from.
+        assert_eq!(pitch::ratio_from_hz(200.0, None), 1.0);
+        assert_eq!(pitch::ratio_from_hz(200.0, Some(0.0)), 1.0);
+
+        // And it cannot ask the delay line for more than the interval can.
+        let widest = pitch::ratio_of(pitch::MAX_NOTES, 0.0);
+        assert!((pitch::ratio_from_hz(pitch::MAX_SHIFT_HZ, Some(50.0)) - widest).abs() < 1e-5);
+
+        assert!(pitch::is_harmonic(pitch::TWELVE_TET));
+        assert!(pitch::is_harmonic(pitch::HERTZ));
+        assert!(!pitch::is_harmonic(pitch::FREQUENCY));
     }
 
     #[test]

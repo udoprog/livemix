@@ -61,9 +61,9 @@ async fn pick_mode(driver: &mut TestDriver, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// **An interval and a frequency shift are two different questions**, so the
-/// shifter offers whichever pair the mode reads and never all three: notes and
-/// cents in `12-TET`, a size in hertz in `Frequency`.
+/// **The three modes ask two different questions**, so the shifter offers
+/// whichever controls the mode reads and never all of them: notes and cents in
+/// `12-TET`, a size in hertz in the other two.
 #[tracing::instrument(skip_all)]
 pub async fn a_mode_offers_the_controls_it_reads(
     driver: &mut TestDriver,
@@ -83,7 +83,7 @@ pub async fn a_mode_offers_the_controls_it_reads(
     driver.wait_count(SHIFT, 0).await?;
 
     driver.find_one_by(PICK_MODE).await?.click().await?;
-    driver.wait_count(OPTION, 2).await?;
+    driver.wait_count(OPTION, 3).await?;
     driver
         .find_one_by_xpath("//*[@data-test='select-option'][.='Frequency']")
         .await?
@@ -93,6 +93,13 @@ pub async fn a_mode_offers_the_controls_it_reads(
     driver.wait_count(SHIFT, 1).await?;
     driver.wait_count(NOTES, 0).await?;
     driver.wait_count(CENTS, 0).await?;
+
+    // Hertz asks the same question `12-TET` does and spells it the way
+    // `Frequency` does, so it reads the one control and not the pair.
+    pick_mode(driver, "Hertz").await?;
+
+    driver.wait_count(SHIFT, 1).await?;
+    driver.wait_count(NOTES, 0).await?;
 
     driver.snapshot("plugin-pitch").await?;
 
