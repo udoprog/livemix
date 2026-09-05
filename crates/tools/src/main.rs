@@ -383,11 +383,18 @@ fn tray_icons_module() -> String {
 /// The class sweep with somewhere to print. The verdict is the one
 /// `web::classes` asserts; what this adds is the list, and a file per finding.
 fn check_classes(root: &Path) -> Result<()> {
-    let report = sweep::check_classes(&root.join(WEB_STYLE_DIR), &root.join(WEB_SRC_DIR))?;
+    let style = root.join(WEB_STYLE_DIR);
+    let report = sweep::check_classes(&style, &root.join(WEB_SRC_DIR))?;
+    let colours = sweep::check_colours(&style)?;
 
     println!(
         "{} classes written, {} names accounted for by a rule or a generated list.",
         report.written, report.styled
+    );
+
+    println!(
+        "{} colours stand for a custom property, and no legacy call may be handed one.",
+        colours.var_backed
     );
 
     for (class, at) in &report.unaccounted {
@@ -398,12 +405,18 @@ fn check_classes(root: &Path) -> Result<()> {
         println!("{at}: {selector} is a rule and nothing writes it");
     }
 
-    if !report.is_clean() {
+    for (call, at) in &colours.legacy {
+        println!("{at}: {call} hands a custom property to a legacy call; use theme.alpha()");
+    }
+
+    if !report.is_clean() || !colours.is_clean() {
         bail!(
-            "{} classes nothing accounts for and {} rules nothing writes. Give one a rule \
-             or a writer, an entry on the allowance list with a reason, or delete it.",
+            "{} classes nothing accounts for, {} rules nothing writes, and {} legacy \
+             colour calls. Give one a rule or a writer, an entry on the allowance list \
+             with a reason, or delete it.",
             report.unaccounted.len(),
-            report.dead.len()
+            report.dead.len(),
+            colours.legacy.len()
         );
     }
 

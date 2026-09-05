@@ -208,7 +208,7 @@ pub fn check_classes(style_dir: &Path, src_dir: &Path) -> Result<Classes> {
 }
 
 /// The stylesheets, each as `(file name, text with comments stripped)`.
-fn stylesheets(dir: &Path) -> Result<Vec<(String, String)>> {
+pub(crate) fn stylesheets(dir: &Path) -> Result<Vec<(String, String)>> {
     let mut all = Vec::new();
 
     for (path, text) in sources::files(dir, "scss", false)? {

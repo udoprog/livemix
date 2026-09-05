@@ -15,8 +15,10 @@
 //! nothing wrong, which reads exactly like a pass.
 
 mod classes;
+mod colours;
 mod l10n;
 mod sources;
 
 pub use self::classes::{Classes, check_classes};
+pub use self::colours::{Colours, check_colours};
 pub use self::l10n::{Strings, asked_for, check_l10n, keys};

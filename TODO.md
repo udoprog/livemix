@@ -66,18 +66,6 @@ it.
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
 
-- **Nothing stops the next `rgba($some-color, 0.5)`**, and one of those does
-  nothing at all rather than failing. Every `$*-color` but `$light-color`,
-  `$dark-color` and the plot colours is `var(--the-same-name)`, so Sass writes
-  `rgba(var(--primary-color), 0.35)` straight through; the browser parses it,
-  substitutes, finds the legacy `rgba()` cannot take a hex, and falls back to
-  the property's initial value. A background goes transparent and a dotted
-  border disappears, with nothing said anywhere. Fifteen of them were found and
-  moved onto `theme.alpha()` on 2026-09-04, `::selection` among them - which is
-  why a selection could be made and not seen. `tools check-classes` already
-  reads the stylesheets, and a check that no `rgba(`/`rgb(` is handed one of
-  those variables is a few lines in a place that already exists.
-
 ## Open decisions - the user's, not a worker's
 
 None of these is work. Each is a question that has to be answered before the
