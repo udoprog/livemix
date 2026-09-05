@@ -16,6 +16,8 @@ mod dist;
 mod driver;
 mod fetch;
 pub mod harness;
+#[cfg(test)]
+mod lib_tests;
 mod sessions;
 
 pub use self::driver::Engine;
@@ -89,6 +91,75 @@ impl Browser {
 /// The window every test starts with; see [`Browser::reset`].
 const WINDOW: (u32, u32) = (1600, 1000);
 
+/// The words a session or a connection that is no longer there says, matched
+/// against every link of an error's chain. `invalid session id` is the
+/// WebDriver protocol's own answer to a command for a session that is gone,
+/// and `session id is invalid` is thirtyfour's wrapper over it; the page
+/// crash and the terminated session are the two ways the session dies without
+/// a command naming it; the last two are this side of the connection - the
+/// runner's own answer when the driver process has ended, and what the HTTP
+/// client answers once that driver cannot be reached. Anything else an error
+/// can say stays an ordinary failure, because a session death is the one
+/// failure here that is not the test's.
+const SESSION_DEATH: &[&str] = &[
+    "invalid session id",
+    "session id is invalid",
+    "session deleted because of page crash",
+    "session terminated",
+    "the webdriver server's output ended",
+    "error sending request",
+];
+
+/// Whether an error is the browser or its driver being gone, and the words
+/// that said so.
+pub(crate) fn browser_death(error: &anyhow::Error) -> Option<&'static str> {
+    let mut source: Option<&dyn std::error::Error> = Some(error.as_ref());
+
+    while let Some(error) = source {
+        let said = error.to_string().to_lowercase();
+
+        if let Some(mark) = SESSION_DEATH.iter().find(|mark| said.contains(**mark)) {
+            return Some(mark);
+        }
+
+        source = error.source();
+    }
+
+    None
+}
+
+/// The one error a dead browser reports: what said the session was gone, and
+/// what the driver had to say for itself, which the runner was reading all
+/// along. The ordinary report is what a session death otherwise reads as -
+/// whatever the test was last waiting for - which is how one dead browser
+/// becomes two wrong tests.
+fn went_away(browser: &Browser, mark: &str) -> anyhow::Error {
+    let name = browser.webdriver.engine().driver();
+
+    anyhow!(
+        "the browser went away ({mark}); {name} last said: {}",
+        driver_said(browser)
+    )
+}
+
+/// The tail of what the driver said, stderr first, for the one line the report
+/// has room for.
+fn driver_said(browser: &Browser) -> String {
+    let said = match (browser.stderr.trim(), browser.stdout.trim()) {
+        ("", "") => "nothing".to_owned(),
+        ("", said) | (said, _) => said.to_owned(),
+    };
+
+    said.lines()
+        .rev()
+        .take(3)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
 /// Start a livemix for one test, run it, and take the server down again.
 pub(crate) async fn run_one(
     browser: &mut Browser,
@@ -106,7 +177,17 @@ pub(crate) async fn run_one(
 
     let session_result = session.quit().await;
 
-    if let Err(error) = result {
+    if let Err(error) = result.as_ref() {
+        if let Some(mark) = browser_death(error) {
+            let mut error = went_away(browser, mark);
+
+            if let Err(quit) = session_result {
+                error = error.context(format!("the session also failed to quit: {quit}"));
+            }
+
+            return Err(error);
+        }
+
         writeln!(errors, "Test error: {error}")?;
 
         let mut source = error.source();
