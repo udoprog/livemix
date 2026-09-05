@@ -1596,6 +1596,14 @@ impl<'a> SharedState<'a> {
                     back.extend(self.apply_undo(step, work));
                 }
 
+                // A sub-step fails before it changes anything, so what
+                // survived is what was applied - and if nothing survived, the
+                // batch is a step that was not taken. Answering so is what
+                // leaves it in the history to be retried.
+                if back.is_empty() {
+                    return None;
+                }
+
                 back.reverse();
                 Some(Undo::Batch(back))
             }
@@ -2960,5 +2968,113 @@ mod tests {
             "two undos landed the take somewhere other than where the older \
              step puts it: {wrong:?}"
         );
+    }
+
+    /// **A batch whose sub-steps fail is not a step taken.** `apply_undo`'s
+    /// Batch arm extended the inverse over each sub-step's answer, and
+    /// extending over `None` adds nothing - so a Batch answered `Some` however
+    /// much of it failed, the press reported success, and the step was
+    /// replaced by whatever inverse survived. A sub-step fails before it
+    /// changes anything, so a batch that applied nothing is a failed press:
+    /// the cursor goes back and the step stays there to be retried.
+    #[tokio::test]
+    async fn a_batch_whose_sub_steps_fail_is_not_a_step_taken() {
+        let config = crate::config::Config::new();
+        let shared = crate::Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, RATE, api::Signal::Audio, 2, 0)
+            .expect("a take");
+
+        state.extend_take(recording_id, snippet_id, 480, false);
+
+        // Two sub-steps naming takes that are not on any lane: the way a
+        // sub-step fails when the take it names went away some other way.
+        state.remember(Undo::Batch(vec![
+            Undo::DropSnippet {
+                snippet_id: api::SnippetId::new(9_001),
+            },
+            Undo::DropSnippet {
+                snippet_id: api::SnippetId::new(9_002),
+            },
+        ]));
+
+        assert!(
+            !state.undo().await,
+            "a batch that applied nothing is not a step taken"
+        );
+
+        let there = state
+            .tracks()
+            .lock()
+            .values()
+            .any(|t| t.snippets.contains_key(&snippet_id));
+        assert!(there, "nothing was applied");
+
+        let history = state.inner.undo.lock();
+        assert_eq!(
+            history.at,
+            history.steps.len(),
+            "the cursor is back where it was"
+        );
+
+        let Some(Undo::Batch(steps)) = history.steps.last() else {
+            panic!("the batch was replaced by something else");
+        };
+
+        assert_eq!(
+            steps.len(),
+            2,
+            "the step was replaced by what survived it, so it cannot be retried"
+        );
+    }
+
+    /// **What survives of a batch's inverse is exactly what was applied.** A
+    /// sub-step that fails contributes nothing to it, so the sub-steps the
+    /// batch did take are the sub-steps its redo takes - no more, no less.
+    #[tokio::test]
+    async fn a_batch_with_a_failed_sub_step_inverts_exactly_what_it_applied() {
+        let config = crate::config::Config::new();
+        let shared = crate::Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, RATE, api::Signal::Audio, 2, 0)
+            .expect("a take");
+
+        state.extend_take(recording_id, snippet_id, 480, false);
+
+        state.remember(Undo::Batch(vec![
+            Undo::DropSnippet { snippet_id },
+            Undo::DropSnippet {
+                snippet_id: api::SnippetId::new(9_001),
+            },
+        ]));
+
+        // Taken in reverse: the sub-step naming a take that is not there
+        // fails, and the take's removal after it is taken.
+        assert!(state.undo().await, "the sub-step that could be taken was");
+
+        let there = |state: &SharedState| {
+            state
+                .tracks()
+                .lock()
+                .values()
+                .any(|t| t.snippets.contains_key(&snippet_id))
+        };
+
+        assert!(!there(&state), "the take the batch could remove went");
+
+        assert!(state.redo().await, "and the surviving inverse puts it back");
+        assert!(there(&state), "and nothing else came back with it");
     }
 }
