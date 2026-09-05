@@ -23,10 +23,17 @@ impl Default for TrackState {
 }
 
 /// What a lane plays, as one number.
-pub(crate) fn arrangement_of(snippets: &BTreeMap<SnippetId, Snippet>) -> u64 {
+///
+/// `notes` is how many times any MIDI take has been edited. A note edit changes
+/// nothing about where a take sits, so without it the disk side would go on
+/// playing back the copy of the `.lmid` it had already read: the whole point of
+/// this number is that it moves whenever what the lane plays does.
+pub(crate) fn arrangement_of(snippets: &BTreeMap<SnippetId, Snippet>, notes: u64) -> u64 {
     use std::hash::{Hash, Hasher};
 
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+
+    notes.hash(&mut hasher);
 
     for snippet in snippets.values() {
         if snippet.recording {
@@ -70,7 +77,28 @@ pub(crate) enum Undo {
     DropTrack {
         track_id: TrackId,
     },
+    /// **What a gesture in the piano roll did to a MIDI take's notes.** The two
+    /// lists are what the step takes out and what it puts in, so stepping the
+    /// other way is the same step with them swapped - which is why applying one
+    /// does not have to read the file to know what would put it back.
+    Notes {
+        recording_id: RecordingId,
+        remove: Vec<api::Note>,
+        add: Vec<api::Note>,
+    },
     Batch(Vec<Undo>),
+}
+
+/// **A rewrite of a MIDI take's file that a history step has asked for.**
+///
+/// A step is applied under the tracks lock and a `.lmid` is read and written on
+/// a blocking task, so the two cannot be one thing. `apply_undo` answers with
+/// the work rather than doing it, and [`SharedState::run_note_work`] does it
+/// before anything is told the notes have moved.
+pub(crate) struct NoteWork {
+    recording_id: RecordingId,
+    remove: Vec<api::Note>,
+    add: Vec<api::Note>,
 }
 
 /// A lane as a step holds it: plain data, and everything needed to build it
@@ -178,7 +206,10 @@ impl History {
                         into.extend(snippet.parts.iter().map(|part| part.recording_id));
                     }
                 }
-                Undo::PlaceSnippet { .. } | Undo::DropSnippet { .. } | Undo::DropTrack { .. } => {}
+                Undo::PlaceSnippet { .. }
+                | Undo::DropSnippet { .. }
+                | Undo::DropTrack { .. }
+                | Undo::Notes { .. } => {}
             }
         }
 
@@ -274,7 +305,7 @@ impl Track {
             state,
             height,
             control: AtomicTrack::shared(state),
-            arrangement: Arc::new(AtomicU64::new(arrangement_of(&snippets))),
+            arrangement: Arc::new(AtomicU64::new(arrangement_of(&snippets, 0))),
             snippets,
         }
     }
@@ -361,6 +392,10 @@ pub struct Snippet {
 }
 
 /// One recording: a file on the disk, and what it holds.
+///
+/// `revision` counts the edits its notes have taken and is not stored: it is
+/// how a browser hears that a `.lmid` it has already read has changed under it,
+/// and a desk that has just started has read nothing yet.
 #[derive(Debug, Clone)]
 pub struct Recording {
     pub(crate) id: RecordingId,
@@ -371,6 +406,7 @@ pub struct Recording {
     pub(crate) format: api::SampleFormat,
     pub(crate) frames: u64,
     pub(crate) started: u64,
+    pub(crate) revision: u64,
 }
 
 impl Snippet {
@@ -1024,6 +1060,7 @@ impl<'a> SharedState<'a> {
                 format: api::SampleFormat::Float32,
                 frames: 0,
                 started,
+                revision: 0,
             },
         );
 
@@ -1075,6 +1112,7 @@ impl<'a> SharedState<'a> {
                 format: imported.format,
                 frames: imported.frames,
                 started,
+                revision: 0,
             },
         );
 
@@ -1442,7 +1480,12 @@ impl<'a> SharedState<'a> {
     }
 
     /// Take one step back, if there is one.
-    pub(crate) fn undo(&self) -> bool {
+    ///
+    /// **This is `async` because a step can carry a note edit**, which is a
+    /// `.lmid` read and written on a blocking task. Everything else a step does
+    /// is a change to state under a lock; the file work is collected on the way
+    /// through and done afterwards, so nothing holds a lock across it.
+    pub(crate) async fn undo(&self) -> bool {
         let Some((index, step)) = ({
             let undo = self.inner.undo.lock();
 
@@ -1454,9 +1497,13 @@ impl<'a> SharedState<'a> {
             return false;
         };
 
-        let Some(back) = self.apply_undo(step) else {
+        let mut work = Vec::new();
+
+        let Some(back) = self.apply_undo(step, &mut work) else {
             return false;
         };
+
+        self.run_all_note_work(work).await;
 
         {
             let mut undo = self.inner.undo.lock();
@@ -1468,8 +1515,9 @@ impl<'a> SharedState<'a> {
         true
     }
 
-    /// Take one step forward, if one was given up.
-    pub(crate) fn redo(&self) -> bool {
+    /// Take one step forward, if one was given up. See [`SharedState::undo`]
+    /// for why this is `async`.
+    pub(crate) async fn redo(&self) -> bool {
         let Some((index, step)) = ({
             let undo = self.inner.undo.lock();
             undo.can_redo()
@@ -1478,9 +1526,13 @@ impl<'a> SharedState<'a> {
             return false;
         };
 
-        let Some(back) = self.apply_undo(step) else {
+        let mut work = Vec::new();
+
+        let Some(back) = self.apply_undo(step, &mut work) else {
             return false;
         };
+
+        self.run_all_note_work(work).await;
 
         {
             let mut undo = self.inner.undo.lock();
@@ -1492,18 +1544,44 @@ impl<'a> SharedState<'a> {
         true
     }
 
-    /// Apply one step, and answer the step that would put *that* back.
-    fn apply_undo(&self, step: Undo) -> Option<Undo> {
+    /// Do the file work a step left behind, in the order it was collected.
+    async fn run_all_note_work(&self, work: Vec<NoteWork>) {
+        for one in work {
+            self.run_note_work(one).await;
+        }
+    }
+
+    /// Apply one step, and answer the step that would put *that* back. File
+    /// work goes into `work` rather than being done here; see
+    /// [`SharedState::undo`].
+    fn apply_undo(&self, step: Undo, work: &mut Vec<NoteWork>) -> Option<Undo> {
         match step {
             Undo::Batch(steps) => {
                 let mut back = Vec::with_capacity(steps.len());
 
                 for step in steps.into_iter().rev() {
-                    back.extend(self.apply_undo(step));
+                    back.extend(self.apply_undo(step, work));
                 }
 
                 back.reverse();
                 Some(Undo::Batch(back))
+            }
+            Undo::Notes {
+                recording_id,
+                remove,
+                add,
+            } => {
+                work.push(NoteWork {
+                    recording_id,
+                    remove: remove.clone(),
+                    add: add.clone(),
+                });
+
+                Some(Undo::Notes {
+                    recording_id,
+                    remove: add,
+                    add: remove,
+                })
             }
             Undo::RestoreSnippet { track_id, snippet } => {
                 let snippet_id = snippet.id;
@@ -2195,6 +2273,131 @@ impl<'a> SharedState<'a> {
             offset,
             len,
             recording: writing,
+        })
+    }
+
+    /// **Change what a MIDI take plays.** One call is one gesture of the piano
+    /// roll and one step of the history, however many notes it moved.
+    ///
+    /// A take that is still being written is refused: the disk side is
+    /// appending to that file every pass and a rewrite under it would be
+    /// overwritten by the next flush.
+    pub(crate) async fn edit_notes(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+        remove: &[api::Note],
+        add: &[api::Note],
+    ) -> bool {
+        let recording_id = {
+            let tracks = self.inner.tracks.lock();
+            let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id));
+
+            match snippet {
+                Some(snippet) if snippet.recording => return false,
+                Some(snippet) => match snippet.parts.get(part) {
+                    Some(held) => held.recording_id,
+                    None => return false,
+                },
+                None => return false,
+            }
+        };
+
+        let work = NoteWork {
+            recording_id,
+            remove: remove.to_vec(),
+            add: add.to_vec(),
+        };
+
+        let Some(done) = self.run_note_work(work).await else {
+            return false;
+        };
+
+        self.remember(Undo::Notes {
+            recording_id,
+            remove: done.add,
+            add: done.remove,
+        });
+
+        true
+    }
+
+    /// **Rewrite one MIDI take's file**, and say what it actually took out.
+    ///
+    /// The answer differs from what was asked where a note is not there any
+    /// more, and the history step is built from the answer so that stepping
+    /// back cannot put a note somewhere it never was.
+    ///
+    /// Everything a browser is told about this happens after the write, so a
+    /// question asked on the back of the news cannot be answered from the file
+    /// as it was before.
+    pub(crate) async fn run_note_work(&self, work: NoteWork) -> Option<NoteWork> {
+        let file = self
+            .inner
+            .recordings
+            .lock()
+            .get(&work.recording_id)
+            .map(|recording| recording.file.clone())?;
+
+        if !file.ends_with(crate::tracks::midi::MIDI) {
+            return None;
+        }
+
+        let files = self.track_files();
+
+        if files.is_unset() {
+            return None;
+        }
+
+        let path = files.directory().join(&file);
+        let storage = files.storage.clone();
+
+        let NoteWork {
+            recording_id,
+            remove,
+            add,
+        } = work;
+
+        let written = {
+            let add = add.clone();
+
+            blocking::spawn("edit-notes", move || {
+                let take = crate::tracks::midi::open(&*storage, &path)?;
+                let end = take.end();
+                let (bytes, removed) = take.edited(end, &remove, &add);
+                storage.write(&path, &bytes)?;
+                anyhow::Ok(removed)
+            })
+            .await
+        };
+
+        let removed = match written {
+            Ok(Ok(removed)) => removed,
+            Ok(Err(error)) => {
+                tracing::warn!(?error, file, "Could not edit a MIDI take");
+                return None;
+            }
+            Err(error) => {
+                tracing::warn!(?error, file, "Could not edit a MIDI take");
+                return None;
+            }
+        };
+
+        self.inner
+            .note_revision
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        if let Some(recording) = self.inner.recordings.lock().get_mut(&recording_id) {
+            recording.revision = recording.revision.saturating_add(1);
+        }
+
+        self.restate_lanes();
+        self.notify_created(ClientEvent::RecordingUpdated(recording_id));
+
+        Some(NoteWork {
+            recording_id,
+            remove: removed,
+            add,
         })
     }
 

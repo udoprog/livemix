@@ -1414,6 +1414,7 @@ impl Component for App {
                         channels,
                         format,
                         frames,
+                        revision,
                     }) => {
                         let recording = crate::state::Recording {
                             id: recording_id,
@@ -1423,6 +1424,7 @@ impl Component for App {
                             channels,
                             format,
                             frames,
+                            revision,
                         };
 
                         let mut recordings = self.global.recordings().borrow_mut();

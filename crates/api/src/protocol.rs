@@ -900,6 +900,82 @@ pub struct SnippetPeaksResponse {
     pub answered: bool,
 }
 
+/// **One note of a MIDI take**: where it sounds, for how long, on which
+/// channel, and how hard it was struck.
+///
+/// `at` is counted in frames from the start of the *recording*, not from the
+/// start of the take, so a note keeps the same name however the take that shows
+/// it is moved or trimmed. That is what lets an editor hand a note straight
+/// back in [`EditNotesRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct Note {
+    pub at: u64,
+    pub len: u64,
+    pub channel: u8,
+    pub note: u8,
+    pub velocity: u8,
+}
+
+impl Note {
+    /// Where the note stops sounding.
+    #[inline]
+    pub fn end(&self) -> u64 {
+        self.at.saturating_add(self.len)
+    }
+
+    /// **What names this note and nothing else**: two note-ons of one pitch on
+    /// one channel cannot start on the same frame, because the first has to be
+    /// released before the second can be struck.
+    #[inline]
+    pub fn key(&self) -> (u8, u8, u64) {
+        (self.channel, self.note, self.at)
+    }
+}
+
+/// The notes of one take, over the stretch a piano roll asked about.
+///
+/// Shaped after [`SnippetPeaksRequest`] and for the same reason: the answer is
+/// about the stretch the question named, so a reply cannot be about a moment
+/// that has since moved. `from` and `to` are frames of the recording.
+#[derive(Debug, Encode, Decode)]
+pub struct SnippetNotesRequest {
+    pub snippet_id: SnippetId,
+    pub part: u32,
+    #[musli(default)]
+    pub recording_id: RecordingId,
+    pub offset: u64,
+    pub len: u64,
+    pub from: u64,
+    pub to: u64,
+}
+
+/// A take's notes, over the stretch that was asked for.
+#[derive(Debug, Encode, Decode)]
+pub struct SnippetNotesResponse {
+    pub notes: Vec<Note>,
+    /// **Whether the desk had anything to answer from**, for the same reason
+    /// [`SnippetPeaksResponse::answered`] carries one: a take really can be
+    /// empty over the stretch, and until this said so a roll could not tell
+    /// that apart from a take it could not read and drew nothing for ever.
+    #[musli(default)]
+    pub answered: bool,
+}
+
+/// **Change what a MIDI take plays.** One request carries a whole gesture - a
+/// drag that moved nine notes is nine removals and nine additions - so it is
+/// one step of the undo history and one rewrite of the file.
+///
+/// Every edit an editor can make is this shape. Deleting is a removal with
+/// nothing added; moving, resizing and setting a velocity are a removal and an
+/// addition of the same note changed.
+#[derive(Debug, Encode, Decode)]
+pub struct EditNotesRequest {
+    pub snippet_id: SnippetId,
+    pub part: u32,
+    pub remove: Vec<Note>,
+    pub add: Vec<Note>,
+}
+
 /// A DCA, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
 pub struct DcaUpdatedEvent {
@@ -2152,6 +2228,12 @@ pub struct RecordingUpdatedEvent {
     pub channels: u8,
     pub format: SampleFormat,
     pub frames: u64,
+    /// **How many times this recording's notes have been edited.** A note edit
+    /// moves nothing a take says about itself, so without a number that changes
+    /// there is nothing for a piano roll to notice: its question would be word
+    /// for word the one it already asked and it would never ask again.
+    #[musli(default)]
+    pub revision: u64,
 }
 
 /// A recording is gone, and so is its file.

@@ -28,6 +28,18 @@ use crate::storage::{Handle, Storage};
 /// The extension a MIDI take is written under.
 pub(crate) const MIDI: &str = "lmid";
 
+/// **The control kind a MIDI 1.0 message travels as**, which is the only kind a
+/// note is read out of. A record of any other kind - a UMP packet, a kind this
+/// build has never heard of - is carried through an edit untouched rather than
+/// being matched on.
+pub(crate) const MIDI_1_0: u32 = 2;
+
+/// The status nibbles a note is spelled with, and the shortest message either
+/// can be.
+const NOTE_OFF: u8 = 0x80;
+const NOTE_ON: u8 = 0x90;
+const NOTE_BYTES: usize = 3;
+
 /// What every file of this kind starts with.
 const MAGIC: [u8; 4] = *b"LMID";
 
@@ -127,14 +139,65 @@ struct Record {
     len: u32,
 }
 
+/// One note, and the records that spell it.
+struct Paired {
+    note: api::Note,
+    on: usize,
+    off: Option<usize>,
+}
+
+/// **Release the note of this pitch that is sounding**, giving it the length it
+/// has just been found to have and the record that ended it.
+fn close_note(
+    open: &mut Vec<(u8, u8, usize)>,
+    notes: &mut [Paired],
+    channel: u8,
+    note: u8,
+    frame: u64,
+    off: Option<usize>,
+) {
+    let Some(at) = open
+        .iter()
+        .rposition(|&(c, n, _)| c == channel && n == note)
+    else {
+        return;
+    };
+
+    let (_, _, index) = open.remove(at);
+
+    let Some(held) = notes.iter_mut().find(|p| p.on == index) else {
+        return;
+    };
+
+    held.note.len = frame.saturating_sub(held.note.at);
+    held.off = off;
+}
+
+/// **Which of two messages on the same frame is written first.** A release goes
+/// before a strike, so a note re-struck the instant it ends is two notes rather
+/// than one that never stops.
+fn rank_of(kind: u32, data: &[u8]) -> u8 {
+    if kind != MIDI_1_0 || data.len() < NOTE_BYTES {
+        return 1;
+    }
+
+    let Some(&status) = data.first() else {
+        return 1;
+    };
+
+    let velocity = data.get(2).copied().unwrap_or_default();
+
+    match status & 0xf0 {
+        NOTE_OFF => 0,
+        NOTE_ON if velocity == 0 => 0,
+        _ => 1,
+    }
+}
+
 /// A whole MIDI take, read back. Small enough to hold: a busy minute of playing
 /// is a few thousand messages of three bytes each.
 #[derive(Debug, Default)]
 pub(crate) struct Take {
-    #[allow(
-        dead_code,
-        reason = "the header carries it and only the tests read it back"
-    )]
     pub(crate) rate: u32,
     records: Vec<Record>,
     bytes: Vec<u8>,
@@ -155,6 +218,12 @@ impl Take {
         self.records.iter().filter_map(|r| self.message(r))
     }
 
+    /// **Where the take stops**, which is the frame its last message fell on.
+    #[inline]
+    pub(crate) fn end(&self) -> u64 {
+        self.records.last().map(|r| r.frame).unwrap_or_default()
+    }
+
     /// Every message falling in `from..to` frames of the take.
     #[inline]
     pub(crate) fn range(&self, from: u64, to: u64) -> impl Iterator<Item = Message<'_>> {
@@ -162,6 +231,164 @@ impl Take {
             .iter()
             .filter(move |r| r.frame >= from && r.frame < to)
             .filter_map(|r| self.message(r))
+    }
+
+    /// **Every note the take holds, note-on paired to note-off per channel and
+    /// pitch.** A note-on nothing released runs to `end`, which is where the
+    /// recording stops; a second note-on of a pitch already sounding releases
+    /// the first where it struck, because that is what a synth does with it.
+    ///
+    /// Answered in the order the notes were struck, which is file order.
+    pub(crate) fn notes(&self, end: u64) -> Vec<api::Note> {
+        self.paired(end).into_iter().map(|p| p.note).collect()
+    }
+
+    /// [`Take::notes`], keeping the records each note is spelled by, which is
+    /// what an edit has to drop to remove one.
+    fn paired(&self, end: u64) -> Vec<Paired> {
+        let mut notes: Vec<Paired> = Vec::new();
+        let mut open: Vec<(u8, u8, usize)> = Vec::new();
+
+        let close = close_note;
+
+        for (index, record) in self.records.iter().enumerate() {
+            if record.kind != MIDI_1_0 {
+                continue;
+            }
+
+            let Some(data) = self.message(record).map(|m| m.data) else {
+                continue;
+            };
+
+            let Some(&status) = data.first() else {
+                continue;
+            };
+
+            if data.len() < NOTE_BYTES {
+                continue;
+            }
+
+            let channel = status & 0x0f;
+            let note = data.get(1).copied().unwrap_or_default() & 0x7f;
+            let velocity = data.get(2).copied().unwrap_or_default() & 0x7f;
+
+            match status & 0xf0 {
+                NOTE_ON if velocity > 0 => {
+                    close(&mut open, &mut notes, channel, note, record.frame, None);
+
+                    notes.push(Paired {
+                        note: api::Note {
+                            at: record.frame,
+                            len: end.saturating_sub(record.frame),
+                            channel,
+                            note,
+                            velocity,
+                        },
+                        on: index,
+                        off: None,
+                    });
+
+                    open.push((channel, note, index));
+                }
+                NOTE_OFF | NOTE_ON => {
+                    close(
+                        &mut open,
+                        &mut notes,
+                        channel,
+                        note,
+                        record.frame,
+                        Some(index),
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        notes
+    }
+
+    /// **What the take's file says once an edit has been applied to it**, and
+    /// the removals that were actually made.
+    ///
+    /// The two answers differ where a note named for removal is not there any
+    /// more - another browser got to it first - and the second is what the undo
+    /// step carries, so stepping back cannot put a note somewhere it never was.
+    ///
+    /// Records this does not recognise as notes are copied across untouched, so
+    /// a controller sweep or a sysex dump survives an edit to the notes over it.
+    pub(crate) fn edited(
+        &self,
+        end: u64,
+        remove: &[api::Note],
+        add: &[api::Note],
+    ) -> (Vec<u8>, Vec<api::Note>) {
+        let paired = self.paired(end);
+
+        let mut dropped = std::collections::HashSet::new();
+        let mut removed = Vec::new();
+
+        for want in remove {
+            let Some(held) = paired.iter().find(|p| p.note.key() == want.key()) else {
+                continue;
+            };
+
+            if !dropped.insert(held.on) {
+                continue;
+            }
+
+            if let Some(off) = held.off {
+                dropped.insert(off);
+            }
+
+            removed.push(held.note);
+        }
+
+        let mut out = Vec::new();
+        out.extend_from_slice(&MAGIC);
+        out.extend_from_slice(&VERSION.to_le_bytes());
+        out.extend_from_slice(&self.rate.to_le_bytes());
+
+        let mut entries: Vec<(u64, u8, u32, Vec<u8>)> = Vec::new();
+
+        for (index, record) in self.records.iter().enumerate() {
+            if dropped.contains(&index) {
+                continue;
+            }
+
+            let Some(message) = self.message(record) else {
+                continue;
+            };
+
+            entries.push((
+                record.frame,
+                rank_of(record.kind, message.data),
+                record.kind,
+                message.data.to_vec(),
+            ));
+        }
+
+        for note in add {
+            let channel = note.channel & 0x0f;
+            let pitch = note.note & 0x7f;
+            let velocity = note.velocity.clamp(1, 0x7f);
+
+            entries.push((
+                note.at,
+                1,
+                MIDI_1_0,
+                vec![NOTE_ON | channel, pitch, velocity],
+            ));
+
+            entries.push((note.end(), 0, MIDI_1_0, vec![NOTE_OFF | channel, pitch, 0]));
+        }
+
+        entries.sort_by_key(|&(frame, rank, _, _)| (frame, rank));
+
+        for (frame, _, kind, data) in &entries {
+            write_record(&mut out, *frame, *kind, data);
+        }
+
+        (out, removed)
     }
 
     /// Take every whole record in a run of bytes, keeping what is already here.
@@ -323,8 +550,6 @@ mod tests {
     use super::*;
     use crate::storage::Memory;
 
-    const MIDI_1_0: u32 = 2;
-
     fn path() -> PathBuf {
         PathBuf::from("/tracks/20260815T142305-take.lmid")
     }
@@ -450,5 +675,189 @@ mod tests {
         ahead.extend_from_slice(&48_000u32.to_le_bytes());
 
         assert!(decode(&ahead).is_err(), "a version this does not write");
+    }
+
+    fn note(at: u64, len: u64, pitch: u8, velocity: u8) -> api::Note {
+        api::Note {
+            at,
+            len,
+            channel: 0,
+            note: pitch,
+            velocity,
+        }
+    }
+
+    /// **A note is a note-on and the note-off that answers it**, matched on the
+    /// channel and the pitch rather than on being the next message.
+    #[test]
+    fn a_note_is_an_on_paired_to_its_own_off() {
+        let storage = written(&[
+            (0, MIDI_1_0, &[0x90, 60, 100]),
+            (120, MIDI_1_0, &[0x91, 64, 80]),
+            (240, MIDI_1_0, &[0x80, 60, 0]),
+            (480, MIDI_1_0, &[0x81, 64, 0]),
+        ]);
+
+        let take = open(&storage, &path()).expect("a take to read");
+        let notes = take.notes(480);
+
+        assert_eq!(
+            notes,
+            [
+                api::Note {
+                    at: 0,
+                    len: 240,
+                    channel: 0,
+                    note: 60,
+                    velocity: 100
+                },
+                api::Note {
+                    at: 120,
+                    len: 360,
+                    channel: 1,
+                    note: 64,
+                    velocity: 80
+                },
+            ]
+        );
+    }
+
+    /// **A note-on of zero velocity is a release**, which is how a great many
+    /// keyboards spell one.
+    #[test]
+    fn a_note_on_of_no_velocity_is_a_release() {
+        let storage = written(&[
+            (0, MIDI_1_0, &[0x90, 60, 100]),
+            (240, MIDI_1_0, &[0x90, 60, 0]),
+        ]);
+
+        let take = open(&storage, &path()).expect("a take to read");
+        assert_eq!(take.notes(1_000), [note(0, 240, 60, 100)]);
+    }
+
+    /// **A note nothing released runs to the end of the take**, and a pitch
+    /// struck a second time releases the first where it was struck.
+    #[test]
+    fn an_unreleased_note_runs_to_the_end() {
+        let storage = written(&[
+            (0, MIDI_1_0, &[0x90, 60, 100]),
+            (240, MIDI_1_0, &[0x90, 60, 90]),
+        ]);
+
+        let take = open(&storage, &path()).expect("a take to read");
+
+        assert_eq!(
+            take.notes(1_000),
+            [note(0, 240, 60, 100), note(240, 760, 60, 90)]
+        );
+    }
+
+    /// **Only MIDI 1.0 records are read as notes.** A UMP packet whose first
+    /// byte happens to look like a note-on is not one.
+    #[test]
+    fn a_kind_that_is_not_midi_1_0_is_not_a_note() {
+        const UMP: u32 = 4;
+
+        let storage = written(&[(0, UMP, &[0x90, 60, 100, 0])]);
+        let take = open(&storage, &path()).expect("a take to read");
+
+        assert!(take.notes(1_000).is_empty());
+    }
+
+    /// **An edit takes notes out and puts notes in, and leaves everything else
+    /// alone.** The controller sweep between the two notes survives, and so
+    /// does the note the edit did not name.
+    #[test]
+    fn an_edit_keeps_what_it_did_not_name() {
+        let storage = written(&[
+            (0, MIDI_1_0, &[0x90, 60, 100]),
+            (100, MIDI_1_0, &[0xb0, 7, 90]),
+            (240, MIDI_1_0, &[0x80, 60, 0]),
+            (240, MIDI_1_0, &[0x90, 62, 70]),
+            (480, MIDI_1_0, &[0x80, 62, 0]),
+        ]);
+
+        let take = open(&storage, &path()).expect("a take to read");
+
+        let (bytes, removed) =
+            take.edited(480, &[note(0, 240, 60, 100)], &[note(600, 120, 67, 40)]);
+
+        assert_eq!(removed, [note(0, 240, 60, 100)]);
+
+        let after = decode(&bytes).expect("the edited take reads");
+
+        assert_eq!(
+            after.notes(720),
+            [note(240, 240, 62, 70), note(600, 120, 67, 40)]
+        );
+
+        let sweep = after
+            .iter()
+            .filter(|m| m.data.first().is_some_and(|&s| s & 0xf0 == 0xb0))
+            .map(|m| (m.frame, m.data.to_vec()))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            sweep,
+            [(100, vec![0xb0, 7, 90])],
+            "the sweep is still there"
+        );
+    }
+
+    /// **A removal that names a note which is not there is not made**, and the
+    /// answer says so, which is what keeps a history step honest.
+    #[test]
+    fn a_removal_of_a_note_that_is_gone_is_not_reported() {
+        let storage = written(&[
+            (0, MIDI_1_0, &[0x90, 60, 100]),
+            (240, MIDI_1_0, &[0x80, 60, 0]),
+        ]);
+
+        let take = open(&storage, &path()).expect("a take to read");
+
+        let (bytes, removed) = take.edited(240, &[note(999, 10, 60, 100)], &[]);
+
+        assert!(removed.is_empty());
+        assert_eq!(decode(&bytes).expect("reads").notes(240).len(), 1);
+    }
+
+    /// **An edit and its opposite leave the take where it started**, which is
+    /// what one press of undo is.
+    #[test]
+    fn an_edit_and_its_opposite_cancel() {
+        let storage = written(&[
+            (0, MIDI_1_0, &[0x90, 60, 100]),
+            (240, MIDI_1_0, &[0x80, 60, 0]),
+        ]);
+
+        let take = open(&storage, &path()).expect("a take to read");
+        let was = take.notes(240);
+
+        let moved = note(480, 240, 62, 100);
+        let (bytes, removed) = take.edited(240, &was, &[moved]);
+
+        let after = decode(&bytes).expect("reads");
+        assert_eq!(after.notes(720), [moved]);
+
+        let (back, _) = after.edited(720, &[moved], &removed);
+        assert_eq!(decode(&back).expect("reads").notes(240), was);
+    }
+
+    /// **A note re-struck the instant the last one ended is two notes.** The
+    /// release is written before the strike on that frame, which is the only
+    /// thing that keeps them apart.
+    #[test]
+    fn a_release_is_written_before_a_strike_on_the_same_frame() {
+        let storage = written(&[]);
+        let take = open(&storage, &path()).expect("a take to read");
+
+        let (bytes, _) = take.edited(0, &[], &[note(0, 240, 60, 100), note(240, 240, 60, 90)]);
+
+        let after = decode(&bytes).expect("reads");
+
+        assert_eq!(
+            after.notes(480),
+            [note(0, 240, 60, 100), note(240, 240, 60, 90)]
+        );
     }
 }

@@ -3364,7 +3364,7 @@ mod tests {
 
         state.move_snippet(snippet_id, 1_000, None);
         state.move_snippet(snippet_id, 2_000, None);
-        assert!(state.undo());
+        assert!(state.undo().await);
 
         assert!(db.drain(&client));
         db.flush(&client).await?;
@@ -3391,11 +3391,11 @@ mod tests {
 
         assert_eq!(at(), Some(1_000), "where the cursor had left it");
 
-        assert!(state.redo(), "the step ahead came back too");
+        assert!(state.redo().await, "the step ahead came back too");
         assert_eq!(at(), Some(2_000));
 
-        assert!(state.undo());
-        assert!(state.undo());
+        assert!(state.undo().await);
+        assert!(state.undo().await);
         assert_eq!(at(), Some(0), "and all the way back");
 
         Ok(())

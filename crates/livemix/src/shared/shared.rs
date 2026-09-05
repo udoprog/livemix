@@ -247,6 +247,7 @@ impl Shared {
                         .map(|r| (r.id, r.to_shared()))
                         .collect(),
                 ),
+                note_revision: AtomicU64::new(0),
                 transport: Arc::new(Transport::default()),
                 exchange: Arc::new(crate::tracks::Exchange::default()),
                 live_peaks: Mutex::new(HashMap::new()),
@@ -353,6 +354,7 @@ impl<'a> SharedState<'a> {
 
     /// Publish what one lane plays.
     pub(crate) fn restate_lane(&self, track_id: TrackId) {
+        let notes = self.inner.note_revision.load(Ordering::Relaxed);
         let tracks = self.inner.tracks.lock();
 
         let Some(track) = tracks.get(&track_id) else {
@@ -361,7 +363,21 @@ impl<'a> SharedState<'a> {
 
         track
             .arrangement
-            .store(arrangement_of(&track.snippets), Ordering::Relaxed);
+            .store(arrangement_of(&track.snippets, notes), Ordering::Relaxed);
+    }
+
+    /// Publish what every lane plays, which is what a note edit asks for: the
+    /// same recording can be on more than one lane, and each of them is now
+    /// playing something else.
+    pub(crate) fn restate_lanes(&self) {
+        let notes = self.inner.note_revision.load(Ordering::Relaxed);
+        let tracks = self.inner.tracks.lock();
+
+        for track in tracks.values() {
+            track
+                .arrangement
+                .store(arrangement_of(&track.snippets, notes), Ordering::Relaxed);
+        }
     }
 
     /// Report a knob-rate change (gain, mute, solo, trim, balance) to every
@@ -1176,6 +1192,7 @@ pub(super) struct Inner {
     tracks: Mutex<HashMap<TrackId, Track>>,
     undo: Mutex<History>,
     recordings: Mutex<HashMap<RecordingId, Recording>>,
+    note_revision: AtomicU64,
     transport: Arc<Transport>,
     exchange: Arc<crate::tracks::Exchange>,
     live_peaks: Mutex<HashMap<SnippetId, crate::tracks::file::Peaks>>,
@@ -1934,7 +1951,7 @@ mod tests {
 
         state.remove_snippet(snippet_id);
 
-        assert!(state.undo(), "the removal was not undoable");
+        assert!(state.undo().await, "the removal was not undoable");
 
         let handles = state.remember(super::Undo::DropTrack {
             track_id: api::TrackId::random(),
@@ -2419,8 +2436,8 @@ mod tests {
     }
 
     /// **A removed take comes back, whole.**
-    #[test]
-    fn undo_brings_a_removed_take_back() {
+    #[tokio::test]
+    async fn undo_brings_a_removed_take_back() {
         let config = crate::config::Config::new();
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -2447,7 +2464,7 @@ mod tests {
         state.remove_snippet(snippet_id);
         assert!(take(&state).is_none(), "gone");
 
-        assert!(state.undo(), "and there was a step to take");
+        assert!(state.undo().await, "and there was a step to take");
 
         let back = take(&state).expect("back");
         assert_eq!(back.at, was.at);
@@ -2455,14 +2472,14 @@ mod tests {
         assert_eq!(back.len(), was.len());
         assert_eq!(back.recording_id(), was.recording_id());
 
-        assert!(state.redo());
+        assert!(state.redo().await);
         assert!(take(&state).is_none(), "removed again");
     }
 
     /// **A step is a gesture.** Moving a take is one press, so one press takes
     /// it back — and back to the lane it was on, not only the place.
-    #[test]
-    fn undo_puts_a_moved_take_back_where_and_where_it_was() {
+    #[tokio::test]
+    async fn undo_puts_a_moved_take_back_where_and_where_it_was() {
         let config = crate::config::Config::new();
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -2490,18 +2507,18 @@ mod tests {
         assert_eq!(lane(), Some(second));
         assert_eq!(at(), Some(9_000));
 
-        assert!(state.undo());
+        assert!(state.undo().await);
         assert_eq!(lane(), Some(first), "back on the lane it was on");
         assert_eq!(at(), Some(500), "and where it was");
 
-        assert!(state.redo());
+        assert!(state.redo().await);
         assert_eq!(lane(), Some(second));
         assert_eq!(at(), Some(9_000));
     }
 
     /// **A cut is one step, not two.**
-    #[test]
-    fn undo_takes_a_cut_back_in_one_press() {
+    #[tokio::test]
+    async fn undo_takes_a_cut_back_in_one_press() {
         let config = crate::config::Config::new();
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -2521,7 +2538,7 @@ mod tests {
         state.cut_snippet(snippet_id, 2_000).expect("a cut");
         assert_eq!(takes(), 2, "two halves over one recording");
 
-        assert!(state.undo());
+        assert!(state.undo().await);
         assert_eq!(takes(), 1, "one press puts both back");
 
         let whole = state.tracks().lock().get(&track_id).unwrap().snippets[&snippet_id].clone();
@@ -2530,8 +2547,8 @@ mod tests {
 
     /// Separating a joined take and undoing it leaves one take: `part_snippet`
     /// mints a snippet per part, so the step it remembers has to drop each one.
-    #[test]
-    fn undo_takes_a_separation_back_without_leaving_a_take() {
+    #[tokio::test]
+    async fn undo_takes_a_separation_back_without_leaving_a_take() {
         let config = crate::config::Config::new();
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -2561,13 +2578,13 @@ mod tests {
         assert_eq!(made.len(), 2, "a take where each part played");
         assert_eq!(takes(), 2);
 
-        assert!(state.undo(), "the separation was not undoable");
+        assert!(state.undo().await, "the separation was not undoable");
         assert_eq!(takes(), 1, "the take it minted is still on the lane");
     }
 
     /// **A removed lane comes back with everything on it.**
-    #[test]
-    fn undo_brings_a_removed_lane_back_with_its_takes() {
+    #[tokio::test]
+    async fn undo_brings_a_removed_lane_back_with_its_takes() {
         let config = crate::config::Config::new();
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -2589,7 +2606,7 @@ mod tests {
         state.remove_track(track_id);
         assert!(state.tracks().lock().get(&track_id).is_none());
 
-        assert!(state.undo());
+        assert!(state.undo().await);
 
         let tracks = state.tracks().lock();
         let track = tracks.get(&track_id).expect("the lane came back");
@@ -2601,8 +2618,8 @@ mod tests {
     }
 
     /// **The history holds a recording on the disk.**
-    #[test]
-    fn a_history_holds_a_recording_on_the_disk() {
+    #[tokio::test]
+    async fn a_history_holds_a_recording_on_the_disk() {
         let config = crate::config::Config::new();
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -2626,14 +2643,14 @@ mod tests {
             "and still, because a step can bring it back"
         );
 
-        assert!(state.undo());
+        assert!(state.undo().await);
         assert!(state.snippet_files().contains("take.wav"));
     }
 
     /// A new edit gives up whatever was ahead: a redo after it would be redoing
     /// something that no longer follows from where the model is.
-    #[test]
-    fn an_edit_discards_the_steps_ahead_of_it() {
+    #[tokio::test]
+    async fn an_edit_discards_the_steps_ahead_of_it() {
         let config = crate::config::Config::new();
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -2648,12 +2665,12 @@ mod tests {
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
         state.move_snippet(snippet_id, 1_000, None);
-        assert!(state.undo(), "back to zero");
-        assert!(state.redo(), "and forward again");
-        assert!(state.undo(), "back once more");
+        assert!(state.undo().await, "back to zero");
+        assert!(state.redo().await, "and forward again");
+        assert!(state.undo().await, "back once more");
 
         state.move_snippet(snippet_id, 7_000, None);
-        assert!(!state.redo(), "nothing to go forward to");
+        assert!(!state.redo().await, "nothing to go forward to");
     }
 
     /// **A take dragged across lanes leaves the one it was in.**

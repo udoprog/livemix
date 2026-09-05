@@ -628,6 +628,18 @@ api::define! {
         type Response<'de> = SnippetPeaksResponse;
     }
 
+    pub type SnippetNotes;
+    impl Endpoint for SnippetNotes {
+        impl Request for SnippetNotesRequest;
+        type Response<'de> = SnippetNotesResponse;
+    }
+
+    pub type EditNotes;
+    impl Endpoint for EditNotes {
+        impl Request for EditNotesRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type ReorderSnippet;
     impl Endpoint for ReorderSnippet {
         impl Request for ReorderSnippetRequest;

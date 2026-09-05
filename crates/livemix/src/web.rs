@@ -1152,6 +1152,7 @@ async fn handler(
             channels: r.channels,
             format: r.format,
             frames: r.frames,
+            revision: r.revision,
         })
     }
 
@@ -2586,9 +2587,9 @@ impl ws::Handler for MyHandler {
                 };
 
                 if request.redo {
-                    shared.redo();
+                    shared.redo().await;
                 } else {
-                    shared.undo();
+                    shared.undo().await;
                 }
 
                 outgoing.write(api::Empty);
@@ -2615,6 +2616,29 @@ impl ws::Handler for MyHandler {
                 };
 
                 outgoing.write(snippet_peaks(&shared, &self.peaks, &request).await);
+            }
+            api::Request::SnippetNotes => {
+                let Some(request) = incoming.read::<api::SnippetNotesRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(snippet_notes(&shared, &request).await);
+            }
+            api::Request::EditNotes => {
+                let Some(request) = incoming.read::<api::EditNotesRequest>() else {
+                    return Ok(());
+                };
+
+                shared
+                    .edit_notes(
+                        request.snippet_id,
+                        request.part as usize,
+                        &request.remove,
+                        &request.add,
+                    )
+                    .await;
+
+                outgoing.write(api::Empty);
             }
             api::Request::Unknown(_) => {}
         }
@@ -2726,9 +2750,228 @@ async fn snippet_peaks(
     }
 }
 
+/// **One take's notes, over the stretch the piano roll asked about.**
+///
+/// There is no cache under this the way `peaks::Cache` sits under a waveform,
+/// and there should not be. A waveform summary is megabytes and is read every
+/// time the view moves; a whole minute of MIDI is a few kilobytes and is read
+/// once per take. Going to the file each time is what makes a take somebody has
+/// just edited, and a take that is still being recorded, answer with what is
+/// actually on the disk rather than with what was there when it was last read.
+async fn snippet_notes(
+    shared: &crate::shared::SharedState<'_>,
+    request: &api::SnippetNotesRequest,
+) -> api::SnippetNotesResponse {
+    let unread = || api::SnippetNotesResponse {
+        notes: Vec::new(),
+        answered: false,
+    };
+
+    let placement = shared
+        .snippet_placement(request.snippet_id, request.part as usize)
+        .map(|placement| crate::shared::Placement {
+            offset: request.offset,
+            len: request.len,
+            ..placement
+        })
+        .or_else(|| shared.recording_placement(request.recording_id, request.offset, request.len));
+
+    let Some(placement) = placement else {
+        return unread();
+    };
+
+    let files = shared.track_files();
+
+    if files.is_unset() || placement.file.is_empty() {
+        return unread();
+    }
+
+    let path = files.directory().join(&placement.file);
+    let storage = files.storage.clone();
+
+    let read = blocking::spawn("track-notes", move || {
+        crate::tracks::midi::open(&*storage, &path)
+    })
+    .await;
+
+    let Ok(Ok(take)) = read else {
+        return unread();
+    };
+
+    let end = take
+        .end()
+        .max(placement.offset.saturating_add(placement.len));
+
+    let to = match request.to {
+        0 => u64::MAX,
+        to => to,
+    };
+
+    let notes = take
+        .notes(end)
+        .into_iter()
+        .filter(|note| note.at < to && note.end() >= request.from)
+        .collect();
+
+    api::SnippetNotesResponse {
+        notes,
+        answered: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Export;
+
+    /// **A MIDI take answers with its notes, an edit changes them on the disk,
+    /// and one step of the history puts them back.**
+    ///
+    /// The three are one test because each is only meaningful against the
+    /// others: an edit nobody can read back proves nothing, and an undo is only
+    /// an undo if the next read says so.
+    #[tokio::test]
+    async fn a_midi_take_answers_its_notes_and_takes_an_edit() {
+        use crate::shared::Shared;
+        use crate::storage::Memory;
+        use crate::tracks::midi;
+
+        const RATE: u32 = 48_000;
+        const DIRECTORY: &str = "/takes";
+
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let memory = std::sync::Arc::new(Memory::new());
+        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
+
+        state.set_storage(storage);
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane to put it on");
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, RATE, api::Signal::Midi, 1, 0)
+            .expect("a take on the lane");
+
+        let stem = crate::tracks::file::stem(0, recording_id);
+        state.name_recording(recording_id, midi::name(&stem));
+
+        let path = midi::path(std::path::Path::new(DIRECTORY), &stem);
+        let mut writer = midi::create(&*memory, &path, RATE).expect("a take to write");
+
+        writer.push(0, 2, &[0x90, 60, 100]).expect("a strike");
+        writer.push(240, 2, &[0x80, 60, 0]).expect("a release");
+        writer.finalize().expect("a take to finish");
+
+        state.extend_take(recording_id, snippet_id, 480, false);
+
+        let ask = || api::SnippetNotesRequest {
+            snippet_id,
+            part: 0,
+            recording_id,
+            offset: 0,
+            len: 480,
+            from: 0,
+            to: 480,
+        };
+
+        let answer = super::snippet_notes(&state, &ask()).await;
+
+        assert!(answer.answered, "the desk read the take");
+        assert_eq!(
+            answer.notes,
+            [api::Note {
+                at: 0,
+                len: 240,
+                channel: 0,
+                note: 60,
+                velocity: 100
+            }]
+        );
+
+        let was = answer.notes;
+
+        let moved = api::Note {
+            at: 120,
+            len: 120,
+            channel: 0,
+            note: 64,
+            velocity: 40,
+        };
+
+        assert!(
+            state.edit_notes(snippet_id, 0, &was, &[moved]).await,
+            "the edit was taken"
+        );
+
+        let after = super::snippet_notes(&state, &ask()).await;
+        assert_eq!(after.notes, [moved], "the take says what the edit made it");
+
+        assert!(state.undo().await, "there was a step to take back");
+
+        let back = super::snippet_notes(&state, &ask()).await;
+        assert_eq!(back.notes, was, "and the note is where it started");
+
+        assert!(state.redo().await, "and a step to take forward again");
+
+        let again = super::snippet_notes(&state, &ask()).await;
+        assert_eq!(again.notes, [moved]);
+    }
+
+    /// **A take that is still being recorded refuses an edit.** The disk side
+    /// is appending to that file every pass and a rewrite under it is lost at
+    /// the next flush.
+    #[tokio::test]
+    async fn a_rolling_midi_take_refuses_an_edit() {
+        use crate::shared::Shared;
+        use crate::storage::Memory;
+        use crate::tracks::midi;
+
+        const RATE: u32 = 48_000;
+        const DIRECTORY: &str = "/takes";
+
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let memory = std::sync::Arc::new(Memory::new());
+        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
+
+        state.set_storage(storage);
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, RATE, api::Signal::Midi, 1, 0)
+            .expect("a take");
+
+        let stem = crate::tracks::file::stem(0, recording_id);
+        state.name_recording(recording_id, midi::name(&stem));
+        state.extend_take(recording_id, snippet_id, 480, true);
+
+        assert!(
+            !state
+                .edit_notes(
+                    snippet_id,
+                    0,
+                    &[],
+                    &[api::Note {
+                        at: 0,
+                        len: 10,
+                        channel: 0,
+                        note: 60,
+                        velocity: 100
+                    }]
+                )
+                .await
+        );
+    }
 
     /// **A waveform answers about the stretch that was asked for, not the one
     /// the desk happens to be holding.**

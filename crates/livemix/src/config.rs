@@ -1043,6 +1043,7 @@ impl Recording {
             format: self.format,
             frames: self.frames,
             started: self.started,
+            revision: 0,
         }
     }
 }

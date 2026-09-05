@@ -488,6 +488,9 @@ pub(crate) struct Recording {
     pub(crate) channels: u8,
     pub(crate) format: api::SampleFormat,
     pub(crate) frames: u64,
+    /// How many times its notes have been edited; see
+    /// [`api::RecordingUpdatedEvent::revision`].
+    pub(crate) revision: u64,
 }
 
 impl Snippet {

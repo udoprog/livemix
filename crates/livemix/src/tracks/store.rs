@@ -1221,10 +1221,10 @@ mod tests {
         state.set_snippet_mute(snippet_id, true);
         assert!(muted(&state), "the take was not silenced");
 
-        assert!(state.undo(), "there was nothing to undo");
+        assert!(state.undo().await, "there was nothing to undo");
         assert!(!muted(&state), "undo did not bring the take back");
 
-        assert!(state.redo(), "there was nothing to redo");
+        assert!(state.redo().await, "there was nothing to redo");
         assert!(muted(&state), "redo did not silence it again");
 
         Ok(())
