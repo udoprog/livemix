@@ -1148,6 +1148,7 @@ async fn handler(
             recording_id: r.id,
             file: r.file.clone(),
             rate: r.rate,
+            signal: r.signal,
             channels: r.channels,
             format: r.format,
             frames: r.frames,

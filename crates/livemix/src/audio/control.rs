@@ -981,10 +981,12 @@ pub(crate) fn refresh_tracks(
         let formats = crate::tracks::Formats {
             capture: crate::tracks::Format {
                 rate,
+                signal: api::Signal::Audio,
                 channels: if capture == 0 { playback } else { capture },
             },
             playback: crate::tracks::Format {
                 rate,
+                signal: api::Signal::Audio,
                 channels: playback,
             },
         };

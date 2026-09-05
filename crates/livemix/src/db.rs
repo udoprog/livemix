@@ -2072,6 +2072,7 @@ pub(crate) fn recording_value(r: &crate::shared::Recording, field: ConfigField) 
     Some(match field {
         ConfigField::File => Value::from(r.file.clone()),
         ConfigField::Rate => Value::i64(i64::from(r.rate)),
+        ConfigField::Signal => Value::i64(r.signal.to_stored()),
         ConfigField::Channels => Value::i64(i64::from(r.channels)),
         ConfigField::Format => Value::i64(r.format.to_stored()),
         ConfigField::Frames => Value::i64(r.frames as i64),
@@ -2648,6 +2649,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 id,
                 file: String::new(),
                 rate: 0,
+                signal: api::Signal::default(),
                 channels: 0,
                 format: api::SampleFormat::default(),
                 frames: 0,
@@ -3354,7 +3356,9 @@ mod tests {
         let target = api::TrackTarget::Bus { id: bus_id };
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.name_recording(recording_id, "take.wav".to_string());
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
@@ -3411,7 +3415,9 @@ mod tests {
         let target = api::TrackTarget::Bus { id: bus_id };
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.name_recording(recording_id, "take.wav".to_string());
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
@@ -3450,7 +3456,9 @@ mod tests {
         let target = api::TrackTarget::Bus { id: bus_id };
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         let stem = crate::tracks::file::stem(0, recording_id);
         let name = crate::tracks::file::wav_name(&stem);
         state.name_recording(recording_id, name.clone());
@@ -3519,7 +3527,7 @@ mod tests {
 
         for at in [0, 4_800] {
             let (recording_id, snippet_id) = state
-                .begin_recording(track_id, at, 48_000, 2, 0)
+                .begin_recording(track_id, at, 48_000, api::Signal::Audio, 2, 0)
                 .expect("a take");
 
             state.name_recording(recording_id, format!("take-{at}.wav"));
@@ -3574,7 +3582,9 @@ mod tests {
         let target = api::TrackTarget::Bus { id: bus_id };
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.name_recording(recording_id, "take.wav".to_string());
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
@@ -3585,6 +3595,7 @@ mod tests {
         let recording = &reloaded.recordings[&recording_id];
 
         assert_eq!(recording.rate, 48_000);
+        assert_eq!(recording.signal, api::Signal::Audio);
         assert_eq!(recording.channels, 2);
         assert_eq!(recording.format, api::SampleFormat::Float32);
 
@@ -3608,8 +3619,25 @@ mod tests {
         let recording = &reloaded.recordings[&recording_id];
 
         assert_eq!(recording.rate, 44_100);
+        assert_eq!(recording.signal, api::Signal::Audio);
         assert_eq!(recording.channels, 1);
         assert_eq!(recording.format, api::SampleFormat::Int24);
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Midi, 1, 0)
+            .unwrap();
+
+        state.name_recording(recording_id, "take.lmid".to_string());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let recording = &reloaded.recordings[&recording_id];
+
+        assert_eq!(recording.signal, api::Signal::Midi);
+        assert_eq!(recording.file, "take.lmid");
 
         Ok(())
     }
@@ -3628,7 +3656,9 @@ mod tests {
         let from = state.add_track(Some(target), Insertion::PostFader).unwrap();
         let to = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(from, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(from, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.name_recording(recording_id, "take.wav".to_string());
         state.extend_take(recording_id, snippet_id, 4_800, false);
 

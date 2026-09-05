@@ -2147,6 +2147,8 @@ pub struct RecordingUpdatedEvent {
     pub recording_id: RecordingId,
     pub file: String,
     pub rate: u32,
+    #[musli(default)]
+    pub signal: Signal,
     pub channels: u8,
     pub format: SampleFormat,
     pub frames: u64,

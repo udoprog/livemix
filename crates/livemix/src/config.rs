@@ -978,6 +978,7 @@ pub(crate) struct Recording {
     pub(crate) id: RecordingId,
     pub(crate) file: String,
     pub(crate) rate: u32,
+    pub(crate) signal: api::Signal,
     pub(crate) channels: u8,
     pub(crate) format: api::SampleFormat,
     pub(crate) frames: u64,
@@ -1000,6 +1001,11 @@ impl Recording {
             ConfigField::Rate => {
                 if let Some(rate) = value.as_i64() {
                     self.rate = rate.clamp(0, i64::from(u32::MAX)) as u32;
+                }
+            }
+            ConfigField::Signal => {
+                if let Some(signal) = value.as_i64() {
+                    self.signal = api::Signal::from_stored(signal);
                 }
             }
             ConfigField::Channels => {
@@ -1032,6 +1038,7 @@ impl Recording {
             id: self.id,
             file: self.file.clone(),
             rate: self.rate,
+            signal: self.signal,
             channels: self.channels,
             format: self.format,
             frames: self.frames,

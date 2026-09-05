@@ -449,10 +449,14 @@ fn start_take(
     format: super::Format,
     generation: u32,
 ) -> Option<Recording> {
-    let super::Format { rate, channels } = format;
+    let super::Format {
+        rate,
+        signal,
+        channels,
+    } = format;
 
     let (recording_id, snippet_id) =
-        state.begin_recording(track_id, at, rate, channels, started)?;
+        state.begin_recording(track_id, at, rate, signal, channels, started)?;
 
     let stem = file::stem(started, recording_id);
     let path = file::wav_path(files.directory(), &stem);
@@ -1254,6 +1258,7 @@ mod tests {
     fn stereo() -> Formats {
         let format = Format {
             rate: 48_000,
+            signal: api::Signal::Audio,
             channels: 2,
         };
 
@@ -1888,10 +1893,12 @@ mod tests {
             Formats {
                 capture: Format {
                     rate: 48_000,
+                    signal: api::Signal::Audio,
                     channels: 2,
                 },
                 playback: Format {
                     rate: 48_000,
+                    signal: api::Signal::Audio,
                     channels: 1,
                 },
             },
@@ -1945,7 +1952,9 @@ mod tests {
                 .unwrap()
         };
 
-        let (recording_id, snippet_id) = state.begin_recording(first, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(first, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
         let was_first = arrangement(first);
@@ -1986,7 +1995,7 @@ mod tests {
         };
 
         let (recording_id, _) = state
-            .begin_recording(track_id, 0, 48_000, 2, 0)
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
             .expect("a recording");
 
         let named = file::stem(0, recording_id);

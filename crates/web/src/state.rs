@@ -484,6 +484,7 @@ pub(crate) struct Recording {
     pub(crate) id: RecordingId,
     pub(crate) file: String,
     pub(crate) rate: u32,
+    pub(crate) signal: api::Signal,
     pub(crate) channels: u8,
     pub(crate) format: api::SampleFormat,
     pub(crate) frames: u64,

@@ -63,6 +63,7 @@ pub(crate) fn default_directory() -> Option<std::path::PathBuf> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Format {
     pub(crate) rate: u32,
+    pub(crate) signal: api::Signal,
     pub(crate) channels: u8,
 }
 

@@ -1711,7 +1711,9 @@ mod tests {
         state.set_tracks_directory(tracks.clone());
 
         let track_id = state.add_track(None, Insertion::PostFader).unwrap();
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
 
         let stem = crate::tracks::file::stem(0, recording_id);
         let name = crate::tracks::file::wav_name(&stem);
@@ -1774,7 +1776,9 @@ mod tests {
         state.set_tracks_directory(tracks.clone());
 
         let track_id = state.add_track(None, Insertion::PostFader).unwrap();
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
 
         let stem = crate::tracks::file::stem(0, recording_id);
         let name = crate::tracks::file::wav_name(&stem);
@@ -1848,7 +1852,7 @@ mod tests {
 
         let take = |at: u64, ord: u64| {
             let (recording_id, snippet_id) = state
-                .begin_recording(track_id, at, 48_000, 2, at)
+                .begin_recording(track_id, at, 48_000, api::Signal::Audio, 2, at)
                 .expect("a take");
 
             let stem = crate::tracks::file::stem(ord, recording_id);
@@ -1916,7 +1920,9 @@ mod tests {
         state.set_tracks_directory(tracks.clone());
 
         let track_id = state.add_track(None, Insertion::PostFader).unwrap();
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
 
         let stem = crate::tracks::file::stem(0, recording_id);
         let name = crate::tracks::file::wav_name(&stem);
@@ -2322,7 +2328,9 @@ mod tests {
         let target = api::TrackTarget::Port { id: port_id };
 
         let track_id = state.add_track(Some(target), Insertion::PreFader).unwrap();
-        let (_, snippet_id) = state.begin_recording(track_id, 0, 48_000, 1, 0).unwrap();
+        let (_, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
 
         state.remove_port(port_id);
 
@@ -2422,7 +2430,7 @@ mod tests {
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
         let (recording_id, snippet_id) = state
-            .begin_recording(track_id, 1_000, 48_000, 2, 0)
+            .begin_recording(track_id, 1_000, 48_000, api::Signal::Audio, 2, 0)
             .unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
@@ -2464,7 +2472,9 @@ mod tests {
         let first = state.add_track(Some(target), Insertion::PostFader).unwrap();
         let second = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(first, 500, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(first, 500, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
         let lane = || super::SharedState::track_of(&state.tracks().lock(), snippet_id);
@@ -2500,7 +2510,9 @@ mod tests {
         let target = api::TrackTarget::Bus { id: bus_id };
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
         let takes = || state.tracks().lock().get(&track_id).unwrap().snippets.len();
@@ -2528,7 +2540,9 @@ mod tests {
         let target = api::TrackTarget::Bus { id: bus_id };
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
         let takes = || state.tracks().lock().get(&track_id).unwrap().snippets.len();
@@ -2567,7 +2581,9 @@ mod tests {
             api::Value::from(String::from("Vocal")),
         );
 
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
         state.remove_track(track_id);
@@ -2595,7 +2611,9 @@ mod tests {
         let target = api::TrackTarget::Bus { id: bus_id };
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.name_recording(recording_id, "take.wav".to_string());
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
@@ -2624,7 +2642,9 @@ mod tests {
         let target = api::TrackTarget::Bus { id: bus_id };
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
         state.move_snippet(snippet_id, 1_000, None);
@@ -2649,7 +2669,9 @@ mod tests {
         let from = state.add_track(Some(target), Insertion::PostFader).unwrap();
         let to = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(from, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(from, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
 
         let lane = || super::SharedState::track_of(&state.tracks().lock(), snippet_id);
 
@@ -2681,7 +2703,9 @@ mod tests {
         let from = state.add_track(Some(target), Insertion::PostFader).unwrap();
         let to = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        let (recording_id, snippet_id) = state.begin_recording(from, 0, 48_000, 2, 0).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(from, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
         let lane = |id| super::SharedState::track_of(&state.tracks().lock(), id);

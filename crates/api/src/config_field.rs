@@ -69,6 +69,7 @@ fields! {
     Len = "len",
     File = "file",
     Rate = "rate",
+    Signal = "signal",
     Format = "format",
     Frames = "frames",
     Started = "started",
@@ -379,9 +380,10 @@ impl ConfigField {
 
     /// Everything one recording keeps in `recording_config`, which is
     /// everything about it: a `recordings` row is an identifier and no more.
-    pub const RECORDING_ROW: [ConfigField; 6] = [
+    pub const RECORDING_ROW: [ConfigField; 7] = [
         ConfigField::File,
         ConfigField::Rate,
+        ConfigField::Signal,
         ConfigField::Channels,
         ConfigField::Format,
         ConfigField::Frames,
