@@ -171,6 +171,12 @@ impl Tracks {
             .is_some_and(|recording| recording.signal.is_midi())
     }
 
+    /// Whether a lane holds any MIDI at all, which is what decides whether its
+    /// menu has any notes to say anything about.
+    pub(crate) fn lane_is_midi(&self, track: &Track) -> bool {
+        track.snippets.values().any(|snippet| self.is_midi(snippet))
+    }
+
     /// **What of the keyboard a lane shows.** A lane nobody has zoomed fits the
     /// notes that are on it, so a take reads correctly the moment it is drawn.
     ///

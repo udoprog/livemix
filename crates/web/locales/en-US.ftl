@@ -520,6 +520,15 @@ tracks-notes-softer-label = Softer
 tracks-notes-fit = Show the whole range of notes on this lane again
 tracks-notes-fit-name = Fit the notes
 
+# What a pointer can do over the notes, said on the lane's own menu because
+# none of it is visible: every one of these is held under Alt or is a
+# double-click, so a hand that tries neither finds none of them.
+tracks-notes-gesture-draw = Double-click where there is no note to draw one
+tracks-notes-gesture-pick = Hold Alt and drag to pick every note you cover
+tracks-notes-gesture-velocity = Hold Alt and drag a note to play it harder or softer
+tracks-notes-gesture-zoom = Hold Alt and scroll to zoom the range of notes shown
+tracks-notes-gesture-pan = Hold Alt and Shift and scroll to move the range up or down
+
 # Stepping back and forward through take edits. The history is the desk's own
 # and covers every edit to a take, notes included, so one press walks back
 # through a note that was moved and a take that was moved alike.

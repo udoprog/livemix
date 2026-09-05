@@ -643,17 +643,26 @@ impl Tracks {
 
                 {self.records(track)}
 
-                if self.pitch.contains_key(&track_id) {
+                if self.lane_is_midi(track) {
                     <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
-                    {block_row([menu_block(
-                        "source",
-                        "lane-menu-fit-notes",
-                        self.l10n.text("tracks-notes-fit").to_string(),
-                        self.l10n.text("tracks-notes-fit-name").to_string(),
-                        icon("arrows-pointing-out"),
-                        None,
-                        link.callback(move |_: MouseEvent| Msg::FitPitch(track_id)),
-                    )])}
+
+                    if self.pitch.contains_key(&track_id) {
+                        {block_row([menu_block(
+                            "source",
+                            "lane-menu-fit-notes",
+                            self.l10n.text("tracks-notes-fit").to_string(),
+                            self.l10n.text("tracks-notes-fit-name").to_string(),
+                            icon("arrows-pointing-out"),
+                            None,
+                            link.callback(move |_: MouseEvent| Msg::FitPitch(track_id)),
+                        )])}
+                    }
+
+                    {for NOTE_GESTURES.iter().map(|key| html! {
+                        <menu-note key={*key} data-test="lane-gesture">
+                            {self.l10n.text(key)}
+                        </menu-note>
+                    })}
                 }
 
                 <menu-label>{self.l10n.text("tracks-menu-lane")}</menu-label>

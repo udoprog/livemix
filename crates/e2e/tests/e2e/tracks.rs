@@ -195,16 +195,7 @@ async fn import_take_of(
     session: &e2e::Session,
     frames: u32,
 ) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.find_one_by(ADD_INPUT).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 1).await?;
-    driver.find_one_by(EDIT).await?.click().await?;
-    arm(driver, 0).await?;
-
-    driver.open_window(TRACKS_ENTRY).await?;
-    driver.wait_count(LANE_HEAD, 1).await?;
+    one_lane(driver).await?;
 
     let wav = session.write_wav("import.wav", 44_100, frames)?;
 
@@ -218,6 +209,23 @@ async fn import_take_of(
         .await?;
 
     driver.wait_count(TAKE, 1).await?;
+    Ok(())
+}
+
+/// **A desk with one armed input, and the tracks window open on the one lane
+/// that follows from it.** Everything a take is brought onto starts here, and a
+/// test about a lane with nothing on it yet starts here and stops.
+async fn one_lane(driver: &mut e2e::TestDriver) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    arm(driver, 0).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
     Ok(())
 }
 
@@ -1490,6 +1498,12 @@ const NOTES_ALL: &str = "[data-test='notes-all']";
 const NOTES_LOUDER: &str = "[data-test='notes-louder']";
 const LANE_FIT_NOTES: &str = "[data-test='lane-menu-fit-notes']";
 
+/// What the lane's menu says a pointer can do over the notes, which is the one
+/// place any of it is written down. The count is the list's own length: a
+/// gesture added without a line here is a gesture nothing on screen mentions.
+const LANE_GESTURE: &str = "[data-test='lane-gesture']";
+const LANE_GESTURES: usize = 5;
+
 /// The toggle that says whether an edit lands on something or where it was
 /// let go, which is the transport bar's and covers takes and notes alike.
 const SNAP: &str = "[data-test='snap']";
@@ -1506,17 +1520,13 @@ const SEEDED_NOTES: usize = 5;
 /// suite runs without audio and so records nothing; importing is the one way a
 /// browser test can put notes in front of a roll.
 async fn import_midi(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
-    driver.wait_page("page-mix").await?;
+    one_lane(driver).await?;
+    import_midi_onto_lane(driver, session).await
+}
 
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.find_one_by(ADD_INPUT).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 1).await?;
-    driver.find_one_by(EDIT).await?.click().await?;
-    arm(driver, 0).await?;
-
-    driver.open_window(TRACKS_ENTRY).await?;
-    driver.wait_count(LANE_HEAD, 1).await?;
-
+/// The second half of it, for a test that has something to say about the lane
+/// before anything is on it.
+async fn import_midi_onto_lane(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
     let take = session.write_midi("import.lmid", SEEDED_NOTES as u8)?;
 
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
@@ -2069,6 +2079,43 @@ pub async fn alt_and_shift_pan_the_keyboard(
             Ok((now.y - was.y).abs() > 4.0 && (now.height - was.height).abs() < 1.0)
         })
         .await?;
+
+    Ok(())
+}
+
+/// **The lane's menu says what a pointer can do over the notes.** Nothing else
+/// on screen does: every one of those gestures is held under `alt` or is a
+/// double-click, so a hand that tries neither meets none of them.
+///
+/// A lane with nothing recorded on it has no notes to say anything about, and
+/// that is where the check starts, so that finding the lines afterwards means
+/// the take put them there.
+#[tracing::instrument(skip_all)]
+pub async fn the_lane_menu_says_what_can_be_done_with_the_notes(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(LANE_MENU_IMPORT, 1).await?;
+    driver.wait_count(LANE_GESTURE, 0).await?;
+    driver.close_menu().await?;
+
+    import_midi_onto_lane(driver, session).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(LANE_GESTURE, LANE_GESTURES).await?;
+
+    let said = driver.find_all_texts(LANE_GESTURE).await?;
+
+    ensure!(
+        said.iter().all(|line| line.trim().len() > 8),
+        "a gesture is listed with nothing said about it: {said:?}"
+    );
+
+    driver.wait_count(LANE_FIT_NOTES, 0).await?;
+    driver.snapshot("lane-menu-note-gestures").await?;
 
     Ok(())
 }

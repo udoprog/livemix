@@ -225,6 +225,18 @@ pub(crate) enum Landing {
     Note,
 }
 
+/// **What the roll's gestures are, in the order somebody would try them.**
+/// Every one of them is held under `alt` or is a double-click, so a hand that
+/// tries neither meets none of them; the lane's own menu is where they are
+/// said, beside the press that gives the range of notes back.
+const NOTE_GESTURES: [&str; 5] = [
+    "tracks-notes-gesture-draw",
+    "tracks-notes-gesture-pick",
+    "tracks-notes-gesture-velocity",
+    "tracks-notes-gesture-zoom",
+    "tracks-notes-gesture-pan",
+];
+
 /// What a fade shape is called on the menu that picks it.
 fn shape_key(shape: api::FadeShape) -> &'static str {
     match shape {
