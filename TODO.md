@@ -49,28 +49,15 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
-- [ ] **Geometry and the type scale.** All measured, none claimed.
-  - `strip > .strip-row[data-grow='fader']` is `flex: 0 1 $fader-height`, so
-    **spare height goes to an empty plugin chain and never to the fader** -
-    ~220px of blank chain in `fader-tall.png`, ~465px in
-    `send-strip-filled.png`. The fader is the thing a hand reaches for.
-  - `.fader-tick` strokes `$text-color` at `height * 0.008` every 6px
-    (`Drawn::of` in `components/slider.rs`), so **the ruler is the darkest object
-    in the strip and gets heavier as the fader grows**. `fader-label` already
-    took `$hint-color`; the ticks did not.
-  - **A type token means three sizes**: the eight-step em scale sits on four px
-    bases, so `$text-sm` is 12.6px in a menu, 9.8px in the matrix, 8.4px in a
-    strip. `$text-note` and `$text-row` are 6% apart and both appear inside one
-    `menu`.
-  - **`.btn` breaks the padding rule `AGENTS.md` states outright** - uniform
-    `padding: $padding` with `control-height`. Insets across same-rank controls
-    run 10px, 6px, 6px, 6px, so a `toggle` and a `.btn` in one `.segmented` do
-    not line their text up.
-  - **Two spellings of a 1px edge** - real `border` on seven controls, inset
-    `@include ring` on seven others, so a bordered control is 2px larger than a
-    ringed one of the same nominal size.
-  - `.entity-cell` is `$text-sm` and `.entity-input` is `$text-base`, so **a
-    cell's text jumps about 40% larger when you click into it**.
+- [ ] **A type token still means three sizes.** The rest of the geometry item
+  landed 2026-09-05 (`4af3dbb3`) - the fader takes the spare height, the ticks
+  are `$hint-color`, the two spellings of a 1px edge are one `ring`, `.btn` is
+  off the padding scale, and `.entity-cell` and `.entity-input` are the same
+  size, so a cell no longer jumps when you click into it. **What is left is the
+  scale itself**: the eight-step em scale sits on three px bases now that
+  `$font-size-detail` is gone, so `$text-sm` is still a menu size, a matrix size
+  and a strip size rather than one size. `$text-note` and `$text-row` are 6%
+  apart and both appear inside one `menu`. Measured, not claimed.
 
 - [ ] **A red-green eye loses a fact about signal flow.** Pre-fader against
   post-fader is `$danger` against `$success` **and nothing else** - no glyph, no
@@ -146,59 +133,6 @@ where meaning lives; one idea is drawn one way in both places it appears.
   off `$padding-*`. `AGENTS.md`'s *a value off the scale is a bug* is written
   about `gap`, and these are **hit targets**, where the argument is stronger.
 
-### Keys and gestures
-
-**Opened 2026-09-05**, when the catalogue landed (`c6c0b441`) and the reading it
-took turned up two things that were not listing work. This is also where a later
-pass at *changing* a binding belongs: `Binding` already carries an `id` that a
-stored rebinding would be keyed by, and `chords` is a list because taking one
-away is what a rebinding does.
-
-- [ ] **`Home` and `End` on a focused fader do two things at once.**
-  `transport.rs`'s document listener bails only on `INPUT`, `TEXTAREA`, `SELECT`
-  and `contenteditable` (`ui/keys::is_typing`) - but `<fader>` is a custom
-  element carrying `tabindex="0"`, and `slider.rs`'s key handler calls
-  `prevent_default` without `stop_propagation`. So `End` on a fader that holds
-  the keyboard takes **the fader to the top and the transport to the end of the
-  last take**; `Home` does the pair at the bottom. Either the fader stops the
-  event, or `is_typing` becomes *something has the keyboard on purpose* and
-  answers for `[role="slider"]` too. **The second is the better question and the
-  wider change**, which is why this is an item rather than a fix already made:
-  found while writing the catalogue, and a listing job does not get to change
-  what a key does.
-
-- [ ] **Three timeline rows read *Drag* and are told apart only by their
-  wording** - moving a take, trimming its edge, and reordering a lane by its
-  head. The catalogue is honest about this because the code is: one `Act::Drag`
-  with a different target. Nothing is wrong today; it is a reference and the
-  wording carries it. **But a rebinding pass cannot separate them**, because
-  `Chord` has no field for the thing the gesture is made *on*. Worth knowing
-  before somebody promises rebinding and discovers the model cannot express the
-  three most-used gestures on the surface.
-
-### MIDI playback
-
-**The four defects the adversarial review found here landed 2026-09-05**
-(`b8df3dcd`, `98348d37`, `40a58c19`, `20c2da86`), each reproduced with a failing
-test first. One thing came out of the fixing that is not yet done.
-
-Worth keeping from that round, because it is the reason the tests are worth
-their space: the fourth defect - a ring-full rewinding `read_to` - was expected
-to be closed by fixing the first two, and **was not**. Fixing the ordering
-narrowed the duplicate to one boundary frame and fixing the mute removed the
-backlog that would trigger it, but the residual was still a note-on written
-twice with one note-off to its name. It took 16,000 messages in one window to
-show, and it showed.
-
-- [ ] **A MIDI input port's channel buffer is routed as audio.** Every audio
-  guard downstream of an input port tests the *destination's*
-  `carries_events(format)` and never the source's, so a MIDI input port's
-  `PortChannel::buffer` is fed to buses and direct outs like any other. **It is
-  silent today** - the lane playback that used to write samples into it was
-  fixed in `40a58c19` - so this is a fault waiting for the next writer rather
-  than a defect anybody can hear. The asymmetry is the tell: `Buses::mix` does
-  skip MIDI buses outright, and the input side does not.
-
 ### Note edits and undo
 
 **Three of the four landed 2026-09-05** (`6fa9de4d`, `26f88167`, `d284ff13`),
@@ -229,44 +163,30 @@ race gets chased here:
   2026-09-05 (`da0f43ae`), so the wire can move once now, with everything that
   wants to move with it.
 
-- [ ] **A `Undo::Batch` whose sub-step fails reports success and loses part of
-  its inverse.** `apply_undo`'s `Batch` arm does
-  `back.extend(self.apply_undo(step, work))`, and `extend` over an `Option` adds
-  nothing when a sub-step answers `None`. So **a Batch never returns `None`
-  however much of it failed**: the press reports success, and the inverse written
-  back is shorter than the step that was applied, so a redo does less than the
-  undo did. Found reading `apply_undo` for the serialization work; not reproduced
-  and not fixed.
-
-- [ ] **The cursor-clobber window is narrower than the review said, and what is
-  left of it is unreproduced.** Worked through 2026-09-05: for two *undos* the
-  failure path's `at = index + 1` writes the same value the surviving claim
-  wrote, so it is a no-op, and serializing removed the undo-versus-undo case
-  outright. The residual is a failed apply racing a concurrent `remember()` - a
-  browser edit landing between a claim and a failure. **Deliberately not fixed**:
-  it would have meant a compare-and-set guarding a case nobody has made happen,
-  and an undemonstrated fix on this path is how the last one got its own item.
-  Recorded so the next reader knows the window was measured rather than missed.
-
 ### Virtual instrument
 
-**Opened 2026-09-05 by the user, and claimed the same day for the `.ori`
-worktree** - the lead spawned that worker, so it does not name itself here. A
-piano a person can play on the surface, and a device behind it that makes the
-rest of the desk believe a controller is attached.
+**Opened 2026-09-05 by the user. The server half landed the same day**
+(`ca860bd1`), and both questions the item put to its worker are answered in
+`shared/virtual_instrument.rs`'s own words: the device **is a stored row** -
+enabling mints an ordinary MIDI input port marked `ConfigField::Virtual` and
+disabling retires it, so a desk that comes back up enabled comes back up with
+the same port identity that routing and recording key off - and a strike
+crosses **the websocket that was already there**, as `VirtualNote`, with the
+server synthesizing the MIDI 1.0 bytes into the queue a cycle reads. Nothing
+downstream asks how the bytes arrived.
 
+**What is left is the browser, which today has none of it.** `api` carries
+`SetVirtualInstrument` and `VirtualNote` and no page calls either.
+
+- [ ] **Nothing turns the device on.** The wire is `SetVirtualInstrument` and
+  the state to read back is the port carrying `ConfigField::Virtual`; the
+  surface is a setting. Disabled means it is offered nowhere, which is already
+  what retiring the row does.
 - [ ] **A virtual piano opens as a window.** A window like the others on the
   desk, holding a keyboard playable by mouse, touch and the computer keyboard
   (two octaves on QWERTY, Z/X move the octave), with a held note drawn as held.
-  It is a performance surface, not the roll: it sends, it does not edit.
-- [ ] **When enabled, it is a fake input device called "Virtual Instrument".**
-  It appears where real input ports appear and feeds what they feed - routing,
-  recording onto a lane, the traffic window - so nothing downstream knows it is
-  not hardware. Disabled means it is offered nowhere. Two questions under it
-  are the worker's to settle and record: whether the device is a stored row or
-  exists only while enabled, and how the browser's strikes reach the server as
-  MIDI - there is a websocket path already, and the desk should not grow a
-  second one.
+  It is a performance surface, not the roll: it sends, it does not edit. Each
+  strike is a `VirtualNote`; a release is the same request at velocity zero.
 
 ## New tasks
 
@@ -344,24 +264,6 @@ or opens a group for it. An entry sits here only until it has been read.
   - Two nested scroll regions in the manual, and content clipped at the panel's
     top and bottom with no rule or fade (`help-rules.png`).
 
-- **Three pages have no `driver.snapshot(...)` anywhere, so nothing has ever
-  seen them render**: the DCA pages, the logs page and the language picker. The
-  layout editor was the fourth, and is photographed now
-  (`strip-layout-columns`, `strip-layout-template` in mixer.rs). Noticed
-  2026-09-05 when the visual review could read their stylesheets and nothing
-  else. Not an argument for snapshotting everything - it is an argument for
-  knowing which parts of the surface no picture covers.
-
-- **The manual says nothing about the piano roll.**
-  `crates/web/assets/help/50-tracks.md` runs from recording through
-  non-destructive editing to retired takes and never mentions notes - grep it for
-  *note* and the one hit is about the `.removed.json` beside a set-aside take. So
-  a MIDI take's whole surface, the roll and the pitch axis and the six gestures
-  over it, is documented in exactly two places **and both are reached by already
-  knowing it is there**: the lane's own menu, and the catalogue in settings. The
-  manual is the one that is read *before* the thing is found. A section in
-  `50-tracks.md`, or a page of its own beside `60-midi.md`.
-
 - **A drawn note is clamped to the part, and nothing says so on screen.**
   `Tracks::draw_note` holds a new note inside `offset..offset + part.len`,
   because `want_notes` only asks the server for the notes over that stretch and
@@ -371,28 +273,6 @@ or opens a group for it. An entry sits here only until it has been read.
   and it is invisible.** Whether it deserves saying, or whether the take should
   instead grow to hold the note, is a question about what a take's length means
   rather than a defect.
-
-- **`snap_point`'s early return reads as if it were shared and it is not.** With
-  `Landing::Note` added, the candidate loop is skipped for one of the three
-  landings, so the `if best.is_some() { return best }` under it can now only fire
-  for the other two. **It is correct by a coincidence of the data rather than by
-  the shape of the code** - a note offers no candidates, so `best` is always
-  `None` there - and a fourth landing that offered one candidate and not another
-  would be the next reader's problem. A `match landing` returning the candidates
-  would say it outright.
-
-- **The browser died mid-suite once, and two tests were blamed for it.** Seen
-  2026-09-05 on the fourth full run of the day, the three before it green on the
-  same code. `mixer::a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses`
-  failed with *invalid session id — tried to run command without establishing a
-  connection*, and `mixer::a_strips_menu_opens_its_own_rules` hit `--timeout`.
-  Both passed on `--last-session` in under five seconds.
-
-  So it is Firefox or geckodriver going away, not the desk — but the suite
-  reports it as two test failures, which is the shape that wastes an afternoon
-  next time. Worth a session that can tell *the browser went away* from *the test
-  was wrong*, since the runner already reads the driver's output and could say so.
-  Recorded rather than chased: one sighting, no reproduction.
 
 ## Standing tasks
 
@@ -577,6 +457,23 @@ works. None of them blocks the piano roll.
   repository can take it - it wants two machines and an hour.
 
 ## Not a work item
+
+- **A ring-full rewinding `read_to` was not closed by fixing the two defects
+  above it**, 2026-09-05, which is why the four MIDI playback tests are worth
+  their space. Fixing the ordering narrowed the duplicate to one boundary frame
+  and fixing the mute removed the backlog that would have triggered it, and the
+  residual was still a note-on written twice with one note-off to its name. It
+  took 16,000 messages in one window to show, and it showed.
+
+- **The cursor-clobber window is narrower than the review said, and what is left
+  of it is unreproduced.** Worked through 2026-09-05: for two *undos* the failure
+  path's `at = index + 1` writes the same value the surviving claim wrote, so it
+  is a no-op, and serializing removed the undo-versus-undo case outright. The
+  residual is a failed apply racing a concurrent `remember()` - a browser edit
+  landing between a claim and a failure. **Deliberately not fixed**: it would
+  have meant a compare-and-set guarding a case nobody has made happen, and an
+  undemonstrated fix on this path is how the last one got its own item. Recorded
+  so the next reader knows the window was measured rather than missed.
 
 - **`git diff main...branch` answers "what happened here", not "what would it
   bring".** Three dots show what happened *on the branch since it diverged*,
