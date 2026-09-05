@@ -248,6 +248,26 @@ race gets chased here:
   and an undemonstrated fix on this path is how the last one got its own item.
   Recorded so the next reader knows the window was measured rather than missed.
 
+### Virtual instrument
+
+**Opened 2026-09-05 by the user, and claimed the same day for the `.ori`
+worktree** - the lead spawned that worker, so it does not name itself here. A
+piano a person can play on the surface, and a device behind it that makes the
+rest of the desk believe a controller is attached.
+
+- [ ] **A virtual piano opens as a window.** A window like the others on the
+  desk, holding a keyboard playable by mouse, touch and the computer keyboard
+  (two octaves on QWERTY, Z/X move the octave), with a held note drawn as held.
+  It is a performance surface, not the roll: it sends, it does not edit.
+- [ ] **When enabled, it is a fake input device called "Virtual Instrument".**
+  It appears where real input ports appear and feeds what they feed - routing,
+  recording onto a lane, the traffic window - so nothing downstream knows it is
+  not hardware. Disabled means it is offered nowhere. Two questions under it
+  are the worker's to settle and record: whether the device is a stored row or
+  exists only while enabled, and how the browser's strikes reach the server as
+  MIDI - there is a websocket path already, and the desk should not grow a
+  second one.
+
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
