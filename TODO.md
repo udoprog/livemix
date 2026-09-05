@@ -107,6 +107,74 @@ or opens a group for it. An entry sits here only until it has been read.
   was wrong*, since the runner already reads the driver's output and could say so.
   Recorded rather than chased: one sighting, no reproduction.
 
+## Standing tasks
+
+**Neither of these is pruned when it is done, because being done is temporary.**
+Everything else on this list is finished once and struck off; each of these runs
+again the next time the condition under it is true, so they carry no checkbox -
+a box that can never stay ticked says the wrong thing about the item under it.
+Both were established 2026-09-05, the day the first of each was run.
+
+**The condition for both is the same**: `main` has moved and `origin/main` has
+not. Nothing here is ever pushed, so `origin/main` is a fixed marker that moves
+only when the user pushes - which makes `git log --oneline origin/main..main`
+exactly *what has landed that nobody outside this machine has seen*. Run each
+against that range, and **against a batch rather than against every commit**: 31
+had piled up before the first pass, and a pass per commit would have found less
+while costing more. The judgement of *enough* is the lead's, and a run of work
+that touched one area is the unit worth reading, not a count.
+
+**Last run** - the one thing on these items that has to be updated each pass,
+because it is what makes the range computable next time:
+
+| review | last run against |
+|---|---|
+| adversarial | `ba9cdead`, 2026-09-05 |
+| visual | `ba9cdead`, 2026-09-05 |
+
+### An adversarial review of what has landed and not been pushed
+
+One agent, in a worktree of its own, **read-only**: it reports and does not fix,
+so that what it finds is triaged here rather than folded into `main` by whoever
+happened to find it. It reads commit by commit as well as in aggregate, because
+a defect a later commit hid is invisible in the final diff.
+
+What it reads against is `AGENTS.md` - the realtime rules, the panic ban, the
+lock order that holds today and is guarded by nothing, the comment that no
+longer describes its code, the test that would still pass with the feature
+removed, the seam left half wired. **Findings come back ranked, each with a
+failure scenario**: file, function, the state that produces it, and the wrong
+answer it gives. Anything without a failure scenario is an observation and is
+reported as one - a review that cannot say what breaks is a style pass wearing a
+severity column.
+
+It is told what this file already parks, so a known and deliberate decision is
+not re-reported as a finding every pass.
+
+### A visual review of the surface as it renders
+
+One agent, in a worktree of its own, **read-only**. It harvests screenshots from
+the snapshots the e2e tests already take -
+`E2E_SHOTS=<absolute dir> cargo test -p e2e -- <filter>`, an absolute directory
+so the images do not land in the checkout - and **does not add snapshot calls to
+make more**, because what the suite already photographs is the surface the suite
+already covers. It then puts the images in front of `fable` subagents for design
+feedback, and **verifies every claim against the stylesheet before it becomes a
+finding**: a screenshot tells you something looks wrong, never why, and a
+subagent describing one can be confidently wrong about the cause.
+
+**The standard is the user's, given 2026-09-05, and is not the reviewer's to
+revise**: *a modern and subtle look and feel; a work space that is simple and
+efficient and non-intrusive.* In practice - saturated colour kept for things
+that are actually signals, contrast spent where meaning lives and nowhere else,
+density that suits a long session at a desk, and one idea drawn one way in both
+of the places it appears. Two greys three percent apart are a defect rather than
+a nuance.
+
+Findings name the token or the rule that produces them, and separate what was
+traced from what was only seen. **The harness's own ~320px docked window is not
+a defect** and is the first thing to rule out on anything that looks cramped.
+
 ## Open decisions - the user's, not a worker's
 
 None of these is work. Each is a question that has to be answered before the
