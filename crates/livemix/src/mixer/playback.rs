@@ -3,14 +3,16 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use api::{ChannelMap, Insertion, TrackId, TrackTarget};
+use api::{ChannelMap, Insertion, Signal, TrackId, TrackTarget};
 
 use crate::audio_math as math;
 use crate::gain_smoother::GainSmoother;
 use crate::shared::AtomicTrack;
-use crate::tracks::Consumer;
+use crate::tracks::{Consumer, EVENT_RING_BYTES, EventConsumer};
 
 use super::buffers::{PortChannel, Scratch};
+use super::events::Events;
+use super::notes::Notes;
 
 /// One track's playback, as the audio thread holds it.
 pub(crate) struct Playback {
@@ -18,9 +20,11 @@ pub(crate) struct Playback {
     pub(crate) target: TrackTarget,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
+    pub(crate) signal: Signal,
     control: Arc<AtomicTrack>,
     arrangement: Arc<AtomicU64>,
     ring: Option<Consumer>,
+    events: Option<EventConsumer>,
     gain: GainSmoother,
     playing: bool,
     block: Scratch,
@@ -30,6 +34,10 @@ pub(crate) struct Playback {
     generation: u32,
     waiting: bool,
     played: u64,
+    pending: Vec<u8>,
+    taken: usize,
+    out: Events,
+    notes: Notes,
 }
 
 impl Playback {
@@ -71,6 +79,93 @@ impl Playback {
             let len = out.buffer.len().min(input.len());
             math::add_ramp(&mut out.buffer[..len], &input[..len], start, end);
         });
+    }
+
+    /// **This cycle's messages**, for a lane playing back into a MIDI point.
+    ///
+    /// A lane's fader is not in this: a message has no level to scale, so a MIDI
+    /// lane's gain says nothing and its mute is what decides whether it is heard
+    /// - and a mute has to finish what it started rather than cutting mid-note,
+    /// which is what [`Notes`] is for.
+    fn poll_events(
+        &mut self,
+        playing: bool,
+        generation: u32,
+        duration: usize,
+        position: u64,
+        audible: bool,
+    ) {
+        self.out.begin();
+
+        let arrangement = self.arrangement.load(Ordering::Relaxed);
+        let moved = self.generation != generation || self.played != arrangement;
+
+        if moved {
+            self.generation = generation;
+            self.played = arrangement;
+            self.pending.clear();
+            self.taken = 0;
+
+            if let Some(ring) = self.events.as_mut() {
+                ring.clear();
+            }
+        }
+
+        if moved || !playing || !audible {
+            if !self.notes.is_empty() {
+                self.notes.release(&mut self.out);
+                self.ready = true;
+            }
+
+            return;
+        }
+
+        if self.taken > 0 && self.taken == self.pending.len() {
+            self.pending.clear();
+            self.taken = 0;
+        }
+
+        if let Some(ring) = self.events.as_mut() {
+            let room = self.pending.capacity().saturating_sub(self.pending.len());
+            ring.drain_bounded(&mut self.pending, room);
+        }
+
+        let until = position.saturating_add(duration as u64);
+
+        let bytes = self.pending.get(self.taken..).unwrap_or_default();
+        let mut records = crate::tracks::midi::records(bytes);
+        let mut consumed = 0;
+
+        while let Some(message) = records.next() {
+            if message.frame >= until {
+                break;
+            }
+
+            let offset = message
+                .frame
+                .saturating_sub(position)
+                .min(u64::from(u32::MAX)) as u32;
+
+            self.notes.observe(message.kind, message.data);
+
+            self.out.push(super::Event {
+                offset,
+                kind: message.kind,
+                data: message.data,
+            });
+
+            consumed = records.consumed();
+        }
+
+        self.taken = self.taken.saturating_add(consumed);
+        self.ready = !self.out.is_empty();
+    }
+
+    /// Push this lane's messages into a destination that carries them.
+    pub(crate) fn inject_events(&self, out: &mut Events) {
+        for event in self.out.iter() {
+            out.push(event);
+        }
     }
 
     /// Walk this track's block against `to` destination channels.
@@ -129,11 +224,13 @@ impl Playbacks {
                         target: want.target,
                         insertion: want.insertion,
                         channels: want.channels,
+                        signal: want.signal,
                         control: want.control.clone(),
                         played: want.arrangement.load(Ordering::Relaxed),
                         waiting: true,
                         arrangement: want.arrangement.clone(),
                         ring: None,
+                        events: None,
                         gain,
                         playing: false,
                         block: Scratch::preallocated(),
@@ -143,6 +240,10 @@ impl Playbacks {
                             crate::MAX_BLOCK_FRAMES * api::MAX_CHANNELS,
                         ),
                         generation: 0,
+                        pending: Vec::new(),
+                        taken: 0,
+                        out: Events::default(),
+                        notes: Notes::default(),
                     }
                 }
             };
@@ -150,12 +251,24 @@ impl Playbacks {
             playback.target = want.target;
             playback.insertion = want.insertion;
             playback.channels = want.channels;
+            playback.signal = want.signal;
             playback.control = want.control;
+
+            if want.signal.is_midi() && playback.pending.capacity() < EVENT_RING_BYTES {
+                playback
+                    .pending
+                    .reserve_exact(EVENT_RING_BYTES - playback.pending.len());
+            }
+
             playback.arrangement = want.arrangement;
             playback.width = want.width;
 
             if let Some(ring) = want.ring {
                 playback.ring = Some(ring);
+            }
+
+            if let Some(events) = want.events {
+                playback.events = Some(events);
             }
 
             kept.push(playback);
@@ -173,6 +286,7 @@ impl Playbacks {
         duration: usize,
         cycle_nanos: u64,
         alpha: f32,
+        position: u64,
     ) {
         self.starved = 0;
 
@@ -190,6 +304,11 @@ impl Playbacks {
             track.gain.advance_with_default_alpha(cycle_nanos, alpha);
             track.playing = playing;
             track.ready = false;
+
+            if track.signal.is_midi() {
+                track.poll_events(playing, generation, duration, position, audible);
+                continue;
+            }
 
             let Some(ring) = track.ring.as_mut() else {
                 continue;
@@ -288,6 +407,29 @@ impl Playbacks {
         }
     }
 
+    /// **Push every MIDI lane feeding `target` into what it carries**, wherever
+    /// on the strip the lane says it feeds. The tap point tells two audio
+    /// injections apart because a fader stands between them; nothing stands
+    /// between two points of a MIDI strip. See `Captures::capture_events`, which
+    /// is the same argument on the way in.
+    pub(crate) fn play_events(&self, target: TrackTarget, out: &mut Events) {
+        for playback in self
+            .tracks
+            .iter()
+            .filter(|p| p.ready && p.signal.is_midi() && p.target == target)
+        {
+            playback.inject_events(out);
+        }
+    }
+
+    /// Whether any MIDI lane has something to play into `target` this cycle.
+    #[inline]
+    pub(crate) fn plays_events_into(&self, target: TrackTarget) -> bool {
+        self.tracks
+            .iter()
+            .any(|p| p.ready && p.signal.is_midi() && p.target == target)
+    }
+
     /// Sum every track playing into the bus at one point.
     pub(crate) fn play_at(&self, track: TrackTarget, scratch: &mut Scratch, at: Insertion) {
         for playback in self.at(track, at) {
@@ -302,8 +444,10 @@ pub(crate) struct WantedPlayback {
     pub(crate) target: TrackTarget,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
+    pub(crate) signal: Signal,
     pub(crate) control: Arc<AtomicTrack>,
     pub(crate) arrangement: Arc<AtomicU64>,
     pub(crate) width: usize,
     pub(crate) ring: Option<Consumer>,
+    pub(crate) events: Option<EventConsumer>,
 }

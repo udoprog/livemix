@@ -199,6 +199,213 @@ impl Consumer {
     }
 }
 
+/// How many bytes of messages an event ring holds. A person cannot play two
+/// seconds of MIDI that comes anywhere near this; what it is really sized for is
+/// how far behind the disk side may be, and a controller dumping sysex while it
+/// is.
+pub(crate) const EVENT_RING_BYTES: usize = 1 << 18;
+
+/// Everything both ends of an event ring share.
+struct EventInner {
+    data: Box<[UnsafeCell<u8>]>,
+    mask: usize,
+    head: AtomicUsize,
+    tail: AtomicUsize,
+}
+
+unsafe impl Send for EventInner {}
+unsafe impl Sync for EventInner {}
+
+/// **A single-producer / single-consumer ring of MIDI messages**, which is what
+/// a lane on a MIDI point captures into and plays out of.
+///
+/// The records are laid out exactly as they are in a take on the disk
+/// (`super::midi::write_record`), so the disk side reads what came off the ring
+/// with the same walk it reads a file with. A record goes in whole or not at
+/// all, and the head only moves once it is all there, so a reader never sees
+/// half a message.
+pub(crate) struct EventRing;
+
+impl EventRing {
+    /// A ring holding `bytes` of messages, rounded up to a power of two.
+    pub(crate) fn with_bytes(bytes: usize) -> (EventProducer, EventConsumer) {
+        let capacity = bytes
+            .max(super::super::mixer::EVENT_BYTES)
+            .next_power_of_two();
+
+        let inner = Arc::new(EventInner {
+            data: (0..capacity).map(|_| UnsafeCell::new(0)).collect(),
+            mask: capacity - 1,
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+        });
+
+        (
+            EventProducer {
+                inner: inner.clone(),
+            },
+            EventConsumer { inner },
+        )
+    }
+}
+
+/// The fixed part of one record: the frame, the kind, and the length.
+const RECORD: usize = 8 + 4 + 4;
+
+/// The writing end of an event ring.
+pub struct EventProducer {
+    inner: Arc<EventInner>,
+}
+
+impl EventProducer {
+    /// Write one message, stamped at `frame`, or nothing at all. **`false` is a
+    /// message dropped**, which the caller counts the way a dropped block is
+    /// counted.
+    pub(crate) fn write(&mut self, frame: u64, kind: u32, data: &[u8]) -> bool {
+        let Ok(len) = u32::try_from(data.len()) else {
+            return false;
+        };
+
+        let wanted = RECORD.saturating_add(data.len());
+
+        let head = self.inner.head.load(Ordering::Relaxed);
+        let tail = self.inner.tail.load(Ordering::Acquire);
+
+        if self.inner.data.len() - head.wrapping_sub(tail) < wanted {
+            return false;
+        }
+
+        let mut record = [0u8; RECORD];
+
+        if let Some(out) = record.get_mut(..8) {
+            out.copy_from_slice(&frame.to_le_bytes());
+        }
+
+        if let Some(out) = record.get_mut(8..12) {
+            out.copy_from_slice(&kind.to_le_bytes());
+        }
+
+        if let Some(out) = record.get_mut(12..16) {
+            out.copy_from_slice(&len.to_le_bytes());
+        }
+
+        let mut at = head & self.inner.mask;
+
+        for &byte in record.iter().chain(data) {
+            unsafe {
+                *self.inner.data.get_unchecked(at).get() = byte;
+            }
+
+            at += 1;
+
+            if at == self.inner.data.len() {
+                at = 0;
+            }
+        }
+
+        self.inner
+            .head
+            .store(head.wrapping_add(wanted), Ordering::Release);
+
+        true
+    }
+}
+
+/// The reading end of an event ring.
+pub struct EventConsumer {
+    inner: Arc<EventInner>,
+}
+
+impl EventConsumer {
+    /// **Take every message waiting**, appending the records to `out` and
+    /// answering how many bytes that was. What comes out is always a whole
+    /// number of whole records.
+    pub(crate) fn drain(&mut self, out: &mut Vec<u8>) -> usize {
+        let tail = self.inner.tail.load(Ordering::Relaxed);
+        let head = self.inner.head.load(Ordering::Acquire);
+        let available = head.wrapping_sub(tail);
+
+        if available == 0 {
+            return 0;
+        }
+
+        let mut at = tail & self.inner.mask;
+
+        for _ in 0..available {
+            out.push(unsafe { *self.inner.data.get_unchecked(at).get() });
+
+            at += 1;
+
+            if at == self.inner.data.len() {
+                at = 0;
+            }
+        }
+
+        self.inner
+            .tail
+            .store(tail.wrapping_add(available), Ordering::Release);
+
+        available
+    }
+
+    /// **Take what fits in `limit` bytes**, whole records only, appending them to
+    /// `out`. This is the audio thread's end of a playback ring, so it may not
+    /// grow the buffer it is filling: a message that does not fit in what is
+    /// left stays in the ring and leads the next pass.
+    pub(crate) fn drain_bounded(&mut self, out: &mut Vec<u8>, limit: usize) -> usize {
+        let tail = self.inner.tail.load(Ordering::Relaxed);
+        let head = self.inner.head.load(Ordering::Acquire);
+        let available = head.wrapping_sub(tail).min(limit);
+
+        if available == 0 {
+            return 0;
+        }
+
+        let from = out.len();
+        let mut at = tail & self.inner.mask;
+
+        for _ in 0..available {
+            out.push(unsafe { *self.inner.data.get_unchecked(at).get() });
+
+            at += 1;
+
+            if at == self.inner.data.len() {
+                at = 0;
+            }
+        }
+
+        let whole = super::midi::whole_records(out.get(from..).unwrap_or_default());
+
+        out.truncate(from.saturating_add(whole));
+
+        self.inner
+            .tail
+            .store(tail.wrapping_add(whole), Ordering::Release);
+
+        whole
+    }
+
+    /// Throw away everything waiting.
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        let head = self.inner.head.load(Ordering::Acquire);
+        self.inner.tail.store(head, Ordering::Release);
+    }
+
+    /// How many bytes of messages are waiting.
+    #[allow(
+        dead_code,
+        reason = "both readers drain unconditionally; only a test asks how much is there"
+    )]
+    #[inline]
+    pub(crate) fn available(&self) -> usize {
+        self.inner
+            .head
+            .load(Ordering::Acquire)
+            .wrapping_sub(self.inner.tail.load(Ordering::Relaxed))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Ring;
@@ -339,5 +546,108 @@ mod tests {
         let mut out = [0.0; 6];
         assert!(rx.read(&mut out));
         assert_eq!(out, [1.0, 0.0, 2.0, 0.0, 3.0, 0.0]);
+    }
+
+    /// What the audio thread wrote is what the disk side walks, through the
+    /// same reader a file is read with.
+    #[test]
+    fn messages_survive_the_round_trip_as_records() {
+        const MIDI: u32 = 2;
+
+        let (mut tx, mut rx) = super::EventRing::with_bytes(1 << 16);
+
+        assert!(tx.write(0, MIDI, &[0x90, 60, 100]));
+        assert!(tx.write(240, MIDI, &[0xb0, 7, 90]));
+        assert!(tx.write(480, MIDI, &[0x80, 60, 0]));
+
+        let mut out = Vec::new();
+        assert_eq!(rx.drain(&mut out), (16 + 3) * 3);
+        assert_eq!(rx.available(), 0);
+
+        let read = crate::tracks::midi::records(&out)
+            .map(|m| (m.frame, m.kind, m.data.to_vec()))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            read,
+            [
+                (0, MIDI, vec![0x90, 60, 100]),
+                (240, MIDI, vec![0xb0, 7, 90]),
+                (480, MIDI, vec![0x80, 60, 0]),
+            ]
+        );
+    }
+
+    /// The counters wrap, and a message straddling the end of the storage comes
+    /// back whole.
+    #[test]
+    fn a_message_that_straddles_the_end_comes_back_whole() {
+        const MIDI: u32 = 2;
+
+        let (mut tx, mut rx) = super::EventRing::with_bytes(1);
+
+        let mut expected = 0u64;
+        let mut sent = 0u64;
+
+        for _ in 0..512 {
+            assert!(tx.write(sent, MIDI, &[0x90, (sent % 128) as u8, 100]));
+            sent += 1;
+
+            let mut out = Vec::new();
+            rx.drain(&mut out);
+
+            for message in crate::tracks::midi::records(&out) {
+                assert_eq!(message.frame, expected);
+                assert_eq!(message.data, [0x90, (expected % 128) as u8, 100]);
+                expected += 1;
+            }
+        }
+
+        assert_eq!(expected, sent, "every message came back, in order");
+    }
+
+    /// **A message that does not fit is refused whole**, which is the same
+    /// answer a block gets: half a record would make every message after it
+    /// nonsense.
+    #[test]
+    fn a_message_that_does_not_fit_is_refused_whole() {
+        const MIDI: u32 = 2;
+
+        let (mut tx, mut rx) = super::EventRing::with_bytes(1);
+
+        let capacity = crate::mixer::EVENT_BYTES;
+        let dump = vec![0xf7u8; capacity - 16];
+
+        assert!(tx.write(0, MIDI, &dump));
+        assert!(!tx.write(1, MIDI, &[0x90, 60, 100]), "there is no room");
+
+        let mut out = Vec::new();
+        rx.drain(&mut out);
+
+        let read = crate::tracks::midi::records(&out).collect::<Vec<_>>();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read.first().map(|m| m.data.len()), Some(capacity - 16));
+
+        assert!(tx.write(1, MIDI, &[0x90, 60, 100]), "and now there is");
+    }
+
+    /// Clearing throws away what is waiting, which is what a seek does to a
+    /// lane that has read ahead.
+    #[test]
+    fn clearing_throws_away_what_is_waiting() {
+        const MIDI: u32 = 2;
+
+        let (mut tx, mut rx) = super::EventRing::with_bytes(1 << 16);
+
+        assert!(tx.write(0, MIDI, &[0x90, 60, 100]));
+        assert!(rx.available() > 0);
+
+        rx.clear();
+
+        assert_eq!(rx.available(), 0);
+
+        let mut out = Vec::new();
+        assert_eq!(rx.drain(&mut out), 0);
+        assert!(out.is_empty());
     }
 }

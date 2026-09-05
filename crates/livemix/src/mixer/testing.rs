@@ -415,24 +415,28 @@ pub struct Rig {
 }
 
 /// One recording track the rig has armed, as `want` needs it restated.
-type TestCapture = (
-    api::TrackId,
-    api::TrackTarget,
-    Insertion,
-    Arc<crate::shared::AtomicTrack>,
-    Option<crate::tracks::Producer>,
-);
+struct TestCapture {
+    id: api::TrackId,
+    target: api::TrackTarget,
+    insertion: Insertion,
+    signal: api::Signal,
+    control: Arc<crate::shared::AtomicTrack>,
+    ring: Option<crate::tracks::Producer>,
+    events: Option<crate::tracks::EventProducer>,
+}
 
 /// One track the rig is playing back, likewise.
-type TestPlayback = (
-    api::TrackId,
-    api::TrackTarget,
-    Insertion,
-    usize,
-    Arc<crate::shared::AtomicTrack>,
-    Option<crate::tracks::Consumer>,
-    Arc<std::sync::atomic::AtomicU64>,
-);
+struct TestPlayback {
+    id: api::TrackId,
+    target: api::TrackTarget,
+    insertion: Insertion,
+    signal: api::Signal,
+    width: usize,
+    control: Arc<crate::shared::AtomicTrack>,
+    ring: Option<crate::tracks::Consumer>,
+    events: Option<crate::tracks::EventConsumer>,
+    arrangement: Arc<std::sync::atomic::AtomicU64>,
+}
 
 /// A plugin whose chain carries on with one output alone, which is what a rig
 /// pointing a chain at an output is asking for.
@@ -515,9 +519,79 @@ impl Rig {
             soloed: false,
         });
 
-        self.captures.push((id, track, at, control, Some(tx)));
+        self.captures.push(TestCapture {
+            id,
+            target: track,
+            insertion: at,
+            signal: api::Signal::Audio,
+            control,
+            ring: Some(tx),
+            events: None,
+        });
+
         self.restate_tracks();
         rx
+    }
+
+    /// Arm a recording track on a MIDI `target`, tapping at `at`. What comes
+    /// back is where the messages it captures arrive.
+    pub fn record_events(&mut self, target: Target, at: Insertion) -> crate::tracks::EventConsumer {
+        let track = self.track_target(target);
+        let id = api::TrackId::new(self.tracks as u64 + 1);
+        self.tracks += 1;
+
+        let (tx, rx) = crate::tracks::EventRing::with_bytes(crate::tracks::EVENT_RING_BYTES);
+
+        let control = crate::shared::AtomicTrack::shared(crate::shared::TrackState {
+            armed: true,
+            gain: 1.0,
+            muted: false,
+            soloed: false,
+        });
+
+        self.captures.push(TestCapture {
+            id,
+            target: track,
+            insertion: at,
+            signal: api::Signal::Midi,
+            control,
+            ring: None,
+            events: Some(tx),
+        });
+
+        self.restate_tracks();
+        rx
+    }
+
+    /// Play messages back into a MIDI `target` at `at`.
+    pub fn play_events(&mut self, target: Target, at: Insertion) -> crate::tracks::EventProducer {
+        let track = self.track_target(target);
+        let id = api::TrackId::new(self.tracks as u64 + 1);
+        self.tracks += 1;
+
+        let (tx, rx) = crate::tracks::EventRing::with_bytes(crate::tracks::EVENT_RING_BYTES);
+
+        let control = crate::shared::AtomicTrack::shared(crate::shared::TrackState {
+            armed: false,
+            gain: 1.0,
+            muted: false,
+            soloed: false,
+        });
+
+        self.playbacks.push(TestPlayback {
+            id,
+            target: track,
+            insertion: at,
+            signal: api::Signal::Midi,
+            width: 1,
+            control,
+            ring: None,
+            events: Some(rx),
+            arrangement: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        });
+
+        self.restate_tracks();
+        tx
     }
 
     /// Play a recording track back into `target` at `at`.
@@ -537,15 +611,17 @@ impl Rig {
             soloed: false,
         });
 
-        self.playbacks.push((
+        self.playbacks.push(TestPlayback {
             id,
-            track,
-            at,
-            channels,
+            target: track,
+            insertion: at,
+            signal: api::Signal::Audio,
+            width: channels,
             control,
-            Some(rx),
-            Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        ));
+            ring: Some(rx),
+            events: None,
+            arrangement: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        });
 
         self.restate_tracks();
         tx
@@ -557,35 +633,39 @@ impl Rig {
             return;
         };
 
-        let mut state = playback.4.load();
+        let mut state = playback.control.load();
         state.muted = muted;
         state.soloed = soloed;
-        playback.4.store(state);
+        playback.control.store(state);
     }
 
     /// Hand the mixer the tracks the rig has been given, as the control plane
     /// does.
     fn restate_tracks(&mut self) {
         let captures = self.captures.iter_mut().map(|c| super::WantedCapture {
-            id: c.0,
-            target: c.1,
-            insertion: c.2,
+            id: c.id,
+            target: c.target,
+            insertion: c.insertion,
             channels: ChannelMap::AUTO,
-            control: c.3.clone(),
-            ring: c.4.take(),
+            signal: c.signal,
+            control: c.control.clone(),
+            ring: c.ring.take(),
+            events: c.events.take(),
         });
 
         self.mixer.captures.want(captures.collect::<Vec<_>>());
 
         let playbacks = self.playbacks.iter_mut().map(|p| super::WantedPlayback {
-            id: p.0,
-            target: p.1,
-            insertion: p.2,
+            id: p.id,
+            target: p.target,
+            insertion: p.insertion,
             channels: ChannelMap::AUTO,
-            control: p.4.clone(),
-            arrangement: p.6.clone(),
-            width: p.3,
-            ring: p.5.take(),
+            signal: p.signal,
+            control: p.control.clone(),
+            arrangement: p.arrangement.clone(),
+            width: p.width,
+            ring: p.ring.take(),
+            events: p.events.take(),
         });
 
         self.mixer.playbacks.want(playbacks.collect::<Vec<_>>());

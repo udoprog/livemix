@@ -978,15 +978,21 @@ pub(crate) fn refresh_tracks(
             },
         };
 
+        let capture_signal = target
+            .and_then(|t| track_signal(&shared, t))
+            .unwrap_or_default();
+
+        let playback_signal = track_signal(&shared, feed_target).unwrap_or_default();
+
         let formats = crate::tracks::Formats {
             capture: crate::tracks::Format {
                 rate,
-                signal: api::Signal::Audio,
+                signal: capture_signal,
                 channels: if capture == 0 { playback } else { capture },
             },
             playback: crate::tracks::Format {
                 rate,
-                signal: api::Signal::Audio,
+                signal: playback_signal,
                 channels: playback,
             },
         };
@@ -995,7 +1001,7 @@ pub(crate) fn refresh_tracks(
             exchange.provision(id, formats);
         }
 
-        let (capture_ring, playback_ring) = exchange.claim_audio(id);
+        let ends = exchange.claim_audio(id);
 
         if let Some(target) = target {
             captures.push(crate::mixer::WantedCapture {
@@ -1003,8 +1009,10 @@ pub(crate) fn refresh_tracks(
                 target,
                 insertion,
                 channels: channels_map,
+                signal: capture_signal,
                 control: control.clone(),
-                ring: capture_ring,
+                ring: ends.capture,
+                events: ends.capture_events,
             });
         }
 
@@ -1013,10 +1021,12 @@ pub(crate) fn refresh_tracks(
             target: feed_target,
             insertion: feed_insertion,
             channels: channels_map,
+            signal: playback_signal,
             control: control.clone(),
             arrangement: arrangement.clone(),
             width: usize::from(formats.playback.channels),
-            ring: playback_ring,
+            ring: ends.playback,
+            events: ends.playback_events,
         });
     }
 
@@ -1024,6 +1034,20 @@ pub(crate) fn refresh_tracks(
 
     mixer.captures.want(captures.drain(..));
     mixer.playbacks.want(playbacks.drain(..));
+}
+
+/// **What a track's rings carry**, which is what the strip it taps carries.
+/// Read off the configuration rather than off a negotiated channel format,
+/// because a lane is provisioned before anything is linked to the port it names
+/// and a MIDI take is a different file from an audio one.
+pub(crate) fn track_signal(
+    shared: &crate::shared::SharedState<'_>,
+    target: api::TrackTarget,
+) -> Option<api::Signal> {
+    match target {
+        api::TrackTarget::Port { id } => shared.ports().lock().get(&id).map(|p| p.signal),
+        api::TrackTarget::Bus { id } => shared.buses().lock().get(&id).map(|b| b.signal),
+    }
 }
 
 /// How wide a track's rings have to be, which is how wide the strip it taps is.

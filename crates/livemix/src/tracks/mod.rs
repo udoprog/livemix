@@ -1,7 +1,10 @@
 //! Recording tracks: capturing what the mixer is doing, and playing it back.
 
 mod ring;
-pub(crate) use self::ring::{Consumer, Producer, RING_SECONDS, Ring};
+pub(crate) use self::ring::{
+    Consumer, EVENT_RING_BYTES, EventConsumer, EventProducer, EventRing, Producer, RING_SECONDS,
+    Ring,
+};
 
 pub(crate) mod file;
 
@@ -84,6 +87,28 @@ struct Ends {
     capture_rx: Option<Consumer>,
     playback_tx: Option<Producer>,
     playback_rx: Option<Consumer>,
+    capture_events_tx: Option<EventProducer>,
+    capture_events_rx: Option<EventConsumer>,
+    playback_events_tx: Option<EventProducer>,
+    playback_events_rx: Option<EventConsumer>,
+}
+
+/// The audio thread's ends of one track's rings.
+#[derive(Default)]
+pub(crate) struct AudioEnds {
+    pub(crate) capture: Option<Producer>,
+    pub(crate) capture_events: Option<EventProducer>,
+    pub(crate) playback: Option<Consumer>,
+    pub(crate) playback_events: Option<EventConsumer>,
+}
+
+/// The disk side's ends of one track's rings.
+#[derive(Default)]
+pub(crate) struct DiskEnds {
+    pub(crate) capture: Option<Consumer>,
+    pub(crate) capture_events: Option<EventConsumer>,
+    pub(crate) playback: Option<Producer>,
+    pub(crate) playback_events: Option<EventProducer>,
 }
 
 /// The handover between the audio thread and the disk.
@@ -106,6 +131,17 @@ impl Exchange {
         let (capture_tx, capture_rx) = ring(formats.capture);
         let (playback_tx, playback_rx) = ring(formats.playback);
 
+        let events = |signal: api::Signal| match signal.is_midi() {
+            true => {
+                let (tx, rx) = EventRing::with_bytes(EVENT_RING_BYTES);
+                (Some(tx), Some(rx))
+            }
+            false => (None, None),
+        };
+
+        let (capture_events_tx, capture_events_rx) = events(formats.capture.signal);
+        let (playback_events_tx, playback_events_rx) = events(formats.playback.signal);
+
         self.tracks.lock().insert(
             track_id,
             Ends {
@@ -114,6 +150,10 @@ impl Exchange {
                 capture_rx: Some(capture_rx),
                 playback_tx: Some(playback_tx),
                 playback_rx: Some(playback_rx),
+                capture_events_tx,
+                capture_events_rx,
+                playback_events_tx,
+                playback_events_rx,
             },
         );
     }
@@ -123,28 +163,38 @@ impl Exchange {
         self.tracks.lock().get(&track_id)?.formats
     }
 
-    /// Claim the audio thread's two ends: where it writes captures, and where it
+    /// Claim the audio thread's ends: where it writes captures, and where it
     /// reads playback.
-    pub(crate) fn claim_audio(&self, track_id: TrackId) -> (Option<Producer>, Option<Consumer>) {
+    pub(crate) fn claim_audio(&self, track_id: TrackId) -> AudioEnds {
         let mut tracks = self.tracks.lock();
 
         let Some(ends) = tracks.get_mut(&track_id) else {
-            return (None, None);
+            return AudioEnds::default();
         };
 
-        (ends.capture_tx.take(), ends.playback_rx.take())
+        AudioEnds {
+            capture: ends.capture_tx.take(),
+            capture_events: ends.capture_events_tx.take(),
+            playback: ends.playback_rx.take(),
+            playback_events: ends.playback_events_rx.take(),
+        }
     }
 
-    /// Claim the disk side's two ends: where it reads captures, and where it
-    /// writes playback.
-    pub(crate) fn claim_disk(&self, track_id: TrackId) -> (Option<Consumer>, Option<Producer>) {
+    /// Claim the disk side's ends: where it reads captures, and where it writes
+    /// playback.
+    pub(crate) fn claim_disk(&self, track_id: TrackId) -> DiskEnds {
         let mut tracks = self.tracks.lock();
 
         let Some(ends) = tracks.get_mut(&track_id) else {
-            return (None, None);
+            return DiskEnds::default();
         };
 
-        (ends.capture_rx.take(), ends.playback_tx.take())
+        DiskEnds {
+            capture: ends.capture_rx.take(),
+            capture_events: ends.capture_events_rx.take(),
+            playback: ends.playback_tx.take(),
+            playback_events: ends.playback_events_tx.take(),
+        }
     }
 
     /// Forget every track not in `keep`.

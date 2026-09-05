@@ -6,6 +6,7 @@ use api::{ChannelMap, Direction, Insertion, Kind, SoloRouting};
 use crate::shared::State;
 
 use super::PortIndex;
+use super::notes::MIDI_1_0;
 use super::testing::{Availability, Rig, Target};
 
 /// Cycles to run for a meter to release all the way to its silence floor.
@@ -3882,4 +3883,132 @@ fn a_sequence_has_no_rate_to_disagree_about() {
 
     assert!(!format_matches(None, 48_000));
     assert!(!format_matches(None, 0));
+}
+
+/// **A lane on a MIDI point records the messages that came through it**, each
+/// stamped with the transport frame it fell on rather than an offset into the
+/// cycle it happened to arrive in.
+#[test]
+fn a_lane_on_a_midi_point_records_what_came_through_it() {
+    let mut rig = Rig::builder().duration(64).midi_input().build();
+
+    let mut taken = rig.record_events(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, true);
+
+    rig.transport
+        .feed_events(0, 0, &[(0, &[0x90, 60, 100]), (32, &[0xb0, 7, 64])]);
+
+    rig.cycle().expect("cycle");
+
+    rig.transport.feed_events(0, 0, &[(16, &[0x80, 60, 0])]);
+    rig.cycle().expect("cycle");
+
+    let mut out = Vec::new();
+    taken.drain(&mut out);
+
+    let recorded = crate::tracks::midi::records(&out)
+        .map(|m| (m.frame, m.data.to_vec()))
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        recorded,
+        [
+            (0, vec![0x90, 60, 100]),
+            (32, vec![0xb0, 7, 64]),
+            (80, vec![0x80, 60, 0]),
+        ],
+        "the second cycle's message is stamped a cycle further down the tape"
+    );
+}
+
+/// Arming says *what* would be recorded and the transport says *when*, which is
+/// the same answer a lane on an audio point gives.
+#[test]
+fn a_stopped_transport_records_no_messages() {
+    let mut rig = Rig::builder().duration(64).midi_input().build();
+
+    let taken = rig.record_events(Target::Input(0), Insertion::PreFader);
+
+    rig.set_transport(true, false);
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(taken.available(), 0);
+}
+
+/// **A MIDI take plays back in where the lane feeds**, at the offset in the
+/// cycle its stamp falls on, and reaches everything downstream of that point.
+#[test]
+fn a_lane_plays_its_messages_back_into_the_point_it_feeds() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    let mut into = rig.play_events(Target::Input(0), Insertion::PreFader);
+
+    assert!(into.write(0, MIDI_1_0, &[0x90, 60, 100]));
+    assert!(into.write(32, MIDI_1_0, &[0xb0, 7, 64]));
+    assert!(into.write(80, MIDI_1_0, &[0x80, 60, 0]));
+
+    rig.set_transport(true, false);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x90, 60, 100]), (32, vec![0xb0, 7, 64])],
+        "only what falls in this cycle, at the offset it falls on"
+    );
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(16, vec![0x80, 60, 0])],
+        "and the rest leads the cycle it is due in"
+    );
+}
+
+/// **A take stopped mid-note does not leave it sounding.** Nothing downstream
+/// knows the tape stopped, so the note would be held until somebody found the
+/// panic button.
+#[test]
+fn a_take_stopped_mid_note_finishes_it() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    let mut into = rig.play_events(Target::Input(0), Insertion::PreFader);
+
+    assert!(into.write(0, MIDI_1_0, &[0x90, 60, 100]));
+    assert!(into.write(32, MIDI_1_0, &[0x93, 48, 100]));
+
+    rig.set_transport(true, false);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x90, 60, 100]), (32, vec![0x93, 48, 100])]
+    );
+
+    rig.set_transport(false, false);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x80, 60, 0]), (0, vec![0x83, 48, 0])],
+        "both notes are finished, on the channels they were started on"
+    );
+
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "and it is said once"
+    );
 }

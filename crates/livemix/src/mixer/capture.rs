@@ -29,6 +29,13 @@
 //! separate cells they can be made to disagree, which would answer "no" while both
 //! surfaces say yes.
 //!
+//! ## A lane on a MIDI point
+//!
+//! What it captures is messages rather than samples, into a ring of its own
+//! ([`Capture::take_events`]), each stamped with the transport frame it fell on
+//! so the disk side has nothing to infer. Everything else is the same, the rule
+//! above included: capture reads before injection.
+//!
 //! ## A block that does not fit is lost, and counted
 //!
 //! The ring holds a couple of seconds; past that the block is dropped and the ring
@@ -37,13 +44,14 @@
 
 use std::sync::Arc;
 
-use api::{ChannelMap, Insertion, MAX_CHANNELS, TrackId, TrackTarget};
+use api::{ChannelMap, Insertion, MAX_CHANNELS, Signal, TrackId, TrackTarget};
 
 use crate::audio_math as math;
 use crate::shared::AtomicTrack;
-use crate::tracks::Producer;
+use crate::tracks::{EventProducer, Producer};
 
 use super::buffers::{PortChannel, Scratch};
+use super::events::Events;
 
 /// One track's capture, as the audio thread holds it.
 pub(crate) struct Capture {
@@ -51,8 +59,10 @@ pub(crate) struct Capture {
     pub(crate) target: TrackTarget,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
+    pub(crate) signal: Signal,
     control: Arc<AtomicTrack>,
     ring: Option<Producer>,
+    events: Option<EventProducer>,
     armed: bool,
     faded: Scratch,
 }
@@ -60,7 +70,7 @@ pub(crate) struct Capture {
 impl Capture {
     /// Take one block of `channels` channels, at the ramp the tap implies.
     pub(crate) fn take(&mut self, blocks: &[&[f32]], frames: usize, start: f32, end: f32) -> bool {
-        if !self.armed {
+        if !self.armed || self.signal.is_midi() {
             return true;
         }
 
@@ -90,6 +100,31 @@ impl Capture {
 
         ring.write(&out[..faded.len], frames)
     }
+
+    /// Take one cycle's messages, stamped where the transport says they fell.
+    /// Answers how many were dropped, which is what a ring the disk side has not
+    /// emptied does with them.
+    pub(crate) fn take_events(&mut self, events: &Events, position: u64) -> u64 {
+        if !self.armed || !self.signal.is_midi() {
+            return 0;
+        }
+
+        let Some(ring) = self.events.as_mut() else {
+            return 0;
+        };
+
+        let mut dropped = 0;
+
+        for event in events.iter() {
+            let frame = position.saturating_add(u64::from(event.offset));
+
+            if !ring.write(frame, event.kind, event.data) {
+                dropped += 1;
+            }
+        }
+
+        dropped
+    }
 }
 
 /// Every track capturing, and where each of them taps.
@@ -97,6 +132,7 @@ impl Capture {
 pub(crate) struct Captures {
     tracks: Vec<Capture>,
     dropped: u64,
+    position: u64,
 }
 
 impl Captures {
@@ -118,8 +154,10 @@ impl Captures {
                     target: want.target,
                     insertion: want.insertion,
                     channels: want.channels,
+                    signal: want.signal,
                     control: want.control.clone(),
                     ring: None,
+                    events: None,
                     armed: false,
                     faded: Scratch::preallocated(),
                 },
@@ -128,10 +166,15 @@ impl Captures {
             capture.target = want.target;
             capture.insertion = want.insertion;
             capture.channels = want.channels;
+            capture.signal = want.signal;
             capture.control = want.control;
 
             if let Some(ring) = want.ring {
                 capture.ring = Some(ring);
+            }
+
+            if let Some(events) = want.events {
+                capture.events = Some(events);
             }
 
             kept.push(capture);
@@ -141,8 +184,14 @@ impl Captures {
     }
 
     /// Read every control cell and settle which tracks are capturing.
-    pub(crate) fn poll(&mut self, capturing: bool) {
+    ///
+    /// `position` is where the playhead stands at the head of this cycle, which
+    /// is what a message is stamped against: a MIDI take carries the transport
+    /// frame each message fell on, so the disk side has nothing to infer from
+    /// how far behind it happens to be.
+    pub(crate) fn poll(&mut self, capturing: bool, position: u64) {
         self.dropped = 0;
+        self.position = position;
 
         for capture in &mut self.tracks {
             let state = capture.control.load();
@@ -188,6 +237,34 @@ impl Captures {
         self.tracks
             .iter()
             .any(|c| c.armed && c.target == target && c.insertion.tap_index() == at.tap_index())
+    }
+
+    /// **Hand one cycle's messages to every MIDI lane tapping `target`**,
+    /// wherever on it the lane taps.
+    ///
+    /// The tap point is what tells two *audio* captures apart, because a fader
+    /// and a chain stand between them. Nothing stands between two points of a
+    /// MIDI strip: trim, polarity, balance and the fader are arithmetic on
+    /// samples and a message is not one, so all four taps carry the same run of
+    /// messages and asking which of them a lane named would be four answers to
+    /// one question.
+    pub(crate) fn capture_events(&mut self, target: TrackTarget, events: &Events) {
+        if events.is_empty() {
+            return;
+        }
+
+        let position = self.position;
+        let mut dropped = 0;
+
+        for capture in self
+            .tracks
+            .iter_mut()
+            .filter(|c| c.armed && c.signal.is_midi() && c.target == target)
+        {
+            dropped += capture.take_events(events, position);
+        }
+
+        self.dropped = self.dropped.saturating_add(dropped);
     }
 
     /// Take a copy of a port's channels at one point, for every track recording it.
@@ -252,6 +329,8 @@ pub(crate) struct WantedCapture {
     pub(crate) target: TrackTarget,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
+    pub(crate) signal: Signal,
     pub(crate) control: Arc<AtomicTrack>,
     pub(crate) ring: Option<Producer>,
+    pub(crate) events: Option<EventProducer>,
 }

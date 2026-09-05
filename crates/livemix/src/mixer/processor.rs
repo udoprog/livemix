@@ -350,7 +350,7 @@ impl Processor {
             }
         }
 
-        self.captures.poll(self.transport.captures());
+        self.captures.poll(self.transport.captures(), self.position);
 
         self.playbacks.poll(
             self.transport.playing,
@@ -358,6 +358,7 @@ impl Processor {
             duration,
             cycle_nanos,
             smoothing_alpha,
+            self.position,
         );
 
         let Processor {
@@ -639,7 +640,10 @@ impl Processor {
 
             let delivered = channels.iter().any(|c| c.active);
 
-            let played = !delivered && playbacks.plays_into(TrackTarget::Port { id: *port_id });
+            let track = TrackTarget::Port { id: *port_id };
+
+            let played =
+                !delivered && (playbacks.plays_into(track) || playbacks.plays_events_into(track));
 
             *active = delivered || played;
 
@@ -670,7 +674,13 @@ impl Processor {
                 math::scale_ramp(&mut c.buffer, start, end);
             }
 
-            let track = TrackTarget::Port { id: *port_id };
+            if let Some(c) = channels.first() {
+                captures.capture_events(track, &c.events);
+            }
+
+            if let Some(c) = channels.first_mut() {
+                playbacks.play_events(track, &mut c.events);
+            }
 
             captures.capture_channels(track, channels, duration, Insertion::PreFader);
             playbacks.play_channels(track, channels, Insertion::PreFader, 1.0);
@@ -1402,6 +1412,8 @@ impl Processor {
             inputs,
             outputs,
             buses,
+            captures,
+            playbacks,
             ..
         } = self;
 
@@ -1441,6 +1453,11 @@ impl Processor {
                     }
                 }
             }
+
+            let track = TrackTarget::Bus { id: bus.id };
+
+            captures.capture_events(track, &bus.events);
+            playbacks.play_events(track, &mut bus.events);
 
             let velocity = bus
                 .events
@@ -1749,11 +1766,11 @@ impl Processor {
             .track_underruns
             .saturating_add(self.playbacks.starved());
 
-        if let Some(tape) = &self.tape {
-            if self.transport.playing {
-                self.position = self.position.saturating_add(duration as u64);
-            }
+        if self.transport.playing {
+            self.position = self.position.saturating_add(duration as u64);
+        }
 
+        if let Some(tape) = &self.tape {
             tape.publish(self.position);
         }
 

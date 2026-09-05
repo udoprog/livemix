@@ -56,23 +56,19 @@ pub(crate) struct Message<'a> {
 /// A MIDI take being written, message by message, as it is recorded.
 pub(crate) struct Writer {
     file: BufWriter<Box<dyn Handle>>,
+    record: Vec<u8>,
 }
 
 impl Writer {
     /// Append one message at `frame` frames from the start of the take.
     pub(crate) fn push(&mut self, frame: u64, kind: u32, data: &[u8]) -> Result<()> {
-        let Ok(len) = u32::try_from(data.len()) else {
-            bail!("A message of {} bytes is not one to store", data.len());
-        };
-
         if data.len() > MAX_MESSAGE {
             bail!("A message of {} bytes is not one to store", data.len());
         }
 
-        self.file.write_all(&frame.to_le_bytes())?;
-        self.file.write_all(&kind.to_le_bytes())?;
-        self.file.write_all(&len.to_le_bytes())?;
-        self.file.write_all(data)?;
+        self.record.clear();
+        write_record(&mut self.record, frame, kind, data);
+        self.file.write_all(&self.record)?;
         Ok(())
     }
 
@@ -113,7 +109,11 @@ pub(crate) fn create(storage: &dyn Storage, path: &Path, rate: u32) -> Result<Wr
     file.write_all(&VERSION.to_le_bytes())?;
     file.write_all(&rate.to_le_bytes())?;
 
-    let mut writer = Writer { file };
+    let mut writer = Writer {
+        file,
+        record: Vec::new(),
+    };
+
     writer.flush()?;
     Ok(writer)
 }
@@ -131,6 +131,10 @@ struct Record {
 /// is a few thousand messages of three bytes each.
 #[derive(Debug, Default)]
 pub(crate) struct Take {
+    #[allow(
+        dead_code,
+        reason = "the header carries it and only the tests read it back"
+    )]
     pub(crate) rate: u32,
     records: Vec<Record>,
     bytes: Vec<u8>,
@@ -138,12 +142,14 @@ pub(crate) struct Take {
 
 impl Take {
     /// How many messages the take holds.
+    #[allow(dead_code, reason = "what a take holds is only ever asked in a test")]
     #[inline]
     pub(crate) fn len(&self) -> usize {
         self.records.len()
     }
 
     /// Every message, in the order it was recorded.
+    #[allow(dead_code, reason = "the whole of a take is only ever asked in a test")]
     #[inline]
     pub(crate) fn iter(&self) -> impl Iterator<Item = Message<'_>> {
         self.records.iter().filter_map(|r| self.message(r))
@@ -156,6 +162,27 @@ impl Take {
             .iter()
             .filter(move |r| r.frame >= from && r.frame < to)
             .filter_map(|r| self.message(r))
+    }
+
+    /// Take every whole record in a run of bytes, keeping what is already here.
+    pub(crate) fn absorb(&mut self, bytes: &[u8]) {
+        for message in records(bytes) {
+            let start = self.bytes.len();
+            self.bytes.extend_from_slice(message.data);
+
+            let (Ok(start), Ok(len)) = (u32::try_from(start), u32::try_from(message.data.len()))
+            else {
+                self.bytes.truncate(start);
+                return;
+            };
+
+            self.records.push(Record {
+                frame: message.frame,
+                kind: message.kind,
+                start,
+                len,
+            });
+        }
     }
 
     #[inline]
@@ -209,47 +236,72 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Take> {
         bytes: Vec::new(),
     };
 
-    let mut at = HEADER;
+    take.absorb(bytes.get(HEADER..).unwrap_or_default());
+    Ok(take)
+}
 
-    while let Some(record) = bytes.get(at..at.saturating_add(RECORD)) {
-        let (Some(frame), Some(kind), Some(len)) = (
-            read_u64(record, 0),
-            read_u32(record, 8),
-            read_u32(record, 12),
-        ) else {
-            break;
-        };
+/// **Walk the records in a run of bytes**, which is the same layout wherever it
+/// is: the body of a take on the disk, and what the audio thread hands the disk
+/// side through a ring. It stops at the first record that is not whole rather
+/// than failing, because both of those can end mid-message.
+#[inline]
+pub(crate) fn records(bytes: &[u8]) -> Records<'_> {
+    Records { bytes, at: 0 }
+}
 
-        let len = len as usize;
+/// Every whole record in a run of bytes; see [`records`].
+pub(crate) struct Records<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Records<'_> {
+    /// How many bytes of whole records this has walked past.
+    #[inline]
+    pub(crate) fn consumed(&self) -> usize {
+        self.at
+    }
+}
+
+impl<'a> Iterator for Records<'a> {
+    type Item = Message<'a>;
+
+    fn next(&mut self) -> Option<Message<'a>> {
+        let record = self.bytes.get(self.at..self.at.saturating_add(RECORD))?;
+
+        let frame = read_u64(record, 0)?;
+        let kind = read_u32(record, 8)?;
+        let len = read_u32(record, 12)? as usize;
 
         if len > MAX_MESSAGE {
-            bail!("A MIDI take holds a message of {len} bytes, which is not one this wrote");
+            return None;
         }
 
-        let from = at.saturating_add(RECORD);
+        let from = self.at.saturating_add(RECORD);
+        let data = self.bytes.get(from..from.saturating_add(len))?;
 
-        let Some(data) = bytes.get(from..from.saturating_add(len)) else {
-            break;
-        };
+        self.at = from.saturating_add(len);
 
-        let start = take.bytes.len();
-        take.bytes.extend_from_slice(data);
-
-        let (Ok(start), Ok(len)) = (u32::try_from(start), u32::try_from(len)) else {
-            bail!("A MIDI take longer than four gigabytes is not one this wrote");
-        };
-
-        take.records.push(Record {
-            frame,
-            kind,
-            start,
-            len,
-        });
-
-        at = from.saturating_add(len as usize);
+        Some(Message { frame, kind, data })
     }
+}
 
-    Ok(take)
+/// **How much of a run of bytes is whole records**, which is where a reader
+/// taking a bounded bite of a ring has to stop.
+#[inline]
+pub(crate) fn whole_records(bytes: &[u8]) -> usize {
+    let mut records = records(bytes);
+    while records.next().is_some() {}
+    records.at
+}
+
+/// Lay one record down the way both the file and the ring carry it.
+#[inline]
+pub(crate) fn write_record(out: &mut Vec<u8>, frame: u64, kind: u32, data: &[u8]) {
+    out.extend_from_slice(&frame.to_le_bytes());
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
 }
 
 #[inline]

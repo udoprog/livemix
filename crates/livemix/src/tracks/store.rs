@@ -13,7 +13,8 @@ use crate::shared::Shared;
 
 use super::Formats;
 use super::file::{self, PeakWriter};
-use super::{Consumer, Files, Producer};
+use super::midi;
+use super::{Consumer, EventConsumer, EventProducer, Files, Producer};
 
 /// How often the rings are drained and topped up.
 const INTERVAL: Duration = Duration::from_millis(250);
@@ -26,25 +27,39 @@ struct Recording {
     recording_id: api::RecordingId,
     snippet_id: SnippetId,
     stem: String,
-    writer: file::Writer,
-    peaks: PeakWriter,
+    writing: Writing,
     frames: u64,
-    published: usize,
-    published_bucket: u32,
     at: u64,
     generation: u32,
+}
+
+/// What a take being written is being written *into*, which is the one thing an
+/// audio take and a MIDI take do not share.
+enum Writing {
+    Audio {
+        writer: file::Writer,
+        peaks: PeakWriter,
+        published: usize,
+        published_bucket: u32,
+    },
+    Midi {
+        writer: midi::Writer,
+    },
 }
 
 /// One track's disk state.
 struct Lane {
     formats: Formats,
     capture: Option<Consumer>,
+    capture_events: Option<EventConsumer>,
     playback: Option<Producer>,
+    playback_events: Option<EventProducer>,
     recording: Option<Recording>,
     generation: u32,
     played: u64,
     read_to: u64,
     readers: HashMap<String, file::Reader>,
+    takes: HashMap<String, midi::Take>,
 }
 
 /// The disk side of every track.
@@ -59,6 +74,7 @@ pub(crate) struct Store {
 #[derive(Default)]
 struct Scratchpad {
     samples: Vec<f32>,
+    events: Vec<u8>,
     faded: Vec<f32>,
     planar: [Vec<f32>; MAX_CHANNELS],
     folding: Vec<f32>,
@@ -207,18 +223,28 @@ impl Store {
             let lane = self.lanes.entry(track_id).or_insert_with(|| Lane {
                 formats,
                 capture: None,
+                capture_events: None,
                 playback: None,
+                playback_events: None,
                 recording: None,
                 generation: 0,
                 played: 0,
                 read_to: 0,
                 readers: HashMap::new(),
+                takes: HashMap::new(),
             });
 
-            if lane.capture.is_none() || lane.playback.is_none() {
-                let (capture, playback) = exchange.claim_disk(track_id);
-                lane.capture = lane.capture.take().or(capture);
-                lane.playback = lane.playback.take().or(playback);
+            let unclaimed = lane.capture.is_none()
+                || lane.playback.is_none()
+                || (formats.capture.signal.is_midi() && lane.capture_events.is_none())
+                || (formats.playback.signal.is_midi() && lane.playback_events.is_none());
+
+            if unclaimed {
+                let ends = exchange.claim_disk(track_id);
+                lane.capture = lane.capture.take().or(ends.capture);
+                lane.capture_events = lane.capture_events.take().or(ends.capture_events);
+                lane.playback = lane.playback.take().or(ends.playback);
+                lane.playback_events = lane.playback_events.take().or(ends.playback_events);
             }
         }
     }
@@ -253,6 +279,7 @@ fn capture(
 
         let Lane {
             capture,
+            capture_events,
             recording,
             formats,
             ..
@@ -281,6 +308,44 @@ fn capture(
             );
         }
 
+        if formats.capture.signal.is_midi() {
+            scratch.events.clear();
+
+            if let Some(ring) = capture_events.as_mut() {
+                ring.drain(&mut scratch.events);
+            }
+
+            let Some(take) = recording.as_mut() else {
+                continue;
+            };
+
+            if let Writing::Midi { writer } = &mut take.writing {
+                for message in midi::records(&scratch.events) {
+                    let Some(frame) = message.frame.checked_sub(take.at) else {
+                        continue;
+                    };
+
+                    writer.push(frame, message.kind, message.data)?;
+                }
+
+                writer.flush()?;
+            }
+
+            if capturing && !seeked {
+                take.frames = transport.position.saturating_sub(take.at);
+            }
+
+            state.extend_take(take.recording_id, take.snippet_id, take.frames, true);
+
+            if (!capturing || seeked)
+                && let Some(recording) = lane.recording.take()
+            {
+                finish_take(&state, files, recording);
+            }
+
+            continue;
+        }
+
         let Some(take) = recording.as_mut() else {
             if available > 0
                 && let Some(ring) = capture.as_mut()
@@ -289,6 +354,16 @@ fn capture(
                 ring.drain(&mut scratch.samples);
             }
 
+            continue;
+        };
+
+        let Writing::Audio {
+            writer,
+            peaks,
+            published,
+            published_bucket,
+        } = &mut take.writing
+        else {
             continue;
         };
 
@@ -320,10 +395,10 @@ fn capture(
                     let len = frames as usize * width;
 
                     for &sample in &silence[..len] {
-                        take.writer.write_sample(sample)?;
+                        writer.write_sample(sample)?;
                     }
 
-                    take.peaks.push(&silence[..len]);
+                    peaks.push(&silence[..len]);
                     gap -= frames;
                 }
             }
@@ -332,28 +407,28 @@ fn capture(
         let block = &scratch.samples[..(arriving as usize) * width];
 
         for &sample in block {
-            take.writer.write_sample(sample)?;
+            writer.write_sample(sample)?;
         }
 
-        take.peaks.push(block);
+        peaks.push(block);
         take.frames += arriving;
 
-        take.writer.flush()?;
+        writer.flush()?;
 
-        let (bucket, channels) = take.peaks.shape();
+        let (bucket, channels) = peaks.shape();
 
-        if bucket != take.published_bucket {
-            take.published_bucket = bucket;
-            take.published = 0;
+        if bucket != *published_bucket {
+            *published_bucket = bucket;
+            *published = 0;
         }
 
-        let closed = take.peaks.closed();
+        let closed = peaks.closed();
 
-        if closed > take.published {
-            let (min, max) = take.peaks.since(take.published);
+        if closed > *published {
+            let (min, max) = peaks.since(*published);
 
             state.extend_peaks(take.snippet_id, bucket, channels, min, max);
-            take.published = closed;
+            *published = closed;
         }
 
         state.extend_take(take.recording_id, take.snippet_id, take.frames, true);
@@ -375,20 +450,29 @@ fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording:
         recording_id,
         snippet_id,
         stem,
-        writer,
-        peaks,
+        writing,
         frames,
         ..
     } = recording;
 
-    let peaks = peaks.finish();
+    match writing {
+        Writing::Audio { writer, peaks, .. } => {
+            let peaks = peaks.finish();
 
-    if let Err(error) = writer.finalize() {
-        tracing::error!(stem, ?error, "Could not finish a take");
-    }
+            if let Err(error) = writer.finalize() {
+                tracing::error!(stem, ?error, "Could not finish a take");
+            }
 
-    if let Err(error) = file::store_peaks(files.storage(), files.directory(), &stem, &peaks) {
-        tracing::warn!(stem, ?error, "Could not store the waveform summary");
+            if let Err(error) = file::store_peaks(files.storage(), files.directory(), &stem, &peaks)
+            {
+                tracing::warn!(stem, ?error, "Could not store the waveform summary");
+            }
+        }
+        Writing::Midi { writer } => {
+            if let Err(error) = writer.finalize() {
+                tracing::error!(stem, ?error, "Could not finish a take");
+            }
+        }
     }
 
     state.extend_take(recording_id, snippet_id, frames, false);
@@ -459,10 +543,29 @@ fn start_take(
         state.begin_recording(track_id, at, rate, signal, channels, started)?;
 
     let stem = file::stem(started, recording_id);
-    let path = file::wav_path(files.directory(), &stem);
 
-    let writer = match file::create(files.storage(), &path, rate, channels) {
-        Ok(writer) => writer,
+    let (path, name) = if signal.is_midi() {
+        (midi::path(files.directory(), &stem), midi::name(&stem))
+    } else {
+        (
+            file::wav_path(files.directory(), &stem),
+            file::wav_name(&stem),
+        )
+    };
+
+    let opened = if signal.is_midi() {
+        midi::create(files.storage(), &path, rate).map(|writer| Writing::Midi { writer })
+    } else {
+        file::create(files.storage(), &path, rate, channels).map(|writer| Writing::Audio {
+            writer,
+            peaks: PeakWriter::new(channels),
+            published: 0,
+            published_bucket: file::PEAK_BUCKET,
+        })
+    };
+
+    let writing = match opened {
+        Ok(writing) => writing,
         Err(error) => {
             tracing::error!(?path, ?error, "Could not start a take");
             state.remove_snippet(snippet_id);
@@ -471,17 +574,14 @@ fn start_take(
         }
     };
 
-    state.name_recording(recording_id, file::wav_name(&stem));
+    state.name_recording(recording_id, name);
 
     Some(Recording {
         recording_id,
         snippet_id,
         stem,
-        writer,
-        peaks: PeakWriter::new(channels),
-        published_bucket: file::PEAK_BUCKET,
+        writing,
         frames: 0,
-        published: 0,
         at,
         generation,
     })
@@ -495,6 +595,15 @@ struct LanePlan {
     takes: Vec<TakePlan>,
 }
 
+/// What a recording is, as the reader needs it.
+struct Source {
+    file: String,
+    rate: u32,
+    signal: api::Signal,
+    channels: u8,
+    format: api::SampleFormat,
+}
+
 /// One take, as the reader needs it: where it sits, what it plays, and what to
 /// open.
 /// **One stretch of one recording to render**, which is one part of one take.
@@ -505,6 +614,7 @@ struct TakePlan {
     offset: u64,
     len: u64,
     rate: u32,
+    signal: api::Signal,
     channels: u8,
     format: api::SampleFormat,
     ord: u32,
@@ -549,11 +659,22 @@ fn play(
 
     scratch.plan.retain(|id, _| lanes.contains_key(id));
 
-    let recordings: HashMap<api::RecordingId, (String, u32, u8, api::SampleFormat)> = state
+    let recordings: HashMap<api::RecordingId, Source> = state
         .recordings()
         .lock()
         .values()
-        .map(|r| (r.id, (r.file.clone(), r.rate, r.channels, r.format)))
+        .map(|r| {
+            (
+                r.id,
+                Source {
+                    file: r.file.clone(),
+                    rate: r.rate,
+                    signal: r.signal,
+                    channels: r.channels,
+                    format: r.format,
+                },
+            )
+        })
         .collect();
 
     {
@@ -580,8 +701,7 @@ fn play(
                         let recordings = &recordings;
 
                         parts.iter().enumerate().filter_map(move |(at, part)| {
-                            let (file, rate, channels, format) =
-                                recordings.get(&part.recording_id)?;
+                            let source = recordings.get(&part.recording_id)?;
 
                             let over_before = at
                                 .checked_sub(1)
@@ -601,13 +721,14 @@ fn play(
 
                             Some(TakePlan {
                                 id: s.id,
-                                file: file.clone(),
+                                file: source.file.clone(),
                                 at: s.at.saturating_add(part.start),
                                 offset: part.offset,
                                 len: part.len,
-                                rate: *rate,
-                                channels: *channels,
-                                format: *format,
+                                rate: source.rate,
+                                signal: source.signal,
+                                channels: source.channels,
+                                format: source.format,
                                 ord: s.ord,
                                 fade_in: match over_before {
                                     0 => part.fade_in,
@@ -640,11 +761,16 @@ fn play(
     } = scratch;
 
     for (&track_id, lane) in lanes.iter_mut() {
-        let Some(ring) = lane.playback.as_mut() else {
+        let Some(track) = plan.get(&track_id) else {
             continue;
         };
 
-        let Some(track) = plan.get(&track_id) else {
+        if lane.formats.playback.signal.is_midi() {
+            play_events(files, lane, track, &transport);
+            continue;
+        }
+
+        let Some(ring) = lane.playback.as_mut() else {
             continue;
         };
 
@@ -676,7 +802,7 @@ fn play(
         let mut last: Option<SnippetId> = None;
 
         for snippet in &track.takes {
-            if snippet.rate != lane.formats.playback.rate {
+            if snippet.signal.is_midi() || snippet.rate != lane.formats.playback.rate {
                 continue;
             }
 
@@ -780,6 +906,93 @@ fn play(
     Ok(())
 }
 
+/// **Top one MIDI lane's ring up from wherever the playhead is.**
+///
+/// The other half of [`play`], and shaped the same way: read ahead of the
+/// playhead, never further ahead than [`READAHEAD`], and start again from the
+/// playhead whenever a seek or an edit says what was read is no longer what the
+/// lane plays. What crosses is the message stamped with the transport frame it
+/// is due on, which is the same stamp a capture wrote.
+fn play_events(files: &Files, lane: &mut Lane, track: &LanePlan, transport: &api::TransportState) {
+    let Lane {
+        playback_events,
+        takes,
+        formats,
+        generation,
+        played,
+        read_to,
+        ..
+    } = lane;
+
+    let Some(ring) = playback_events.as_mut() else {
+        return;
+    };
+
+    if *generation != transport.generation || *played != track.arrangement {
+        *generation = transport.generation;
+        *played = track.arrangement;
+        *read_to = transport.position;
+        takes.clear();
+    }
+
+    if !transport.playing {
+        *read_to = (*read_to).max(transport.position);
+        return;
+    }
+
+    let ahead = ((formats.playback.rate as f32 * READAHEAD) as u64).max(1);
+    let horizon = transport.position.saturating_add(ahead);
+
+    if *read_to >= horizon {
+        return;
+    }
+
+    let from = *read_to;
+    let mut reached = horizon;
+
+    'takes: for snippet in &track.takes {
+        if !snippet.signal.is_midi() {
+            continue;
+        }
+
+        let start = snippet.at.max(from);
+        let end = snippet.at.saturating_add(snippet.len).min(horizon);
+
+        if start >= end {
+            continue;
+        }
+
+        let take = match takes.get(&snippet.file) {
+            Some(take) => take,
+            None => {
+                let path = files.directory().join(&snippet.file);
+
+                match midi::open(files.storage(), &path) {
+                    Ok(take) => takes.entry(snippet.file.clone()).or_insert(take),
+                    Err(error) => {
+                        tracing::warn!(?path, ?error, "Could not read a MIDI take");
+                        continue;
+                    }
+                }
+            }
+        };
+
+        let offset = snippet.offset.saturating_add(start - snippet.at);
+        let span = end - start;
+
+        for message in take.range(offset, offset.saturating_add(span)) {
+            let frame = start.saturating_add(message.frame.saturating_sub(offset));
+
+            if !ring.write(frame, message.kind, message.data) {
+                reached = reached.min(frame);
+                break 'takes;
+            }
+        }
+    }
+
+    *read_to = reached;
+}
+
 /// **Set aside recordings nothing names any more.**
 fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
     let state = shared.shared();
@@ -866,6 +1079,7 @@ mod tests {
             offset: 0,
             len,
             rate: 48_000,
+            signal: api::Signal::Audio,
             channels: 1,
             format: api::SampleFormat::Float32,
             ord: 0,
@@ -1314,12 +1528,12 @@ mod tests {
 
             self.shared.exchange().provision(track_id, stereo());
 
-            let (producer, consumer) = self.shared.exchange().claim_audio(track_id);
+            let ends = self.shared.exchange().claim_audio(track_id);
 
             Ok((
                 track_id,
-                producer.expect("the audio side's capture end"),
-                consumer.expect("the audio side's playback end"),
+                ends.capture.expect("the audio side's capture end"),
+                ends.playback.expect("the audio side's playback end"),
             ))
         }
 
@@ -1402,6 +1616,51 @@ mod tests {
             self.shared.shared().transport().publish(frames);
         }
 
+        /// A lane whose point carries MIDI, and both ends of its message rings.
+        fn midi_lane(
+            &self,
+        ) -> anyhow::Result<(TrackId, super::EventProducer, super::EventConsumer)> {
+            let state = self.shared.shared();
+
+            let track_id = state
+                .add_track(Some(self.target), Insertion::PostFader)
+                .expect("a track on the default bus");
+
+            let format = Format {
+                rate: 48_000,
+                signal: api::Signal::Midi,
+                channels: 1,
+            };
+
+            self.shared.exchange().provision(
+                track_id,
+                Formats {
+                    capture: format,
+                    playback: format,
+                },
+            );
+
+            let ends = self.shared.exchange().claim_audio(track_id);
+
+            Ok((
+                track_id,
+                ends.capture_events.expect("the capture end"),
+                ends.playback_events.expect("the playback end"),
+            ))
+        }
+
+        /// What one file under the tracks directory holds, by extension.
+        fn files_with(&self, extension: &str) -> anyhow::Result<Vec<std::path::PathBuf>> {
+            let files = self.shared.shared().track_files();
+
+            Ok(files
+                .storage()
+                .list(files.directory())?
+                .into_iter()
+                .filter(|p| p.extension().is_some_and(|e| e == extension))
+                .collect())
+        }
+
         /// Every WAV under the tracks directory.
         fn wavs(&self) -> anyhow::Result<Vec<std::path::PathBuf>> {
             let files = self.shared.shared().track_files();
@@ -1437,7 +1696,7 @@ mod tests {
 
         shared.exchange().provision(track_id, stereo());
 
-        let (mut producer, _) = shared.exchange().claim_audio(track_id);
+        let mut producer = shared.exchange().claim_audio(track_id).capture;
         let producer = producer.as_mut().expect("the audio side's end");
 
         state.transport().set_running(true, true);
@@ -1567,7 +1826,7 @@ mod tests {
         state.set_strip_record(target, true);
 
         shared.exchange().provision(track_id, stereo());
-        let (mut producer, _) = shared.exchange().claim_audio(track_id);
+        let mut producer = shared.exchange().claim_audio(track_id).capture;
         let producer = producer.as_mut().expect("the audio side's end");
 
         state.transport().set_running(true, true);
@@ -1900,7 +2159,7 @@ mod tests {
             },
         );
 
-        let (_, mono) = rig.shared.exchange().claim_audio(track_id);
+        let mono = rig.shared.exchange().claim_audio(track_id).playback;
         let mut out_mono = mono.expect("the audio side's playback end for the new ring");
 
         rig.seek(0);
@@ -2048,6 +2307,115 @@ mod tests {
         assert!(
             crate::tracks::retired::list(files.storage(), files.directory())?.is_empty(),
             "nothing of somebody else's should have been set aside"
+        );
+
+        Ok(())
+    }
+
+    /// **A lane on a MIDI point records to a file of messages, and plays it
+    /// back**: one file rather than a WAV and a summary, stamped in the frames
+    /// of the take rather than the frames of the tape.
+    #[tokio::test]
+    async fn a_midi_lane_records_a_take_and_plays_it_back() -> anyhow::Result<()> {
+        const MIDI: u32 = 2;
+
+        let mut rig = Rig::new()?;
+        let (track_id, mut into, mut out) = rig.midi_lane()?;
+
+        let state = rig.shared.shared();
+        state.set_track_arm(track_id, true);
+
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        assert!(into.write(0, MIDI, &[0x90, 60, 100]));
+        assert!(into.write(2_400, MIDI, &[0x80, 60, 0]));
+
+        rig.at(4_800);
+        rig.store.work().await?;
+
+        assert_eq!(rig.take(track_id), Some((4_800, true)));
+        assert!(rig.wavs()?.is_empty(), "no audio was written");
+
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        assert_eq!(rig.take(track_id), Some((4_800, false)));
+
+        let written = rig.files_with(super::midi::MIDI)?;
+        assert_eq!(written.len(), 1);
+
+        let take = super::midi::open(
+            state.track_files().storage(),
+            written.first().expect("the take that was written"),
+        )?;
+
+        assert_eq!(
+            take.iter()
+                .map(|m| (m.frame, m.data.to_vec()))
+                .collect::<Vec<_>>(),
+            [(0, vec![0x90, 60, 100]), (2_400, vec![0x80, 60, 0])],
+            "stamped from the start of the take, not the start of the tape"
+        );
+
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+
+        let mut bytes = Vec::new();
+        out.drain(&mut bytes);
+
+        assert_eq!(
+            super::midi::records(&bytes)
+                .map(|m| (m.frame, m.data.to_vec()))
+                .collect::<Vec<_>>(),
+            [(0, vec![0x90, 60, 100]), (2_400, vec![0x80, 60, 0])],
+            "and back out stamped where the take sits on the tape"
+        );
+
+        Ok(())
+    }
+
+    /// **A MIDI take that has been moved plays from where it now sits.** Its
+    /// edits are the same arithmetic an audio take's are, which is the whole
+    /// reason a MIDI take is measured in frames.
+    #[tokio::test]
+    async fn a_moved_midi_take_plays_from_where_it_sits() -> anyhow::Result<()> {
+        const MIDI: u32 = 2;
+
+        let mut rig = Rig::new()?;
+        let (track_id, mut into, mut out) = rig.midi_lane()?;
+
+        rig.shared.shared().set_track_arm(track_id, true);
+
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        assert!(into.write(480, MIDI, &[0x90, 64, 100]));
+
+        rig.at(4_800);
+        rig.store.work().await?;
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        let snippet_id = rig.snippet(track_id).expect("the take");
+        rig.shared.shared().move_snippet(snippet_id, 9_600, None);
+
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+
+        let mut bytes = Vec::new();
+        out.drain(&mut bytes);
+
+        assert_eq!(
+            super::midi::records(&bytes)
+                .map(|m| m.frame)
+                .collect::<Vec<_>>(),
+            [10_080],
+            "the take moved and its messages moved with it"
         );
 
         Ok(())
