@@ -356,12 +356,7 @@ toggle {
     }
 
     &.active {
-        background: $primary-color;
-        color: $dark-text-color;
-    }
-
-    &.active:where(:not(.disabled)):hover {
-        background: theme.lift($primary-color, 20%);
+        @include lit($hover: true);
     }
 
     &.disabled {
@@ -530,8 +525,9 @@ icon.form-switch-icon {
 }
 
 .form-switch-check.active > .switch-box {
-    border-color: $primary-color;
-    background: $primary-color;
+    @include lit;
+
+    border-color: transparent;
 }
 
 icon.switch-check-icon {

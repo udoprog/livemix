@@ -346,8 +346,7 @@ toggle.controller-name-press {
 }
 
 .btn[aria-pressed='true'] {
-    background: $primary-color;
-    color: $dark-text-color;
+    @include lit;
 
     icon,
     .tap {

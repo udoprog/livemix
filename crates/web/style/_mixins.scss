@@ -330,12 +330,26 @@ $variants: (
     'primary': $primary-color,
 );
 
+/// The one way a control on this desk says it is on: the lit ground a block
+/// wears when it is active, with the ink that reads on it. A toggle, a pressed
+/// button, a matrix filter and a mute block all reach for this, so that "on"
+/// is one picture rather than one per widget.
+@mixin lit($color: $primary-color, $hover: false) {
+    color: $dark-text-color;
+    background-color: theme.lift($color, 20%);
+
+    @if $hover {
+        &:where(:not(.disabled)):hover {
+            background-color: theme.lift($color, 36%);
+        }
+    }
+}
+
 @mixin colorize($color) {
     color: $color;
 
     &.active {
-        color: $dark-text-color;
-        background-color: theme.lift($color, 20%);
+        @include lit($color);
     }
 }
 

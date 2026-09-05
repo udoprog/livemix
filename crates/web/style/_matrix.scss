@@ -238,8 +238,8 @@ icon.matrix-filter-effect-icon {
     }
 
     &.active {
-        background: $primary-color;
-        color: $dark-text-color;
+        @include lit;
+
         opacity: 1;
     }
 
