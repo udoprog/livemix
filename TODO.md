@@ -70,6 +70,134 @@ What is left is what it stopped short of, and each of these is small.
   **Recommended: the lane menu carries them**, since it exists, costs no screen
   space, and is already where *Fit the notes* lives.
 
+### The look
+
+**From the visual review of 2026-09-05**, which ran the suite with `E2E_SHOTS`,
+put the frames in front of `fable` subagents, and then traced every claim back to
+the rule that produced it. **The 108 screenshots are at
+`/home/me/.claude/jobs/febefd45/tmp/shots/`** and are worth opening before
+picking any item up - each item below names the frame that shows it.
+
+**The standard is the user's, given 2026-09-05**: *a modern and subtle look and
+feel; a work space that is simple and efficient and non-intrusive.* Saturated
+colour is a signal and is kept for things that are signals; contrast is spent
+where meaning lives; one idea is drawn one way in both places it appears.
+
+**Every one of those frames is the light theme** - headless Firefox renders
+`prefers-color-scheme: light` and no e2e test sets `data-theme`. So anything
+below that talks about dark comes from the token values and not from a picture,
+and **the dark theme has never been looked at**. Forcing `data-theme` for one run
+would close that cheaply, and the worker on the first item was told to do it.
+
+- [ ] **Colour says the wrong thing.** *Claimed 2026-09-05*, and a box here
+  says landed, not claimed. Six spellings of
+  "on", with raw `$primary-color` on the view filters that are on all show while
+  mute and solo get `block-variant`'s 30%; `--meter-unlit-color` translucent, so
+  every meter ghosts its own green-amber-red ramp at silence; `Style::of_hue`'s
+  0.72 saturation over an unreserved hue wheel, so a strip's name band is louder
+  than its own meter and seeded bands land on the record red; three rules putting
+  red where nothing is wrong (`.transfer-level-prominent`, `fader-thumb::after`'s
+  hardcoded `#f63d3d`, `.tracks-playhead`); and `.member-token`'s
+  `$light-text-color` on saturated fills, ~2.2:1 in dark and the only place that
+  pattern is broken.
+
+- [ ] **Geometry and the type scale.** All measured, none claimed.
+  - `strip > .strip-row[data-grow='fader']` is `flex: 0 1 $fader-height`, so
+    **spare height goes to an empty plugin chain and never to the fader** -
+    ~220px of blank chain in `fader-tall.png`, ~465px in
+    `send-strip-filled.png`. The fader is the thing a hand reaches for.
+  - `.fader-tick` strokes `$text-color` at `height * 0.008` every 6px
+    (`Drawn::of` in `components/slider.rs`), so **the ruler is the darkest object
+    in the strip and gets heavier as the fader grows**. `fader-label` already
+    took `$hint-color`; the ticks did not.
+  - **A type token means three sizes**: the eight-step em scale sits on four px
+    bases, so `$text-sm` is 12.6px in a menu, 9.8px in the matrix, 8.4px in a
+    strip. `$text-note` and `$text-row` are 6% apart and both appear inside one
+    `menu`.
+  - **`.btn` breaks the padding rule `AGENTS.md` states outright** - uniform
+    `padding: $padding` with `control-height`. Insets across same-rank controls
+    run 10px, 6px, 6px, 6px, so a `toggle` and a `.btn` in one `.segmented` do
+    not line their text up.
+  - **Two spellings of a 1px edge** - real `border` on seven controls, inset
+    `@include ring` on seven others, so a bordered control is 2px larger than a
+    ringed one of the same nominal size.
+  - `.entity-cell` is `$text-sm` and `.entity-input` is `$text-base`, so **a
+    cell's text jumps about 40% larger when you click into it**.
+
+- [ ] **A red-green eye loses a fact about signal flow.** Pre-fader against
+  post-fader is `$danger` against `$success` **and nothing else** - no glyph, no
+  position, no label - in `chain-drop`, `chain-slot`, and
+  `.matrix .matrix-cell > chain-slot`. This is the one place on the desk where
+  hue alone carries something a person needs. `.dsp-chart-column`'s bands and
+  `.rotary.warn`/`.hot` are hue-only too, though the rotary's pointer angle still
+  carries the value. **Leave the matrix's connected/off/impossible alone** - that
+  one is carried by glyph shape and survives intact.
+
+- [ ] **"Off" and "impossible" differ by 3% opacity**, on the two states a person
+  scans a routing row for. `.link-toggle.off icon` is 0.15 against
+  `.matrix-void icon` 0.12, and both are effectively invisible. Raise "off" to
+  something legible and give "impossible" a different treatment rather than a
+  fainter version of the same one. `routing-effect.png`,
+  `matrix-device-voids.png`.
+
+- [ ] **The knob's value ring never tracks the value.** `.rotary-dial::before`'s
+  `conic-gradient` fills 45deg to 315deg with `--rotary-color` unconditionally
+  and only `opacity` varies, so a knob at zero is a full green ring at 45%. The
+  default colour is `$success-color`, which also means link-active, clear and
+  connected. Sweep the gradient stop with the value on a neutral track, and give
+  the ring a colour that is not the success one. `knobs-on-a-surface.png`.
+
+- [ ] **Colours that ignore the theme.** `$plot-background-color: #14161a` is a
+  literal used by five plot surfaces - the only dark ground in the light theme,
+  square-cornered against rounded panels. Its companions assume it, so the
+  darkness is deliberate; whether the hole punched in the page is, is the
+  question. Separately, six raw `rgba($dark-color, ...)` sit where every
+  neighbour uses `theme.lift`/`sink`: `.tracks-take.selected`'s ring, `.stale`'s
+  hatching, `.piano-row-black`, `.piano-row-octave`, `.surface-remove`. They read
+  in light and wash out in dark.
+
+- [ ] **Motion disagrees with itself, and one cue animates to nothing.**
+  `@keyframes control-learning` takes its 1px outline to `transparent` at 50%, so
+  **for half of every cycle nothing says the desk is waiting for you** -
+  `midi-learning.png` caught it mid-cycle showing no indication at all. The three
+  attention animations also disagree: `record-pulse` and `control-learning` are
+  1.4s ease-in-out, `toolbar-solo-blink` is 1s `steps(1, end)`, a hard flash and
+  the loudest motion on the desk.
+
+- [ ] **One idea, drawn twice or more.** Each is small; together they are why the
+  surface does not read as one system.
+  - **Four "drop here" recipes**: `@mixin drop-target`,
+    `.window-dock-drop-region`, `.window-joining`, `.tab.tab-ghost` - and the
+    dock one covers a quarter of the screen.
+  - **Three green/amber/red triads**: `$success/$warning/$danger`, `$plot-*`,
+    `$meter-*`. They roughly agree in dark and diverge badly in light, where one
+    "clear" state is drawn `#2b7526` in one place and `#87e475` in another.
+  - **Three swatches**: 0.85em circle, 0.75em square, 6px square.
+  - **Two tabs in one window**: `.window-tabs > .tab` explicitly undoes `.tab`'s
+    ring and replaces its active wash with plain `$raised-color`.
+  - `.bus-token` is `$warning-color` while `$bus-color` exists and is what
+    `block.sources` uses, so **a bus reads as a warning in the DCA editor and as
+    itself in the strip**.
+  - `.help-hit` and `.help-hit-current` are `$warning-color`, which in light is
+    near-identical in value to `$solo-color` - **the manual's search highlight
+    reads as the solo treatment**.
+  - `@include reading` dresses `input.transport-clock`, which is editable, the
+    same as four readouts that are not.
+  - `block.solo` and `block.solo-safe` share one `block-variant($solo-color)` for
+    two different states.
+
+- [ ] **Two places where a long name starves what the page is for.**
+  `.data-table`'s key column is `auto` and unbounded, so one long window id
+  renders every value as four characters on `raw-page.png` - a page that exists
+  to show those values. And `.group-title` is the only monospace heading in the
+  application, inside a `width: 0; min-width: 100%` box, so **"Buses" renders
+  "B…" over a one-strip group with 800px of empty mixer beside it**. That one is
+  not the rig: the window is 1265px wide.
+
+- [ ] **Six raw pixel grip sizes in `_tracks.scss`** - 4, 6, 6, 7, 8, 8 - none
+  off `$padding-*`. `AGENTS.md`'s *a value off the scale is a bug* is written
+  about `gap`, and these are **hit targets**, where the argument is stronger.
+
 ### Keys and gestures
 
 **Opened 2026-09-05**, when the catalogue landed (`c6c0b441`) and the reading it
@@ -253,6 +381,34 @@ or opens a group for it. An entry sits here only until it has been read.
   and a shared base whose one distinguishing property is always overridden is not
   obviously better than two rules. Recorded so the next reader knows it was
   looked at and left.
+
+- **Six things the visual review saw and could not trace**, 2026-09-05. Each
+  needs somebody to find the rule before it is work, and the first is the one
+  that would cost most at a desk:
+
+  - **Mute rows drift out of horizontal line between strips of different kinds**
+    - y≈369 against y≈427 in `strip-layout-columns.png`. Probably an optional
+    row pushing into the flexible chain rather than reserving a slot. Mute and
+    the fader's 0 dB mark are the two things a person scans horizontally across
+    a mixer, so this is worth the tracing.
+  - Window titles **wrap inside `.window-title-lone`'s fixed
+    `height: $title-height`**, which should clip rather than grow, and the two
+    panels' bodies then start at different heights (`transfer-meters.png`).
+  - `∞:1` clipped at the expander panel's right edge, and the plugin panel's
+    right gutter differs from the DSP panel's, ~11px against ~24px. **May be the
+    320px rig.**
+  - "Minilab3: MCL" clipped mid-glyph with no ellipsis
+    (`routing-output-feeds.png`).
+  - Several close greys used as filled control backgrounds in the settings panel
+    that do not look like one token, unmeasurable from a PNG.
+  - Two nested scroll regions in the manual, and content clipped at the panel's
+    top and bottom with no rule or fade (`help-rules.png`).
+
+- **Four pages have no `driver.snapshot(...)` anywhere, so nothing has ever seen
+  them render**: the DCA pages, the logs page, the layout editor and the language
+  picker. Noticed 2026-09-05 when the visual review could read their stylesheets
+  and nothing else. Not an argument for snapshotting everything - it is an
+  argument for knowing which parts of the surface no picture covers.
 
 - **The browser died mid-suite once, and two tests were blamed for it.** Seen
   2026-09-05 on the fourth full run of the day, the three before it green on the
