@@ -289,6 +289,12 @@ pub(crate) const BINDINGS: &[Binding] = &[
         description: "shortcuts-let-go",
     },
     Binding {
+        id: "draw-note",
+        area: Area::Notes,
+        chords: &[Chord::new(BARE, Act::DoublePress)],
+        description: "shortcuts-draw-note",
+    },
+    Binding {
         id: "move-note",
         area: Area::Notes,
         chords: &[Chord::new(BARE, Act::Drag)],

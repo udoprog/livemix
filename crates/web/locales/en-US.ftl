@@ -2168,6 +2168,7 @@ shortcuts-copy = Copy whatever is picked out
 shortcuts-paste = Put down a copy at the playhead
 shortcuts-restack = Move a take to the lane above or below
 shortcuts-let-go = Let go of everything that is picked out
+shortcuts-draw-note = Draw a note where there is none, on a take that plays notes
 shortcuts-move-note = Move a note in time and in pitch
 shortcuts-trim-note = Take hold of a note's edge to change where it starts or how long it lasts
 shortcuts-add-note = Add a note to what is already picked out
