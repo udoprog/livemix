@@ -785,6 +785,7 @@ pub(crate) enum Msg {
         snippet: SnippetId,
         event: PointerEvent,
     },
+    DrawNote(MouseEvent),
     PitchWheel {
         track_id: TrackId,
         steps: i32,
@@ -2125,6 +2126,7 @@ impl Component for Tracks {
                 self.note_band = self.press_band(snippet, &event);
                 true
             }
+            Msg::DrawNote(event) => self.draw_note(&event),
             Msg::PitchWheel {
                 track_id,
                 steps,
@@ -2465,6 +2467,7 @@ impl Component for Tracks {
                     {onpointerup}
                     onpointercancel={link.callback(|_: PointerEvent| Msg::Released)}
                     onpointerleave={link.callback(|_: PointerEvent| Msg::LeftTimeline)}
+                    ondblclick={link.callback(Msg::DrawNote)}
                     {onkeydown}
                 >
                     {self.ruler(ctx)}
@@ -2882,6 +2885,16 @@ fn down_of(track: &NodeRef, event: &MouseEvent) -> Option<f64> {
     let rect = element.get_bounding_client_rect();
 
     Some(f64::from(event.client_y()) - rect.top() + f64::from(element.scroll_top()))
+}
+
+/// **The deepest element the pointer is over.** A press inside the lanes takes
+/// the pointer captive, so the click that follows one is delivered to the lanes
+/// rather than to what the pointer is actually on, and the event's own target
+/// answers a question nobody asked.
+fn element_at(event: &MouseEvent) -> Option<web_sys::Element> {
+    web_sys::window()?
+        .document()?
+        .element_from_point(event.client_x() as f32, event.client_y() as f32)
 }
 
 fn fraction_of(track: &NodeRef, event: &MouseEvent) -> Option<f64> {

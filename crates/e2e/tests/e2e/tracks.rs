@@ -2068,3 +2068,58 @@ pub async fn alt_and_shift_pan_the_keyboard(
 
     Ok(())
 }
+
+/// **A double-click on empty roll draws a note there**, which is the one
+/// gesture creation had no press for. It is aimed above every note the take
+/// carries, so a note arriving at a pitch none of them has is one the gesture
+/// made rather than one that was already there.
+#[tracing::instrument(skip_all)]
+pub async fn a_double_click_on_empty_roll_draws_a_note(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let was = pitches(driver).await?;
+    let highest = was.last().copied().context("the roll drew no notes")?;
+
+    let roll = driver.find_one_by(ROLL).await?;
+    let over = roll.rect().await?;
+
+    roll.double_click_by(-(over.width / 4.0) as i64, -(over.height * 0.3) as i64)
+        .await?;
+
+    driver.wait_count(NOTE, SEEDED_NOTES + 1).await?;
+
+    let now = pitches(driver).await?;
+
+    ensure!(
+        now.last().copied().unwrap_or_default() > highest,
+        "a note was drawn, but not at the pitch the pointer was over: {now:?}"
+    );
+
+    for (name, why) in [
+        ("data-len", "a drawn note has no length"),
+        ("data-velocity", "a drawn note was not struck at all"),
+    ] {
+        let said = driver.find_all_attrs(NOTE, name).await?;
+
+        ensure!(
+            said.iter()
+                .all(|said| said.parse::<u64>().is_ok_and(|said| said > 0)),
+            "{why}: {said:?}"
+        );
+    }
+
+    driver.snapshot("tracks-note-drawn").await?;
+
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(NOTE, SEEDED_NOTES).await?;
+
+    ensure!(
+        pitches(driver).await? == was,
+        "a step back left the roll drawing something else"
+    );
+
+    Ok(())
+}

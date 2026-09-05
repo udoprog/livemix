@@ -452,6 +452,26 @@ impl TestElement {
         Ok(())
     }
 
+    /// **The same, a given offset from the element's centre.** A piano roll is
+    /// one element covering a whole take, so where on it a gesture lands is
+    /// what the gesture is about; its centre is not somewhere a test can name.
+    pub async fn double_click_by(&self, dx: i64, dy: i64) -> Result<()> {
+        tracing::trace!(dx, dy, "Double-clicking element off centre");
+
+        self.inner.scroll_into_view().await?;
+
+        self.inner
+            .handle()
+            .action_chain()
+            .move_to_element_center(&self.inner)
+            .move_by_offset(dx, dy)
+            .double_click()
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// Right-click the element.
     pub async fn context_click(&self) -> Result<()> {
         tracing::trace!("Context-clicking element");

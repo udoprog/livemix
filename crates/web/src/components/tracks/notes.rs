@@ -14,10 +14,16 @@
 
 use super::*;
 
-use crate::components::{Grab, NoteKey, Nudge, Pitch};
+use crate::components::{Grab, MAX_PITCH, MAX_VELOCITY, MIN_LEN, NoteKey, Nudge, Pitch};
 
 /// How many pixels of drag one step of velocity is worth.
 const VELOCITY_PIXELS: f64 = 2.0;
+
+/// **How hard a drawn note is struck when the take has nothing to copy.** The
+/// middle of the range, so that the louder press and the softer press both have
+/// somewhere to go; a take that already carries notes lends its last one's
+/// velocity instead.
+const DRAWN_VELOCITY: u8 = MAX_VELOCITY / 2 + 1;
 
 /// How far one press of the menu's louder or softer moves a velocity.
 pub(crate) const VELOCITY_STEP: i32 = 8;
@@ -316,9 +322,15 @@ impl Tracks {
     }
 
     /// Where the roll the press landed in is drawn, in pixels down the lanes.
-    fn roll_box(&self, snippet_id: SnippetId, event: &PointerEvent) -> Option<RollBox> {
+    fn roll_box(&self, snippet_id: SnippetId, event: &MouseEvent) -> Option<RollBox> {
         let target = event.target_dyn_into::<web_sys::Element>()?;
         let roll = target.closest(".piano-roll").ok().flatten()?;
+
+        self.roll_box_of(snippet_id, &roll)
+    }
+
+    /// The same, where the roll is already in hand.
+    fn roll_box_of(&self, snippet_id: SnippetId, roll: &web_sys::Element) -> Option<RollBox> {
         let lanes = self.lanes.cast::<web_sys::Element>()?;
 
         let rect = roll.get_bounding_client_rect();
@@ -585,23 +597,118 @@ impl Tracks {
     /// recording.** A note is stamped in recording frames so that it keeps its
     /// name as the take is moved; the pair is what puts it back on the ruler.
     fn part_origin(&self, snippet_id: SnippetId, part: usize) -> Option<(u64, u64)> {
+        let (start, offset, _) = self.part_place(snippet_id, part)?;
+        Some((start, offset))
+    }
+
+    /// The same, and how much of the recording the part plays, which is what a
+    /// drawn note has to stay inside: the roll only asks for the notes over
+    /// that stretch, so one written past it would not be drawn again.
+    fn part_place(&self, snippet_id: SnippetId, part: usize) -> Option<(u64, u64, u64)> {
         let tracks = self.global.tracks().borrow();
         let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id))?;
         let held = snippet.parts.get(part)?;
 
-        Some((snippet.at.saturating_add(held.start), held.offset))
+        Some((snippet.at.saturating_add(held.start), held.offset, held.len))
+    }
+
+    /// **Draw a note onto a take**, which is what a double-click on empty roll
+    /// means. Creation is the one gesture the roll had no press for, and it is
+    /// modeless like the rest of them rather than a third tool.
+    ///
+    /// A drawn note is one step of the grid long, which is the unit the snap
+    /// that placed it works in, and is struck as hard as the take's last note
+    /// was so that drawing into a part matches what is already there.
+    pub(crate) fn draw_note(&mut self, event: &MouseEvent) -> bool {
+        if matches!(self.tool, Tool::Cut) {
+            return false;
+        }
+
+        let Some(under) = element_at(event) else {
+            return false;
+        };
+
+        if under.closest(".piano-note").ok().flatten().is_some() {
+            return false;
+        }
+
+        let Some(roll) = under.closest(".piano-roll").ok().flatten() else {
+            return false;
+        };
+
+        let (Some(snippet_id), Some(part)) = (snippet_of(&under), part_of(&under)) else {
+            return false;
+        };
+
+        if !self.draggable(snippet_id) {
+            return false;
+        }
+
+        let (Some(roll), Some(y)) = (
+            self.roll_box_of(snippet_id, &roll),
+            down_of(&self.lanes, event),
+        ) else {
+            return false;
+        };
+
+        let Some(fraction) = fraction_of(&self.ruler, event) else {
+            return false;
+        };
+
+        let Some((start, offset, span)) = self.part_place(snippet_id, part) else {
+            return false;
+        };
+
+        let note = self.drawn_note(snippet_id, part, roll.pitch_at(y), {
+            let frame = self.frames_of(fraction);
+            frame.saturating_sub(start).saturating_add(offset)
+        });
+
+        let last = offset.saturating_add(span);
+
+        let at = note
+            .at
+            .clamp(offset, last.saturating_sub(MIN_LEN).max(offset));
+        let len = note.len.min(last.saturating_sub(at)).max(MIN_LEN);
+
+        let note = api::Note { at, len, ..note };
+
+        self.roll = Some(Roll {
+            snippet: snippet_id,
+            part,
+            picked: Rc::new(HashSet::from([note.key()])),
+        });
+
+        self.global
+            .edit_notes(snippet_id, part, Vec::new(), vec![note]);
+
+        true
+    }
+
+    /// What a note drawn at `pitch` and `at` is, before it is held inside the
+    /// part it lands on.
+    fn drawn_note(&self, snippet_id: SnippetId, part: usize, pitch: f64, at: u64) -> api::Note {
+        let last = self
+            .notes
+            .get(&(snippet_id, part))
+            .and_then(|notes| notes.iter().max_by_key(|note| (note.at, note.note)))
+            .copied();
+
+        let len = (self.global.tracks_config().grid() * self.rate()).round();
+
+        api::Note {
+            at,
+            len: (len as u64).max(MIN_LEN),
+            channel: last.map_or(0, |note| note.channel),
+            note: pitch.ceil().clamp(0.0, f64::from(MAX_PITCH)) as u8,
+            velocity: last.map_or(DRAWN_VELOCITY, |note| note.velocity),
+        }
     }
 
     /// Which part of a take a press landed in.
-    fn part_at(&self, event: &PointerEvent) -> Option<usize> {
+    fn part_at(&self, event: &MouseEvent) -> Option<usize> {
         let target = event.target_dyn_into::<web_sys::Element>()?;
-        let part = target.closest(".tracks-part").ok().flatten()?;
-
-        Some(
-            part.get_attribute("data-part")
-                .and_then(|at| at.parse::<usize>().ok())
-                .unwrap_or_default(),
-        )
+        part_of(&target)
     }
 
     /// **Zoom or pan the keyboard a lane shows.** Zooming keeps the pitch under
@@ -683,4 +790,23 @@ fn held_in(e: &WheelEvent) -> Option<f64> {
     }
 
     Some(((f64::from(e.client_y()) - rect.top()) / height).clamp(0.0, 1.0))
+}
+
+/// Which part of a take `element` is inside.
+fn part_of(element: &web_sys::Element) -> Option<usize> {
+    let part = element.closest(".tracks-part").ok().flatten()?;
+
+    Some(
+        part.get_attribute("data-part")
+            .and_then(|at| at.parse::<usize>().ok())
+            .unwrap_or_default(),
+    )
+}
+
+/// Which take `element` is inside. The lanes draw every take at once and a
+/// gesture the pointer capture has taken away from its own element has nothing
+/// else to say which one it was on.
+fn snippet_of(element: &web_sys::Element) -> Option<SnippetId> {
+    let take = element.closest(".tracks-take").ok().flatten()?;
+    take.get_attribute("data-snippet")?.parse().ok()
 }

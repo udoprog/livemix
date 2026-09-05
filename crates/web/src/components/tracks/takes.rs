@@ -64,6 +64,7 @@ impl Tracks {
                     100.0 / stacked as f64,
                 )}
                 data-test="take"
+                data-snippet={snippet_id.to_string()}
                 key={snippet_id}
                 {onpointerdown}
                 {oncontextmenu}

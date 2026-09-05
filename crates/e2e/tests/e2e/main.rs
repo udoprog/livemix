@@ -360,6 +360,7 @@ e2e::harness! {
         alt_and_shift_pan_the_keyboard,
         a_selection_of_notes_moves_in_time_as_one,
         a_notes_head_is_dragged_without_moving_its_end,
+        a_double_click_on_empty_roll_draws_a_note,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),
