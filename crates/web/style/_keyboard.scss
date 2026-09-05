@@ -1,0 +1,86 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.keyboard-page {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: $padding;
+    height: 100%;
+    min-height: 0;
+}
+
+.keyboard-bar {
+    @include toolbar;
+}
+
+.keyboard-octave {
+    min-width: 3em;
+    text-align: center;
+    font-family: $monospace-font;
+    font-size: $text-detail;
+    color: $hint-color;
+}
+
+.keyboard-spacer {
+    flex: 1 1 auto;
+}
+
+.keyboard-keys {
+    position: relative;
+    display: flex;
+    flex: 1 1 $keyboard-height;
+    min-height: $keyboard-height;
+    max-height: $keyboard-height-max;
+    border-radius: $border-radius;
+    background: $sunken-color;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+
+    @include ring($border-color);
+
+    &:focus-visible {
+        outline: none;
+
+        @include ring($primary-color);
+    }
+}
+
+.keyboard-key {
+    cursor: pointer;
+}
+
+.keyboard-white {
+    flex: 1 1 0;
+    min-width: 0;
+    background: $raised-color;
+    box-shadow: inset -1px 0 0 0 theme.gloss($raised-color, -35%);
+
+    &:hover {
+        background: theme.gloss($raised-color, -8%);
+    }
+
+    &.held {
+        background: theme.wash($primary-color, 45%, $raised-color);
+    }
+}
+
+.keyboard-black {
+    position: absolute;
+    top: 0;
+    height: 62%;
+    transform: translateX(-50%);
+    border-radius: 0 0 $border-radius $border-radius;
+    background: theme.gloss($raised-color, -80%);
+    z-index: 1;
+
+    &:hover {
+        background: theme.gloss($raised-color, -66%);
+    }
+
+    &.held {
+        background: theme.wash($primary-color, 55%, theme.gloss($raised-color, -80%));
+    }
+}

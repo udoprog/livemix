@@ -4,12 +4,12 @@
 
 use super::{
     Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, Controllers,
-    DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector, KeyboardEvent,
-    Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings,
-    MouseEvent, Msg, Plugins, Press, Raw, Rc, ResizeEdges, Routing, RoutingAxis, RoutingFilter,
-    Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings, Signal, StripKey, Surface,
-    SurfaceSettings, Tracks, Window, WindowKind, WindowManager, Wired, args, classes, controllers,
-    html, nodes,
+    DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector, Keyboard,
+    KeyboardEvent, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor,
+    Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, ResizeEdges, Routing, RoutingAxis,
+    RoutingFilter, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings, Signal,
+    StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, Wired, args,
+    classes, controllers, html, nodes,
 };
 
 impl WindowManager {
@@ -249,6 +249,7 @@ impl WindowManager {
                 <Dsp view={ui.dsp_view} onview={self.on_dsp_view.clone()} />
             },
             WindowKind::Logs => html! { <Logs /> },
+            WindowKind::Keyboard => html! { <Keyboard /> },
             WindowKind::Midi(only) => html! { <MidiMappings {only} /> },
             WindowKind::MidiMapping(id) => html! { <MidiMappingConfig {id} /> },
             WindowKind::MidiMonitor(only) => html! { <MidiMonitor {only} /> },

@@ -25,18 +25,36 @@ const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 
+/// Whether a pitch is one a keyboard draws black. The roll's rows and the
+/// virtual instrument's keys are the same keyboard seen from two sides, so
+/// they answer this once.
+#[inline]
+pub(crate) fn is_black(pitch: u8) -> bool {
+    BLACK.contains(&(pitch % 12))
+}
+
+/// What a pitch is called, name and octave, the way a keyboard is labelled.
+/// Not a sentence, so it is the same in every language; see [`is_black`].
+pub(crate) fn pitch_name(pitch: u8) -> String {
+    let name = NAMES
+        .get(usize::from(pitch % 12))
+        .copied()
+        .unwrap_or_default();
+
+    format!("{name}{}", octave_of(pitch))
+}
+
+/// The octave a pitch is in, counted so that C4 is middle C.
+#[inline]
+pub(crate) fn octave_of(pitch: u8) -> i32 {
+    i32::from(pitch / 12) - 1
+}
+
 /// **What a note is called, and how hard it was struck**, which is what a note
 /// says about itself when you rest on it. Not a sentence, so it is the same in
 /// every language and asks the catalogue for nothing.
 fn said(note: &api::Note) -> String {
-    let name = NAMES
-        .get(usize::from(note.note % 12))
-        .copied()
-        .unwrap_or_default();
-
-    let octave = i32::from(note.note / 12) - 1;
-
-    format!("{name}{octave} {}", note.velocity)
+    format!("{} {}", pitch_name(note.note), note.velocity)
 }
 
 /// The lowest and the highest note there is.
@@ -175,7 +193,7 @@ impl Component for PianoRoll {
 
         let rows = (0..span).filter_map(|step| {
             let pitch = props.low.checked_add(step)?;
-            let black = BLACK.contains(&(pitch % 12));
+            let black = is_black(pitch);
             let octave = pitch % 12 == 0;
 
             if !black && !octave {

@@ -866,11 +866,19 @@ backend-unknown-detail = It arrives with the rest of the state. If this does not
 
 ## Startup (settings.rs)
 
+keyboard-off = The virtual instrument is turned off.
+keyboard-off-detail = Turn it on under Audio in the settings and its keys appear here, along with the input it plays through.
+keyboard-keys = Two octaves from C{ $octave }. The letters play, Z and X move the octave, and a note sounds for as long as it is held.
+keyboard-lower = Down an octave
+keyboard-raise = Up an octave
+keyboard-velocity = Velocity
+keyboard-velocity-hint = How hard the keys strike, from 1 to 127. A key played with the mouse or a letter strikes at this; playing softly is what a device with weighted keys is for.
+
 virtual-instrument = Virtual instrument
 virtual-instrument-hint = A keyboard on the screen, played like an instrument that is plugged in.
 virtual-instrument-hint-detail = It is offered wherever a real input is offered, so it can be routed anywhere, recorded onto a lane, and watched in the traffic window. Nothing downstream is told the notes came from the screen.
 virtual-instrument-enabled = Offer the instrument
-virtual-instrument-enabled-hint = Adds an input called Virtual Instrument to the desk. Turning it off takes the input away again, and anything routed from it is forgotten with it.
+virtual-instrument-enabled-hint = Adds an input called Virtual Instrument to the desk, which the Keyboard window plays. Turning it off takes the input away again, and anything routed from it is forgotten with it.
 
 startup-title = Startup
 startup-enabled = Start when you log in
@@ -1384,6 +1392,7 @@ toolbar-dsp-window = Show how the audio is doing: cycle times, what has been dro
 toolbar-inspector = Show what the graph publishes: every node, its ports, and their properties
 toolbar-raw = Show what livemix has actually stored, key by key
 toolbar-logs = Show what the server has been logging, as it logs it
+toolbar-keyboard = Open a keyboard you can play, which the desk hears as an instrument
 toolbar-midi = Show every MIDI mapping: which knob moves which control
 toolbar-midi-monitor = Show what the controllers are actually sending, as they send it
 toolbar-controllers = Set up the controllers this desk answers to
@@ -1481,6 +1490,7 @@ window-raw-take = take { $id }
 window-raw-recording = recording { $id }
 window-raw-open = Show what is actually stored
 window-logs = Log
+window-keyboard = Keyboard
 window-midi = Mappings
 window-midi-mapping = MIDI mapping
 window-midi-monitor = Traffic

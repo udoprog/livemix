@@ -24,11 +24,18 @@ pub(crate) fn is_typing(target: Option<EventTarget>) -> bool {
     )
 }
 
+/// The roles that say a control has the keyboard on purpose: a slider takes
+/// its arrows and its ends, and an application takes whatever it likes - the
+/// virtual instrument's keyboard, where the letters are notes.
+const HOLDS: [&str; 2] = ["slider", "application"];
+
 /// The rule for the answers the DOM gives, apart from the DOM: a field is
 /// typing, so is editable text, and so is a widget role that takes the
 /// keyboard.
 fn holds_keyboard(tag: &str, editable: bool, role: Option<&str>) -> bool {
-    matches!(tag, "INPUT" | "TEXTAREA" | "SELECT") || editable || role == Some("slider")
+    matches!(tag, "INPUT" | "TEXTAREA" | "SELECT")
+        || editable
+        || role.is_some_and(|role| HOLDS.contains(&role))
 }
 
 #[cfg(test)]
@@ -52,6 +59,15 @@ mod tests {
     #[test]
     fn a_focused_slider_holds_the_keyboard() {
         assert!(holds_keyboard("FADER", false, Some("slider")));
+    }
+
+    /// **And so does a surface that answers for every letter.** The virtual
+    /// instrument's keyboard plays `A` through `L` and moves its octave on
+    /// `Z` and `X`, so a document listener answering for any of them would
+    /// take a key out of a note.
+    #[test]
+    fn a_focused_application_holds_the_keyboard() {
+        assert!(holds_keyboard("DIV", false, Some("application")));
     }
 
     /// **Nothing else does.** A custom element carrying no widget role is not

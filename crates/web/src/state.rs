@@ -4689,7 +4689,10 @@ impl Global {
     /// velocity of zero is the release of the note it names.
     #[inline]
     pub(crate) fn virtual_note(&self, note: u8, velocity: u8) {
-        self.send(Message::PlayingNote, api::VirtualNoteRequest { note, velocity });
+        self.send(
+            Message::PlayingNote,
+            api::VirtualNoteRequest { note, velocity },
+        );
     }
 
     /// Ask the server to stop and start again from the executable on disk.

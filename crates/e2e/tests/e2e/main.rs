@@ -48,6 +48,7 @@ mod eq;
 mod faders;
 mod format;
 mod help;
+mod keyboard;
 mod keys;
 mod language;
 mod logs;
@@ -384,6 +385,13 @@ e2e::harness! {
         a_demo_has_something_going_through_it(tutorial),
         a_midi_channel_in_the_manual_is_metered_as_midi(tutorial),
         the_solo_lamp_arrives_on_a_press_and_leaves_on_one(tutorial),
+    },
+    keyboard::{
+        the_keyboard_is_two_octaves_of_keys,
+        a_key_reads_held_for_as_long_as_it_is_held,
+        raising_the_octave_moves_the_keys_and_drops_what_was_held,
+        a_typed_letter_reaches_the_keys,
+        the_keyboard_says_so_when_the_instrument_is_off,
     },
     language::{
         the_language_picker_lists_the_locales_livemix_ships,

@@ -19,10 +19,10 @@ use crate::components::FIRST_VIEW;
 use crate::components::controllers;
 use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, Feeding,
-    Flow, InlineToggle, Inspector, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor,
-    Mix, MixSettings, MixView, MixViewId, Plugins, Raw, Release, Routing, Rta, RtaView, Rules,
-    Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
-    SurfaceView, Tracks, Wired, nodes,
+    Flow, InlineToggle, Inspector, Keyboard, Logs, MeterConfig, MidiMappingConfig, MidiMappings,
+    MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins, Raw, Release, Routing, Rta,
+    RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
+    SurfaceSettings, SurfaceView, Tracks, Wired, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
@@ -55,6 +55,7 @@ pub(crate) enum WindowKind {
     MidiMapping(api::MidiBindingId),
     MidiMonitor(Option<api::MidiSubject>),
     Controllers(Option<api::ControllerId>),
+    Keyboard,
     Session,
 }
 
@@ -348,6 +349,7 @@ impl WindowKind {
             WindowKind::Rules(_) => (640.0, 640.0),
             WindowKind::Inspector => (560.0, 720.0),
             WindowKind::Logs => (896.0, 560.0),
+            WindowKind::Keyboard => (720.0, 280.0),
             WindowKind::Midi(..) => (896.0, 480.0),
             WindowKind::MidiMapping(_) => (480.0, 640.0),
             WindowKind::MidiMonitor(..) => (896.0, 640.0),
@@ -390,6 +392,7 @@ impl WindowKind {
             }
             WindowKind::Inspector => AttrValue::Static("inspector"),
             WindowKind::Logs => AttrValue::Static("logs"),
+            WindowKind::Keyboard => AttrValue::Static("keyboard"),
             WindowKind::Midi(..) => AttrValue::Static("midi"),
             WindowKind::MidiMapping(id) => AttrValue::from(format!("midi-mapping:{id}")),
             WindowKind::MidiMonitor(..) => AttrValue::Static("midi-monitor"),
@@ -472,6 +475,7 @@ impl WindowKind {
             WindowKind::Rules(_) => "bolt",
             WindowKind::Inspector => "list-bullet",
             WindowKind::Logs => "document-text",
+            WindowKind::Keyboard => "musical-note",
             WindowKind::Midi(..) => "musical-note",
             WindowKind::MidiMapping(_) => "adjustments-horizontal",
             WindowKind::MidiMonitor(..) => "signal",
@@ -503,6 +507,7 @@ impl WindowKind {
             WindowKind::Session => l10n.text("window-session"),
             WindowKind::Inspector => l10n.text("window-inspector"),
             WindowKind::Logs => l10n.text("window-logs"),
+            WindowKind::Keyboard => l10n.text("window-keyboard"),
             WindowKind::Midi(..) => l10n.text("window-midi"),
             WindowKind::MidiMapping(_) => l10n.text("window-midi-mapping"),
             WindowKind::MidiMonitor(..) => l10n.text("window-midi-monitor"),

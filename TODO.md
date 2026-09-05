@@ -163,36 +163,19 @@ race gets chased here:
   2026-09-05 (`da0f43ae`), so the wire can move once now, with everything that
   wants to move with it.
 
-### Virtual instrument
-
-**Opened 2026-09-05 by the user. The server half landed the same day**
-(`ca860bd1`), and both questions the item put to its worker are answered in
-`shared/virtual_instrument.rs`'s own words: the device **is a stored row** -
-enabling mints an ordinary MIDI input port marked `ConfigField::Virtual` and
-disabling retires it, so a desk that comes back up enabled comes back up with
-the same port identity that routing and recording key off - and a strike
-crosses **the websocket that was already there**, as `VirtualNote`, with the
-server synthesizing the MIDI 1.0 bytes into the queue a cycle reads. Nothing
-downstream asks how the bytes arrived.
-
-**What is left is the browser, which today has none of it.** `api` carries
-`SetVirtualInstrument` and `VirtualNote` and no page calls either.
-
-- [ ] **Nothing turns the device on.** The wire is `SetVirtualInstrument` and
-  the state to read back is the port carrying `ConfigField::Virtual`; the
-  surface is a setting. Disabled means it is offered nowhere, which is already
-  what retiring the row does.
-- [ ] **A virtual piano opens as a window.** A window like the others on the
-  desk, holding a keyboard playable by mouse, touch and the computer keyboard
-  (two octaves on QWERTY, Z/X move the octave), with a held note drawn as held.
-  It is a performance surface, not the roll: it sends, it does not edit. Each
-  strike is a `VirtualNote`; a release is the same request at velocity zero.
-
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
+
+- **The manual says nothing about the virtual instrument.** The keyboard landed
+  2026-09-06 with a window, a switch on the audio page and five browser tests,
+  and `crates/web/assets/help/` does not mention it - so the one place a person
+  reads *before* finding a thing does not have it. The same shape as the piano
+  roll's gap, which `49d60709` closed: a section where the reader already is,
+  rather than a page of its own. `60-midi.md` is where an instrument that feeds
+  the desk belongs.
 
 - **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
   next pass does not have to rediscover its own edges. The pass covered the MIDI
@@ -346,6 +329,17 @@ a defect** and is the first thing to rule out on anything that looks cramped.
 
 None of these is work. Each is a question that has to be answered before the
 work under it means anything.
+
+- **The virtual instrument's letters reach an octave and a third, not two
+  octaves.** The item asked for two octaves on QWERTY with `Z` and `X` moving
+  them, and the two are incompatible: two octaves is fourteen white keys, which
+  needs the home row *and* the bottom row - and the bottom row starts `Z X`.
+  What landed 2026-09-06 is the layout a hand knows from every other keyboard on
+  a screen - whites on `A` through `L`, blacks on `W` through `P`, `Z` and `X`
+  for the octave - reaching `C` to `D#` of the next one, over a keyboard that
+  **draws** two octaves and is played the rest of the way with the mouse. The
+  alternative is the tracker layout, four rows with the bottom two carrying the
+  lower octave, and it costs `Z` and `X`. **Two octaves typed, or `Z` and `X`?**
 
 Three came out of landing MIDI tracks on 2026-09-05, and each is a question
 about what a MIDI lane's surface should *offer* rather than about how anything

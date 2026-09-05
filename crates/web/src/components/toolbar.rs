@@ -553,6 +553,30 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
+    let entry_keyboard = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Keyboard);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Keyboard);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Keyboard.icon(),
+                "window-keyboard",
+                "toolbar-keyboard",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
     let entry_logs = {
         let onclick = {
             let windows = windows.clone();
@@ -1055,6 +1079,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                         {(*entry_controllers).clone()}
                         {(*entry_midi).clone()}
                         {(*entry_midi_monitor).clone()}
+                        {(*entry_keyboard).clone()}
                     </menu-group>
                     <menu-label>{l10n.text("windows-underneath")}</menu-label>
                     <menu-group>
