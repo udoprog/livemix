@@ -56,12 +56,49 @@ What is left is what it stopped short of, and each of these is small.
   modifier. Two ways of placing a thing in time on one screen, one of which
   quietly does not snap, is the kind of difference nobody reads as deliberate.
 
-- [ ] **Nothing on screen says the roll has gestures.** `alt` is the pitch axis
+- [ ] **Nothing on screen says the roll has gestures.** *Half-answered
+  2026-09-05*: the settings window now carries **Keys and gestures**, which lists
+  all four of the roll's `alt` chords among 55 bindings. That is the reference,
+  and a reference is not discovery - a hand that does not know `alt` means
+  anything does not go looking in settings for it. **The lane menu is still
+  wanted**, and it is now the smaller half of this item.
+
+  The original wording, which still holds: `alt` is the pitch axis
   — `alt`+wheel zooms it, `alt`+`shift`+wheel pans it, `alt`+drag sweeps a
   selection — and a hand that never holds `alt` never finds any of it. *Fit the
   notes* only appears in the lane menu once a lane has been zoomed.
   **Recommended: the lane menu carries them**, since it exists, costs no screen
   space, and is already where *Fit the notes* lives.
+
+### Keys and gestures
+
+**Opened 2026-09-05**, when the catalogue landed (`c6c0b441`) and the reading it
+took turned up two things that were not listing work. This is also where a later
+pass at *changing* a binding belongs: `Binding` already carries an `id` that a
+stored rebinding would be keyed by, and `chords` is a list because taking one
+away is what a rebinding does.
+
+- [ ] **`Home` and `End` on a focused fader do two things at once.**
+  `transport.rs`'s document listener bails only on `INPUT`, `TEXTAREA`, `SELECT`
+  and `contenteditable` (`ui/keys::is_typing`) - but `<fader>` is a custom
+  element carrying `tabindex="0"`, and `slider.rs`'s key handler calls
+  `prevent_default` without `stop_propagation`. So `End` on a fader that holds
+  the keyboard takes **the fader to the top and the transport to the end of the
+  last take**; `Home` does the pair at the bottom. Either the fader stops the
+  event, or `is_typing` becomes *something has the keyboard on purpose* and
+  answers for `[role="slider"]` too. **The second is the better question and the
+  wider change**, which is why this is an item rather than a fix already made:
+  found while writing the catalogue, and a listing job does not get to change
+  what a key does.
+
+- [ ] **Three timeline rows read *Drag* and are told apart only by their
+  wording** - moving a take, trimming its edge, and reordering a lane by its
+  head. The catalogue is honest about this because the code is: one `Act::Drag`
+  with a different target. Nothing is wrong today; it is a reference and the
+  wording carries it. **But a rebinding pass cannot separate them**, because
+  `Chord` has no field for the thing the gesture is made *on*. Worth knowing
+  before somebody promises rebinding and discovers the model cannot express the
+  three most-used gestures on the surface.
 
 ### MIDI playback
 
