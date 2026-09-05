@@ -2135,6 +2135,13 @@ shortcuts-act-drag = Drag
 shortcuts-act-wheel = Wheel
 shortcuts-act-wheel-across = Wheel sideways
 
+# What a gesture is made on, where saying what is held and what is done is
+# not enough to tell two gestures apart.
+shortcuts-on-empty-space = on empty space
+shortcuts-on-take = on a take
+shortcuts-on-take-edge = on a take's edge
+shortcuts-on-lane-head = on a lane's head
+
 shortcuts-key-space = Space
 shortcuts-key-home = Home
 shortcuts-key-end = End

@@ -99,20 +99,65 @@ impl Act {
     }
 }
 
-/// One way of asking for a thing: what is held, and what is done while it is.
+/// What a chord is made *on* — the thing under the hand when the gesture
+/// happens.
+///
+/// Two chords holding the same keys and making the same move are still two
+/// gestures when they land on different things, and until the chord carries
+/// that difference a rebinding cannot tell moving a take from trimming its
+/// edge: both are a bare drag. Most bindings are made on no particular thing,
+/// so [`On::Anywhere`] is what `Chord::new` answers, and it spells as
+/// nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum On {
+    Anywhere,
+    EmptySpace,
+    Take,
+    TakeEdge,
+    LaneHead,
+}
+
+impl On {
+    /// The reading, and nothing where the chord is not made on anything in
+    /// particular — the row then says only what is held and what is done.
+    fn spell(self, l10n: &L10n) -> Option<AttrValue> {
+        match self {
+            Self::Anywhere => None,
+            Self::EmptySpace => Some(l10n.text("shortcuts-on-empty-space")),
+            Self::Take => Some(l10n.text("shortcuts-on-take")),
+            Self::TakeEdge => Some(l10n.text("shortcuts-on-take-edge")),
+            Self::LaneHead => Some(l10n.text("shortcuts-on-lane-head")),
+        }
+    }
+}
+
+/// One way of asking for a thing: what is held, what is done while it is, and
+/// what it is done on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Chord {
     held: &'static [Held],
     act: Act,
+    on: On,
 }
 
 impl Chord {
     const fn new(held: &'static [Held], act: Act) -> Self {
-        Self { held, act }
+        Self {
+            held,
+            act,
+            on: On::Anywhere,
+        }
+    }
+
+    /// A chord made on a particular thing — the difference between moving a
+    /// take and trimming its edge, which one `Act` does not carry.
+    const fn on(held: &'static [Held], act: Act, on: On) -> Self {
+        Self { held, act, on }
     }
 
     /// The chord as it is read: what is held first, in the order a hand takes
-    /// them, and what is done at the end.
+    /// them, what is done at the end, and what it is done on where that
+    /// narrows it.
     fn spell(&self, l10n: &L10n) -> String {
         let mut out = String::new();
 
@@ -122,6 +167,12 @@ impl Chord {
         }
 
         out.push_str(&self.act.spell(l10n));
+
+        if let Some(on) = self.on.spell(l10n) {
+            out.push_str(", ");
+            out.push_str(&on);
+        }
+
         out
     }
 }
@@ -203,25 +254,25 @@ pub(crate) const BINDINGS: &[Binding] = &[
     Binding {
         id: "sweep-takes",
         area: Area::Timeline,
-        chords: &[Chord::new(BARE, Act::Drag)],
+        chords: &[Chord::on(BARE, Act::Drag, On::EmptySpace)],
         description: "shortcuts-sweep-takes",
     },
     Binding {
         id: "move-take",
         area: Area::Timeline,
-        chords: &[Chord::new(BARE, Act::Drag)],
+        chords: &[Chord::on(BARE, Act::Drag, On::Take)],
         description: "shortcuts-move-take",
     },
     Binding {
         id: "trim-take",
         area: Area::Timeline,
-        chords: &[Chord::new(BARE, Act::Drag)],
+        chords: &[Chord::on(BARE, Act::Drag, On::TakeEdge)],
         description: "shortcuts-trim-take",
     },
     Binding {
         id: "move-lane",
         area: Area::Timeline,
-        chords: &[Chord::new(BARE, Act::Drag)],
+        chords: &[Chord::on(BARE, Act::Drag, On::LaneHead)],
         description: "shortcuts-move-lane",
     },
     Binding {
@@ -662,7 +713,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
 
 #[cfg(test)]
 mod tests {
-    use super::{Area, BINDINGS};
+    use super::{Act, Area, BINDINGS, On};
 
     /// **Every binding is named once**, because the name is what a stored
     /// rebinding would be keyed by and two rows answering to one key is a
@@ -692,6 +743,44 @@ mod tests {
                 "{} is bound to nothing",
                 binding.id
             );
+        }
+    }
+
+    /// **The timeline's bare drags are told apart by what they are made
+    /// on.** Moving a take, trimming its edge and reordering a lane by its
+    /// head are all one `Act::Drag` wide, and a rebinding keyed on the chord
+    /// alone could not separate them — so no bare drag may stand in that
+    /// area, and no two of them may be made on the same thing.
+    #[test]
+    fn the_timeline_drags_name_what_they_are_made_on() {
+        let mut seen: Vec<(On, &str)> = Vec::new();
+
+        for binding in BINDINGS
+            .iter()
+            .filter(|binding| binding.area == Area::Timeline)
+        {
+            for chord in binding.chords {
+                if chord.act != Act::Drag || !chord.held.is_empty() {
+                    continue;
+                }
+
+                assert_ne!(
+                    chord.on,
+                    On::Anywhere,
+                    "{} is a bare drag, told apart from the others by nothing",
+                    binding.id
+                );
+
+                assert!(
+                    !seen.iter().any(|(on, _)| *on == chord.on),
+                    "{} and {} are both made on {:?}",
+                    seen.iter().find(|(on, _)| *on == chord.on).unwrap().1,
+                    binding.id,
+                    chord.on
+                );
+
+                seen.push((chord.on, binding.id));
+            }
         }
     }
 
