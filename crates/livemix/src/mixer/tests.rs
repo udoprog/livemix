@@ -4012,3 +4012,65 @@ fn a_take_stopped_mid_note_finishes_it() {
         "and it is said once"
     );
 }
+
+/// **A lane unmuted mid-take picks the take up where it now is**, rather than
+/// emptying everything it missed into the first cycle it is heard in.
+///
+/// A muted lane is still rolling: the playhead moves, the disk side goes on
+/// filling its ring, and nothing about a mute moves the arrangement, so nothing
+/// tells the lane to start again from the playhead. What it skipped is therefore
+/// still queued in front of what is due, every message of it long past due — and
+/// past due is offset zero. Unmuting a lane muted for twenty seconds would land
+/// twenty seconds of playing on the synth at once, minus whatever a cycle's
+/// worth of messages could not hold.
+#[test]
+fn a_lane_unmuted_mid_take_does_not_empty_what_it_missed_into_one_cycle() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    let mut into = rig.play_events(Target::Input(0), Insertion::PreFader);
+
+    for cycle in 0..6u32 {
+        assert!(into.write(u64::from(cycle) * 64, MIDI_1_0, &[0xb0, 7, cycle as u8 + 1]));
+    }
+
+    rig.set_transport(true, false);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0xb0, 7, 1])],
+        "the first cycle's message"
+    );
+
+    rig.lane_state(0, true, false);
+
+    for _ in 0..4 {
+        rig.cycle().expect("cycle");
+
+        assert!(
+            rig.transport.published_events(0).is_empty(),
+            "a muted lane played something"
+        );
+    }
+
+    rig.lane_state(0, false, false);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0xb0, 7, 6])],
+        "the four cycles the mute covered arrived at once, all of them at offset zero"
+    );
+
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "and the lane is caught up"
+    );
+}

@@ -87,6 +87,12 @@ impl Playback {
     /// lane's gain says nothing and its mute is what decides whether it is heard
     /// - and a mute has to finish what it started rather than cutting mid-note,
     /// which is what [`Notes`] is for.
+    ///
+    /// **A muted lane still reads its ring and still comes due**, and only the
+    /// sending is skipped. Nothing about a mute moves the arrangement, so
+    /// nothing would otherwise tell the lane to start again from the playhead,
+    /// and what it sat out would still be queued in front of what is due -
+    /// every message of it past due, which is offset zero.
     fn poll_events(
         &mut self,
         playing: bool,
@@ -111,7 +117,12 @@ impl Playback {
             }
         }
 
-        if moved || !playing || !audible {
+        if !audible && !self.notes.is_empty() {
+            self.notes.release(&mut self.out);
+            self.ready = true;
+        }
+
+        if moved || !playing {
             if !self.notes.is_empty() {
                 self.notes.release(&mut self.out);
                 self.ready = true;
@@ -141,18 +152,20 @@ impl Playback {
                 break;
             }
 
-            let offset = message
-                .frame
-                .saturating_sub(position)
-                .min(u64::from(u32::MAX)) as u32;
+            if audible {
+                let offset = message
+                    .frame
+                    .saturating_sub(position)
+                    .min(u64::from(u32::MAX)) as u32;
 
-            self.notes.observe(message.kind, message.data);
+                self.notes.observe(message.kind, message.data);
 
-            self.out.push(super::Event {
-                offset,
-                kind: message.kind,
-                data: message.data,
-            });
+                self.out.push(super::Event {
+                    offset,
+                    kind: message.kind,
+                    data: message.data,
+                });
+            }
 
             consumed = records.consumed();
         }
