@@ -488,6 +488,27 @@ impl TestElement {
         Ok(())
     }
 
+    /// The same with `alt` held, which is the modifier that says a gesture is
+    /// about the notes rather than about the take they are on.
+    pub async fn alt_drag_by(&self, dx: i64, dy: i64) -> Result<()> {
+        tracing::trace!(dx, dy, "Dragging element with alt held");
+
+        self.inner.scroll_into_view().await?;
+
+        self.inner
+            .handle()
+            .action_chain()
+            .key_down(thirtyfour::Key::Alt)
+            .move_to_element_center(&self.inner)
+            .click_and_hold()
+            .move_by_offset(dx.signum() * 8, dy.signum() * 8)
+            .move_by_offset(dx, dy)
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// Get the text contents for this element.
     pub async fn text(&self) -> Result<String> {
         tracing::trace!("Getting element text");
@@ -840,6 +861,21 @@ impl TestDriver {
         Ok(())
     }
 
+    /// The same for a drag that was begun with `alt` held, which has to give
+    /// the key back as well as the button.
+    pub async fn drop_held_alt(&self) -> Result<()> {
+        tracing::trace!("Releasing a held drag and the alt key with it");
+
+        self.inner
+            .action_chain()
+            .release()
+            .key_up(thirtyfour::Key::Alt)
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// Write a screenshot of the whole page to `path`.
     pub async fn screenshot(&self, path: impl AsRef<std::path::Path>) -> Result<()> {
         let png = self.inner.screenshot_as_png().await?;
@@ -1139,18 +1175,26 @@ impl TestDriver {
             .unwrap_or_default())
     }
 
-    /// Press a key with control held, which is how undo and redo are reached.
-    pub async fn press_key_ctrl(&self, key: &str) -> Result<()> {
-        tracing::trace!(key, "Pressing a key with control held");
+    /// **Press a key on one element with `control` held**, which is how undo,
+    /// redo and select-all are reached.
+    ///
+    /// Dispatched rather than sent through an action chain, and the difference
+    /// cost a full round to find: holding a modifier down and sending a
+    /// character delivers *two* keydowns to the page while a listener on the
+    /// document sees only one, so a test written that way pressed undo twice
+    /// and could not be told from a fault in the desk.
+    pub async fn press_key_with_ctrl(&self, selector: &str, key: &str) -> Result<()> {
+        tracing::trace!(selector, key, "Pressing a key with control held");
 
-        self.inner
-            .action_chain()
-            .key_down(thirtyfour::Key::Control)
-            .send_keys(key)
-            .key_up(thirtyfour::Key::Control)
-            .perform()
-            .await?;
+        let script = format!(
+            "const at = document.querySelector({}); \
+             if (at) {{ at.focus(); at.dispatchEvent(new KeyboardEvent('keydown', \
+             {{ key: {}, ctrlKey: true, bubbles: true, cancelable: true }})); }}",
+            serde_json::to_string(selector)?,
+            serde_json::to_string(key)?,
+        );
 
+        self.inner.execute(script, Vec::new()).await?;
         Ok(())
     }
 

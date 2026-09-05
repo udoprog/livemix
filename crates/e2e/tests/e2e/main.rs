@@ -354,6 +354,11 @@ e2e::harness! {
         a_note_is_dragged_in_pitch_and_the_step_comes_back,
         a_notes_tail_is_dragged_to_lengthen_it,
         velocity_is_carried_on_the_note_and_raised_from_the_menu,
+        alt_and_a_drag_on_a_note_is_its_velocity,
+        an_alt_sweep_picks_the_notes_it_covers,
+        alt_and_shift_pan_the_keyboard,
+        a_selection_of_notes_moves_in_time_as_one,
+        a_notes_head_is_dragged_without_moving_its_end,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

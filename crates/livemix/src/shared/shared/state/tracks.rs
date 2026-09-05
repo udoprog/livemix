@@ -1489,14 +1489,23 @@ impl<'a> SharedState<'a> {
     /// `.lmid` read and written on a blocking task. Everything else a step does
     /// is a change to state under a lock; the file work is collected on the way
     /// through and done afterwards, so nothing holds a lock across it.
+    ///
+    /// **The cursor moves before the work, not after it.** Two presses that
+    /// arrive together are two tasks, and a cursor written at the end let both
+    /// of them read the same step and apply it twice - which for a note edit
+    /// meant the same notes added a second time.
     pub(crate) async fn undo(&self) -> bool {
         let Some((index, step)) = ({
-            let undo = self.inner.undo.lock();
+            let mut undo = self.inner.undo.lock();
 
-            undo.can_undo().then(|| {
-                let index = undo.at - 1;
-                (index, undo.steps[index].clone())
-            })
+            undo.can_undo()
+                .then(|| {
+                    let index = undo.at.checked_sub(1)?;
+                    let step = undo.steps.get(index)?.clone();
+                    undo.at = index;
+                    Some((index, step))
+                })
+                .flatten()
         }) else {
             return false;
         };
@@ -1504,15 +1513,14 @@ impl<'a> SharedState<'a> {
         let mut work = Vec::new();
 
         let Some(back) = self.apply_undo(step, &mut work) else {
+            self.inner.undo.lock().at = index.saturating_add(1);
             return false;
         };
 
         self.run_all_note_work(work).await;
 
-        {
-            let mut undo = self.inner.undo.lock();
-            undo.steps[index] = back;
-            undo.at = index;
+        if let Some(held) = self.inner.undo.lock().steps.get_mut(index) {
+            *held = back;
         }
 
         self.mark_history_dirty();
@@ -1523,9 +1531,16 @@ impl<'a> SharedState<'a> {
     /// for why this is `async`.
     pub(crate) async fn redo(&self) -> bool {
         let Some((index, step)) = ({
-            let undo = self.inner.undo.lock();
+            let mut undo = self.inner.undo.lock();
+
             undo.can_redo()
-                .then(|| (undo.at, undo.steps[undo.at].clone()))
+                .then(|| {
+                    let index = undo.at;
+                    let step = undo.steps.get(index)?.clone();
+                    undo.at = index.saturating_add(1);
+                    Some((index, step))
+                })
+                .flatten()
         }) else {
             return false;
         };
@@ -1533,15 +1548,14 @@ impl<'a> SharedState<'a> {
         let mut work = Vec::new();
 
         let Some(back) = self.apply_undo(step, &mut work) else {
+            self.inner.undo.lock().at = index;
             return false;
         };
 
         self.run_all_note_work(work).await;
 
-        {
-            let mut undo = self.inner.undo.lock();
-            undo.steps[index] = back;
-            undo.at = index + 1;
+        if let Some(held) = self.inner.undo.lock().steps.get_mut(index) {
+            *held = back;
         }
 
         self.mark_history_dirty();

@@ -2919,6 +2919,17 @@ mod tests {
 
         let again = super::snippet_notes(&state, &ask()).await;
         assert_eq!(again.notes, [moved]);
+
+        assert!(state.undo().await);
+        assert!(!state.undo().await, "there is only one step to take back");
+
+        let once = super::snippet_notes(&state, &ask()).await;
+
+        assert_eq!(
+            once.notes, was,
+            "a second press of undo applied the step a second time, so the notes \
+             it puts back went in twice"
+        );
     }
 
     /// **A take that is still being recorded refuses an edit.** The disk side

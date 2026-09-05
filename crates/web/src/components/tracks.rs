@@ -867,6 +867,7 @@ pub(crate) struct Tracks {
     drawn_notes: HashMap<(SnippetId, usize), notes::NotesAsk>,
     note_presses: RefCell<HashMap<(SnippetId, usize), Callback<(NoteKey, Grab, PointerEvent)>>>,
     pitch: HashMap<TrackId, Pitch>,
+    fitted: HashMap<TrackId, Pitch>,
     roll: Option<Roll>,
     note_drag: Option<NoteDrag>,
     note_band: Option<NoteBand>,
@@ -968,6 +969,7 @@ impl Component for Tracks {
             drawn_notes: HashMap::new(),
             note_presses: RefCell::new(HashMap::new()),
             pitch: HashMap::new(),
+            fitted: HashMap::new(),
             roll: None,
             note_drag: None,
             note_band: None,
@@ -1077,6 +1079,7 @@ impl Component for Tracks {
 
                 self.want_peaks(ctx);
                 self.want_notes(ctx);
+                self.refit_pitch();
                 true
             }
             Msg::Zoom(steps, pointer) => {
@@ -2108,6 +2111,7 @@ impl Component for Tracks {
 
                 self.asking_notes.remove(&key);
                 self.notes.insert(key, Rc::new(notes));
+                self.refit_pitch();
                 true
             }
             Msg::PressNote {

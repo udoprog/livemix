@@ -1493,6 +1493,7 @@ const LANE_FIT_NOTES: &str = "[data-test='lane-menu-fit-notes']";
 /// Stepping back through the desk's own history of take edits, which is where
 /// a note edit is recorded alongside a take that was moved.
 const UNDO: &str = "[data-test='undo']";
+const REDO: &str = "[data-test='redo']";
 
 /// How many notes the seeded take carries.
 const SEEDED_NOTES: usize = 5;
@@ -1538,6 +1539,17 @@ async fn first_note(driver: &TestDriver) -> Result<e2e::TestElement> {
         .into_iter()
         .next()
         .context("the roll is drawing no notes")
+}
+
+/// Where each note the roll is drawing begins, in frames of its recording, in
+/// the order the roll drew them.
+async fn starts(driver: &TestDriver) -> Result<Vec<u64>> {
+    Ok(driver
+        .find_all_attrs(NOTE, "data-at")
+        .await?
+        .iter()
+        .filter_map(|at| at.parse::<u64>().ok())
+        .collect())
 }
 
 /// The pitches a roll is drawing, low to high.
@@ -1682,6 +1694,9 @@ pub async fn notes_are_picked_and_deleted_and_the_step_comes_back(
     driver.find_one_by(UNDO).await?.click().await?;
     driver.wait_count(NOTE, SEEDED_NOTES).await?;
 
+    driver.press_key_with_ctrl(".tracks-lanes", "a").await?;
+    driver.wait_count(PICKED_NOTE, SEEDED_NOTES).await?;
+
     Ok(())
 }
 
@@ -1712,8 +1727,7 @@ pub async fn a_note_is_dragged_in_pitch_and_the_step_comes_back(
         )
         .await?;
 
-    driver.find_one_by(".tracks-lanes").await?.focus().await?;
-    driver.press_key_ctrl("z").await?;
+    driver.press_key_with_ctrl(".tracks-lanes", "z").await?;
 
     driver
         .wait_until(
@@ -1804,6 +1818,252 @@ pub async fn velocity_is_carried_on_the_note_and_raised_from_the_menu(
                 Ok(now.parse::<u32>().unwrap_or(0) > was)
             },
         )
+        .await?;
+
+    Ok(())
+}
+
+/// **`alt` and a drag on a note is its velocity, not its pitch.** The two are
+/// the same gesture on the same element and the modifier is what tells them
+/// apart, so a test that only pressed the menu would not notice the drag being
+/// wired to the wrong one.
+#[tracing::instrument(skip_all)]
+pub async fn alt_and_a_drag_on_a_note_is_its_velocity(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let was = pitches(driver).await?;
+
+    let note = first_note(driver).await?;
+    let velocity = note.attr("data-velocity").await?.parse::<u32>()?;
+    let row = note.rect().await?.height;
+
+    note.alt_drag_by(0, -(row.round() as i64) * 4).await?;
+    driver.drop_held_alt().await?;
+
+    driver
+        .wait_until("the note to be struck harder than it was", async || {
+            let Ok(note) = first_note(driver).await else {
+                return Ok(false);
+            };
+
+            let now = note
+                .attr("data-velocity")
+                .await?
+                .parse::<u32>()
+                .unwrap_or(0);
+
+            Ok(now > velocity)
+        })
+        .await?;
+
+    ensure!(
+        pitches(driver).await? == was,
+        "an alt drag moved the note in pitch as well as in velocity"
+    );
+
+    Ok(())
+}
+
+/// **A sweep with `alt` picks the notes it covers and not the rest**, which is
+/// the gesture that would otherwise be a drag of the take itself.
+#[tracing::instrument(skip_all)]
+pub async fn an_alt_sweep_picks_the_notes_it_covers(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let roll = driver.find_one_by(ROLL).await?;
+    let over = roll.rect().await?;
+
+    roll.alt_drag_by((over.width / 2.0) as i64, (over.height / 2.0) as i64)
+        .await?;
+
+    driver.drop_held_alt().await?;
+
+    driver
+        .wait_until(
+            "a sweep to pick some of the notes and not all",
+            async || {
+                let picked = driver.find_all(By::Css(PICKED_NOTE)).await?.len();
+                Ok(picked > 0 && picked < SEEDED_NOTES)
+            },
+        )
+        .await?;
+
+    let picked = driver.find_all_attrs(PICKED_NOTE, "data-note").await?;
+    let all = pitches(driver).await?;
+
+    ensure!(
+        picked
+            .iter()
+            .filter_map(|note| note.parse::<u8>().ok())
+            .all(|note| all.contains(&note)),
+        "a sweep picked something the roll is not drawing"
+    );
+
+    ensure!(
+        driver
+            .find_all(By::Css(".tracks-take.selected"))
+            .await?
+            .len()
+            == 0,
+        "a sweep over the notes selected the take it was on as well"
+    );
+
+    Ok(())
+}
+
+/// **A selection moves as one**, and a step forward puts the move back after a
+/// step back has taken it away.
+///
+/// Two notes are picked with the modifier the takes themselves use for the
+/// same thing, dragged sideways together, and the pair that were not picked
+/// have to be exactly where they were.
+#[tracing::instrument(skip_all)]
+pub async fn a_selection_of_notes_moves_in_time_as_one(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let was = starts(driver).await?;
+    ensure!(was.len() == SEEDED_NOTES, "the roll drew {was:?}");
+
+    let notes = driver.find_all(By::Css(NOTE)).await?;
+
+    notes.first().context("no notes")?.click().await?;
+    driver.drop_held().await?;
+
+    driver
+        .find_all(By::Css(NOTE))
+        .await?
+        .get(1)
+        .context("the roll drew only one note")?
+        .extend_click()
+        .await?;
+
+    driver.drop_held().await?;
+    driver.wait_count(PICKED_NOTE, 2).await?;
+
+    first_note(driver).await?.drag_by(60, 0).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the two picked notes to have moved along", async || {
+            let now = starts(driver).await?;
+
+            Ok(now.len() == was.len() && now.iter().zip(&was).filter(|(a, b)| a != b).count() == 2)
+        })
+        .await?;
+
+    let moved = starts(driver).await?;
+
+    ensure!(
+        moved.iter().zip(&was).skip(2).all(|(a, b)| a == b),
+        "the notes that were not picked moved too: {moved:?} against {was:?}"
+    );
+
+    driver.find_one_by(UNDO).await?.click().await?;
+
+    driver
+        .wait_until(
+            "one step back to put the pair where they were",
+            async || Ok(starts(driver).await? == was),
+        )
+        .await?;
+
+    driver.find_one_by(REDO).await?.click().await?;
+
+    driver
+        .wait_until("one step forward to make the move again", async || {
+            Ok(starts(driver).await? == moved)
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// **A note's head is dragged to move where it starts without moving where it
+/// ends**, which is the other half of a resize.
+///
+/// The second note rather than the first: the take's own left edge grip stands
+/// over the first six pixels of the lane and wins the press, so the head of a
+/// note that begins where the take does is not reachable.
+#[tracing::instrument(skip_all)]
+pub async fn a_notes_head_is_dragged_without_moving_its_end(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let was = driver.find_all_attrs(NOTE, "data-at").await?;
+    let held = driver.find_all_attrs(NOTE, "data-len").await?;
+
+    let ends = |at: &[String], len: &[String]| {
+        at.iter()
+            .zip(len)
+            .filter_map(|(at, len)| Some(at.parse::<u64>().ok()? + len.parse::<u64>().ok()?))
+            .collect::<Vec<_>>()
+    };
+
+    let was_ends = ends(&was, &held);
+
+    driver
+        .find_all(By::Css(&format!("{NOTE} .piano-note-head")))
+        .await?
+        .get(1)
+        .context("a note draws no head to take hold of")?
+        .drag_by(30, 0)
+        .await?;
+
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the note to start later than it did", async || {
+            Ok(driver.find_all_attrs(NOTE, "data-at").await? != was)
+        })
+        .await?;
+
+    let now = driver.find_all_attrs(NOTE, "data-at").await?;
+    let now_len = driver.find_all_attrs(NOTE, "data-len").await?;
+
+    ensure!(
+        ends(&now, &now_len) == was_ends,
+        "dragging the head moved where the note ends"
+    );
+
+    Ok(())
+}
+
+/// **`alt` and `shift` pan the keyboard**, which moves what is on screen
+/// without changing how much of it there is.
+#[tracing::instrument(skip_all)]
+pub async fn alt_and_shift_pan_the_keyboard(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let was = first_note(driver).await?.rect().await?;
+
+    for _ in 0..4 {
+        let roll = driver.find_one_by(ROLL).await?;
+        driver.wheel_alt(&roll, 120.0, true).await?;
+    }
+
+    driver
+        .wait_until("the notes to have moved down the drawing", async || {
+            let Ok(note) = first_note(driver).await else {
+                return Ok(false);
+            };
+
+            let now = note.rect().await?;
+            Ok((now.y - was.y).abs() > 4.0 && (now.height - was.height).abs() < 1.0)
+        })
         .await?;
 
     Ok(())

@@ -163,19 +163,43 @@ impl Tracks {
 
     /// **What of the keyboard a lane shows.** A lane nobody has zoomed fits the
     /// notes that are on it, so a take reads correctly the moment it is drawn.
+    ///
+    /// The fit is read here rather than worked out: this is asked once per take
+    /// on every meter frame, and walking every note of a lane at that rate is
+    /// the cost the window is most careful about. [`Tracks::refit_pitch`] is
+    /// where it is computed, on the changes that can move it.
     pub(crate) fn pitch_of(&self, track: &Track) -> Pitch {
         if let Some(held) = self.pitch.get(&track.id) {
             return *held;
         }
 
-        let notes = track
-            .snippets
-            .values()
-            .flat_map(|snippet| (0..snippet.parts.len()).map(move |at| (snippet.id, at)))
-            .filter_map(|key| self.notes.get(&key))
-            .flat_map(|notes| notes.iter().map(|note| note.note));
+        self.fitted.get(&track.id).copied().unwrap_or_default()
+    }
 
-        Pitch::fitted(notes).unwrap_or_default()
+    /// Work out what of the keyboard each lane's notes need. Called where the
+    /// notes or the lanes have moved, and nowhere on the frame.
+    pub(crate) fn refit_pitch(&mut self) {
+        let tracks = self.global.tracks().borrow();
+
+        self.fitted.retain(|id, _| tracks.get(id).is_some());
+
+        for track in tracks.values() {
+            let notes = track
+                .snippets
+                .values()
+                .flat_map(|snippet| (0..snippet.parts.len()).map(move |at| (snippet.id, at)))
+                .filter_map(|key| self.notes.get(&key))
+                .flat_map(|notes| notes.iter().map(|note| note.note));
+
+            match Pitch::fitted(notes) {
+                Some(fitted) => {
+                    self.fitted.insert(track.id, fitted);
+                }
+                None => {
+                    self.fitted.remove(&track.id);
+                }
+            }
+        }
     }
 
     /// The notes one take's roll draws, and which of them are picked.

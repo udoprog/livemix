@@ -242,6 +242,8 @@ impl Component for PianoRoll {
                         data-note={drawn.note.to_string()}
                         data-channel={drawn.channel.to_string()}
                         data-velocity={drawn.velocity.to_string()}
+                        data-at={drawn.at.to_string()}
+                        data-len={drawn.len.to_string()}
                         title={said(&drawn)}
                         style={format!(
                             "left: {left:.4}%; width: {width:.4}%; \
