@@ -972,6 +972,11 @@ fn play(
 /// Every take overlapping the window is gathered into `merge` and sorted before
 /// anything crosses; see [`Merge`] for why the order the takes are walked in is
 /// not the order their messages fall in.
+///
+/// A frame's messages cross together or not at all. Where the ring runs out is
+/// where the next pass starts again from, so a frame left half written is a
+/// frame written twice — and a note-on written twice has one note-off to its
+/// name.
 fn play_events(
     files: &Files,
     lane: &mut Lane,
@@ -1055,12 +1060,31 @@ fn play_events(
     merge.spans.sort_by_key(|s| s.frame);
 
     let mut reached = horizon;
+    let mut at = 0;
 
-    for span in &merge.spans {
-        if !ring.write(span.frame, span.kind, merge.data(span)) {
-            reached = span.frame;
+    while let Some(rest) = merge.spans.get(at..).filter(|rest| !rest.is_empty()) {
+        let Some(frame) = rest.first().map(|s| s.frame) else {
+            break;
+        };
+
+        let group = rest.iter().take_while(|s| s.frame == frame).count();
+
+        let wanted = rest
+            .iter()
+            .take(group)
+            .map(|s| EventProducer::cost(s.len as usize))
+            .sum::<usize>();
+
+        if ring.free() < wanted {
+            reached = frame;
             break;
         }
+
+        for span in rest.iter().take(group) {
+            ring.write(span.frame, span.kind, merge.data(span));
+        }
+
+        at = at.saturating_add(group);
     }
 
     *read_to = reached;
@@ -2676,6 +2700,70 @@ mod tests {
                 (30_000, vec![0x90, 62, 100]),
             ],
             "the later take's window was appended after the earlier one's rather than merged into it"
+        );
+
+        Ok(())
+    }
+
+    /// **A window that does not fit in one go is picked up where it left off,
+    /// and not a message earlier.** The ring is topped up ahead of the playhead
+    /// and stops at whatever did not fit, and where it stops is where the next
+    /// pass starts again from. That frame's messages are not all written
+    /// together unless something says so: the ones that did fit crossed, and
+    /// starting again from that frame writes them a second time. A duplicated
+    /// note-on has one note-off to its name, which is a note that never stops.
+    #[tokio::test]
+    async fn a_window_too_large_for_the_ring_is_not_written_twice() -> anyhow::Result<()> {
+        const FRAMES: u64 = 4_000;
+        const PER_FRAME: u8 = 4;
+
+        let mut rig = Rig::new()?;
+        let (track_id, _into, mut out) = rig.midi_lane()?;
+
+        let mut written = Vec::new();
+
+        for frame in 0..FRAMES {
+            for k in 0..PER_FRAME {
+                written.push((frame * 2, vec![0xb0, 1, k]));
+            }
+        }
+
+        let messages = written
+            .iter()
+            .map(|(frame, data)| (*frame, data.as_slice()))
+            .collect::<Vec<_>>();
+
+        midi_take(&rig, track_id, 0, 48_000, &messages)?;
+
+        rig.seek(0);
+        rig.rolling(true, false);
+
+        let mut crossed = Vec::new();
+
+        for _ in 0..8 {
+            rig.store.work().await?;
+
+            let mut bytes = Vec::new();
+            out.drain(&mut bytes);
+
+            crossed.extend(super::midi::records(&bytes).map(|m| (m.frame, m.data.to_vec())));
+        }
+
+        let divergence = crossed
+            .iter()
+            .zip(written.iter())
+            .position(|(had, want)| had != want);
+
+        assert_eq!(
+            divergence.map(|at| (at, crossed.get(at).cloned(), written.get(at).cloned())),
+            None,
+            "the ring filled part way through a frame and the pass after it started again from that frame"
+        );
+
+        assert_eq!(
+            crossed.len(),
+            written.len(),
+            "what the read-ahead reached is not what the take holds"
         );
 
         Ok(())

@@ -258,6 +258,24 @@ pub struct EventProducer {
 }
 
 impl EventProducer {
+    /// How many bytes of messages the ring will take right now, records and
+    /// all.
+    #[inline]
+    pub(crate) fn free(&self) -> usize {
+        let head = self.inner.head.load(Ordering::Relaxed);
+        let tail = self.inner.tail.load(Ordering::Acquire);
+        self.inner.data.len() - head.wrapping_sub(tail)
+    }
+
+    /// **What one message of `len` bytes costs the ring.** A caller with a run
+    /// of messages that has to arrive whole or not at all counts their cost
+    /// against [`EventProducer::free`] before writing any of them, because a
+    /// write that fails half way through a run cannot be taken back.
+    #[inline]
+    pub(crate) fn cost(len: usize) -> usize {
+        RECORD.saturating_add(len)
+    }
+
     /// Write one message, stamped at `frame`, or nothing at all. **`false` is a
     /// message dropped**, which the caller counts the way a dropped block is
     /// counted.
