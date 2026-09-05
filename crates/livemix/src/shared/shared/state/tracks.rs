@@ -2349,6 +2349,23 @@ impl<'a> SharedState<'a> {
     /// Everything a browser is told about this happens after the write, so a
     /// question asked on the back of the news cannot be answered from the file
     /// as it was before.
+    ///
+    /// **One rewrite at a time, over `note_work`.** A rewrite is a read of the
+    /// whole take, an edit in memory and a write of the whole take back, and
+    /// nothing on the way holds the file. Two gestures in flight together -
+    /// drag a note, then nudge it before the first reply lands - are two
+    /// requests and so two tasks, and unserialized they both read the take as
+    /// it was before either of them and the later write drops the earlier
+    /// edit. `edit_notes` has already answered yes to both and put a history
+    /// step in for each, so the step for the lost edit describes a change the
+    /// file does not carry, and stepping back on it removes notes that were
+    /// never added.
+    ///
+    /// The lock is one for all takes rather than one per recording: an edit is
+    /// a human gesture and the work is a few thousand messages, so there is
+    /// nothing to win from a map of locks that has to be grown and reaped. It
+    /// is an async lock because it is held across the blocking task, and it is
+    /// taken by nothing the audio thread reaches.
     pub(crate) async fn run_note_work(&self, work: NoteWork) -> Option<NoteWork> {
         let file = self
             .inner
@@ -2377,6 +2394,7 @@ impl<'a> SharedState<'a> {
         } = work;
 
         let written = {
+            let _held = self.inner.note_work.lock().await;
             let add = add.clone();
 
             blocking::spawn("edit-notes", move || {
@@ -2680,5 +2698,131 @@ impl<'a> SharedState<'a> {
         if before != after {
             self.notify(ClientEvent::TransportChanged);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::Storage;
+    use crate::storage::{Handle, Memory};
+    use crate::tracks::midi;
+
+    const RATE: u32 = 48_000;
+    const DIRECTORY: &str = "/takes";
+
+    /// **Memory that takes its time over a read.** Two rewrites of one take
+    /// that are not serialized against each other both read the file before
+    /// either has written it, and the delay is what makes that reliable rather
+    /// than a matter of which thread woke first.
+    struct Slow {
+        inner: Memory,
+        delay: Duration,
+    }
+
+    impl Storage for Slow {
+        fn open(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
+            std::thread::sleep(self.delay);
+            self.inner.open(path)
+        }
+
+        fn create(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
+            self.inner.create(path)
+        }
+
+        fn list(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+            self.inner.list(directory)
+        }
+
+        fn remove(&self, path: &Path) -> io::Result<()> {
+            self.inner.remove(path)
+        }
+
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            self.inner.rename(from, to)
+        }
+    }
+
+    fn note(at: u64, len: u64, pitch: u8, velocity: u8) -> api::Note {
+        api::Note {
+            at,
+            len,
+            channel: 0,
+            note: pitch,
+            velocity,
+        }
+    }
+
+    /// A lane with one empty MIDI take on it, on storage that reads slowly.
+    fn take_on_slow_storage(
+        state: &SharedState<'_>,
+    ) -> (SnippetId, Arc<dyn Storage>, std::path::PathBuf) {
+        let storage: Arc<dyn Storage> = Arc::new(Slow {
+            inner: Memory::new(),
+            delay: Duration::from_millis(100),
+        });
+
+        state.set_storage(storage.clone());
+        state.set_tracks_directory(PathBuf::from(DIRECTORY));
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, RATE, api::Signal::Midi, 1, 0)
+            .expect("a take");
+
+        let stem = crate::tracks::file::stem(0, recording_id);
+        state.name_recording(recording_id, midi::name(&stem));
+
+        let path = midi::path(Path::new(DIRECTORY), &stem);
+        let writer = midi::create(&*storage, &path, RATE).expect("a take to write");
+        writer.finalize().expect("a take to finish");
+
+        state.extend_take(recording_id, snippet_id, 480, false);
+
+        (snippet_id, storage, path)
+    }
+
+    /// **Two edits of one take in flight at once are two whole rewrites of its
+    /// file.** Nothing holds the recording between the read and the write, so
+    /// both start from the file as it was before either of them and whichever
+    /// writes last is the only one left on disk - while `edit_notes` answered
+    /// yes to both and put a history step in for each.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_note_edits_at_once_do_not_overwrite_each_other() {
+        let config = crate::config::Config::new();
+        let shared = crate::Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let (snippet_id, storage, path) = take_on_slow_storage(&state);
+
+        let first = note(0, 120, 60, 100);
+        let second = note(240, 120, 67, 90);
+
+        let one = [first];
+        let two = [second];
+
+        let (a, b) = tokio::join!(
+            state.edit_notes(snippet_id, 0, &[], &one),
+            state.edit_notes(snippet_id, 0, &[], &two),
+        );
+
+        assert!(a, "the first edit was taken");
+        assert!(b, "the second edit was taken");
+
+        let take = midi::open(&*storage, &path).expect("a take to read");
+
+        assert_eq!(
+            take.notes(360),
+            [first, second],
+            "an edit that was answered yes is missing from the file"
+        );
     }
 }
