@@ -324,11 +324,13 @@ or opens a group for it. An entry sits here only until it has been read.
   - Two nested scroll regions in the manual, and content clipped at the panel's
     top and bottom with no rule or fade (`help-rules.png`).
 
-- **Four pages have no `driver.snapshot(...)` anywhere, so nothing has ever seen
-  them render**: the DCA pages, the logs page, the layout editor and the language
-  picker. Noticed 2026-09-05 when the visual review could read their stylesheets
-  and nothing else. Not an argument for snapshotting everything - it is an
-  argument for knowing which parts of the surface no picture covers.
+- **Three pages have no `driver.snapshot(...)` anywhere, so nothing has ever
+  seen them render**: the DCA pages, the logs page and the language picker. The
+  layout editor was the fourth, and is photographed now
+  (`strip-layout-columns`, `strip-layout-template` in mixer.rs). Noticed
+  2026-09-05 when the visual review could read their stylesheets and nothing
+  else. Not an argument for snapshotting everything - it is an argument for
+  knowing which parts of the surface no picture covers.
 
 - **The manual says nothing about the piano roll.**
   `crates/web/assets/help/50-tracks.md` runs from recording through
@@ -486,26 +488,6 @@ works. None of them blocks the piano roll.
   it is real it costs every worktree agent the same discovery, and the fix is in
   the hook rather than in anybody's instructions.
 
-- **Two of the user's own branches want deleting**, decided 2026-09-03. Neither
-  is merged and neither is wanted: `worktree-cut-tool` is the earlier draft of
-  the razor that landed on 30 August as `c9c8e5ed`, and `worktree-routing-tweaks`
-  is two commits at 2 ahead and 207 behind, which is a rewrite rather than a
-  merge. The commands are the user's to run:
-
-      git branch -D worktree-cut-tool
-      git branch -D worktree-routing-tweaks
-
-  Both stay recoverable through the reflog. Their tips are recorded here so they
-  can be found afterwards without one: `worktree-routing-tweaks` carries *Say
-  what a line carries, and reach a rule from the line it holds* and *Stand a
-  turned line's press at the foot of its band*.
-
-  **The lesson from mapping the conflicts, which was wasted effort**:
-  `git diff main...branch` (three dots) shows what happened *on the branch since
-  it diverged*, so the razor read as something the branch **added**. Both sides
-  had it. `git diff main..branch` (two dots) would have shown that at once.
-  **Three-dot answers "what happened here", not "what would this bring".**
-
 - **`crates/cli`'s server tests hang, and the loop is not ours.** Two of three,
   intermittently, under load. Measured on the hung process: **400 CPU ticks in
   four seconds, one core flat out** - a busy loop, not a deadlock, which is why
@@ -575,6 +557,13 @@ works. None of them blocks the piano roll.
   repository can take it - it wants two machines and an hour.
 
 ## Not a work item
+
+- **`git diff main...branch` answers "what happened here", not "what would it
+  bring".** Three dots show what happened *on the branch since it diverged*,
+  both sides' work included, so a branch that only rebased reads as if it
+  **added** something. Two dots show the bring. Learned 2026-09-03 while
+  mapping the conflicts of a branch about to be deleted; recorded so it is not
+  paid for again.
 
 - **The routing matrix's *Fbk* filter is live, and only looks dead.** Checked
   2026-09-03 after it was reported. It is
