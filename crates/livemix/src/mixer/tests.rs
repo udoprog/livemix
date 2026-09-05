@@ -1348,8 +1348,8 @@ fn a_mono_solo_reaches_both_sides_of_a_stereo_monitor() {
 }
 
 /// A compressor keyed off another port ducks on that port's signal rather
-/// than its own: the whole point of a sidechain, and the thing the audio path
-/// has been able to do since it was written without any way to ask for it.
+/// than its own: the whole point of keying a detector, and the thing the audio
+/// path has been able to do since it was written without any way to ask for it.
 #[test]
 fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
     use std::collections::BTreeMap;

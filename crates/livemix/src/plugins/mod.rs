@@ -351,7 +351,7 @@ impl<'a> Aux<'a> {
     #[inline]
     pub(crate) fn keyed(signal: Signal<'a>) -> Self {
         let mut inputs = [const { Control::Internal }; dsp::MAX_INPUTS];
-        inputs[dsp::INPUT_SIDECHAIN] = Control::External(signal);
+        inputs[dsp::INPUT_KEY] = Control::External(signal);
         Self { inputs }
     }
 

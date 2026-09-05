@@ -6,9 +6,9 @@ pub mod dynamics;
 
 pub use self::biquad::{BandShape, Biquad, Coeffs, Pass, cascade};
 pub use self::descriptor::{
-    INPUT_AUDIO, INPUT_SIDECHAIN, InputDesc, OUTPUT_DRY, OUTPUT_MAIN, OUTPUT_WET, OutputDesc,
-    ParamDesc, PluginDescriptor, Range, Setting, SignalRole, Unit, align, compressor, delay,
-    descriptor, eq, expander, generator, limiter, reverb,
+    INPUT_AUDIO, INPUT_KEY, InputDesc, OUTPUT_DRY, OUTPUT_MAIN, OUTPUT_WET, OutputDesc, ParamDesc,
+    PluginDescriptor, Range, Setting, SignalRole, Unit, align, compressor, delay, descriptor, eq,
+    expander, generator, limiter, reverb,
 };
 pub use self::dynamics::{
     Detector, EnvelopeFollower, KeyBand, KeyState, compressor_out_db, expander_out_db,
@@ -21,12 +21,12 @@ pub use api::MAX_CHANNELS;
 pub const MAX_INPUTS: usize = 2;
 
 // `Aux::keyed` in `plugins/mod.rs` indexes `[Control; MAX_INPUTS]` with
-// `INPUT_SIDECHAIN` raw. Asserted rather than commented, so the two constants
+// `INPUT_KEY` raw. Asserted rather than commented, so the two constants
 // moving apart is a compile error rather than that index landing one past a
 // plugin's own inputs.
 const _: () = assert!(
-    INPUT_SIDECHAIN < MAX_INPUTS,
-    "INPUT_SIDECHAIN must be a valid index into [Control; MAX_INPUTS]"
+    INPUT_KEY < MAX_INPUTS,
+    "INPUT_KEY must be a valid index into [Control; MAX_INPUTS]"
 );
 
 /// The most outputs any plugin declares.

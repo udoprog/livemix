@@ -47,6 +47,7 @@ mod eq;
 mod faders;
 mod format;
 mod help;
+mod keys;
 mod logs;
 mod matrix;
 mod meters;
@@ -59,7 +60,6 @@ mod rta;
 mod rules;
 mod sessions;
 mod settings;
-mod sidechain;
 mod surface;
 mod tracks;
 
@@ -271,8 +271,8 @@ e2e::harness! {
         an_opened_window_lands_in_the_centre_or_on_the_right,
         a_reset_forgets_where_a_window_was_put,
     },
-    sidechain::{
-        only_a_detector_is_offered_a_sidechain,
+    keys::{
+        only_a_plugin_with_a_key_input_is_offered_one,
         a_plugin_is_not_offered_the_strip_it_runs_on,
         keying_a_compressor_off_another_port_says_so,
         a_link_carries_where_it_is_tapped,

@@ -40,8 +40,9 @@ pub struct InputDesc {
 /// The main audio input, which every plugin has as its first input.
 pub const INPUT_AUDIO: usize = 0;
 
-/// The sidechain input of a dynamics plugin.
-pub const INPUT_SIDECHAIN: usize = 1;
+/// The input a dynamics plugin's detector reads, which is the one thing a
+/// plugin declares that is not audio on its way through.
+pub const INPUT_KEY: usize = 1;
 
 /// One of a plugin's outputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -430,8 +431,8 @@ impl PluginDescriptor {
 
     /// Whether this plugin has a detector that can be keyed from elsewhere.
     #[inline]
-    pub fn takes_sidechain(&self) -> bool {
-        self.inputs.len() > INPUT_SIDECHAIN
+    pub fn takes_key(&self) -> bool {
+        self.inputs.len() > INPUT_KEY
     }
 }
 
@@ -457,7 +458,7 @@ static AUDIO_ONLY: &[InputDesc] = &[InputDesc {
 }];
 
 /// Inputs for a plugin whose detector can be fed from elsewhere.
-static AUDIO_AND_SIDECHAIN: &[InputDesc] = &[
+static AUDIO_AND_KEY: &[InputDesc] = &[
     InputDesc {
         name: "in",
         role: SignalRole::Audio,
@@ -643,7 +644,7 @@ static COMPRESSOR_PARAMS: &[ParamDesc] = &[
 
 static COMPRESSOR: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Compressor,
-    inputs: AUDIO_AND_SIDECHAIN,
+    inputs: AUDIO_AND_KEY,
     outputs: MAIN_ONLY,
     params: COMPRESSOR_PARAMS,
 };
@@ -723,7 +724,7 @@ static EXPANDER_PARAMS: &[ParamDesc] = &[
 
 static EXPANDER: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Expander,
-    inputs: AUDIO_AND_SIDECHAIN,
+    inputs: AUDIO_AND_KEY,
     outputs: MAIN_ONLY,
     params: EXPANDER_PARAMS,
 };
@@ -853,7 +854,7 @@ static LIMITER_PARAMS: &[ParamDesc] = &[
     ParamDesc::toggle("stereo-link", true),
 ];
 
-// A limiter takes no sidechain. Keying one off something else is a ducker's
+// A limiter declares no key input. Keying one off something else is a ducker's
 // job, and a ceiling that is held against a signal other than the one leaving
 // is not a ceiling at all.
 static LIMITER: PluginDescriptor = PluginDescriptor {

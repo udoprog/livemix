@@ -10,8 +10,8 @@ use crate::plugins::{Bypass, Ctx, Inserts};
 use crate::spectrum::SpectrumConfig;
 
 use super::{
-    Analysis, Balance, Captures, Dynamics, Events, InputPort, Notes, OutputPort, Playbacks,
-    Scratch, Sidechains, SoloBus, Taps,
+    Analysis, Balance, Captures, Dynamics, Events, InputPort, Keys, Notes, OutputPort, Playbacks,
+    Scratch, SoloBus, Taps,
 };
 
 /// The processing state of one source feeding a bus.
@@ -98,7 +98,7 @@ impl BusData {
         spectrum: &SpectrumConfig,
         bypass: &mut Bypass,
         solo: &mut SoloBus,
-        sidechains: &Sidechains,
+        keys: &Keys,
         taps: &mut Taps,
         captures: &mut Captures,
         playbacks: &Playbacks,
@@ -243,7 +243,7 @@ impl BusData {
             inserts.pre.process(
                 host,
                 &mut scratch.blocks(),
-                sidechains,
+                keys,
                 taps,
                 &ctx,
                 bypass,
@@ -273,7 +273,7 @@ impl BusData {
             inserts.post.process(
                 host,
                 &mut scratch.blocks(),
-                sidechains,
+                keys,
                 taps,
                 &ctx,
                 bypass,

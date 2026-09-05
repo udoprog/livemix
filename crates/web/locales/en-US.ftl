@@ -1178,13 +1178,8 @@ fx-remove = Remove
 # gate. It says the ratio it becomes, because the reading beside it is a ratio.
 fx-gate = ∞:1
 fx-gate-hint = Gate: shut all the way under the threshold, rather than a slope down to it. The ratio comes back when this is off.
-fx-sidechain = Key from
-fx-sidechain-none = Its own input
-fx-sidechain-missing = Port unavailable
-fx-sidechain-hint = Which strip this detector listens to
-fx-sidechain-prompt = Key from
-fx-sidechain-tap = Tapped at
-fx-sidechain-tap-hint = Where on the source strip this detector listens
+fx-key-tap = Tapped at
+fx-key-tap-hint = Where on the source strip this input reads
 fx-ins = Inputs
 fx-ins-hint = What feeds each input, and whether the strip does
 fx-outs = Outputs

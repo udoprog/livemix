@@ -559,14 +559,33 @@ impl RoutingFilter {
         .with_end(axis, end)
     }
 
-    /// Both sides of one effect: what feeds its detector and where its outputs
-    /// go. The window an effect's own chrome opens, and the one the sidechain
-    /// grids used to be.
+    /// Both sides of one effect: what feeds each of its inputs and where each of
+    /// its outputs goes. The window an effect's own chrome opens, and the one
+    /// the key grids used to be.
     pub(crate) fn effect(host: ChainHost, plugin: PluginId) -> Self {
         Self {
             effect: Some((host, plugin)),
             ..Self::default()
         }
+    }
+
+    /// **One of a plugin's own ports, on the axis it stands on**: the strip the
+    /// plugin runs on pinned to that axis so only that strip and its effect are
+    /// drawn there, and the other axis left whole because that is where the
+    /// thing to wire it to has to be. An output is a source, so it stands on the
+    /// rows; an input is a destination, so it stands across the top.
+    pub(crate) fn effect_port(host: ChainHost, plugin: PluginId, side: Direction) -> Self {
+        let axis = match side {
+            Direction::Output => RoutingAxis::From,
+            Direction::Input => RoutingAxis::To,
+        };
+
+        let end = match host {
+            ChainHost::Port { id } => RoutingEnd::port(id),
+            ChainHost::Bus { id } => RoutingEnd::Bus(id),
+        };
+
+        Self::effect(host, plugin).with_end(axis, end)
     }
 }
 

@@ -125,7 +125,8 @@ and a controller speaks **one protocol** - which is settled and written into
   Main has since grown the same feature from the user's own instruction, and a
   wider one: `api::ChainPorts` is a mask **per side**, so inputs carry the
   switch too, every input a plugin declares is keyable (`api::PluginKey`
-  replacing the single `Sidechain` column) and stands on the routing window's
+  replacing the one sidechain column a plugin used to have) and stands on the
+  routing window's
   destination axis, and the in-chain switch is on every line an effect puts on
   either axis. See the plugin-ports section of `AGENTS.md`. **What to do with
   the branch is the user's call**; the two are not mergeable side by side, and

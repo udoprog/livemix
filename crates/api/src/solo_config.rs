@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(SoloConfig::decode(&stored(&ahead)), None);
         assert_eq!(SoloConfig::decode(&stored("null")), None);
 
-        let unknown = format!(r#"{{"version":{VERSION},"insertion":"sidechain"}}"#);
+        let unknown = format!(r#"{{"version":{VERSION},"insertion":"elsewhere"}}"#);
         assert_eq!(
             SoloConfig::decode(&stored(&unknown)),
             Some(SoloConfig::default())

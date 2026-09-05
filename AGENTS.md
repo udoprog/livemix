@@ -357,20 +357,23 @@ it did before the control existed. It is filtered per channel *before* the
 stereo fold, because the fold rectifies and a filter after it would be a filter
 on the envelope rather than on the signal that made it.
 
-### Sidechains and taps
+### Keys and taps
 
-- A **key** (`api::Sidechain`, one per plugin) says which strip a detector
-  listens to, where it is tapped, which channels fold. One detector, so the
-  grid's columns are one-hot.
+- A **key** (`api::PluginKey`, one row per *input*) says which strip that input
+  reads, where it is tapped, which channels fold. One source per input, so the
+  grid's columns are one-hot down each input.
 - A **tap** (`api::PluginTap`, one row per output *and* destination) says where a
   plugin output is delivered. Free toggles, like any routing matrix.
 
+`api::KeySource` is the source half of a key on its own — a strip, the point on
+it, the fold — which is what the mixer keeps one copy of however many inputs
+read it (`mixer::Keys`, `Processor::refresh_keys`).
+
 A tap destination is always an **output port**, never a bus: a tap has no fader,
-leaving the chain inside the strip. `shared::Plugin::output` /
-`SetPluginOutputRequest` says which output carries on down the chain (`0` is main
-and the never-written sentinel). `shared::keyable` refuses a key from the strip
-the plugin runs on; `shared::tappable` refuses a tap into the port it runs on (a
-real feedback path).
+leaving the chain inside the strip. Which of a plugin's own ports the chain runs
+through is `api::ChainPorts`, below. `shared::keyable` refuses a key from the
+strip the plugin runs on; `shared::tappable` refuses a tap into the port it runs
+on (a real feedback path).
 
 **Beware the name**: `api::PluginTap` of output `0` is also called a direct out
 in places, and it is the opposite of the direct out below.
@@ -410,11 +413,23 @@ words in both places).
 declares, so a mask kept against one kind cannot join a port of another.
 
 **A port taken off the chain is wired from the routing window instead.** Every
-input a plugin declares can be keyed off a strip (`api::PluginKey`, the input
-index beside the triple a sidechain has always been — a source, the point on it
-the signal is taken from, and the fold; `port_plugin_keys` / `bus_plugin_keys`,
+input a plugin declares can be keyed off a strip (`api::PluginKey` — an input
+index and a `KeySource`; `port_plugin_keys` / `bus_plugin_keys`,
 `api::SetPluginKeyRequest`), and every output stands on the source axis with its
-taps. **Keying an input takes it off the chain in the same move**, and clearing
+taps.
+
+**A press on a port opens the matrix aimed at it** (`RoutingFilter::effect_port`):
+the strip the plugin runs on pinned to the axis that port stands on — an output
+is a source, so the rows; an input is a destination, so the columns — with the
+plugin's ports opened out there and the other axis left whole, because that is
+where the thing to wire it to has to be. `Routing::showing_effects` reads the
+pinning: a window narrowed to one effect with neither axis pinned shows its
+ports on both, which is what the line menu's *only this effect* opens.
+
+The *source* of a key is made and broken on the matrix; the *tap point* on that
+source is a property of the key rather than a crossing, so it is chosen on the
+input's own row in the effect's window (`plugin-key-tap`), and only once there
+is a key to carry it. **Keying an input takes it off the chain in the same move**, and clearing
 the key puts it back: the chain wins wherever it is joined, so a key that
 changed nothing would be one decision asking for two presses. An input that is
 neither joined nor keyed reads silence (`Aux::silent`, `Blocks::silence`).
@@ -1032,7 +1047,7 @@ be one: a livemix *input* publishes `Audio/Sink`, an *output* `Audio/Source`
   whole desk, over one mix losing one cycle. Same rule as `process_device` and
   as an `Op` naming a destroyed node.
 - **One reconcile pass sweeps the mixer once, not once per host.**
-  `refresh_sidechains` and `refresh_taps` each walk every input, output and bus
+  `refresh_keys` and `refresh_taps` each walk every input, output and bus
   and allocate as they go, and both answer from the *finished* state — so
   `Reconcile::finish` runs them after its attach loop rather than
   `attach_plugins` running them per host. The `plugins` lock is dropped first:
@@ -2685,7 +2700,7 @@ when what it holds is what you are about to take.
 Almost everything is bounded by the model. The exceptions:
 
 - **The audio thread's buffers keep their capacity on purpose.** Control-plane
-  passes (`refresh_tracks`, `mixer::Taps`, `Sidechains`, port channel lists)
+  passes (`refresh_tracks`, `mixer::Taps`, `Keys`, port channel lists)
   `clear()` and refill. A shrink-to-fit would hand the next cycle an allocator.
 - **Bounded by construction**: undo (`UNDO_DEPTH`), the timings cache (an hour of
   1s windows, each carrying a `DeviceWindow` per open endpoint — a handful, so

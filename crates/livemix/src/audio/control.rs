@@ -201,7 +201,7 @@ impl Reconcile {
 
             drop(plugins);
 
-            mixer.refresh_sidechains();
+            mixer.refresh_keys();
             mixer.refresh_taps();
         }
 

@@ -526,7 +526,8 @@ Naming these explicitly so they don't get "unified" by accident later.
   `<column class="chain">` — genericizing the container, not the rail. That
   moved a type selector to a class one in both directions: `_mix.scss`'s
   `chain.adding` became `.chain.adding`, and so did the five e2e files that
-  named the bare tag (`dynamics`, `eq`, `sidechain`, `surface`, `routing`).
+  named the bare tag (`dynamics`, `eq`, `keys` — then `sidechain` —, `surface`,
+  `routing`).
 - **`Meter`/`Rotary`/`Slider`** — audio-console controls, already correctly
   shared across strip/matrix/toolbar as domain components, not candidates
   for further genericization into page-layout primitives.

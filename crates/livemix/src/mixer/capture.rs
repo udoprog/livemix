@@ -1,6 +1,6 @@
 //! Copies of the signal a recording track is capturing.
 //!
-//! Shaped like [`super::Sidechains`], and for the same reasons: the set is
+//! Shaped like [`super::Keys`], and for the same reasons: the set is
 //! established on the control plane by [`Captures::want`] as tracks are
 //! attached, so the process callback only ever walks tracks that exist; nothing
 //! costs anything when nothing is armed; and the whole thing is skipped outright

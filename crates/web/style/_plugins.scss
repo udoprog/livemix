@@ -62,26 +62,6 @@
     overflow: auto;
 }
 
-.plugin-sidechain {
-    font-size: $text-detail;
-
-    > .plugin-sidechain-name {
-        flex: 0 0 auto;
-    }
-
-    > .plugin-sidechain-pick {
-        --body-tap: 1.5em;
-
-        display: flex;
-        flex: 1 1 auto;
-        align-items: center;
-        gap: $padding-sm;
-        min-width: 0;
-
-        @include port-colour;
-    }
-}
-
 .plugin-ports {
     font-size: $text-detail;
 }
@@ -114,21 +94,6 @@
 
     @include port-colour;
 
-}
-
-.plugin-sources {
-    gap: $padding-sm;
-}
-
-.plugin-source > .fill {
-    flex: 1;
-    text-align: left;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.plugin-source:not(.plugin-source-none) {
-    @include port-colour;
 }
 
 .plugin-params {

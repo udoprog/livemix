@@ -686,12 +686,6 @@ impl Plugin {
         dsp::descriptor(self.kind).params
     }
 
-    /// Whether this plugin has a detector that can be keyed off another port.
-    #[inline]
-    pub(crate) fn takes_sidechain(&self) -> bool {
-        dsp::descriptor(self.kind).takes_sidechain()
-    }
-
     /// Every output this plugin has, in the order its descriptor declares them.
     #[inline]
     pub(crate) fn outputs(&self) -> &'static [dsp::OutputDesc] {

@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use api::{
-    ChainHost, ChainPorts, Direction, Insertion, PluginId, PluginKey, PluginKind, PluginTap,
-    Sidechain, Value,
+    ChainHost, ChainPorts, Direction, Insertion, KeySource, PluginId, PluginKey, PluginKind,
+    PluginTap, Value,
 };
 
 use crate::audio_math as math;
 use crate::meter::PeakMeter;
-use crate::mixer::{Sidechains, SpectrumTap, TapRoute, Taps};
+use crate::mixer::{Keys, SpectrumTap, TapRoute, Taps};
 use crate::shared::{AtomicPluginLevels, AtomicPluginMeters, AtomicSpectrum};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
@@ -75,7 +75,7 @@ impl Slot {
     /// What one of this slot's inputs reads off a strip, where it reads off one
     /// at all.
     #[inline]
-    fn key(&self, input: usize) -> Option<Sidechain> {
+    fn key(&self, input: usize) -> Option<KeySource> {
         let input = u8::try_from(input).ok()?;
 
         self.keys
@@ -190,7 +190,7 @@ impl Chain {
 
     /// Every link this chain's plugins are keyed by.
     #[inline]
-    pub(crate) fn sidechain_sources(&self) -> impl Iterator<Item = Sidechain> + '_ {
+    pub(crate) fn key_sources(&self) -> impl Iterator<Item = KeySource> + '_ {
         self.slots
             .iter()
             .flat_map(|slot| slot.keys.iter().map(|key| key.source()))
@@ -269,7 +269,7 @@ impl Chain {
         &mut self,
         host: ChainHost,
         audio: &mut Blocks<'_>,
-        sidechains: &Sidechains,
+        keys: &Keys,
         taps: &mut Taps,
         ctx: &Ctx,
         bypass: &mut Bypass,
@@ -298,22 +298,16 @@ impl Chain {
             };
 
             if !slot.ports.joined(Direction::Input, dsp::INPUT_AUDIO) {
-                match slot
-                    .key(dsp::INPUT_AUDIO)
-                    .and_then(|k| sidechains.signal(k))
-                {
+                match slot.key(dsp::INPUT_AUDIO).and_then(|k| keys.signal(k)) {
                     Some(signal) => audio.take_signal(&signal),
                     None => audio.silence(),
                 }
             }
 
-            let aux = if slot.ports.joined(Direction::Input, dsp::INPUT_SIDECHAIN) {
+            let aux = if slot.ports.joined(Direction::Input, dsp::INPUT_KEY) {
                 Aux::default()
             } else {
-                match slot
-                    .key(dsp::INPUT_SIDECHAIN)
-                    .and_then(|k| sidechains.signal(k))
-                {
+                match slot.key(dsp::INPUT_KEY).and_then(|k| keys.signal(k)) {
                     Some(signal) => Aux::keyed(signal),
                     None => Aux::silent(),
                 }
@@ -534,10 +528,8 @@ impl Inserts {
 
     /// Every link either chain's plugins are keyed by.
     #[inline]
-    pub(crate) fn sidechain_sources(&self) -> impl Iterator<Item = Sidechain> + '_ {
-        self.pre
-            .sidechain_sources()
-            .chain(self.post.sidechain_sources())
+    pub(crate) fn key_sources(&self) -> impl Iterator<Item = KeySource> + '_ {
+        self.pre.key_sources().chain(self.post.key_sources())
     }
 
     /// Every output either chain has to have rendered for its own sake.

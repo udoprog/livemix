@@ -7,8 +7,8 @@ use anyhow::Result;
 use api::{
     BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget,
     DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion,
-    Kind, MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap, Polarity, PortId,
-    RecordingId, Rule, SampleTarget, SessionId, Sidechain, Signal, SnippetId, Style, TrackId,
+    KeySource, Kind, MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap, Polarity,
+    PortId, RecordingId, Rule, SampleTarget, SessionId, Signal, SnippetId, Style, TrackId,
     TrackTarget, Value, ValueExt,
 };
 use musli::{Decode, Encode};
@@ -30,11 +30,11 @@ fn next_name(base: &str, taken: &std::collections::HashSet<&str>) -> String {
 }
 
 /// A key as `host` is allowed to have it.
-fn keyable(host: ChainHost, sidechain: Sidechain) -> Sidechain {
+fn keyable(host: ChainHost, source: KeySource) -> KeySource {
     match host {
-        ChainHost::Port { id } if id == sidechain.port => Sidechain::NONE,
-        _ if !sidechain.is_keyed() => Sidechain::NONE,
-        _ => sidechain,
+        ChainHost::Port { id } if id == source.port => KeySource::NONE,
+        _ if !source.is_keyed() => KeySource::NONE,
+        _ => source,
     }
 }
 

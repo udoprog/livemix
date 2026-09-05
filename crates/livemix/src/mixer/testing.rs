@@ -656,12 +656,7 @@ impl Rig {
         insertion: Insertion,
     ) {
         let source = self.mixer.inputs[self.inputs[source].slot].id;
-        let key = PluginKey::new(
-            dsp::INPUT_SIDECHAIN as u8,
-            source,
-            insertion,
-            ChannelMap::AUTO,
-        );
+        let key = PluginKey::new(dsp::INPUT_KEY as u8, source, insertion, ChannelMap::AUTO);
 
         self.attach_builtin(target, kind, settings, vec![key]);
     }
@@ -860,7 +855,7 @@ impl Rig {
         };
 
         inserts.attach(&chain);
-        self.mixer.refresh_sidechains();
+        self.mixer.refresh_keys();
         self.mixer.refresh_taps();
         self.mixer.refresh_feeds();
     }

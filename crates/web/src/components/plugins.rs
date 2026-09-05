@@ -1,9 +1,7 @@
 //! One plugin's own editor: its parameters and whatever it has to show for
 //! itself. The chain rail that puts a plugin here lives on the strip itself.
 
-use api::{
-    ChainHost, Direction, Insertion, PluginId, PluginKey, PluginKind, PortId, SampleTarget, Style,
-};
+use api::{ChainHost, Direction, Insertion, PluginId, PluginKey, PluginKind, SampleTarget, Style};
 use dsp::{ParamDesc, Setting, Unit, eq, expander, generator};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -13,14 +11,14 @@ use yew::prelude::*;
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
     Channel, Choice, ControlAddress, InlineToggle, PluginOutsWatch, SampleSource, Select, Slider,
-    Switch, TapSelect, Toggle, plugin_curve, row_with, tap_glyph,
+    Switch, TapSelect, Toggle, plugin_curve, row_with,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{ContextMenu, MenuItem, OpenWindows, RoutingFilter};
+use crate::ui::{OpenWindows, RoutingFilter};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -60,11 +58,9 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     SetSamples(GlobalSamples),
     SetParam(PluginId, &'static ParamDesc, Setting),
-    SetSidechain(PluginId, PluginKey),
-    SetSidechainTap(PluginId, Insertion),
-    ToggleSidechain(bool),
+    SetKeyTap(PluginId, Insertion),
     ToggleChainPort(PluginId, Direction, u8),
-    ShowEffectRoutes(PluginId),
+    ShowPortRoutes(PluginId, Direction),
     SelectSection(Section),
     ToggleSection(PluginId, Section),
     MoveSection(PluginId, Move),
@@ -105,8 +101,6 @@ pub(crate) struct Plugins {
     windows: OpenWindows,
     _windows_handle: Option<ContextHandle<OpenWindows>>,
     section: Section,
-    sidechain_open: bool,
-    sidechain_anchor: NodeRef,
     root: NodeRef,
     active: bool,
     listeners: Option<Listeners>,
@@ -143,8 +137,6 @@ impl Component for Plugins {
             windows,
             _windows_handle,
             section: ctx.props().section.unwrap_or(Section::HighPass),
-            sidechain_open: false,
-            sidechain_anchor: NodeRef::default(),
             root: NodeRef::default(),
             active: false,
             listeners: None,
@@ -245,30 +237,21 @@ impl Component for Plugins {
                 self.set_param(ctx, plugin_id, param, value);
                 true
             }
-            Msg::SetSidechain(plugin_id, key) => {
-                self.sidechain_open = false;
-                self.global.set_plugin_key(host, plugin_id, key);
-                true
-            }
-            Msg::SetSidechainTap(plugin_id, insertion) => {
+            Msg::SetKeyTap(plugin_id, insertion) => {
                 let Some(plugin) = self.plugin(host, plugin_id) else {
                     return false;
                 };
 
-                let current = plugin.key(dsp::INPUT_SIDECHAIN).unwrap_or_default();
+                let current = plugin.key(dsp::INPUT_KEY).unwrap_or_default();
 
                 let key = PluginKey::new(
-                    dsp::INPUT_SIDECHAIN as u8,
+                    dsp::INPUT_KEY as u8,
                     current.port,
                     insertion,
                     current.channels,
                 );
 
                 self.global.set_plugin_key(host, plugin_id, key);
-                true
-            }
-            Msg::ToggleSidechain(open) => {
-                self.sidechain_open = open;
                 true
             }
             Msg::ToggleChainPort(plugin_id, side, index) => {
@@ -282,9 +265,9 @@ impl Component for Plugins {
                     .set_plugin_chain_port(host, plugin_id, side, index, !joined);
                 true
             }
-            Msg::ShowEffectRoutes(plugin_id) => {
+            Msg::ShowPortRoutes(plugin_id, side) => {
                 self.windows
-                    .show_routing(RoutingFilter::effect(host, plugin_id));
+                    .show_routing(RoutingFilter::effect_port(host, plugin_id, side));
                 false
             }
             Msg::SelectSection(section) => {
@@ -500,7 +483,6 @@ impl Plugins {
                 html! {
                     <>
                         { plugin_curve::transfer(plugin) }
-                        { self.sidechain(ctx, plugin) }
                         <div class="plugin-params">{ for controls }</div>
                     </>
                 }
@@ -613,7 +595,7 @@ impl Plugins {
         let joined = plugin.ports.joined(side, index);
         let port = index as u8;
 
-        let open = link.callback(move |()| Msg::ShowEffectRoutes(id));
+        let open = link.callback(move |()| Msg::ShowPortRoutes(id, side));
 
         let source = match side {
             Direction::Input => SampleSource::None,
@@ -637,6 +619,7 @@ impl Plugins {
                     {style}
                     {source}
                     onclick={Some(open)}
+                    data_test="plugin-port-open"
                     title={self.l10n.text("window-routing-open")}
                 >{name}</Channel>
                 <InlineToggle
@@ -655,7 +638,10 @@ impl Plugins {
         }
     }
 
-    /// What one of the plugin's inputs is reading, where it reads off a strip.
+    /// **What one of the plugin's inputs is reading, where it reads off a
+    /// strip**: the strip, and the point on it the signal is taken from. The
+    /// matrix makes and breaks the key itself; the tap point is a property of
+    /// the key rather than a crossing, so it is chosen here.
     fn key_chips(&self, ctx: &Context<Self>, plugin: &Plugin, input: u8) -> Vec<Html> {
         let Some(key) = plugin.key(usize::from(input)).filter(|key| key.is_keyed()) else {
             return Vec::new();
@@ -669,19 +655,33 @@ impl Plugins {
             None => (self.l10n.text("fx-out-tap-missing"), Style::default()),
         };
 
-        vec![html! {
-            <button
-                type="button"
-                class="chip plugin-port-key"
-                style={style.port_style()}
-                title={self.l10n.text("window-routing-open")}
-                data-test="plugin-port-key"
-                onclick={ctx.link().callback(move |_: MouseEvent| Msg::ShowEffectRoutes(id))}
-            >
-                <icon name="arrow-turn-down-right" class="out-tap-glyph" aria-hidden="true" />
-                <span>{name}</span>
-            </button>
-        }]
+        let link = ctx.link();
+
+        vec![
+            html! {
+                <button
+                    type="button"
+                    class="chip plugin-port-key"
+                    style={style.port_style()}
+                    title={self.l10n.text("window-routing-open")}
+                    data-test="plugin-port-key"
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::ShowPortRoutes(id, Direction::Input)
+                    })}
+                >
+                    <icon name="arrow-turn-down-right" class="out-tap-glyph" aria-hidden="true" />
+                    <span>{name}</span>
+                </button>
+            },
+            html! {
+                <TapSelect
+                    current={key.insertion}
+                    prompt={self.l10n.text("fx-key-tap")}
+                    help={self.l10n.text("fx-key-tap-hint")}
+                    test="plugin-key-tap"
+                    onchange={link.callback(move |insertion| Msg::SetKeyTap(id, insertion))} />
+            },
+        ]
     }
 
     /// Everywhere one of the plugin's outputs is delivered.
@@ -708,7 +708,9 @@ impl Plugins {
                         style={style.port_style()}
                         title={self.l10n.text("window-routing-open")}
                         data-test="plugin-out-tap"
-                        onclick={link.callback(move |_: MouseEvent| Msg::ShowEffectRoutes(id))}
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::ShowPortRoutes(id, Direction::Output)
+                        })}
                     >
                         <icon
                             name="arrow-turn-down-right" class="out-tap-glyph"
@@ -834,136 +836,6 @@ impl Plugins {
                     { self.control(ctx, plugin, output, label_of(output.key)) }
                 </div>
             </column>
-        }
-    }
-
-    /// Which port this plugin's detector reads, for the plugins that have one.
-    fn sidechain(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
-        if !plugin.takes_sidechain() {
-            return html! {};
-        }
-
-        let id = plugin.id;
-        let host = ctx.props().host;
-        let current = plugin.key(dsp::INPUT_SIDECHAIN).unwrap_or_default();
-        let link = ctx.link();
-
-        let own = match host {
-            ChainHost::Port { id } => id,
-            ChainHost::Bus { .. } => PortId::EMPTY,
-        };
-
-        let ports = self.global.ports().borrow();
-
-        let mut sources = ports
-            .values()
-            .filter(|p| p.direction == Direction::Input && p.id != own)
-            .collect::<Vec<_>>();
-
-        sources.sort_by_key(|p| (p.order, p.id));
-
-        let chosen = sources.iter().find(|p| p.id == current.port);
-
-        let (label, style) = match (current.is_keyed(), chosen) {
-            (false, _) => (self.l10n.text("fx-sidechain-none"), Style::default()),
-            (true, Some(port)) => (AttrValue::from(port.name.clone()), port.style),
-            (true, None) => (self.l10n.text("fx-sidechain-missing"), Style::default()),
-        };
-
-        let option = |port_id: PortId, name: AttrValue, style: Style, active: bool| {
-            let keyed = !port_id.is_empty();
-            let link_to = PluginKey::new(
-                dsp::INPUT_SIDECHAIN as u8,
-                port_id,
-                current.insertion,
-                current.channels,
-            );
-            let onclick = link.callback(move |_: MouseEvent| Msg::SetSidechain(id, link_to));
-
-            html! {
-                <MenuItem
-                    class={classes!("plugin-source", (!keyed).then_some("plugin-source-none"))}
-                    {active}
-                    pressed={active}
-                    style={style.port_style()}
-                    test="plugin-source"
-                    port={port_id.to_string()}
-                    {onclick}
-                >
-                    <span class="fill">{name}</span>
-                </MenuItem>
-            }
-        };
-
-        let none = option(
-            PortId::EMPTY,
-            self.l10n.text("fx-sidechain-none"),
-            Style::default(),
-            !current.is_keyed(),
-        );
-
-        let offered = sources
-            .iter()
-            .map(|p| {
-                option(
-                    p.id,
-                    AttrValue::from(p.name.clone()),
-                    p.style,
-                    p.id == current.port,
-                )
-            })
-            .collect::<Vec<_>>();
-
-        let taps = current.is_keyed().then(|| {
-            let on_change = link.callback(move |insertion| Msg::SetSidechainTap(id, insertion));
-
-            html! {
-                <>
-                    <menu-label>{self.l10n.text("fx-sidechain-tap")}</menu-label>
-                    <TapSelect
-                        current={current.insertion}
-                        prompt={self.l10n.text("fx-sidechain-tap")}
-                        help={self.l10n.text("fx-sidechain-tap-hint")}
-                        test="plugin-sidechain-tap"
-                        onchange={on_change} />
-                </>
-            }
-        });
-
-        html! {
-            <row class="plugin-sidechain center">
-                <span class="plugin-sidechain-name">{self.l10n.text("fx-sidechain")}</span>
-                <button
-                    ref={self.sidechain_anchor.clone()}
-                    type="button"
-                    class={classes!("btn", "plugin-sidechain-pick")}
-                    style={style.port_style()}
-                    title={self.l10n.text("fx-sidechain-hint")}
-                    data-test="plugin-sidechain"
-                    onclick={link.callback(|_: MouseEvent| Msg::ToggleSidechain(true))}
-                >
-                    <span class="fill">{label}</span>
-                    if current.is_keyed() {
-                        {tap_glyph(current.insertion)}
-                    }
-                    <icon name="chevron-down" aria-hidden="true" />
-                </button>
-
-                if self.sidechain_open {
-                    <ContextMenu
-                        icon="arrow-turn-down-right"
-                        prompt={self.l10n.text("fx-sidechain-prompt")}
-                        anchor={self.sidechain_anchor.clone()}
-                        on_close={link.callback(|()| Msg::ToggleSidechain(false))}
-                    >
-                        <menu-group class="plugin-sources">
-                            {none}
-                            { for offered }
-                        </menu-group>
-                        {taps}
-                    </ContextMenu>
-                }
-            </row>
         }
     }
 

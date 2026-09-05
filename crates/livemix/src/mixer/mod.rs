@@ -5,11 +5,11 @@ mod bus;
 mod capture;
 mod ear;
 mod events;
+mod key;
 mod notes;
 mod playback;
 mod port;
 mod processor;
-mod sidechain;
 mod solo;
 mod strip;
 mod tap;
@@ -45,11 +45,11 @@ pub(crate) use self::capture::{Captures, WantedCapture};
 )]
 pub(crate) use self::ear::Ear;
 pub(crate) use self::events::{EVENT_BYTES, Event, EventSource, Events, carries_events};
+pub(crate) use self::key::Keys;
 pub(crate) use self::notes::{MIDI_1_0, Notes, panic_into};
 pub(crate) use self::playback::{Playbacks, WantedPlayback};
 pub(crate) use self::port::{ChannelIndex, DirectOutMix, InputPort, OutputPort};
 pub(crate) use self::processor::Processor;
-pub(crate) use self::sidechain::Sidechains;
 pub(crate) use self::solo::SoloBus;
 pub(crate) use self::strip::{
     Analysis, Balance, Dynamics, Polarity, SpectrumTap, Trim, event_velocity,

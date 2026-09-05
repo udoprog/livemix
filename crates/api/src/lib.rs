@@ -1698,15 +1698,15 @@ pub enum Insertion {
 
 /// Where a plugin's detector reads, when it is keyed off another strip.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
-pub struct Sidechain {
+pub struct KeySource {
     pub port: PortId,
     pub insertion: Insertion,
     pub channels: ChannelMap,
 }
 
-impl Sidechain {
+impl KeySource {
     /// Not keyed: the detector reads the plugin's own input.
-    pub const NONE: Sidechain = Sidechain {
+    pub const NONE: KeySource = KeySource {
         port: PortId::EMPTY,
         insertion: Insertion::PostFader,
         channels: ChannelMap::AUTO,
@@ -1730,10 +1730,8 @@ impl Sidechain {
 }
 
 /// **Where one of a plugin's inputs reads from when the chain is not feeding
-/// it.** The triple a sidechain has always been -- a strip, the point on it the
-/// signal is taken from, and the fold onto the input's channels -- said of
-/// whichever of the plugin's inputs carries it rather than of the detector
-/// alone.
+/// it.** An input index and a [`KeySource`]: every input a plugin declares can
+/// be keyed, so this says *which* one rather than assuming the detector.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct PluginKey {
     pub input: u8,
@@ -1763,8 +1761,8 @@ impl PluginKey {
     /// The source alone, which is what the mixer keeps one copy of however many
     /// inputs read it.
     #[inline]
-    pub const fn source(self) -> Sidechain {
-        Sidechain::new(self.port, self.insertion, self.channels)
+    pub const fn source(self) -> KeySource {
+        KeySource::new(self.port, self.insertion, self.channels)
     }
 }
 

@@ -1,6 +1,6 @@
 //! Copies of the signals a keyed plugin detects from.
 
-use api::{MAX_CHANNELS, Sidechain};
+use api::{KeySource, MAX_CHANNELS};
 
 use crate::audio_math as math;
 use crate::plugins::Signal;
@@ -10,12 +10,12 @@ use super::port::InputPort;
 
 /// The links something is keyed by, and the most recent copy of each.
 #[derive(Default)]
-pub(crate) struct Sidechains {
-    wanted: Vec<Sidechain>,
+pub(crate) struct Keys {
+    wanted: Vec<KeySource>,
     scratch: Vec<Scratch>,
 }
 
-impl Sidechains {
+impl Keys {
     /// Whether anything at all is keyed, which is what lets the capture be
     /// skipped outright in the overwhelmingly common case.
     #[inline]
@@ -24,7 +24,7 @@ impl Sidechains {
     }
 
     /// Declare the complete set of links anything is keyed by.
-    pub(crate) fn want(&mut self, links: impl IntoIterator<Item = Sidechain>) {
+    pub(crate) fn want(&mut self, links: impl IntoIterator<Item = KeySource>) {
         self.wanted.clear();
 
         for link in links {
@@ -82,7 +82,7 @@ impl Sidechains {
 
     /// The most recent copy of one link, for a detector to read.
     #[inline]
-    pub(crate) fn signal(&self, link: Sidechain) -> Option<Signal<'_>> {
+    pub(crate) fn signal(&self, link: KeySource) -> Option<Signal<'_>> {
         if !link.is_keyed() {
             return None;
         }

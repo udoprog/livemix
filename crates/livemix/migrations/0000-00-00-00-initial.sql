@@ -302,11 +302,11 @@ CREATE INDEX bus_plugin_keys_source ON bus_plugin_keys (source_port);
 
 -- Where one of a plugin's outputs is delivered, beyond the chain it sits in.
 --
--- Deliberately not the shape of a sidechain: a detector has one input, where an
+-- Deliberately not the shape of a key: an input reads one source, where an
 -- output is a source like any other and may feed as many destinations as it is
--- pointed at. So the key is the output *and* the port — a row per pairing, which
--- is what a matrix of free toggles needs. A destination is always an output
--- port.
+-- pointed at. So the primary key is the output *and* the port — a row per
+-- pairing, which is what a matrix of free toggles needs. A destination is
+-- always an output port.
 CREATE TABLE port_plugin_taps (
     plugin_id INTEGER NOT NULL REFERENCES port_plugins (id) ON DELETE CASCADE,
     output INTEGER NOT NULL,

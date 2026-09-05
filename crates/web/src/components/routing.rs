@@ -1371,8 +1371,9 @@ impl Component for Routing {
                 </section>
                 {for effects.iter()
                     .filter(|effect| {
-                        self.showing_effects(effect.host, RoutingAxis::From, props.filter_effect)
+                        self.showing_effects(ctx, effect.host, RoutingAxis::From, props.filter_effect)
                             || self.showing_effects(
+                                ctx,
                                 effect.host,
                                 RoutingAxis::To,
                                 props.filter_effect,
@@ -1458,7 +1459,7 @@ impl Routing {
                 lines,
                 effects,
                 axis,
-                self.showing_effects(host, axis, props.filter_effect),
+                self.showing_effects(ctx, host, axis, props.filter_effect),
             )
         };
 
@@ -1498,7 +1499,7 @@ impl Routing {
                 lines,
                 effects,
                 axis,
-                self.showing_effects(host, axis, props.filter_effect),
+                self.showing_effects(ctx, host, axis, props.filter_effect),
             ));
         }
 
@@ -1803,15 +1804,33 @@ impl Routing {
             .collect()
     }
 
-    /// Whether one channel's effects are on show.
+    /// **Whether one channel's effects are on show on this axis.** A window
+    /// narrowed to one effect shows its ports without being asked -- on the axis
+    /// pinned to the strip it runs on where one is, which is what a press on a
+    /// single port opens, and on both where neither is, which is what asking for
+    /// the whole effect opens.
     fn showing_effects(
         &self,
+        ctx: &Context<Self>,
         host: ChainHost,
         axis: RoutingAxis,
         only: Option<(ChainHost, PluginId)>,
     ) -> bool {
-        only.is_some_and(|(narrowed, _)| narrowed == host)
-            || self.open.contains(&Opened::Effects { host, axis })
+        if only.is_some_and(|(narrowed, _)| narrowed == host) {
+            let props = ctx.props();
+
+            let pinned = |axis: RoutingAxis| {
+                let end = props.end(axis);
+                !end.is_all() && end.allows_host(host)
+            };
+
+            return match pinned(axis) || pinned(axis.opposite()) {
+                true => pinned(axis),
+                false => true,
+            };
+        }
+
+        self.open.contains(&Opened::Effects { host, axis })
     }
 
     /// One crosspoint: the route it makes, or the grey saying there is none.

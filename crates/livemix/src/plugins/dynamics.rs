@@ -192,7 +192,7 @@ impl Shaper {
             gain.resize(ctx.frames, 1.0);
         }
 
-        let (peak_input_db, peak_output_db) = match (aux.get(dsp::INPUT_SIDECHAIN), config.linked) {
+        let (peak_input_db, peak_output_db) = match (aux.get(dsp::INPUT_KEY), config.linked) {
             (Control::External(signal), true) => Self::compute(
                 followers,
                 hold,

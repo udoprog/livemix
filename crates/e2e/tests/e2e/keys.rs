@@ -1,4 +1,5 @@
-//! Keying a detector off another strip, from the effects window.
+//! Keying one of a plugin's inputs off another strip, from the effects window
+//! and from the matrix.
 
 use e2e::TestDriver;
 use e2e::prelude::*;
@@ -45,9 +46,10 @@ fn slot(kind: &str) -> String {
 
 /// The press that opens the link, the sources it offers, and the tap point
 /// under them.
-const SIDECHAIN: &str = "[data-test='plugin-sidechain']";
-const SOURCE: &str = "[data-test='plugin-source']";
-const TAP_PICK: &str = "[data-test='plugin-sidechain-tap']";
+/// What an input reads, on the key input's row of the ports panel, and the
+/// press choosing where on that source it is taken from.
+const KEY_CHIP: &str = "[data-test='plugin-port-key']";
+const TAP_PICK: &str = "[data-test='plugin-key-tap']";
 const TAP: &str = "[data-test='select-option']";
 
 /// The routing window, where an effect is a line inside its host channel's
@@ -58,6 +60,7 @@ const TAP: &str = "[data-test='select-option']";
 const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
 const SHOW_FX_TO: &str = "[data-axis='to'] [data-test='routing-fx']:not([aria-disabled])";
 const ROUTING_EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
+const EFFECT_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='to']";
 const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
 const KEY_OFF: &str = "[data-test='routing-key-cell'] .link-toggle.off";
@@ -109,14 +112,34 @@ async fn press_effects(driver: &mut TestDriver) -> Result<()> {
     driver.press_nth(PORT_FX, 0).await
 }
 
-/// Put a compressor on `input1` and open the link it offers.
-async fn open_link(driver: &mut TestDriver) -> Result<()> {
+/// Put a compressor on `input1` and open its own window.
+async fn open_compressor(driver: &mut TestDriver) -> Result<()> {
     press_effects(driver).await?;
     add_plugin(driver, COMPRESSOR).await?;
     open_plugin(driver, COMPRESSOR).await?;
-    driver.wait_count(SIDECHAIN, 1).await?;
-    driver.find_one_by(SIDECHAIN).await?.click().await?;
-    driver.wait_count(SOURCE, 2).await?;
+    driver.wait_count(EDITOR, 1).await?;
+    Ok(())
+}
+
+/// Open the matrix at the compressor's key input, which is what a press on
+/// that port does: the strip pinned across the top with the plugin's inputs
+/// opened out, and every source down the side. Only `input2` may key it -- the
+/// strip it runs on is refused -- so the two cells are that port's, and the key
+/// input is the second of the plugin's two.
+async fn open_key_port(driver: &mut TestDriver) -> Result<()> {
+    let port =
+        format!("{PORT_ROW}[data-side='input'][data-port='1'] [data-test='plugin-port-open']");
+
+    driver.press_nth(&port, 0).await?;
+    driver.wait_count(KEY_CELL, 2).await?;
+    Ok(())
+}
+
+/// The same, and then make the key.
+async fn key_off_input2(driver: &mut TestDriver) -> Result<()> {
+    open_key_port(driver).await?;
+    driver.press_nth(KEY_OFF, 1).await?;
+    driver.wait_count(KEY_ON, 1).await?;
     Ok(())
 }
 
@@ -138,22 +161,24 @@ async fn open_plugin(driver: &mut TestDriver, kind: &str) -> Result<()> {
     Ok(())
 }
 
-/// What the press reads, which is the whole of what the link says without
-/// opening anything.
-async fn link_text(driver: &TestDriver) -> Result<String> {
+/// What the key input's row says it is reading, which is the whole of what the
+/// link says without opening anything.
+async fn key_text(driver: &TestDriver) -> Result<String> {
     driver
-        .find_one_by(SIDECHAIN)
+        .find_one_by(KEY_CHIP)
         .await?
         .prop("textContent")
         .await
 }
 
-/// Only a plugin that declares a sidechain input is offered one.
+/// Only a plugin that declares a key input has one to wire.
 #[tracing::instrument(skip_all)]
-pub async fn only_a_detector_is_offered_a_sidechain(
+pub async fn only_a_plugin_with_a_key_input_is_offered_one(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
+    const IN_ROW: &str = "[data-test='plugin-port-row'][data-side='input']";
+
     driver.wait_page("page-mix").await?;
 
     add_inputs(driver, 1).await?;
@@ -162,47 +187,40 @@ pub async fn only_a_detector_is_offered_a_sidechain(
     add_plugin(driver, EQ).await?;
     open_plugin(driver, EQ).await?;
     driver.wait_count(EDITOR, 1).await?;
-    driver.wait_count(SIDECHAIN, 0).await?;
+    driver.wait_count(IN_ROW, 1).await?;
 
     add_plugin(driver, COMPRESSOR).await?;
     open_plugin(driver, COMPRESSOR).await?;
 
-    driver.wait_count(SIDECHAIN, 1).await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(IN_ROW, 2).await?;
+    driver.wait_texts(IN_ROW, ["in", "key"]).await?;
+
     Ok(())
 }
 
-/// The menu offers every other input port, and never the strip it is on.
+/// The matrix refuses a key from the strip the plugin runs on, which would be a
+/// signal keying itself.
 #[tracing::instrument(skip_all)]
 pub async fn a_plugin_is_not_offered_the_strip_it_runs_on(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
+    const VOID_KEY: &str = "[data-test='routing-void'][data-why='routing-void-key']";
+
     driver.wait_page("page-mix").await?;
 
     add_inputs(driver, 2).await?;
-    open_link(driver).await?;
+    open_compressor(driver).await?;
+    open_key_port(driver).await?;
 
-    let names = driver.find_all_texts(SOURCE).await?;
-
-    ensure!(
-        names.first().is_some_and(|first| first == "Its own input"),
-        "the unkeyed default is not offered first: {names:?}"
-    );
-
-    ensure!(
-        names.iter().any(|n| n == "input2"),
-        "the other port is not offered as a source: {names:?}"
-    );
-
-    ensure!(
-        !names.iter().any(|n| n == "input1"),
-        "the strip the plugin runs on is offered as its own source: {names:?}"
-    );
+    driver.wait_count(VOID_KEY, 2).await?;
 
     Ok(())
 }
 
-/// Making a link says so on the press, and the press is what the link reads as.
+/// Making a link says so on the input's own row, which is what the link reads
+/// as without opening anything.
 #[tracing::instrument(skip_all)]
 pub async fn keying_a_compressor_off_another_port_says_so(
     driver: &mut TestDriver,
@@ -211,32 +229,25 @@ pub async fn keying_a_compressor_off_another_port_says_so(
     driver.wait_page("page-mix").await?;
 
     add_inputs(driver, 2).await?;
-    open_link(driver).await?;
+    open_compressor(driver).await?;
 
-    ensure!(
-        link_text(driver).await?.contains("Its own input"),
-        "a fresh compressor is already keyed"
-    );
+    driver.wait_count(KEY_CHIP, 0).await?;
 
-    driver
-        .find_one_by_xpath("//*[@data-test='plugin-source'][.='input2']")
-        .await?
-        .click()
-        .await?;
-
-    driver.wait_count(SOURCE, 0).await?;
+    key_off_input2(driver).await?;
 
     driver
-        .wait_until("the link to name input2", async || {
-            Ok(link_text(driver).await?.contains("input2"))
+        .wait_until("the input's row to name input2", async || {
+            Ok(key_text(driver).await?.contains("input2"))
         })
         .await?;
 
     Ok(())
 }
 
-/// A link carries where on the source it is tapped, and the two move
-/// independently.
+/// A link carries where on the source it is tapped. The matrix makes the key;
+/// the point on the source is a property of the key rather than a crossing, so
+/// it is chosen on the input's own row -- and only once there is a key to carry
+/// it.
 #[tracing::instrument(skip_all)]
 pub async fn a_link_carries_where_it_is_tapped(
     driver: &mut TestDriver,
@@ -245,17 +256,12 @@ pub async fn a_link_carries_where_it_is_tapped(
     driver.wait_page("page-mix").await?;
 
     add_inputs(driver, 2).await?;
-    open_link(driver).await?;
+    open_compressor(driver).await?;
 
     driver.wait_count(TAP_PICK, 0).await?;
 
-    driver
-        .find_one_by_xpath("//*[@data-test='plugin-source'][.='input2']")
-        .await?
-        .click()
-        .await?;
+    key_off_input2(driver).await?;
 
-    driver.find_one_by(SIDECHAIN).await?.click().await?;
     driver.wait_count(TAP_PICK, 1).await?;
     driver.wait_count(TAP, 0).await?;
 
@@ -266,7 +272,6 @@ pub async fn a_link_carries_where_it_is_tapped(
     driver.find_one_by(pre).await?.click().await?;
 
     driver.wait_count(TAP, 0).await?;
-    driver.wait_count(SOURCE, 2).await?;
 
     driver.find_one_by(TAP_PICK).await?.click().await?;
 
@@ -288,10 +293,7 @@ pub async fn the_matrix_makes_and_breaks_a_link(
     driver.wait_page("page-mix").await?;
 
     add_inputs(driver, 2).await?;
-    press_effects(driver).await?;
-    add_plugin(driver, COMPRESSOR).await?;
-    open_plugin(driver, COMPRESSOR).await?;
-    driver.wait_count(SIDECHAIN, 1).await?;
+    open_compressor(driver).await?;
 
     driver.open_window("toolbar-routing").await?;
 
@@ -307,18 +309,14 @@ pub async fn the_matrix_makes_and_breaks_a_link(
 
     driver
         .wait_until("the effects window to agree", async || {
-            Ok(link_text(driver).await?.contains("input2"))
+            Ok(key_text(driver).await?.contains("input2"))
         })
         .await?;
 
     driver.find_one_by(KEY_ON).await?.click().await?;
     driver.wait_count(KEY_ON, 0).await?;
 
-    driver
-        .wait_until("the effects window to agree it is unkeyed", async || {
-            Ok(link_text(driver).await?.contains("Its own input"))
-        })
-        .await?;
+    driver.wait_count(KEY_CHIP, 0).await?;
 
     Ok(())
 }
@@ -471,7 +469,10 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
     Ok(())
 }
 
-/// An effect's own window reads its ports and the links standing on them.
+/// An effect's own window reads its ports and the links standing on them, and a
+/// press on an output opens the matrix the other way up from a press on an
+/// input: the strip pinned down the *side* with the plugin's outputs opened out,
+/// and every destination across the top.
 #[tracing::instrument(skip_all)]
 pub async fn an_effects_window_reads_its_outputs_and_links(
     driver: &mut TestDriver,
@@ -492,8 +493,12 @@ pub async fn an_effects_window_reads_its_outputs_and_links(
     driver.wait_count(OUT_ROW, 3).await?;
     driver.wait_count(OUT_TAP, 0).await?;
 
-    driver.open_window("toolbar-routing").await?;
-    driver.press_nth(SHOW_FX_FROM, 0).await?;
+    let out = format!("{OUT_ROW}[data-port='0'] [data-test='plugin-port-open']");
+    driver.press_nth(&out, 0).await?;
+
+    driver.wait_count(ROUTING_EFFECT, 3).await?;
+    driver.wait_count(EFFECT_COLUMN, 0).await?;
+
     driver.wait_count(TAP_OFF, 3).await?;
     driver.press_nth(TAP_OFF, 0).await?;
     driver.wait_count(TAP_ON, 1).await?;
@@ -552,7 +557,9 @@ pub async fn an_effect_is_taken_out_of_its_chain_from_its_own_window(
 }
 
 /// A link survives the page being reloaded, which is the only way to ask what
-/// the *server* holds rather than what this browser last drew.
+/// the *server* holds rather than what this browser last drew. Read back off the
+/// matrix rather than the effect's window, because the window the port press
+/// opened is the one the layout restores.
 #[tracing::instrument(skip_all)]
 pub async fn a_link_is_stored_and_comes_back(
     driver: &mut TestDriver,
@@ -561,29 +568,18 @@ pub async fn a_link_is_stored_and_comes_back(
     driver.wait_page("page-mix").await?;
 
     add_inputs(driver, 2).await?;
-    open_link(driver).await?;
-
-    driver
-        .find_one_by_xpath("//*[@data-test='plugin-source'][.='input2']")
-        .await?
-        .click()
-        .await?;
+    open_compressor(driver).await?;
+    key_off_input2(driver).await?;
 
     driver
         .wait_until("the link to name input2", async || {
-            Ok(link_text(driver).await?.contains("input2"))
+            Ok(key_text(driver).await?.contains("input2"))
         })
         .await?;
 
     driver.reload().await?;
-    driver.wait_page("page-mix").await?;
-    press_effects(driver).await?;
 
-    driver
-        .wait_until("the stored link to come back naming input2", async || {
-            Ok(link_text(driver).await?.contains("input2"))
-        })
-        .await?;
+    driver.wait_count(KEY_ON, 1).await?;
 
     Ok(())
 }

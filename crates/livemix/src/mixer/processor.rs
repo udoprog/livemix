@@ -18,8 +18,8 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Ear, Events,
-    Format, InputPort, Notes, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus,
-    Taps, Transport, carries_events, entry, event_velocity, panic_into,
+    Format, InputPort, Keys, Notes, OutputPort, Playbacks, PortChannel, PortIndex, SoloBus, Taps,
+    Transport, carries_events, entry, event_velocity, panic_into,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -64,7 +64,7 @@ pub(crate) struct Processor {
     pub(crate) outputs: Vec<OutputPort>,
     pub(crate) buses: Vec<BusData>,
     pub(crate) solo: SoloBus,
-    pub(crate) sidechains: Sidechains,
+    pub(crate) keys: Keys,
     pub(crate) taps: Taps,
     pub(crate) plugin_out_views: HashMap<(usize, u32), (ChainHost, PluginId)>,
     pub(crate) captures: Captures,
@@ -99,7 +99,7 @@ pub(crate) struct Processor {
 fn finish_output(
     d: &mut OutputPort,
     ctx: &Ctx,
-    sidechains: &Sidechains,
+    keys: &Keys,
     taps: &mut Taps,
     bypass: &mut Bypass,
     spectrum: &SpectrumConfig,
@@ -177,7 +177,7 @@ fn finish_output(
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
         inserts
             .pre
-            .process(host, &mut blocks, sidechains, taps, ctx, bypass, spectrum);
+            .process(host, &mut blocks, keys, taps, ctx, bypass, spectrum);
     }
 
     tap(analysis, channels, Insertion::PreFaderEffects);
@@ -204,7 +204,7 @@ fn finish_output(
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
         inserts
             .post
-            .process(host, &mut blocks, sidechains, taps, ctx, bypass, spectrum);
+            .process(host, &mut blocks, keys, taps, ctx, bypass, spectrum);
     }
 
     tap(analysis, channels, Insertion::PostFaderEffects);
@@ -244,7 +244,7 @@ impl Processor {
             outputs: Vec::new(),
             buses: Vec::new(),
             solo: SoloBus::default(),
-            sidechains: Sidechains::default(),
+            keys: Keys::default(),
             taps: Taps::default(),
             plugin_out_views: HashMap::new(),
             captures: Captures::default(),
@@ -484,7 +484,7 @@ impl Processor {
             window,
             bypass,
             solo,
-            sidechains,
+            keys,
             taps,
             captures,
             playbacks,
@@ -716,7 +716,7 @@ impl Processor {
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
                 inserts
                     .pre
-                    .process(host, &mut blocks, sidechains, taps, &ctx, bypass, spectrum);
+                    .process(host, &mut blocks, keys, taps, &ctx, bypass, spectrum);
             }
 
             captures.capture_channels(track, channels, duration, Insertion::PreFaderEffects);
@@ -766,7 +766,7 @@ impl Processor {
                     inserts.post.process(
                         host,
                         &mut post.blocks(),
-                        sidechains,
+                        keys,
                         taps,
                         &ctx,
                         bypass,
@@ -822,8 +822,8 @@ impl Processor {
             }
         }
 
-        if !sidechains.is_empty() {
-            sidechains.capture(inputs, duration);
+        if !keys.is_empty() {
+            keys.capture(inputs, duration);
         }
 
         if solo.cues() {
@@ -848,17 +848,17 @@ impl Processor {
     }
 
     /// Re-establish which ports anything is keyed off.
-    pub(crate) fn refresh_sidechains(&mut self) {
+    pub(crate) fn refresh_keys(&mut self) {
         let wanted = self
             .inputs
             .iter()
             .map(|d| &d.inserts)
             .chain(self.outputs.iter().map(|d| &d.inserts))
             .chain(self.buses.iter().map(|b| &b.inserts))
-            .flat_map(|inserts| inserts.sidechain_sources())
+            .flat_map(|inserts| inserts.key_sources())
             .collect::<Vec<_>>();
 
-        self.sidechains.want(wanted);
+        self.keys.want(wanted);
     }
 
     /// Re-establish which plugin outputs have to be rendered, and where each of
@@ -1353,7 +1353,7 @@ impl Processor {
             buses,
             bypass,
             solo,
-            sidechains,
+            keys,
             taps,
             captures,
             playbacks,
@@ -1366,8 +1366,7 @@ impl Processor {
             }
 
             bus.mix(
-                inputs, outputs, duration, spectrum, bypass, solo, sidechains, taps, captures,
-                playbacks,
+                inputs, outputs, duration, spectrum, bypass, solo, keys, taps, captures, playbacks,
             );
         }
     }
@@ -1481,7 +1480,7 @@ impl Processor {
             window,
             bypass,
             solo,
-            sidechains,
+            keys,
             taps,
             captures,
             playbacks,
@@ -1495,7 +1494,7 @@ impl Processor {
 
         for d in outputs.iter_mut().filter(|d| !d.monitor) {
             finish_output(
-                d, &ctx, sidechains, taps, bypass, spectrum, solo, captures, playbacks, duration,
+                d, &ctx, keys, taps, bypass, spectrum, solo, captures, playbacks, duration,
             );
         }
 
@@ -1505,7 +1504,7 @@ impl Processor {
             }
 
             finish_output(
-                d, &ctx, sidechains, taps, bypass, spectrum, solo, captures, playbacks, duration,
+                d, &ctx, keys, taps, bypass, spectrum, solo, captures, playbacks, duration,
             );
         }
 
