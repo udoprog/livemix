@@ -94,6 +94,19 @@ What is left is what it stopped short of, and each of these is small.
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
 
+- **The browser died mid-suite once, and two tests were blamed for it.** Seen
+  2026-09-05 on the fourth full run of the day, the three before it green on the
+  same code. `mixer::a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses`
+  failed with *invalid session id — tried to run command without establishing a
+  connection*, and `mixer::a_strips_menu_opens_its_own_rules` hit `--timeout`.
+  Both passed on `--last-session` in under five seconds.
+
+  So it is Firefox or geckodriver going away, not the desk — but the suite
+  reports it as two test failures, which is the shape that wastes an afternoon
+  next time. Worth a session that can tell *the browser went away* from *the test
+  was wrong*, since the runner already reads the driver's output and could say so.
+  Recorded rather than chased: one sighting, no reproduction.
+
 ## Open decisions - the user's, not a worker's
 
 None of these is work. Each is a question that has to be answered before the
