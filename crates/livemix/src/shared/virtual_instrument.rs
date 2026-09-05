@@ -30,11 +30,14 @@ const INJECT_BYTES: usize = 1024;
 /// the graph. Not localized: a device name, like a controller's ports.
 pub(crate) const NAME: &str = "Virtual Instrument";
 
-/// Both ends of the queue between a strike and a cycle. The receiver is handed
-/// to the audio backend once, which is why there is one and not a clone per
-/// taker.
+/// Both ends of the queue between a strike and a cycle, and the port they were
+/// made for. The receiver is handed to the audio backend once, which is why
+/// there is one and not a clone per taker - and why the port is here: a queue
+/// whose reading end has gone with the port it fed is a queue that has to be
+/// made again rather than written into.
 #[derive(Default)]
 pub(crate) struct Inject {
+    port: Option<PortId>,
     sender: Option<Sender>,
     receiver: Option<Receiver>,
 }
@@ -48,7 +51,7 @@ impl SharedState<'_> {
             (false, Some(port)) => {
                 // Dropped before the port is retired, so the two locks are
                 // never held together.
-                self.inner_virtual_inject().lock().sender.take();
+                *self.inner_virtual_inject().lock() = Inject::default();
 
                 self.retire_port(port);
             }
@@ -97,8 +100,9 @@ impl SharedState<'_> {
         let created = {
             let mut inject = self.inner_virtual_inject().lock();
 
-            if inject.sender.is_none() {
+            if inject.sender.is_none() || inject.port != Some(port) {
                 let (sender, receiver) = Messages::with_bytes(INJECT_BYTES);
+                inject.port = Some(port);
                 inject.sender = Some(sender);
                 inject.receiver = Some(receiver);
                 true
@@ -179,6 +183,45 @@ mod tests {
             !told_about(&client, port),
             "a strike into a standing queue asked for the wiring again"
         );
+    }
+
+    /// **A queue belongs to the port it was made for.** The device can go away
+    /// without the switch being touched - the strip is an ordinary port and the
+    /// mixer will delete one - so the queue left behind has a reading end the
+    /// backend has already taken and dropped. Minting the device again then
+    /// finds a sender that still works and a queue that is not new, so nothing
+    /// asks the backend to come back for it and every strike from then on goes
+    /// into a ring nobody is holding.
+    #[test]
+    fn a_queue_does_not_outlive_its_port() {
+        let shared = desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        let first = state.virtual_instrument_port().expect("the port");
+
+        state.virtual_note(60, 96);
+
+        drop(state.take_virtual_inject().expect("a queue to read"));
+
+        state.remove_port(first);
+        state.set_virtual_instrument(true);
+
+        let second = state.virtual_instrument_port().expect("the port again");
+        assert_ne!(first, second);
+
+        let client = shared.notify_client();
+
+        state.virtual_note(60, 96);
+
+        assert!(told_about(&client, second));
+
+        let mut received = state.take_virtual_inject().expect("a queue to read");
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(heard, [vec![0x90, 60, 96]]);
     }
 
     #[test]
