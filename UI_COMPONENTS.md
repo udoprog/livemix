@@ -443,13 +443,14 @@ Never one mechanical fix; audited individually, and this is where each landed.
   `aria-pressed`. `.toolbar-glyph` keeps them at the 1.1em every other glyph in
   that row is, so the bar is pixel-identical.
 
-**What was left, and why.** `channel.rs` and `layout_editor.rs` and
-`choice_bar.rs` already hold the protocol *inside a component*, behind a prop —
-that is the pattern done right, not a finding. `clock.rs`'s `<span
-class="toolbar-item clickable">` is the one real one left: it is a toolbar menu
-opener like the two above, but it carries text rather than a glyph, so
-`InlineToggle` would change both the element and the `toolbar-item` styling. It
-wants either a text variant or a restyle, and it is filed rather than forced.
+`clock.rs`'s toolbar clock is the third of that second shape and carries a word
+beside its glyph, so it took a `.toolbar-press` rather than `.toolbar-glyph`:
+same height, no square, and the row's own gap back.
+
+**What was left, and why.** `channel.rs`, `layout_editor.rs` and `choice_bar.rs`
+already hold the protocol *inside a component*, behind a prop — that is the
+pattern done right, not a finding. Nothing else writes `clickable` as a press's
+whole accessibility story.
 
 ### 5.8 `dcas.rs` assignment rows → `MenuItem`
 `components/dcas.rs:91,170` hand-build a pressable row

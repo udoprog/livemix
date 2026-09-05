@@ -75,6 +75,20 @@
     }
 }
 
+// The same, for a press in that row carrying a *word* beside its glyph — the
+// clock and its quantum. The square goes, since what sets the width is the word,
+// and the row's own gap comes back with it.
+.toolbar-press {
+    height: 1.1em;
+    aspect-ratio: auto;
+    gap: $text-gap-sm;
+    opacity: 1;
+
+    icon {
+        height: 100%;
+    }
+}
+
 .out-tap-glyph {
     height: 1em;
 }

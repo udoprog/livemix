@@ -6,11 +6,11 @@ use api::{GraphClockEvent, GraphConfig};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Number, NumberField};
+use crate::components::{InlineToggle, Number, NumberField};
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::{ContextMenu, MenuItem, press};
+use crate::ui::{ContextMenu, MenuItem};
 
 /// The latency a quantum amounts to at a rate, to two decimals of a
 /// millisecond.
@@ -268,23 +268,19 @@ impl Component for ClockStatus {
 
         html! {
             <>
-                <span
-                    ref={self.anchor.clone()}
-                    class="toolbar-item clickable"
-                    data-test="toolbar-clock"
+                <InlineToggle
+                    node_ref={self.anchor.clone()}
+                    class="toolbar-press"
+                    test="toolbar-clock"
                     {title}
-                    role="button"
-                    tabindex="0"
-                    aria-haspopup="menu"
-                    aria-expanded={open.to_string()}
+                    expanded={open}
                     onclick={link.callback(move |_: MouseEvent| Msg::ToggleSizes(!open))}
-                    onkeydown={press()}
                 >
                     <icon name="clock" />
                     if let Some(quantum) = running {
                         <span class="toolbar-quantum">{quantum.to_string()}</span>
                     }
-                </span>
+                </InlineToggle>
 
                 {menu}
             </>
