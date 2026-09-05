@@ -3250,6 +3250,38 @@ fn a_midi_direct_out_carries_its_messages_through_a_cycle() {
     assert!(rig.transport.published_events(0).is_empty());
 }
 
+/// **A MIDI input port's channel buffer is not routed as audio.** The feed
+/// picker offers every strip whatever it carries, so an audio lane can be
+/// pointed at a MIDI input port, and what it sums lands in the channel's
+/// buffer. Every guard downstream of an input port asked the destination's
+/// format alone, so a bus and a direct out carried that buffer as if it were
+/// samples. A port that carries messages carries nothing else.
+#[test]
+fn a_midi_input_ports_buffer_is_not_routed_as_audio() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .direct(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 64];
+    assert!(feed.write(&[&take], 64));
+
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.published(0, 0).iter().all(|&s| s == 0.0),
+        "the buffer of a port that carries messages reached the output through its bus send or its direct out"
+    );
+}
+
 /// **What the control plane queues for a controller leaves on the next cycle**,
 /// and `tell` says so.
 #[test]

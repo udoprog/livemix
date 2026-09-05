@@ -5,7 +5,10 @@ use api::{ChannelMap, Insertion, PortId as ApiPortId};
 
 use crate::plugins::Inserts;
 
-use super::{Analysis, Balance, Dynamics, Notes, Polarity, PortChannel, PortIndex, Scratch, Trim};
+use super::{
+    Analysis, Balance, Dynamics, Notes, Polarity, PortChannel, PortIndex, Scratch, Trim,
+    carries_events,
+};
 
 /// One direct out leaving an input port: its signal delivered straight to an
 /// output port, with no bus in between.
@@ -58,12 +61,18 @@ impl InputPort {
     }
 
     /// The block the solo cue reads for one channel, and the ramp to apply.
+    /// Like [`InputPort::source_block`], this answers nothing for a channel
+    /// that carries events.
     pub(crate) fn source_cue(
         &self,
         insertion: Insertion,
         channel: usize,
         ignores_mute: bool,
     ) -> Option<(&[f32], f32, f32)> {
+        if carries_events(self.channels.get(channel)?.format) {
+            return None;
+        }
+
         if !insertion.is_post_fader() {
             return Some((self.source_block(insertion, channel)?, 1.0, 1.0));
         }
@@ -81,9 +90,14 @@ impl InputPort {
         Some((self.channels.get(channel)?.buffer.as_slice(), start, end))
     }
 
-    /// The block a route reads for one source channel.
+    /// The block a route reads for one source channel. A channel that
+    /// carries events has no samples to give, whatever reads it.
     #[inline]
     pub(crate) fn source_block(&self, insertion: Insertion, channel: usize) -> Option<&[f32]> {
+        if carries_events(self.channels.get(channel)?.format) {
+            return None;
+        }
+
         if insertion.taps_dry() && self.dry_ready {
             return self.dry.get(channel);
         }
