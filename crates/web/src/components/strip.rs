@@ -10,8 +10,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
-    MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
+    Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, InlineToggle, Landing, Meter,
+    MixView, MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
     StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates, StripWidget, TapSelect,
     TemplateView, block_row, channel_name, col_with, menu_row_middle, name_length,
 };
@@ -2159,25 +2159,24 @@ impl Component for Strip {
                         data-test="plugin-slot"
                         data-kind={plugin.kind.short()}
                     >
-                        <button
-                            type="button"
+                        <InlineToggle
                             class="chain-power chain-slot-glyph"
-                            data-control={power.to_string()}
+                            control={power.to_string()}
+                            pressed={enabled}
                             onclick={onpower}
                         >
                             <icon name="power" />
-                        </button>
+                        </InlineToggle>
                         <span class="chain-name">{plugin.kind.tag()}</span>
                         if adding {
-                            <button
-                                type="button"
+                            <InlineToggle
                                 class="chain-remove chain-slot-glyph"
-                                data-test="plugin-remove"
+                                test="plugin-remove"
                                 title={self.l10n.text("config-remove")}
                                 onclick={onremove}
                             >
                                 <icon name="trash" />
-                            </button>
+                            </InlineToggle>
                         }
                     </chain-slot>
                 }

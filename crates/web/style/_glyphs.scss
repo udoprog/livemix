@@ -47,11 +47,16 @@
     flex: 0 0 auto;
 }
 
+// An `<inline-toggle>` sized to the slot it stands in rather than to the 1.75em
+// a toggle is elsewhere, and carrying its own glyph at full height. The class
+// outranks the element, which is what lets both be said here.
 .chain-slot-glyph {
     height: 80%;
     aspect-ratio: 1;
+    opacity: 1;
 
     icon {
+        height: 100%;
         --icon-color: currentColor;
     }
 }

@@ -541,20 +541,12 @@ chain-slot {
     }
 
     .chain-power {
-        @include bare-button;
-
-        flex: 0 0 auto;
-
         &:hover icon {
             --icon-color: #{$primary-color};
         }
     }
 
     .chain-remove {
-        @include bare-button;
-
-        flex: 0 0 auto;
-
         &:hover {
             --icon-color: #{$danger-color};
         }
