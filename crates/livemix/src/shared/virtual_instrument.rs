@@ -125,12 +125,60 @@ impl SharedState<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::shared::Shared;
+    use crate::shared::{ClientEvent, Shared, SharedClient};
+
+    use api::PortId;
 
     /// A desk with nothing on it.
     fn desk() -> Shared {
         let config = crate::config::Config::new();
         Shared::from_config(&config).unwrap()
+    }
+
+    /// Whether a client was told to look at one port again, draining whatever
+    /// else it was told at the same time.
+    fn told_about(client: &SharedClient, port: PortId) -> bool {
+        let mut told = false;
+
+        while let Some((_, event)) = client.next() {
+            told |= matches!(event, ClientEvent::PortUpdated(id) if id == port);
+        }
+
+        told
+    }
+
+    /// **The strike that makes the queue asks the backend to come back for
+    /// it.** The queue is made on the first strike, and the audio backend wires
+    /// a port when it first sees one - which is before any strike, so it takes
+    /// nothing and would never ask again. This event is the whole of what makes
+    /// the lazy queue reach a cycle; without it every strike goes somewhere
+    /// nobody reads.
+    #[test]
+    fn the_strike_that_makes_the_queue_says_so() {
+        let shared = desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        let port = state.virtual_instrument_port().expect("the port");
+        let client = shared.notify_client();
+
+        assert!(
+            state.take_virtual_inject().is_none(),
+            "a backend wiring the port before a strike found a queue"
+        );
+
+        state.virtual_note(60, 96);
+
+        assert!(told_about(&client, port));
+        assert!(state.take_virtual_inject().is_some());
+
+        state.virtual_note(60, 0);
+
+        assert!(
+            !told_about(&client, port),
+            "a strike into a standing queue asked for the wiring again"
+        );
     }
 
     #[test]
