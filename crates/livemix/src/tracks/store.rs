@@ -798,32 +798,28 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
 
     let wav_suffix = format!(".{}", file::WAV);
     let peaks_suffix = format!(".{}", file::PEAKS);
+    let midi_suffix = format!(".{}", super::midi::MIDI);
 
     for path in entries {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
 
-        let is_wav = name.ends_with(&wav_suffix);
-        let is_peaks = name.ends_with(&peaks_suffix);
-
-        if !is_wav && !is_peaks {
-            continue;
-        }
-
-        let wav = if is_peaks {
-            format!("{}{wav_suffix}", name.trim_end_matches(&peaks_suffix))
+        let (stem, take) = if let Some(stem) = name.strip_suffix(&peaks_suffix) {
+            (stem, format!("{stem}{wav_suffix}"))
+        } else if let Some(stem) = name.strip_suffix(&wav_suffix) {
+            (stem, name.to_owned())
+        } else if let Some(stem) = name.strip_suffix(&midi_suffix) {
+            (stem, name.to_owned())
         } else {
-            name.to_owned()
+            continue;
         };
-
-        let stem = wav.trim_end_matches(&wav_suffix);
 
         if !file::is_livemix_stem(stem) {
             continue;
         }
 
-        if named.contains(&wav) {
+        if named.contains(&take) {
             continue;
         }
 

@@ -5,6 +5,8 @@ pub(crate) use self::ring::{Consumer, Producer, RING_SECONDS, Ring};
 
 pub(crate) mod file;
 
+pub(crate) mod midi;
+
 pub(crate) mod store;
 pub(crate) use self::store::Store;
 

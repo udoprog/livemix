@@ -96,6 +96,7 @@ pub(crate) fn list(storage: &dyn Storage, tracks: &Path) -> Result<Vec<api::Reti
         .with_context(|| anyhow::anyhow!("Reading {}", directory.display()))?;
 
     let wav_suffix = format!(".{}", file::WAV);
+    let midi_suffix = format!(".{}", super::midi::MIDI);
     let mut takes = Vec::new();
 
     for path in entries {
@@ -103,7 +104,7 @@ pub(crate) fn list(storage: &dyn Storage, tracks: &Path) -> Result<Vec<api::Reti
             continue;
         };
 
-        if is_note(name) || !name.ends_with(&wav_suffix) {
+        if is_note(name) || !(name.ends_with(&wav_suffix) || name.ends_with(&midi_suffix)) {
             continue;
         }
 
