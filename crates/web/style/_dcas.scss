@@ -1,4 +1,5 @@
 @use 'variables' as *;
+@use 'mixins' as *;
 
 .assign-list {
     .assign-rows {
@@ -49,7 +50,6 @@
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius-sm;
     font-weight: bold;
-    color: $light-text-color;
     text-align: center;
 
     icon {
@@ -58,13 +58,13 @@
 }
 
 .port-token {
-    background: $primary-color;
+    @include lit;
 }
 
 .bus-token {
-    background: $warning-color;
+    @include lit($warning-color);
 }
 
 .dca-token {
-    background: $dca-color;
+    @include lit($dca-color);
 }
