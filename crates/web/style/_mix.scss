@@ -110,12 +110,12 @@ strip {
     }
 
     >.strip-row[data-grow='fader'] {
-        flex: 1 1 $fader-height;
+        flex: 0 1 $fader-height;
         min-height: $fader-height-min;
     }
 
     >.strip-row[data-grow='fill'] {
-        flex: 0 1 auto;
+        flex: 1 1 auto;
         min-height: 0;
     }
 

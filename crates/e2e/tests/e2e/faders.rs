@@ -124,6 +124,108 @@ pub async fn a_fader_is_drawn_to_the_room_it_is_given(
     Ok(())
 }
 
+/// The two rows a strip's spare height is decided between: the one the fader
+/// stands in, and the one the plugin chain fills.
+const BUS_FADER_ROW: &str = "strip[data-target-type='bus'] .strip-row[data-grow='fader']";
+const BUS_FILL_ROW: &str = "strip[data-target-type='bus'] .strip-row[data-grow='fill']";
+
+/// What opens the bus strip's chain for adding, where an effect is dropped in,
+/// what one lands as, and the pick that puts it there.
+const BUS_FX: &str = "strip[data-target-type='bus'] [data-test='plugins']";
+const BUS_GAP: &str = "strip[data-target-type='bus'] .chain.adding [data-test='plugin-drop-zone']";
+const BUS_SLOT: &str = "strip[data-target-type='bus'] [data-test='plugin-slot']";
+const EQ_PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:eq']";
+
+/// Two window heights that both leave the fader more room than it asks for, so
+/// the only thing either can answer is where the difference between them went.
+const ROOMY: (u32, u32) = (1280, 1100);
+const ROOMIER: (u32, u32) = (1280, 1500);
+
+/// How many effects to put in the chain: enough that the rail is plainly longer
+/// than it was, and few enough that it still asks for less room than the chain
+/// has already been given.
+const EFFECTS: usize = 3;
+
+/// **The room a strip has over what it needs is the chain's, and what is in the
+/// chain does not come out of the fader.** Both halves have been the wrong way
+/// round: the fader growing instead leaves an empty chain one slot tall with
+/// nowhere to drop an effect, and a chain that takes its height from the fader
+/// shortens the fader every time an effect is added to it.
+#[tracing::instrument(skip_all)]
+pub async fn the_chain_takes_the_spare_height_and_not_the_fader(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.set_window_size(ROOMY.0, ROOMY.1).await?;
+    driver.wait_count(BUS_FILL_ROW, 1).await?;
+
+    let roomy = rows(driver).await?;
+
+    driver.set_window_size(ROOMIER.0, ROOMIER.1).await?;
+
+    driver
+        .wait_until("the strip to answer the taller window", async || {
+            let now = rows(driver).await?;
+            Ok(now.fader != roomy.fader || now.fill != roomy.fill)
+        })
+        .await?;
+
+    let roomier = rows(driver).await?;
+
+    let added = f64::from(ROOMIER.1 - ROOMY.1);
+    let to_chain = roomier.fill - roomy.fill;
+    let to_fader = roomier.fader - roomy.fader;
+
+    ensure!(
+        to_chain > added / 2.0,
+        "the chain took {to_chain:.0}px of the {added:.0}px the window grew by"
+    );
+
+    ensure!(
+        to_fader < to_chain / 4.0,
+        "the fader grew by {to_fader:.0}px while the chain grew by {to_chain:.0}px"
+    );
+
+    let before = rows(driver).await?;
+
+    driver.find_one_by(BUS_FX).await?.click().await?;
+
+    for placed in 0..EFFECTS {
+        driver.wait_count(BUS_GAP, placed + 2).await?;
+        driver.press_nth(BUS_GAP, 0).await?;
+        driver.wait_count(EQ_PICK, 1).await?;
+        driver.find_one_by(EQ_PICK).await?.click().await?;
+        driver.wait_count(BUS_SLOT, placed + 1).await?;
+    }
+
+    let after = rows(driver).await?;
+    driver.snapshot("fader-beside-a-filled-chain").await?;
+
+    ensure!(
+        (after.fader - before.fader).abs() < 2.0,
+        "{EFFECTS} effects in the chain moved the fader from {:.0}px to {:.0}px",
+        before.fader,
+        after.fader
+    );
+
+    Ok(())
+}
+
+/// What the two rows are standing at.
+#[derive(Debug)]
+struct Rows {
+    fader: f64,
+    fill: f64,
+}
+
+async fn rows(driver: &TestDriver) -> Result<Rows> {
+    let fader = px(&driver.find_one_by(BUS_FADER_ROW).await?.css("height").await?);
+    let fill = px(&driver.find_one_by(BUS_FILL_ROW).await?.css("height").await?);
+    Ok(Rows { fader, fill })
+}
+
 /// The run of meters on the one bus strip, and the bars in it.
 const BUS_METERS: &str = "strip[data-target-type='bus'] meters";
 const BUS_BARS: &str = "strip[data-target-type='bus'] meters .meter";
