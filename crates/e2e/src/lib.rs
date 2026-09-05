@@ -825,7 +825,16 @@ impl TestDriver {
     /// unset. Left in a test rather than added and removed, since it costs nothing
     /// on an ordinary run.
     ///
+    /// **`E2E_SHOTS` is a directory, and it reads like a flag.** A relative one
+    /// is taken under `target/e2e-shots`, where everything else the suite leaves
+    /// behind goes — so `E2E_SHOTS=1`, which is what a hand types when it means
+    /// *yes*, writes to `target/e2e-shots/1` rather than making a directory
+    /// called `1` in whatever the test process's working directory happens to
+    /// be. That was `crates/e2e`, and the screenshots sat in the checkout
+    /// waiting for somebody's `git add -A`.
+    ///
     /// ```text
+    /// E2E_SHOTS=1 cargo test -p e2e -- faders::
     /// E2E_SHOTS=/tmp/shots cargo test -p e2e -- faders::
     /// ```
     pub async fn snapshot(&self, name: &str) -> Result<()> {
@@ -834,6 +843,12 @@ impl TestDriver {
         };
 
         let dir = std::path::PathBuf::from(dir);
+
+        let dir = match dir.is_absolute() {
+            true => dir,
+            false => crate::dist::target_dir()?.join("e2e-shots").join(dir),
+        };
+
         std::fs::create_dir_all(&dir)?;
 
         let path = dir.join(format!("{name}.png"));

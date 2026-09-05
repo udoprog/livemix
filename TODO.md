@@ -66,11 +66,6 @@ it.
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
 
-- **`E2E_SHOTS` writes into the checkout and nothing ignores it.** A run with it
-  set leaves `crates/e2e/1/*.png` sitting untracked, so the next `git add -A`
-  commits somebody's screenshots. One line in `.gitignore`, or a snapshot
-  directory under `target/` where every other build artefact already goes.
-
 - **Nothing stops the next `rgba($some-color, 0.5)`**, and one of those does
   nothing at all rather than failing. Every `$*-color` but `$light-color`,
   `$dark-color` and the plot colours is `var(--the-same-name)`, so Sass writes

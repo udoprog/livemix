@@ -2540,7 +2540,16 @@ cargo test -p e2e                          # everything, and write a session
 cargo test -p e2e -- --last-session        # only what the last run left
 cargo test -p e2e -- --session <name>      # only what that run left
 cargo test -p e2e -- --last-session --list # what it would run
+E2E_SHOTS=1 cargo test -p e2e -- faders::  # and keep what it saw
 ```
+
+**`E2E_SHOTS` is a directory, and it reads like a flag**, so a relative one is
+taken under `target/e2e-shots`. `E2E_SHOTS=1` is what a hand types when it means
+*yes*; before that resolution it made a directory called `1` in the test
+process's working directory, which is `crates/e2e` — screenshots in the checkout
+waiting for somebody's `git add -A`. A snapshot is only written where the
+variable is set, so a `driver.snapshot(...)` is left in a test rather than added
+and removed.
 
 A run is named after the moment it started - `20260903-131118-open-gate-7c4b` -
 so `ls target/e2e-sessions` is in the order the runs happened and the newest is
