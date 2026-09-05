@@ -63,31 +63,6 @@ What is left is what it stopped short of, and each of these is small.
   **Recommended: the lane menu carries them**, since it exists, costs no screen
   space, and is already where *Fit the notes* lives.
 
-### Surface
-
-- [ ] **`side_name` means two different things, and one of them has three
-  spellings.** Found reading the session's own work back 2026-09-05, and most of
-  it is mine.
-
-  `plugins.rs`'s `side_name(channel, width)` answers `M`/`L`/`R` — *which side
-  of a stereo pair a channel is*. `routing.rs`'s `side_name(side: Direction)`
-  answers `input`/`output` — *which side of a plugin a port is*. Same name, two
-  unrelated questions, and a reader who has met one meets the other expecting it.
-
-  Then the first question has two more answers in the same file as the second:
-  `routing.rs`'s `side_of(channel)` is `L`/`R` with no mono case, and
-  `Effect::side` is `L`/`R` falling back to the effect's *name*. Three spellings
-  of one idea, disagreeing about what a mono channel is called.
-
-  One function, named for the question rather than the word — `channel_side`
-  beside `port_side` — and the mono case decided once.
-
-- [ ] **`.toolbar-glyph` and `.toolbar-press` differ by two properties.** Both
-  size an `<inline-toggle>` to the toolbar's 1.1em row and undo the square; the
-  press one also keeps a gap because it carries a word beside its glyph. Written
-  as two classes on two days by the same hand. A modifier on one would say the
-  relationship the pair currently only implies.
-
 ### MIDI playback
 
 **From the adversarial review of `origin/main..main`, 2026-09-05**, and claimed
@@ -211,6 +186,36 @@ or opens a group for it. An entry sits here only until it has been read.
     older browser test depends on still lands where the extraction left it was
     not verified.** The cheap gate is `cargo test -p web` for the l10n pair,
     which needs no browser, then `cargo test -p e2e -- --last-session`.
+
+- **The long form of "which side is this channel" is a fourth spelling, and it
+  is the only localized one.** `components::control::channel_name(channels,
+  channel, l10n)` answers mono / left / right / channel N through Fluent, handles
+  more than two channels, and titles the polarity controls. `channel_side`,
+  landed 2026-09-05, answers the same question as bare ASCII `M`/`L`/`R` for
+  labels and column heads with no room for a word. The two are deliberately
+  different lengths and nothing says so - and **whether the short form should be
+  localized at all is a question rather than work**: a language that does not
+  write left as `L` has no answer here today.
+
+- **`Port::channel_label` and `Port::absent_channel_label` still spell `L`/`R` by
+  hand.** Both in `state.rs`, and both the *full* label - `"{name} {side}"` -
+  rather than the side alone, which is why they were left out of the
+  `channel_side` unification. They disagree with each other on purpose, and the
+  purpose is worth re-checking rather than removing: `channel_label` returns the
+  bare name for a mono port, while `absent_channel_label` always appends a side,
+  because it names a channel the port does *not* have and so cannot ask the
+  port's own width. Passing it through `channel_side` would make it say `M` for a
+  channel that is missing, which is wrong. If they stay hand-written, the reason
+  belongs beside them rather than in this note.
+
+- **`.chain-slot-glyph` is `.toolbar-glyph` at a different height.** Both in
+  `_glyphs.scss`, both sizing an `<inline-toggle>` against the same three element
+  declarations; the chain one is `height: 80%` and adds
+  `--icon-color: currentColor`. **Deliberately not collapsed** with
+  `.toolbar-press` on 2026-09-05, because the height is the whole point of each
+  and a shared base whose one distinguishing property is always overridden is not
+  obviously better than two rules. Recorded so the next reader knows it was
+  looked at and left.
 
 - **The browser died mid-suite once, and two tests were blamed for it.** Seen
   2026-09-05 on the fourth full run of the day, the three before it green on the
