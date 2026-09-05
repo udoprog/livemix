@@ -49,11 +49,24 @@ it.
   latches a flat waveform. But there is no piano roll either, and a take you
   cannot see is a take you cannot edit.
 
-  - [ ] An `api::SnippetNotes` request shaped like `SnippetPeaks`.
-  - [ ] The server pairing note-on to note-off per `(channel, note)`, with an
-        unmatched on running to the take's end.
-  - [ ] `components/piano_roll.rs` beside `waveform.rs`, chosen by the
-        recording's signal.
+  **Widened by the user 2026-09-05 into an editor, not a drawing**, and claimed
+  by `worktree-agent-a5ee447c08a23cc6a` off `e8afb559`. Land it in layers, each
+  green before the next; the geometry comes before the editing, because
+  retrofitting zoom under a working editor is worse than building on it.
+
+  - [ ] An `api::SnippetNotes` request shaped like `SnippetPeaks`, and a
+        `components/tracks/piano_roll.rs` beside `waveform.rs` chosen by the
+        recording's signal. The server pairs note-on to note-off per
+        `(channel, note)`, with an unmatched on running to the take's end.
+  - [ ] **Zoom and pan in both axes**, done before any editing. Zoom holds the
+        point under the pointer rather than the left edge.
+  - [ ] Selection: click, shift/ctrl, rubber band, select all. And delete.
+  - [ ] Move and resize, the whole selection together.
+  - [ ] **Velocity**, editable and visible — a first-class control rather than a
+        number in a menu.
+  - [ ] All of it on the **existing** undo history (`state/tracks.rs`'s `Undo`,
+        `History`, `api::UndoRequest`), so one Ctrl-Z walks back through note
+        edits and take moves alike. Not a second stack.
 
 ## New tasks
 
