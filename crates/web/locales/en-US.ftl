@@ -1199,6 +1199,7 @@ fx-width-stereo = Stereo
 # One crossing between the strip and one of this effect's ports, named by the
 # two channels it joins.
 fx-chain-cross = { $from } into { $to }
+fx-chain-map-hint = How the strip and this port are wired, channel by channel. Down the side is what the signal comes from and across the top is what it reaches; these are the same crossings the routing window draws against the chain.
 fx-ins = Inputs
 fx-ins-hint = What feeds each input, and whether the strip does
 fx-outs = Outputs

@@ -86,25 +86,37 @@
     }
 }
 
+// **The chain's crossings with one port, drawn as the matrix draws them.** The
+// same `.link-toggle` in the same square, under the same channel names, so that
+// wiring a port here and wiring it in the routing window are recognisably one
+// gesture. Inset under the port's own row, which is what says the two belong
+// together.
 .plugin-chain-map {
-    flex: 0 0 auto;
+    display: grid;
+    align-self: flex-start;
+    align-items: center;
+    justify-items: center;
+    margin-left: $field-width-sm;
+    color: $hint-color;
+    font-size: $text-note;
+}
 
-    // A crossing here is two channel names rather than a glyph, so it gives up
-    // the square an `inline-toggle` is otherwise held to, and says on and off
-    // with a ground rather than with opacity alone: dimmer text among more text
-    // does not read as a switch that is off.
-    > inline-toggle {
-        aspect-ratio: auto;
-        padding: 0 $padding-sm;
-        border: 1px solid $border-color;
-        font-size: $text-note;
-        font-variant-numeric: tabular-nums;
+.plugin-chain-head {
+    padding: 0 $padding-xs;
+}
 
-        &[aria-pressed='true'] {
-            border-color: $primary-color;
-            color: $primary-color;
-        }
-    }
+// The empty square where the two sets of channel names meet. It has to *hold* a
+// cell rather than give one up, or every crossing below it lands a column left.
+.plugin-chain-corner {
+    display: block;
+}
+
+.plugin-chain-cell {
+    display: contents;
+}
+
+.plugin-port {
+    min-width: 0;
 }
 
 .plugin-port-row {

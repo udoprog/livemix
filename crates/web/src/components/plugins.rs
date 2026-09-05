@@ -10,8 +10,8 @@ use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
-    Channel, Choice, ControlAddress, InlineToggle, PluginOutsWatch, SampleSource, Select, Slider,
-    Switch, TapSelect, TextInput, Toggle, plugin_curve, row_with,
+    Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch, SampleSource,
+    Select, Slider, Switch, TapSelect, TextInput, Toggle, plugin_curve, row_with,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -806,42 +806,50 @@ impl Plugins {
         };
 
         html! {
-            <row
-                class="plugin-port-row center"
-                data-test="plugin-port-row"
-                data-side={side.port_name()}
-                data-port={port.to_string()}
-                key={format!("{}:{port}", side.port_name())}
-            >
-                <Channel
-                    {style}
-                    {source}
-                    onclick={Some(open)}
-                    data_test="plugin-port-open"
-                    title={self.l10n.text("window-routing-open")}
-                >{name}</Channel>
-                <InlineToggle
-                    test="plugin-port-chain"
-                    pressed={joined}
-                    title={self.l10n.text("routing-in-chain-hint")}
-                    onclick={link.callback(move |e: MouseEvent| {
-                        e.stop_propagation();
-                        Msg::ToggleChainPort(id, side, port)
-                    })}
+            <column class="plugin-port" key={format!("{}:{port}", side.port_name())}>
+                <row
+                    class="plugin-port-row center"
+                    data-test="plugin-port-row"
+                    data-side={side.port_name()}
+                    data-port={port.to_string()}
                 >
-                    <icon name={if joined { "link" } else { "arrow-turn-down-right" }} />
-                </InlineToggle>
+                    <Channel
+                        {style}
+                        {source}
+                        onclick={Some(open)}
+                        data_test="plugin-port-open"
+                        title={self.l10n.text("window-routing-open")}
+                    >{name}</Channel>
+                    <InlineToggle
+                        test="plugin-port-chain"
+                        pressed={joined}
+                        title={self.l10n.text("routing-in-chain-hint")}
+                        onclick={link.callback(move |e: MouseEvent| {
+                            e.stop_propagation();
+                            Msg::ToggleChainPort(id, side, port)
+                        })}
+                    >
+                        <icon name={if joined { "link" } else { "arrow-turn-down-right" }} />
+                    </InlineToggle>
+                    {row_with("wrap gap-sm", chips)}
+                </row>
                 {self.chain_map(ctx, plugin, side, port)}
-                {row_with("wrap gap-sm", chips)}
-            </row>
+            </column>
         }
     }
 
-    /// **How the chain crosses one port, channel by channel.** The same
-    /// crossings the routing window draws against the chain's own line, put on
-    /// the port's row here so that both places say the same thing. Drawn only
-    /// where there is a choice: at one channel each way there is exactly one
-    /// crossing and the switch beside it already is it.
+    /// **How the chain crosses one port, channel by channel.**
+    ///
+    /// The same crossings the routing window draws against the chain's own line,
+    /// and drawn the same way: a little matrix of `LinkToggle`s with the
+    /// channels it runs between down the side and across the top, so that a
+    /// press here is the press it is over there. Down the side is where the
+    /// signal comes from -- the strip on an input, the plugin on an output --
+    /// and across the top is where it reaches.
+    ///
+    /// Drawn only where there is a choice: a plugin as wide as the strip it
+    /// stands in, wired the natural way, has one crossing per channel and no
+    /// decision in them, so the port keeps to its one row.
     fn chain_map(
         &self,
         ctx: &Context<Self>,
@@ -857,54 +865,71 @@ impl Plugins {
         let widths = self.chain_widths(host, plugin, side);
         let stored = plugin.ports.channels(side, usize::from(port));
 
-        // **Drawn where there is something to see.** A plugin as wide as the
-        // strip it stands in, wired the natural way, has one crossing per
-        // channel and no choice in them -- so the row says the port's name, the
-        // switch, and nothing else. A width of its own is a fold either way, and
-        // a map somebody has already crossed is a decision worth showing.
         if widths.0 == widths.1 && stored.is_auto() {
             return Html::default();
         }
 
         let id = plugin.id;
         let link = ctx.link();
-
         let map = stored.resolve(widths.0, widths.1);
 
-        let cells = (0..widths.0).flat_map(move |from| {
-            (0..widths.1).map(move |to| {
-                let on = map.get(from, to);
-
-                html! {
-                    <InlineToggle
-                        key={format!("{from}:{to}")}
-                        test="plugin-chain-cross"
-                        pressed={on}
-                        title={AttrValue::from(self.l10n.msg(
-                            "fx-chain-cross",
-                            &args([
-                                ("from", side_name(from, widths.0)),
-                                ("to", side_name(to, widths.1)),
-                            ]),
-                        ))}
-                        onclick={link.callback(move |e: MouseEvent| {
-                            e.stop_propagation();
-                            Msg::ToggleChainChannel(id, side, port, from, to)
-                        })}
-                    >
-                        <span data-from={from.to_string()} data-to={to.to_string()}>
-                            {format!(
-                                "{}>{}",
-                                side_name(from, widths.0),
-                                side_name(to, widths.1)
-                            )}
-                        </span>
-                    </InlineToggle>
-                }
-            })
+        let heads = (0..widths.1).map(|to| {
+            html! {
+                <span class="plugin-chain-head" key={format!("to:{to}")}>
+                    {side_name(to, widths.1)}
+                </span>
+            }
         });
 
-        row_with("wrap gap-sm plugin-chain-map", cells.collect::<Vec<_>>())
+        let rows = (0..widths.0).flat_map(move |from| {
+            let head = html! {
+                <span class="plugin-chain-head" key={format!("from:{from}")}>
+                    {side_name(from, widths.0)}
+                </span>
+            };
+
+            let cells = (0..widths.1).map(move |to| {
+                let title = AttrValue::from(self.l10n.msg(
+                    "fx-chain-cross",
+                    &args([
+                        ("from", side_name(from, widths.0)),
+                        ("to", side_name(to, widths.1)),
+                    ]),
+                ));
+
+                html! {
+                    <section
+                        class="plugin-chain-cell"
+                        key={format!("{from}:{to}")}
+                        data-test="plugin-chain-cross"
+                        data-from={from.to_string()}
+                        data-to={to.to_string()}
+                    >
+                        <LinkToggle
+                            checked={map.get(from, to)}
+                            {title}
+                            onclick={link.callback(move |()| {
+                                Msg::ToggleChainChannel(id, side, port, from, to)
+                            })} />
+                    </section>
+                }
+            });
+
+            core::iter::once(head).chain(cells)
+        });
+
+        html! {
+            <div
+                class="plugin-chain-map"
+                data-test="plugin-chain-map"
+                title={self.l10n.text("fx-chain-map-hint")}
+                style={format!("grid-template-columns: auto repeat({}, auto);", widths.1)}
+            >
+                <span class="plugin-chain-corner" />
+                { for heads }
+                { for rows }
+            </div>
+        }
     }
 
     /// **What one of the plugin's inputs is reading, where it reads off a

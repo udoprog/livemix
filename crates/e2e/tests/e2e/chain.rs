@@ -22,10 +22,11 @@ const NAME: &str = "[data-test='plugin-name']";
 const ROUTING: &str = "[data-test='plugin-routing']";
 const WIDTH: &str = "[data-test='plugin-width-select']";
 
-/// One crossing between the strip and one of the plugin's ports, on the port's
-/// own row in the editor.
-const CROSS: &str = "[data-test='plugin-chain-cross']";
-const CROSS_ON: &str = "[data-test='plugin-chain-cross'][aria-pressed='true']";
+/// One crossing between the strip and one of the plugin's ports, under the
+/// port's own row in the editor. The same `.link-toggle` the matrix draws, so it
+/// is found the same way.
+const CROSS: &str = "[data-test='plugin-chain-cross'] .link-toggle";
+const CROSS_ON: &str = "[data-test='plugin-chain-cross'] .link-toggle.on";
 
 /// The same crossing on the matrix, where the chain stands as a line of its own.
 const CHAIN_CELL: &str = "[data-test='routing-chain-cell'] .link-toggle";

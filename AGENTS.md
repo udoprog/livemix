@@ -518,6 +518,15 @@ pressed back on puts it there (`set_plugin_chain_crossing`), the same move a tap
 makes when its map empties — so the switch on the port's row and the crossings on
 the matrix cannot disagree.
 
+**The editor wires a port the way the matrix does, because it is the same
+press.** `plugins::chain_map` draws a little grid of the matrix's own
+`LinkToggle` under the port's row — channels down the side and across the top,
+`plus` for an offered crossing and the link glyph for a made one — rather than
+inventing a second vocabulary for the same decision. It is drawn only where
+there *is* a decision: a plugin as wide as the strip and wired the natural way
+has one crossing per channel and no choice in them, so the port keeps to its one
+row and `keys.rs` can still read that row as the port's name.
+
 **A plugin can be called something** (`ConfigField::Name`,
 `api::SetPluginNameRequest`, `plugin-name` in the editor). `Plugin::tag` is the
 name or the kind's short tag and is what a chain slot on the mixer strip wears;
