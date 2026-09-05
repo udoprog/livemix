@@ -49,12 +49,13 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
-- [ ] **A type token still means three sizes.** The rest of the geometry item
-  landed 2026-09-05 (`4af3dbb3`) - the fader takes the spare height, the ticks
-  are `$hint-color`, the two spellings of a 1px edge are one `ring`, `.btn` is
-  off the padding scale, and `.entity-cell` and `.entity-input` are the same
-  size, so a cell no longer jumps when you click into it. **What is left is the
-  scale itself**: the eight-step em scale sits on three px bases now that
+- [ ] **A type token still means three sizes.** Most of the geometry item
+  landed 2026-09-05 (`4af3dbb3`) - the ticks are `$hint-color`, the two
+  spellings of a 1px edge are one `ring`, `.btn` is off the padding scale, and
+  `.entity-cell` and `.entity-input` are the same size, so a cell no longer
+  jumps when you click into it. **Its first bullet was a false premise and was
+  undone 2026-09-06 (`95f3bdf6`)** - see *Not a work item*. **What is left is
+  the scale itself**: the eight-step em scale sits on three px bases now that
   `$font-size-detail` is gone, so `$text-sm` is still a menu size, a matrix size
   and a strip size rather than one size. `$text-note` and `$text-row` are 6%
   apart and both appear inside one `menu`. Measured, not claimed.
@@ -300,6 +301,34 @@ a defect** and is the first thing to rule out on anything that looks cramped.
 None of these is work. Each is a question that has to be answered before the
 work under it means anything.
 
+- **Should every channel carry MIDI if it is given it?** The user asked for
+  this 2026-09-06, after finding the virtual instrument would attach to nothing.
+  **The offers are not missing** - a MIDI input crosses a MIDI bus and a MIDI
+  output, and `keyboard::the_instrument_crosses_a_midi_bus_and_a_midi_output`
+  pins it. What the user hit is the signal rule: `Crossing::of` voids
+  `from.signal != to.signal` as `routing-void-signal` and the server refuses to
+  store one, so on a desk whose buses and outputs are all audio the whole row is
+  greyed. Making it true is a real change with four parts, none of them built:
+  relax the void in `Crossing::of`; relax the storage guards behind
+  `set_bus_input_channels` and `set_port_output_channels`; give `Bus` an events
+  accumulator beside its audio one so it stops being one kind or the other
+  across `mix_buses`/`merge_buses`; and settle output ports, whose PipeWire
+  format is negotiated one way from `format_dsp(p.signal)` in `bridge.rs` and
+  whose publish path forks on `carries_events`. **The user's to settle**, and
+  the answer decides whether a bus is a signal path or a MIDI one.
+
+- **Should the plugin chain have a floor, and should a strip that can never hold
+  one draw the rail at all?** Two pre-existing questions found 2026-09-06 while
+  undoing the fader hunk, both older than it. The chain row has no `min-height`,
+  so in a short panel it shrinks to nothing - `fader-short.png` at 700px shows
+  no rail and no drop target. Giving it a floor means the strip overflows in a
+  short panel instead, which may be worse. Separately, a strip that can never
+  host a chain - DCA, send, bus-out, direct-out, any MIDI strip - still draws
+  `<column class="chain empty" />` into a `fill` row that takes all the spare
+  height, a sunken block that can never hold anything. **That is probably the
+  frame the visual review was actually reacting to**, and it is the half of its
+  complaint that has something in it.
+
 - **The virtual instrument's letters reach an octave and a third, not two
   octaves.** The item asked for two octaves on QWERTY with `Z` and `X` moving
   them, and the two are incompatible: two octaves is fourteen white keys, which
@@ -421,6 +450,56 @@ works. None of them blocks the piano roll.
   repository can take it - it wants two machines and an hour.
 
 ## Not a work item
+
+- **The visual review's fader bullet was wrong, and a green suite said nothing
+  about it.** `4af3dbb3` swapped `strip > .strip-row[data-grow='fader']` to
+  `flex: 1 1` and the `fill` row to `flex: 0 1`, on the review's claim that
+  *spare height goes to an empty plugin chain and never to the fader*. The user
+  reported the result and it was undone as a forward edit on 2026-09-06
+  (`95f3bdf6`); the rest of `4af3dbb3` is sound and stands.
+
+  **Both halves of the claim failed.** The grey block the review called empty is
+  the plugin rail - the drop target an effect is carried onto, and what shows
+  where the fader sits between the pre- and post-fader inserts. Sized to be
+  usable is not the same as unused, and after the change the rail was one slot
+  tall with nowhere to drop anything. And *the fader is the thing a hand reaches
+  for* is a preference stated as a fact: the fader already reaches its preferred
+  400px whenever there is room, which the review's own `fader-tall.png` shows,
+  so the slack was never being taken from it.
+
+  **Two things would have caught it.** The code disagreed in plain English in
+  two places that survived the commit untouched - `StripWidget::grow` in
+  `components/strip_layout.rs` and the `TALL`/`SHORT` doc in
+  `e2e/tests/e2e/faders.rs` both describe the rule the commit inverted. And the
+  suite was green before and after, because nothing measured where the slack
+  went until `faders::the_chain_takes_the_spare_height_and_not_the_fader` was
+  written for the undo. **A visual review may say a frame looks wrong; it does
+  not get to conclude why from the frame, and it does not get to restate a taste
+  as a defect.** That is the rule this cost us.
+
+- **The fader's floor is a backstop, not the mechanism.** Measured 2026-09-06
+  while undoing the above. With `fader: 0 1 400px` against `fill: 1 1 auto`, a
+  chain that outgrows the spare room shrinks both rows in proportion to base by
+  shrink factor, so the fader keeps `400/(400+chain)` of the height and the
+  chain scrolls the rest. Reaching `$fader-height-min` from chain content alone
+  wants roughly `6.25 * available - 400` px of rail - about 45 effects in a
+  700px window. Three EQs move the fader row by 0px. So `min-height` is there
+  for a panel too short for even the proportional share.
+
+- **`ca26d57d` does not block MIDI routing**, checked 2026-09-06 when it was the
+  first suspect for the instrument attaching to nothing. Its guard is in
+  `InputPort::source_block`/`source_cue`, which only the audio paths read
+  (`Bus::mix`, `deliver_direct`). MIDI travels `Processor::deliver_direct_events`
+  and `Processor::merge_buses`, which read `channel.events` and never those two.
+  `Buses::mix` skipping MIDI buses is correct and is paired with `merge_buses`;
+  both halves are covered in `mixer/tests.rs`.
+
+- **Two doc comments in `audio/platform/pipewire/bridge.rs` describe code that
+  is not under them.** `Bridge::update_from_client` carries "Restate every
+  recording track: where it taps, and which rings it uses." and "Apply one
+  plugin setting without rebuilding the host's chains." Neither is what it does.
+  Seen 2026-09-06 and left alone; recorded so the next reader does not trust
+  them.
 
 - **Two things about chasing a race under `edit_notes`**, kept from the round
   that closed 2026-09-05 (`6fa9de4d`, `26f88167`, `d284ff13`) because both
