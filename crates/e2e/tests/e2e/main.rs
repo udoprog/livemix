@@ -49,6 +49,7 @@ mod faders;
 mod format;
 mod help;
 mod keys;
+mod language;
 mod logs;
 mod matrix;
 mod meters;
@@ -383,6 +384,9 @@ e2e::harness! {
         a_demo_has_something_going_through_it(tutorial),
         a_midi_channel_in_the_manual_is_metered_as_midi(tutorial),
         the_solo_lamp_arrives_on_a_press_and_leaves_on_one(tutorial),
+    },
+    language::{
+        the_language_picker_lists_the_locales_livemix_ships,
     },
     logs::{
         a_line_logged_while_the_window_is_open_arrives_in_it,

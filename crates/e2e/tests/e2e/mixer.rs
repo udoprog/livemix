@@ -930,6 +930,8 @@ pub async fn a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses(
     driver.wait_count(By::XPath(CONNECT_BUS), 1).await?;
     driver.wait_count(By::XPath(CONNECT_PORT), 1).await?;
 
+    driver.snapshot("dca-connect-view").await?;
+
     Ok(())
 }
 

@@ -84,6 +84,8 @@ pub async fn a_line_logged_while_the_window_is_open_arrives_in_it(
     driver.wait_count(INFO_LINE, 1).await?;
     driver.wait_count(WARN_LINE, 0).await?;
 
+    driver.snapshot("logs-window").await?;
+
     Ok(())
 }
 
