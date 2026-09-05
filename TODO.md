@@ -38,35 +38,30 @@ it.
 
 ### Tracks
 
-- [ ] **A MIDI take draws as nothing.** Three of the four layers of MIDI
-  recording landed 2026-09-05 (`145d3ea7`, `0948492c`, `061df91b`): a recording
-  says which signal it is, a take is a `.lmid` of messages stamped in *frames*
-  rather than ticks, and a lane on a MIDI point records and plays back with the
-  notes released on a stop. The editor is the layer that is not started.
+**The piano roll landed 2026-09-05** (`015e7349`, `f45a3d93`, `9bee4e1f`,
+`1ab182e4`, `289fca49`): notes read and written, zoom and pan on both axes,
+selection, move, resize, delete and velocity, all on the existing undo history.
+What is left is what it stopped short of, and each of these is small.
 
-  `SnippetPeaks` answers `answered: false` for a MIDI take — there is no WAV —
-  which the lane correctly reads as *could not* rather than *silent*, so nothing
-  latches a flat waveform. But there is no piano roll either, and a take you
-  cannot see is a take you cannot edit.
+- [ ] **A note cannot be drawn onto a take.** Every other gesture landed;
+  creation did not. `api::EditNotes` already carries it — an `add` with an empty
+  `remove` — so this is a gesture and a message rather than a layer.
+  **Recommended: a double-click on empty roll**, because every other gesture
+  there is modeless and a third tool beside Hand and Cut would make creation the
+  one that needs a mode.
 
-  **Widened by the user 2026-09-05 into an editor, not a drawing**, and claimed
-  by `worktree-agent-a5ee447c08a23cc6a` off `e8afb559`. Land it in layers, each
-  green before the next; the geometry comes before the editing, because
-  retrofitting zoom under a working editor is worse than building on it.
+- [ ] **Note edits ignore the snap setting that take moves honour.** There is
+  already a user-facing snap toggle and a `snap_point(want, Landing::…)`; a note
+  edit should go through it with a `Landing` of its own rather than inventing a
+  modifier. Two ways of placing a thing in time on one screen, one of which
+  quietly does not snap, is the kind of difference nobody reads as deliberate.
 
-  - [ ] An `api::SnippetNotes` request shaped like `SnippetPeaks`, and a
-        `components/tracks/piano_roll.rs` beside `waveform.rs` chosen by the
-        recording's signal. The server pairs note-on to note-off per
-        `(channel, note)`, with an unmatched on running to the take's end.
-  - [ ] **Zoom and pan in both axes**, done before any editing. Zoom holds the
-        point under the pointer rather than the left edge.
-  - [ ] Selection: click, shift/ctrl, rubber band, select all. And delete.
-  - [ ] Move and resize, the whole selection together.
-  - [ ] **Velocity**, editable and visible — a first-class control rather than a
-        number in a menu.
-  - [ ] All of it on the **existing** undo history (`state/tracks.rs`'s `Undo`,
-        `History`, `api::UndoRequest`), so one Ctrl-Z walks back through note
-        edits and take moves alike. Not a second stack.
+- [ ] **Nothing on screen says the roll has gestures.** `alt` is the pitch axis
+  — `alt`+wheel zooms it, `alt`+`shift`+wheel pans it, `alt`+drag sweeps a
+  selection — and a hand that never holds `alt` never finds any of it. *Fit the
+  notes* only appears in the lane menu once a lane has been zoomed.
+  **Recommended: the lane menu carries them**, since it exists, costs no screen
+  space, and is already where *Fit the notes* lives.
 
 ## New tasks
 
@@ -99,9 +94,27 @@ works. None of them blocks the piano roll.
 - **A MIDI lane still provisions its audio rings**, about 384 KB apiece and never
   written. Harmless, and it keeps `Formats` uniform so flipping a lane's signal
   cannot find a ring missing. **Worth the memory for the uniformity, or should a
-  MIDI lane provision only what it uses?**
+  MIDI lane provision only what it uses?** The lead's answer is *keep them*: the
+  same trade as `arrangement_of`'s counter below, and 384 KB against a signal
+  flip finding a ring missing is not close.
+
+- **A note edit restates every lane**, because `arrangement_of` takes one global
+  note counter. Narrowing it to the recording would put `recordings` under
+  `tracks` in the documented lock order. **The lead's answer is to leave it**, and
+  it is recorded here rather than acted on: the lock order holds today and is
+  guarded by nothing, so adding an edge to it buys an optimisation nobody has
+  measured with a deadlock nobody would find. Revisit only with a measurement.
 
 ## Operational - the user's to settle
+
+- **`worktree-agent-a5ee447c08a23cc6a` is landed and its tree is clean.** Its
+  five commits were replayed onto `main` as `015e7349`, `f45a3d93`, `9bee4e1f`,
+  `1ab182e4` and `289fca49`, with one review fix folded into the second. As
+  above, `git branch --merged` will not list it. Removal is the user's:
+
+      rm -rf .claude/worktrees/agent-a5ee447c08a23cc6a
+      git worktree prune
+      git branch -D worktree-agent-a5ee447c08a23cc6a
 
 - **`worktree-agent-a3db8d826dc9ce319` is landed and its tree is clean.** Its
   three substantive commits were replayed onto `main` as `145d3ea7`, `0948492c`
