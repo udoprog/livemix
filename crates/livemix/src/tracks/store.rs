@@ -79,6 +79,60 @@ struct Scratchpad {
     planar: [Vec<f32>; MAX_CHANNELS],
     folding: Vec<f32>,
     plan: HashMap<TrackId, LanePlan>,
+    merge: Merge,
+}
+
+/// **One lane's read-ahead window, gathered from every take that overlaps it so
+/// it can be put in frame order before it crosses.** The takes are walked in
+/// recording order, which decides how the audio side layers a crossfade and
+/// says nothing about when a message falls; the ring is read strictly in order
+/// by a thread that stops at the first message it is not yet due to play, so
+/// what crosses has to be sorted by frame or a punch-in stalls the take it
+/// punched into.
+#[derive(Default)]
+struct Merge {
+    spans: Vec<Span>,
+    bytes: Vec<u8>,
+}
+
+/// Where one gathered message sits in [`Merge::bytes`], and when it falls.
+struct Span {
+    frame: u64,
+    kind: u32,
+    start: u32,
+    len: u32,
+}
+
+impl Merge {
+    fn clear(&mut self) {
+        self.spans.clear();
+        self.bytes.clear();
+    }
+
+    fn push(&mut self, frame: u64, kind: u32, data: &[u8]) {
+        let Ok(len) = u32::try_from(data.len()) else {
+            return;
+        };
+
+        let Ok(start) = u32::try_from(self.bytes.len()) else {
+            return;
+        };
+
+        self.bytes.extend_from_slice(data);
+        self.spans.push(Span {
+            frame,
+            kind,
+            start,
+            len,
+        });
+    }
+
+    fn data(&self, span: &Span) -> &[u8] {
+        self.bytes
+            .get(span.start as usize..)
+            .and_then(|rest| rest.get(..span.len as usize))
+            .unwrap_or_default()
+    }
 }
 
 impl Store {
@@ -757,6 +811,7 @@ fn play(
         planar,
         folding,
         plan,
+        merge,
         ..
     } = scratch;
 
@@ -766,7 +821,7 @@ fn play(
         };
 
         if lane.formats.playback.signal.is_midi() {
-            play_events(files, lane, track, &transport);
+            play_events(files, lane, track, &transport, merge);
             continue;
         }
 
@@ -913,7 +968,17 @@ fn play(
 /// playhead whenever a seek or an edit says what was read is no longer what the
 /// lane plays. What crosses is the message stamped with the transport frame it
 /// is due on, which is the same stamp a capture wrote.
-fn play_events(files: &Files, lane: &mut Lane, track: &LanePlan, transport: &api::TransportState) {
+///
+/// Every take overlapping the window is gathered into `merge` and sorted before
+/// anything crosses; see [`Merge`] for why the order the takes are walked in is
+/// not the order their messages fall in.
+fn play_events(
+    files: &Files,
+    lane: &mut Lane,
+    track: &LanePlan,
+    transport: &api::TransportState,
+    merge: &mut Merge,
+) {
     let Lane {
         playback_events,
         takes,
@@ -948,9 +1013,10 @@ fn play_events(files: &Files, lane: &mut Lane, track: &LanePlan, transport: &api
     }
 
     let from = *read_to;
-    let mut reached = horizon;
 
-    'takes: for snippet in &track.takes {
+    merge.clear();
+
+    for snippet in &track.takes {
         if !snippet.signal.is_midi() {
             continue;
         }
@@ -982,11 +1048,18 @@ fn play_events(files: &Files, lane: &mut Lane, track: &LanePlan, transport: &api
 
         for message in take.range(offset, offset.saturating_add(span)) {
             let frame = start.saturating_add(message.frame.saturating_sub(offset));
+            merge.push(frame, message.kind, message.data);
+        }
+    }
 
-            if !ring.write(frame, message.kind, message.data) {
-                reached = reached.min(frame);
-                break 'takes;
-            }
+    merge.spans.sort_by_key(|s| s.frame);
+
+    let mut reached = horizon;
+
+    for span in &merge.spans {
+        if !ring.write(span.frame, span.kind, merge.data(span)) {
+            reached = span.frame;
+            break;
         }
     }
 
@@ -2504,6 +2577,105 @@ mod tests {
             played(&bytes),
             [67, 67],
             "the lane is still playing the copy of the take it read before the edit"
+        );
+
+        Ok(())
+    }
+
+    /// A finished MIDI take on a lane, written straight to storage: the
+    /// messages it holds, where it sits on the tape, and how long it runs.
+    fn midi_take(
+        rig: &Rig,
+        track_id: TrackId,
+        at: u64,
+        len: u64,
+        messages: &[(u64, &[u8])],
+    ) -> anyhow::Result<api::SnippetId> {
+        const MIDI: u32 = 2;
+        const RATE: u32 = 48_000;
+
+        let state = rig.shared.shared();
+        let files = state.track_files();
+
+        let recording_id = api::RecordingId::random();
+        let stem = super::file::stem(0, recording_id);
+        let path = super::midi::path(files.directory(), &stem);
+
+        let mut writer = super::midi::create(files.storage(), &path, RATE)?;
+
+        for &(frame, data) in messages {
+            writer.push(frame, MIDI, data)?;
+        }
+
+        writer.finalize()?;
+
+        let imported = crate::tracks::import::Imported {
+            rate: RATE,
+            channels: 1,
+            signal: api::Signal::Midi,
+            format: api::SampleFormat::Float32,
+            frames: len,
+        };
+
+        Ok(state
+            .import_recording(recording_id, track_id, at, &imported, 0)
+            .expect("the take"))
+    }
+
+    /// **Two takes that overlap reach the ring in frame order.** An ordinary
+    /// punch-in is two takes on one lane, the second starting inside the first,
+    /// and the disk side walks them in recording order — so without a merge the
+    /// window's messages cross the ring take by take and the stamps go
+    /// backwards partway through. The audio thread reads that ring strictly in
+    /// order and stops at the first message it is not yet due to play, so a
+    /// stamp that goes backwards is either a stall or a burst, and neither is
+    /// what was played.
+    #[tokio::test]
+    async fn two_overlapping_takes_reach_the_ring_in_frame_order() -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let (track_id, _into, mut out) = rig.midi_lane()?;
+
+        midi_take(
+            &rig,
+            track_id,
+            0,
+            48_000,
+            &[
+                (0, &[0x90, 60, 100]),
+                (24_000, &[0x80, 60, 0]),
+                (30_000, &[0x90, 62, 100]),
+            ],
+        )?;
+
+        midi_take(
+            &rig,
+            track_id,
+            24_000,
+            24_000,
+            &[(0, &[0x90, 67, 100]), (2_400, &[0x80, 67, 0])],
+        )?;
+
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+
+        let mut bytes = Vec::new();
+        out.drain(&mut bytes);
+
+        let crossed = super::midi::records(&bytes)
+            .map(|m| (m.frame, m.data.to_vec()))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            crossed,
+            [
+                (0, vec![0x90, 60, 100]),
+                (24_000, vec![0x80, 60, 0]),
+                (24_000, vec![0x90, 67, 100]),
+                (26_400, vec![0x80, 67, 0]),
+                (30_000, vec![0x90, 62, 100]),
+            ],
+            "the later take's window was appended after the earlier one's rather than merged into it"
         );
 
         Ok(())
