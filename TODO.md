@@ -36,6 +36,40 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
+### Voice
+
+- [ ] **Chipmunk distorts**, reported by the user 2026-09-05 against `c425c0ac`.
+  The two-tap crossfading delay line is the cheap construction and its artefacts
+  are the well-known ones, but "significant distortion" at the default is a
+  defect rather than character. Suspects, in the order worth measuring: the
+  40 ms window, which is long; linear interpolation reading at up to 2x with no
+  band-limiting; and `amount` mapping the default 0.5 onto a ratio of 1.6 where
+  the reference tuned 1.5. **Measure before tuning** — a sine in, and the energy
+  that lands anywhere but the shifted partial.
+
+- [ ] **A voice that is only a pitch shift, in cents.** Asked for by the user
+  2026-09-05 alongside the distortion. The seven that landed are characters; this
+  is the plain tool — say the shift and get it, +/-1200 cents, and the parameter
+  takes a value typed in beyond that rather than being clamped to the slider's
+  travel. It shares the shifter with Chipmunk, Giant and Demon, so it is worth
+  doing *after* the distortion is measured: the same fix serves both, and this
+  voice is the one where the shifter's quality is the whole point.
+
+### Routing
+
+- [ ] **A plugin's output can only be tapped into an output port.** Reported by
+  the user 2026-09-05: it should reach anything the strip hosting it can reach,
+  so an effect on an *input* channel should be able to feed a bus the way the
+  channel's own send does. Today `PluginTap` names a `PortId` and
+  `set_plugin_tap` refuses anything that is not `Direction::Output`, and
+  `Crossing::of` drops `End::Out -> End::Bus` into `routing-void`. So the
+  destination has to become port-or-bus: the stored shape (`*_plugin_taps` is
+  keyed `(plugin_id, output, to_port)`), the protocol, the matrix crossing, and
+  `Taps::deliver`, which sums into `&mut [OutputPort]` and knows nothing of
+  buses. **Check the cycle order first** — whether a tap raised while an input
+  port's chain runs can still reach a bus that is summed later in the same
+  cycle, or whether it lands a cycle late.
+
 ### Surface
 
 - [ ] **Two `clickable` spans are left of §5.7's audit**, checked 2026-09-05:
@@ -50,15 +84,6 @@ it.
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
-
-- **The voice changer's Robot was chosen on reasoning, not on ears.** Landed
-  2026-09-05. AndroidMic's own author recorded that their four-band vocoder
-  preset "does not sound great", so what went in is a ring modulator against a
-  40-160 Hz carrier — the robot everybody knows, and one multiply. It is the
-  conventional answer and the tests say it is bounded and finite, but **nobody
-  has listened to it**, and the same goes for whether `amount` lands in a useful
-  place on each of the seven voices. Half an hour with a microphone would settle
-  both; no test can.
 
 - **Two text fields are controlled the way the analyzer's range was**, found
   while fixing it. Yew retypes an `<input>` from its props on every render its
