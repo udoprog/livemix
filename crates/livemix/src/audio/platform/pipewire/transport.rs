@@ -128,7 +128,7 @@ impl Transport for PipeWire<'_, '_> {
         if let Some((index, source)) = self.inject.as_mut()
             && !source.is_empty()
         {
-            let mut deliveries = InjectedDeliveries { source };
+            let mut deliveries = InjectedDeliveries::new(source);
             visit(*index, &mut deliveries);
         }
 
@@ -496,16 +496,25 @@ struct RemoteDeliveries<'a> {
 
 /// The virtual instrument's strikes, as the cycle sees them. What the port
 /// carries was decided when the desk minted it - MIDI, always - so like a
-/// remote feed this answers no question about the format.
+/// remote feed this answers no question about the format, and like a remote
+/// feed it is the port's one source for this cycle and is offered once.
 struct InjectedDeliveries<'a> {
-    source: &'a mut crate::network::Receiver,
+    source: Option<&'a mut crate::network::Receiver>,
+}
+
+impl<'a> InjectedDeliveries<'a> {
+    fn new(source: &'a mut crate::network::Receiver) -> Self {
+        Self {
+            source: Some(source),
+        }
+    }
 }
 
 impl Deliveries for InjectedDeliveries<'_> {
     fn carries_events(&mut self, _: bool) {}
 
     fn next(&mut self) -> Option<Delivery<'_>> {
-        Some(Delivery::Events(self.source))
+        Some(Delivery::Events(self.source.take()?))
     }
 }
 
@@ -534,11 +543,46 @@ impl Deliveries for RemoteDeliveries<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SequenceEvents, SequenceScratch};
-    use crate::mixer::{Event, EventSource, Events};
+    use super::{InjectedDeliveries, SequenceEvents, SequenceScratch};
+    use crate::mixer::{Deliveries, Delivery, Event, EventSource, Events};
+    use crate::network::Messages;
 
     /// `SPA_CONTROL_Midi`, which is what a raw MIDI 1.0 message rides as.
     const MIDI: u32 = 2;
+
+    /// **A strike queue is offered once and then done.** `read_inputs` pulls a
+    /// port's deliveries until one answers `None`, so a source that answers
+    /// `Some` for ever is a cycle that never ends: the first note played on the
+    /// virtual instrument spins the audio thread rather than sounding, and
+    /// every port behind it in that cycle goes unread.
+    #[test]
+    fn a_strike_queue_is_offered_once() {
+        let (mut tx, mut rx) = Messages::with_bytes(1024);
+
+        assert!(tx.send(&[0x90, 60, 96]));
+        assert!(tx.send(&[0x80, 60, 0]));
+
+        let mut deliveries = InjectedDeliveries::new(&mut rx);
+
+        let mut heard = Vec::new();
+        let mut offers = 0;
+
+        while let Some(delivery) = deliveries.next() {
+            offers += 1;
+
+            assert!(offers <= 2, "the strike queue offered itself for ever");
+
+            match delivery {
+                Delivery::Events(source) => {
+                    source.drain(&mut |event| heard.push(event.data.to_vec()));
+                }
+                _ => panic!("a strike queue delivers events"),
+            }
+        }
+
+        assert_eq!(offers, 1);
+        assert_eq!(heard, [vec![0x90, 60, 96], vec![0x80, 60, 0]]);
+    }
 
     /// Write a run of messages the way `publish_events` does, and read it back
     /// the way an input port does.
