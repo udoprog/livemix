@@ -88,11 +88,129 @@ What is left is what it stopped short of, and each of these is small.
   as two classes on two days by the same hand. A modifier on one would say the
   relationship the pair currently only implies.
 
+### MIDI playback
+
+**From the adversarial review of `origin/main..main`, 2026-09-05**, and claimed
+the same day. **Every one of these was traced from source and none was
+demonstrated** - that review ran no tests, by its own account, because nothing
+existing covers two overlapping takes or a lane muted mid-take. So each is a
+claim until a failing test says otherwise, and an item that turns out not to
+reproduce is closed by saying so, not by a fix. A fix for a defect that was not
+there is worse than the report was.
+
+- [ ] **Two overlapping MIDI takes feed the playback ring out of frame order.**
+  `store::play_events` walks the takes in the order `play` sorted them, which is
+  `(ord, at, id)` - and `ord` is *recording* order, one past the highest on the
+  lane. Two takes that overlap in time therefore write their windows one after
+  the other rather than merged, so the ring carries frames that go backwards,
+  and `Playback::poll_events` reads it sequentially and **breaks** on the first
+  record it is not due to play. What follows either stalls for the rest of the
+  window or arrives all at once at offset zero. An ordinary punch-in is enough.
+  The audio side sums stacked takes; the MIDI side has no merge, and nothing
+  asserts the ring is monotonic in `frame`. Merge on the disk side and sort by
+  `(frame, rank)` - `midi::rank_of` already spells the rank - with the buffer on
+  `Scratchpad`, because the audio thread may not allocate. `play`'s own sort by
+  `ord` is right for audio, where it decides crossfade layering, so it stays.
+
+- [ ] **Unmuting a MIDI lane mid-take fires everything it missed in one cycle.**
+  `poll_events` returns early while `!audible`, leaving `pending` and `taken`
+  untouched and never draining, while `position` goes on advancing. Muting does
+  not move `arrangement` - `arrangement_of` hashes snippets and the note
+  revision, not `Track.muted` - so nothing clears the state. On unmute every
+  buffered record is in the past, so each is emitted at offset zero: up to
+  `EVENT_COUNT` in one cycle and the rest counted as dropped. This lands on the
+  one control this file records as actually acting on a MIDI lane. Keep draining
+  and keep advancing `taken` while inaudible, without pushing to `out`.
+
+- [ ] **`ready` on a `Playback` may no longer mean "has an audio block".**
+  `poll_events` sets it for a MIDI lane, and the audio accessors do not filter on
+  signal, so a MIDI lane is handed to `fold`; `Playbacks::want` reuses a
+  `Playback` by id across a format change without resetting `block`. **Two things
+  decide this and neither is established**: whether a MIDI-targeted
+  `PortChannel`'s buffer ever reaches the transport, and whether re-pointing a
+  lane at a differently-signalled target is reachable from the surface. Adjudicate
+  before changing anything; the invariant is muddled either way.
+
+- [ ] **A ring-full during `play_events` may rewind `read_to` and duplicate.**
+  The failed write sets `read_to` to the frame that did not fit, so messages
+  already written at higher frames are written again next pass - a duplicate
+  strike whose release arrives once, which is a latched note. No realistic
+  trigger was constructed; it wants 256 KB of MIDI inside one read-ahead window.
+  **Likely closed by the two items above**, and the honest outcome may be to say
+  so rather than to write code.
+
+### Note edits and undo
+
+**From the same review, same day**, and claimed the same day except where said.
+The same rule applies: traced, not demonstrated. Both races want a
+**multi-threaded** runtime to show at all - a test that passes on a
+current-thread one proves nothing, which is the trap `AGENTS.md` documents under
+*The browser suite cannot see an ordering bug*.
+
+- [ ] **`undo` and `redo` are still not serialised, and the failure path hands
+  another task's step back.** `54af8b63` moved the cursor under the lock, which
+  stops two tasks claiming the *same* step; it did not serialise the work.
+  `apply_undo` and `run_all_note_work` are both outside the lock and there is a
+  task per request, so two undos claim two indices and apply them in either
+  order - and `Undo::PlaceSnippet` carries *absolute* placement, so two undos can
+  leave a take where one undo would have. Worse: when `apply_undo` answers `None`
+  the cursor is restored with a blind `at = index + 1`, overwriting a claim
+  another task made, re-exposing a step whose inverse has already been written
+  back. The next undo then applies a redo. **That is the class of bug `54af8b63`
+  set out to fix, reintroduced in the failure path.** An async mutex across the
+  whole sequence, and a compare-and-set rather than a blind write.
+
+- [ ] **A note edit is an unserialised read-modify-write of the whole `.lmid`.**
+  `run_note_work` opens the file, computes a rewrite and writes it back with
+  nothing holding the recording. A drag followed by a velocity nudge - or an edit
+  racing an undo that carries note work - both read one snapshot and the second
+  write loses the first, while `edit_notes` has already answered true and pushed
+  an undo step describing a change the file no longer carries, so undoing it
+  removes notes that were never added. Serialise per `RecordingId`. A revision
+  carried on the request would also do it but changes the wire, and the draw
+  gesture is being built on that request right now.
+
+- [ ] **`Take::edited` accepts a zero-length note and makes one that never
+  ends.** The strike and the release land on one frame and the release sorts
+  first, so the re-read leaves the note open to the end of the take. The browser
+  clamps to `MIN_LEN`; the server validates `add` not at all. Same shape for a
+  pitch above 127, which `edited` masks when writing while the undo step keeps
+  the unmasked value, so its `key()` matches nothing coming back. A creation
+  gesture is landing, which makes an unvalidated `add` more reachable, not less.
+
+- [ ] **`EditNotes` answers `Empty` whether or not the edit was taken.**
+  `web.rs` drops the `bool` that `edit_notes` returns, so a refusal - a take
+  still recording, a part out of range, a file that would not read - is
+  indistinguishable from success and the roll goes on drawing the optimistic
+  result. The existing test calls `SharedState::edit_notes` directly and cannot
+  see it. **Unclaimed, and deliberately held**: the fix changes what the request
+  answers, and the note-draw gesture is being built on that request. It is worth
+  one round of wire churn, not two, so this waits for the roll to land and then
+  goes in with whatever else the reply should carry.
+
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
+
+- **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
+  next pass does not have to rediscover its own edges. The pass covered the MIDI
+  recording and playback path, the piano roll, undo, and the request handlers,
+  and produced the two groups above. It left:
+
+  - `plugins/pitch.rs` and `plugins/shift.rs`, 1,374 new lines, scanned for
+    panicking operations only - the indexing is bounded and the float casts
+    saturate. **The DSP itself is unreviewed**: whether the shift tracks pitch,
+    whether the window locking is right, whether `OCTAVE_MARGIN` is well chosen.
+    That is a listening job as much as a reading one.
+  - `sweep/src/colours.rs` and `tools/src/main.rs`, not read at all.
+  - The component and stylesheet extraction run - `readout.rs`, `raw.rs`,
+    `inline_toggle`, `toolbar`, `clock`, `_glyphs.scss` - checked for selector
+    contracts on the piano-roll surface only. **Whether every `data-test` an
+    older browser test depends on still lands where the extraction left it was
+    not verified.** The cheap gate is `cargo test -p web` for the l10n pair,
+    which needs no browser, then `cargo test -p e2e -- --last-session`.
 
 - **The browser died mid-suite once, and two tests were blamed for it.** Seen
   2026-09-05 on the fourth full run of the day, the three before it green on the
