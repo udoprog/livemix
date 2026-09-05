@@ -36,20 +36,86 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
-**The thirteen that stood here landed 2026-09-03, and the button audit's last
-four items landed the same day** alongside the row/col layout primitive,
-`EntityTable`, `FilterBar` and `Banner` (`UI_COMPONENTS.md`). The adoption wave
-that followed landed the same day too: nine families converted in parallel,
-`display: flex` down from 117 rules to 59 and `_flow.scss`'s `.rows`/`.columns`
-retired, with what stayed bespoke and why recorded in `UI_COMPONENTS.md` §4.
-
 ### Surface
 
-- [ ] **§5.7's `clickable`-span audit stops at `dcas.rs`.** The only item of
-  `UI_COMPONENTS.md` §5 that never landed, and it is recorded nowhere but in
-  that document's header note. A span with `class="clickable"`, `role="button"`
-  and a hand-rolled `onkeydown={press()}` is `Toggle`/`InlineToggle` written out
-  longhand; `dcas.rs` was converted and the rest of the sites were not.
+- [ ] **Two `clickable` spans are left of §5.7's audit**, checked 2026-09-05:
+  `toolbar.rs`'s windows button (`toolbar-windows`) and `strip.rs`'s gain
+  readout (`position`). A span with `class="clickable"`, `role="button"` and a
+  hand-rolled `onkeydown={press()}` is `Toggle`/`InlineToggle` written out
+  longhand. The rest of the sweep landed as `eda57872`; this is the tail, and it
+  is recorded nowhere but `UI_COMPONENTS.md` §5's header note.
+
+### Voice
+
+- [ ] **A voice changer: one plugin, a preset per voice.** Asked for by the user
+  2026-09-05, with `~/repo/AndroidMic/RustApp/src/audio/postprocessing.rs` named
+  as a source of worked implementations. **One `PluginKind::Voice`, not one kind
+  per voice** — the ask is *toggle between voices*, and a `Unit::Choice`
+  parameter is how this desk already spells a toggle between characters
+  (`generator::WAVEFORMS`). The chain rail then shows one slot whose character
+  changes, rather than seven slots of which six are bypassed.
+
+  **The voices**, each a preset over the same machinery rather than its own code
+  path. Ratios are the reference's, which are worth keeping because somebody
+  tuned them by ear:
+
+  | voice | what it is | reference |
+  |---|---|---|
+  | Chipmunk | pitch × 1.5 | `post_apply_pitch_shift(.., 1.5, 1.0)` |
+  | Giant | pitch × 0.75 | `post_apply_pitch_shift(.., 0.75, 1.0)` |
+  | Demon | pitch × 0.8 blended under the dry at 0.65 — the beating is the growl | `post_apply_pitch_shift(.., 0.8, 0.65)` |
+  | Robot | ring/vocoder against a fixed carrier | `post_apply_vocoder(.., 4, 120.0, 2.8, 0.9)` |
+  | Radio | bandpass about 1.2 kHz, Q 1.5, driven into clip | `post_apply_walkie_talkie(.., 1200.0, 1.5, 5.0, 1.0)` |
+  | Underwater | phaser, 1.5 Hz over 150–1200 Hz | `post_apply_phaser(.., 1.5, 150.0, 1200.0, 0.6, 0.7)` |
+  | Alien | flanger — a modulated short delay with feedback | `post_apply_flanger` |
+
+  **The reference's `Robot` preset is marked as not sounding great by its own
+  author**, in a comment. Take the structure, not the verdict: a 4-band vocoder
+  driven by a 120 Hz sawtooth is a thin robot, and either more bands or a plain
+  ring modulator is likely to sound better. Try both and keep the one that does.
+
+  - [ ] `api::PluginKind::Voice` — variant, `ALL`, `short`, `label`, `tag`.
+  - [ ] `dsp::descriptor` — a `VOICE` descriptor and a `pub mod voice` of
+        parameter indices, `AUDIO_ONLY` in and `MAIN_ONLY` out. Parameters:
+        `voice` (`ParamDesc::choice`), `amount` (percent, what the voice's own
+        character control is bound to), `mix` (percent), `output.gain` (dB).
+  - [ ] `crates/livemix/src/plugins/voice.rs` — the processor.
+  - [ ] `plugins::instantiate` and `mod voice`.
+  - [ ] The editor: an arm in `Plugins::editor` that hides the parameters a
+        voice does not use, the way the generator's arm hides `FREQ` on a noise
+        waveform. `amount` means a different thing per voice, so its label comes
+        from the voice rather than from the key.
+  - [ ] `en-US.ftl`: the plugin's name, the parameter labels, the voice names.
+  - [ ] An e2e that adds a Voice, switches the voice, and reads the switch back
+        after a reload.
+
+  **Building blocks, and what is already here.** Filtering is
+  `dsp::biquad` — `Coeffs::band`, `low_pass`, `high_pass`, and `Biquad::process`
+  — and nothing new is needed for Radio or the vocoder's band split. What is
+  *not* here:
+
+  - **A pitch shifter.** `plugins::delay_line::Delay` is an integer delay that
+    crossfades when it is retargeted; a shifter needs a fractional read at a
+    phase that moves every sample. Port the reference's: a ring buffer, two taps
+    a half-window apart, linear interpolation, triangle envelopes crossfading
+    between them. Cheap, and the artefacts are the well-known ones.
+  - **An LFO and an all-pass chain** for Underwater, and a **modulated
+    fractional delay** for Alien. Both are small and neither has a home yet.
+
+  **The realtime constraint that will bite.** `Plugin::reconfigure` runs on the
+  audio thread (`Slot::advance` calls it), so the shifter's ring buffer and the
+  flanger's delay must be sized **once**, for the longest window at
+  `delay_line::MAX_RATE`, and never resized when a voice or a rate changes — the
+  window then moves *within* a buffer that is already long enough. `reverb.rs`
+  does exactly this and has a test saying so
+  (`delay_memory_is_provisioned_once_and_reused_across_varying_block_lengths`);
+  write the equivalent one here.
+
+  **Switching a voice must not click.** Every voice is a different signal path,
+  so the switch is a crossfade rather than a splice. `GainSmoother` is what the
+  chain already uses to fade a slot in and out; the cheapest honest answer is to
+  fade the wet path down, swap, and fade it back up. Decide this before writing
+  the processor, not after.
 
 ## New tasks
 
@@ -106,11 +172,7 @@ or opens a group for it. An entry sits here only until it has been read.
 None of these is work. Each is a question that has to be answered before the
 work under it means anything.
 
-**Empty as of 2026-09-03.** The four that stood here were put to the user and
-answered: an address naming nothing is marked in the warning colour, a titlebar
-you would join lights up, a hint inside a filter bar stays at the smaller size,
-and a controller speaks **one protocol** - which is settled and written into
-`AGENTS.md`, not a question.
+**Empty as of 2026-09-03.** What was answered is in `AGENTS.md`.
 
 ## Operational - the user's to settle
 
@@ -126,12 +188,18 @@ and a controller speaks **one protocol** - which is settled and written into
   wider one: `api::ChainPorts` is a mask **per side**, so inputs carry the
   switch too, every input a plugin declares is keyable (`api::PluginKey`
   replacing the one sidechain column a plugin used to have) and stands on the
-  routing window's
-  destination axis, and the in-chain switch is on every line an effect puts on
-  either axis. See the plugin-ports section of `AGENTS.md`. **What to do with
-  the branch is the user's call**; the two are not mergeable side by side, and
-  the one thing in it worth reading before it is dropped is the check-classes
-  fix, which main does not have.
+  routing window's destination axis, and the in-chain switch is on every line an
+  effect puts on either axis. See the plugin-ports section of `AGENTS.md`.
+
+  **Nothing in it is left to salvage**: the check-classes fix, which was the one
+  reason to read the branch before dropping it, landed on main in `3cf9d0f0`.
+  So this is a plain delete whenever the user wants it, and the only worktree
+  left — the other thirteen were pruned 2026-09-05, every one of them landed or
+  superseded:
+
+      rm -rf .claude/worktrees/agent-a4dfc04f635dbc427
+      git worktree prune
+      git branch -D worktree-agent-a4dfc04f635dbc427
 
 - **Two of the user's own branches want deleting**, decided 2026-09-03. Neither
   is merged and neither is wanted: `worktree-cut-tool` is the earlier draft of
