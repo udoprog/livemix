@@ -61,6 +61,20 @@
     }
 }
 
+// An `<inline-toggle>` standing in the toolbar's own row, where every glyph is
+// 1.1em and a press must take no more room than the glyph it replaced. The class
+// outranks both elements, which is what lets the height be said once here rather
+// than fought over between `toolbar icon` and `inline-toggle icon`.
+.toolbar-glyph {
+    height: 1.1em;
+    aspect-ratio: 1;
+    opacity: 1;
+
+    icon {
+        height: 100%;
+    }
+}
+
 .out-tap-glyph {
     height: 1em;
 }

@@ -10,8 +10,8 @@ parallel, taking `display: flex` from 117 rules to 59 and `gap:` from 153 to 113
 untouched, matching §7.
 §5's ranked list is mostly done: `EntityTable` covers every table but `inspector`'s
 `.data-table` sibling; `FilterBar` and `Banner` cover every site named; §5.6–5.9's
-small fixes landed too. Not done: §5.7's wider `clickable`-span audit beyond
-`dcas.rs`. §§9-11 were added later, after the standing-choice wave, the strip
+small fixes landed too. §5.7's `clickable`-span audit is finished — see the
+section for what each site became and the one that was left. §§9-11 were added later, after the standing-choice wave, the strip
 width work and a review of what their CSS had introduced; each says what it
 found rather than proposing anything. Built from a
 full inventory of `crates/web/src` (120 files, 67k lines) and `crates/web/style` (39
@@ -421,16 +421,35 @@ doc comment (`:30-33`) already names the duplication in prose without fixing
 it. Small, contained — a shared private helper in one of the two files, or a
 tiny new `reset_button()` both call.
 
-### 5.7 Ad hoc `clickable` spans — 14 sites, case by case
-`class="… clickable"` reimplements what `Block`/`Toggle`/`MenuItem` already
+### 5.7 Ad hoc `clickable` spans — done
+`class="… clickable"` reimplemented what `Block`/`Toggle`/`MenuItem` already
 provide, at 14 distinct sites (`transport.rs`, `meter.rs`, `channel.rs`,
 `clock.rs`, `dcas.rs` ×2, `config.rs`, `tracks/transport.rs`,
 `session_selector.rs`, `toolbar.rs` ×3, `strip.rs`, `language_selector.rs`).
-Not uniform enough for one mechanical fix — some are already `<Toggle
-class="clickable">` (redundant decoration, safe to drop the class), others
-(`strip.rs:2475`'s `<readout class="clickable" onclick=…>`) are a real
-click target's *entire* accessibility story and need an actual component
-underneath, not just a class removal. Audit individually.
+Never one mechanical fix; audited individually, and this is where each landed.
+
+**Two shapes accounted for most of them, and each got a component.**
+
+- **A readout you press** — the gain and the peak sit in one column on every
+  strip, and the transport clock is a third. All three spelled `clickable`,
+  `role="button"`, `tabindex="0"` and `onkeydown={press()}` out separately, which
+  is a press's whole accessibility story written from memory three times.
+  `PressReadout` (`components/readout.rs`) is the element they already were, made
+  pressable — a specialization in the way `Switch` is one, not a fourth
+  primitive.
+- **An icon in the toolbar that opens a menu** — the windows button and the
+  error triangle. Both are now `InlineToggle`, which grew an `expanded` prop:
+  a press that opens a menu says `aria-expanded` and `aria-haspopup`, not
+  `aria-pressed`. `.toolbar-glyph` keeps them at the 1.1em every other glyph in
+  that row is, so the bar is pixel-identical.
+
+**What was left, and why.** `channel.rs` and `layout_editor.rs` and
+`choice_bar.rs` already hold the protocol *inside a component*, behind a prop —
+that is the pattern done right, not a finding. `clock.rs`'s `<span
+class="toolbar-item clickable">` is the one real one left: it is a toolbar menu
+opener like the two above, but it carries text rather than a glyph, so
+`InlineToggle` would change both the element and the `toolbar-item` styling. It
+wants either a text variant or a restyle, and it is filed rather than forced.
 
 ### 5.8 `dcas.rs` assignment rows → `MenuItem`
 `components/dcas.rs:91,170` hand-build a pressable row

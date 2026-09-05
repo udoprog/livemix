@@ -51,20 +51,21 @@ it.
   port's chain runs can still reach a bus that is summed later in the same
   cycle, or whether it lands a cycle late.
 
-### Surface
-
-- [ ] **Two `clickable` spans are left of §5.7's audit**, checked 2026-09-05:
-  `toolbar.rs`'s windows button (`toolbar-windows`) and `strip.rs`'s gain
-  readout (`position`). A span with `class="clickable"`, `role="button"` and a
-  hand-rolled `onkeydown={press()}` is `Toggle`/`InlineToggle` written out
-  longhand. The rest of the sweep landed as `eda57872`; this is the tail, and it
-  is recorded nowhere but `UI_COMPONENTS.md` §5's header note.
-
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
+
+- **`clock.rs`'s toolbar clock is the last hand-rolled press**, found finishing
+  §5.7's audit 2026-09-05. It is a `<span class="toolbar-item clickable">` with
+  `role`, `tabindex`, `aria-haspopup`, `aria-expanded` and `onkeydown={press()}`
+  written out - a toolbar menu opener, exactly like the windows button and the
+  error triangle beside it, which are now `InlineToggle` with `expanded`. It was
+  left because it carries *text* rather than a glyph, so `InlineToggle` would
+  change both the element and what `.toolbar-item` styles. It wants a text
+  variant of the same press, or a restyle that lets the existing one carry a
+  word.
 
 ## Open decisions - the user's, not a worker's
 

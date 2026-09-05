@@ -12,9 +12,10 @@ use yew::prelude::*;
 use crate::components::ballistics::{
     Attack, Ballistics, FrameClock, PeakHold, PeakMarker, Release,
 };
+use crate::components::PressReadout;
 use crate::ctx::link_ctx;
 use crate::stored::is_default;
-use crate::ui::{press, said};
+use crate::ui::said;
 use crate::{GlobalSamples, gain};
 
 /// The full travel of a meter, in the knob units [`gain::from_gain`] produces.
@@ -771,17 +772,14 @@ impl Component for PeakReadout {
         let band = peak_band(gain::db(gain), self.core.config.headroom);
 
         html! {
-            <readout
-                class={classes!("clickable", band, ctx.props().class.clone())}
-                data-test="peak"
+            <PressReadout
+                class={classes!(band, ctx.props().class.clone())}
+                test="peak"
                 title={ctx.props().title.clone()}
-                role="button"
-                tabindex="0"
-                onclick={&self.onclick}
-                onkeydown={press()}
+                onclick={self.onclick.clone()}
             >
                 {gain::to_db(gain).to_string()}
-            </readout>
+            </PressReadout>
         }
     }
 }

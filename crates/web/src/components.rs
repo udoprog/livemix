@@ -194,6 +194,9 @@ pub(crate) use self::text_input::TextInput;
 mod reset_button;
 pub(crate) use self::reset_button::reset_button;
 
+mod readout;
+pub(crate) use self::readout::PressReadout;
+
 mod grid_menu;
 pub(crate) use self::grid_menu::GridMenu;
 

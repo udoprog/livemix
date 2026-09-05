@@ -11,7 +11,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, InlineToggle, Landing, Meter,
-    MixView, MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
+    MixView, MixViewId, PeakReadout, PluginPicker, PressReadout, Readout, Rotary, SampleSource,
+    Scale, Slider,
     StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates, StripWidget, TapSelect,
     TemplateView, block_row, channel_name, col_with, menu_row_middle, name_length,
 };
@@ -22,7 +23,7 @@ use crate::l10n::{L10n, args};
 use crate::state::{BusInput, Change, Fader, Listener};
 use crate::ui::{
     Carry, ContextMenu, Help, MenuItem, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter,
-    RoutingKind, RoutingSignal, RulesFilter, WindowKind, press,
+    RoutingKind, RoutingSignal, RulesFilter, WindowKind,
 };
 use crate::wheel::Notch;
 
@@ -2544,17 +2545,13 @@ impl Component for Strip {
         let readouts = (look.fader.is_some() && !look.midi).then(|| {
             html! {
                 <column class="gap-none" data-test="readouts">
-                    <readout
-                        class="clickable"
-                        data-test="position"
-                        role="button"
-                        tabindex="0"
+                    <PressReadout
+                        test="position"
                         title={self.l10n.text("strip-gain-unity")}
                         onclick={unary_gain}
-                        onkeydown={press()}
                     >
                         {gain_display}
-                    </readout>
+                    </PressReadout>
 
                     <PeakReadout
                         sample_source={target.sample()}

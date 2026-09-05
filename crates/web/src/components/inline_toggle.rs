@@ -12,6 +12,12 @@ pub(crate) struct Props {
     pub(crate) class: Classes,
     #[prop_or_default]
     pub(crate) pressed: Option<bool>,
+    /// **Whether the menu this opens is up.** A press that opens a menu is not a
+    /// press that says whether something is on, so it says `aria-expanded` and
+    /// not `aria-pressed`, and says `aria-haspopup` beside it -- a reader that
+    /// is told a menu will open does not read the press as an action taken.
+    #[prop_or_default]
+    pub(crate) expanded: Option<bool>,
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
     #[prop_or_default]
@@ -48,6 +54,8 @@ pub(crate) fn inline_toggle(props: &Props) -> Html {
             aria-disabled={props.aria_disabled.then(|| said(true))}
             title={props.title.clone()}
             aria-pressed={props.pressed.map(said)}
+            aria-haspopup={props.expanded.map(|_| AttrValue::from("menu"))}
+            aria-expanded={props.expanded.map(said)}
             onclick={props.onclick.clone().filter(|_| live)}
             onkeydown={live.then(press)}
         >

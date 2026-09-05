@@ -11,12 +11,12 @@ use crate::l10n::{L10n, Locale, args};
 use crate::state::use_changes;
 use crate::ui::{
     ContextMenu, ErrorBox, LanguageSelector, MenuItem, OpenWindows, RoutingFilter, RulesFilter,
-    SessionSelector, WindowKind, press,
+    SessionSelector, WindowKind,
 };
 
 use super::{
-    Band, ClearSolo, ClockStatus, ColorInput, Confirm, FIRST_VIEW, Load, MixView, MixViewId,
-    SurfaceId, SurfaceView, Swatch, Toggle, TransportBar,
+    Band, ClearSolo, ClockStatus, ColorInput, Confirm, FIRST_VIEW, InlineToggle, Load, MixView,
+    MixViewId, SurfaceId, SurfaceView, Swatch, Toggle, TransportBar,
 };
 
 use crate::Global;
@@ -1154,17 +1154,15 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 if status.shows(StatusItem::Connection) {
                     <span class="text">{"/"}</span>
                 }
-                <icon
-                    ref={anchor.clone()}
-                    name="exclamation-triangle" class="danger clickable"
+                <InlineToggle
+                    node_ref={anchor.clone()}
+                    class="toolbar-glyph"
                     title={l10n.text(error.message.key())}
-                    role="button"
-                    tabindex="0"
-                    aria-haspopup="menu"
-                    aria-expanded={(*open).to_string()}
+                    expanded={*open}
                     onclick={on_open}
-                    onkeydown={press()}
-                />
+                >
+                    <icon name="exclamation-triangle" class="danger" />
+                </InlineToggle>
                 if *open {
                     <ContextMenu
                         icon="exclamation-triangle"
@@ -1190,18 +1188,16 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 )}
                 shortcuts={true}
             />
-            <icon
-                ref={windows_anchor.clone()}
-                name="bars-3" class="clickable"
+            <InlineToggle
+                node_ref={windows_anchor.clone()}
+                class="toolbar-glyph"
                 title={l10n.text("windows-open")}
-                data-test="toolbar-windows"
-                role="button"
-                tabindex="0"
-                aria-haspopup="menu"
-                aria-expanded={(*windows_open).to_string()}
+                test="toolbar-windows"
+                expanded={*windows_open}
                 onclick={on_windows}
-                onkeydown={press()}
-            />
+            >
+                <icon name="bars-3" />
+            </InlineToggle>
             if *windows_open {
                 <ContextMenu
                     icon={menu_icon}

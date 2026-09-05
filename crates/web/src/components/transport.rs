@@ -7,11 +7,11 @@ use yew::prelude::*;
 use api::TransportCommand;
 
 use crate::Global;
-use crate::components::{Block, ControlAddress, GridMenu, block_row};
+use crate::components::{Block, ControlAddress, GridMenu, PressReadout, block_row};
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 use crate::state::{GlobalSamples, Listener};
-use crate::ui::{is_typing, press};
+use crate::ui::is_typing;
 
 /// Seconds as `h:mm:ss.mmm`.
 pub(crate) fn timecode(seconds: f64) -> String {
@@ -471,18 +471,15 @@ impl TransportBar {
 
         let Some(draft) = self.editing.clone() else {
             return html! {
-                <readout
-                    class="transport-clock clickable"
-                    data-test="transport-clock"
+                <PressReadout
+                    class="transport-clock"
+                    test="transport-clock"
                     title={self.l10n.text("transport-clock-hint")}
-                    role="button"
-                    tabindex="0"
                     onclick={self.presses.edit.clone()}
-                    onkeydown={press()}
                     oncontextmenu={self.presses.grid_menu.clone()}
                 >
                     {timecode(seconds)}
-                </readout>
+                </PressReadout>
             };
         };
 
