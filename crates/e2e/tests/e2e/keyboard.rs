@@ -27,8 +27,24 @@ const SETTINGS_TAB: &str = "settings-tab";
 const AUDIO_PAGE: &str = "audio";
 const ENABLED: &str = "[data-test='virtual-instrument-enabled']";
 
-/// Turn the instrument on and leave the keyboard window up.
-async fn open_keyboard(driver: &TestDriver) -> Result<()> {
+/// The routing window, the ghost that mints a destination, and the two kinds of
+/// crossing an input port can stand at. Named here rather than shared with
+/// `routing.rs` because what is asked of them is the instrument's, not the
+/// matrix's.
+const ROUTING_ENTRY: &str = "toolbar-routing";
+const MATRIX: &str = "[data-test='routing-matrix']";
+const ADD_TO: &str = "[data-test='routing-add-to']";
+const ADD_MENU_MIDI: &str = "[data-test='routing-add-midi']";
+const ADD_MENU_MIDI_BUS: &str = "[data-test='routing-add-midi-bus']";
+const DIRECT_CELL: &str = "[data-test='routing-direct-cell'] .link-toggle";
+const DIRECT_ON: &str = "[data-test='routing-direct-cell'] .link-toggle.on";
+const SEND_CELL: &str = "[data-test='routing-send-cell'] .link-toggle";
+const SEND_ON: &str = "[data-test='routing-send-cell'] .link-toggle.on";
+const FROM_PORT_HEAD: &str =
+    "[data-test='routing-head'][data-axis='from'][data-kind='port'] run-name";
+
+/// Turn the instrument on, from the settings page that owns the switch.
+async fn enable_instrument(driver: &TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
     driver.open_window(SETTINGS_ENTRY).await?;
@@ -38,6 +54,13 @@ async fn open_keyboard(driver: &TestDriver) -> Result<()> {
     if !driver.find_one_by(ENABLED).await?.pressed().await? {
         driver.press_nth(ENABLED, 0).await?;
     }
+
+    Ok(())
+}
+
+/// Turn the instrument on and leave the keyboard window up.
+async fn open_keyboard(driver: &TestDriver) -> Result<()> {
+    enable_instrument(driver).await?;
 
     driver.open_window(KEYBOARD_ENTRY).await?;
     driver.wait_count(KEYBOARD_WINDOW, 1).await?;
@@ -138,6 +161,56 @@ pub async fn a_typed_letter_reaches_the_keys(
     driver.find_one_by(KEYS).await?.send_keys("x").await?;
 
     driver.wait_texts(OCTAVE, ["C4"]).await?;
+
+    Ok(())
+}
+
+/// **The instrument's port is an ordinary MIDI input on the matrix**, and both
+/// of the crossings an input port stands at are offered on it: straight into a
+/// MIDI output port, and as a send into a MIDI bus. The device is a port, so
+/// nothing about the routing model knows it is a fake one - and a matrix that
+/// drew the instrument and offered it nothing would be a device the desk could
+/// not use.
+///
+/// The two destinations are made here rather than assumed, because a desk with
+/// no MIDI anything on it voids every crossing on the signal rule, which reads
+/// exactly like an instrument that attaches to nothing.
+#[tracing::instrument(skip_all)]
+pub async fn the_instrument_crosses_a_midi_bus_and_a_midi_output(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    enable_instrument(driver).await?;
+
+    driver.open_window(ROUTING_ENTRY).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver
+        .wait_texts(FROM_PORT_HEAD, ["Virtual Instrument"])
+        .await?;
+
+    driver.wait_count(DIRECT_CELL, 0).await?;
+    driver.wait_count(SEND_CELL, 0).await?;
+
+    driver.find_one_by(ADD_TO).await?.click().await?;
+    driver.wait_count(ADD_MENU_MIDI, 1).await?;
+    driver.find_one_by(ADD_MENU_MIDI).await?.click().await?;
+    driver.wait_count(ADD_MENU_MIDI, 0).await?;
+
+    driver.wait_count(DIRECT_CELL, 1).await?;
+
+    driver.find_one_by(ADD_TO).await?.click().await?;
+    driver.wait_count(ADD_MENU_MIDI_BUS, 1).await?;
+    driver.find_one_by(ADD_MENU_MIDI_BUS).await?.click().await?;
+    driver.wait_count(ADD_MENU_MIDI_BUS, 0).await?;
+
+    driver.wait_count(SEND_CELL, 1).await?;
+
+    driver.press_nth(DIRECT_CELL, 0).await?;
+    driver.wait_count(DIRECT_ON, 1).await?;
+
+    driver.press_nth(SEND_CELL, 0).await?;
+    driver.wait_count(SEND_ON, 1).await?;
 
     Ok(())
 }

@@ -391,6 +391,7 @@ e2e::harness! {
         a_key_reads_held_for_as_long_as_it_is_held,
         raising_the_octave_moves_the_keys_and_drops_what_was_held,
         a_typed_letter_reaches_the_keys,
+        the_instrument_crosses_a_midi_bus_and_a_midi_output,
         the_keyboard_says_so_when_the_instrument_is_off,
     },
     language::{
