@@ -324,8 +324,8 @@ impl Component for Slider {
 
         let at = share(self.knob.get());
 
-        let detent = (props.detent > props.min && props.detent < props.max)
-            .then(|| share(props.detent));
+        let detent =
+            (props.detent > props.min && props.detent < props.max).then(|| share(props.detent));
 
         html! {
             <slider

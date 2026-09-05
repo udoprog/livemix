@@ -221,8 +221,16 @@ struct Rows {
 }
 
 async fn rows(driver: &TestDriver) -> Result<Rows> {
-    let fader = px(&driver.find_one_by(BUS_FADER_ROW).await?.css("height").await?);
-    let fill = px(&driver.find_one_by(BUS_FILL_ROW).await?.css("height").await?);
+    let fader = px(&driver
+        .find_one_by(BUS_FADER_ROW)
+        .await?
+        .css("height")
+        .await?);
+    let fill = px(&driver
+        .find_one_by(BUS_FILL_ROW)
+        .await?
+        .css("height")
+        .await?);
     Ok(Rows { fader, fill })
 }
 

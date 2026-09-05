@@ -573,7 +573,6 @@ const EFFECT_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data
 /// by being a different element. See `Routing::slot`.
 const SLOT: &str = "[data-test='routing-line'][data-kind='effect'] run-band.effect";
 
-
 /// **A plugin's port is metered like any other port**, along the foot of the
 /// band on a row and down its side on a column.
 const EFFECT_METER_LINE: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \

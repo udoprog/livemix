@@ -10,9 +10,9 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, InlineToggle, Landing, Meter,
-    MixView, MixViewId, PeakReadout, PluginPicker, PressReadout, Readout, Rotary, SampleSource,
-    Fader, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
+    Block, Channel, ConfigTarget, Confirm, ControlAddress, Fader, Feeding, InlineToggle, Landing,
+    Meter, MixView, MixViewId, PeakReadout, PluginPicker, PressReadout, Readout, Rotary,
+    SampleSource, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
     StripWidget, TapSelect, TemplateView, block_row, channel_name, col_with, menu_row_middle,
     name_length,
 };

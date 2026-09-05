@@ -318,15 +318,18 @@ pub async fn a_press_on_the_track_takes_the_knob_to_the_pointer(
     slider.click_by(reach, 0).await?;
 
     driver
-        .wait_until("a press at the right hand end to take the top", async || {
-            let at = driver
-                .find_one_by(RATIO_SLIDER)
-                .await?
-                .attr("aria-valuenow")
-                .await?;
+        .wait_until(
+            "a press at the right hand end to take the top",
+            async || {
+                let at = driver
+                    .find_one_by(RATIO_SLIDER)
+                    .await?
+                    .attr("aria-valuenow")
+                    .await?;
 
-            Ok(at.parse::<i64>()? == max)
-        })
+                Ok(at.parse::<i64>()? == max)
+            },
+        )
         .await?;
 
     // Moved off its default, the slider marks where home was.
@@ -344,15 +347,18 @@ pub async fn a_press_on_the_track_takes_the_knob_to_the_pointer(
         .await?;
 
     driver
-        .wait_until("a press at the left hand end to take the bottom", async || {
-            let at = driver
-                .find_one_by(RATIO_SLIDER)
-                .await?
-                .attr("aria-valuenow")
-                .await?;
+        .wait_until(
+            "a press at the left hand end to take the bottom",
+            async || {
+                let at = driver
+                    .find_one_by(RATIO_SLIDER)
+                    .await?
+                    .attr("aria-valuenow")
+                    .await?;
 
-            Ok(at.parse::<i64>()? == min)
-        })
+                Ok(at.parse::<i64>()? == min)
+            },
+        )
         .await?;
 
     // A press in the middle stands in the middle, rather than stepping one
