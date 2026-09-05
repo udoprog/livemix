@@ -2158,10 +2158,12 @@ impl Component for Tracks {
             Msg::Released => {
                 if self.note_drag.is_some() {
                     self.note_band = None;
+                    self.note_box = None;
                     return self.drop_notes();
                 }
 
                 if self.note_band.take().is_some() {
+                    self.note_box = None;
                     return true;
                 }
 

@@ -383,8 +383,45 @@ impl Tracks {
         true
     }
 
-    /// **Let a note drag go**, sending what it did as one edit and picking the
-    /// notes it made, so a second drag carries on from where the first stopped.
+    /// **The notes of the take being edited that are picked**, as the desk
+    /// holds them. Every gesture that changes anything is a removal of exactly
+    /// these, so it is one question with one answer.
+    fn picked_notes(&self) -> Option<(Roll, Vec<api::Note>)> {
+        let roll = self.roll.clone()?;
+        let notes = self.notes.get(&(roll.snippet, roll.part))?;
+
+        let picked = notes
+            .iter()
+            .filter(|note| roll.picked.contains(&note.key()))
+            .copied()
+            .collect::<Vec<_>>();
+
+        (!picked.is_empty()).then_some((roll, picked))
+    }
+
+    /// **Send one gesture's worth of notes**: the picked ones out, and the same
+    /// notes as `nudge` leaves them in. The notes it makes are picked, so a
+    /// second gesture carries on from where the first stopped.
+    fn send_nudge(&mut self, nudge: Nudge) -> bool {
+        let Some((roll, remove)) = self.picked_notes() else {
+            return false;
+        };
+
+        let add = remove
+            .iter()
+            .map(|note| nudge.applied(note))
+            .collect::<Vec<_>>();
+
+        self.roll = Some(Roll {
+            picked: Rc::new(add.iter().map(|note| note.key()).collect()),
+            ..roll.clone()
+        });
+
+        self.global.edit_notes(roll.snippet, roll.part, remove, add);
+        true
+    }
+
+    /// **Let a note drag go**, sending what it did as one edit.
     pub(crate) fn drop_notes(&mut self) -> bool {
         let Some(drag) = self.note_drag.take() else {
             return false;
@@ -394,58 +431,15 @@ impl Tracks {
             return true;
         }
 
-        let Some(roll) = self.roll.clone() else {
-            return true;
-        };
-
-        let Some(notes) = self.notes.get(&(drag.snippet, drag.part)) else {
-            return true;
-        };
-
-        let remove = notes
-            .iter()
-            .filter(|note| roll.picked.contains(&note.key()))
-            .copied()
-            .collect::<Vec<_>>();
-
-        if remove.is_empty() {
-            return true;
-        }
-
-        let add = remove
-            .iter()
-            .map(|note| drag.nudge.applied(note))
-            .collect::<Vec<_>>();
-
-        self.roll = Some(Roll {
-            picked: Rc::new(add.iter().map(|note| note.key()).collect()),
-            ..roll
-        });
-
-        self.global.edit_notes(drag.snippet, drag.part, remove, add);
-
+        self.send_nudge(drag.nudge);
         true
     }
 
-    /// Take every note out of the take being edited.
+    /// Take the picked notes out of the take being edited.
     pub(crate) fn remove_notes(&mut self) -> bool {
-        let Some(roll) = self.roll.clone() else {
+        let Some((roll, remove)) = self.picked_notes() else {
             return false;
         };
-
-        let Some(notes) = self.notes.get(&(roll.snippet, roll.part)) else {
-            return false;
-        };
-
-        let remove = notes
-            .iter()
-            .filter(|note| roll.picked.contains(&note.key()))
-            .copied()
-            .collect::<Vec<_>>();
-
-        if remove.is_empty() {
-            return false;
-        }
 
         self.global
             .edit_notes(roll.snippet, roll.part, remove, Vec::new());
@@ -462,34 +456,10 @@ impl Tracks {
     /// the route a menu and a keyboard reach velocity by; the drag is `alt` on
     /// the note itself, and the colour it is drawn in is how it is read back.
     pub(crate) fn nudge_velocity(&mut self, steps: i32) -> bool {
-        let Some(roll) = self.roll.clone() else {
-            return false;
-        };
-
-        let Some(notes) = self.notes.get(&(roll.snippet, roll.part)) else {
-            return false;
-        };
-
-        let nudge = Nudge {
+        self.send_nudge(Nudge {
             velocity: steps,
             ..Nudge::default()
-        };
-
-        let remove = notes
-            .iter()
-            .filter(|note| roll.picked.contains(&note.key()))
-            .copied()
-            .collect::<Vec<_>>();
-
-        if remove.is_empty() {
-            return false;
-        }
-
-        let add = remove.iter().map(|note| nudge.applied(note)).collect();
-
-        self.global.edit_notes(roll.snippet, roll.part, remove, add);
-
-        true
+        })
     }
 
     /// Pick every note of the take the roll is on.
