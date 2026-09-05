@@ -3690,23 +3690,57 @@ impl Style {
         /// The golden angle as a turn, in sixty-four bit fixed point: the step
         /// whose multiples are furthest from repeating.
         const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
-        /// Where the run starts, which is 199°.
-        const FIRST: f64 = 199.0 / 360.0;
+        /// Where the run starts, which is 199 degrees: the same teal it always
+        /// started on, now given as its distance along [`Style::BANDS`].
+        const FIRST: f64 = (23.0 + (199.0 - 130.0)) / Style::BAND_SPAN as f64;
 
         let turn = seed.wrapping_mul(GOLDEN);
 
         let turn = (turn >> 11) as f64 / (1u64 << 53) as f64;
 
-        Style::of_hue((FIRST + turn).fract() as f32 * 360.0)
+        Style::of_hue(Style::band_hue((FIRST + turn).fract()))
     }
+
+    /// The arcs of the wheel a band the desk chooses may sit in: everything
+    /// except a margin either side of the six hues it spells a meaning in - the
+    /// primary, danger, warning, success, record and solo, which between them
+    /// hold the reds, the yellows, the greens and the magentas. A seeded band
+    /// landing on one of those reads as a signal it is not. Starts and spans,
+    /// in degrees, in order and never overlapping.
+    pub const BANDS: [(f32, f32); 2] = [(73.0, 23.0), (130.0, 173.0)];
+
+    /// How much wheel [`Style::BANDS`] leaves, which is what a position is
+    /// measured along.
+    pub const BAND_SPAN: f32 = 196.0;
+
+    /// Place a position in `0.0..1.0` on the arcs [`Style::BANDS`] leaves.
+    fn band_hue(at: f64) -> f32 {
+        let mut left = at.rem_euclid(1.0) as f32 * Style::BAND_SPAN;
+        let mut hue = Style::BAND_END;
+
+        for (start, span) in Style::BANDS {
+            if left < span {
+                hue = start + left;
+                break;
+            }
+
+            left -= span;
+        }
+
+        hue
+    }
+
+    /// Where the last arc runs out, which is what a position past the end
+    /// answers rather than an index that is not there.
+    const BAND_END: f32 = 303.0;
 
     /// The band of one hue, at the saturation and lightness the desk draws
     /// every colour it chooses at, with the ink that reads on it.
     pub fn of_hue(hue: f32) -> Style {
-        /// How much colour is in a band. High enough that two neighbouring hues
-        /// are told apart at a glance, short of the point where a run of them
-        /// starts to glare.
-        const SATURATION: f32 = 0.72;
+        /// How much colour is in a band. Two neighbouring hues are still told
+        /// apart at a glance, and a wall of these no longer outshouts the mute,
+        /// solo and record beneath them, which is what a band is for.
+        const SATURATION: f32 = 0.45;
         /// How light. Chosen against the ink rather than for its own sake: dark
         /// text on this is legible at the size a strip's name is written.
         const LIGHTNESS: f32 = 0.68;
@@ -4112,7 +4146,7 @@ mod tests {
         for style in &styles {
             let (saturation, lightness) = hsl(style.color);
 
-            assert!((saturation - 0.72).abs() < 0.01, "{saturation}");
+            assert!((saturation - 0.45).abs() < 0.01, "{saturation}");
             assert!((lightness - 0.68).abs() < 0.01, "{lightness}");
 
             assert_eq!(style.text_color, Style::INK);
@@ -4123,6 +4157,57 @@ mod tests {
             for b in &styles[i + 1..] {
                 assert_ne!(a.color, b.color);
             }
+        }
+    }
+
+    /// **A band the desk chooses never lands where a meaning already lives.**
+    /// The arcs are read back as hues rather than trusted, because a span that
+    /// does not add up to `BAND_SPAN` would silently push every later band off
+    /// its arc and into a reserved one.
+    #[test]
+    fn a_seeded_band_keeps_off_the_reserved_arcs() {
+        fn hue(color: Color) -> f32 {
+            let (r, g, b) = (
+                color.red() as f32 / 255.0,
+                color.green() as f32 / 255.0,
+                color.blue() as f32 / 255.0,
+            );
+
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+            let chroma = max - min;
+
+            if chroma == 0.0 {
+                return 0.0;
+            }
+
+            let hue = if max == r {
+                (g - b) / chroma
+            } else if max == g {
+                (b - r) / chroma + 2.0
+            } else {
+                (r - g) / chroma + 4.0
+            };
+
+            (hue * 60.0).rem_euclid(360.0)
+        }
+
+        let span = Style::BANDS.iter().map(|&(_, span)| span).sum::<f32>();
+
+        assert!(
+            (span - Style::BAND_SPAN).abs() < 0.001,
+            "the arcs span {span} where BAND_SPAN says {}",
+            Style::BAND_SPAN
+        );
+
+        for seed in 0..4096u64 {
+            let drawn = hue(Style::seeded(seed).color);
+
+            let on = Style::BANDS
+                .iter()
+                .any(|&(start, span)| drawn >= start - 0.5 && drawn <= start + span + 0.5);
+
+            assert!(on, "{seed} came out at {drawn} degrees, off every arc");
         }
     }
 
