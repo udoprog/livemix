@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow, bail};
+use thirtyfour::common::capabilities::firefox::FirefoxPreferences;
 use thirtyfour::prelude::*;
 
 /// A browser this suite knows how to drive.
@@ -13,6 +14,18 @@ use thirtyfour::prelude::*;
 pub enum Engine {
     Firefox,
     Chrome,
+}
+
+/// Which desk `E2E_THEME` asks the browser to report, or `None` where it says
+/// nothing and the machine answers for itself. Nothing in the suite presses the
+/// theme setting, so without this every run is read in daylight and the dark
+/// desk is never looked at.
+fn forced_dark() -> Option<bool> {
+    match std::env::var("E2E_THEME").ok()?.as_str() {
+        "dark" => Some(true),
+        "light" => Some(false),
+        _ => None,
+    }
 }
 
 impl Engine {
@@ -46,6 +59,12 @@ impl Engine {
                     caps.add_arg("--headless")?;
                 }
 
+                if let Some(dark) = forced_dark() {
+                    let mut prefs = FirefoxPreferences::new();
+                    prefs.set("ui.systemUsesDarkTheme", i64::from(dark))?;
+                    caps.set_preferences(prefs)?;
+                }
+
                 Ok(caps.into())
             }
             Engine::Chrome => {
@@ -53,6 +72,10 @@ impl Engine {
 
                 if !headed {
                     caps.add_arg("--headless=new")?;
+                }
+
+                if forced_dark().is_some() {
+                    bail!("E2E_THEME is a Firefox preference and chrome has no answer for it");
                 }
 
                 Ok(caps.into())
