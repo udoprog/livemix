@@ -308,7 +308,11 @@ fader-thumb {
         left: 8.55%;
         right: 8.55%;
         border-radius: calc(var(--thumb-corner, 2px) * 0.45);
-        background: linear-gradient(to bottom, #f63d3d, #511010);
+        background: linear-gradient(
+            to bottom,
+            theme.gloss($fader-cap-color, -55%),
+            theme.gloss($fader-cap-color, -80%)
+        );
     }
 }
 
