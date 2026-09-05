@@ -1494,7 +1494,20 @@ impl<'a> SharedState<'a> {
     /// arrive together are two tasks, and a cursor written at the end let both
     /// of them read the same step and apply it twice - which for a note edit
     /// meant the same notes added a second time.
+    ///
+    /// **One press at a time, over `stepping`.** Moving the cursor under the
+    /// lock is not enough on its own: claiming a step, applying it, doing its
+    /// file work and writing the inverse back are four things, and a press
+    /// arriving in the middle of them reads a step whose inverse has not been
+    /// written yet. An undo and a redo together are the case that bites, since
+    /// the undo's claim moves the cursor onto the very step the redo reads, and
+    /// both then apply it. Nothing between the claim and the write-back means
+    /// anything unless the whole sequence is one press, so the lock is held
+    /// across all of it. It is taken by nothing the audio thread reaches, and
+    /// it is taken before `note_work`, never after.
     pub(crate) async fn undo(&self) -> bool {
+        let _held = self.inner.stepping.lock().await;
+
         let Some((index, step)) = ({
             let mut undo = self.inner.undo.lock();
 
@@ -1528,8 +1541,10 @@ impl<'a> SharedState<'a> {
     }
 
     /// Take one step forward, if one was given up. See [`SharedState::undo`]
-    /// for why this is `async`.
+    /// for why this is `async` and why one press runs at a time.
     pub(crate) async fn redo(&self) -> bool {
+        let _held = self.inner.stepping.lock().await;
+
         let Some((index, step)) = ({
             let mut undo = self.inner.undo.lock();
 
@@ -2758,9 +2773,11 @@ mod tests {
         }
     }
 
-    /// A lane with one empty MIDI take on it, on storage that reads slowly.
+    /// A lane with one MIDI take on it, holding `messages`, on storage that
+    /// reads slowly.
     fn take_on_slow_storage(
         state: &SharedState<'_>,
+        messages: &[(u64, &[u8])],
     ) -> (SnippetId, Arc<dyn Storage>, std::path::PathBuf) {
         let storage: Arc<dyn Storage> = Arc::new(Slow {
             inner: Memory::new(),
@@ -2782,7 +2799,12 @@ mod tests {
         state.name_recording(recording_id, midi::name(&stem));
 
         let path = midi::path(Path::new(DIRECTORY), &stem);
-        let writer = midi::create(&*storage, &path, RATE).expect("a take to write");
+        let mut writer = midi::create(&*storage, &path, RATE).expect("a take to write");
+
+        for &(frame, data) in messages {
+            writer.push(frame, 2, data).expect("a message to write");
+        }
+
         writer.finalize().expect("a take to finish");
 
         state.extend_take(recording_id, snippet_id, 480, false);
@@ -2801,7 +2823,7 @@ mod tests {
         let shared = crate::Shared::from_config(&config).expect("a desk");
         let state = shared.shared();
 
-        let (snippet_id, storage, path) = take_on_slow_storage(&state);
+        let (snippet_id, storage, path) = take_on_slow_storage(&state, &[]);
 
         let first = note(0, 120, 60, 100);
         let second = note(240, 120, 67, 90);
@@ -2823,6 +2845,120 @@ mod tests {
             take.notes(360),
             [first, second],
             "an edit that was answered yes is missing from the file"
+        );
+    }
+
+    /// **A press of undo and a press of redo that arrive together take one
+    /// step each, not the same step twice.** Moving the cursor under the lock
+    /// stops two undos claiming one step; it does not stop an undo and a redo,
+    /// because the undo's claim moves the cursor onto the step the redo then
+    /// reads and neither has written its inverse back yet. Both apply the same
+    /// step, so the notes it adds go in twice.
+    ///
+    /// The history is left with the cursor between two steps that both add a
+    /// note, so whichever press goes first collides on an add and the
+    /// duplicate shows.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn undo_and_redo_at_once_do_not_take_the_same_step() {
+        let config = crate::config::Config::new();
+        let shared = crate::Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let first = note(0, 120, 60, 100);
+        let second = note(240, 120, 67, 90);
+
+        let (snippet_id, storage, path) =
+            take_on_slow_storage(&state, &[(0, &[0x90, 60, 100]), (120, &[0x80, 60, 0])]);
+
+        let out = [first];
+        let back_in = [second];
+
+        assert!(
+            state.edit_notes(snippet_id, 0, &out, &[]).await,
+            "the note came out"
+        );
+
+        assert!(
+            state.edit_notes(snippet_id, 0, &[], &back_in).await,
+            "and another went in"
+        );
+
+        assert!(state.undo().await, "which is a step to take back");
+
+        let (undone, redone) = tokio::join!(state.undo(), state.redo());
+        assert!(undone && redone, "both presses were taken");
+
+        let take = midi::open(&*storage, &path).expect("a take to read");
+        let notes = take.notes(480);
+
+        let mut keys = notes.iter().map(|n| n.key()).collect::<Vec<_>>();
+        keys.sort();
+
+        let mut once = keys.clone();
+        once.dedup();
+
+        assert_eq!(
+            keys, once,
+            "one step was applied by both presses, so its notes went in twice"
+        );
+    }
+
+    /// **Two presses of undo that arrive together take their steps in the
+    /// order they claimed them.** Claiming is under the lock and applying is
+    /// not, so the second press can reach the tracks lock first and put the
+    /// take where the earlier step says rather than the later one. `Undo::
+    /// PlaceSnippet` carries an absolute `at`, so the loser of that race is
+    /// the one that decides where the take ends up: two undos leave it at 100
+    /// where it belongs at 0.
+    ///
+    /// The window is the few hundred nanoseconds between releasing the history
+    /// lock and taking the tracks lock, so this is a stress test rather than a
+    /// staged one. Measured before the fix at 39 wrong landings in 20,000
+    /// tries, which puts a green run at this count somewhere around one in
+    /// twenty thousand.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_undos_at_once_take_their_steps_in_order() {
+        let handle = tokio::runtime::Handle::current();
+        let mut wrong = Vec::new();
+
+        for _ in 0..5_000 {
+            let config = crate::config::Config::new();
+            let shared = crate::Shared::from_config(&config).expect("a desk");
+            let state = shared.shared();
+
+            let track_id = state
+                .add_track(None, api::Insertion::PostFader)
+                .expect("a lane");
+
+            let (recording_id, snippet_id) = state
+                .begin_recording(track_id, 0, RATE, api::Signal::Audio, 2, 0)
+                .expect("a take");
+
+            state.extend_take(recording_id, snippet_id, 480, false);
+
+            state.move_snippet(snippet_id, 100, None);
+            state.move_snippet(snippet_id, 200, None);
+
+            std::thread::scope(|scope| {
+                scope.spawn(|| handle.block_on(state.undo()));
+                scope.spawn(|| handle.block_on(state.undo()));
+            });
+
+            let at = state
+                .tracks()
+                .lock()
+                .values()
+                .find_map(|t| t.snippets.get(&snippet_id).map(|s| s.at));
+
+            if at != Some(0) {
+                wrong.push(at);
+            }
+        }
+
+        assert!(
+            wrong.is_empty(),
+            "two undos landed the take somewhere other than where the older \
+             step puts it: {wrong:?}"
         );
     }
 }
