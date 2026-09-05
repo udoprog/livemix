@@ -1,0 +1,18 @@
+@use 'variables' as *;
+
+.shortcuts-does {
+    font-family: $font-stack;
+    font-size: $text-sm;
+    color: $text-color;
+    overflow-wrap: anywhere;
+}
+
+.shortcuts-chord {
+    justify-self: end;
+    white-space: nowrap;
+    color: $heading-color;
+}
+
+.form.narrow .shortcuts-chord {
+    justify-self: start;
+}

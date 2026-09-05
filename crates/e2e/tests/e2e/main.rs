@@ -273,6 +273,7 @@ e2e::harness! {
         the_settings_pages_stand_open_when_there_is_room,
         an_opened_window_lands_in_the_centre_or_on_the_right,
         a_reset_forgets_where_a_window_was_put,
+        every_gesture_is_listed_and_a_search_narrows_it,
     },
     keys::{
         only_a_plugin_with_a_key_input_is_offered_one,

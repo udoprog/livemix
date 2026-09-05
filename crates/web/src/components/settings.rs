@@ -24,8 +24,9 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, Choice,
-    Confirm, EntityTable, Face, LayoutEditor, Note, Number, PageMenu, Select, StripLayout,
-    StripTemplate, Switch, TapSelect, TemplateView, TextInput, Toggle, form, include_current,
+    Confirm, EntityTable, Face, LayoutEditor, Note, Number, PageMenu, Select, Shortcuts,
+    StripLayout, StripTemplate, Switch, TapSelect, TemplateView, TextInput, Toggle, form,
+    include_current,
 };
 use wasm_bindgen::JsValue;
 
@@ -52,10 +53,11 @@ pub(crate) enum SettingsTab {
     Layout,
     Strips,
     Network,
+    Shortcuts,
 }
 
 impl SettingsTab {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Meters,
         Self::Analyzer,
         Self::Solo,
@@ -67,6 +69,7 @@ impl SettingsTab {
         Self::Startup,
         Self::Layout,
         Self::Strips,
+        Self::Shortcuts,
     ];
 
     /// The message this page is named by. A key rather than the name itself:
@@ -84,6 +87,7 @@ impl SettingsTab {
             Self::RetiredTakes => "retired-title",
             Self::Layout => "layout-title",
             Self::Strips => "strip-templates-title",
+            Self::Shortcuts => "shortcuts-title",
         }
     }
 
@@ -101,6 +105,7 @@ impl SettingsTab {
             Self::RetiredTakes => "retired",
             Self::Layout => "layout",
             Self::Strips => "strip-templates",
+            Self::Shortcuts => "shortcuts",
         }
     }
 
@@ -119,6 +124,7 @@ impl SettingsTab {
             Self::RetiredTakes => "trash",
             Self::Layout => "rectangle-group",
             Self::Strips => "view-columns",
+            Self::Shortcuts => "cursor-arrow-rays",
         }
     }
 }
@@ -985,6 +991,7 @@ impl Component for Settings {
             SettingsTab::RetiredTakes => self.retired_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
             SettingsTab::Strips => self.strip_templates_page(ctx),
+            SettingsTab::Shortcuts => html! { <Shortcuts narrow={self.narrow} /> },
         };
 
         html! {

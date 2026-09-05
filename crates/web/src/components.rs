@@ -248,6 +248,9 @@ pub(crate) use self::banner::Banner;
 mod filter_bar;
 pub(crate) use self::filter_bar::{FilterBar, chip};
 
+mod shortcuts;
+pub(crate) use self::shortcuts::Shortcuts;
+
 mod note;
 pub(crate) use self::note::Note;
 

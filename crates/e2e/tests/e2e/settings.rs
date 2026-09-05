@@ -1081,3 +1081,79 @@ pub async fn a_set_aside_take_is_listed_with_the_way_to_remove_it(
 
     Ok(())
 }
+
+/// The catalogue of keys and gestures: the whole list, one search field, and
+/// the line that stands where nothing matches.
+const SHORTCUTS_PAGE: &str = "shortcuts";
+const SHORTCUTS_ROW: &str = "[data-test='shortcuts-table'] .entity-row";
+const SHORTCUTS_GROUP: &str = "[data-test='shortcuts-table'] .entity-heading";
+const SHORTCUTS_SEARCH: &str = "[data-test='shortcuts-search']";
+const SHORTCUTS_CLEAR: &str = "[data-test='shortcuts-search-clear']";
+const SHORTCUTS_NONE: &str = "[data-test='shortcuts-none']";
+
+/// How many groups the catalogue is divided into, and the fewest bindings a
+/// page claiming to list every gesture can be showing. Written out rather than
+/// read from `shortcuts::BINDINGS`: a count taken from the code under test
+/// would agree with it however empty both were.
+const SHORTCUTS_GROUPS: usize = 7;
+const SHORTCUTS_LEAST: usize = 40;
+
+/// How many bindings are asked for with `alt` held, all of them the piano
+/// roll's. The word appears nowhere else on the page, in a reading or in a
+/// group name, which is what makes it the search that proves the chords are
+/// searched and not only the wording beside them.
+const ALT_BINDINGS: usize = 4;
+
+/// **Every gesture is written down in one place, and a search narrows it.**
+/// The search crosses what a binding is asked for by as well as what it does:
+/// `alt` is spelled in no reading, so a search for it that finds the roll's
+/// four gestures found them through their chords.
+#[tracing::instrument(skip_all)]
+pub async fn every_gesture_is_listed_and_a_search_narrows_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, SHORTCUTS_PAGE).await?;
+
+    driver.wait_count(SHORTCUTS_GROUP, SHORTCUTS_GROUPS).await?;
+    driver.wait_count(SHORTCUTS_NONE, 0).await?;
+
+    let all = driver.find_all(By::Css(SHORTCUTS_ROW)).await?.len();
+
+    ensure!(
+        all >= SHORTCUTS_LEAST,
+        "the catalogue lists {all} bindings, which is fewer than the \
+         {SHORTCUTS_LEAST} a page claiming to hold every gesture has to show",
+    );
+
+    driver.snapshot("shortcuts").await?;
+
+    driver
+        .find_one_by(SHORTCUTS_SEARCH)
+        .await?
+        .send_keys("alt")
+        .await?;
+
+    driver.wait_count(SHORTCUTS_ROW, ALT_BINDINGS).await?;
+    driver.wait_count(SHORTCUTS_GROUP, 1).await?;
+    driver.wait_count(SHORTCUTS_NONE, 0).await?;
+
+    driver.snapshot("shortcuts-narrowed").await?;
+
+    let field = driver.find_one_by(SHORTCUTS_SEARCH).await?;
+    field.clear().await?;
+    field.send_keys("zzzznotagesturezzzz").await?;
+
+    driver.wait_count(SHORTCUTS_ROW, 0).await?;
+    driver.wait_count(SHORTCUTS_GROUP, 0).await?;
+    driver.wait_count(SHORTCUTS_NONE, 1).await?;
+
+    driver.press_nth(SHORTCUTS_CLEAR, 0).await?;
+
+    driver.wait_count(SHORTCUTS_ROW, all).await?;
+    driver.wait_count(SHORTCUTS_GROUP, SHORTCUTS_GROUPS).await?;
+
+    Ok(())
+}
