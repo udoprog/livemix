@@ -176,7 +176,7 @@ fn close_note(
 /// **Which of two messages on the same frame is written first.** A release goes
 /// before a strike, so a note re-struck the instant it ends is two notes rather
 /// than one that never stops.
-fn rank_of(kind: u32, data: &[u8]) -> u8 {
+pub(crate) fn rank_of(kind: u32, data: &[u8]) -> u8 {
     if kind != MIDI_1_0 || data.len() < NOTE_BYTES {
         return 1;
     }

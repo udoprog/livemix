@@ -95,9 +95,11 @@ struct Merge {
     bytes: Vec<u8>,
 }
 
-/// Where one gathered message sits in [`Merge::bytes`], and when it falls.
+/// Where one gathered message sits in [`Merge::bytes`], when it falls, and
+/// which side of anything else on that frame it belongs on.
 struct Span {
     frame: u64,
+    rank: u8,
     kind: u32,
     start: u32,
     len: u32,
@@ -118,9 +120,12 @@ impl Merge {
             return;
         };
 
+        let rank = midi::rank_of(kind, data);
+
         self.bytes.extend_from_slice(data);
         self.spans.push(Span {
             frame,
+            rank,
             kind,
             start,
             len,
@@ -1057,7 +1062,7 @@ fn play_events(
         }
     }
 
-    merge.spans.sort_by_key(|s| s.frame);
+    merge.spans.sort_by_key(|s| (s.frame, s.rank));
 
     let mut reached = horizon;
     let mut at = 0;
@@ -2700,6 +2705,58 @@ mod tests {
                 (30_000, vec![0x90, 62, 100]),
             ],
             "the later take's window was appended after the earlier one's rather than merged into it"
+        );
+
+        Ok(())
+    }
+
+    /// **A release from a later take goes before a strike from an earlier one
+    /// on the same frame.** Sorting the window by frame alone is stable, so the
+    /// takes keep the order the disk side walked them in - which is right for a
+    /// punch-in, where the earlier take releases and the later one strikes, and
+    /// wrong the other way round. A strike written before the release that
+    /// belongs in front of it is a note struck and immediately cancelled.
+    #[tokio::test]
+    async fn a_later_takes_release_goes_before_an_earlier_takes_strike() -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let (track_id, _into, mut out) = rig.midi_lane()?;
+
+        midi_take(
+            &rig,
+            track_id,
+            0,
+            48_000,
+            &[(30_000, &[0x90, 60, 100]), (34_000, &[0x80, 60, 0])],
+        )?;
+
+        midi_take(
+            &rig,
+            track_id,
+            0,
+            30_001,
+            &[(0, &[0x90, 60, 100]), (30_000, &[0x80, 60, 0])],
+        )?;
+
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+
+        let mut bytes = Vec::new();
+        out.drain(&mut bytes);
+
+        let crossed = super::midi::records(&bytes)
+            .map(|m| (m.frame, m.data.to_vec()))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            crossed,
+            [
+                (0, vec![0x90, 60, 100]),
+                (30_000, vec![0x80, 60, 0]),
+                (30_000, vec![0x90, 60, 100]),
+                (34_000, vec![0x80, 60, 0]),
+            ],
+            "the strike on the shared frame was written before the release it should follow"
         );
 
         Ok(())
