@@ -3328,9 +3328,28 @@ The order the code keeps, written down so it can go on being kept:
     inbound -> outbound -> {claimed, writing}
     back   ->  front            (the spectra double buffer)
 
+    stepping -> note_work       (async, added 2026-09-05)
+    stepping -> tracks -> undo  (async into the pair above)
+
 `shared::update_state` and `remove_port_inner` are the widest holders on the
 model side, and `network::engine`'s `offered`, `open_own` and `stream_at` on the
 network side.
+
+**The last two are `tokio::sync::Mutex` and the rest are not**, which is the
+distinction to keep in view when reading the list. They joined it on 2026-09-05
+with the fix for two races on the note-edit path, and they are async precisely
+because each is held across an `.await`: `stepping` is one press of undo or redo
+at a time, held from the claim through the apply and the file work to the
+write-back; `note_work` is one rewrite of a `.lmid` at a time, held across the
+blocking task that reads, edits and writes the file.
+
+**Neither is reachable from the audio thread** - `undo`, `redo` and `edit_notes`
+are all `async` and all called from the web layer - which is what makes them
+admissible at all. And **no sync guard is bound while either is held**: the two
+sync locks that appear inside those functions (`undo`, `tracks`) are taken and
+dropped between the awaits, not across them. That is the property to check
+before adding a third async lock here, because an async mutex held across an
+await while a sync guard is bound is the one shape this list cannot survive.
 
 **Nothing enforces this.** It is not a type, not a debug assertion, and not a
 test; it is a property that has held so far because the people writing it were

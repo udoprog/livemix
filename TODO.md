@@ -250,7 +250,9 @@ show, and it showed.
   `midi::rank_of` already spells the rule and is private. Make it `pub(crate)`,
   carry a `rank` on `store::Span`, sort by `(frame, rank)`. One line each side.
   **Left undone deliberately**: `midi.rs` was another worker's file that day, and
-  reaching into it would have put two hands in one file to save a rebase.
+  reaching into it would have put two hands in one file to save a rebase. **That
+  worker is finished and the file is free**, so this is now a small item with
+  nothing in front of it.
 
 - [ ] **A MIDI input port's channel buffer is routed as audio.** Every audio
   guard downstream of an input port tests the *destination's*
@@ -263,52 +265,52 @@ show, and it showed.
 
 ### Note edits and undo
 
-**From the same review, same day**, and claimed the same day except where said.
-The same rule applies: traced, not demonstrated. Both races want a
-**multi-threaded** runtime to show at all - a test that passes on a
-current-thread one proves nothing, which is the trap `AGENTS.md` documents under
-*The browser suite cannot see an ordering bug*.
+**Three of the four landed 2026-09-05** (`6fa9de4d`, `26f88167`, `d284ff13`),
+each reproduced first. The two async locks that came out of it are written into
+`AGENTS.md`'s lock order, which is where they belong.
 
-- [ ] **`undo` and `redo` are still not serialised, and the failure path hands
-  another task's step back.** `54af8b63` moved the cursor under the lock, which
-  stops two tasks claiming the *same* step; it did not serialise the work.
-  `apply_undo` and `run_all_note_work` are both outside the lock and there is a
-  task per request, so two undos claim two indices and apply them in either
-  order - and `Undo::PlaceSnippet` carries *absolute* placement, so two undos can
-  leave a take where one undo would have. Worse: when `apply_undo` answers `None`
-  the cursor is restored with a blind `at = index + 1`, overwriting a claim
-  another task made, re-exposing a step whose inverse has already been written
-  back. The next undo then applies a redo. **That is the class of bug `54af8b63`
-  set out to fix, reintroduced in the failure path.** An async mutex across the
-  whole sequence, and a compare-and-set rather than a blind write.
+Two things from that round are worth keeping, because both change how the next
+race gets chased here:
 
-- [ ] **A note edit is an unserialised read-modify-write of the whole `.lmid`.**
-  `run_note_work` opens the file, computes a rewrite and writes it back with
-  nothing holding the recording. A drag followed by a velocity nudge - or an edit
-  racing an undo that carries note work - both read one snapshot and the second
-  write loses the first, while `edit_notes` has already answered true and pushed
-  an undo step describing a change the file no longer carries, so undoing it
-  removes notes that were never added. Serialise per `RecordingId`. A revision
-  carried on the request would also do it but changes the wire, and the draw
-  gesture is being built on that request right now.
-
-- [ ] **`Take::edited` accepts a zero-length note and makes one that never
-  ends.** The strike and the release land on one frame and the release sorts
-  first, so the re-read leaves the note open to the end of the take. The browser
-  clamps to `MIN_LEN`; the server validates `add` not at all. Same shape for a
-  pitch above 127, which `edited` masks when writing while the undo step keeps
-  the unmasked value, so its `key()` matches nothing coming back. A creation
-  gesture is landing, which makes an unvalidated `add` more reachable, not less.
+- **A race with no yield point in it cannot be staged deterministically**, so it
+  was measured instead: two undos on scoped OS threads, 39 wrong landings in
+  20,000 tries, every one at exactly the value the review predicted. The shipped
+  test runs 5,000 iterations in about a second and failed 12 times before the
+  fix. A stochastic test is the right shape here and the odds are written down
+  beside it; a test that waits for a yield that does not exist would have been a
+  test that cannot fail.
+- **The stronger case was the one nobody had named**: an undo and a redo
+  colliding on the *same* step, where the undo's claim moves the cursor onto the
+  step the redo then reads and neither has written its inverse back. That one is
+  fully deterministic - `run_note_work`'s `spawn_blocking` is a real yield - and
+  it put one note in the file twice.
 
 - [ ] **`EditNotes` answers `Empty` whether or not the edit was taken.**
   `web.rs` drops the `bool` that `edit_notes` returns, so a refusal - a take
   still recording, a part out of range, a file that would not read - is
   indistinguishable from success and the roll goes on drawing the optimistic
-  result. The existing test calls `SharedState::edit_notes` directly and cannot
-  see it. **Unclaimed, and deliberately held**: the fix changes what the request
-  answers, and the note-draw gesture is being built on that request. It is worth
-  one round of wire churn, not two, so this waits for the roll to land and then
-  goes in with whatever else the reply should carry.
+  result. **Still unclaimed and still held**, for the same reason as before: the
+  fix changes what the request answers and the note-draw gesture is being built
+  on that request. One round of wire churn, not two.
+
+- [ ] **A `Undo::Batch` whose sub-step fails reports success and loses part of
+  its inverse.** `apply_undo`'s `Batch` arm does
+  `back.extend(self.apply_undo(step, work))`, and `extend` over an `Option` adds
+  nothing when a sub-step answers `None`. So **a Batch never returns `None`
+  however much of it failed**: the press reports success, and the inverse written
+  back is shorter than the step that was applied, so a redo does less than the
+  undo did. Found reading `apply_undo` for the serialization work; not reproduced
+  and not fixed.
+
+- [ ] **The cursor-clobber window is narrower than the review said, and what is
+  left of it is unreproduced.** Worked through 2026-09-05: for two *undos* the
+  failure path's `at = index + 1` writes the same value the surviving claim
+  wrote, so it is a no-op, and serializing removed the undo-versus-undo case
+  outright. The residual is a failed apply racing a concurrent `remember()` - a
+  browser edit landing between a claim and a failure. **Deliberately not fixed**:
+  it would have meant a compare-and-set guarding a case nobody has made happen,
+  and an undemonstrated fix on this path is how the last one got its own item.
+  Recorded so the next reader knows the window was measured rather than missed.
 
 ## New tasks
 
