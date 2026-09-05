@@ -36,40 +36,6 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
-### Tracks
-
-**The piano roll landed 2026-09-05** (`015e7349`, `f45a3d93`, `9bee4e1f`,
-`1ab182e4`, `289fca49`): notes read and written, zoom and pan on both axes,
-selection, move, resize, delete and velocity, all on the existing undo history.
-What is left is what it stopped short of, and each of these is small.
-
-- [ ] **A note cannot be drawn onto a take.** Every other gesture landed;
-  creation did not. `api::EditNotes` already carries it — an `add` with an empty
-  `remove` — so this is a gesture and a message rather than a layer.
-  **Recommended: a double-click on empty roll**, because every other gesture
-  there is modeless and a third tool beside Hand and Cut would make creation the
-  one that needs a mode.
-
-- [ ] **Note edits ignore the snap setting that take moves honour.** There is
-  already a user-facing snap toggle and a `snap_point(want, Landing::…)`; a note
-  edit should go through it with a `Landing` of its own rather than inventing a
-  modifier. Two ways of placing a thing in time on one screen, one of which
-  quietly does not snap, is the kind of difference nobody reads as deliberate.
-
-- [ ] **Nothing on screen says the roll has gestures.** *Half-answered
-  2026-09-05*: the settings window now carries **Keys and gestures**, which lists
-  all four of the roll's `alt` chords among 55 bindings. That is the reference,
-  and a reference is not discovery - a hand that does not know `alt` means
-  anything does not go looking in settings for it. **The lane menu is still
-  wanted**, and it is now the smaller half of this item.
-
-  The original wording, which still holds: `alt` is the pitch axis
-  — `alt`+wheel zooms it, `alt`+`shift`+wheel pans it, `alt`+drag sweeps a
-  selection — and a hand that never holds `alt` never finds any of it. *Fit the
-  notes* only appears in the lane menu once a lane has been zoomed.
-  **Recommended: the lane menu carries them**, since it exists, costs no screen
-  space, and is already where *Fit the notes* lives.
-
 ### The look
 
 **From the visual review of 2026-09-05**, which ran the suite with `E2E_SHOTS`,
@@ -289,9 +255,9 @@ race gets chased here:
   `web.rs` drops the `bool` that `edit_notes` returns, so a refusal - a take
   still recording, a part out of range, a file that would not read - is
   indistinguishable from success and the roll goes on drawing the optimistic
-  result. **Still unclaimed and still held**, for the same reason as before: the
-  fix changes what the request answers and the note-draw gesture is being built
-  on that request. One round of wire churn, not two.
+  result. **The hold is lifted**: the note-draw gesture landed
+  2026-09-05 (`da0f43ae`), so the wire can move once now, with everything that
+  wants to move with it.
 
 - [ ] **A `Undo::Batch` whose sub-step fails reports success and loses part of
   its inverse.** `apply_undo`'s `Batch` arm does
@@ -393,6 +359,35 @@ or opens a group for it. An entry sits here only until it has been read.
   picker. Noticed 2026-09-05 when the visual review could read their stylesheets
   and nothing else. Not an argument for snapshotting everything - it is an
   argument for knowing which parts of the surface no picture covers.
+
+- **The manual says nothing about the piano roll.**
+  `crates/web/assets/help/50-tracks.md` runs from recording through
+  non-destructive editing to retired takes and never mentions notes - grep it for
+  *note* and the one hit is about the `.removed.json` beside a set-aside take. So
+  a MIDI take's whole surface, the roll and the pitch axis and the six gestures
+  over it, is documented in exactly two places **and both are reached by already
+  knowing it is there**: the lane's own menu, and the catalogue in settings. The
+  manual is the one that is read *before* the thing is found. A section in
+  `50-tracks.md`, or a page of its own beside `60-midi.md`.
+
+- **A drawn note is clamped to the part, and nothing says so on screen.**
+  `Tracks::draw_note` holds a new note inside `offset..offset + part.len`,
+  because `want_notes` only asks the server for the notes over that stretch and
+  one written past the end would be stored and then never drawn again. So
+  double-clicking within one grid step of a take's right edge silently gives a
+  shorter note than double-clicking anywhere else. **It is the right behaviour
+  and it is invisible.** Whether it deserves saying, or whether the take should
+  instead grow to hold the note, is a question about what a take's length means
+  rather than a defect.
+
+- **`snap_point`'s early return reads as if it were shared and it is not.** With
+  `Landing::Note` added, the candidate loop is skipped for one of the three
+  landings, so the `if best.is_some() { return best }` under it can now only fire
+  for the other two. **It is correct by a coincidence of the data rather than by
+  the shape of the code** - a note offers no candidates, so `best` is always
+  `None` there - and a fourth landing that offered one candidate and not another
+  would be the next reader's problem. A `match landing` returning the candidates
+  would say it outright.
 
 - **The browser died mid-suite once, and two tests were blamed for it.** Seen
   2026-09-05 on the fourth full run of the day, the three before it green on the

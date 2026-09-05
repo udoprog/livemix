@@ -2783,6 +2783,19 @@ filter sees its test in an empty world.
 The work that produced these is `git log`'s to record; what outlived it is the
 rule.
 
+- **A pointer capture eats the click and the double-click that follow it.**
+  Adding a draw gesture to the piano roll on 2026-09-05 cost most of a session
+  to this: an `ondblclick` on the take never fired at all. `TakePresses::press`
+  calls `set_pointer_capture` on the lanes, and the browser then delivers every
+  click and double-click after it to the **capture element**, not to whatever
+  the pointer is over - so the handler was on an element that could no longer
+  receive the event, and the event's own `target` answers a question nobody
+  asked. The probe that settled it in one run was an unconditional edit at the
+  top of the handler, which added nothing and so proved the handler was never
+  reached. The gesture now hangs off the lanes' own `<section>` and reads what
+  the pointer is on back with `document.elementFromPoint`. `seam.rs` had looked
+  like a counter-example and is not: there the capture element and the
+  `ondblclick` element are the same one.
 - **Anchor a splice on text that appears once, or check which match you got.**
   `96e7d2a6` shipped a defect every gate passed: a stylesheet rule spliced in on
   `.matrix-open {`, whose first match was a *nested* rule, so the `>` in front of
