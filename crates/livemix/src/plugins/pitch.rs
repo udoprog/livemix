@@ -512,10 +512,7 @@ mod tests {
         let hz = RATE * 24.0 / N as f32;
 
         for (notes, cents, expected) in [(12i64, 0.0f32, 48usize), (7, 1.955, 36), (-12, 0.0, 12)] {
-            let mut plugin = configured(&[
-                (param::NOTES, notes as f32),
-                (param::CENTS, cents),
-            ]);
+            let mut plugin = configured(&[(param::NOTES, notes as f32), (param::CENTS, cents)]);
 
             let block = settled(&mut plugin, hz);
             let at = peak(&block);
@@ -702,7 +699,10 @@ mod tests {
             };
 
             let (a, b) = (energy(&real), energy(&imaginary));
-            assert!((a / b - 1.0).abs() < 0.05, "at {hz} Hz the pair was {a} and {b}");
+            assert!(
+                (a / b - 1.0).abs() < 0.05,
+                "at {hz} Hz the pair was {a} and {b}"
+            );
 
             // Two signals a quarter cycle apart have no correlation at all;
             // anything else here is a phase error, which is the sideband.

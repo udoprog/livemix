@@ -853,13 +853,7 @@ impl Plugins {
     /// Drawn only where there is a choice: a plugin as wide as the strip it
     /// stands in, wired the natural way, has one crossing per channel and no
     /// decision in them, so the port keeps to its one row.
-    fn chain_map(
-        &self,
-        ctx: &Context<Self>,
-        plugin: &Plugin,
-        side: Direction,
-        port: u8,
-    ) -> Html {
+    fn chain_map(&self, ctx: &Context<Self>, plugin: &Plugin, side: Direction, port: u8) -> Html {
         if !plugin.ports.joined(side, usize::from(port)) {
             return Html::default();
         }

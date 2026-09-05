@@ -58,7 +58,11 @@ async fn open_eq(driver: &mut TestDriver) -> Result<()> {
 
 /// What the slot on the strip is calling this effect.
 async fn slot_text(driver: &TestDriver) -> Result<String> {
-    driver.find_one_by(SLOT_NAME).await?.prop("textContent").await
+    driver
+        .find_one_by(SLOT_NAME)
+        .await?
+        .prop("textContent")
+        .await
 }
 
 /// **A named effect is named where it is drawn.** Two of the same kind on one
@@ -164,8 +168,7 @@ pub async fn the_chain_is_a_line_of_the_matrix(
     add_input(driver).await?;
     open_eq(driver).await?;
 
-    let port =
-        "[data-test='plugin-port-row'][data-side='input'][data-port='0'] \
+    let port = "[data-test='plugin-port-row'][data-side='input'][data-port='0'] \
          [data-test='plugin-port-open']";
 
     driver.press_nth(port, 0).await?;

@@ -9,10 +9,10 @@ use musli::{Decode, Encode};
 
 use yew::prelude::*;
 
+use crate::components::PressReadout;
 use crate::components::ballistics::{
     Attack, Ballistics, FrameClock, PeakHold, PeakMarker, Release,
 };
-use crate::components::PressReadout;
 use crate::ctx::link_ctx;
 use crate::stored::is_default;
 use crate::ui::said;

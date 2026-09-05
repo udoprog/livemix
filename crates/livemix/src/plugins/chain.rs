@@ -880,9 +880,8 @@ mod tests {
         let mut channels = [vec![left; 8], vec![right; 8]];
         let (first, second) = channels.split_at_mut(1);
 
-        let mut audio = Blocks::new(
-            [first[0].as_mut_slice(), second[0].as_mut_slice()].into_iter(),
-        );
+        let mut audio =
+            Blocks::new([first[0].as_mut_slice(), second[0].as_mut_slice()].into_iter());
 
         let ctx = Ctx {
             rate: 48_000.0,
@@ -933,8 +932,7 @@ mod tests {
             .with(0, 0, false)
             .with(1, 1, false);
 
-        let ports =
-            ChainPorts::DEFAULT.with_channels(Direction::Input, dsp::INPUT_AUDIO, swapped);
+        let ports = ChainPorts::DEFAULT.with_channels(Direction::Input, dsp::INPUT_AUDIO, swapped);
 
         let (left, right) = carried(ports, PluginWidth::FOLLOW, 1.0, 3.0);
 

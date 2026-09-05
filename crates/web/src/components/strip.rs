@@ -12,9 +12,9 @@ use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, InlineToggle, Landing, Meter,
     MixView, MixViewId, PeakReadout, PluginPicker, PressReadout, Readout, Rotary, SampleSource,
-    Scale, Slider,
-    StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates, StripWidget, TapSelect,
-    TemplateView, block_row, channel_name, col_with, menu_row_middle, name_length,
+    Scale, Slider, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
+    StripWidget, TapSelect, TemplateView, block_row, channel_name, col_with, menu_row_middle,
+    name_length,
 };
 use crate::ctx::link_ctx;
 use crate::gain;

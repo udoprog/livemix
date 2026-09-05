@@ -9,8 +9,7 @@ use api::{
     DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion,
     KeySource, Kind, MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap,
     PluginWidth, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId, Signal, SnippetId,
-    Style, TapTarget, TrackId,
-    TrackTarget, Value, ValueExt,
+    Style, TapTarget, TrackId, TrackTarget, Value, ValueExt,
 };
 use musli::{Decode, Encode};
 use musli_web::api::ChannelId;
