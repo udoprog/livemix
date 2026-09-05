@@ -25,8 +25,6 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) control: Option<AttrValue>,
     #[prop_or_default]
-    pub(crate) live: bool,
-    #[prop_or_default]
     pub(crate) aria_disabled: bool,
     #[prop_or_default]
     pub(crate) onclick: Option<Callback<MouseEvent>>,
@@ -49,7 +47,6 @@ pub(crate) fn inline_toggle(props: &Props) -> Html {
             class={props.class.clone()}
             tabindex="0"
             data-test={props.test.clone()}
-            data-live={props.live.then(|| said(true))}
             data-control={props.control.clone()}
             aria-disabled={props.aria_disabled.then(|| said(true))}
             title={props.title.clone()}

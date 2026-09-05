@@ -554,8 +554,8 @@ pub async fn the_matrix_reaches_the_inspector_by_a_rule(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    let ellipsis = format!(
-        "{MATRIX_DEMO} [data-test='routing-actions'][data-axis='from'][data-kind='device'] \
+    let name = format!(
+        "{MATRIX_DEMO} [data-test='routing-head'][data-axis='from'][data-kind='device'] \
          [data-test='routing-line-menu']"
     );
 
@@ -573,8 +573,8 @@ pub async fn the_matrix_reaches_the_inspector_by_a_rule(
 
     turn_to(driver, "port-matching").await?;
 
-    driver.wait_count(&ellipsis, 4).await?;
-    driver.press_nth(&ellipsis, 0).await?;
+    driver.wait_count(&name, 4).await?;
+    driver.context_press_nth(&name, 0).await?;
 
     driver.wait_count(inspect, 1).await?;
     driver.find_one_by(inspect).await?.click().await?;

@@ -506,21 +506,12 @@ fn published_name(global: &Global, row: Endpoints) -> Option<String> {
     Some(nodes.get(&id)?.name()?.to_owned())
 }
 
-/// The room a press leaves on a line that does not carry one: a run's menu is
-/// on its head, and an effect's line beside it does carry one, so a cell without
-/// the room is a different shape from its neighbour.
 /// Which way a name drifts when it is too long for its box: along the axis it
 /// is written on.
 fn drift(axis: RoutingAxis) -> &'static str {
     match axis {
         RoutingAxis::From => "run-drift-x",
         RoutingAxis::To => "run-drift-y",
-    }
-}
-
-fn ellipsis_void() -> Html {
-    html! {
-        <inline-toggle aria-hidden="true" />
     }
 }
 
@@ -1998,7 +1989,7 @@ impl Routing {
                 };
 
                 let source = match side {
-                    Direction::Input => SampleSource::None,
+                    Direction::Input => SampleSource::PluginIn(effect.host, effect.id, index),
                     Direction::Output => SampleSource::PluginOut(effect.host, effect.id, index),
                 };
 
@@ -2247,6 +2238,12 @@ impl Routing {
         let span = run.lines.len();
         let narrow = self.narrow(ctx, run, axis);
 
+        let menu = run
+            .lines
+            .first()
+            .filter(|line| line.slot.is_none())
+            .map(|line| self.menu_press(ctx, line.end));
+
         let grid = match axis {
             RoutingAxis::From => format!("grid-row: span {span};"),
             RoutingAxis::To => format!("grid-column: span {span};"),
@@ -2270,6 +2267,8 @@ impl Routing {
                         matches!(run.kind, RunKind::Device).then_some("graph-node"),
                     )}
                     title={run.name.clone()}
+                    data-test={menu.is_some().then_some("routing-line-menu")}
+                    oncontextmenu={menu}
                     onclick={narrow.map(|narrow| {
                         Callback::from(move |_: MouseEvent| narrow.emit(()))
                     })}
@@ -2282,43 +2281,53 @@ impl Routing {
         }
     }
 
-    /// **One band of a run: a name, what it already carries, and its meter.**
-    fn band(&self, run: &Run, line: &Line, axis: RoutingAxis) -> Html {
+    /// **What a line is carrying, wherever the line stands.** A row reads its
+    /// meter along the foot of the band and a column down the side of it, and an
+    /// effect's port is a port like any other, so both kinds of band ask here.
+    fn meter(&self, line: &Line, axis: RoutingAxis) -> Option<Html> {
         let turned = matches!(axis, RoutingAxis::To);
 
-        let meter = match line.controller {
-            Some(controller) => Some(html! {
+        if let Some(controller) = line.controller {
+            return Some(html! {
                 <controllers::ControllerMeters {controller} line={!turned} />
-            }),
-            None => line.source.target().map(|target| match turned {
-                true => html! {
-                    <Meter
-                        class="run-meter-column"
-                        sample_source={line.source}
-                        channel={line.channel}
-                        midi={line.signal.is_midi()} />
-                },
-                false => html! {
-                    <LineMeter
-                        class="run-meter-line"
-                        target={Some(target)}
-                        channel={line.channel}
-                        midi={line.signal.is_midi()} />
-                },
-            }),
-        };
+            });
+        }
 
+        let target = line.source.target()?;
+
+        Some(match turned {
+            true => html! {
+                <Meter
+                    class="run-meter-column"
+                    sample_source={line.source}
+                    channel={line.channel}
+                    midi={line.signal.is_midi()} />
+            },
+            false => html! {
+                <LineMeter
+                    class="run-meter-line"
+                    target={Some(target)}
+                    channel={line.channel}
+                    midi={line.signal.is_midi()} />
+            },
+        })
+    }
+
+    /// **One band of a run: a name, what it already carries, and its meter.**
+    fn band(&self, ctx: &Context<Self>, run: &Run, line: &Line, axis: RoutingAxis) -> Html {
         html! {
             <run-band
                 style={run.style.port_style()}
                 title={line.label.clone()}
+                data-test="routing-line-menu"
+                oncontextmenu={self.menu_press(ctx, line.end)}
             >
                 <run-name class="run-band-name">
                     <span class={classes!("name", "run-drift", drift(axis))}>
                         {line.label.clone()}
                     </span>
                 </run-name>
-                {meter}
+                {self.meter(line, axis)}
             </run-band>
         }
     }
@@ -2355,13 +2364,9 @@ impl Routing {
                 data-node={self.node_name(run)}
             >
                 if let Some(slot) = line.slot {
-                    {self.slot(ctx, slot, &line.label)}
-
-                    {self.ellipsis(ctx, run, line, index)}
+                    {self.slot(ctx, line, slot, axis)}
                 } else {
-                    {self.band(run, line, axis)}
-
-                    {ellipsis_void()}
+                    {self.band(ctx, run, line, axis)}
                 }
             </section>
         }
@@ -2418,10 +2423,6 @@ impl Routing {
                     "matrix-actions",
                     stacked.then_some("matrix-actions-col"),
                 )}>
-                    if let Some(line) = run.lines.first().filter(|line| line.slot.is_none()) {
-                        {self.ellipsis(ctx, run, line, 0)}
-                    }
-
                     {self.opener(ctx, run.channels)}
                     if let Some(second) = run.second {
                         {self.opener(ctx, second)}
@@ -2463,7 +2464,7 @@ impl Routing {
     /// One effect's band: what it is, the presses that bypass it and take the
     /// port this line stands for out of the chain, and a press on the band
     /// itself that opens its window.
-    fn slot(&self, ctx: &Context<Self>, slot: Slot, label: &str) -> Html {
+    fn slot(&self, ctx: &Context<Self>, line: &Line, slot: Slot, axis: RoutingAxis) -> Html {
         let Slot {
             host,
             plugin,
@@ -2511,6 +2512,8 @@ impl Routing {
                     (!enabled).then_some("bypassed"),
                 )}
                 {title}
+                data-test="routing-line-menu"
+                oncontextmenu={self.menu_press(ctx, line.end)}
                 onclick={link.callback(move |_: MouseEvent| Msg::ShowEffect(host, plugin))}
             >
                 <InlineToggle
@@ -2521,7 +2524,7 @@ impl Routing {
                 >
                     <icon name="power" />
                 </InlineToggle>
-                <span class="name run-effect-name">{label.to_owned()}</span>
+                <span class="name run-effect-name">{line.label.clone()}</span>
                 <InlineToggle
                     test="routing-in-chain"
                     pressed={joined}
@@ -2530,33 +2533,25 @@ impl Routing {
                 >
                     <icon name={if joined { "link" } else { "arrow-turn-down-right" }} />
                 </InlineToggle>
+                {self.meter(line, axis)}
             </run-band>
         }
     }
 
-    /// The ellipsis one line of an axis carries.
-    fn ellipsis(&self, ctx: &Context<Self>, run: &Run, line: &Line, index: usize) -> Html {
-        let end = line.end;
-
-        if index > 0 && run.lines[index - 1].end == end {
-            return ellipsis_void();
-        }
-
-        let onclick = ctx.link().callback(move |e: MouseEvent| {
+    /// **The right button, on the name of the thing a menu belongs to.** There
+    /// is no glyph standing for it, so the whole band answers rather than the
+    /// word inside it, and the browser's own menu is refused.
+    fn menu_press(&self, ctx: &Context<Self>, end: End) -> Callback<MouseEvent> {
+        ctx.link().callback(move |e: MouseEvent| {
+            e.prevent_default();
             e.stop_propagation();
-            Msg::LineMenu(Some((e.client_x() as f64, e.client_y() as f64, end)))
-        });
 
-        html! {
-            <InlineToggle
-                test="routing-line-menu"
-                live=true
-                title={line.label.clone()}
-                {onclick}
-            >
-                <icon name="ellipsis-horizontal" />
-            </InlineToggle>
-        }
+            Msg::LineMenu(Some((
+                f64::from(e.client_x()),
+                f64::from(e.client_y()),
+                end,
+            )))
+        })
     }
 
     /// Whether the desk is already listening on this port.

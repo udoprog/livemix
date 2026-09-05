@@ -254,9 +254,10 @@ pub async fn a_device_is_wired_to_this_desk_from_the_matrix(
     Ok(())
 }
 
-/// The ellipsis a device run carries, and the ear it offers once the device is
-/// wired to something on this desk.
-const DEVICE_LINE_MENU: &str = "[data-test='routing-actions'][data-axis='from'][data-kind='device'] \
+/// The name a device run is headed by, which is what the right button opens the
+/// run's menu on, and the ear that menu offers once the device is wired to
+/// something on this desk.
+const DEVICE_LINE_MENU: &str = "[data-test='routing-head'][data-axis='from'][data-kind='device'] \
      [data-test='routing-line-menu']";
 const WATCH: &str = "[data-test='routing-watch-midi']";
 const WATCH_ON: &str = "[data-test='routing-watch-midi'][aria-pressed='true']";
@@ -272,7 +273,7 @@ async fn ears(driver: &TestDriver) -> Result<Vec<usize>> {
 
     for index in 0..menus {
         driver.close_menu().await?;
-        driver.press_nth(DEVICE_LINE_MENU, index).await?;
+        driver.context_press_nth(DEVICE_LINE_MENU, index).await?;
 
         driver
             .wait_until("the line's menu to open", async || {
@@ -337,7 +338,7 @@ pub async fn a_device_is_watched_from_its_own_line(
         bail!("a device wired to this desk offered no ear");
     };
 
-    driver.press_nth(DEVICE_LINE_MENU, line).await?;
+    driver.context_press_nth(DEVICE_LINE_MENU, line).await?;
     driver
         .wait_until("the ear on the line that offered it", async || {
             Ok(!driver.find_all(By::Css(WATCH)).await?.is_empty())
@@ -355,7 +356,7 @@ pub async fn a_device_is_watched_from_its_own_line(
     driver.wait_count(MONITOR, 0).await?;
 
     driver.close_menu().await?;
-    driver.press_nth(DEVICE_LINE_MENU, line).await?;
+    driver.context_press_nth(DEVICE_LINE_MENU, line).await?;
     driver
         .wait_until("the row to read as attached", async || {
             Ok(!driver.find_all(By::Css(WATCH_ON)).await?.is_empty())

@@ -573,13 +573,13 @@ const EFFECT_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data
 /// by being a different element. See `Routing::slot`.
 const SLOT: &str = "[data-test='routing-line'][data-kind='effect'] run-band.effect";
 
-/// An effect's band on the column axis, and the press that opens its menu.
-/// Measured against each other: a turned band's press stands at its *foot*, the
-/// edge against the ticks, which is where a row's stands too.
-const EFFECT_COLUMN_BAND: &str =
-    "[data-test='routing-line'][data-kind='effect'][data-axis='to'] run-band.effect";
-const EFFECT_COLUMN_MENU: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='to'] \
-     [data-test='routing-line-menu']";
+
+/// **A plugin's port is metered like any other port**, along the foot of the
+/// band on a row and down its side on a column.
+const EFFECT_METER_LINE: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
+     line-meter.run-meter-line";
+const EFFECT_METER_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='to'] \
+     .meter.run-meter-column";
 
 const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
@@ -657,24 +657,8 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
         .wait_count(&format!("{SLOT}.pre-fader, {SLOT}.post-fader"), 3)
         .await?;
 
-    let bands = driver.find_all(By::Css(EFFECT_COLUMN_BAND)).await?;
-    let menus = driver.find_all(By::Css(EFFECT_COLUMN_MENU)).await?;
-
-    let (Some(band), Some(menu)) = (bands.first(), menus.first()) else {
-        bail!("an effect on the column axis drew neither a band nor a menu");
-    };
-
-    let (band, menu) = (band.rect().await?, menu.rect().await?);
-
-    ensure!(
-        menu.y + menu.height / 2.0 > band.y + band.height / 2.0,
-        "an effect's menu stands above its band on the column axis: \
-         menu at {} high {}, band at {} high {}",
-        menu.y,
-        menu.height,
-        band.y,
-        band.height,
-    );
+    driver.wait_count(EFFECT_METER_LINE, 1).await?;
+    driver.wait_count(EFFECT_METER_COLUMN, 2).await?;
 
     driver.wait_count(KEY_CELL, 2).await?;
     driver.wait_count(KEY_ON, 0).await?;
@@ -803,7 +787,7 @@ pub async fn a_routing_window_narrows_to_one_effect(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const MENU: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
+    const BAND: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
                         [data-test='routing-line-menu']";
     const ONLY: &str = "[data-test='routing-only-effect']";
     const CLEAR: &str = "[data-test='clear-filter']";
@@ -835,7 +819,7 @@ pub async fn a_routing_window_narrows_to_one_effect(
         .text()
         .await?;
 
-    driver.press_nth(MENU, 0).await?;
+    driver.context_press_nth(BAND, 0).await?;
     driver.press_nth(ONLY, 0).await?;
 
     driver.wait_count(EFFECT, 1).await?;
@@ -857,7 +841,7 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const MENU: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
+    const BAND: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
                         [data-test='routing-line-menu']";
     const SETTINGS: &str = "[data-test='routing-line-config']";
 
@@ -869,7 +853,7 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
     driver.press_nth(SHOW_FX_FROM, 0).await?;
     driver.wait_count(EFFECT, 1).await?;
 
-    driver.press_nth(MENU, 0).await?;
+    driver.context_press_nth(BAND, 0).await?;
     driver.wait_count("menu", 1).await?;
 
     driver.press_nth(SETTINGS, 0).await?;
@@ -1058,22 +1042,27 @@ pub async fn a_narrowed_matrix_offers_the_way_back_in_its_filter_run(
 
 /// Every line of the matrix, on either axis.
 const LINE: &str = "[data-test='routing-line']";
-/// The ellipsis one line of the matrix carries.
-const LINE_MENU: &str = "[data-test='routing-line-menu']";
+/// The name one line of the matrix is called by, which is what the right button
+/// opens that line's menu on.
+const LINE_MENU: &str = "[data-test='routing-line'] [data-test='routing-line-menu']";
 const LINE_REMOVE_CONFIRM: &str = "[data-test='routing-line-remove-confirm']";
 /// The press on that menu that takes the line's end off the desk.
 const LINE_REMOVE: &str = "[data-test='routing-line-remove']";
-/// The ellipsis on a source *port*'s line, which is the one whose removal takes
+/// The name on a source *port*'s line, which is the one whose removal takes
 /// exactly one line with it. A bus stands on both axes, so removing one takes
 /// two -- correct, and not what this is counting.
-const PORT_LINE_MENU: &str = "[data-axis='from'][data-kind='port'] [data-test='routing-line-menu']";
-/// The ones that have something to hold, told apart from the ones drawn inert.
-const LINE_MENU_LIVE: &str = "[data-test='routing-line-menu'][data-live='true']";
+const PORT_LINE_MENU: &str = "[data-test='routing-line'][data-axis='from'][data-kind='port'] \
+     [data-test='routing-line-menu']";
+/// The name a run is headed by, which opens the same menu the run's first line
+/// does.
+const HEAD_MENU: &str = "[data-test='routing-head'] [data-test='routing-line-menu']";
 
-/// **The ellipsis is on every line of the matrix**, which is the user's rule
-/// for it: *"if you add a context menu on one, add it to all of them"*.
+/// **Every line of the matrix answers the right button on its own name**, which
+/// is the user's rule for the menu: *"if you add a context menu on one, add it
+/// to all of them"*. There is no ellipsis standing for it any more, so what is
+/// counted is the names rather than a run of presses.
 #[tracing::instrument(skip_all)]
-pub async fn every_line_of_the_matrix_carries_an_ellipsis(
+pub async fn every_line_of_the_matrix_answers_the_right_button(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -1088,14 +1077,22 @@ pub async fn every_line_of_the_matrix_carries_an_ellipsis(
     ensure!(lines > 0, "the matrix drew no lines at all");
 
     let menus = driver.find_all(By::Css(LINE_MENU)).await?.len();
-    let live = driver.find_all(By::Css(LINE_MENU_LIVE)).await?.len();
+    let heads = driver.find_all(By::Css(HEAD_MENU)).await?.len();
 
     ensure!(
-        menus == lines && live == lines,
-        "{lines} lines drew {menus} presses, {live} of them live"
+        menus == lines,
+        "{lines} lines drew {menus} names the menu opens on"
     );
 
-    driver.press_nth(PORT_LINE_MENU, 0).await?;
+    ensure!(heads > 0, "no run's head answered the right button");
+
+    driver.context_press_nth(HEAD_MENU, 0).await?;
+    driver.wait_count(LINE_REMOVE, 1).await?;
+    driver.snapshot("routing-line-menu").await?;
+    driver.close_menu().await?;
+    driver.wait_count(LINE_REMOVE, 0).await?;
+
+    driver.context_press_nth(PORT_LINE_MENU, 0).await?;
     driver.wait_count(LINE_REMOVE, 1).await?;
     driver.find_one_by(LINE_REMOVE).await?.click().await?;
 
