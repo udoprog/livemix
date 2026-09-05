@@ -119,7 +119,7 @@ pub(crate) use self::rta::{
 mod plugin_curve;
 
 mod plugin_picker;
-pub(crate) use self::plugin_picker::PluginPicker;
+pub(crate) use self::plugin_picker::{PluginPicker, plugin_icon};
 
 mod eq;
 pub(crate) use self::eq::Section;

@@ -15,7 +15,7 @@ use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
     ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, PluginOutsWatch,
-    SampleSource, Toggle, controllers, nodes,
+    SampleSource, Toggle, controllers, nodes, plugin_icon,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -2722,27 +2722,35 @@ impl Routing {
 
         let signals = || html! { <>{for RoutingSignal::ALL.into_iter().map(&signal)}</> };
 
-        let chip = |name: String, style: Style, test: &'static str| {
+        let chip = |name: String, style: Style, glyph: Option<&'static str>, test: &'static str| {
             html! {
                 <span
-                    class="entity-tag"
+                    class={classes!("entity-tag", glyph.is_some().then_some("matrix-filter-effect"))}
                     style={style.port_style()}
                     data-test={test}
                     data-axis={axis.test()}
                     title={name.clone()}
                 >
-                    {name}
+                    if let Some(glyph) = glyph {
+                        <icon
+                            name={glyph} class="matrix-filter-effect-icon"
+                            aria-hidden="true"
+                        />
+                        <span class="matrix-filter-effect-name">{name}</span>
+                    } else {
+                        {name}
+                    }
                 </span>
             }
         };
 
         let narrowed_to = self
             .narrowed_name(ctx, axis)
-            .map(|(name, style)| chip(name, style, "routing-filter-chip"));
+            .map(|(name, style)| chip(name, style, None, "routing-filter-chip"));
 
-        let narrowed_effect = self
-            .effect_narrowed_name(ctx)
-            .map(|(name, style)| chip(name, style, "routing-filter-effect-chip"));
+        let narrowed_effect = self.effect_narrowed(ctx, axis).map(|(name, glyph, style)| {
+            chip(name, style, Some(glyph), "routing-filter-effect-chip")
+        });
 
         let narrowed = narrowed_to.is_some() || narrowed_effect.is_some();
 
@@ -2837,13 +2845,34 @@ impl Routing {
         }
     }
 
-    /// The effect this window is narrowed to, named as the channel it runs on —
-    /// which is what it is known by everywhere else: a compressor on `input1`
-    /// is `input1`'s.
-    fn effect_narrowed_name(&self, ctx: &Context<Self>) -> Option<(String, Style)> {
-        let (host, plugin) = ctx.props().filter_effect?;
+    /// The effect this window is narrowed to, on an axis that opens its ports:
+    /// what the effect is called on its own, the glyph its kind is known by, and
+    /// the colour of the strip it runs on. An axis the narrowing leaves shut
+    /// names nothing, so the chip and the matrix say the same thing.
+    fn effect_narrowed(
+        &self,
+        ctx: &Context<Self>,
+        axis: RoutingAxis,
+    ) -> Option<(String, &'static str, Style)> {
+        let only = ctx.props().filter_effect?;
+        let (host, plugin) = only;
+
+        if !self.showing_effects(ctx, host, axis, Some(only)) {
+            return None;
+        }
+
         let effect = self.effect_of(host, plugin)?;
-        Some((effect.host_name.clone(), Style::EMPTY))
+
+        let style = match host {
+            ChainHost::Port { id } => self.global.ports().borrow().get(&id).map(|port| port.style),
+            ChainHost::Bus { id } => self.global.buses().borrow().get(&id).map(|bus| bus.style),
+        };
+
+        Some((
+            self.effect_name(&effect),
+            plugin_icon(effect.kind),
+            style.unwrap_or(Style::EMPTY),
+        ))
     }
 
     /// The word one axis of the grid is read by, at the head of that axis.

@@ -195,6 +195,24 @@ icon.matrix-filter-act-icon {
     white-space: nowrap;
 }
 
+.entity-tag.matrix-filter-effect {
+    display: inline-flex;
+    align-items: center;
+    gap: $padding-xs;
+}
+
+icon.matrix-filter-effect-icon {
+    flex: 0 0 auto;
+    inline-size: 1em;
+    block-size: 1em;
+
+    --icon-color: currentColor;
+}
+
+.matrix-filter-effect-name {
+    @include truncate;
+}
+
 .matrix-filter {
     @include bare-button;
     @include pressable;
