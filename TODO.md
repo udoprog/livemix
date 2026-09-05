@@ -36,6 +36,25 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
+### Tracks
+
+- [ ] **A MIDI take draws as nothing.** Three of the four layers of MIDI
+  recording landed 2026-09-05 (`145d3ea7`, `0948492c`, `061df91b`): a recording
+  says which signal it is, a take is a `.lmid` of messages stamped in *frames*
+  rather than ticks, and a lane on a MIDI point records and plays back with the
+  notes released on a stop. The editor is the layer that is not started.
+
+  `SnippetPeaks` answers `answered: false` for a MIDI take — there is no WAV —
+  which the lane correctly reads as *could not* rather than *silent*, so nothing
+  latches a flat waveform. But there is no piano roll either, and a take you
+  cannot see is a take you cannot edit.
+
+  - [ ] An `api::SnippetNotes` request shaped like `SnippetPeaks`.
+  - [ ] The server pairing note-on to note-off per `(channel, note)`, with an
+        unmatched on running to the take's end.
+  - [ ] `components/piano_roll.rs` beside `waveform.rs`, chosen by the
+        recording's signal.
+
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
@@ -47,9 +66,40 @@ or opens a group for it. An entry sits here only until it has been read.
 None of these is work. Each is a question that has to be answered before the
 work under it means anything.
 
-**Empty as of 2026-09-03.** What was answered is in `AGENTS.md`.
+Three came out of landing MIDI tracks on 2026-09-05, and each is a question
+about what a MIDI lane's surface should *offer* rather than about how anything
+works. None of them blocks the piano roll.
+
+- **A MIDI lane's tap point is decorative.** Nothing stands between two points of
+  a MIDI strip — trim, polarity, balance and the fader are all arithmetic on
+  samples — so `capture_events` and `play_events` ignore the `Insertion` and
+  serve every lane on the target. Both say so in their own doc comments, but the
+  surface still offers a tap-point picker on a MIDI lane. **Hide it there, or
+  leave a setting that means nothing?**
+
+- **A MIDI lane's fader means nothing** for the same reason; only its mute and
+  its solo act. Scaling velocity would be the way to make it mean something, but
+  that changes what was played rather than how loudly it is heard, so it was not
+  done. **Leave the fader inert, scale velocity, or take the fader off a MIDI
+  lane?**
+
+- **A MIDI lane still provisions its audio rings**, about 384 KB apiece and never
+  written. Harmless, and it keeps `Formats` uniform so flipping a lane's signal
+  cannot find a ring missing. **Worth the memory for the uniformity, or should a
+  MIDI lane provision only what it uses?**
 
 ## Operational - the user's to settle
+
+- **`worktree-agent-a3db8d826dc9ce319` is landed and its tree is clean.** Its
+  three substantive commits were replayed onto `main` as `145d3ea7`, `0948492c`
+  and `061df91b`; its fourth was a `cargo fmt` of files `main` had already
+  formatted, so it was skipped. `git branch --merged` will not list it — the
+  history is linear, so the branch was replayed rather than merged — but the
+  files it owns are byte for byte identical to `main`'s. Removal is the user's:
+
+      rm -rf .claude/worktrees/agent-a3db8d826dc9ce319
+      git worktree prune
+      git branch -D worktree-agent-a3db8d826dc9ce319
 
 - **`worktree-agent-a4dfc04f635dbc427` is finished, unmerged and now overtaken**,
   as of 2026-09-05. It sits at `bb1c8a04` — "The chain is a set of a plugin's
