@@ -414,11 +414,35 @@ block ends.
 it, the fold — which is what the mixer keeps one copy of however many inputs
 read it (`mixer::Keys`, `Processor::refresh_keys`).
 
-A tap destination is always an **output port**, never a bus: a tap has no fader,
-leaving the chain inside the strip. Which of a plugin's own ports the chain runs
-through is `api::ChainPorts`, below. `shared::keyable` refuses a key from the
-strip the plugin runs on; `shared::tappable` refuses a tap into the port it runs
-on (a real feedback path).
+**A tap destination is an output port or a bus** (`api::TapTarget`): an effect on
+an input channel feeds a bus the way that channel's own send does. It still has
+no fader — what a tap delivers is the plugin's output at the map's gain, and the
+bus's own strip is what it lands in front of. Which of a plugin's own ports the
+chain runs through is `api::ChainPorts`, below. `shared::keyable` refuses a key
+from the strip the plugin runs on; `shared::tappable` refuses a tap into the port
+it runs on (a real feedback path).
+
+**A bus is reachable from an input port's chain and nowhere else, and the cycle
+is why.** The order is `read_inputs` → `mix_buses` → `merge_buses` →
+`deliver_taps` → `write_outputs`. An input port's chain runs inside
+`read_inputs`, so its taps are rendered before any bus takes its sources and can
+reach one in the same cycle — which is why the bus half of the delivery is
+`Taps::deliver_bus`, called from `Bus::mix` where that block is, rather than from
+`deliver_taps` where the port half stays. A **bus's own chain** runs inside
+`mix_buses` and an **output port's chain** inside `write_outputs`: both are at or
+after the point a bus takes its sources, and `Taps::deliver` clears `filled` at
+the end of every cycle, so such a tap would be *silent* rather than late. The
+matrix voids those crossings (`routing-void-tap-bus`) and `tappable` refuses
+them, rather than offering a route that quietly carries nothing.
+
+**Two tables, not a nullable pair.** `port_plugin_taps` holds the port
+destinations and `port_plugin_bus_taps` the bus ones, so every foreign key stays
+real and the cascade goes on doing the work. There is deliberately no
+`bus_plugin_bus_taps`.
+
+`an_input_effect_feeds_a_bus_in_the_same_cycle` reads the bus's destination on
+the *first* cycle the block is fed, because a tap landing a cycle late would pass
+a test that settles first.
 
 **Beware the name**: `api::PluginTap` of output `0` is also called a direct out
 in places, and it is the opposite of the direct out below.

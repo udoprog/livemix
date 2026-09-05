@@ -525,11 +525,19 @@ fn route_ports(route: api::RouteAddress) -> Vec<PortId> {
         | api::RouteAddress::Deliver { port, .. }
         | api::RouteAddress::Link { port, .. } => vec![port],
         api::RouteAddress::Direct { source, port, .. } => vec![source, port],
-        api::RouteAddress::Key { host, port, .. } | api::RouteAddress::Tap { host, port, .. } => {
-            match host {
-                ChainHost::Port { id } => vec![id, port],
-                ChainHost::Bus { .. } => vec![port],
+        api::RouteAddress::Key { host, port, .. } => match host {
+            ChainHost::Port { id } => vec![id, port],
+            ChainHost::Bus { .. } => vec![port],
+        },
+        api::RouteAddress::Tap { host, target, .. } => {
+            let mut ports = Vec::new();
+
+            if let ChainHost::Port { id } = host {
+                ports.push(id);
             }
+
+            ports.extend(target.port());
+            ports
         }
         api::RouteAddress::Chain { host, .. } => match host {
             ChainHost::Port { id } => vec![id],
@@ -542,12 +550,20 @@ fn route_ports(route: api::RouteAddress) -> Vec<PortId> {
 fn route_buses(route: api::RouteAddress) -> Vec<BusId> {
     match route {
         api::RouteAddress::Send { bus, .. } | api::RouteAddress::Deliver { bus, .. } => vec![bus],
-        api::RouteAddress::Key { host, .. }
-        | api::RouteAddress::Tap { host, .. }
-        | api::RouteAddress::Chain { host, .. } => match host {
+        api::RouteAddress::Key { host, .. } | api::RouteAddress::Chain { host, .. } => match host {
             ChainHost::Bus { id } => vec![id],
             ChainHost::Port { .. } => Vec::new(),
         },
+        api::RouteAddress::Tap { host, target, .. } => {
+            let mut buses = Vec::new();
+
+            if let ChainHost::Bus { id } = host {
+                buses.push(id);
+            }
+
+            buses.extend(target.bus());
+            buses
+        }
         api::RouteAddress::Direct { .. } | api::RouteAddress::Link { .. } => Vec::new(),
     }
 }

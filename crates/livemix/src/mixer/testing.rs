@@ -694,7 +694,37 @@ impl Rig {
             .into_iter()
             .map(|(from, to, channels)| {
                 let port = self.mixer.outputs[self.outputs[to].slot].id;
-                PluginTap::new(from, port, channels)
+                PluginTap::to_port(from, port, channels)
+            })
+            .collect();
+
+        self.attach_routed_builtin(
+            target,
+            kind,
+            settings,
+            Vec::new(),
+            carrying(output),
+            taps,
+            true,
+        );
+    }
+
+    /// **The same, delivering into a bus rather than an output port.** Only an
+    /// input port's chain can, which is the cycle's doing rather than a rule
+    /// anybody chose; see `Taps::deliver_bus`.
+    pub fn tap_builtin_into_bus(
+        &mut self,
+        target: Target,
+        kind: PluginKind,
+        settings: BTreeMap<ConfigKey, Value>,
+        output: u8,
+        taps: impl IntoIterator<Item = (u8, usize, ChannelMap)>,
+    ) {
+        let taps = taps
+            .into_iter()
+            .map(|(from, to, channels)| {
+                let bus = self.mixer.buses[self.buses[to].slot].id;
+                PluginTap::new(from, api::TapTarget::Bus { id: bus }, channels)
             })
             .collect();
 
@@ -756,7 +786,7 @@ impl Rig {
             .into_iter()
             .map(|(from, to, channels)| {
                 let port = self.mixer.outputs[self.outputs[to].slot].id;
-                PluginTap::new(from, port, channels)
+                PluginTap::to_port(from, port, channels)
             })
             .collect();
 

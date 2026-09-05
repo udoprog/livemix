@@ -299,6 +299,7 @@ e2e::harness! {
         a_named_effect_is_named_on_the_strip,
         a_width_of_its_own_opens_the_chain_out,
         the_chain_is_a_line_of_the_matrix,
+        an_input_effect_taps_a_bus,
     },
     surface::{
         a_right_click_puts_a_control_on_a_surface,

@@ -473,7 +473,7 @@ impl<'a> SharedState<'a> {
 
                 for chain in plugins.values_mut() {
                     for plugin in chain.iter_mut() {
-                        plugin.taps.retain(|tap| tap.port != port_id);
+                        plugin.taps.retain(|tap| tap.to.port() != Some(port_id));
                     }
                 }
             }

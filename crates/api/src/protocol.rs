@@ -1220,7 +1220,7 @@ pub struct SetPluginTapRequest {
     pub host: ChainHost,
     pub plugin_id: PluginId,
     pub output: u8,
-    pub to_port: PortId,
+    pub to: TapTarget,
     pub channels: ChannelMap,
 }
 

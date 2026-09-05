@@ -5,7 +5,7 @@ use std::rc::Rc;
 use api::{
     BusId, ChainHost, ChainPorts, ChannelMap, ControllerId, Direction, GlobalId, GraphLinkId,
     GraphNode, GraphPort, Insertion, Kind, PluginId, PluginKey, PluginKind, PluginTap, PortId,
-    Rule, Signal, Style,
+    Rule, Signal, Style, TapTarget,
 };
 use musli_web::web03::prelude::*;
 
@@ -59,7 +59,7 @@ pub(crate) enum Cell {
         host: ChainHost,
         plugin: PluginId,
         output: u8,
-        port: PortId,
+        target: TapTarget,
         from: Option<usize>,
         to: Option<usize>,
     },
@@ -176,6 +176,11 @@ struct Slot {
     index: u8,
     joined: bool,
     post_fader: bool,
+    /// Which side of the desk the strip hosting this effect stands on, where it
+    /// is a port at all. An effect's own line has no `side` of its own -- it is
+    /// a port of the plugin, not of the desk -- so the one thing that says a tap
+    /// may reach a bus has to be carried here. See `Crossing::of`.
+    hosted_on: Option<Direction>,
 }
 
 /// What kind of thing a run is about. Drawn nowhere; it is what a browser test
@@ -343,10 +348,26 @@ impl Crossing {
                 host,
                 plugin,
                 output,
-                port,
+                target: TapTarget::Port { id: port },
                 from: a,
                 to: b,
             }),
+            // A bus takes its sources after the input ports have been read and
+            // at or before every other chain there is, so only an input port's
+            // chain can reach one in the same cycle.
+            (End::Out(host, plugin, output), End::Bus(bus))
+                if from.slot.and_then(|slot| slot.hosted_on) == Some(Direction::Input) =>
+            {
+                Self::Route(Cell::Tap {
+                    host,
+                    plugin,
+                    output,
+                    target: TapTarget::Bus { id: bus },
+                    from: a,
+                    to: b,
+                })
+            }
+            (End::Out(..), End::Bus(_)) => Self::Void("routing-void-tap-bus"),
             _ => Self::Void("routing-void"),
         }
     }
@@ -550,6 +571,9 @@ struct Effect {
     /// How wide the *strip* is, which is what the chain carries and so the width
     /// of the chain's own line.
     chain: usize,
+    /// Which side of the desk the strip stands on, where it is a port. The one
+    /// thing that says whether a tap from here may reach a bus.
+    hosted_on: Option<Direction>,
     keys: Vec<PluginKey>,
     taps: Vec<PluginTap>,
     ports: ChainPorts,
@@ -574,12 +598,12 @@ fn side_of(channel: usize) -> &'static str {
     if channel == 0 { "L" } else { "R" }
 }
 
-/// What one of an effect's outputs actually delivers into one port.
-fn tap_delivery(effect: &Effect, output: u8, port: PortId, width: usize) -> ChannelMap {
+/// What one of an effect's outputs actually delivers into one destination.
+fn tap_delivery(effect: &Effect, output: u8, target: TapTarget, width: usize) -> ChannelMap {
     match effect
         .taps
         .iter()
-        .find(|tap| tap.output == output && tap.port == port)
+        .find(|tap| tap.output == output && tap.to == target)
     {
         Some(tap) => tap.channels.resolve(effect.width, width),
         None => ChannelMap::NONE,
@@ -672,14 +696,14 @@ impl Cell {
                 host,
                 plugin,
                 output,
-                port,
+                target,
                 from,
                 to,
             } => api::RouteAddress::Tap {
                 host,
                 plugin,
                 output,
-                port,
+                target,
                 from,
                 to,
             },
@@ -765,19 +789,24 @@ fn route_delivery(
             host,
             plugin,
             output,
-            port,
+            target,
             ..
         } => {
-            let width = chain_width(&ports, &buses, host)?;
-            let destination = ports.get(&port)?.kind.channels();
+            let chain = chain_width(&ports, &buses, host)?;
+
+            let destination = match target {
+                TapTarget::Port { id } => ports.get(&id)?.kind.channels(),
+                TapTarget::Bus { id } => buses.get(&id)?.kind.channels(),
+            };
 
             let plugins = global.plugins().borrow();
             let effect = plugins.chain(host).iter().find(|p| p.id == plugin)?;
+            let width = effect.width.resolve(chain);
 
             let map = match effect
                 .taps
                 .iter()
-                .find(|tap| tap.output == output && tap.port == port)
+                .find(|tap| tap.output == output && tap.to == target)
             {
                 Some(tap) => tap.channels.resolve(width, destination),
                 None => ChannelMap::NONE,
@@ -971,9 +1000,9 @@ pub(crate) fn write_route(
             host,
             plugin,
             output,
-            port,
+            target,
             ..
-        } => global.set_plugin_tap(host, plugin, output, port, channels),
+        } => global.set_plugin_tap(host, plugin, output, target, channels),
         api::RouteAddress::Chain {
             host,
             plugin,
@@ -1044,8 +1073,14 @@ pub(crate) fn route_label(global: &Global, route: api::RouteAddress) -> String {
             host: h, port: p, ..
         } => (port(p), host(h)),
         api::RouteAddress::Tap {
-            host: h, port: p, ..
-        } => (host(h), port(p)),
+            host: h, target, ..
+        } => (
+            host(h),
+            match target {
+                TapTarget::Port { id } => port(id),
+                TapTarget::Bus { id } => bus(id),
+            },
+        ),
         api::RouteAddress::Chain {
             host: h,
             plugin,
@@ -2014,6 +2049,7 @@ impl Routing {
                         index,
                         joined: effect.ports.joined(side, usize::from(index)),
                         post_fader: effect.post_fader,
+                        hosted_on: effect.hosted_on,
                     }),
                 }
             })
@@ -2196,14 +2232,14 @@ impl Routing {
                 host,
                 plugin,
                 output,
-                port,
+                target,
                 ..
             } => {
                 let Some(effect) = effect(host, plugin) else {
                     return false;
                 };
 
-                tap_delivery(effect, output, port, widths.1)
+                tap_delivery(effect, output, target, widths.1)
             }
             Cell::Chain {
                 host,
@@ -2465,6 +2501,7 @@ impl Routing {
             index,
             joined,
             post_fader,
+            hosted_on: _,
         } = slot;
 
         let link = ctx.link();
@@ -2856,15 +2893,15 @@ impl Routing {
 
         for (host, chain) in plugins.all() {
             let named = match host {
-                ChainHost::Port { id } => {
-                    ports.get(&id).map(|p| (p.name.clone(), p.kind.channels()))
-                }
-                ChainHost::Bus { id } => {
-                    buses.get(&id).map(|b| (b.name.clone(), b.kind.channels()))
-                }
+                ChainHost::Port { id } => ports
+                    .get(&id)
+                    .map(|p| (p.name.clone(), p.kind.channels(), Some(p.direction))),
+                ChainHost::Bus { id } => buses
+                    .get(&id)
+                    .map(|b| (b.name.clone(), b.kind.channels(), None)),
             };
 
-            let Some((host_name, width)) = named else {
+            let Some((host_name, width, hosted_on)) = named else {
                 continue;
             };
 
@@ -2877,6 +2914,7 @@ impl Routing {
                     host_name: host_name.clone(),
                     width: plugin.width.resolve(width),
                     chain: width,
+                    hosted_on,
                     keys: plugin.keys.clone(),
                     taps: plugin.taps.clone(),
                     ports: plugin.ports,

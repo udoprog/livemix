@@ -1,6 +1,6 @@
 //! The signals plugins produce beside the one they pass on, and where they go.
 
-use api::{ChainHost, ChannelMap, PluginId, PortId as ApiPortId};
+use api::{ChainHost, ChannelMap, PluginId, TapTarget};
 
 use crate::audio_math as math;
 use crate::plugins::Outs;
@@ -18,22 +18,22 @@ struct TapKey {
     output: u8,
 }
 
-/// One rendered output and the port it is delivered to.
+/// One rendered output and where it is delivered.
 pub(crate) struct TapRoute {
     key: TapKey,
     index: usize,
-    port: ApiPortId,
+    to: TapTarget,
     channels: ChannelMap,
 }
 
 impl TapRoute {
-    /// A route delivering `output` of one plugin into `port`.
+    /// A route delivering `output` of one plugin into `to`.
     #[inline]
     pub(crate) fn new(
         host: ChainHost,
         plugin: PluginId,
         output: u8,
-        port: ApiPortId,
+        to: TapTarget,
         channels: ChannelMap,
     ) -> Self {
         Self {
@@ -43,7 +43,7 @@ impl TapRoute {
                 output,
             },
             index: 0,
-            port,
+            to,
             channels,
         }
     }
@@ -110,8 +110,8 @@ impl Taps {
     }
 
     /// Every output port a tap is aimed at.
-    pub(crate) fn destinations(&self) -> impl Iterator<Item = ApiPortId> + '_ {
-        self.routes.iter().map(|route| route.port)
+    pub(crate) fn destinations(&self) -> impl Iterator<Item = api::PortId> + '_ {
+        self.routes.iter().filter_map(|route| route.to.port())
     }
 
     /// The blocks one plugin's outputs render into this cycle.
@@ -141,10 +141,52 @@ impl Taps {
         outs
     }
 
+    /// **Sum everything aimed at one bus into the block its sources are summing
+    /// into.** Called from `Bus::mix`, which is where that block is — and which
+    /// is why a tap can only reach a bus from an *input* port's chain: that is
+    /// the one chain that has already run by the time a bus takes its sources.
+    /// See the tap section of `AGENTS.md`.
+    pub(crate) fn deliver_bus(&self, bus: api::BusId, channels: &mut [Vec<f32>], width: usize) {
+        for route in &self.routes {
+            if route.to.bus() != Some(bus) {
+                continue;
+            }
+
+            if !self.filled.get(route.index).copied().unwrap_or(false) {
+                continue;
+            }
+
+            let Some(scratch) = self.scratch.get(route.index) else {
+                continue;
+            };
+
+            let from = scratch.len;
+            let delivery = route.channels.resolve(from, width);
+
+            for d in 0..width {
+                let Some(out) = channels.get_mut(d) else {
+                    continue;
+                };
+
+                for s in (0..from).filter(|&s| delivery.get(s, d)) {
+                    let Some(block) = scratch.get(s) else {
+                        continue;
+                    };
+
+                    math::add(out, block);
+                }
+            }
+        }
+    }
+
     /// Sum everything rendered since the last delivery into the ports it is
     /// aimed at, and forget that it was rendered.
     pub(crate) fn deliver(&mut self, outputs: &mut [OutputPort]) {
         for route in &self.routes {
+            let Some(port) = route.to.port() else {
+                continue;
+            };
+
             if !self.filled.get(route.index).copied().unwrap_or(false) {
                 continue;
             }
@@ -155,7 +197,7 @@ impl Taps {
 
             let Some(output) = outputs
                 .iter_mut()
-                .find(|d| d.id == route.port && d.ready && !d.channels.is_empty())
+                .find(|d| d.id == port && d.ready && !d.channels.is_empty())
             else {
                 continue;
             };

@@ -184,3 +184,34 @@ pub async fn the_chain_is_a_line_of_the_matrix(
 
     Ok(())
 }
+
+/// The tap grid, and one crossing of it against a bus.
+const TAP_OFF: &str = "[data-test='routing-tap-cell'] .link-toggle.off";
+const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
+const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
+
+/// **An effect on an input channel feeds a bus the way that channel's own send
+/// does.** A bus takes its sources part-way through the cycle, so only an input
+/// channel's chain can reach one — an effect on an output channel is offered the
+/// ports and not the bus.
+#[tracing::instrument(skip_all)]
+pub async fn an_input_effect_taps_a_bus(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    open_eq(driver).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
+
+    // One output against the desk's own `main` bus, offered and not yet made.
+    driver.wait_count(TAP_OFF, 1).await?;
+    driver.wait_count(TAP_ON, 0).await?;
+
+    driver.press_nth(TAP_OFF, 0).await?;
+    driver.wait_count(TAP_ON, 1).await?;
+
+    driver.snapshot("routing-bus-tap").await?;
+
+    Ok(())
+}

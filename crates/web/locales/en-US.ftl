@@ -1668,6 +1668,9 @@ routing-void-playback = This is an input of livemix, so nothing leaves by it. Wh
 routing-void-side = A port is a source on one side of this matrix and a destination on the other, and this is the side it does not route from.
 routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
+# A bus takes its sources part-way through the cycle, and only the input
+# channels have been read by then.
+routing-void-tap-bus = Only an effect on an input channel can feed a bus. A bus is mixed after the input channels are read and before everything else, so an effect anywhere later would not reach it.
 routing-only-effect = Only this effect
 routing-line-config = Settings
 # On this desk's own port, the rules written on it. On a device, every rule that

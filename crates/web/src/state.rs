@@ -2600,17 +2600,18 @@ impl Global {
         );
     }
 
-    /// Deliver one of a plugin's outputs to an output port, or stop delivering
-    /// it.
+    /// Deliver one of a plugin's outputs where `to` points -- an output port, or
+    /// a bus -- or stop delivering it.
     pub(crate) fn set_plugin_tap(
         &self,
         host: ChainHost,
         plugin_id: PluginId,
         output: u8,
-        to_port: PortId,
+        to: api::TapTarget,
         channels: ChannelMap,
     ) {
-        if matches!(host, ChainHost::Port { id } if id == to_port) {
+        if matches!((host, to), (ChainHost::Port { id }, api::TapTarget::Port { id: on }) if id == on)
+        {
             return;
         }
 
@@ -2622,7 +2623,7 @@ impl Global {
                     let standing = plugin
                         .taps
                         .iter()
-                        .position(|tap| tap.output == output && tap.port == to_port);
+                        .position(|tap| tap.output == output && tap.to == to);
 
                     match (standing, channels.is_silent()) {
                         (Some(index), true) => {
@@ -2635,7 +2636,7 @@ impl Global {
                         },
                         (None, true) => false,
                         (None, false) => {
-                            plugin.taps.push(PluginTap::new(output, to_port, channels));
+                            plugin.taps.push(PluginTap::new(output, to, channels));
                             true
                         }
                     }
@@ -2654,7 +2655,7 @@ impl Global {
                 host,
                 plugin_id,
                 output,
-                to_port,
+                to,
                 channels,
             },
         );

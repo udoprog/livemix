@@ -305,8 +305,11 @@ CREATE INDEX bus_plugin_keys_source ON bus_plugin_keys (source_port);
 -- Deliberately not the shape of a key: an input reads one source, where an
 -- output is a source like any other and may feed as many destinations as it is
 -- pointed at. So the primary key is the output *and* the port — a row per
--- pairing, which is what a matrix of free toggles needs. A destination is
--- always an output port.
+-- pairing, which is what a matrix of free toggles needs.
+--
+-- A destination is an output port here and a bus in `port_plugin_bus_taps`. Two
+-- tables rather than one with a nullable pair and a discriminant, so that every
+-- foreign key stays real and the cascade goes on doing the work.
 CREATE TABLE port_plugin_taps (
     plugin_id INTEGER NOT NULL REFERENCES port_plugins (id) ON DELETE CASCADE,
     output INTEGER NOT NULL,
@@ -316,6 +319,24 @@ CREATE TABLE port_plugin_taps (
 ) STRICT;
 
 CREATE INDEX port_plugin_taps_to ON port_plugin_taps (to_port);
+
+-- The same, delivering into a bus rather than an output port: an effect on an
+-- input channel feeding a bus the way that channel's own send does.
+--
+-- **Only an input port's chain has this table.** A bus takes its sources while
+-- the cycle is mixing buses, which is after the input ports have been read and
+-- at or before every other chain there is, so a tap raised anywhere else could
+-- not reach a bus in the same cycle. There is deliberately no
+-- `bus_plugin_bus_taps`.
+CREATE TABLE port_plugin_bus_taps (
+    plugin_id INTEGER NOT NULL REFERENCES port_plugins (id) ON DELETE CASCADE,
+    output INTEGER NOT NULL,
+    to_bus INTEGER NOT NULL REFERENCES buses (id) ON DELETE CASCADE,
+    channels INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (plugin_id, output, to_bus)
+) STRICT;
+
+CREATE INDEX port_plugin_bus_taps_to ON port_plugin_bus_taps (to_bus);
 
 CREATE TABLE bus_plugin_taps (
     plugin_id INTEGER NOT NULL REFERENCES bus_plugins (id) ON DELETE CASCADE,

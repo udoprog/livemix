@@ -36,21 +36,6 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
-### Routing
-
-- [ ] **A plugin's output can only be tapped into an output port.** Reported by
-  the user 2026-09-05: it should reach anything the strip hosting it can reach,
-  so an effect on an *input* channel should be able to feed a bus the way the
-  channel's own send does. Today `PluginTap` names a `PortId` and
-  `set_plugin_tap` refuses anything that is not `Direction::Output`, and
-  `Crossing::of` drops `End::Out -> End::Bus` into `routing-void`. So the
-  destination has to become port-or-bus: the stored shape (`*_plugin_taps` is
-  keyed `(plugin_id, output, to_port)`), the protocol, the matrix crossing, and
-  `Taps::deliver`, which sums into `&mut [OutputPort]` and knows nothing of
-  buses. **Check the cycle order first** — whether a tap raised while an input
-  port's chain runs can still reach a bus that is summed later in the same
-  cycle, or whether it lands a cycle late.
-
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation

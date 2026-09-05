@@ -323,6 +323,10 @@ pub async fn the_matrix_makes_and_breaks_a_link(
 
 /// The tap grid delivers a plugin output to an output port, and is a grid of
 /// free toggles rather than a one-hot one.
+///
+/// **Nine cells, not six**: a reverb's three outputs against two output ports
+/// *and* the desk's own `main` bus, which an effect on an input channel may feed
+/// the way that channel's own send does.
 #[tracing::instrument(skip_all)]
 pub async fn the_matrix_taps_a_plugin_output_into_ports(
     driver: &mut TestDriver,
@@ -339,7 +343,7 @@ pub async fn the_matrix_taps_a_plugin_output_into_ports(
     driver.open_window("toolbar-routing").await?;
     driver.press_nth(SHOW_FX_FROM, 0).await?;
 
-    driver.wait_count(TAP_OFF, 6).await?;
+    driver.wait_count(TAP_OFF, 9).await?;
     driver.wait_count(TAP_ON, 0).await?;
 
     driver.press_nth(TAP_OFF, 0).await?;

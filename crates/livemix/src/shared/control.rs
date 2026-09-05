@@ -2,8 +2,8 @@
 
 use api::{
     ChainHost, ChannelMap, ControlAddress, ControlTarget, Direction, GlobalControl, Insertion,
-    PluginControl, PluginKey, PortId, RouteAddress, StripControl, TrackControl, TrackTarget,
-    crossing,
+    PluginControl, PluginKey, PortId, RouteAddress, StripControl, TapTarget, TrackControl,
+    TrackTarget, crossing,
 };
 
 use super::SharedState;
@@ -285,9 +285,9 @@ impl SharedState<'_> {
                 host,
                 plugin,
                 output,
-                port,
+                target,
                 ..
-            } => self.set_plugin_tap(host, plugin, output, port, channels),
+            } => self.set_plugin_tap(host, plugin, output, target, channels),
             RouteAddress::Chain {
                 host,
                 plugin,
@@ -379,11 +379,16 @@ impl SharedState<'_> {
                 host,
                 plugin,
                 output,
-                port,
+                target,
                 ..
             } => {
                 let width = self.plugin_width(host, plugin)?;
-                let destination = self.ports().lock().get(&port)?.kind.channels();
+
+                let destination = match target {
+                    TapTarget::Port { id } => self.ports().lock().get(&id)?.kind.channels(),
+                    TapTarget::Bus { id } => self.buses().lock().get(&id)?.kind.channels(),
+                };
+
                 let widths = (width, destination);
 
                 let plugins = self.plugins().lock();
@@ -392,7 +397,7 @@ impl SharedState<'_> {
                 let map = match plugin
                     .taps
                     .iter()
-                    .find(|tap| tap.output == output && tap.port == port)
+                    .find(|tap| tap.output == output && tap.to == target)
                 {
                     Some(tap) => tap.channels.resolve(widths.0, widths.1),
                     None => ChannelMap::NONE,

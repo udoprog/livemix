@@ -9,7 +9,7 @@ use api::{
     DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion,
     KeySource, Kind, MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap,
     PluginWidth, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId, Signal, SnippetId,
-    Style, TrackId,
+    Style, TapTarget, TrackId,
     TrackTarget, Value, ValueExt,
 };
 use musli::{Decode, Encode};
@@ -39,9 +39,25 @@ fn keyable(host: ChainHost, source: KeySource) -> KeySource {
     }
 }
 
-/// Whether `host` may deliver a tap to the port `tap` names.
-fn tappable(host: ChainHost, tap: PluginTap) -> bool {
-    !matches!(host, ChainHost::Port { id } if id == tap.port)
+/// **Whether `host` may deliver a tap where `tap` points.**
+///
+/// Never into the port the chain itself runs on, which is a feedback path. And
+/// into a **bus** only from an *input* port's chain: a bus takes its sources
+/// while the cycle is mixing buses, which is after the input ports have been
+/// read and at or before every other chain there is, so a tap raised anywhere
+/// else could not reach it in the same cycle -- and would be silent rather than
+/// late, since nothing holds a rendered block across the boundary. See the tap
+/// section of `AGENTS.md`.
+/// `hosted_on` is the direction of the port the chain runs on, where it runs on
+/// a port at all — read before the plugins lock, which is the order the tree
+/// keeps.
+fn tappable(host: ChainHost, tap: PluginTap, hosted_on: Option<Direction>) -> bool {
+    match tap.to {
+        TapTarget::Port { id } => !matches!(host, ChainHost::Port { id: on } if on == id),
+        TapTarget::Bus { .. } => {
+            matches!(host, ChainHost::Port { .. }) && hosted_on == Some(Direction::Input)
+        }
+    }
 }
 use tokio::sync::{Notify, broadcast};
 
@@ -2727,16 +2743,18 @@ mod tests {
             0,
         );
         plugin.taps = vec![
-            PluginTap::new(1, elsewhere, ChannelMap::AUTO),
-            PluginTap::new(2, landing, ChannelMap::AUTO),
+            PluginTap::to_port(1, elsewhere, ChannelMap::AUTO),
+            PluginTap::to_port(2, landing, ChannelMap::AUTO),
         ];
 
         let to = ChainHost::Port { id: landing };
-        plugin.taps.retain(|tap| super::tappable(to, *tap));
+        plugin
+            .taps
+            .retain(|tap| super::tappable(to, *tap, Some(api::Direction::Output)));
 
         assert_eq!(
             plugin.taps,
-            [PluginTap::new(1, elsewhere, ChannelMap::AUTO)]
+            [PluginTap::to_port(1, elsewhere, ChannelMap::AUTO)]
         );
 
         let mut plugin = Plugin::new(
@@ -2745,12 +2763,12 @@ mod tests {
             Insertion::PreFader,
             0,
         );
-        plugin.taps = vec![PluginTap::new(2, landing, ChannelMap::AUTO)];
+        plugin.taps = vec![PluginTap::to_port(2, landing, ChannelMap::AUTO)];
 
         let to = ChainHost::Bus {
             id: api::BusId::new(1),
         };
-        plugin.taps.retain(|tap| super::tappable(to, *tap));
+        plugin.taps.retain(|tap| super::tappable(to, *tap, None));
 
         assert_eq!(plugin.taps.len(), 1);
     }
@@ -2776,8 +2794,8 @@ mod tests {
                     ..api::ChainPorts::DEFAULT
                 },
                 taps: vec![
-                    PluginTap::new(0, port, ChannelMap::AUTO),
-                    PluginTap::new(7, port, ChannelMap::AUTO),
+                    PluginTap::to_port(0, port, ChannelMap::AUTO),
+                    PluginTap::to_port(7, port, ChannelMap::AUTO),
                 ],
                 ..StoredPlugin::new(Insertion::PreFader, 0)
             },
@@ -2791,7 +2809,7 @@ mod tests {
                 ..api::ChainPorts::DEFAULT
             }
         );
-        assert_eq!(plugin.taps, [PluginTap::new(0, port, ChannelMap::AUTO)]);
+        assert_eq!(plugin.taps, [PluginTap::to_port(0, port, ChannelMap::AUTO)]);
         assert_eq!(
             plugin.keys,
             [api::PluginKey::new(

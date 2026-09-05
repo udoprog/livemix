@@ -234,6 +234,11 @@ impl BusData {
             }
         };
 
+        // **Every plugin output aimed at this bus, summed with its sources.** A
+        // tap reaches a bus only from an input port's chain, which has already
+        // run by now -- see `Taps::deliver_bus`.
+        taps.deliver_bus(self.id, &mut scratch.channels, bus_channels);
+
         tap(analysis, scratch, Insertion::PreFader);
         cue(solo, scratch, Insertion::PreFader);
         captures.capture_scratch(track, scratch, duration, Insertion::PreFader);

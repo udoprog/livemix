@@ -407,7 +407,7 @@ impl Chain {
         self.slots.iter().flat_map(move |slot| {
             slot.taps
                 .iter()
-                .map(move |tap| TapRoute::new(host, slot.id, tap.output, tap.port, tap.channels))
+                .map(move |tap| TapRoute::new(host, slot.id, tap.output, tap.to, tap.channels))
         })
     }
 

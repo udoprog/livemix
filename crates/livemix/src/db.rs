@@ -118,6 +118,8 @@ struct Read {
     select_port_plugin_keys: TypedStatement<(), (PluginId, i64, PortId, Insertion, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM port_plugin_taps"]
     select_port_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
+    #[sql = "SELECT plugin_id, output, to_bus, channels FROM port_plugin_bus_taps"]
+    select_port_plugin_bus_taps: TypedStatement<(), (PluginId, i64, BusId, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM port_plugin_config"]
     select_port_plugin_config: TypedStatement<(), (PluginId, String, String)>,
 
@@ -280,6 +282,12 @@ struct Write {
     upsert_port_plugin_tap: TypedStatement<(PluginId, i64, PortId, ChannelMap), ()>,
     #[sql = "DELETE FROM port_plugin_taps WHERE plugin_id = ?"]
     delete_port_plugin_taps: TypedStatement<(PluginId,), ()>,
+    #[sql = "INSERT INTO port_plugin_bus_taps (plugin_id, output, to_bus, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id, output, to_bus) DO UPDATE SET channels = excluded.channels"]
+    upsert_port_plugin_bus_tap: TypedStatement<(PluginId, i64, BusId, ChannelMap), ()>,
+    #[sql = "DELETE FROM port_plugin_bus_taps WHERE plugin_id = ?"]
+    delete_port_plugin_bus_taps: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO port_plugin_keys (plugin_id, input, source_port, insertion, channels)"]
     #[sql = "VALUES (?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, input) DO UPDATE SET source_port = excluded.source_port,"]
@@ -1657,24 +1665,45 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             Op::ReplacePluginTaps { host, id, taps } => match host {
                 ChainHost::Port { .. } => {
                     w.delete_port_plugin_taps.execute((id,))?;
+                    w.delete_port_plugin_bus_taps.execute((id,))?;
 
                     for tap in taps {
-                        w.upsert_port_plugin_tap.execute((
-                            id,
-                            i64::from(tap.output),
-                            tap.port,
-                            tap.channels,
-                        ))?;
+                        // A destination of each kind has a table of its own, so
+                        // that every foreign key stays real.
+                        match tap.to {
+                            api::TapTarget::Port { id: to } => {
+                                w.upsert_port_plugin_tap.execute((
+                                    id,
+                                    i64::from(tap.output),
+                                    to,
+                                    tap.channels,
+                                ))?;
+                            }
+                            api::TapTarget::Bus { id: to } => {
+                                w.upsert_port_plugin_bus_tap.execute((
+                                    id,
+                                    i64::from(tap.output),
+                                    to,
+                                    tap.channels,
+                                ))?;
+                            }
+                        }
                     }
                 }
                 ChainHost::Bus { .. } => {
                     w.delete_bus_plugin_taps.execute((id,))?;
 
                     for tap in taps {
+                        // A bus chain reaches output ports alone; see
+                        // `shared::tappable`.
+                        let Some(to) = tap.to.port() else {
+                            continue;
+                        };
+
                         w.upsert_bus_plugin_tap.execute((
                             id,
                             i64::from(tap.output),
-                            tap.port,
+                            to,
                             tap.channels,
                         ))?;
                     }
@@ -2513,6 +2542,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut port_settings = load_settings(r.select_port_plugin_config.query()?)?;
     let mut port_keys = load_keys(r.select_port_plugin_keys.query()?)?;
     let mut port_taps = load_taps(r.select_port_plugin_taps.query()?)?;
+    load_bus_taps(r.select_port_plugin_bus_taps.query()?, &mut port_taps)?;
     let mut plugins: BTreeMap<ChainHost, Vec<Plugin>> = BTreeMap::new();
     let mut q = r.select_port_plugins.query()?;
 
@@ -2835,10 +2865,33 @@ fn load_taps(
         links
             .entry(plugin_id)
             .or_default()
-            .push(PluginTap::new(output, port, channels));
+            .push(PluginTap::to_port(output, port, channels));
     }
 
     Ok(links)
+}
+
+/// The same, for the taps that deliver into a bus rather than an output port —
+/// which only an input port's chain has. Folded into the same map, since a tap
+/// is a tap once it is read.
+fn load_bus_taps(
+    mut q: sqll::BoundStatement<'_, (), (PluginId, i64, BusId, ChannelMap)>,
+    into: &mut BTreeMap<PluginId, Vec<PluginTap>>,
+) -> Result<()> {
+    while let Some((plugin_id, output, bus, channels)) = q.next()? {
+        let Ok(output) = u8::try_from(output) else {
+            tracing::warn!(?plugin_id, output, "Skipping plugin tap of unknown output");
+            continue;
+        };
+
+        into.entry(plugin_id).or_default().push(PluginTap::new(
+            output,
+            api::TapTarget::Bus { id: bus },
+            channels,
+        ));
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -4281,8 +4334,8 @@ mod tests {
             ]
         };
 
-        let dry = PluginTap::new(1, PortId::new(20), ChannelMap::AUTO);
-        let wet = PluginTap::new(2, PortId::new(21), ChannelMap::from_bits(0b11));
+        let dry = PluginTap::to_port(1, PortId::new(20), ChannelMap::AUTO);
+        let wet = PluginTap::to_port(2, PortId::new(21), ChannelMap::from_bits(0b11));
         let key = PluginKey::new(0, PortId::new(20), Insertion::PreFader, ChannelMap::AUTO);
 
         {

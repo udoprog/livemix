@@ -2076,29 +2076,89 @@ impl ChainPorts {
     }
 }
 
+/// **Where a plugin output is delivered**, which is anything the strip hosting
+/// it could reach: an output port, or a bus the way the strip's own send reaches
+/// one.
+///
+/// **A bus is only reachable from an input port's chain**, and that is the
+/// cycle's doing rather than a rule anybody chose: a bus takes its sources in
+/// `mix_buses`, which is after `read_inputs` -- where an input port's chain runs
+/// -- and at or before every other chain there is. See the tap section of
+/// `AGENTS.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
+#[musli(Text, tag = "type")]
+pub enum TapTarget {
+    #[musli(Text, name = "port")]
+    Port { id: PortId },
+    #[musli(Text, name = "bus")]
+    Bus { id: BusId },
+}
+
+impl Default for TapTarget {
+    #[inline]
+    fn default() -> Self {
+        Self::Port { id: PortId::EMPTY }
+    }
+}
+
+impl TapTarget {
+    /// The port this delivers into, where it delivers into one.
+    #[inline]
+    pub const fn port(self) -> Option<PortId> {
+        match self {
+            TapTarget::Port { id } => Some(id),
+            TapTarget::Bus { .. } => None,
+        }
+    }
+
+    /// The bus this delivers into, where it delivers into one.
+    #[inline]
+    pub const fn bus(self) -> Option<BusId> {
+        match self {
+            TapTarget::Bus { id } => Some(id),
+            TapTarget::Port { .. } => None,
+        }
+    }
+
+    /// Whether this names a destination at all.
+    #[inline]
+    pub const fn is_routed(self) -> bool {
+        match self {
+            TapTarget::Port { id } => !id.is_empty(),
+            TapTarget::Bus { id } => !id.is_empty(),
+        }
+    }
+}
+
 /// Where one of a plugin's outputs is delivered, beyond the chain it sits in.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct PluginTap {
     pub output: u8,
-    pub port: PortId,
+    pub to: TapTarget,
     pub channels: ChannelMap,
 }
 
 impl PluginTap {
-    /// A tap of `output` into `port`, folded by `channels`.
+    /// A tap of `output` into `to`, folded by `channels`.
     #[inline]
-    pub const fn new(output: u8, port: PortId, channels: ChannelMap) -> Self {
+    pub const fn new(output: u8, to: TapTarget, channels: ChannelMap) -> Self {
         Self {
             output,
-            port,
+            to,
             channels,
         }
+    }
+
+    /// The same, into an output port, which is what most of them are.
+    #[inline]
+    pub const fn to_port(output: u8, id: PortId, channels: ChannelMap) -> Self {
+        Self::new(output, TapTarget::Port { id }, channels)
     }
 
     /// Whether this tap names a destination at all.
     #[inline]
     pub const fn is_routed(self) -> bool {
-        !self.port.is_empty()
+        self.to.is_routed()
     }
 }
 

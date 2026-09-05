@@ -986,21 +986,31 @@ impl Plugins {
         let id = plugin.id;
         let link = ctx.link();
         let ports = self.global.ports().borrow();
+        let buses = self.global.buses().borrow();
 
         plugin
             .taps
             .iter()
             .filter(|tap| tap.output == output)
             .map(|tap| {
-                let (name, style) = match ports.get(&tap.port) {
-                    Some(port) => (AttrValue::from(port.name.clone()), port.style),
-                    None => (self.l10n.text("fx-out-tap-missing"), Style::default()),
+                // A tap reaches an output port or a bus, and the chip says which
+                // by wearing that end's own colour.
+                let named = match tap.to {
+                    api::TapTarget::Port { id } => ports
+                        .get(&id)
+                        .map(|port| (AttrValue::from(port.name.clone()), port.style)),
+                    api::TapTarget::Bus { id } => buses
+                        .get(&id)
+                        .map(|bus| (AttrValue::from(bus.name.clone()), bus.style)),
                 };
+
+                let (name, style) = named
+                    .unwrap_or_else(|| (self.l10n.text("fx-out-tap-missing"), Style::default()));
 
                 html! {
                     <button
                         type="button"
-                        key={tap.port.to_string()}
+                        key={format!("{:?}", tap.to)}
                         class="chip plugin-out-tap"
                         style={style.port_style()}
                         title={self.l10n.text("window-routing-open")}

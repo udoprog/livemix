@@ -2064,6 +2064,47 @@ fn an_effects_inputs_read_while_they_are_watched() {
     );
 }
 
+/// **An effect on an input channel feeds a bus the way that channel's own send
+/// does, in the same cycle.** That is the whole of this feature and the reason
+/// the delivery had to move inside `Bus::mix`: a bus takes its sources there,
+/// and `deliver_taps` runs long after. A tap that landed a cycle late would pass
+/// a test that only settles, so this one reads the bus's own destination on the
+/// very first cycle the block is fed.
+#[test]
+fn an_input_effect_feeds_a_bus_in_the_same_cycle() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        // The bus reaches an output port, but the input channel does not: what
+        // arrives there arrived through the bus.
+        .send(0, 0)
+        .build();
+
+    // A reverb rendering its dry output, tapped into the bus. The chain carries
+    // the main output as usual; the dry is the one being sent.
+    rig.tap_builtin_into_bus(
+        Target::Input(0),
+        PluginKind::Reverb,
+        plugin_settings(&[("mix", 100.0)]),
+        dsp::OUTPUT_MAIN as u8,
+        [(dsp::OUTPUT_DRY as u8, 0, ChannelMap::AUTO)],
+    );
+
+    rig.feed(0, &ramp_block(64));
+    rig.cycle().expect("a cycle");
+
+    let published = rig.published(0, 0).to_vec();
+
+    assert!(
+        published.iter().any(|s| s.abs() > 0.0),
+        "the bus published silence, so the tap did not reach it this cycle"
+    );
+}
+
 /// An output nothing routes still reads while something is watching it.
 #[test]
 fn a_watched_output_reads_without_being_routed() {

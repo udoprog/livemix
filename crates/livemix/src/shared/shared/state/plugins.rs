@@ -399,6 +399,12 @@ impl<'a> SharedState<'a> {
 
         let insertion = insertion.to_chain();
 
+        // Read before the plugins lock, which is the order the tree keeps.
+        let landing = match to {
+            ChainHost::Port { id } => self.inner.ports.lock().get(&id).map(|p| p.direction),
+            ChainHost::Bus { .. } => None,
+        };
+
         match transfer {
             api::Transfer::Move if from == to => {
                 let changed = {
@@ -430,7 +436,7 @@ impl<'a> SharedState<'a> {
                     plugin
                         .keys
                         .retain(|key| keyable(to, key.source()).is_keyed());
-                    plugin.taps.retain(|tap| tappable(to, *tap));
+                    plugin.taps.retain(|tap| tappable(to, *tap, landing));
 
                     let destination = plugins.entry(to).or_default();
                     api::attach_plugin(destination, plugin, insertion, position);
@@ -455,7 +461,7 @@ impl<'a> SharedState<'a> {
 
                     let mut copy = original.duplicate(copy_id);
                     copy.keys.retain(|key| keyable(to, key.source()).is_keyed());
-                    copy.taps.retain(|tap| tappable(to, *tap));
+                    copy.taps.retain(|tap| tappable(to, *tap, landing));
 
                     let destination = plugins.entry(to).or_default();
                     let order = api::attach_plugin(destination, copy, insertion, position);
@@ -702,16 +708,32 @@ impl<'a> SharedState<'a> {
         host: ChainHost,
         plugin_id: PluginId,
         output: u8,
-        port: PortId,
+        to: TapTarget,
         channels: ChannelMap,
     ) {
-        let tap = PluginTap::new(output, port, channels);
+        let tap = PluginTap::new(output, to, channels);
 
-        if !tap.is_routed() || !tappable(host, tap) {
-            return;
-        }
+        // Both readings come off the ports lock before the plugins lock is
+        // taken, which is the order the tree keeps.
+        let (hosted_on, exists) = {
+            let ports = self.inner.ports.lock();
 
-        if self.inner.ports.lock().get(&port).map(|p| p.direction) != Some(Direction::Output) {
+            let hosted_on = match host {
+                ChainHost::Port { id } => ports.get(&id).map(|p| p.direction),
+                ChainHost::Bus { .. } => None,
+            };
+
+            let exists = match to {
+                TapTarget::Port { id } => {
+                    ports.get(&id).map(|p| p.direction) == Some(Direction::Output)
+                }
+                TapTarget::Bus { id } => self.inner.buses.lock().contains_key(&id),
+            };
+
+            (hosted_on, exists)
+        };
+
+        if !tap.is_routed() || !tappable(host, tap, hosted_on) || !exists {
             return;
         }
 
@@ -732,7 +754,7 @@ impl<'a> SharedState<'a> {
             let standing = plugin
                 .taps
                 .iter()
-                .position(|t| t.output == output && t.port == port);
+                .position(|t| t.output == output && t.to == to);
 
             match (standing, channels.is_silent()) {
                 (Some(index), true) => {

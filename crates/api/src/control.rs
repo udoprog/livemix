@@ -7,7 +7,7 @@ use musli::{Decode, Encode};
 
 use crate::{
     BusId, ChainHost, ConfigKey, ControlTarget, DcaId, Direction, Endpoints, PluginId, PortId,
-    TrackId,
+    TapTarget, TrackId,
 };
 
 /// Why a control address could not be read.
@@ -384,7 +384,7 @@ pub enum RouteAddress {
         host: ChainHost,
         plugin: PluginId,
         output: u8,
-        port: PortId,
+        target: TapTarget,
         from: Option<usize>,
         to: Option<usize>,
     },
@@ -495,13 +495,14 @@ impl fmt::Display for RouteAddress {
                 host,
                 plugin,
                 output,
-                port,
+                target,
                 from,
                 to,
             } => write!(
                 f,
-                "tap:{}:{plugin}:{output}:{port}:{}:{}",
+                "tap:{}:{plugin}:{output}:{}:{}:{}",
                 host_of(host),
+                target_of(target),
                 channel_of(from),
                 channel_of(to)
             ),
@@ -594,7 +595,8 @@ impl FromStr for RouteAddress {
                 }
             }
             "tap" => {
-                let [_, kind, host, plugin, output, port, from, to] = parts.as_slice() else {
+                let [_, kind, host, plugin, output, to_kind, to_id, from, to] = parts.as_slice()
+                else {
                     return Err(ParseControlError);
                 };
 
@@ -602,7 +604,7 @@ impl FromStr for RouteAddress {
                     host: host_from(&format!("{kind}:{host}"))?,
                     plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
                     output: output.parse().map_err(|_| ParseControlError)?,
-                    port: PortId::new(id(port).ok_or(ParseControlError)?),
+                    target: target_from(&format!("{to_kind}:{to_id}"))?,
                     from: channel_from(from)?,
                     to: channel_from(to)?,
                 }
@@ -770,6 +772,30 @@ fn host_of(host: ChainHost) -> String {
     }
 }
 
+/// A tap's destination, as the middle of an address. Shaped like [`host_of`] and
+/// for the same reason: it is being parsed back rather than read.
+fn target_of(target: TapTarget) -> String {
+    match target {
+        TapTarget::Port { id } => format!("port:{id}"),
+        TapTarget::Bus { id } => format!("bus:{id}"),
+    }
+}
+
+fn target_from(input: &str) -> Result<TapTarget, ParseControlError> {
+    let (kind, raw) = input.split_once(':').ok_or(ParseControlError)?;
+    let raw = id(raw).ok_or(ParseControlError)?;
+
+    Ok(match kind {
+        "port" => TapTarget::Port {
+            id: PortId::new(raw),
+        },
+        "bus" => TapTarget::Bus {
+            id: BusId::new(raw),
+        },
+        _ => return Err(ParseControlError),
+    })
+}
+
 fn host_from(input: &str) -> Result<ChainHost, ParseControlError> {
     let (kind, raw) = input.split_once(':').ok_or(ParseControlError)?;
     let raw = id(raw).ok_or(ParseControlError)?;
@@ -903,9 +929,19 @@ mod tests {
                     host: ChainHost::Bus { id: BusId::new(2) },
                     plugin: PluginId::new(7),
                     output: 1,
-                    port: PortId::new(9),
+                    target: TapTarget::Port { id: PortId::new(9) },
                     from: Some(1),
                     to: Some(1),
+                },
+            },
+            ControlAddress::Route {
+                route: RouteAddress::Tap {
+                    host: ChainHost::Port { id: PortId::new(3) },
+                    plugin: PluginId::new(7),
+                    output: 0,
+                    target: TapTarget::Bus { id: BusId::new(5) },
+                    from: None,
+                    to: Some(0),
                 },
             },
             ControlAddress::Route {
