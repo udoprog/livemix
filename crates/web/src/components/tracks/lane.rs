@@ -327,7 +327,7 @@ impl Tracks {
         self.lane_presses
             .borrow_mut()
             .entry(track_id)
-            .or_insert_with(|| Rc::new(LanePresses::new(ctx.link(), track_id)))
+            .or_insert_with(|| Rc::new(LanePresses::new(ctx.link(), track_id, &self.ruler)))
             .clone()
     }
 
@@ -488,7 +488,7 @@ impl Tracks {
                         onpointercancel={presses.cancel_head.clone()}
                     />
                 </column>
-                <section class="tracks-timeline" onwheel={self.wheel.clone()}>
+                <section class="tracks-timeline" onwheel={presses.wheel.clone()}>
                     {self.grid_marks()}
                     {takes}
                     {self.playhead_mark()}
@@ -642,6 +642,19 @@ impl Tracks {
                 ])}
 
                 {self.records(track)}
+
+                if self.pitch.contains_key(&track_id) {
+                    <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
+                    {block_row([menu_block(
+                        "source",
+                        "lane-menu-fit-notes",
+                        self.l10n.text("tracks-notes-fit").to_string(),
+                        self.l10n.text("tracks-notes-fit-name").to_string(),
+                        icon("arrows-pointing-out"),
+                        None,
+                        link.callback(move |_: MouseEvent| Msg::FitPitch(track_id)),
+                    )])}
+                }
 
                 <menu-label>{self.l10n.text("tracks-menu-lane")}</menu-label>
 

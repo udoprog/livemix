@@ -1,0 +1,514 @@
+//! A MIDI take's notes, drawn where a waveform would be.
+//!
+//! **A note is an element rather than a shape in one drawing**, which a
+//! waveform is. The reason is that a note is a thing you point at: it is
+//! selected, dragged, resized and deleted, it wants a tooltip saying how hard
+//! it was struck, and a browser test has to be able to name one. A single path
+//! hit-tested by arithmetic would be cheaper to paint and impossible to aim at
+//! or to assert about.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use yew::prelude::*;
+
+/// **The most notes one take draws.** A take past this is being read rather
+/// than edited, and the browser is better off drawing a thousand notes quickly
+/// than every note slowly.
+const MAX_NOTES: usize = 4096;
+
+/// The pitches within an octave that a keyboard draws black.
+const BLACK: [u8; 5] = [1, 3, 6, 8, 10];
+
+/// The twelve pitches, named the way a keyboard is.
+const NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+/// **What a note is called, and how hard it was struck**, which is what a note
+/// says about itself when you rest on it. Not a sentence, so it is the same in
+/// every language and asks the catalogue for nothing.
+fn said(note: &api::Note) -> String {
+    let name = NAMES
+        .get(usize::from(note.note % 12))
+        .copied()
+        .unwrap_or_default();
+
+    let octave = i32::from(note.note / 12) - 1;
+
+    format!("{name}{octave} {}", note.velocity)
+}
+
+/// The lowest and the highest note there is.
+pub(crate) const MIN_PITCH: u8 = 0;
+pub(crate) const MAX_PITCH: u8 = 127;
+
+/// What names one note of a take and nothing else; see [`api::Note::key`].
+pub(crate) type NoteKey = (u8, u8, u64);
+
+/// Which part of a note a press landed on, which is what it means to drag it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Grab {
+    Body,
+    Head,
+    Tail,
+    Velocity,
+}
+
+/// **What a drag has done to the notes it holds, before the desk has been told
+/// anything.** The roll draws a picked note moved by this and everything else
+/// where it is, so a drag is one number changing rather than a list of notes
+/// being rebuilt on every pointer event.
+///
+/// A drag on a note's head is `at` forward and `len` back by the same amount,
+/// which is why there is no third field saying which end was taken hold of.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct Nudge {
+    pub(crate) at: i64,
+    pub(crate) pitch: i32,
+    pub(crate) len: i64,
+    pub(crate) velocity: i32,
+}
+
+impl Nudge {
+    /// Whether this moves anything at all.
+    #[inline]
+    pub(crate) fn is_still(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// One note as this drag would leave it, held to the keyboard and to a
+    /// length that can still be seen.
+    pub(crate) fn applied(&self, note: &api::Note) -> api::Note {
+        let at = note.at.saturating_add_signed(self.at);
+
+        let len = (note.len as i64)
+            .saturating_add(self.len)
+            .max(MIN_LEN as i64) as u64;
+
+        let pitch = (i32::from(note.note) + self.pitch).clamp(0, i32::from(MAX_PITCH)) as u8;
+
+        let velocity =
+            (i32::from(note.velocity) + self.velocity).clamp(1, i32::from(MAX_VELOCITY)) as u8;
+
+        api::Note {
+            at,
+            len,
+            channel: note.channel,
+            note: pitch,
+            velocity,
+        }
+    }
+}
+
+/// The shortest a note may be dragged to, in frames. A note of no length is one
+/// that cannot be seen and cannot be taken hold of again.
+pub(crate) const MIN_LEN: u64 = 1;
+
+/// The hardest a note can be struck.
+pub(crate) const MAX_VELOCITY: u8 = 127;
+
+pub(crate) struct PianoRoll;
+
+/// Derived for the builder alone; the comparison beneath it is the point of
+/// this component and is written out by hand, the way [`crate::components::Waveform`]'s is.
+#[derive(Properties)]
+pub(crate) struct PianoRollProps {
+    pub(crate) notes: Option<Rc<Vec<api::Note>>>,
+    pub(crate) picked: Rc<HashSet<NoteKey>>,
+    pub(crate) offset: u64,
+    pub(crate) len: u64,
+    pub(crate) low: u8,
+    pub(crate) span: u8,
+    pub(crate) nudge: Nudge,
+    pub(crate) press: Callback<(NoteKey, Grab, PointerEvent)>,
+}
+
+impl PartialEq for PianoRollProps {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        if self.offset != other.offset
+            || self.len != other.len
+            || self.low != other.low
+            || self.span != other.span
+            || self.nudge != other.nudge
+            || self.press != other.press
+        {
+            return false;
+        }
+
+        if !Rc::ptr_eq(&self.picked, &other.picked) {
+            return false;
+        }
+
+        match (&self.notes, &other.notes) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Component for PianoRoll {
+    type Message = ();
+    type Properties = PianoRollProps;
+
+    fn create(_: &Context<Self>) -> Self {
+        Self
+    }
+
+    /// Yew hands every render's props to a struct component whether or not they
+    /// differ, so this is where the skip is decided.
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        ctx.props() != old
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let props = ctx.props();
+
+        let span = props.span.max(1);
+        let row = 100.0 / f64::from(span);
+        let high = props.low.saturating_add(span.saturating_sub(1));
+
+        let len = props.len.max(1) as f64;
+        let press = &props.press;
+
+        let rows = (0..span).filter_map(|step| {
+            let pitch = props.low.checked_add(step)?;
+            let black = BLACK.contains(&(pitch % 12));
+            let octave = pitch % 12 == 0;
+
+            if !black && !octave {
+                return None;
+            }
+
+            let top = f64::from(high.saturating_sub(pitch)) * row;
+
+            Some(html! {
+                <span
+                    key={pitch}
+                    class={classes!(
+                        "piano-row",
+                        black.then_some("piano-row-black"),
+                        octave.then_some("piano-row-octave"),
+                    )}
+                    style={format!("top: {top:.4}%; height: {row:.4}%")}
+                />
+            })
+        });
+
+        let notes = props
+            .notes
+            .iter()
+            .flat_map(|notes| notes.iter())
+            .take(MAX_NOTES)
+            .filter_map(|note| {
+                let key = note.key();
+                let picked = props.picked.contains(&key);
+
+                let drawn = match picked && !props.nudge.is_still() {
+                    true => props.nudge.applied(note),
+                    false => *note,
+                };
+
+                if drawn.note < props.low || drawn.note > high {
+                    return None;
+                }
+
+                let left = (drawn.at as f64 - props.offset as f64) / len * 100.0;
+                let width = (drawn.len as f64 / len * 100.0).max(0.4);
+                let top = f64::from(high.saturating_sub(drawn.note)) * row;
+
+                let press = press.clone();
+
+                let grab = move |part: Grab| {
+                    let press = press.clone();
+
+                    Callback::from(move |e: PointerEvent| {
+                        if e.button() != 0 {
+                            return;
+                        }
+
+                        e.stop_propagation();
+                        press.emit((key, part, e));
+                    })
+                };
+
+                Some(html! {
+                    <span
+                        key={format!("{}-{}-{}", note.channel, note.note, note.at)}
+                        class={classes!("piano-note", picked.then_some("picked"))}
+                        data-test="note"
+                        data-note={drawn.note.to_string()}
+                        data-channel={drawn.channel.to_string()}
+                        data-velocity={drawn.velocity.to_string()}
+                        title={said(&drawn)}
+                        style={format!(
+                            "left: {left:.4}%; width: {width:.4}%; \
+                             top: {top:.4}%; height: {row:.4}%; \
+                             --velocity: {:.3}",
+                            f64::from(drawn.velocity) / f64::from(MAX_VELOCITY),
+                        )}
+                        onpointerdown={grab(Grab::Body)}
+                    >
+                        <span class="piano-note-head" onpointerdown={grab(Grab::Head)} />
+                        <span class="piano-note-tail" onpointerdown={grab(Grab::Tail)} />
+                    </span>
+                })
+            });
+
+        html! {
+            <span class="piano-roll" data-test="piano-roll">
+                {for rows}
+                {for notes}
+            </span>
+        }
+    }
+}
+
+/// **What of the keyboard a lane shows**, as the lowest note drawn and how many
+/// semitones stand above it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pitch {
+    pub(crate) low: u8,
+    pub(crate) span: u8,
+}
+
+/// **The closest the keyboard zooms**, which is a third of an octave. Nearer
+/// than this a lane holds four rows and the drawing stops saying anything about
+/// where a note sits.
+pub(crate) const MIN_SPAN: u8 = 4;
+
+/// The most, which is the whole keyboard.
+pub(crate) const MAX_SPAN: u8 = 128;
+
+/// **The narrowest a fit will make the keyboard**, which is an octave and is
+/// deliberately not [`MIN_SPAN`]. A fit that landed on the zoom's own floor
+/// would leave a lane nobody had touched already zoomed as far in as it goes,
+/// and the wheel would then do nothing in the direction people try first.
+const FIT_SPAN: u8 = 12;
+
+/// How many semitones a lane shows before anybody has zoomed one.
+pub(crate) const DEFAULT_SPAN: u8 = 24;
+
+impl Default for Pitch {
+    /// The two octaves either side of middle C, which is where a keyboard is
+    /// played and so where a take with nothing in it is worth looking.
+    #[inline]
+    fn default() -> Self {
+        Self {
+            low: 48,
+            span: DEFAULT_SPAN,
+        }
+    }
+}
+
+impl Pitch {
+    /// The highest note shown.
+    #[inline]
+    pub(crate) fn high(&self) -> u8 {
+        self.low.saturating_add(self.span.saturating_sub(1))
+    }
+
+    /// **What of the keyboard these notes need**, with a semitone of air either
+    /// side and never narrower than [`MIN_SPAN`].
+    ///
+    /// This is what a lane shows until somebody zooms it, and it is why a take
+    /// reads correctly the moment it is drawn rather than after a gesture.
+    pub(crate) fn fitted(notes: impl IntoIterator<Item = u8>) -> Option<Self> {
+        let mut low = MAX_PITCH;
+        let mut high = MIN_PITCH;
+        let mut any = false;
+
+        for note in notes {
+            low = low.min(note);
+            high = high.max(note);
+            any = true;
+        }
+
+        if !any {
+            return None;
+        }
+
+        let low = low.saturating_sub(1);
+        let high = high.saturating_add(1);
+
+        let span = high.saturating_sub(low).saturating_add(1).max(FIT_SPAN);
+
+        Some(Self { low, span }.held())
+    }
+
+    /// The window held to the keyboard: no wider than it, and not hanging off
+    /// either end of it.
+    pub(crate) fn held(self) -> Self {
+        let span = self.span.clamp(MIN_SPAN, MAX_SPAN);
+        let low = self
+            .low
+            .min(MAX_PITCH.saturating_sub(span.saturating_sub(1)));
+
+        Self { low, span }
+    }
+
+    /// **Zoom about a point, keeping the pitch under it where it is.** `held` is
+    /// how far down the drawing the pointer sits, 0 at the top; `steps` is
+    /// notches of the wheel, positive to show more.
+    ///
+    /// This is the same arithmetic the timeline's own zoom does with seconds,
+    /// and it is deliberately the same: a zoom that keeps the left edge rather
+    /// than the pointer is the thing that makes an editor feel wrong.
+    pub(crate) fn zoomed(self, steps: i32, held: f64) -> Self {
+        let span = f64::from(self.span) * ZOOM_STEP.powi(steps);
+        let span = span.round().clamp(f64::from(MIN_SPAN), f64::from(MAX_SPAN));
+
+        let focus = f64::from(self.high()) - held * f64::from(self.span);
+        let low = (focus - (1.0 - held) * span + 1.0).round();
+
+        Self {
+            low: low.clamp(0.0, f64::from(MAX_PITCH)) as u8,
+            span: span as u8,
+        }
+        .held()
+    }
+
+    /// Move the window up or down the keyboard by `steps` semitones.
+    pub(crate) fn panned(self, steps: i32) -> Self {
+        let low = (i32::from(self.low) + steps).clamp(0, i32::from(MAX_PITCH)) as u8;
+        Self { low, ..self }.held()
+    }
+
+    /// Which pitch is drawn `held` of the way down the window.
+    #[allow(
+        dead_code,
+        reason = "the zoom's own test is what asks this, and an expect goes \
+                  unfulfilled in a test build"
+    )]
+    pub(crate) fn at(&self, held: f64) -> f64 {
+        f64::from(self.high()) - held * f64::from(self.span)
+    }
+}
+
+/// What one notch of the wheel multiplies or divides the pitch window by. The
+/// timeline's own step, so the two axes travel at the same rate.
+const ZOOM_STEP: f64 = 1.25;
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFAULT_SPAN, FIT_SPAN, MAX_PITCH, MAX_SPAN, MIN_SPAN, Nudge, Pitch};
+
+    /// **A fit shows every note and a little air**, and never less than an
+    /// octave however few notes there are.
+    #[test]
+    fn a_fit_shows_every_note_with_air_around_it() {
+        let fitted = Pitch::fitted([60, 64, 67]).expect("notes to fit to");
+
+        assert!(fitted.low <= 59, "a semitone below the lowest");
+        assert!(fitted.high() >= 68, "a semitone above the highest");
+        assert!(fitted.span >= FIT_SPAN);
+
+        let one = Pitch::fitted([60]).expect("one note still fits");
+        assert_eq!(
+            one.span, FIT_SPAN,
+            "one note is still an octave of keyboard"
+        );
+        assert!(one.low <= 60 && one.high() >= 60);
+
+        assert!(
+            FIT_SPAN > MIN_SPAN,
+            "a fit that lands on the zoom's floor leaves the wheel nothing to do"
+        );
+
+        assert_eq!(Pitch::fitted([]), None, "nothing to fit to");
+
+        let whole = Pitch::fitted([0, 127]).expect("the whole keyboard");
+        assert_eq!(whole.span, MAX_SPAN);
+        assert_eq!(whole.low, 0);
+    }
+
+    /// **A zoom keeps the pitch under the pointer under the pointer.** This is
+    /// the property the whole gesture exists for, so it is asserted at the top
+    /// of the drawing, at the bottom and in the middle.
+    #[test]
+    fn a_zoom_holds_the_pitch_under_the_pointer() {
+        for held in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            for steps in [-3, -1, 1, 3] {
+                let was = Pitch {
+                    low: 48,
+                    span: DEFAULT_SPAN,
+                };
+
+                let under = was.at(held);
+                let now = was.zoomed(steps, held);
+
+                if now.span == was.span {
+                    continue;
+                }
+
+                let moved = (now.at(held) - under).abs();
+
+                assert!(
+                    moved <= 1.0,
+                    "{held} of the way down, {steps} notches: {under} became {}",
+                    now.at(held)
+                );
+            }
+        }
+    }
+
+    /// **A window never hangs off the end of the keyboard**, however far it is
+    /// zoomed or panned.
+    #[test]
+    fn a_window_stays_on_the_keyboard() {
+        let mut pitch = Pitch::default();
+
+        for steps in [40, -200, 400, -1, 1] {
+            pitch = pitch.panned(steps);
+
+            assert!(pitch.span >= MIN_SPAN && pitch.span <= MAX_SPAN);
+            assert!(pitch.high() <= MAX_PITCH, "{pitch:?}");
+        }
+
+        for steps in [-20, 20, -1, 1] {
+            pitch = pitch.zoomed(steps, 0.5);
+
+            assert!(pitch.span >= MIN_SPAN && pitch.span <= MAX_SPAN);
+            assert!(pitch.high() <= MAX_PITCH, "{pitch:?}");
+        }
+    }
+
+    /// **A drag holds a note to the keyboard, to a length and to a velocity**,
+    /// rather than letting one wrap round or vanish.
+    #[test]
+    fn a_drag_is_held_to_what_a_note_can_be() {
+        let note = api::Note {
+            at: 100,
+            len: 200,
+            channel: 0,
+            note: 2,
+            velocity: 4,
+        };
+
+        let down = Nudge {
+            at: -1_000,
+            pitch: -12,
+            len: -1_000,
+            velocity: -100,
+        }
+        .applied(&note);
+
+        assert_eq!(down.at, 0, "a note cannot start before the recording does");
+        assert_eq!(down.note, 0);
+        assert_eq!(down.len, super::MIN_LEN);
+        assert_eq!(down.velocity, 1, "a velocity of nothing is a release");
+
+        let up = Nudge {
+            at: 0,
+            pitch: 127,
+            len: 0,
+            velocity: 127,
+        }
+        .applied(&note);
+
+        assert_eq!(up.note, MAX_PITCH);
+        assert_eq!(up.velocity, super::MAX_VELOCITY);
+    }
+}

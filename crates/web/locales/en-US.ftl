@@ -505,6 +505,27 @@ tracks-shape-linear = Linear
 tracks-shape-exponential = Exponential
 tracks-shape-s-curve = S-curve
 
+# The piano roll. A MIDI take draws the notes that were played rather than a
+# waveform, and these are the presses that reach what a pointer gesture also
+# reaches: they exist so that nothing here needs a modifier to be found.
+tracks-notes = Notes
+tracks-notes-all = Pick every note in this take
+tracks-notes-all-label = Select all
+tracks-notes-remove = Remove the notes that are picked
+tracks-notes-remove-label = Delete
+tracks-notes-louder = Play the picked notes harder
+tracks-notes-louder-label = Louder
+tracks-notes-softer = Play the picked notes more softly
+tracks-notes-softer-label = Softer
+tracks-notes-fit = Show the whole range of notes on this lane again
+tracks-notes-fit-name = Fit the notes
+
+# Stepping back and forward through take edits. The history is the desk's own
+# and covers every edit to a take, notes included, so one press walks back
+# through a note that was moved and a take that was moved alike.
+tracks-undo = Take back the last edit
+tracks-redo = Do the last edit again
+
 strip-watch-midi-on = Watch this channel in the MIDI monitor
 strip-watch-midi-off = Stop watching this channel in the MIDI monitor
 strip-watch-midi-name = Watch MIDI

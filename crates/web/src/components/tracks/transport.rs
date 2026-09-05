@@ -212,6 +212,15 @@ impl Tracks {
             .anchor(self.snap_anchor.clone())
             .onclick(link.callback(|_: MouseEvent| Msg::SnapMenu(true)));
 
+        let history = block_row([
+            Block::new("source", "undo", self.l10n.text("tracks-undo"))
+                .icon("arrow-uturn-left")
+                .onclick(link.callback(|_: MouseEvent| Msg::Undo(false))),
+            Block::new("source", "redo", self.l10n.text("tracks-redo"))
+                .icon("arrow-uturn-right")
+                .onclick(link.callback(|_: MouseEvent| Msg::Undo(true))),
+        ]);
+
         let zoom = html! {
             <readout
                 class="tracks-span clickable"
@@ -229,6 +238,7 @@ impl Tracks {
         html! {
             <row class="tracks-transport center">
                 <TransportBar ready={ctx.props().ready} />
+                {history}
                 {edits}
                 {export}
                 {tools}

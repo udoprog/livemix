@@ -1,0 +1,692 @@
+//! The piano roll: asking for a MIDI take's notes, and every gesture over them.
+//!
+//! **The two axes have two owners on purpose.** Time is the window's: the
+//! timeline already zooms it about the pointer and pans it, and every take on
+//! every lane shares it, so a MIDI take stays in register with the audio beside
+//! it. Pitch is the lane's own, because two takes on one lane are the same
+//! instrument and want the same keyboard.
+//!
+//! **A modifier decides which axis a gesture is about, before anything else
+//! does.** No modifier is time and is the window's; `alt` is pitch and is the
+//! roll's. That is why the two cannot fight: nothing is taken away from the
+//! timeline, and a person who never holds `alt` never meets the roll's
+//! gestures at all.
+
+use super::*;
+
+use crate::components::{Grab, NoteKey, Nudge, Pitch};
+
+/// How many pixels of drag one step of velocity is worth.
+const VELOCITY_PIXELS: f64 = 2.0;
+
+/// How far one press of the menu's louder or softer moves a velocity.
+pub(crate) const VELOCITY_STEP: i32 = 8;
+
+/// Where the roll a gesture began in is drawn, measured once when the press
+/// arrives. A drag that worked the pitch out from the lane's height would be
+/// wrong wherever takes are stacked or a lane has been resized mid-gesture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RollBox {
+    top: f64,
+    row: f64,
+    high: u8,
+}
+
+impl RollBox {
+    /// Which pitch is drawn at `y` pixels down the lanes.
+    fn pitch_at(&self, y: f64) -> f64 {
+        f64::from(self.high) - (y - self.top) / self.row.max(f64::EPSILON)
+    }
+}
+
+/// A drag over the notes of one take.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct NoteDrag {
+    snippet: SnippetId,
+    part: usize,
+    grab: Grab,
+    from_at: f64,
+    from_y: f64,
+    roll: RollBox,
+    nudge: Nudge,
+}
+
+/// A sweep over the notes of one take, selecting whatever it covers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct NoteBand {
+    snippet: SnippetId,
+    part: usize,
+    from_at: u64,
+    to_at: u64,
+    from_pitch: f64,
+    to_pitch: f64,
+    extend: bool,
+}
+
+/// The notes of one take that are picked, and which take they are of.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Roll {
+    pub(crate) snippet: SnippetId,
+    pub(crate) part: usize,
+    pub(crate) picked: Rc<HashSet<NoteKey>>,
+}
+
+/// What a copy of a take's notes was asked for. An edit does not move anything
+/// the take says about itself, so the recording's revision is what makes the
+/// question a different one; see [`api::RecordingUpdatedEvent::revision`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NotesAsk {
+    recording_id: api::RecordingId,
+    offset: u64,
+    len: u64,
+    revision: u64,
+}
+
+impl Tracks {
+    /// Ask for the notes of every MIDI take on screen this copy has not got.
+    pub(crate) fn want_notes(&mut self, ctx: &Context<Self>) {
+        let mut wanted = Vec::new();
+
+        {
+            let recordings = self.global.recordings();
+            let recordings = recordings.borrow();
+            let tracks = self.global.tracks().borrow();
+
+            let live = tracks
+                .values()
+                .flat_map(|track| track.snippets.values())
+                .flat_map(|snippet| (0..snippet.parts.len()).map(move |at| (snippet.id, at)))
+                .collect::<HashSet<_>>();
+
+            self.notes.retain(|key, _| live.contains(key));
+            self.drawn_notes.retain(|key, _| live.contains(key));
+            self.asking_notes.retain(|key, _| live.contains(key));
+
+            for track in tracks.values() {
+                for snippet in track.snippets.values() {
+                    for (at, part) in snippet.parts.iter().enumerate() {
+                        let key = (snippet.id, at);
+
+                        let Some(recording) = recordings.get(&part.recording_id) else {
+                            continue;
+                        };
+
+                        if !recording.signal.is_midi() {
+                            continue;
+                        }
+
+                        let ask = NotesAsk {
+                            recording_id: part.recording_id,
+                            offset: part.offset,
+                            len: part.len,
+                            revision: recording.revision,
+                        };
+
+                        if self.drawn_notes.get(&key) == Some(&ask) {
+                            continue;
+                        }
+
+                        wanted.push((key, ask));
+                    }
+                }
+            }
+        }
+
+        for (key, ask) in wanted {
+            let on_notes = ctx.link().callback(move |notes| Msg::Notes(key, notes));
+
+            let Some(request) = self.global.snippet_notes(
+                key.0,
+                key.1,
+                ask.recording_id,
+                ask.offset,
+                ask.len,
+                on_notes,
+            ) else {
+                continue;
+            };
+
+            self.asking_notes.insert(key, request);
+            self.drawn_notes.insert(key, ask);
+        }
+    }
+
+    /// Whether a take plays MIDI, which is what decides whether it draws as a
+    /// roll or as a waveform.
+    pub(crate) fn is_midi(&self, snippet: &Snippet) -> bool {
+        self.global
+            .recordings()
+            .borrow()
+            .get(&snippet.recording_id())
+            .is_some_and(|recording| recording.signal.is_midi())
+    }
+
+    /// **What of the keyboard a lane shows.** A lane nobody has zoomed fits the
+    /// notes that are on it, so a take reads correctly the moment it is drawn.
+    pub(crate) fn pitch_of(&self, track: &Track) -> Pitch {
+        if let Some(held) = self.pitch.get(&track.id) {
+            return *held;
+        }
+
+        let notes = track
+            .snippets
+            .values()
+            .flat_map(|snippet| (0..snippet.parts.len()).map(move |at| (snippet.id, at)))
+            .filter_map(|key| self.notes.get(&key))
+            .flat_map(|notes| notes.iter().map(|note| note.note));
+
+        Pitch::fitted(notes).unwrap_or_default()
+    }
+
+    /// The notes one take's roll draws, and which of them are picked.
+    pub(crate) fn roll_of(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+    ) -> (Option<Rc<Vec<api::Note>>>, Rc<HashSet<NoteKey>>, Nudge) {
+        let picked = match &self.roll {
+            Some(roll) if roll.snippet == snippet_id && roll.part == part => roll.picked.clone(),
+            _ => self.no_notes.clone(),
+        };
+
+        let nudge = match self.note_drag {
+            Some(drag) if drag.snippet == snippet_id && drag.part == part => drag.nudge,
+            _ => Nudge::default(),
+        };
+
+        (self.notes.get(&(snippet_id, part)).cloned(), picked, nudge)
+    }
+
+    /// One take's note press, made the first time its roll is drawn and kept
+    /// until the take goes.
+    pub(crate) fn note_press(
+        &self,
+        ctx: &Context<Self>,
+        snippet_id: SnippetId,
+        part: usize,
+    ) -> Callback<(NoteKey, Grab, PointerEvent)> {
+        self.note_presses
+            .borrow_mut()
+            .entry((snippet_id, part))
+            .or_insert_with(|| {
+                let lanes = self.lanes.clone();
+
+                ctx.link()
+                    .callback(move |(key, grab, e): (NoteKey, Grab, PointerEvent)| {
+                        if let Some(lanes) = lanes.cast::<web_sys::Element>() {
+                            let _ = lanes.set_pointer_capture(e.pointer_id());
+                        }
+
+                        Msg::PressNote {
+                            snippet: snippet_id,
+                            part,
+                            key,
+                            grab,
+                            event: e,
+                        }
+                    })
+            })
+            .clone()
+    }
+
+    /// Take hold of a note, picking it first if it was not already picked.
+    pub(crate) fn press_note(
+        &mut self,
+        snippet_id: SnippetId,
+        part: usize,
+        key: NoteKey,
+        grab: Grab,
+        event: &PointerEvent,
+    ) -> bool {
+        let extend = event.ctrl_key() || event.shift_key() || event.meta_key();
+
+        let grab = match event.alt_key() {
+            true => Grab::Velocity,
+            false => grab,
+        };
+
+        let mut picked = match &self.roll {
+            Some(roll) if roll.snippet == snippet_id && roll.part == part && extend => {
+                (*roll.picked).clone()
+            }
+            Some(roll) if roll.snippet == snippet_id && roll.part == part => {
+                match roll.picked.contains(&key) {
+                    true => (*roll.picked).clone(),
+                    false => HashSet::new(),
+                }
+            }
+            _ => HashSet::new(),
+        };
+
+        picked.insert(key);
+
+        self.roll = Some(Roll {
+            snippet: snippet_id,
+            part,
+            picked: Rc::new(picked),
+        });
+
+        let Some(roll) = self.roll_box(snippet_id, event) else {
+            return true;
+        };
+
+        let Some(from_at) = fraction_of(&self.ruler, event) else {
+            return true;
+        };
+
+        let Some(from_y) = down_of(&self.lanes, event) else {
+            return true;
+        };
+
+        self.note_drag = Some(NoteDrag {
+            snippet: snippet_id,
+            part,
+            grab,
+            from_at,
+            from_y,
+            roll,
+            nudge: Nudge::default(),
+        });
+
+        true
+    }
+
+    /// Where the roll the press landed in is drawn, in pixels down the lanes.
+    fn roll_box(&self, snippet_id: SnippetId, event: &PointerEvent) -> Option<RollBox> {
+        let target = event.target_dyn_into::<web_sys::Element>()?;
+        let roll = target.closest(".piano-roll").ok().flatten()?;
+        let lanes = self.lanes.cast::<web_sys::Element>()?;
+
+        let rect = roll.get_bounding_client_rect();
+        let outer = lanes.get_bounding_client_rect();
+
+        let track = self.global.track_of(snippet_id)?;
+
+        let tracks = self.global.tracks().borrow();
+        let pitch = self.pitch_of(tracks.get(&track)?);
+
+        let span = f64::from(pitch.span.max(1));
+
+        Some(RollBox {
+            top: rect.top() - outer.top(),
+            row: rect.height() / span,
+            high: pitch.high(),
+        })
+    }
+
+    /// **Carry a note drag on.** Answers whether anything moved, so a pointer
+    /// event that changes no whole semitone and no whole frame costs no render.
+    pub(crate) fn drag_notes(&mut self, at: f64, y: f64) -> bool {
+        let Some(drag) = self.note_drag else {
+            return false;
+        };
+
+        let frames = ((at - drag.from_at) * self.span * self.rate()).round() as i64;
+        let semitones = ((drag.from_y - y) / drag.roll.row.max(f64::EPSILON)).round() as i32;
+
+        let nudge = match drag.grab {
+            Grab::Body => Nudge {
+                at: frames,
+                pitch: semitones,
+                len: 0,
+                velocity: 0,
+            },
+            Grab::Head => Nudge {
+                at: frames,
+                pitch: 0,
+                len: -frames,
+                velocity: 0,
+            },
+            Grab::Tail => Nudge {
+                at: 0,
+                pitch: 0,
+                len: frames,
+                velocity: 0,
+            },
+            Grab::Velocity => Nudge {
+                at: 0,
+                pitch: 0,
+                len: 0,
+                velocity: ((drag.from_y - y) / VELOCITY_PIXELS).round() as i32,
+            },
+        };
+
+        if nudge == drag.nudge {
+            return false;
+        }
+
+        self.note_drag = Some(NoteDrag { nudge, ..drag });
+        true
+    }
+
+    /// **Let a note drag go**, sending what it did as one edit and picking the
+    /// notes it made, so a second drag carries on from where the first stopped.
+    pub(crate) fn drop_notes(&mut self) -> bool {
+        let Some(drag) = self.note_drag.take() else {
+            return false;
+        };
+
+        if drag.nudge.is_still() {
+            return true;
+        }
+
+        let Some(roll) = self.roll.clone() else {
+            return true;
+        };
+
+        let Some(notes) = self.notes.get(&(drag.snippet, drag.part)) else {
+            return true;
+        };
+
+        let remove = notes
+            .iter()
+            .filter(|note| roll.picked.contains(&note.key()))
+            .copied()
+            .collect::<Vec<_>>();
+
+        if remove.is_empty() {
+            return true;
+        }
+
+        let add = remove
+            .iter()
+            .map(|note| drag.nudge.applied(note))
+            .collect::<Vec<_>>();
+
+        self.roll = Some(Roll {
+            picked: Rc::new(add.iter().map(|note| note.key()).collect()),
+            ..roll
+        });
+
+        self.global.edit_notes(drag.snippet, drag.part, remove, add);
+
+        true
+    }
+
+    /// Take every note out of the take being edited.
+    pub(crate) fn remove_notes(&mut self) -> bool {
+        let Some(roll) = self.roll.clone() else {
+            return false;
+        };
+
+        let Some(notes) = self.notes.get(&(roll.snippet, roll.part)) else {
+            return false;
+        };
+
+        let remove = notes
+            .iter()
+            .filter(|note| roll.picked.contains(&note.key()))
+            .copied()
+            .collect::<Vec<_>>();
+
+        if remove.is_empty() {
+            return false;
+        }
+
+        self.global
+            .edit_notes(roll.snippet, roll.part, remove, Vec::new());
+
+        self.roll = Some(Roll {
+            picked: Rc::new(HashSet::new()),
+            ..roll
+        });
+
+        true
+    }
+
+    /// **Make the picked notes harder or softer to have been struck.** This is
+    /// the route a menu and a keyboard reach velocity by; the drag is `alt` on
+    /// the note itself, and the colour it is drawn in is how it is read back.
+    pub(crate) fn nudge_velocity(&mut self, steps: i32) -> bool {
+        let Some(roll) = self.roll.clone() else {
+            return false;
+        };
+
+        let Some(notes) = self.notes.get(&(roll.snippet, roll.part)) else {
+            return false;
+        };
+
+        let nudge = Nudge {
+            velocity: steps,
+            ..Nudge::default()
+        };
+
+        let remove = notes
+            .iter()
+            .filter(|note| roll.picked.contains(&note.key()))
+            .copied()
+            .collect::<Vec<_>>();
+
+        if remove.is_empty() {
+            return false;
+        }
+
+        let add = remove.iter().map(|note| nudge.applied(note)).collect();
+
+        self.global.edit_notes(roll.snippet, roll.part, remove, add);
+
+        true
+    }
+
+    /// Pick every note of the take the roll is on.
+    pub(crate) fn pick_all_notes(&mut self) -> bool {
+        let Some(roll) = self.roll.clone() else {
+            return false;
+        };
+
+        let Some(notes) = self.notes.get(&(roll.snippet, roll.part)) else {
+            return false;
+        };
+
+        self.roll = Some(Roll {
+            picked: Rc::new(notes.iter().map(|note| note.key()).collect()),
+            ..roll
+        });
+
+        true
+    }
+
+    /// Begin a sweep over the notes of a take, which is what `alt` on the roll
+    /// rather than on a note means.
+    pub(crate) fn press_band(
+        &mut self,
+        snippet_id: SnippetId,
+        event: &PointerEvent,
+    ) -> Option<NoteBand> {
+        let part = self.part_at(event)?;
+
+        let extend = event.ctrl_key() || event.shift_key() || event.meta_key();
+
+        self.roll = Some(Roll {
+            snippet: snippet_id,
+            part,
+            picked: match (&self.roll, extend) {
+                (Some(roll), true) if roll.snippet == snippet_id && roll.part == part => {
+                    roll.picked.clone()
+                }
+                _ => Rc::new(HashSet::new()),
+            },
+        });
+
+        let roll = self.roll_box(snippet_id, event)?;
+        let at = self.frames_of(fraction_of(&self.ruler, event)?);
+        let y = down_of(&self.lanes, event)?;
+
+        self.note_box = Some(roll);
+
+        Some(NoteBand {
+            snippet: snippet_id,
+            part,
+            from_at: at,
+            to_at: at,
+            from_pitch: roll.pitch_at(y),
+            to_pitch: roll.pitch_at(y),
+            extend,
+        })
+    }
+
+    /// Carry a sweep on, picking whatever it now covers.
+    pub(crate) fn sweep_notes(&mut self, at: f64, y: f64) -> bool {
+        let (Some(band), Some(roll)) = (self.note_band, self.note_box) else {
+            return false;
+        };
+
+        let band = NoteBand {
+            to_at: self.frames_of(at),
+            to_pitch: roll.pitch_at(y),
+            ..band
+        };
+
+        if self.note_band == Some(band) {
+            return false;
+        }
+
+        self.note_band = Some(band);
+        self.pick_swept(band);
+        true
+    }
+
+    /// Which notes a sweep covers, added to whatever it began with.
+    fn pick_swept(&mut self, band: NoteBand) {
+        let Some(notes) = self.notes.get(&(band.snippet, band.part)) else {
+            return;
+        };
+
+        let Some((start, offset)) = self.part_origin(band.snippet, band.part) else {
+            return;
+        };
+
+        let (from_at, to_at) = (band.from_at.min(band.to_at), band.from_at.max(band.to_at));
+
+        let (low, high) = (
+            band.from_pitch.min(band.to_pitch),
+            band.from_pitch.max(band.to_pitch),
+        );
+
+        let mut picked = match (&self.roll, band.extend) {
+            (Some(roll), true) => (*roll.picked).clone(),
+            _ => HashSet::new(),
+        };
+
+        for note in notes.iter() {
+            let at = start.saturating_add(note.at.saturating_sub(offset));
+            let end = at.saturating_add(note.len);
+
+            let inside = at < to_at && end >= from_at;
+            let pitched = f64::from(note.note) >= low && f64::from(note.note) <= high;
+
+            if inside && pitched {
+                picked.insert(note.key());
+            }
+        }
+
+        self.roll = Some(Roll {
+            snippet: band.snippet,
+            part: band.part,
+            picked: Rc::new(picked),
+        });
+    }
+
+    /// **Where a take's part sits on the transport, and where it starts in its
+    /// recording.** A note is stamped in recording frames so that it keeps its
+    /// name as the take is moved; the pair is what puts it back on the ruler.
+    fn part_origin(&self, snippet_id: SnippetId, part: usize) -> Option<(u64, u64)> {
+        let tracks = self.global.tracks().borrow();
+        let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id))?;
+        let held = snippet.parts.get(part)?;
+
+        Some((snippet.at.saturating_add(held.start), held.offset))
+    }
+
+    /// Which part of a take a press landed in.
+    fn part_at(&self, event: &PointerEvent) -> Option<usize> {
+        let target = event.target_dyn_into::<web_sys::Element>()?;
+        let part = target.closest(".tracks-part").ok().flatten()?;
+
+        Some(
+            part.get_attribute("data-part")
+                .and_then(|at| at.parse::<usize>().ok())
+                .unwrap_or_default(),
+        )
+    }
+
+    /// **Zoom or pan the keyboard a lane shows.** Zooming keeps the pitch under
+    /// the pointer where it is, the way the timeline's own zoom keeps the second
+    /// under it.
+    pub(crate) fn pitch_wheel(
+        &mut self,
+        track_id: TrackId,
+        steps: i32,
+        held: f64,
+        pan: bool,
+    ) -> bool {
+        let was = {
+            let tracks = self.global.tracks().borrow();
+
+            match tracks.get(&track_id) {
+                Some(track) => self.pitch_of(track),
+                None => return false,
+            }
+        };
+
+        let now = match pan {
+            true => was.panned(-steps),
+            false => was.zoomed(steps, held.clamp(0.0, 1.0)),
+        };
+
+        if self.pitch.get(&track_id) == Some(&now) {
+            return false;
+        }
+
+        self.pitch.insert(track_id, now);
+        true
+    }
+
+    /// Give a lane's keyboard back to the notes that are on it.
+    pub(crate) fn fit_pitch(&mut self, track_id: TrackId) -> bool {
+        self.pitch.remove(&track_id).is_some()
+    }
+}
+
+/// The wheel over a MIDI take: `alt` for the pitch axis, and nothing at all for
+/// the time axis, which stays the timeline's.
+pub(crate) fn pitch_wheel(link: &html::Scope<Tracks>, track_id: TrackId) -> Callback<WheelEvent> {
+    link.batch_callback(move |e: WheelEvent| {
+        if !e.alt_key() {
+            return None;
+        }
+
+        let delta = e.delta_y();
+
+        if delta == 0.0 {
+            return None;
+        }
+
+        e.prevent_default();
+        e.stop_propagation();
+
+        let held = held_in(&e).unwrap_or(0.5);
+
+        Some(Msg::PitchWheel {
+            track_id,
+            steps: if delta > 0.0 { 1 } else { -1 },
+            held,
+            pan: e.shift_key(),
+        })
+    })
+}
+
+/// How far down the roll under the pointer the pointer is, 0 at the top.
+fn held_in(e: &WheelEvent) -> Option<f64> {
+    let target = e.target_dyn_into::<web_sys::Element>()?;
+    let roll = target.closest(".piano-roll").ok().flatten()?;
+
+    let rect = roll.get_bounding_client_rect();
+    let height = rect.height();
+
+    if height <= 0.0 {
+        return None;
+    }
+
+    Some(((f64::from(e.client_y()) - rect.top()) / height).clamp(0.0, 1.0))
+}

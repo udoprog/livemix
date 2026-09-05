@@ -1098,16 +1098,20 @@ impl<'a> SharedState<'a> {
             );
         }
 
+        let stem = crate::tracks::file::stem(started, recording_id);
+
+        let file = match imported.signal {
+            api::Signal::Midi => crate::tracks::midi::name(&stem),
+            api::Signal::Audio => crate::tracks::file::wav_name(&stem),
+        };
+
         self.inner.recordings.lock().insert(
             recording_id,
             Recording {
                 id: recording_id,
-                file: crate::tracks::file::wav_name(&crate::tracks::file::stem(
-                    started,
-                    recording_id,
-                )),
+                file,
                 rate: imported.rate,
-                signal: api::Signal::Audio,
+                signal: imported.signal,
                 channels: imported.channels,
                 format: imported.format,
                 frames: imported.frames,

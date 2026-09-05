@@ -1159,6 +1159,7 @@ mod tests {
         let imported = crate::tracks::import::Imported {
             rate: 48_000,
             channels: 1,
+            signal: api::Signal::Audio,
             format: api::SampleFormat::Float32,
             frames: 1_000,
         };
@@ -1199,6 +1200,7 @@ mod tests {
         let imported = crate::tracks::import::Imported {
             rate: 48_000,
             channels: 1,
+            signal: api::Signal::Audio,
             format: api::SampleFormat::Float32,
             frames: 1_000,
         };
@@ -1315,6 +1317,7 @@ mod tests {
         let imported = crate::tracks::import::Imported {
             rate: 48_000,
             channels: 1,
+            signal: api::Signal::Audio,
             format: api::SampleFormat::Float32,
             frames: 1_000,
         };
@@ -1355,6 +1358,7 @@ mod tests {
         let imported = crate::tracks::import::Imported {
             rate: 48_000,
             channels: 1,
+            signal: api::Signal::Audio,
             format: api::SampleFormat::Float32,
             frames: 1_000,
         };
@@ -1404,6 +1408,7 @@ mod tests {
         let imported = crate::tracks::import::Imported {
             rate: 48_000,
             channels: 1,
+            signal: api::Signal::Audio,
             format: api::SampleFormat::Float32,
             frames: 100,
         };

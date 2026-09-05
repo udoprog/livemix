@@ -1477,3 +1477,334 @@ pub async fn a_stack_of_takes_is_joined_into_a_crossfade(
 
     Ok(())
 }
+
+/// The piano roll: the drawing a MIDI take makes in place of a waveform, one
+/// element per note so that a test can name one and a pointer can aim at one.
+const ROLL: &str = "[data-test='piano-roll']";
+const NOTE: &str = "[data-test='note']";
+const PICKED_NOTE: &str = "[data-test='note'].picked";
+
+/// The presses a MIDI take's own menu carries, which are the routes to what the
+/// pointer gestures also reach.
+const NOTES_ALL: &str = "[data-test='notes-all']";
+const NOTES_LOUDER: &str = "[data-test='notes-louder']";
+const LANE_FIT_NOTES: &str = "[data-test='lane-menu-fit-notes']";
+
+/// Stepping back through the desk's own history of take edits, which is where
+/// a note edit is recorded alongside a take that was moved.
+const UNDO: &str = "[data-test='undo']";
+
+/// How many notes the seeded take carries.
+const SEEDED_NOTES: usize = 5;
+
+/// Make a lane and bring a MIDI take of [`SEEDED_NOTES`] notes onto it. The
+/// suite runs without audio and so records nothing; importing is the one way a
+/// browser test can put notes in front of a roll.
+async fn import_midi(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    arm(driver, 0).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    let take = session.write_midi("import.lmid", SEEDED_NOTES as u8)?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&take.display().to_string())
+        .await?;
+
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(ROLL, 1).await?;
+    driver.wait_count(NOTE, SEEDED_NOTES).await?;
+    Ok(())
+}
+
+/// The first note the roll draws, which is the lowest of the seeded take and
+/// the earliest of them.
+async fn first_note(driver: &TestDriver) -> Result<e2e::TestElement> {
+    driver
+        .find_all(By::Css(NOTE))
+        .await?
+        .into_iter()
+        .next()
+        .context("the roll is drawing no notes")
+}
+
+/// The pitches a roll is drawing, low to high.
+async fn pitches(driver: &TestDriver) -> Result<Vec<u8>> {
+    let mut said = driver
+        .find_all_attrs(NOTE, "data-note")
+        .await?
+        .iter()
+        .filter_map(|note| note.parse::<u8>().ok())
+        .collect::<Vec<_>>();
+
+    said.sort_unstable();
+    Ok(said)
+}
+
+/// **A MIDI take draws its notes where a waveform would go**, at the pitch each
+/// was played and with the velocity it was struck at on the element.
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_take_draws_its_notes(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    driver
+        .wait_count("[data-test='take-part'] svg.tracks-wave", 0)
+        .await?;
+
+    let drawn = pitches(driver).await?;
+
+    let wanted = (0..SEEDED_NOTES as u8)
+        .map(|step| e2e::MIDI_LOW + step)
+        .collect::<Vec<_>>();
+
+    ensure!(drawn == wanted, "the roll drew {drawn:?}, not {wanted:?}");
+
+    let notes = driver.find_all(By::Css(NOTE)).await?;
+    let first = notes.first().context("no notes")?;
+    let velocity = first.attr("data-velocity").await?;
+
+    ensure!(
+        !velocity.is_empty() && velocity != "0",
+        "a note says nothing about how hard it was struck: {velocity:?}"
+    );
+
+    let one = first.rect().await?;
+
+    ensure!(
+        one.width > 0.0 && one.height > 0.0,
+        "a note is drawn with no size at all: {one:?}"
+    );
+
+    driver.snapshot("tracks-piano-roll").await?;
+    Ok(())
+}
+
+/// **The pitch axis is the lane's own, and the wheel with `alt` works it.**
+/// Zooming in leaves each note taller; the lane's own menu gives the whole
+/// range back.
+#[tracing::instrument(skip_all)]
+pub async fn the_pitch_axis_is_zoomed_with_alt_and_fitted_from_the_menu(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let was = first_note(driver).await?.rect().await?.height;
+
+    for _ in 0..8 {
+        let roll = driver.find_one_by(ROLL).await?;
+        driver.wheel_alt(&roll, -120.0, false).await?;
+    }
+
+    driver.snapshot("tracks-piano-roll-zoomed").await?;
+
+    driver
+        .wait_until(
+            "the notes to stand taller once the keyboard is zoomed",
+            async || {
+                let Ok(note) = first_note(driver).await else {
+                    return Ok(false);
+                };
+
+                Ok(note.rect().await?.height > was * 1.5)
+            },
+        )
+        .await?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(LANE_FIT_NOTES, 1).await?;
+    driver.find_one_by(LANE_FIT_NOTES).await?.click().await?;
+
+    driver.wait_count(NOTE, SEEDED_NOTES).await?;
+
+    driver
+        .wait_until(
+            "the notes to stand as they did before the zoom",
+            async || {
+                let Ok(note) = first_note(driver).await else {
+                    return Ok(false);
+                };
+
+                Ok((note.rect().await?.height - was).abs() < 1.0)
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// **A note is picked by pressing it, every note by the menu, and Delete takes
+/// what is picked away** - after which one press of undo brings it back.
+#[tracing::instrument(skip_all)]
+pub async fn notes_are_picked_and_deleted_and_the_step_comes_back(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    first_note(driver).await?.click().await?;
+    driver.drop_held().await?;
+    driver.wait_count(PICKED_NOTE, 1).await?;
+
+    driver
+        .find_all(By::Css("[data-test='take-part']"))
+        .await?
+        .first()
+        .context("the take draws no parts")?
+        .context_click()
+        .await?;
+
+    driver.wait_count(NOTES_ALL, 1).await?;
+    driver.find_one_by(NOTES_ALL).await?.click().await?;
+    driver.wait_count(PICKED_NOTE, SEEDED_NOTES).await?;
+
+    driver.find_one_by(".tracks-lanes").await?.focus().await?;
+    driver.press_key(Key::Delete).await?;
+
+    driver.wait_count(NOTE, 0).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(NOTE, SEEDED_NOTES).await?;
+
+    Ok(())
+}
+
+/// **A note dragged upwards lands at another pitch**, and one press of undo
+/// puts it back where it was played.
+#[tracing::instrument(skip_all)]
+pub async fn a_note_is_dragged_in_pitch_and_the_step_comes_back(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let was = pitches(driver).await?;
+
+    let note = first_note(driver).await?;
+    let row = note.rect().await?.height;
+
+    note.drag_by(0, -(row.round() as i64) * 3).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until(
+            "the note to be drawn at the pitch it was dragged to",
+            async || {
+                let now = pitches(driver).await?;
+                Ok(now != was && now.len() == was.len())
+            },
+        )
+        .await?;
+
+    driver.find_one_by(".tracks-lanes").await?.focus().await?;
+    driver.press_key_ctrl("z").await?;
+
+    driver
+        .wait_until(
+            "undo to put the note back where it was played",
+            async || Ok(pitches(driver).await? == was),
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// **A note's tail is dragged to make it longer**, which is a resize rather
+/// than a move: the note keeps its pitch and no note is lost.
+#[tracing::instrument(skip_all)]
+pub async fn a_notes_tail_is_dragged_to_lengthen_it(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let was = first_note(driver).await?.rect().await?;
+
+    driver
+        .find_all(By::Css(&format!("{NOTE} .piano-note-tail")))
+        .await?
+        .first()
+        .context("a note draws no tail to take hold of")?
+        .drag_by(40, 0)
+        .await?;
+
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the note to be drawn longer than it was", async || {
+            let Ok(note) = first_note(driver).await else {
+                return Ok(false);
+            };
+
+            Ok(note.rect().await?.width > was.width + 8.0)
+        })
+        .await?;
+
+    ensure!(
+        pitches(driver).await?.len() == SEEDED_NOTES,
+        "a resize lost or made a note"
+    );
+
+    Ok(())
+}
+
+/// **Velocity is carried on the note and raised from the menu.** It is the
+/// colour a note is drawn in rather than a lane under the roll, so this reads
+/// the number the drawing is keyed on.
+#[tracing::instrument(skip_all)]
+pub async fn velocity_is_carried_on_the_note_and_raised_from_the_menu(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let note = first_note(driver).await?;
+    let was = note.attr("data-velocity").await?.parse::<u32>()?;
+
+    note.click().await?;
+    driver.drop_held().await?;
+    driver.wait_count(PICKED_NOTE, 1).await?;
+
+    driver
+        .find_all(By::Css("[data-test='take-part']"))
+        .await?
+        .first()
+        .context("the take draws no parts")?
+        .context_click()
+        .await?;
+
+    driver.wait_count(NOTES_LOUDER, 1).await?;
+    driver.find_one_by(NOTES_LOUDER).await?.click().await?;
+
+    driver
+        .wait_until(
+            "the note to say it is struck harder than it was",
+            async || {
+                let Ok(note) = first_note(driver).await else {
+                    return Ok(false);
+                };
+
+                let now = note.attr("data-velocity").await?;
+                Ok(now.parse::<u32>().unwrap_or(0) > was)
+            },
+        )
+        .await?;
+
+    Ok(())
+}

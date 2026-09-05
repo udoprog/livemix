@@ -474,12 +474,23 @@ impl Tracks {
     }
 
     /// The recording's width and the feed's, when the two do not agree.
+    ///
+    /// **A MIDI take has no width to disagree about.** Its channel count is a
+    /// column a recording row has rather than a fact about what it plays, so
+    /// comparing it against a stereo strip marked every MIDI take as one that
+    /// would not fit.
     pub(crate) fn widths(&self, track: &Track, snippet: &Snippet) -> Option<(usize, usize)> {
         let feed = self.feed_width(track)?.max(1);
 
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
-        let take = usize::from(recordings.get(&snippet.recording_id())?.channels.max(1));
+        let recording = recordings.get(&snippet.recording_id())?;
+
+        if recording.signal.is_midi() {
+            return None;
+        }
+
+        let take = usize::from(recording.channels.max(1));
 
         (take != feed).then_some((take, feed))
     }

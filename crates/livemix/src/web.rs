@@ -98,7 +98,7 @@ impl Import {
     }
 }
 
-/// Take a WAV into a lane.
+/// Take a WAV, or a MIDI take, into a lane.
 async fn import(
     State(state): State<WebState>,
     uri: axum::http::Uri,
@@ -132,7 +132,7 @@ async fn import(
         Ok(Ok(imported)) => imported,
         Ok(Err(error)) => {
             tracing::warn!(?error, "Could not import a take");
-            return (StatusCode::BAD_REQUEST, "not a readable wav").into_response();
+            return (StatusCode::BAD_REQUEST, "not a take livemix can read").into_response();
         }
         Err(error) => {
             tracing::error!(?error, "Could not import a take");
@@ -3015,6 +3015,7 @@ mod tests {
         let imported = crate::tracks::import::Imported {
             rate: RATE as u32,
             channels: 1,
+            signal: api::Signal::Audio,
             format: api::SampleFormat::Float32,
             frames: RATE,
         };
@@ -3111,6 +3112,7 @@ mod tests {
         let imported = crate::tracks::import::Imported {
             rate: RATE as u32,
             channels: 1,
+            signal: api::Signal::Audio,
             format: api::SampleFormat::Float32,
             frames: RATE,
         };
@@ -3193,6 +3195,7 @@ mod tests {
         let imported = crate::tracks::import::Imported {
             rate: RATE as u32,
             channels: 1,
+            signal: api::Signal::Audio,
             format: api::SampleFormat::Float32,
             frames: RATE,
         };

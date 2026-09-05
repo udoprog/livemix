@@ -348,6 +348,12 @@ e2e::harness! {
         the_razor_says_where_it_would_cut,
         a_stack_of_takes_is_joined_into_a_crossfade,
         the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut,
+        a_midi_take_draws_its_notes,
+        the_pitch_axis_is_zoomed_with_alt_and_fitted_from_the_menu,
+        notes_are_picked_and_deleted_and_the_step_comes_back,
+        a_note_is_dragged_in_pitch_and_the_step_comes_back,
+        a_notes_tail_is_dragged_to_lengthen_it,
+        velocity_is_carried_on_the_note_and_raised_from_the_menu,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

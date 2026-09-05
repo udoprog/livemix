@@ -3871,6 +3871,78 @@ impl Global {
         request.is_pending().then_some(request)
     }
 
+    /// Ask for a MIDI take's notes. The handle is the caller's for the same
+    /// reason [`Global::snippet_peaks`]'s is.
+    pub(crate) fn snippet_notes(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+        recording_id: api::RecordingId,
+        offset: u64,
+        len: u64,
+        on_notes: Callback<Option<Vec<api::Note>>>,
+    ) -> Option<ws::Request> {
+        if self.state.channel.borrow().id() == ws::ChannelId::NONE {
+            return None;
+        }
+
+        let state = &self.state;
+        let weak = Rc::downgrade(state);
+
+        let request = state
+            .channel
+            .borrow()
+            .request()
+            .body(api::SnippetNotesRequest {
+                snippet_id,
+                part: part as u32,
+                recording_id,
+                offset,
+                len,
+                from: offset,
+                to: offset.saturating_add(len),
+            })
+            .on_raw_packet(Callback::from(
+                move |result: Result<ws::RawPacket, ws::Error>| {
+                    let Some(state) = weak.upgrade() else {
+                        return;
+                    };
+
+                    match result.and_then(|packet| packet.decode::<api::SnippetNotesResponse>()) {
+                        Ok(response) => {
+                            on_notes.emit(response.answered.then_some(response.notes));
+                        }
+                        Err(error) => {
+                            state.errors.emit(Error::new(Message::UpdatingMix, error));
+                            on_notes.emit(None);
+                        }
+                    }
+                },
+            ))
+            .send();
+
+        request.is_pending().then_some(request)
+    }
+
+    /// Change what a MIDI take plays: a gesture's worth of notes out and in.
+    pub(crate) fn edit_notes(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+        remove: Vec<api::Note>,
+        add: Vec<api::Note>,
+    ) {
+        self.send(
+            Message::UpdatingMix,
+            api::EditNotesRequest {
+                snippet_id,
+                part: part as u32,
+                remove,
+                add,
+            },
+        );
+    }
+
     /// Ask what one keyed table's row actually holds.
     pub(crate) fn raw_config(
         &self,

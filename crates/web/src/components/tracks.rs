@@ -13,8 +13,9 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, ControlAddress, GridMenu, Readout, Rotary, Swatch, TextInput, TransportBar, Waveform,
-    block_row, insertion_toggle, menu_row, menu_tap_glyph, tap_glyph, timecode,
+    Block, ControlAddress, Grab, GridMenu, NoteKey, PianoRoll, Pitch, Readout, Rotary, Swatch,
+    TextInput, TransportBar, Waveform, block_row, insertion_toggle, menu_row, menu_tap_glyph,
+    tap_glyph, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -29,9 +30,12 @@ use crate::error::{Error, ErrorSink, Message};
 use crate::ui::{ContextMenu, MenuItem, SizeWatch, is_typing};
 
 mod lane;
+mod notes;
 mod takes;
 mod transport;
 mod waveform;
+
+use self::notes::{NoteBand, NoteDrag, Roll, RollBox, VELOCITY_STEP};
 
 /// How much of the timeline is on screen, in seconds, before anything is
 /// zoomed.
@@ -288,11 +292,27 @@ pub(crate) struct LanePresses {
     pub(crate) drop_lane: Callback<PointerEvent>,
     pub(crate) cancel_lane: Callback<PointerEvent>,
     pub(crate) swallow: Callback<PointerEvent>,
+    /// **The one wheel handler the lane's timeline carries**, because an
+    /// element has one. It reads the modifier first and hands the notch to the
+    /// axis that claims it: `alt` is the lane's keyboard, and everything else
+    /// is the window's timeline, untouched.
+    pub(crate) wheel: Callback<WheelEvent>,
 }
 
 impl LanePresses {
-    fn new(link: &html::Scope<Tracks>, track_id: TrackId) -> Self {
+    fn new(link: &html::Scope<Tracks>, track_id: TrackId, ruler: &NodeRef) -> Self {
+        let wheel = {
+            let time = Tracks::wheel(link, ruler);
+            let pitch = notes::pitch_wheel(link, track_id);
+
+            Callback::from(move |e: WheelEvent| match e.alt_key() {
+                true => pitch.emit(e),
+                false => time.emit(e),
+            })
+        };
+
         Self {
+            wheel,
             arm: link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)),
             mute: link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id)),
             solo: link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id)),
@@ -453,6 +473,13 @@ impl TakePresses {
 
                     if let Some(lanes) = lanes.cast::<web_sys::Element>() {
                         let _ = lanes.set_pointer_capture(e.pointer_id());
+                    }
+
+                    if e.alt_key() {
+                        return Some(Msg::PressNoteBand {
+                            snippet: snippet_id,
+                            event: e,
+                        });
                     }
 
                     Some(Msg::PressTake {
@@ -746,6 +773,30 @@ pub(crate) enum Msg {
     GrabFade(SnippetId, usize, bool),
     JoinSelected,
     PartSelected,
+    Notes((SnippetId, usize), Option<Vec<api::Note>>),
+    PressNote {
+        snippet: SnippetId,
+        part: usize,
+        key: NoteKey,
+        grab: Grab,
+        event: PointerEvent,
+    },
+    PressNoteBand {
+        snippet: SnippetId,
+        event: PointerEvent,
+    },
+    PitchWheel {
+        track_id: TrackId,
+        steps: i32,
+        held: f64,
+        pan: bool,
+    },
+    FitPitch(TrackId),
+    RemoveNotes,
+    PickAllNotes,
+    NudgeVelocity(i32),
+    DeletePressed,
+    Undo(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -811,6 +862,20 @@ pub(crate) struct Tracks {
     asking: HashMap<(SnippetId, usize), ws::Request>,
     drawn: HashMap<(SnippetId, usize), Ask>,
     retried: HashMap<(SnippetId, usize), u32>,
+    notes: HashMap<(SnippetId, usize), Rc<Vec<api::Note>>>,
+    asking_notes: HashMap<(SnippetId, usize), ws::Request>,
+    drawn_notes: HashMap<(SnippetId, usize), notes::NotesAsk>,
+    note_presses: RefCell<HashMap<(SnippetId, usize), Callback<(NoteKey, Grab, PointerEvent)>>>,
+    pitch: HashMap<TrackId, Pitch>,
+    roll: Option<Roll>,
+    note_drag: Option<NoteDrag>,
+    note_band: Option<NoteBand>,
+    note_box: Option<RollBox>,
+    /// **One empty set, held rather than made.** Every take without a note
+    /// selection hands its roll this, and the roll's props compare by pointer,
+    /// so a fresh `Rc` per take per frame would leave every one of them unequal
+    /// to the last frame's and redraw the lot.
+    no_notes: Rc<HashSet<NoteKey>>,
     titles: RefCell<HashMap<SnippetId, TakeTitle>>,
     lane_presses: RefCell<HashMap<TrackId, Rc<LanePresses>>>,
     take_presses: RefCell<HashMap<SnippetId, Rc<TakePresses>>>,
@@ -898,6 +963,16 @@ impl Component for Tracks {
             asking: HashMap::new(),
             drawn: HashMap::new(),
             retried: HashMap::new(),
+            notes: HashMap::new(),
+            asking_notes: HashMap::new(),
+            drawn_notes: HashMap::new(),
+            note_presses: RefCell::new(HashMap::new()),
+            pitch: HashMap::new(),
+            roll: None,
+            note_drag: None,
+            note_band: None,
+            note_box: None,
+            no_notes: Rc::new(HashSet::new()),
             titles: RefCell::new(HashMap::new()),
             lane_presses: RefCell::new(HashMap::new()),
             take_presses: RefCell::new(HashMap::new()),
@@ -908,10 +983,11 @@ impl Component for Tracks {
         ctx.props().ready != old.ready
     }
 
-    /// Ask for the waveforms of whatever is already there.
+    /// Ask for the waveforms and the notes of whatever is already there.
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
         if first_render {
             self.want_peaks(ctx);
+            self.want_notes(ctx);
         }
 
         self.width
@@ -930,8 +1006,12 @@ impl Component for Tracks {
                 self.asking.clear();
                 self.peaks.clear();
                 self.drawn.clear();
+                self.asking_notes.clear();
+                self.notes.clear();
+                self.drawn_notes.clear();
 
                 self.want_peaks(ctx);
+                self.want_notes(ctx);
                 true
             }
             Msg::Changed => {
@@ -975,8 +1055,20 @@ impl Component for Tracks {
                     self.peaks.retain(|(id, _), _| alive(id));
                     self.drawn.retain(|(id, _), _| alive(id));
                     self.asking.retain(|(id, _), _| alive(id));
+                    self.notes.retain(|(id, _), _| alive(id));
+                    self.drawn_notes.retain(|(id, _), _| alive(id));
+                    self.asking_notes.retain(|(id, _), _| alive(id));
+                    self.note_presses
+                        .borrow_mut()
+                        .retain(|(id, _), _| alive(id));
                     self.titles.borrow_mut().retain(|id, _| alive(id));
                     self.take_presses.borrow_mut().retain(|id, _| alive(id));
+
+                    if self.roll.as_ref().is_some_and(|r| !alive(&r.snippet)) {
+                        self.roll = None;
+                    }
+
+                    self.pitch.retain(|id, _| tracks.get(id).is_some());
 
                     self.lane_presses
                         .borrow_mut()
@@ -984,6 +1076,7 @@ impl Component for Tracks {
                 }
 
                 self.want_peaks(ctx);
+                self.want_notes(ctx);
                 true
             }
             Msg::Zoom(steps, pointer) => {
@@ -1768,6 +1861,14 @@ impl Component for Tracks {
             } => {
                 self.shifted = shifted;
 
+                if self.note_drag.is_some() || self.note_band.is_some() {
+                    if !held {
+                        return Component::update(self, ctx, Msg::Released);
+                    }
+
+                    return self.drag_notes(at, y) || self.sweep_notes(at, y);
+                }
+
                 if let Some(seam) = self.seam {
                     if !held {
                         self.seam = None;
@@ -1998,7 +2099,68 @@ impl Component for Tracks {
                 self.menu = None;
                 true
             }
+            Msg::Notes(key, notes) => {
+                let Some(notes) = notes else {
+                    self.asking_notes.remove(&key);
+                    self.drawn_notes.remove(&key);
+                    return false;
+                };
+
+                self.asking_notes.remove(&key);
+                self.notes.insert(key, Rc::new(notes));
+                true
+            }
+            Msg::PressNote {
+                snippet,
+                part,
+                key,
+                grab,
+                event,
+            } => self.press_note(snippet, part, key, grab, &event),
+            Msg::PressNoteBand { snippet, event } => {
+                self.note_band = self.press_band(snippet, &event);
+                true
+            }
+            Msg::PitchWheel {
+                track_id,
+                steps,
+                held,
+                pan,
+            } => self.pitch_wheel(track_id, steps, held, pan),
+            Msg::FitPitch(track_id) => {
+                self.menu_lane = None;
+                self.fit_pitch(track_id)
+            }
+            Msg::RemoveNotes => {
+                self.menu = None;
+                self.remove_notes()
+            }
+            Msg::PickAllNotes => {
+                self.menu = None;
+                self.pick_all_notes()
+            }
+            Msg::NudgeVelocity(steps) => {
+                self.menu = None;
+                self.nudge_velocity(steps)
+            }
+            Msg::Undo(redo) => {
+                self.global.undo(redo);
+                false
+            }
+            Msg::DeletePressed => match self.roll.as_ref().is_some_and(|r| !r.picked.is_empty()) {
+                true => Component::update(self, ctx, Msg::RemoveNotes),
+                false => Component::update(self, ctx, Msg::RemoveSnippet),
+            },
             Msg::Released => {
+                if self.note_drag.is_some() {
+                    self.note_band = None;
+                    return self.drop_notes();
+                }
+
+                if self.note_band.take().is_some() {
+                    return true;
+                }
+
                 let pressed = self.pressed.take();
                 let band = self.band.take();
 
@@ -2231,7 +2393,19 @@ impl Component for Tracks {
             match e.key().as_str() {
                 "Delete" | "Backspace" => {
                     e.prevent_default();
-                    Some(Msg::RemoveSnippet)
+                    Some(Msg::DeletePressed)
+                }
+                "a" | "A" if e.ctrl_key() || e.meta_key() => {
+                    e.prevent_default();
+                    Some(Msg::PickAllNotes)
+                }
+                "z" | "Z" if e.ctrl_key() || e.meta_key() => {
+                    e.prevent_default();
+                    Some(Msg::Undo(e.shift_key()))
+                }
+                "y" | "Y" if e.ctrl_key() || e.meta_key() => {
+                    e.prevent_default();
+                    Some(Msg::Undo(true))
                 }
                 "Home" => {
                     e.prevent_default();
@@ -2268,7 +2442,7 @@ impl Component for Tracks {
                     ref={self.import_input.clone()}
                     type="file"
                     class="offscreen"
-                    accept="audio/wav,audio/x-wav,.wav"
+                    accept="audio/wav,audio/x-wav,.wav,.lmid"
                     data-test="import-file"
                     onchange={link.callback(|_: Event| Msg::Imported)}
                 />

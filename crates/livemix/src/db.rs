@@ -3602,6 +3602,7 @@ mod tests {
         let imported = crate::tracks::import::Imported {
             rate: 44_100,
             channels: 1,
+            signal: api::Signal::Audio,
             format: api::SampleFormat::Int24,
             frames: 44_100,
         };

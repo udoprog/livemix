@@ -44,6 +44,8 @@ impl Tracks {
         );
 
         let recording = snippet.recording;
+        let midi = self.is_midi(snippet);
+        let pitch = self.pitch_of(track);
 
         let presses = self.take_presses(ctx, snippet_id);
 
@@ -69,13 +71,13 @@ impl Tracks {
             >
                 if seen {
                     {for snippet.parts.iter().enumerate().map(|(at, part)| {
-                        let held = self.peaks.get(&(snippet_id, at));
                         let take = snippet.len().max(1) as f64;
 
                         html! {
                             <span
                                 class="tracks-part"
                                 data-test="take-part"
+                                data-part={at.to_string()}
                                 key={at}
                                 style={format!(
                                     "left: {:.4}%; width: {:.4}%",
@@ -83,10 +85,7 @@ impl Tracks {
                                     part.len as f64 / take * 100.0,
                                 )}
                             >
-                                <Waveform
-                                    peaks={held.cloned()}
-                                    from={held.map_or(0, |p| p.origin as i64 - part.offset as i64)}
-                                    len={part.len} />
+                                {self.drawing(ctx, midi, snippet_id, at, part, pitch)}
                             </span>
                         }
                     })}
@@ -104,6 +103,43 @@ impl Tracks {
                     {Self::edge(&presses, true)}
                 }
             </section>
+        }
+    }
+
+    /// **What one part of a take is drawn as**, which is the recording's signal
+    /// and nothing else: audio is a waveform, MIDI is a piano roll.
+    fn drawing(
+        &self,
+        ctx: &Context<Self>,
+        midi: bool,
+        snippet_id: SnippetId,
+        at: usize,
+        part: &crate::state::Part,
+        pitch: Pitch,
+    ) -> Html {
+        if midi {
+            let (notes, picked, nudge) = self.roll_of(snippet_id, at);
+
+            return html! {
+                <PianoRoll
+                    {notes}
+                    {picked}
+                    offset={part.offset}
+                    len={part.len}
+                    low={pitch.low}
+                    span={pitch.span}
+                    {nudge}
+                    press={self.note_press(ctx, snippet_id, at)} />
+            };
+        }
+
+        let held = self.peaks.get(&(snippet_id, at));
+
+        html! {
+            <Waveform
+                peaks={held.cloned()}
+                from={held.map_or(0, |p| p.origin as i64 - part.offset as i64)}
+                len={part.len} />
         }
     }
 
@@ -491,6 +527,50 @@ impl Tracks {
                             )}
                         }
                     </menu-group>
+                }
+
+                if self.is_midi(snippet) {
+                    <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
+                    {block_row([
+                        menu_block(
+                            "source",
+                            "notes-all",
+                            self.l10n.text("tracks-notes-all").to_string(),
+                            self.l10n.text("tracks-notes-all-label").to_string(),
+                            icon("squares-2x2"),
+                            None,
+                            link.callback(|_: MouseEvent| Msg::PickAllNotes),
+                        ),
+                        menu_block(
+                            "remove",
+                            "notes-remove",
+                            self.l10n.text("tracks-notes-remove").to_string(),
+                            self.l10n.text("tracks-notes-remove-label").to_string(),
+                            icon("trash"),
+                            None,
+                            link.callback(|_: MouseEvent| Msg::RemoveNotes),
+                        ),
+                    ])}
+                    {block_row([
+                        menu_block(
+                            "source",
+                            "notes-louder",
+                            self.l10n.text("tracks-notes-louder").to_string(),
+                            self.l10n.text("tracks-notes-louder-label").to_string(),
+                            icon("chevron-double-up"),
+                            None,
+                            link.callback(|_: MouseEvent| Msg::NudgeVelocity(VELOCITY_STEP)),
+                        ),
+                        menu_block(
+                            "source",
+                            "notes-softer",
+                            self.l10n.text("tracks-notes-softer").to_string(),
+                            self.l10n.text("tracks-notes-softer-label").to_string(),
+                            icon("chevron-double-down"),
+                            None,
+                            link.callback(|_: MouseEvent| Msg::NudgeVelocity(-VELOCITY_STEP)),
+                        ),
+                    ])}
                 }
 
                 <menu-label>{self.l10n.text("tracks-menu-heard")}</menu-label>

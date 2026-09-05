@@ -1,8 +1,9 @@
-//! Taking a WAV that livemix did not record into a lane.
+//! Taking a take livemix did not record into a lane: a WAV, or a `.lmid` of
+//! MIDI messages.
 
 use anyhow::{Context, Result, bail};
 
-use super::{Files, file};
+use super::{Files, file, midi};
 
 /// What a file turned out to be, once it was read well enough to be sure it is
 /// one.
@@ -12,10 +13,47 @@ pub(crate) struct Imported {
     pub(crate) channels: u8,
     pub(crate) format: api::SampleFormat,
     pub(crate) frames: u64,
+    pub(crate) signal: api::Signal,
+}
+
+/// What the file holds, or an error saying it is not one livemix reads.
+///
+/// **The magic decides, not the name.** A browser sends bytes and a lane asks
+/// what they are; a MIDI take begins `LMID` and everything else is offered to
+/// the WAV reader, which says for itself whether it is one.
+pub(crate) fn describe(bytes: &[u8]) -> Result<Imported> {
+    if bytes.starts_with(b"LMID") {
+        return describe_midi(bytes);
+    }
+
+    describe_wav(bytes)
+}
+
+/// What a MIDI take holds. Its length is where its last message fell, which is
+/// the same answer the disk side gives a take it has just finished writing.
+fn describe_midi(bytes: &[u8]) -> Result<Imported> {
+    let take = midi::decode(bytes).context("Reading a MIDI take")?;
+    let frames = take.end();
+
+    if take.rate == 0 || frames == 0 {
+        bail!(
+            "A MIDI take with nothing in it: {} messages at {} Hz",
+            take.len(),
+            take.rate
+        );
+    }
+
+    Ok(Imported {
+        rate: take.rate,
+        channels: 1,
+        format: api::SampleFormat::Float32,
+        frames,
+        signal: api::Signal::Midi,
+    })
 }
 
 /// What a WAV header says it holds, or an error saying it is not one.
-pub(crate) fn describe(bytes: &[u8]) -> Result<Imported> {
+fn describe_wav(bytes: &[u8]) -> Result<Imported> {
     let reader =
         hound::WavReader::new(std::io::Cursor::new(bytes)).context("Reading the WAV header")?;
 
@@ -52,13 +90,18 @@ pub(crate) fn describe(bytes: &[u8]) -> Result<Imported> {
         channels,
         format,
         frames,
+        signal: api::Signal::Audio,
     })
 }
 
-/// Read a WAV, then write it into the tracks directory under `stem`.
+/// Read the file, then write it into the tracks directory under `stem`.
 pub(crate) fn store(files: &Files, stem: &str, bytes: &[u8]) -> Result<Imported> {
     let imported = describe(bytes)?;
-    let path = file::wav_path(files.directory(), stem);
+
+    let path = match imported.signal {
+        api::Signal::Midi => midi::path(files.directory(), stem),
+        api::Signal::Audio => file::wav_path(files.directory(), stem),
+    };
 
     files
         .storage()
@@ -71,6 +114,7 @@ pub(crate) fn store(files: &Files, stem: &str, bytes: &[u8]) -> Result<Imported>
 #[cfg(test)]
 mod tests {
     use super::{Files, describe, store};
+    use crate::storage::Storage;
 
     /// A WAV of `frames` frames, written the way hound writes one.
     fn wav(spec: hound::WavSpec, frames: usize) -> Vec<u8> {
@@ -167,5 +211,58 @@ mod tests {
                 .is_empty(),
             "a refused import wrote a file anyway"
         );
+    }
+
+    /// **A MIDI take is told from a WAV by what the file starts with**, and it
+    /// lands under the name a MIDI take is read back by rather than a WAV's.
+    #[test]
+    fn a_midi_take_can_be_brought_onto_a_lane() {
+        let files = Files {
+            directory: std::path::PathBuf::from("/takes"),
+            storage: std::sync::Arc::new(crate::storage::Memory::new()),
+        };
+
+        let take = {
+            let storage = crate::storage::Memory::new();
+            let path = std::path::PathBuf::from("/seed.lmid");
+
+            let mut writer = super::midi::create(&storage, &path, 48_000).expect("a take");
+            writer.push(0, 2, &[0x90, 60, 100]).expect("a strike");
+            writer.push(240, 2, &[0x80, 60, 0]).expect("a release");
+            writer.finalize().expect("a finished take");
+
+            storage.read(&path).expect("the bytes")
+        };
+
+        let described = describe(&take).expect("a readable take");
+
+        assert_eq!(described.signal, api::Signal::Midi);
+        assert_eq!(described.rate, 48_000);
+        assert_eq!(described.frames, 240);
+
+        store(&files, "seeded", &take).expect("a stored take");
+
+        let listed = files
+            .storage()
+            .list(files.directory())
+            .expect("a listing")
+            .iter()
+            .filter_map(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(listed, ["seeded.lmid"]);
+
+        let header = {
+            let storage = crate::storage::Memory::new();
+            let path = std::path::PathBuf::from("/empty.lmid");
+            let writer = super::midi::create(&storage, &path, 48_000).expect("a take");
+            writer.finalize().expect("a finished take");
+            storage.read(&path).expect("the bytes")
+        };
+
+        assert!(describe(&header).is_err(), "a take with nothing in it");
     }
 }

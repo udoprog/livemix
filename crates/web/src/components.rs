@@ -105,6 +105,9 @@ pub(crate) use self::meter::{
 mod waveform;
 pub(crate) use self::waveform::Waveform;
 
+mod piano_roll;
+pub(crate) use self::piano_roll::{Grab, NoteKey, Nudge, PianoRoll, Pitch};
+
 mod clear_solo;
 pub(crate) use self::clear_solo::ClearSolo;
 

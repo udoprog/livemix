@@ -622,6 +622,32 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Turn the wheel with `alt` held**, which is the gesture that means the
+    /// pitch axis rather than the time one.
+    ///
+    /// The pointer is put at the middle of the element rather than left at the
+    /// origin a fresh `WheelEvent` carries: this zoom holds still whatever is
+    /// under the pointer, so a notch at `clientY` zero anchors on the top edge
+    /// and walks the notes straight out of the window.
+    pub async fn wheel_alt(&self, element: &TestElement, delta: f64, shift: bool) -> Result<()> {
+        tracing::trace!(delta, shift, "Turning the wheel over the pitch axis");
+
+        let script = format!(
+            "const box = arguments[0].getBoundingClientRect(); \
+             arguments[0].dispatchEvent(new WheelEvent('wheel', \
+             {{ deltaY: {delta}, altKey: true, shiftKey: {shift}, \
+             clientX: box.left + box.width / 2, \
+             clientY: box.top + box.height / 2, \
+             bubbles: true, cancelable: true }}))"
+        );
+
+        self.inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
     /// **Turn the wheel sideways**, which is the pan rather than the zoom. A
     /// timeline reads `deltaX` as a distance across what is on screen, so this
     /// is the gesture a trackpad makes and not the one `wheel` makes.
@@ -1085,6 +1111,46 @@ impl TestDriver {
     pub async fn press_key(&self, key: Key) -> Result<()> {
         tracing::trace!(?key, "Pressing a key");
         self.inner.action_chain().send_keys(key).perform().await?;
+        Ok(())
+    }
+
+    /// **Every match's attribute, read in one pass.** Reading them one handle
+    /// at a time is how a test goes stale against a window that redraws on the
+    /// meter frame: the elements it is holding are replaced between two reads
+    /// and the second one throws.
+    pub async fn find_all_attrs(&self, selector: &str, attr: &str) -> Result<Vec<String>> {
+        let script = format!(
+            "return Array.from(document.querySelectorAll({})) \
+             .map(n => n.getAttribute({}) ?? '')",
+            serde_json::to_string(selector)?,
+            serde_json::to_string(attr)?,
+        );
+
+        let read = self.inner.execute(script, Vec::new()).await?;
+
+        Ok(read
+            .json()
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| row.as_str().unwrap_or_default().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Press a key with control held, which is how undo and redo are reached.
+    pub async fn press_key_ctrl(&self, key: &str) -> Result<()> {
+        tracing::trace!(key, "Pressing a key with control held");
+
+        self.inner
+            .action_chain()
+            .key_down(thirtyfour::Key::Control)
+            .send_keys(key)
+            .key_up(thirtyfour::Key::Control)
+            .perform()
+            .await?;
+
         Ok(())
     }
 
@@ -1707,7 +1773,53 @@ impl Session {
         std::fs::write(&path, &wav)?;
         Ok(path)
     }
+
+    /// **A MIDI take of `notes` notes, five seconds apart**, written where the
+    /// import picker can reach it. Struck harder as they climb, so a test can
+    /// tell which note it is looking at from its velocity as well as from its
+    /// pitch.
+    ///
+    /// Five seconds because a note has to be worth aiming a pointer at: the
+    /// timeline opens on a minute, and a take a second long is twenty pixels of
+    /// lane with five notes inside it.
+    pub fn write_midi(&self, name: &str, notes: u8) -> Result<std::path::PathBuf> {
+        const RATE: u32 = 48_000;
+        const STEP: u64 = 5 * RATE as u64;
+
+        let mut messages = Vec::new();
+
+        for step in 0..notes {
+            let at = u64::from(step) * STEP;
+            let pitch = MIDI_LOW + step;
+
+            messages.push((at, [0x90, pitch, 40 + step * 10], 3usize));
+            messages.push((at + STEP / 2, [0x80, pitch, 0], 3));
+        }
+
+        let messages = messages
+            .iter()
+            .map(|(at, data, len)| (*at, livemix::testing::MIDI_1_0, &data[..*len]))
+            .collect::<Vec<_>>();
+
+        let take = livemix::testing::midi_take(RATE, &messages)?;
+
+        if self.fixtures.get().is_none() {
+            let _ = self.fixtures.set(tempfile::tempdir()?);
+        }
+
+        let dir = self
+            .fixtures
+            .get()
+            .context("making somewhere to put a fixture")?;
+
+        let path = dir.path().join(name);
+        std::fs::write(&path, &take)?;
+        Ok(path)
+    }
 }
+
+/// The lowest note a seeded MIDI take carries, which is middle C.
+pub const MIDI_LOW: u8 = 60;
 
 pub trait IntoBy {
     fn into_by(self) -> By;
