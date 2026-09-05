@@ -55,6 +55,7 @@ block.record {
 
 block.learning,
 fader.learning,
+slider.learning,
 .rotary.learning,
 .control.learning {
     outline: 1px solid $meter-midi-color;
@@ -199,19 +200,6 @@ fader {
         outline: none;
 
         @include ring($primary-color);
-    }
-}
-
-fader.horizontal {
-    flex: 1 1 auto;
-    min-width: 0;
-
-    height: 1.35em;
-
-    > fader-thumb {
-        left: auto;
-        top: 50%;
-        transform: translate(-50%, -50%);
     }
 }
 

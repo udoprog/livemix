@@ -22,10 +22,10 @@ const SLOT_EXPANDER: &str = "[data-test='plugin-slot'][data-kind='builtin:expand
 /// address, and a key is the tail of one.
 const RATIO: &str = ".plugin-param[data-control$='/ratio']";
 const RATIO_VALUE: &str = ".plugin-param[data-control$='/ratio'] .plugin-param-value";
-/// The fader itself. A parameter's control is the project's own `Slider` now,
+/// The slider itself. A parameter's control is the project's own `Slider` now,
 /// where it was a native `<input type="range">`, so what it holds is
 /// `aria-valuenow` and what says it is out of play is `aria-disabled`.
-const RATIO_SLIDER: &str = ".plugin-param[data-control$='/ratio'] fader";
+const RATIO_SLIDER: &str = ".plugin-param[data-control$='/ratio'] slider";
 
 /// The press beside that slider. Only an expander's params carry a gate at
 /// all, and `plugins.rs` draws it as this chip rather than folding it into
@@ -34,7 +34,7 @@ const GATE: &str = "[data-test='plugin-gate']";
 
 /// How deep the gate goes, which is the other thing about an expander that has
 /// an end past which there is no number worth printing.
-const RANGE_SLIDER: &str = ".plugin-param[data-control$='/range'] fader";
+const RANGE_SLIDER: &str = ".plugin-param[data-control$='/range'] slider";
 const RANGE_VALUE: &str = ".plugin-param[data-control$='/range'] .plugin-param-value";
 
 /// The plot and the run of meters beside it.
@@ -286,6 +286,93 @@ pub async fn a_plugin_is_removed_from_the_strip_through_confirm(
     driver.find_one_by(REMOVE_CONFIRM).await?.click().await?;
 
     driver.wait_count(SLOT, 0).await?;
+
+    Ok(())
+}
+
+/// **A press on the track takes the knob to the pointer, in either direction.**
+/// The parameter's control was the mixer's own fader for a while, which is
+/// ridden by its cap: a press landing past the cap was no gesture at all, so a
+/// slider standing at the top of its travel could not be brought down by
+/// pointing at where it should stand. A slider is pointed at, and that is the
+/// difference the dedicated widget exists for.
+#[tracing::instrument(skip_all)]
+pub async fn a_press_on_the_track_takes_the_knob_to_the_pointer(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_compressor(driver).await?;
+
+    driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
+
+    let slider = driver.find_one_by(RATIO_SLIDER).await?;
+
+    let min: i64 = slider.attr("aria-valuemin").await?.parse()?;
+    let max: i64 = slider.attr("aria-valuemax").await?.parse()?;
+
+    // Three pixels in from an edge is past the end of the travel, which the
+    // control clamps: the ends are the two positions a test can name without
+    // knowing how wide the knob is drawn.
+    let reach = slider.rect().await?.width as i64 / 2 - 3;
+
+    slider.click_by(reach, 0).await?;
+
+    driver
+        .wait_until("a press at the right hand end to take the top", async || {
+            let at = driver
+                .find_one_by(RATIO_SLIDER)
+                .await?
+                .attr("aria-valuenow")
+                .await?;
+
+            Ok(at.parse::<i64>()? == max)
+        })
+        .await?;
+
+    // Moved off its default, the slider marks where home was.
+    driver
+        .wait_count(&format!("{RATIO_SLIDER} slider-detent"), 1)
+        .await?;
+
+    driver.snapshot("plugin-slider").await?;
+
+    // And back down, which is the press the fader answered with nothing.
+    driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .click_by(-reach, 0)
+        .await?;
+
+    driver
+        .wait_until("a press at the left hand end to take the bottom", async || {
+            let at = driver
+                .find_one_by(RATIO_SLIDER)
+                .await?
+                .attr("aria-valuenow")
+                .await?;
+
+            Ok(at.parse::<i64>()? == min)
+        })
+        .await?;
+
+    // A press in the middle stands in the middle, rather than stepping one
+    // notch towards it.
+    driver.find_one_by(RATIO_SLIDER).await?.click().await?;
+
+    let at: i64 = driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .attr("aria-valuenow")
+        .await?
+        .parse()?;
+
+    let middle = (min + max) / 2;
+    let slack = (max - min) / 10;
+
+    ensure!(
+        (at - middle).abs() <= slack,
+        "a press on the middle of the travel left the slider at {at}, not near {middle}"
+    );
 
     Ok(())
 }

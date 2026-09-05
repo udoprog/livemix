@@ -11,7 +11,8 @@ use yew::prelude::*;
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
     Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch, SampleSource,
-    Select, Slider, Switch, TapSelect, TextInput, Toggle, channel_side, plugin_curve, row_with,
+    Select, Slider, Switch, TapSelect, TextInput, Toggle, channel_side, form, plugin_curve,
+    row_with,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -525,8 +526,8 @@ impl Plugins {
 
                 html! {
                     <>
-                        { plugin_curve::transfer(plugin) }
-                        <div class="plugin-params">{ for controls }</div>
+                        <div class="form-wide">{ plugin_curve::transfer(plugin) }</div>
+                        { for controls }
                     </>
                 }
             }
@@ -537,7 +538,7 @@ impl Plugins {
                     .map(|param| self.control(ctx, plugin, param, label_of(param.key)));
 
                 html! {
-                    <div class="plugin-params">{ for controls }</div>
+                    <>{ for controls }</>
                 }
             }
             PluginKind::Voice => {
@@ -554,7 +555,7 @@ impl Plugins {
                 });
 
                 html! {
-                    <div class="plugin-params">{ for controls }</div>
+                    <>{ for controls }</>
                 }
             }
             PluginKind::Pitch => {
@@ -576,7 +577,7 @@ impl Plugins {
                     .map(|(_, param)| self.control(ctx, plugin, param, label_of(param.key)));
 
                 html! {
-                    <div class="plugin-params">{ for controls }</div>
+                    <>{ for controls }</>
                 }
             }
             PluginKind::Generator => {
@@ -595,16 +596,18 @@ impl Plugins {
                     .map(|(_, param)| self.control(ctx, plugin, param, label_of(param.key)));
 
                 html! {
-                    <div class="plugin-params">{ for controls }</div>
+                    <>{ for controls }</>
                 }
             }
         };
 
         html! {
             <column class="plugin-editor" data-test="plugin-editor">
-                {self.name_row(ctx, plugin)}
-                {body}
-                {self.routing_panel(ctx, plugin)}
+                <div class={form::measured()}>
+                    {self.name_row(ctx, plugin)}
+                    {body}
+                    {self.routing_panel(ctx, plugin)}
+                </div>
             </column>
         }
     }
@@ -617,8 +620,8 @@ impl Plugins {
         let link = ctx.link();
 
         html! {
-            <row class="plugin-name center gap-sm">
-                <span class="plugin-ports-name">{self.l10n.text("fx-name")}</span>
+            <div class="form-field">
+                <label class="form-label">{self.l10n.text("fx-name")}</label>
                 <TextInput
                     value={plugin.name.clone()}
                     placeholder={AttrValue::from(plugin.kind.label())}
@@ -626,7 +629,7 @@ impl Plugins {
                     test="plugin-name"
                     onchange={link.callback(move |name: String| Msg::SetName(id, name))}
                     onreset={link.callback(move |()| Msg::SetName(id, String::new()))} />
-            </row>
+            </div>
         }
     }
 
@@ -642,9 +645,10 @@ impl Plugins {
             .map(|side| self.side_panel(ctx, plugin, side));
 
         html! {
-            <column class="plugin-ports gap-sm" data-test="plugin-routing">
+            <>
                 <span
-                    class="plugin-ports-name"
+                    class="form-heading"
+                    data-test="plugin-routing"
                     title={self.l10n.text("fx-routing-hint")}
                 >
                     {self.l10n.text("fx-routing")}
@@ -652,7 +656,7 @@ impl Plugins {
                 {self.width_row(ctx, plugin)}
                 { for sides }
                 <PluginOutsWatch host={ctx.props().host} plugin={plugin.id} />
-            </column>
+            </>
         }
     }
 
@@ -682,10 +686,10 @@ impl Plugins {
             .collect::<Vec<_>>();
 
         html! {
-            <row class="plugin-width center gap-sm" data-test="plugin-width">
-                <span class="plugin-ports-name" title={self.l10n.text("fx-width-hint")}>
+            <div class="form-field" data-test="plugin-width">
+                <label class="form-label" title={self.l10n.text("fx-width-hint")}>
                     {self.l10n.text("fx-width")}
-                </span>
+                </label>
                 <Select<usize>
                     current={plugin.width.to_stored() as usize}
                     options={options}
@@ -696,7 +700,7 @@ impl Plugins {
                     onchange={link.callback(move |count: usize| {
                         Msg::SetWidth(id, api::PluginWidth::from_stored(count as i64))
                     })} />
-            </row>
+            </div>
         }
     }
 
@@ -750,7 +754,7 @@ impl Plugins {
 
         html! {
             <>
-                <span class="plugin-ports-name" title={self.l10n.text(hint)}>
+                <span class="form-heading" title={self.l10n.text(hint)}>
                     {self.l10n.text(name)}
                 </span>
                 { for rows }
@@ -800,7 +804,7 @@ impl Plugins {
         };
 
         html! {
-            <column class="plugin-port" key={format!("{}:{port}", side.port_name())}>
+            <column class="plugin-port form-wide" key={format!("{}:{port}", side.port_name())}>
                 <row
                     class="plugin-port-row center"
                     data-test="plugin-port-row"
@@ -1097,7 +1101,8 @@ impl Plugins {
         let chips = sections.chain(add);
 
         html! {
-            <column>
+            <>
+                <div class="form-wide">
                 <EqPlot
                     plugin={plugin.clone()}
                     {rate}
@@ -1109,10 +1114,11 @@ impl Plugins {
                     ontoggle={link.callback(move |section: Section| Msg::ToggleSection(id, section))}
                     onadd={link.callback(move |band: NewBand| Msg::AddBand(id, Some(band)))}
                 />
+                </div>
 
-                {row_with("wrap gap-sm", chips)}
+                {row_with("wrap gap-sm form-wide", chips)}
 
-                <header class="eq-section-head">
+                <header class="eq-section-head form-wide">
                     <button
                         class="plugin-power"
                         onclick={ontoggle}
@@ -1123,11 +1129,9 @@ impl Plugins {
                     <h6 class="eq-section-title">{selected.title(plugin, &self.l10n)}</h6>
                     {remove}
                 </header>
-                <div class="plugin-params">
-                    { for controls }
-                    { self.control(ctx, plugin, output, label_of(output.key)) }
-                </div>
-            </column>
+                { for controls }
+                { self.control(ctx, plugin, output, label_of(output.key)) }
+            </>
         }
     }
 
@@ -1205,6 +1209,13 @@ impl Plugins {
 
         let shown = extra.taken.unwrap_or(value);
         let taken = extra.taken.is_some();
+
+        let cycling = matches!(param.unit, Unit::Choice(..));
+
+        let printed = match cycling {
+            true => String::new(),
+            false => format_value(param, shown),
+        };
         let onreset = link.callback(move |event: MouseEvent| {
             event.prevent_default();
             Msg::SetParam(id, param, param.default_setting())
@@ -1242,7 +1253,6 @@ impl Plugins {
             Unit::Count => {
                 html! {
                     <Slider
-                        horizontal=true
                         value={plugin.count(param) as i32}
                         min={param.min_i64() as i32}
                         max={param.max_i64() as i32}
@@ -1250,6 +1260,7 @@ impl Plugins {
                         notch={COUNT_NOTCH}
                         address={self.param_address(ctx, param, id)}
                         title={AttrValue::from(name.clone())}
+                        reading={AttrValue::from(printed.clone())}
                         onchange={link.callback(move |count: i32| {
                             Msg::SetParam(id, param, Setting::Int(i64::from(count)))
                         })} />
@@ -1260,7 +1271,6 @@ impl Plugins {
 
                 html! {
                     <Slider
-                        horizontal=true
                         value={position as i32}
                         min=0
                         max={STEPS as i32}
@@ -1269,6 +1279,7 @@ impl Plugins {
                         disabled={taken}
                         address={self.param_address(ctx, param, id)}
                         title={AttrValue::from(name.clone())}
+                        reading={AttrValue::from(printed.clone())}
                         onchange={link.callback(move |at: i32| {
                             Msg::SetParam(id, param, Setting::Real(from_slider(param, f64::from(at))))
                         })} />
@@ -1278,15 +1289,11 @@ impl Plugins {
 
         let beside = row_with("center", extra.beside);
 
-        let cycling = matches!(param.unit, Unit::Choice(..));
-
         let reading = html! {
             <>
-                <span class="plugin-param-name">{name}</span>
+                <span class="form-label plugin-param-name">{name}</span>
                 {body}
-                <span class="plugin-param-value">
-                    { if cycling { String::new() } else { format_value(param, shown) } }
-                </span>
+                <span class="plugin-param-value">{printed}</span>
                 {beside}
             </>
         };

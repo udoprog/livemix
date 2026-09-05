@@ -12,7 +12,7 @@ use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, InlineToggle, Landing, Meter,
     MixView, MixViewId, PeakReadout, PluginPicker, PressReadout, Readout, Rotary, SampleSource,
-    Scale, Slider, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
+    Fader, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
     StripWidget, TapSelect, TemplateView, block_row, channel_name, col_with, menu_row_middle,
     name_length,
 };
@@ -20,7 +20,7 @@ use crate::ctx::link_ctx;
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
-use crate::state::{BusInput, Change, Fader, Listener};
+use crate::state::{self, BusInput, Change, Listener};
 use crate::ui::{
     Carry, ContextMenu, Help, MenuItem, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter,
     RoutingKind, RoutingSignal, RulesFilter, WindowKind,
@@ -469,7 +469,7 @@ struct Look {
     channels: usize,
     midi: bool,
     audio: bool,
-    fader: Option<Fader>,
+    fader: Option<state::Fader>,
     analyze: bool,
     meter: Option<Insertion>,
     meter_effects: bool,
@@ -1131,7 +1131,7 @@ impl Strip {
     }
 
     /// Send this strip's fader, which carries gain, mute and solo together.
-    fn update_state(&self, ctx: &Context<Self>, fader: Fader) {
+    fn update_state(&self, ctx: &Context<Self>, fader: state::Fader) {
         let Some(control) = ctx.props().target.control() else {
             return;
         };
@@ -1268,7 +1268,7 @@ impl Component for Strip {
 
                 self.update_state(
                     ctx,
-                    Fader {
+                    state::Fader {
                         gain: gain::to_gain(input, gain::FADER_STEPS),
                         ..fader
                     },
@@ -1283,7 +1283,7 @@ impl Component for Strip {
 
                 self.update_state(
                     ctx,
-                    Fader {
+                    state::Fader {
                         mute: !fader.mute,
                         ..fader
                     },
@@ -1298,7 +1298,7 @@ impl Component for Strip {
 
                 self.update_state(
                     ctx,
-                    Fader {
+                    state::Fader {
                         solo: !fader.solo,
                         ..fader
                     },
@@ -2584,7 +2584,7 @@ impl Component for Strip {
                 </meters>
 
                 if look.fader.is_some() && !look.midi {
-                    <Slider
+                    <Fader
                         value={self.gain.get() as i32}
                         min={0}
                         max={MAX as i32}

@@ -8,13 +8,13 @@ use dsp::Unit;
 
 use yew::prelude::*;
 
-use crate::components::{Block, Meter, Readout, Rotary, Scale, Slider, StripTarget, tap_glyph};
+use crate::components::{Block, Fader, Meter, Readout, Rotary, Scale, StripTarget, tap_glyph};
 use crate::ctx::link_ctx;
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::param;
-use crate::state::{Change, Fader, Global, Listener};
+use crate::state::{self, Change, Global, Listener};
 use crate::wheel::Notch;
 
 /// One notch of the wheel over a thousand-step travel. The same notch the strip
@@ -602,7 +602,7 @@ fn switch(on: bool, label: String) -> Reading {
     }
 }
 
-fn fader_reading(fader: Fader, label: String) -> Reading {
+fn fader_reading(fader: state::Fader, label: String) -> Reading {
     let position = gain::from_gain(fader.gain, gain::FADER_STEPS) as i32;
 
     Reading {
@@ -790,7 +790,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
 fn write_strip(global: &Global, target: StripTarget, control: StripControl, position: i32) {
     let control_target = target.control();
 
-    let fader = |global: &Global| -> Option<Fader> {
+    let fader = |global: &Global| -> Option<state::Fader> {
         match target {
             StripTarget::Port(_, id) => Some(global.ports().borrow().get(&id)?.fader),
             StripTarget::Send(bus, port) => {
@@ -1339,7 +1339,7 @@ impl Component for Control {
         let body = match props.widget {
             Widget::Fader => {
                 let slider = html! {
-                    <Slider
+                    <Fader
                         value={self.knob.get()}
                         min={look.min}
                         max={look.max}

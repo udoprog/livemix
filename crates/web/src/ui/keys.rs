@@ -55,10 +55,13 @@ mod tests {
     /// **And so does a custom control with a widget role.** `Home` and `End`
     /// on a focused fader belong to the fader, whose own handler takes the key
     /// before the event reaches the document; the transport's listener must
-    /// not answer for it as well.
+    /// not answer for it as well. The role is what is read and the element is
+    /// not, which is what lets `<fader>` and `<slider>` both be answered for
+    /// without either being named here.
     #[test]
     fn a_focused_slider_holds_the_keyboard() {
         assert!(holds_keyboard("FADER", false, Some("slider")));
+        assert!(holds_keyboard("SLIDER", false, Some("slider")));
     }
 
     /// **And so does a surface that answers for every letter.** The virtual

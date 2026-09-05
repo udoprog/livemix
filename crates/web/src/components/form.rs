@@ -19,6 +19,15 @@ pub(crate) fn class(narrow: bool) -> Classes {
     classes!("form", narrow.then_some("narrow"))
 }
 
+/// The class a form wears whose rows read a value back beside their control:
+/// two columns more than a plain one, for the reading and for anything standing
+/// beside it. A plugin's parameters are the rows that do, and wearing the same
+/// grid as every other form is what puts their labels on the same line as the
+/// name and the routing above and below them.
+pub(crate) fn measured() -> Classes {
+    classes!("form", "measured")
+}
+
 /// One named setting, restored to `reset` by a double-click anywhere in it.
 pub(crate) fn setting(
     l10n: &L10n,

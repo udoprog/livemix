@@ -179,6 +179,23 @@ input[type='range']::-moz-range-thumb {
     gap: $padding $padding-lg;
 }
 
+.form.measured {
+    grid-template-columns:
+        auto
+        minmax($control-column-min, 1fr)
+        minmax($reading-width, max-content)
+        auto;
+    gap: $padding-sm $padding;
+
+    .form-field > * {
+        grid-column: 2 / -1;
+    }
+
+    .form-field > .form-label {
+        grid-column: 1;
+    }
+}
+
 .form-field {
     display: contents;
 }

@@ -41,8 +41,11 @@ pub(crate) use self::block::{Block, block_row, menu_row, menu_row_middle};
 mod layout;
 pub(crate) use self::layout::{col, col_with, row_with};
 
+mod fader;
+pub(crate) use self::fader::{Fader, Scale};
+
 mod slider;
-pub(crate) use self::slider::{Scale, Slider};
+pub(crate) use self::slider::Slider;
 
 mod strip_layout;
 pub(crate) use self::strip_layout::{

@@ -1,0 +1,81 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+slider {
+    position: relative;
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: $slider-height;
+
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+
+    &[aria-disabled='true'] {
+        opacity: 0.5;
+        pointer-events: none;
+    }
+
+    &:focus {
+        outline: none;
+    }
+
+    &:focus-visible > slider-knob {
+        outline: $focus-ring-width solid $primary-color;
+        outline-offset: $ring-width;
+    }
+}
+
+slider-travel {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: $slider-track;
+    transform: translateY(-50%);
+    border-radius: $slider-track;
+    background: $sunken-deep-color;
+    pointer-events: none;
+
+    &::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: calc(#{$slider-knob} * 0.5 + var(--slider-at, 0) * (100% - #{$slider-knob}));
+        border-radius: inherit;
+        background: $hint-color;
+    }
+}
+
+slider-detent {
+    position: absolute;
+    top: 50%;
+    left: calc(#{$slider-knob} * 0.5 + var(--slider-detent, 0) * (100% - #{$slider-knob}));
+    width: $ring-width;
+    height: $slider-detent-height;
+    transform: translate(-50%, -50%);
+    background: theme.fade($text-color, 60%);
+    pointer-events: none;
+}
+
+slider-knob {
+    position: absolute;
+    top: 50%;
+    left: calc(#{$slider-knob} * 0.5 + var(--slider-at, 0) * (100% - #{$slider-knob}));
+    width: $slider-knob;
+    height: $slider-knob;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: $raised-color;
+    pointer-events: none;
+
+    @include raised($hint-color);
+}
+
+slider:hover > slider-knob {
+    background: theme.lift($raised-color, 10%);
+}

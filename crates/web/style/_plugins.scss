@@ -60,30 +60,7 @@
 .plugin-editor {
     min-height: 0;
     overflow: auto;
-}
-
-.plugin-ports {
     font-size: $text-detail;
-}
-
-.plugin-ports-name {
-    color: $hint-color;
-}
-
-.plugin-name,
-.plugin-width {
-    font-size: $text-detail;
-
-    > .plugin-ports-name {
-        flex: 0 0 auto;
-        min-width: $field-width-sm;
-    }
-
-    > .segmented,
-    > .value-select {
-        flex: 1 1 auto;
-        min-width: 0;
-    }
 }
 
 // **The chain's crossings with one port, drawn as the matrix draws them.** The
@@ -145,14 +122,6 @@
 
 }
 
-.plugin-params {
-    display: grid;
-    grid-template-columns: auto minmax(7rem, 1fr) minmax(4.7rem, max-content) auto;
-    align-items: center;
-    gap: $padding-sm $padding;
-    font-size: $text-detail;
-}
-
 .plugin-param {
     display: contents;
 }
@@ -162,7 +131,7 @@
 }
 
 .plugin-param-value {
-    min-width: 4.7rem;
+    min-width: $reading-width;
     @include truncate;
     text-align: right;
     font-variant-numeric: tabular-nums;
@@ -175,11 +144,6 @@
     font-size: $text-base;
     font-variant-numeric: tabular-nums;
     line-height: 1;
-}
-
-.plugin-param fader[aria-disabled='true'] {
-    opacity: 0.4;
-    cursor: default;
 }
 
 .eq-section-head {

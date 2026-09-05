@@ -553,6 +553,26 @@ impl TestElement {
         Ok(())
     }
 
+    /// **Press the element once, a given offset from its centre.** A slider is
+    /// one element covering its whole travel, so where on it a press lands is
+    /// the whole of what the press says.
+    pub async fn click_by(&self, dx: i64, dy: i64) -> Result<()> {
+        tracing::trace!(dx, dy, "Clicking element off centre");
+
+        self.inner.scroll_into_view().await?;
+
+        self.inner
+            .handle()
+            .action_chain()
+            .move_to_element_center(&self.inner)
+            .move_by_offset(dx, dy)
+            .click()
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// Right-click the element.
     pub async fn context_click(&self) -> Result<()> {
         tracing::trace!("Context-clicking element");
