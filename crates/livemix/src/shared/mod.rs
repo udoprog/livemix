@@ -5,7 +5,7 @@ pub(crate) use self::shared::{
     AtomicMeter, AtomicPluginLevels, AtomicPluginMeters, AtomicPolarity, AtomicSpectrum,
     AtomicState, AtomicTrack, AtomicValue, Bus, BusInput, BusOutput, Dca, GraphLink, Health, Part,
     Placement, Plugin, Port, PortOutput, Recording, Session, Shared, SharedState, Snippet, State,
-    Timings, Track, TrackState,
+    StoredPlugin, Timings, Track, TrackState,
 };
 
 /// What the clock livemix runs on will and will not do.

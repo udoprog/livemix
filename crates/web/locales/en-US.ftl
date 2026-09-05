@@ -1185,6 +1185,20 @@ fx-voice-drive = Drive
 fx-voice-sweep = Sweep
 fx-key-tap = Tapped at
 fx-key-tap-hint = Where on the source strip this input reads
+fx-name = Name
+fx-name-hint = What to call this one. It is shown on the strip in place of the short tag, which is what tells two of the same effect apart.
+fx-routing = Routing
+fx-routing-hint = How many channels this effect runs, every port it has, and how each is wired.
+fx-width = Channels
+fx-width-hint = How many channels this effect runs. Following the strip is what you want almost always; a count of its own is for an effect that has to work in mono on a stereo channel, or the other way about.
+# The answer that follows whatever the strip is, saying what that is right now
+# so the choice does not have to be read against the strip's own settings.
+fx-width-follow = Follow the strip ({ $channels })
+fx-width-mono = Mono
+fx-width-stereo = Stereo
+# One crossing between the strip and one of this effect's ports, named by the
+# two channels it joins.
+fx-chain-cross = { $from } into { $to }
 fx-ins = Inputs
 fx-ins-hint = What feeds each input, and whether the strip does
 fx-outs = Outputs
@@ -1703,6 +1717,11 @@ routing-unreachable = Nothing the rows are showing can reach these
 routing-effect = { $kind } on { $host }
 routing-in-chain = In the chain
 routing-in-chain-hint = Whether the strip runs through this port. An input in the chain is fed by the strip; an output in the chain is what the strip carries on with, and where more than one is, they are added together. A port out of the chain is wired here instead.
+# The chain itself, standing on an axis of the matrix so that a port can be
+# joined to it the way it is joined to anything else. It carries whatever the
+# strip carries, so it is as wide as the strip is.
+routing-chain = In chain
+routing-void-chain = The chain of a strip only reaches the effects standing in that strip. It is the signal running through them, not somewhere to send anything.
 # The way from a row of the patchbay to what the device behind it actually says
 # about itself. It opens the inspector already narrowed to that device, by a
 # rule naming it, which is the rule a link to it would be made of.

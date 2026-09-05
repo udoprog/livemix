@@ -564,7 +564,7 @@ impl WindowKind {
 
                     return AttrValue::from(l10n.msg(
                         "window-routing-effect",
-                        &args([("kind", plugin.kind.label().to_owned()), ("host", name)]),
+                        &args([("kind", plugin.title().to_owned()), ("host", name)]),
                     ));
                 }
 
@@ -616,7 +616,7 @@ impl WindowKind {
 
                 AttrValue::from(l10n.msg(
                     "window-fx-plugin",
-                    &args([("kind", plugin.kind.label().to_owned()), ("name", name)]),
+                    &args([("kind", plugin.title().to_owned()), ("name", name)]),
                 ))
             }
         }

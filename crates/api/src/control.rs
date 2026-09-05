@@ -388,6 +388,19 @@ pub enum RouteAddress {
         from: Option<usize>,
         to: Option<usize>,
     },
+    /// One of a plugin's own ports against the chain it stands in. The chain is
+    /// an end like any other, at the width of the strip hosting it, so `side`
+    /// says which of the plugin's two sides the port is on and with it which way
+    /// round `from` and `to` run: into the plugin on an input, out of it on an
+    /// output.
+    Chain {
+        host: ChainHost,
+        plugin: PluginId,
+        side: Direction,
+        index: u8,
+        from: Option<usize>,
+        to: Option<usize>,
+    },
     Link {
         row: Endpoints,
         port: PortId,
@@ -404,7 +417,8 @@ impl RouteAddress {
             | RouteAddress::Deliver { from, to, .. }
             | RouteAddress::Direct { from, to, .. }
             | RouteAddress::Key { from, to, .. }
-            | RouteAddress::Tap { from, to, .. } => (from, to),
+            | RouteAddress::Tap { from, to, .. }
+            | RouteAddress::Chain { from, to, .. } => (from, to),
             RouteAddress::Link { channel, .. } => (None, channel.map(|c| c as usize)),
         }
     }
@@ -491,6 +505,21 @@ impl fmt::Display for RouteAddress {
                 channel_of(from),
                 channel_of(to)
             ),
+            RouteAddress::Chain {
+                host,
+                plugin,
+                side,
+                index,
+                from,
+                to,
+            } => write!(
+                f,
+                "chain:{}:{plugin}:{}:{index}:{}:{}",
+                host_of(host),
+                side.port_name(),
+                channel_of(from),
+                channel_of(to)
+            ),
             RouteAddress::Link { row, port, channel } => write!(
                 f,
                 "link:{row}:{port}:{}",
@@ -574,6 +603,24 @@ impl FromStr for RouteAddress {
                     plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
                     output: output.parse().map_err(|_| ParseControlError)?,
                     port: PortId::new(id(port).ok_or(ParseControlError)?),
+                    from: channel_from(from)?,
+                    to: channel_from(to)?,
+                }
+            }
+            "chain" => {
+                let [_, kind, host, plugin, side, index, from, to] = parts.as_slice() else {
+                    return Err(ParseControlError);
+                };
+
+                RouteAddress::Chain {
+                    host: host_from(&format!("{kind}:{host}"))?,
+                    plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
+                    side: match *side {
+                        "input" => Direction::Input,
+                        "output" => Direction::Output,
+                        _ => return Err(ParseControlError),
+                    },
+                    index: index.parse().map_err(|_| ParseControlError)?,
                     from: channel_from(from)?,
                     to: channel_from(to)?,
                 }
@@ -858,6 +905,26 @@ mod tests {
                     output: 1,
                     port: PortId::new(9),
                     from: Some(1),
+                    to: Some(1),
+                },
+            },
+            ControlAddress::Route {
+                route: RouteAddress::Chain {
+                    host: ChainHost::Port { id: PortId::new(2) },
+                    plugin: PluginId::new(7),
+                    side: Direction::Input,
+                    index: 1,
+                    from: Some(0),
+                    to: None,
+                },
+            },
+            ControlAddress::Route {
+                route: RouteAddress::Chain {
+                    host: ChainHost::Bus { id: BusId::new(4) },
+                    plugin: PluginId::new(7),
+                    side: Direction::Output,
+                    index: 2,
+                    from: None,
                     to: Some(1),
                 },
             },

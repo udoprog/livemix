@@ -40,6 +40,7 @@
 //! ```
 
 mod buses;
+mod chain;
 mod defaults;
 mod dsp;
 mod dynamics;
@@ -293,6 +294,11 @@ e2e::harness! {
     pitch::{
         a_mode_offers_the_controls_it_reads,
         a_chosen_mode_is_stored_and_comes_back,
+    },
+    chain::{
+        a_named_effect_is_named_on_the_strip,
+        a_width_of_its_own_opens_the_chain_out,
+        the_chain_is_a_line_of_the_matrix,
     },
     surface::{
         a_right_click_puts_a_control_on_a_surface,

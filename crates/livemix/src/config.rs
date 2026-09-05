@@ -789,9 +789,11 @@ impl Bus {
 pub(crate) struct Plugin {
     pub(crate) id: PluginId,
     pub(crate) kind: PluginKind,
+    pub(crate) name: String,
     pub(crate) insertion: Insertion,
     pub(crate) order: u32,
     pub(crate) enabled: bool,
+    pub(crate) width: api::PluginWidth,
     pub(crate) settings: BTreeMap<ConfigKey, Value>,
     pub(crate) keys: Vec<PluginKey>,
     pub(crate) ports: ChainPorts,
@@ -804,13 +806,17 @@ impl Plugin {
         shared::Plugin::from_state(
             self.id,
             self.kind,
-            self.insertion,
-            self.order,
-            self.enabled,
-            self.settings.clone(),
-            self.keys.clone(),
-            self.ports,
-            self.taps.clone(),
+            shared::StoredPlugin {
+                name: self.name.clone(),
+                insertion: self.insertion,
+                order: self.order,
+                enabled: self.enabled,
+                width: self.width,
+                settings: self.settings.clone(),
+                keys: self.keys.clone(),
+                ports: self.ports,
+                taps: self.taps.clone(),
+            },
         )
     }
 }

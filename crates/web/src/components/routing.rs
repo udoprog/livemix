@@ -63,6 +63,16 @@ pub(crate) enum Cell {
         from: Option<usize>,
         to: Option<usize>,
     },
+    /// One of a plugin's own ports against the chain it stands in, which is an
+    /// end of the matrix like any other and carries the strip's width.
+    Chain {
+        host: ChainHost,
+        plugin: PluginId,
+        side: Direction,
+        index: u8,
+        from: Option<usize>,
+        to: Option<usize>,
+    },
     Link {
         row: Endpoints,
         port: PortId,
@@ -79,6 +89,7 @@ impl Cell {
             Cell::Direct { .. } => "routing-direct-cell",
             Cell::Key { .. } => "routing-key-cell",
             Cell::Tap { .. } => "routing-tap-cell",
+            Cell::Chain { .. } => "routing-chain-cell",
             Cell::Link { .. } => "routing-link-cell",
         }
     }
@@ -98,6 +109,11 @@ pub(crate) enum End {
     Bus(BusId),
     Out(ChainHost, PluginId, u8),
     In(ChainHost, PluginId, u8),
+    /// **The chain running through a strip, as an end of its own.** What an
+    /// effect's port is joined to when it is "in chain" is a signal at the
+    /// strip's width, and joining one to it is a route like any other -- so it
+    /// stands on the axis its ports do not, and is wired the same way.
+    Chain(ChainHost),
     Graph(Endpoints),
 }
 
@@ -109,7 +125,17 @@ impl End {
             End::Port(_) => "arrow-right-end-on-rectangle",
             End::Bus(_) => "rectangle-stack",
             End::Out(..) | End::In(..) => "puzzle-piece",
+            End::Chain(_) => "link",
             End::Graph(_) => "cpu-chip",
+        }
+    }
+
+    /// The end the strip hosting a chain stands as, which is what a chain line
+    /// borrows its name from: the chain is the strip's own signal.
+    fn from_host(host: ChainHost) -> Self {
+        match host {
+            ChainHost::Port { id } => End::Port(id),
+            ChainHost::Bus { id } => End::Bus(id),
         }
     }
 }
@@ -238,6 +264,36 @@ impl Crossing {
             }
             (End::Graph(..), _) | (_, End::Graph(..)) => {
                 return Self::Void("routing-void-device");
+            }
+            _ => {}
+        }
+
+        // The chain reaches the ports of the effects standing in *it* and
+        // nothing else: it is not a place a signal can be sent from one strip to
+        // another, it is the strip's own signal where the effect sits.
+        match (from.end, to.end) {
+            (End::Chain(chain), End::In(host, plugin, input)) if chain == host => {
+                return Self::Route(Cell::Chain {
+                    host,
+                    plugin,
+                    side: Direction::Input,
+                    index: input,
+                    from: a,
+                    to: b,
+                });
+            }
+            (End::Out(host, plugin, output), End::Chain(chain)) if chain == host => {
+                return Self::Route(Cell::Chain {
+                    host,
+                    plugin,
+                    side: Direction::Output,
+                    index: output,
+                    from: a,
+                    to: b,
+                });
+            }
+            (End::Chain(..), _) | (_, End::Chain(..)) => {
+                return Self::Void("routing-void-chain");
             }
             _ => {}
         }
@@ -386,7 +442,7 @@ fn end_name(global: &Global, end: End) -> Option<String> {
         End::Port(id) => global.ports().borrow().get(&id).map(|p| p.name.clone()),
         End::Bus(id) => global.buses().borrow().get(&id).map(|b| b.name.clone()),
         End::Graph(row) => published_name(global, row),
-        End::Out(..) | End::In(..) => None,
+        End::Out(..) | End::In(..) | End::Chain(..) => None,
     }
 }
 
@@ -484,8 +540,16 @@ struct Effect {
     host: ChainHost,
     id: PluginId,
     kind: PluginKind,
+    /// What the effect is called on a line: its own name where it has one, and
+    /// the kind's short tag otherwise.
+    name: String,
     host_name: String,
+    /// How wide the *plugin* runs, which is its own width where it has been
+    /// given one and the strip's otherwise.
     width: usize,
+    /// How wide the *strip* is, which is what the chain carries and so the width
+    /// of the chain's own line.
+    chain: usize,
     keys: Vec<PluginKey>,
     taps: Vec<PluginTap>,
     ports: ChainPorts,
@@ -498,11 +562,16 @@ impl Effect {
     /// carries only one.
     fn side(&self, channel: usize) -> String {
         if self.width < 2 {
-            return self.kind.tag().to_owned();
+            return self.name.clone();
         }
 
-        if channel == 0 { "L" } else { "R" }.to_owned()
+        side_of(channel).to_owned()
     }
+}
+
+/// Which side of a stereo pair a channel is.
+fn side_of(channel: usize) -> &'static str {
+    if channel == 0 { "L" } else { "R" }
 }
 
 /// What one of an effect's outputs actually delivers into one port.
@@ -514,6 +583,23 @@ fn tap_delivery(effect: &Effect, output: u8, port: PortId, width: usize) -> Chan
     {
         Some(tap) => tap.channels.resolve(effect.width, width),
         None => ChannelMap::NONE,
+    }
+}
+
+/// What the chain actually crosses into or out of one of an effect's own ports,
+/// which is nothing at all unless the port is joined to it.
+fn chain_delivery(
+    effect: &Effect,
+    side: Direction,
+    index: u8,
+    widths: (usize, usize),
+) -> ChannelMap {
+    match effect.ports.joined(side, usize::from(index)) {
+        true => effect
+            .ports
+            .channels(side, usize::from(index))
+            .resolve(widths.0, widths.1),
+        false => ChannelMap::NONE,
     }
 }
 
@@ -594,6 +680,21 @@ impl Cell {
                 plugin,
                 output,
                 port,
+                from,
+                to,
+            },
+            Cell::Chain {
+                host,
+                plugin,
+                side,
+                index,
+                from,
+                to,
+            } => api::RouteAddress::Chain {
+                host,
+                plugin,
+                side,
+                index,
                 from,
                 to,
             },
@@ -683,6 +784,36 @@ fn route_delivery(
             };
 
             Some((map, (width, destination)))
+        }
+        api::RouteAddress::Chain {
+            host,
+            plugin,
+            side,
+            index,
+            ..
+        } => {
+            let chain = chain_width(&ports, &buses, host)?;
+
+            let plugins = global.plugins().borrow();
+            let effect = plugins.chain(host).iter().find(|p| p.id == plugin)?;
+            let width = effect.width.resolve(chain);
+
+            // The chain stands on the axis the port does not: it is the source
+            // of an input and the destination of an output.
+            let widths = match side {
+                Direction::Input => (chain, width),
+                Direction::Output => (width, chain),
+            };
+
+            let map = match effect.ports.joined(side, usize::from(index)) {
+                true => effect
+                    .ports
+                    .channels(side, usize::from(index))
+                    .resolve(widths.0, widths.1),
+                false => ChannelMap::NONE,
+            };
+
+            Some((map, widths))
         }
         api::RouteAddress::Link { .. } => None,
     }
@@ -843,6 +974,22 @@ pub(crate) fn write_route(
             port,
             ..
         } => global.set_plugin_tap(host, plugin, output, port, channels),
+        api::RouteAddress::Chain {
+            host,
+            plugin,
+            side,
+            index,
+            ..
+        } => {
+            // A port the chain crosses nothing on is a port the chain does not
+            // run through, so the join follows the map rather than being a
+            // second press.
+            let joined = !channels
+                .resolve(widths.0, widths.1)
+                .is_empty(widths.0, widths.1);
+
+            global.set_plugin_chain_crossing(host, plugin, side, index, joined, channels);
+        }
         api::RouteAddress::Link { .. } => {}
     }
 
@@ -899,6 +1046,32 @@ pub(crate) fn route_label(global: &Global, route: api::RouteAddress) -> String {
         api::RouteAddress::Tap {
             host: h, port: p, ..
         } => (host(h), port(p)),
+        api::RouteAddress::Chain {
+            host: h,
+            plugin,
+            side,
+            index,
+            ..
+        } => {
+            let plugins = global.plugins().borrow();
+
+            let named = plugins
+                .chain(h)
+                .iter()
+                .find(|p| p.id == plugin)
+                .and_then(|p| {
+                    let name = p.port_name(side, usize::from(index))?;
+                    Some(format!("{} {name}", p.tag()))
+                })
+                .unwrap_or_else(|| plugin.to_string());
+
+            let chain = format!("{} chain", host(h));
+
+            match side {
+                Direction::Input => (chain, named),
+                Direction::Output => (named, chain),
+            }
+        }
         api::RouteAddress::Link { row, port: p, .. } => {
             let nodes = global.graph_nodes().borrow();
             let graph_ports = global.graph_ports().borrow();
@@ -1120,7 +1293,7 @@ impl Component for Routing {
                         }
                     }
                     End::Bus(id) => self.global.remove_bus(id),
-                    End::Out(..) | End::In(..) | End::Graph(..) => {}
+                    End::Out(..) | End::In(..) | End::Chain(..) | End::Graph(..) => {}
                 }
 
                 self.line_at = None;
@@ -1460,6 +1633,7 @@ impl Routing {
                 effects,
                 axis,
                 self.showing_effects(ctx, host, axis, props.filter_effect),
+                self.showing_effects(ctx, host, axis.opposite(), props.filter_effect),
             )
         };
 
@@ -1500,6 +1674,7 @@ impl Routing {
                 effects,
                 axis,
                 self.showing_effects(ctx, host, axis, props.filter_effect),
+                self.showing_effects(ctx, host, axis.opposite(), props.filter_effect),
             ));
         }
 
@@ -1697,6 +1872,7 @@ impl Routing {
         effects: &[Effect],
         axis: RoutingAxis,
         showing: bool,
+        chain: bool,
     ) -> Option<Run> {
         let hosted = effects
             .iter()
@@ -1705,6 +1881,17 @@ impl Routing {
 
         let has_own = own.is_some();
         let mut lines = own.unwrap_or_default();
+
+        // **The chain is drawn on the axis whose *opposite* is showing this
+        // host's ports**, which is the axis the ports are not on. Pressing one
+        // port opens the matrix with that strip pinned to the port's own axis
+        // and the other axis left whole — so a chain line that waited for its
+        // own axis to be asked would be missing from the one press that most
+        // wants it. It goes first, because it is what the effects below it are
+        // standing in rather than one more thing beside them.
+        if chain && let Some(effect) = hosted.first() {
+            lines.extend(self.chain_lines(host, effect.chain));
+        }
 
         if showing {
             for post_fader in [false, true] {
@@ -1741,6 +1928,35 @@ impl Routing {
     /// way out, and every input on the way in. A port the chain does not run
     /// through is wired here or it is wired nowhere, so all of them stand on the
     /// matrix rather than the detector alone.
+    /// **The chain itself, as lines of the matrix.** A port joined to the chain
+    /// is joined to a signal at the strip's width, so the chain stands on the
+    /// axis the effects' ports do not and is opened out per channel like any
+    /// other end. One line per host rather than one per effect: it is the same
+    /// chain every effect in the strip is standing in.
+    fn chain_lines(&self, host: ChainHost, width: usize) -> Vec<Line> {
+        let opened = self.opened(Opened::Channels { host }) && width > 1;
+        let channels = if opened { width } else { 1 };
+        let label = self.l10n.text("routing-chain");
+
+        (0..channels)
+            .map(|channel| Line {
+                end: End::Chain(host),
+                side: None,
+                controller: None,
+                channel: opened.then_some(channel),
+                width,
+                signal: Signal::Audio,
+                control: false,
+                label: match opened {
+                    true => format!("{label} {}", side_of(channel)),
+                    false => label.to_string(),
+                },
+                source: SampleSource::None,
+                slot: None,
+            })
+            .collect()
+    }
+
     fn effect_lines(&self, effect: &Effect, axis: RoutingAxis) -> Vec<Line> {
         let opened = self.opened(Opened::Channels { host: effect.host }) && effect.width > 1;
         let channels = if opened { effect.width } else { 1 };
@@ -1767,7 +1983,7 @@ impl Routing {
                 (0..channels).map(move |channel| (index, name, channel))
             })
             .map(|(index, name, channel)| {
-                let label = format!("{} {name}", effect.kind.tag());
+                let label = format!("{} {name}", effect.name);
 
                 let end = match side {
                     Direction::Input => End::In(effect.host, effect.id, index),
@@ -1989,6 +2205,19 @@ impl Routing {
 
                 tap_delivery(effect, output, port, widths.1)
             }
+            Cell::Chain {
+                host,
+                plugin,
+                side,
+                index,
+                ..
+            } => {
+                let Some(effect) = effect(host, plugin) else {
+                    return false;
+                };
+
+                chain_delivery(effect, side, index, widths)
+            }
         };
 
         any(map, from.channel, to.channel, widths)
@@ -2133,9 +2362,10 @@ impl Routing {
     /// What a browser test finds one line by: the kind of the thing it is an end
     /// of, which for an effect's line is the effect rather than its host.
     fn line_kind(&self, run: &Run, line: &Line) -> &'static str {
-        match line.slot {
-            Some(_) => "effect",
-            None => run.kind.test(),
+        match (line.end, line.slot) {
+            (End::Chain(..), _) => "chain",
+            (_, Some(_)) => "effect",
+            (_, None) => run.kind.test(),
         }
     }
 
@@ -2340,7 +2570,7 @@ impl Routing {
 
         let owner = match end {
             End::Port(id) => controllers::owner(&self.global, id).map(|(id, _)| id),
-            End::Bus(..) | End::Out(..) | End::In(..) | End::Graph(..) => None,
+            End::Bus(..) | End::Out(..) | End::In(..) | End::Chain(..) | End::Graph(..) => None,
         };
 
         let removable = owner.is_none() && matches!(end, End::Port(_) | End::Bus(_));
@@ -2351,6 +2581,7 @@ impl Routing {
             End::Out(host, plugin, _) | End::In(host, plugin, _) => self
                 .effect_of(host, plugin)
                 .map(|effect| self.effect_name(&effect)),
+            End::Chain(host) => end_name(&self.global, End::from_host(host)),
             End::Port(_) | End::Bus(_) | End::Graph(_) => end_name(&self.global, end),
         }
         .unwrap_or_default();
@@ -2396,6 +2627,19 @@ impl Routing {
                     vec![Msg::LineMenu(None)]
                 })
             }
+            // The chain is the strip's own signal, so its settings are the
+            // strip's.
+            (End::Chain(host), _) => {
+                let target = match host {
+                    ChainHost::Port { id } => ConfigTarget::Port(id),
+                    ChainHost::Bus { id } => ConfigTarget::Bus(id),
+                };
+
+                link.batch_callback(move |_: MouseEvent| {
+                    open_windows.edit(target);
+                    vec![Msg::LineMenu(None)]
+                })
+            }
         };
 
         let only_effect = match end {
@@ -2404,7 +2648,7 @@ impl Routing {
                     vec![Msg::OnlyEffect(host, plugin), Msg::LineMenu(None)]
                 }))
             }
-            End::Port(_) | End::Bus(_) | End::Graph(_) => None,
+            End::Port(_) | End::Bus(_) | End::Chain(_) | End::Graph(_) => None,
         };
 
         let rules = match end {
@@ -2427,7 +2671,7 @@ impl Routing {
                     )
                 })
             }
-            End::Bus(_) | End::Out(..) | End::In(..) => None,
+            End::Bus(_) | End::Out(..) | End::In(..) | End::Chain(..) => None,
         };
 
         let rules = rules.map(|(window, key)| {
@@ -2466,7 +2710,7 @@ impl Routing {
                     (onclick, watched)
                 })
             }
-            End::Port(_) | End::Bus(_) | End::Out(..) | End::In(..) => None,
+            End::Port(_) | End::Bus(_) | End::Out(..) | End::In(..) | End::Chain(..) => None,
         };
 
         let inspect = match end {
@@ -2477,7 +2721,7 @@ impl Routing {
                     vec![Msg::Inspect(rule.clone()), Msg::LineMenu(None)]
                 })
             }),
-            End::Port(_) | End::Bus(_) | End::Out(..) | End::In(..) => None,
+            End::Port(_) | End::Bus(_) | End::Out(..) | End::In(..) | End::Chain(..) => None,
         };
 
         html! {
@@ -2595,7 +2839,7 @@ impl Routing {
         self.l10n.msg(
             "routing-effect",
             &args([
-                ("kind", effect.kind.label()),
+                ("kind", effect.name.as_str()),
                 ("host", effect.host_name.as_str()),
             ]),
         )
@@ -2629,8 +2873,10 @@ impl Routing {
                     host,
                     id: plugin.id,
                     kind: plugin.kind,
+                    name: plugin.tag().to_owned(),
                     host_name: host_name.clone(),
-                    width,
+                    width: plugin.width.resolve(width),
+                    chain: width,
                     keys: plugin.keys.clone(),
                     taps: plugin.taps.clone(),
                     ports: plugin.ports,

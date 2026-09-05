@@ -571,9 +571,11 @@ mod tests {
             vec![Plugin {
                 id: PluginId::random(),
                 kind: PluginKind::Eq,
+                name: String::new(),
                 insertion: Insertion::PreFader,
                 order: 0,
                 enabled: true,
+                width: api::PluginWidth::FOLLOW,
                 settings: BTreeMap::new(),
                 keys: Vec::new(),
                 ports: api::ChainPorts::DEFAULT,

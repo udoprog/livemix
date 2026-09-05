@@ -32,19 +32,47 @@ pub(crate) struct Props {
 /// [`ColorInput`] for a string: the same `.segmented` group, the same
 /// `backspace` glyph, the same rule that the button is there but inert when
 /// there is nothing to give up.
+///
+/// **What is typed is held here**, rather than read back off the value the field
+/// was given. Yew writes a value it is handed straight into the field whenever
+/// the two disagree, so a field in a window that repaints on its own -- a plugin
+/// editor, whose meters move -- would otherwise take back every keystroke as it
+/// arrived. See [`crate::components::NumberField`], which learned it first.
 #[function_component]
 pub(crate) fn TextInput(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
 
-    let oninput = use_callback(props.oninput.clone(), move |e: InputEvent, oninput| {
-        let input: HtmlInputElement = e.target_unchecked_into();
-        oninput.emit(input.value());
-    });
+    let typed = use_state_eq(|| props.value.clone());
 
-    let onchange = use_callback(props.onchange.clone(), move |e: Event, onchange| {
-        let input: HtmlInputElement = e.target_unchecked_into();
-        onchange.emit(input.value());
-    });
+    {
+        let typed = typed.clone();
+
+        use_effect_with(props.value.clone(), move |value| typed.set(value.clone()));
+    }
+
+    let oninput = {
+        let typed = typed.clone();
+        let forward = props.oninput.clone();
+
+        Callback::from(move |e: InputEvent| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            let value = input.value();
+            typed.set(AttrValue::from(value.clone()));
+            forward.emit(value);
+        })
+    };
+
+    let onchange = {
+        let typed = typed.clone();
+        let forward = props.onchange.clone();
+
+        Callback::from(move |e: Event| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            let value = input.value();
+            typed.set(AttrValue::from(value.clone()));
+            forward.emit(value);
+        })
+    };
 
     let onblur = props.onblur.reform(|_: FocusEvent| ());
     let onkeydown = props.onkeydown.clone();
@@ -84,7 +112,7 @@ pub(crate) fn TextInput(props: &Props) -> Html {
                 data-test={props.test.clone()}
                 title={props.title.clone()}
                 placeholder={props.placeholder.clone()}
-                value={props.value.clone()}
+                value={(*typed).clone()}
                 {oninput}
                 {onchange}
                 {onblur}

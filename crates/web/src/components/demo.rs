@@ -343,9 +343,11 @@ fn effects_desk() -> Global {
                 Plugin {
                     id: PluginId::new(n as u64 + 1),
                     kind: *kind,
+                    name: String::new(),
                     insertion: *insertion,
                     order: n as u32,
                     enabled: true,
+                    width: api::PluginWidth::FOLLOW,
                     settings: BTreeMap::new(),
                     keys: Vec::new(),
                     ports: api::ChainPorts::DEFAULT,

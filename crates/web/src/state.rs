@@ -645,9 +645,12 @@ pub(crate) struct BusOutput {
 pub(crate) struct Plugin {
     pub(crate) id: PluginId,
     pub(crate) kind: PluginKind,
+    /// What the user calls this one, empty where nothing has been typed.
+    pub(crate) name: String,
     pub(crate) insertion: Insertion,
     pub(crate) order: u32,
     pub(crate) enabled: bool,
+    pub(crate) width: api::PluginWidth,
     pub(crate) settings: BTreeMap<String, api::Value>,
     pub(crate) keys: Vec<PluginKey>,
     pub(crate) ports: ChainPorts,
@@ -680,6 +683,26 @@ impl api::ChainPlugin for Plugin {
 }
 
 impl Plugin {
+    /// **What to call this one wherever there is room for a word.** The name if
+    /// there is one, and the kind's own short tag otherwise -- so a chain slot
+    /// says which of two compressors it is once somebody has said.
+    #[inline]
+    pub(crate) fn tag(&self) -> &str {
+        match self.name.is_empty() {
+            true => self.kind.tag(),
+            false => self.name.as_str(),
+        }
+    }
+
+    /// The same, where a whole name will fit.
+    #[inline]
+    pub(crate) fn title(&self) -> &str {
+        match self.name.is_empty() {
+            true => self.kind.label(),
+            false => self.name.as_str(),
+        }
+    }
+
     /// This plugin's parameters, in the order the server indexes them.
     #[inline]
     pub(crate) fn params(&self) -> &'static [dsp::ParamDesc] {
@@ -2464,6 +2487,115 @@ impl Global {
                 side,
                 index,
                 joined,
+            },
+        );
+    }
+
+    /// Wire the chain to one of a plugin's own ports, channel by channel.
+    pub(crate) fn set_plugin_chain_channels(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        side: Direction,
+        index: u8,
+        channels: ChannelMap,
+    ) {
+        let changed = self
+            .plugins()
+            .borrow_mut()
+            .get_mut(host, plugin_id)
+            .is_some_and(|plugin| {
+                let ports = plugin
+                    .ports
+                    .with_channels(side, usize::from(index), channels);
+                set(&mut plugin.ports, Some(ports))
+            });
+
+        if !changed {
+            return;
+        }
+
+        self.plugins_changed(Change::One(host));
+
+        self.send(
+            Message::UpdatingPlugins,
+            api::SetPluginChainChannelsRequest {
+                host,
+                plugin_id,
+                side,
+                index,
+                channels,
+            },
+        );
+    }
+
+    /// **The chain's crossing with one of a plugin's own ports**, which says
+    /// both whether the chain runs through that port and which channels it
+    /// crosses on -- one press on the matrix, so one move here.
+    pub(crate) fn set_plugin_chain_crossing(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        side: Direction,
+        index: u8,
+        joined: bool,
+        channels: ChannelMap,
+    ) {
+        self.set_plugin_chain_port(host, plugin_id, side, index, joined);
+        self.set_plugin_chain_channels(host, plugin_id, side, index, channels);
+    }
+
+    /// Run a plugin at a width of its own, or at the strip's again.
+    pub(crate) fn set_plugin_width(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        width: api::PluginWidth,
+    ) {
+        let changed = self
+            .plugins()
+            .borrow_mut()
+            .get_mut(host, plugin_id)
+            .is_some_and(|plugin| set(&mut plugin.width, Some(width)));
+
+        if !changed {
+            return;
+        }
+
+        self.plugins_changed(Change::One(host));
+
+        self.send(
+            Message::UpdatingPlugins,
+            api::SetPluginWidthRequest {
+                host,
+                plugin_id,
+                width,
+            },
+        );
+    }
+
+    /// Call a plugin something, or take the name off again.
+    pub(crate) fn set_plugin_name(&self, host: ChainHost, plugin_id: PluginId, name: &str) {
+        let name = name.trim();
+
+        let changed = self
+            .plugins()
+            .borrow_mut()
+            .get_mut(host, plugin_id)
+            .is_some_and(|plugin| set(&mut plugin.name, Some(name.to_owned())));
+
+        if !changed {
+            return;
+        }
+
+        self.plugins_changed(Change::One(host));
+
+        self.send(
+            Message::UpdatingPlugins,
+            api::SetPluginNameRequest {
+                host,
+                plugin_id,
+                name: name.to_owned(),
             },
         );
     }

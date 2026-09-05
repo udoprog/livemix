@@ -2144,8 +2144,12 @@ pub(crate) fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Opt
         ConfigField::Insertion => Value::i64(p.insertion.to_stored()),
         ConfigField::Ord => Value::i64(i64::from(p.order)),
         ConfigField::Enabled => Value::i64(i64::from(p.enabled)),
+        ConfigField::Name => Value::from(p.name.clone()),
+        ConfigField::PluginWidth => Value::i64(p.width.to_stored()),
         ConfigField::ChainIn => Value::i64(i64::from(p.ports.inputs)),
         ConfigField::ChainOut => Value::i64(i64::from(p.ports.outputs)),
+        ConfigField::ChainInChannels => Value::i64(p.ports.channel_bits(Direction::Input)),
+        ConfigField::ChainOutChannels => Value::i64(p.ports.channel_bits(Direction::Output)),
         _ => return None,
     })
 }
@@ -2726,9 +2730,11 @@ fn plugin_from(
     let mut plugin = Plugin {
         id,
         kind,
+        name: String::new(),
         insertion: Insertion::Unknown,
         order: 0,
         enabled: true,
+        width: api::PluginWidth::FOLLOW,
         settings: BTreeMap::new(),
         keys,
         ports: ChainPorts::DEFAULT,
@@ -2740,6 +2746,11 @@ fn plugin_from(
             continue;
         };
 
+        if field == ConfigField::Name {
+            plugin.name = value.decode::<String>().unwrap_or_default();
+            continue;
+        }
+
         let Some(value) = value.as_i64() else {
             continue;
         };
@@ -2748,8 +2759,15 @@ fn plugin_from(
             ConfigField::Insertion => plugin.insertion = Insertion::from_stored(value),
             ConfigField::Ord => plugin.order = value as u32,
             ConfigField::Enabled => plugin.enabled = value != 0,
+            ConfigField::PluginWidth => plugin.width = api::PluginWidth::from_stored(value),
             ConfigField::ChainIn => plugin.ports.inputs = value.try_into().unwrap_or(0),
             ConfigField::ChainOut => plugin.ports.outputs = value.try_into().unwrap_or(0),
+            ConfigField::ChainInChannels => {
+                plugin.ports = plugin.ports.from_channel_bits(Direction::Input, value);
+            }
+            ConfigField::ChainOutChannels => {
+                plugin.ports = plugin.ports.from_channel_bits(Direction::Output, value);
+            }
             _ => {}
         }
     }
@@ -3031,9 +3049,11 @@ mod tests {
             vec![Plugin {
                 id: PluginId::random(),
                 kind: PluginKind::Reverb,
+                name: String::new(),
                 insertion: Insertion::PreFader,
                 order: 0,
                 enabled: true,
+                width: api::PluginWidth::FOLLOW,
                 settings: BTreeMap::from([(ConfigField::Mix.key(), Value::f64(0.3))]),
                 keys: Vec::new(),
                 ports: ChainPorts::DEFAULT,
@@ -3084,9 +3104,11 @@ mod tests {
             vec![Plugin {
                 id: plugin_id,
                 kind: PluginKind::Reverb,
+                name: String::new(),
                 insertion: Insertion::PreFader,
                 order: 0,
                 enabled: true,
+                width: api::PluginWidth::FOLLOW,
                 settings: BTreeMap::new(),
                 keys: Vec::new(),
                 ports: ChainPorts::DEFAULT,

@@ -433,6 +433,12 @@ pub(crate) enum Msg {
 struct ChainSlot {
     id: PluginId,
     kind: PluginKind,
+    /// What the slot wears: the plugin's own name where it has been given one,
+    /// and the kind's short tag otherwise. Two compressors on one strip are the
+    /// same three letters twice until somebody says which is which.
+    tag: String,
+    /// The same, where a whole name fits: what a title and a confirmation say.
+    title: String,
     enabled: bool,
     post_fader: bool,
 }
@@ -819,6 +825,8 @@ impl Look {
                 .map(|plugin| ChainSlot {
                     id: plugin.id,
                     kind: plugin.kind,
+                    tag: plugin.tag().to_owned(),
+                    title: plugin.title().to_owned(),
                     enabled: plugin.enabled,
                     post_fader: plugin.insertion.is_post_fader(),
                 })
@@ -2107,7 +2115,7 @@ impl Component for Strip {
                     } else {
                         "strip-chain-slot-bypassed"
                     },
-                    &args([("effect", plugin.kind.label())]),
+                    &args([("effect", plugin.title.as_str())]),
                 );
 
                 let side = if plugin.post_fader {
@@ -2167,7 +2175,7 @@ impl Component for Strip {
                         >
                             <icon name="power" />
                         </InlineToggle>
-                        <span class="chain-name">{plugin.kind.tag()}</span>
+                        <span class="chain-name">{plugin.tag.clone()}</span>
                         if adding {
                             <InlineToggle
                                 class="chain-remove chain-slot-glyph"
@@ -2498,7 +2506,7 @@ impl Component for Strip {
                     prompt={self.l10n.text("fx-remove-prompt")}
                     cost={self.l10n.msg(
                         "fx-remove-cost",
-                        &args([("effect", plugin.kind.label())]),
+                        &args([("effect", plugin.title.as_str())]),
                     )}
                     action={self.l10n.text("fx-remove")}
                     anchor={self.remove_plugin_anchor.clone()}

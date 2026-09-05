@@ -101,6 +101,9 @@ fields! {
     Output = "output",
     ChainIn = "chain-in",
     ChainOut = "chain-out",
+    ChainInChannels = "chain-in-channels",
+    ChainOutChannels = "chain-out-channels",
+    PluginWidth = "plugin-width",
     Damping = "damping",
     Decay = "decay",
     Diffusion = "diffusion",
@@ -329,14 +332,20 @@ impl ConfigField {
     /// and the point on the source strip it is taken from.
     pub const DIRECT_OUT_ROW: [ConfigField; 2] = [ConfigField::Channels, ConfigField::Insertion];
 
-    /// Where a plugin stands in its chain, which is everything its row used to
-    /// carry apart from its kind.
-    pub const PLUGIN_ROW: [ConfigField; 5] = [
+    /// Where a plugin stands in its chain, what it is called, and how wide it
+    /// runs -- which is everything its row used to carry apart from its kind.
+    /// The two `*Channels` fields each hold one side's maps packed together, one
+    /// port per sixteen bits: see [`crate::ChainPorts::channel_bits`].
+    pub const PLUGIN_ROW: [ConfigField; 9] = [
         ConfigField::Insertion,
         ConfigField::Ord,
         ConfigField::Enabled,
+        ConfigField::Name,
+        ConfigField::PluginWidth,
         ConfigField::ChainIn,
         ConfigField::ChainOut,
+        ConfigField::ChainInChannels,
+        ConfigField::ChainOutChannels,
     ];
 
     /// Everything one lane keeps in `track_config`, which is everything about

@@ -1188,6 +1188,32 @@ pub struct SetPluginChainPortRequest {
     pub joined: bool,
 }
 
+/// Wire the chain to one of a plugin's own ports channel by channel.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginChainChannelsRequest {
+    pub host: ChainHost,
+    pub plugin_id: PluginId,
+    pub side: Direction,
+    pub index: u8,
+    pub channels: ChannelMap,
+}
+
+/// Run a plugin at a width of its own, or at the strip's again.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginWidthRequest {
+    pub host: ChainHost,
+    pub plugin_id: PluginId,
+    pub width: PluginWidth,
+}
+
+/// Call a plugin something, or take the name off again.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPluginNameRequest {
+    pub host: ChainHost,
+    pub plugin_id: PluginId,
+    pub name: String,
+}
+
 /// Deliver one of a plugin's outputs to an output port, or stop delivering it.
 #[derive(Debug, Encode, Decode)]
 pub struct SetPluginTapRequest {
@@ -1711,9 +1737,11 @@ pub struct PluginUpdatedEvent {
     pub host: ChainHost,
     pub id: PluginId,
     pub kind: PluginKind,
+    pub name: String,
     pub insertion: Insertion,
     pub order: u32,
     pub enabled: bool,
+    pub width: PluginWidth,
     pub settings: Vec<(String, Value)>,
     pub keys: Vec<PluginKey>,
     pub ports: ChainPorts,

@@ -14,11 +14,10 @@ pub use self::dynamics::{
     Detector, EnvelopeFollower, KeyBand, KeyState, compressor_out_db, expander_out_db,
 };
 
-/// The number of channels a signal can carry, matching the mixer's own limit.
-pub use api::MAX_CHANNELS;
-
-/// The most inputs any plugin declares.
-pub const MAX_INPUTS: usize = 2;
+/// The number of channels a signal can carry, and the most ports a plugin may
+/// declare on each side. All three are `api`'s, because the shapes that count
+/// them — `ChannelMap`, `ChainPorts` — are.
+pub use api::{MAX_CHANNELS, MAX_INPUTS, MAX_OUTPUTS};
 
 // `Aux::keyed` in `plugins/mod.rs` indexes `[Control; MAX_INPUTS]` with
 // `INPUT_KEY` raw. Asserted rather than commented, so the two constants
@@ -28,9 +27,6 @@ const _: () = assert!(
     INPUT_KEY < MAX_INPUTS,
     "INPUT_KEY must be a valid index into [Control; MAX_INPUTS]"
 );
-
-/// The most outputs any plugin declares.
-pub const MAX_OUTPUTS: usize = 3;
 
 /// The level, in decibels, at which a signal is treated as silence.
 pub const SILENCE_DB: f32 = -144.0;

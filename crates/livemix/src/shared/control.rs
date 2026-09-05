@@ -288,6 +288,19 @@ impl SharedState<'_> {
                 port,
                 ..
             } => self.set_plugin_tap(host, plugin, output, port, channels),
+            RouteAddress::Chain {
+                host,
+                plugin,
+                side,
+                index,
+                ..
+            } => {
+                let joined = !channels
+                    .resolve(widths.0, widths.1)
+                    .is_empty(widths.0, widths.1);
+
+                self.set_plugin_chain_crossing(host, plugin, side, index, joined, channels)
+            }
             RouteAddress::Link { .. } => {}
         }
     }
@@ -344,7 +357,7 @@ impl SharedState<'_> {
                 port,
                 ..
             } => {
-                let width = self.chain_width(host)?;
+                let width = self.plugin_width(host, plugin)?;
                 let source = self.ports().lock().get(&port)?.kind.channels();
                 let widths = (source, width);
 
@@ -369,7 +382,7 @@ impl SharedState<'_> {
                 port,
                 ..
             } => {
-                let width = self.chain_width(host)?;
+                let width = self.plugin_width(host, plugin)?;
                 let destination = self.ports().lock().get(&port)?.kind.channels();
                 let widths = (width, destination);
 
@@ -387,6 +400,36 @@ impl SharedState<'_> {
 
                 Some((map, widths))
             }
+            RouteAddress::Chain {
+                host,
+                plugin,
+                side,
+                index,
+                ..
+            } => {
+                let chain = self.chain_width(host)?;
+                let width = self.plugin_width(host, plugin)?;
+
+                // The chain stands on the axis the port does not: it is the
+                // source of an input and the destination of an output.
+                let widths = match side {
+                    Direction::Input => (chain, width),
+                    Direction::Output => (width, chain),
+                };
+
+                let plugins = self.plugins().lock();
+                let plugin = plugins.get(&host)?.iter().find(|p| p.id == plugin)?;
+
+                let map = match plugin.ports.joined(side, usize::from(index)) {
+                    true => plugin
+                        .ports
+                        .channels(side, usize::from(index))
+                        .resolve(widths.0, widths.1),
+                    false => ChannelMap::NONE,
+                };
+
+                Some((map, widths))
+            }
             RouteAddress::Link { .. } => None,
         }
     }
@@ -398,6 +441,17 @@ impl SharedState<'_> {
             ChainHost::Port { id } => self.ports().lock().get(&id)?.kind.channels(),
             ChainHost::Bus { id } => self.buses().lock().get(&id)?.kind.channels(),
         })
+    }
+
+    /// How wide one plugin runs, which is its own width where it has been given
+    /// one and the strip's otherwise.
+    fn plugin_width(&self, host: ChainHost, plugin: api::PluginId) -> Option<usize> {
+        let chain = self.chain_width(host)?;
+
+        let plugins = self.plugins().lock();
+        let plugin = plugins.get(&host)?.iter().find(|p| p.id == plugin)?;
+
+        Some(plugin.width.resolve(chain))
     }
 
     /// What one crossing with the machine is holding.

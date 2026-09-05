@@ -14,6 +14,7 @@ use api::{
 use crate::plugins::ConfigKey;
 use crate::shared::{
     AtomicMeter, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicValue, Plugin, State,
+    StoredPlugin,
 };
 
 use super::{
@@ -627,13 +628,11 @@ impl Rig {
         let chain = [Plugin::from_state(
             id,
             kind,
-            insertion,
-            0,
-            enabled,
-            settings,
-            Vec::new(),
-            ChainPorts::DEFAULT,
-            Vec::new(),
+            StoredPlugin {
+                enabled,
+                settings,
+                ..StoredPlugin::new(insertion, 0)
+            },
         )];
 
         let inserts = match target {
@@ -839,13 +838,14 @@ impl Rig {
         let chain = [Plugin::from_state(
             PluginId::new(9_000),
             kind,
-            Insertion::PreFader,
-            0,
-            enabled,
-            settings,
-            keys,
-            ports,
-            taps,
+            StoredPlugin {
+                enabled,
+                settings,
+                keys,
+                ports,
+                taps,
+                ..StoredPlugin::new(Insertion::PreFader, 0)
+            },
         )];
 
         let inserts = match target {
@@ -1460,13 +1460,10 @@ impl Builder {
             let chain = [Plugin::from_state(
                 PluginId::new(2_000 + index as u64),
                 *kind,
-                *insertion,
-                0,
-                true,
-                settings,
-                Vec::new(),
-                ChainPorts::DEFAULT,
-                Vec::new(),
+                StoredPlugin {
+                    settings,
+                    ..StoredPlugin::new(*insertion, 0)
+                },
             )];
 
             let inserts = match target {
@@ -1544,13 +1541,10 @@ impl Builder {
             let chain = [Plugin::from_state(
                 PluginId::new(1_000 + index as u64),
                 PluginKind::Eq,
-                *insertion,
-                0,
-                true,
-                settings,
-                Vec::new(),
-                ChainPorts::DEFAULT,
-                Vec::new(),
+                StoredPlugin {
+                    settings,
+                    ..StoredPlugin::new(*insertion, 0)
+                },
             )];
 
             let inserts = match target {

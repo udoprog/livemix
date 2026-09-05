@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 pub(crate) use self::chain::Inserts;
 pub(crate) use api::ConfigKey;
 
-use api::{MAX_CHANNELS, PluginKind, Value};
+use api::{ChannelMap, MAX_CHANNELS, PluginKind, Value};
 
 /// The stored value of one descriptor field, if anything has been stored.
 #[inline]
@@ -256,60 +256,82 @@ impl<'a> Blocks<'a> {
         }
     }
 
-    /// Take `source` as this signal, channel for channel as far as both reach.
+    /// Take `source` as this signal through `map`, which is how the chain feeds
+    /// a plugin that is not as wide as the strip it stands in.
     #[inline]
-    pub(crate) fn copy_from(&mut self, source: &Blocks<'_>) {
-        self.mix_from(source, false);
+    pub(crate) fn copy_from(&mut self, source: &Blocks<'_>, map: ChannelMap) {
+        self.mix_from(source, map, false);
     }
 
-    /// Add `source` to this signal, which is how several of a plugin's outputs
-    /// join one chain.
+    /// Add `source` to this signal through `map`, which is how several of a
+    /// plugin's outputs join one chain.
     #[inline]
-    pub(crate) fn add_from(&mut self, source: &Blocks<'_>) {
-        self.mix_from(source, true);
+    pub(crate) fn add_from(&mut self, source: &Blocks<'_>, map: ChannelMap) {
+        self.mix_from(source, map, true);
     }
 
-    #[inline]
-    fn mix_from(&mut self, source: &Blocks<'_>, add: bool) {
+    fn mix_from(&mut self, source: &Blocks<'_>, map: ChannelMap, add: bool) {
+        let from = source.channels();
+        let map = map.resolve(from, self.len);
+
         for channel in 0..self.len {
-            let Some(from) = source.get(channel) else {
-                continue;
-            };
-
             let Some(to) = self.get_mut(channel) else {
                 continue;
             };
 
-            let len = to.len().min(from.len());
-
             if !add {
-                to[..len].copy_from_slice(&from[..len]);
-                continue;
+                to.fill(0.0);
             }
 
-            for (to, from) in to[..len].iter_mut().zip(&from[..len]) {
-                *to += *from;
+            for source_channel in 0..from {
+                if !map.get(source_channel, channel) {
+                    continue;
+                }
+
+                let Some(from) = source.get(source_channel) else {
+                    continue;
+                };
+
+                let len = to.len().min(from.len());
+
+                for (to, from) in to[..len].iter_mut().zip(&from[..len]) {
+                    *to += *from;
+                }
             }
         }
     }
 
     /// Take a signal this plugin only listens to as its own, which is how an
-    /// input reads off a strip rather than off the chain.
+    /// input reads off a strip rather than off the chain. Folded naturally to
+    /// this signal's width, since a key says which channels of its *source* it
+    /// carries and nothing about how wide the plugin reading it is.
     #[inline]
     pub(crate) fn take_signal(&mut self, source: &Signal<'_>) {
+        let from = source.channels();
+        let map = ChannelMap::fold(from, self.len);
+
         for channel in 0..self.len {
             let Some(to) = self.get_mut(channel) else {
                 continue;
             };
 
-            let Some(from) = source.get(channel) else {
-                to.fill(0.0);
-                continue;
-            };
+            to.fill(0.0);
 
-            let len = to.len().min(from.len());
-            to[..len].copy_from_slice(&from[..len]);
-            to[len..].fill(0.0);
+            for source_channel in 0..from {
+                if !map.get(source_channel, channel) {
+                    continue;
+                }
+
+                let Some(from) = source.get(source_channel) else {
+                    continue;
+                };
+
+                let len = to.len().min(from.len());
+
+                for (to, from) in to[..len].iter_mut().zip(&from[..len]) {
+                    *to += *from;
+                }
+            }
         }
     }
 }
@@ -500,22 +522,6 @@ impl Bypass {
             let into = &mut self.channels[channel];
             into.clear();
             into.extend_from_slice(block);
-        }
-    }
-
-    /// Put the captured signal back, whole.
-    fn restore(&self, audio: &mut Blocks<'_>) {
-        for channel in 0..self.len {
-            let Some(dry) = self.channels.get(channel) else {
-                continue;
-            };
-
-            let Some(wet) = audio.get_mut(channel) else {
-                continue;
-            };
-
-            let len = wet.len().min(dry.len());
-            wet[..len].copy_from_slice(&dry[..len]);
         }
     }
 

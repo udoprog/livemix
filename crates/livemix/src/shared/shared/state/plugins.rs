@@ -5,9 +5,13 @@ use super::super::*;
 pub struct Plugin {
     pub(crate) id: PluginId,
     pub(crate) kind: PluginKind,
+    /// What the user calls this one, or empty where nothing has been typed and
+    /// the kind's own tag stands in.
+    pub(crate) name: String,
     pub(crate) insertion: Insertion,
     pub(crate) order: u32,
     pub(crate) enabled: bool,
+    pub(crate) width: PluginWidth,
     settings: BTreeMap<ConfigKey, Value>,
     pub(crate) keys: Vec<PluginKey>,
     pub(crate) ports: ChainPorts,
@@ -17,30 +21,55 @@ pub struct Plugin {
     pub(crate) spectrum: Arc<AtomicSpectrum>,
 }
 
+/// Everything a stored plugin is apart from its identity, which is what
+/// [`Plugin::from_state`] is handed rather than eleven arguments in a row.
+pub(crate) struct StoredPlugin {
+    pub(crate) name: String,
+    pub(crate) insertion: Insertion,
+    pub(crate) order: u32,
+    pub(crate) enabled: bool,
+    pub(crate) width: PluginWidth,
+    pub(crate) settings: BTreeMap<ConfigKey, Value>,
+    pub(crate) keys: Vec<PluginKey>,
+    pub(crate) ports: ChainPorts,
+    pub(crate) taps: Vec<PluginTap>,
+}
+
+impl StoredPlugin {
+    /// A plugin nothing has been stored for: engaged, unnamed, as wide as the
+    /// strip, and standing in the chain the way every plugin does until somebody
+    /// says otherwise.
+    pub(crate) fn new(insertion: Insertion, order: u32) -> Self {
+        Self {
+            name: String::new(),
+            insertion,
+            order,
+            enabled: true,
+            width: PluginWidth::FOLLOW,
+            settings: BTreeMap::new(),
+            keys: Vec::new(),
+            ports: ChainPorts::DEFAULT,
+            taps: Vec::new(),
+        }
+    }
+}
+
 impl Plugin {
     /// Instantiate a plugin with every parameter at its default.
     pub(crate) fn new(id: PluginId, kind: PluginKind, insertion: Insertion, order: u32) -> Self {
-        Self::from_state(
-            id,
-            kind,
-            insertion,
-            order,
-            true,
-            BTreeMap::new(),
-            Vec::new(),
-            ChainPorts::DEFAULT,
-            Vec::new(),
-        )
+        Self::from_state(id, kind, StoredPlugin::new(insertion, order))
     }
 
-    /// Another plugin exactly like this one, under a new name.
+    /// Another plugin exactly like this one, under a new identity.
     pub(crate) fn duplicate(&self, id: PluginId) -> Self {
         Self {
             id,
             kind: self.kind,
+            name: self.name.clone(),
             insertion: self.insertion,
             order: self.order,
             enabled: self.enabled,
+            width: self.width,
             settings: self.settings.clone(),
             keys: self.keys.clone(),
             ports: self.ports,
@@ -51,19 +80,20 @@ impl Plugin {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// Rebuild a plugin from what was stored for it.
-    pub(crate) fn from_state(
-        id: PluginId,
-        kind: PluginKind,
-        insertion: Insertion,
-        order: u32,
-        enabled: bool,
-        mut settings: BTreeMap<ConfigKey, Value>,
-        mut keys: Vec<PluginKey>,
-        ports: ChainPorts,
-        mut taps: Vec<PluginTap>,
-    ) -> Self {
+    pub(crate) fn from_state(id: PluginId, kind: PluginKind, stored: StoredPlugin) -> Self {
+        let StoredPlugin {
+            name,
+            insertion,
+            order,
+            enabled,
+            width,
+            mut settings,
+            mut keys,
+            ports,
+            mut taps,
+        } = stored;
+
         let descriptor = dsp::descriptor(kind);
         for param in descriptor.params {
             let Ok(key) = param.key.parse::<ConfigKey>() else {
@@ -89,9 +119,11 @@ impl Plugin {
         Self {
             id,
             kind,
+            name,
             insertion,
             order,
             enabled,
+            width,
             settings,
             keys,
             ports,
@@ -499,6 +531,7 @@ impl<'a> SharedState<'a> {
 
     /// Join one of a plugin's own ports to the chain it stands in, or take it
     /// off.
+    #[inline]
     pub(crate) fn set_plugin_chain_port(
         &self,
         host: ChainHost,
@@ -506,6 +539,54 @@ impl<'a> SharedState<'a> {
         side: Direction,
         index: u8,
         joined: bool,
+    ) {
+        self.write_chain_port(host, plugin_id, side, index, Some(joined), None);
+    }
+
+    /// **Wire the chain to one of a plugin's own ports, channel by channel.**
+    /// The chain is an end like any other, so the map runs between the strip's
+    /// width and the plugin's -- into the plugin on an input, out of it on an
+    /// output.
+    #[inline]
+    pub(crate) fn set_plugin_chain_channels(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        side: Direction,
+        index: u8,
+        channels: ChannelMap,
+    ) {
+        self.write_chain_port(host, plugin_id, side, index, None, Some(channels));
+    }
+
+    /// **The chain's crossing with one of a plugin's own ports, made or broken.**
+    /// Whether the chain runs through a port and which channels it crosses on
+    /// are one fact from the matrix's side, so pressing the last crossing off
+    /// takes the port off the chain and pressing one back on puts it there --
+    /// the same move a tap makes when its map empties.
+    #[inline]
+    pub(crate) fn set_plugin_chain_crossing(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        side: Direction,
+        index: u8,
+        joined: bool,
+        channels: ChannelMap,
+    ) {
+        self.write_chain_port(host, plugin_id, side, index, Some(joined), Some(channels));
+    }
+
+    /// One write for one port: whichever of the two things about it is being
+    /// said, so that saying both is one notification rather than two.
+    fn write_chain_port(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        side: Direction,
+        index: u8,
+        joined: Option<bool>,
+        channels: Option<ChannelMap>,
     ) {
         {
             let mut plugins = self.inner.plugins.lock();
@@ -528,13 +609,73 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
-            let ports = plugin.ports.join(side, usize::from(index), joined);
+            let mut ports = plugin.ports;
+
+            if let Some(joined) = joined {
+                ports = ports.join(side, usize::from(index), joined);
+            }
+
+            if let Some(channels) = channels {
+                ports = ports.with_channels(side, usize::from(index), channels);
+            }
 
             if plugin.ports == ports {
                 return;
             }
 
             plugin.ports = ports;
+        }
+
+        self.notify(ClientEvent::PluginsChanged(host));
+    }
+
+    /// Run a plugin at a width of its own, or at the strip's again.
+    pub(crate) fn set_plugin_width(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        width: PluginWidth,
+    ) {
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(plugin) = plugins
+                .get_mut(&host)
+                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
+            else {
+                return;
+            };
+
+            if plugin.width == width {
+                return;
+            }
+
+            plugin.width = width;
+        }
+
+        self.notify(ClientEvent::PluginsChanged(host));
+    }
+
+    /// Call a plugin something, or take the name off again.
+    pub(crate) fn set_plugin_name(&self, host: ChainHost, plugin_id: PluginId, name: &str) {
+        let name = name.trim();
+
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(plugin) = plugins
+                .get_mut(&host)
+                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
+            else {
+                return;
+            };
+
+            if plugin.name == name {
+                return;
+            }
+
+            plugin.name.clear();
+            plugin.name.push_str(name);
         }
 
         self.notify(ClientEvent::PluginsChanged(host));

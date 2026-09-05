@@ -1,0 +1,185 @@
+//! A plugin's own width, its name, and the chain it stands in as a route.
+
+use e2e::TestDriver;
+use e2e::prelude::*;
+
+const EDIT: &str = "[data-test='mix-edit']";
+const ADD_INPUT: &str = "[data-test='add-input']";
+const PORT_STRIPS: &str = "strip[data-target-type='port']";
+const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
+const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const EDITOR: &str = "[data-test='plugin-editor']";
+
+const EQ: &str = "builtin:eq";
+
+/// What a chain slot on the mixer strip wears, which is the plugin's name where
+/// it has one and the kind's short tag otherwise.
+const SLOT_NAME: &str = "[data-test='plugin-slot'] .chain-name";
+
+/// The name field, and the routing section holding everything about where the
+/// plugin's signal comes from and goes.
+const NAME: &str = "[data-test='plugin-name']";
+const ROUTING: &str = "[data-test='plugin-routing']";
+const WIDTH: &str = "[data-test='plugin-width-select']";
+
+/// One crossing between the strip and one of the plugin's ports, on the port's
+/// own row in the editor.
+const CROSS: &str = "[data-test='plugin-chain-cross']";
+const CROSS_ON: &str = "[data-test='plugin-chain-cross'][aria-pressed='true']";
+
+/// The same crossing on the matrix, where the chain stands as a line of its own.
+const CHAIN_CELL: &str = "[data-test='routing-chain-cell'] .link-toggle";
+const CHAIN_ON: &str = "[data-test='routing-chain-cell'] .link-toggle.on";
+
+async fn add_input(driver: &mut TestDriver) -> Result<()> {
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    Ok(())
+}
+
+/// Put an equalizer on `input1` and open its own window.
+async fn open_eq(driver: &mut TestDriver) -> Result<()> {
+    driver.press_nth(PORT_FX, 0).await?;
+    driver.press_nth(GAP, 0).await?;
+
+    let pick = format!("[data-test='plugin-pick'][data-kind='{EQ}']");
+    driver.wait_count(&pick, 1).await?;
+    driver.find_one_by(&pick).await?.click().await?;
+
+    let slot = format!("[data-test='plugin-slot'][data-kind='{EQ}']");
+    driver.wait_count(&slot, 1).await?;
+    driver.find_one_by(&slot).await?.click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    Ok(())
+}
+
+/// What the slot on the strip is calling this effect.
+async fn slot_text(driver: &TestDriver) -> Result<String> {
+    driver.find_one_by(SLOT_NAME).await?.prop("textContent").await
+}
+
+/// **A named effect is named where it is drawn.** Two of the same kind on one
+/// strip are the same three letters twice until somebody says which is which, so
+/// the name typed in the editor is what the chain slot wears.
+#[tracing::instrument(skip_all)]
+pub async fn a_named_effect_is_named_on_the_strip(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    open_eq(driver).await?;
+
+    ensure!(
+        slot_text(driver).await? == "EQ",
+        "an effect nobody has named wears its kind's tag"
+    );
+
+    let field = driver.find_one_by(NAME).await?;
+    field.click().await?;
+    field.send_keys("Vocal air").await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver
+        .wait_until("the slot to wear the name", async || {
+            Ok(slot_text(driver).await? == "Vocal air")
+        })
+        .await?;
+
+    // And it survives the round trip, which is the whole point of storing it.
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver
+        .wait_until("the name to come back", async || {
+            Ok(slot_text(driver).await? == "Vocal air")
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// **A plugin given a width of its own has to be wired to the strip.** Following
+/// the strip there is one crossing each way and the in-chain switch already is
+/// it; at a width of its own there is a choice, so the crossings are drawn.
+#[tracing::instrument(skip_all)]
+pub async fn a_width_of_its_own_opens_the_chain_out(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    open_eq(driver).await?;
+
+    driver.wait_count(ROUTING, 1).await?;
+
+    // A fresh port is stereo and a fresh plugin follows it, so the two widths
+    // agree and there is nothing to choose between.
+    driver.wait_count(CROSS, 0).await?;
+
+    driver.find_one_by(WIDTH).await?.click().await?;
+    driver
+        .find_one_by_xpath("//*[@data-test='select-option'][.='Mono']")
+        .await?
+        .click()
+        .await?;
+
+    // Two channels into one on the way in, one back into two on the way out.
+    driver.wait_count(CROSS, 4).await?;
+    driver.wait_count(CROSS_ON, 4).await?;
+
+    // Taking one crossing off leaves the rest standing: the map is the map.
+    driver.press_nth(CROSS_ON, 0).await?;
+    driver.wait_count(CROSS_ON, 3).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    let slot = format!("[data-test='plugin-slot'][data-kind='{EQ}']");
+    driver.wait_count(&slot, 1).await?;
+    driver.find_one_by(&slot).await?.click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+
+    driver.wait_count(CROSS_ON, 3).await?;
+    driver.snapshot("plugin-routing").await?;
+
+    Ok(())
+}
+
+/// **The chain stands on the matrix like anything else.** A press on a port
+/// opens the window aimed at it, and the chain is a line of the other axis --
+/// so what the in-chain switch says can be said there too, channel by channel.
+#[tracing::instrument(skip_all)]
+pub async fn the_chain_is_a_line_of_the_matrix(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    open_eq(driver).await?;
+
+    let port =
+        "[data-test='plugin-port-row'][data-side='input'][data-port='0'] \
+         [data-test='plugin-port-open']";
+
+    driver.press_nth(port, 0).await?;
+
+    // The audio input is joined by default, so its crossing with the chain is
+    // made rather than merely offered.
+    driver.wait_count(CHAIN_CELL, 1).await?;
+    driver.wait_count(CHAIN_ON, 1).await?;
+
+    // And pressing it off takes the port off the chain, which the editor's own
+    // switch then says too.
+    driver.press_nth(CHAIN_ON, 0).await?;
+    driver.wait_count(CHAIN_ON, 0).await?;
+
+    driver.snapshot("routing-chain").await?;
+
+    Ok(())
+}

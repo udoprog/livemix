@@ -394,6 +394,24 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPluginChainChannels;
+    impl Endpoint for SetPluginChainChannels {
+        impl Request for SetPluginChainChannelsRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetPluginWidth;
+    impl Endpoint for SetPluginWidth {
+        impl Request for SetPluginWidthRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetPluginName;
+    impl Endpoint for SetPluginName {
+        impl Request for SetPluginNameRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetPluginTap;
     impl Endpoint for SetPluginTap {
         impl Request for SetPluginTapRequest;
@@ -1780,15 +1798,91 @@ impl PluginKey {
     }
 }
 
-/// **Which of a plugin's own ports are joined to the chain it stands in.** An
-/// input joined to the chain reads what the chain carries where the plugin
+/// **How many channels a plugin runs at.**
+///
+/// A plugin is handed a block of its own rather than the strip's, so it has a
+/// width that need not be the strip's. Left alone it *follows* the strip, which
+/// is what a plugin dropped on a mono channel and on a stereo one should each do
+/// without being told; given a count it keeps that count wherever it is moved,
+/// and the maps in [`ChainPorts`] say how the strip reaches it and how it
+/// reaches the strip back.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
+#[musli(transparent)]
+pub struct PluginWidth(u8);
+
+impl PluginWidth {
+    /// As wide as the strip the plugin stands in.
+    pub const FOLLOW: Self = Self(0);
+
+    /// A width of its own, which is clamped to what the mixer can carry.
+    #[inline]
+    pub const fn fixed(channels: usize) -> Self {
+        if channels == 0 {
+            return Self::FOLLOW;
+        }
+
+        if channels > MAX_CHANNELS {
+            return Self(MAX_CHANNELS as u8);
+        }
+
+        Self(channels as u8)
+    }
+
+    /// Whether the plugin is as wide as whatever it stands in.
+    #[inline]
+    pub const fn is_follow(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The width in effect for a plugin standing in a `host`-channel strip.
+    #[inline]
+    pub const fn resolve(self, host: usize) -> usize {
+        if self.0 == 0 {
+            if host > MAX_CHANNELS {
+                return MAX_CHANNELS;
+            }
+
+            return host;
+        }
+
+        self.0 as usize
+    }
+
+    /// The stored form, where nothing said is the strip's own width.
+    #[inline]
+    pub const fn to_stored(self) -> i64 {
+        self.0 as i64
+    }
+
+    /// The same, read back.
+    #[inline]
+    pub const fn from_stored(value: i64) -> Self {
+        if value <= 0 {
+            return Self::FOLLOW;
+        }
+
+        Self::fixed(value as usize)
+    }
+}
+
+/// **Which of a plugin's own ports are joined to the chain it stands in, and how
+/// each joined one is wired to it channel by channel.**
+///
+/// An input joined to the chain reads what the chain carries where the plugin
 /// stands; an output joined to it carries the chain onward, and where more than
 /// one output is joined they sum into it. One bit per port, indexed as the
 /// plugin's descriptor indexes them.
+///
+/// **The chain is a route like any other**, so each of those joins carries a
+/// [`ChannelMap`] — the strip's channels into the plugin's on the way in, and
+/// the plugin's into the strip's on the way out. Unset it is the natural fold
+/// between the two widths, which is the whole of what the chain used to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct ChainPorts {
     pub inputs: u8,
     pub outputs: u8,
+    pub input_channels: [ChannelMap; MAX_INPUTS],
+    pub output_channels: [ChannelMap; MAX_OUTPUTS],
 }
 
 impl Default for ChainPorts {
@@ -1807,12 +1901,16 @@ impl ChainPorts {
     pub const DEFAULT: Self = Self {
         inputs: u8::MAX,
         outputs: 0b1,
+        input_channels: [ChannelMap::AUTO; MAX_INPUTS],
+        output_channels: [ChannelMap::AUTO; MAX_OUTPUTS],
     };
 
     /// Nothing joined either way: a plugin the chain runs past.
     pub const NONE: Self = Self {
         inputs: 0,
         outputs: 0,
+        input_channels: [ChannelMap::AUTO; MAX_INPUTS],
+        output_channels: [ChannelMap::AUTO; MAX_OUTPUTS],
     };
 
     /// The bit a port at `index` stands in, or nothing where the index is
@@ -1867,10 +1965,72 @@ impl ChainPorts {
         }
     }
 
-    /// The same ports with everything a plugin does not declare cleared, so a
-    /// mask stored against one kind of plugin cannot join a port of another.
+    /// How the chain is wired to the port at `index` on `side`, channel by
+    /// channel. [`ChannelMap::AUTO`] where nothing has been said, which is the
+    /// natural fold between the strip's width and the plugin's.
     #[inline]
-    pub const fn trim(self, inputs: usize, outputs: usize) -> Self {
+    pub fn channels(self, side: Direction, index: usize) -> ChannelMap {
+        let maps: &[ChannelMap] = match side {
+            Direction::Input => &self.input_channels,
+            Direction::Output => &self.output_channels,
+        };
+
+        maps.get(index).copied().unwrap_or(ChannelMap::AUTO)
+    }
+
+    /// The same ports with that wiring replaced.
+    #[inline]
+    pub fn with_channels(mut self, side: Direction, index: usize, map: ChannelMap) -> Self {
+        let maps: &mut [ChannelMap] = match side {
+            Direction::Input => &mut self.input_channels,
+            Direction::Output => &mut self.output_channels,
+        };
+
+        if let Some(slot) = maps.get_mut(index) {
+            *slot = map;
+        }
+
+        self
+    }
+
+    /// Every map on one side, packed into one integer so a row can hold it. See
+    /// [`ChainPorts::from_channel_bits`].
+    #[inline]
+    pub fn channel_bits(self, side: Direction) -> i64 {
+        let maps: &[ChannelMap] = match side {
+            Direction::Input => &self.input_channels,
+            Direction::Output => &self.output_channels,
+        };
+
+        let mut bits = 0i64;
+
+        for (index, map) in maps.iter().enumerate() {
+            bits |= i64::from(map.to_bits()) << (index * 16);
+        }
+
+        bits
+    }
+
+    /// The same ports with one side's maps read back out of such an integer.
+    #[inline]
+    pub fn from_channel_bits(mut self, side: Direction, bits: i64) -> Self {
+        let maps: &mut [ChannelMap] = match side {
+            Direction::Input => &mut self.input_channels,
+            Direction::Output => &mut self.output_channels,
+        };
+
+        for (index, map) in maps.iter_mut().enumerate() {
+            *map = ChannelMap::from_bits((bits >> (index * 16)) as u16);
+        }
+
+        self
+    }
+
+    /// The same ports with everything a plugin does not declare cleared, so a
+    /// mask stored against one kind of plugin cannot join a port of another,
+    /// and a map kept against one cannot wire a port of another.
+    #[inline]
+    pub fn trim(self, inputs: usize, outputs: usize) -> Self {
         const fn keep(mask: u8, count: usize) -> u8 {
             if count >= u8::BITS as usize {
                 return mask;
@@ -1879,10 +2039,25 @@ impl ChainPorts {
             mask & (((1u16 << count) - 1) as u8)
         }
 
-        Self {
+        let mut trimmed = Self {
             inputs: keep(self.inputs, inputs),
             outputs: keep(self.outputs, outputs),
+            ..self
+        };
+
+        for (index, map) in trimmed.input_channels.iter_mut().enumerate() {
+            if index >= inputs {
+                *map = ChannelMap::AUTO;
+            }
         }
+
+        for (index, map) in trimmed.output_channels.iter_mut().enumerate() {
+            if index >= outputs {
+                *map = ChannelMap::AUTO;
+            }
+        }
+
+        trimmed
     }
 
     /// Every joined port on one side, in index order.
@@ -2672,6 +2847,15 @@ impl ::sqll::BindValue for MidiMeter {
 
 /// The largest channel layout a port or bus can have.
 pub const MAX_CHANNELS: usize = 2;
+
+/// The most inputs any plugin declares. Here rather than in `dsp` — which is
+/// where the descriptors are, and which re-exports both — because
+/// [`ChainPorts`] keeps a map per port and so has to be able to say how many
+/// there are.
+pub const MAX_INPUTS: usize = 2;
+
+/// The most outputs any plugin declares. See [`MAX_INPUTS`].
+pub const MAX_OUTPUTS: usize = 3;
 
 /// Which of a port's channels are inverted, one bit each.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]

@@ -859,6 +859,59 @@ impl Raw {
                         .set_plugin_chain_port(host, id, side, index, wanted & bit != 0);
                 }
             }
+            ConfigField::Name => {
+                let Some(name) = value.and_then(|v| v.as_string()) else {
+                    return false;
+                };
+
+                self.global.set_plugin_name(host, id, &name);
+            }
+            ConfigField::PluginWidth => {
+                let Some(width) = value.and_then(|v| v.as_i64()) else {
+                    return false;
+                };
+
+                self.global
+                    .set_plugin_width(host, id, api::PluginWidth::from_stored(width));
+            }
+            ConfigField::ChainInChannels | ConfigField::ChainOutChannels => {
+                let Some(bits) = value.and_then(|v| v.as_i64()) else {
+                    return false;
+                };
+
+                let side = match field {
+                    ConfigField::ChainInChannels => Direction::Input,
+                    _ => Direction::Output,
+                };
+
+                // One row holds every port's map on that side, so it is unpacked
+                // here and written back a port at a time -- which is what the
+                // protocol names.
+                let wanted = api::ChainPorts::DEFAULT.from_channel_bits(side, bits);
+
+                let declared = self
+                    .global
+                    .plugins()
+                    .borrow()
+                    .chain(host)
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.port_count(side));
+
+                let Some(declared) = declared else {
+                    return false;
+                };
+
+                for index in 0..declared {
+                    self.global.set_plugin_chain_channels(
+                        host,
+                        id,
+                        side,
+                        index as u8,
+                        wanted.channels(side, index),
+                    );
+                }
+            }
             _ => return false,
         }
 

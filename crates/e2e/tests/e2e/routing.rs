@@ -589,6 +589,9 @@ const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
 /// The press on a channel that reveals the effects running on it.
 /// The press that reveals the effects on a channel — **only the ones with
 /// something to reveal**.
+/// The chain of a channel, standing on the axis its effects' ports do not.
+const CHAIN_LINE_TO: &str = "[data-test='routing-line'][data-kind='chain'][data-axis='to']";
+
 const SHOW_FX: &str = "[data-test='routing-fx']:not([aria-disabled])";
 const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
 /// The same press on the other axis. Kept apart since `Opened::Effects` grew an
@@ -722,7 +725,12 @@ pub async fn an_effects_channel_is_not_drawn_where_it_does_not_stand(
     driver.wait_count(EFFECT_COLUMN, 0).await?;
     driver.wait_count(KEY_CELL, 0).await?;
 
-    driver.wait_count(SHOW_FX, 1).await?;
+    // The channel *does* arrive on the other axis, carrying its chain and
+    // nothing else: an output on the rows joins the chain, and the chain is
+    // where the effect's ports are not. So there are two switches now, and
+    // still no effect port on the columns.
+    driver.wait_count(SHOW_FX, 2).await?;
+    driver.wait_count(CHAIN_LINE_TO, 1).await?;
 
     Ok(())
 }

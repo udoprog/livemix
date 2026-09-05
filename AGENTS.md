@@ -429,16 +429,15 @@ the plugin's own editor (`plugin-port-chain`, a row per port), saying the same
 words in both places).
 
 - **An input joined to the chain is fed by it.** The main audio input is the
-  block the slot works in place; the detector input joined to the chain reads
-  that same block, which is what *its own input* has always meant.
+  block the slot works; the detector input joined to the chain reads that same
+  block, which is what *its own input* has always meant.
 - **An output joined to the chain carries it on, and several joined outputs
   sum** into it (`Blocks::add_from`). `Chain::chain_outputs` asks for every
   joined output past the main one to be rendered, because only the main output
-  is worked in place and the rest are read back out of a scratch.
+  is the block the plugin worked and the rest are read back out of a scratch.
 - **No output joined is an effect in a *send***: it runs, its detector reads,
   its taps deliver and its analyzer draws — and the strip goes on carrying what
-  it was carrying (`plugins::Bypass::restore`, last in the slot so everything
-  reading what the plugin made has already read it).
+  it was carrying, because the block the plugin worked was never the strip's.
 
 `ChainPorts::DEFAULT` is every input joined and the main output alone;
 `ChainPorts::trim` cuts a stored mask back to what the plugin actually
@@ -465,6 +464,53 @@ is a key to carry it. **Keying an input takes it off the chain in the same move*
 the key puts it back: the chain wins wherever it is joined, so a key that
 changed nothing would be one decision asking for two presses. An input that is
 neither joined nor keyed reads silence (`Aux::silent`, `Blocks::silence`).
+
+### A plugin's own width, and the chain as a route
+
+**A plugin is not the strip's width unless it says so.** `api::PluginWidth` is
+either `FOLLOW` — as wide as the strip it stands in, which is what a plugin
+dropped on a mono channel and on a stereo one should each do without being told
+— or a count it keeps wherever it is moved
+(`ConfigField::PluginWidth`, `api::SetPluginWidthRequest`, `fx-width` in the
+editor's routing section).
+
+**So the chain is a route like any other, and carries a `ChannelMap`.** One per
+port per side, in `ChainPorts` beside the joined mask; unset is the natural fold
+between the two widths, which is the whole of what the chain used to be. Both
+sides' maps are stored packed into one row each — `ConfigField::ChainInChannels`
+/ `ChainOutChannels`, one port per sixteen bits, `ChainPorts::channel_bits` —
+because a map per port is five rows on every plugin otherwise.
+
+**The plugin works a scratch of its own width**, not the strip's block, and
+`Chain::process` maps the strip into it and each joined output back out. The one
+exception is the `straight` case — same width, fed by the chain, main output
+alone, both maps unset — which is almost every plugin on almost every desk and
+is worth the branch: it is one block rather than two and a copy each way. The
+scratch is a field of the `Slot`, provisioned on the control plane, because the
+audio thread cannot allocate one.
+
+**The chain stands on the routing matrix as an end of its own**: `End::Chain`,
+`Cell::Chain`, `api::RouteAddress::Chain`, drawn as an *In chain* line at the
+strip's width and opened out per channel like anything else. One line per host
+per axis rather than one per effect — it is the same chain every effect in the
+strip is standing in — and it is a source on one axis and a destination on the
+other, because a plugin input is fed by it and a plugin output feeds it.
+`Crossing::of` gives it the ports of the effects in *that* host and voids
+everything else: it is the strip's own signal where the effect sits, not
+somewhere to send anything.
+
+**Whether the chain runs through a port and which channels it crosses on are one
+fact.** A crossing pressed to nothing takes the port off the chain and one
+pressed back on puts it there (`set_plugin_chain_crossing`), the same move a tap
+makes when its map empties — so the switch on the port's row and the crossings on
+the matrix cannot disagree.
+
+**A plugin can be called something** (`ConfigField::Name`,
+`api::SetPluginNameRequest`, `plugin-name` in the editor). `Plugin::tag` is the
+name or the kind's short tag and is what a chain slot on the mixer strip wears;
+`Plugin::title` is the name or the kind's whole label and is what a window title
+and a confirmation say. Two compressors on one strip were the same three letters
+twice.
 
 ### Buses, direct outs, sessions
 

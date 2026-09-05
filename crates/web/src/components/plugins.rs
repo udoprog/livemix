@@ -11,10 +11,10 @@ use yew::prelude::*;
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
     Channel, Choice, ControlAddress, InlineToggle, PluginOutsWatch, SampleSource, Select, Slider,
-    Switch, TapSelect, Toggle, plugin_curve, row_with,
+    Switch, TapSelect, TextInput, Toggle, plugin_curve, row_with,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::L10n;
+use crate::l10n::{L10n, args};
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
@@ -42,6 +42,15 @@ fn voice_amount(selected: usize) -> &'static str {
         voice::RADIO => "fx-voice-drive",
         voice::UNDERWATER | voice::ALIEN => "fx-voice-sweep",
         _ => "fx-voice-amount",
+    }
+}
+
+/// Which side of a pair a channel is, where there is a pair to be a side of.
+fn side_name(channel: usize, width: usize) -> String {
+    match width {
+        0..=1 => "M".to_owned(),
+        _ if channel == 0 => "L".to_owned(),
+        _ => "R".to_owned(),
     }
 }
 
@@ -74,7 +83,10 @@ pub(crate) enum Msg {
     SetSamples(GlobalSamples),
     SetParam(PluginId, &'static ParamDesc, Setting),
     SetKeyTap(PluginId, Insertion),
+    SetName(PluginId, String),
+    SetWidth(PluginId, api::PluginWidth),
     ToggleChainPort(PluginId, Direction, u8),
+    ToggleChainChannel(PluginId, Direction, u8, usize, usize),
     ShowPortRoutes(PluginId, Direction),
     SelectSection(Section),
     ToggleSection(PluginId, Section),
@@ -278,6 +290,31 @@ impl Component for Plugins {
 
                 self.global
                     .set_plugin_chain_port(host, plugin_id, side, index, !joined);
+                true
+            }
+            Msg::SetName(plugin_id, name) => {
+                self.global.set_plugin_name(host, plugin_id, &name);
+                true
+            }
+            Msg::SetWidth(plugin_id, width) => {
+                self.global.set_plugin_width(host, plugin_id, width);
+                true
+            }
+            Msg::ToggleChainChannel(plugin_id, side, index, from, to) => {
+                let Some(plugin) = self.plugin(host, plugin_id) else {
+                    return false;
+                };
+
+                let widths = self.chain_widths(host, &plugin, side);
+
+                let map = plugin
+                    .ports
+                    .channels(side, usize::from(index))
+                    .resolve(widths.0, widths.1)
+                    .toggled(Some(from), Some(to), widths);
+
+                self.global
+                    .set_plugin_chain_channels(host, plugin_id, side, index, map);
                 true
             }
             Msg::ShowPortRoutes(plugin_id, side) => {
@@ -573,27 +610,134 @@ impl Plugins {
 
         html! {
             <column class="plugin-editor" data-test="plugin-editor">
+                {self.name_row(ctx, plugin)}
                 {body}
-                {self.ports_panel(ctx, plugin)}
+                {self.routing_panel(ctx, plugin)}
             </column>
         }
     }
 
-    /// **Every port the plugin has, and how each stands.** An input or an output
-    /// joined to the chain is fed by it or carries it on -- and where more than
-    /// one output is joined, they sum -- while a port taken off the chain is
-    /// wired from the routing window, which is what a press on the port itself
-    /// opens.
-    fn ports_panel(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
+    /// **What this one is called.** Two compressors on a strip are the same
+    /// three letters twice until somebody says which is which, so the name is
+    /// typed here and worn by the slot on the mixer strip.
+    fn name_row(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
+        let id = plugin.id;
+        let link = ctx.link();
+
+        html! {
+            <row class="plugin-name center gap-sm">
+                <span class="plugin-ports-name">{self.l10n.text("fx-name")}</span>
+                <TextInput
+                    value={plugin.name.clone()}
+                    placeholder={AttrValue::from(plugin.kind.label())}
+                    title={self.l10n.text("fx-name-hint")}
+                    test="plugin-name"
+                    onchange={link.callback(move |name: String| Msg::SetName(id, name))}
+                    onreset={link.callback(move |()| Msg::SetName(id, String::new()))} />
+            </row>
+        }
+    }
+
+    /// **Everything about where this plugin's signal comes from and goes**: how
+    /// wide it runs, every port it has, and how each stands. An input or an
+    /// output joined to the chain is fed by it or carries it on -- and where
+    /// more than one output is joined, they sum -- while a port taken off the
+    /// chain is wired from the routing window, which is what a press on the port
+    /// itself opens.
+    fn routing_panel(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
         let sides = [Direction::Input, Direction::Output]
             .into_iter()
             .map(|side| self.side_panel(ctx, plugin, side));
 
         html! {
-            <column class="plugin-ports gap-sm" data-test="plugin-ports">
+            <column class="plugin-ports gap-sm" data-test="plugin-routing">
+                <span
+                    class="plugin-ports-name"
+                    title={self.l10n.text("fx-routing-hint")}
+                >
+                    {self.l10n.text("fx-routing")}
+                </span>
+                {self.width_row(ctx, plugin)}
                 { for sides }
                 <PluginOutsWatch host={ctx.props().host} plugin={plugin.id} />
             </column>
+        }
+    }
+
+    /// **How many channels the plugin runs.** Left alone it follows the strip,
+    /// which is what a plugin dropped on a mono channel and on a stereo one
+    /// should each do without being told; given a count it keeps that count and
+    /// the maps below say how the strip reaches it.
+    fn width_row(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
+        let id = plugin.id;
+        let link = ctx.link();
+        let host = self.chain_width(ctx.props().host);
+
+        let follow = AttrValue::from(
+            self.l10n
+                .msg("fx-width-follow", &args([("channels", host.to_string())])),
+        );
+
+        let options = core::iter::once(Choice::new(0, follow))
+            .chain((1..=api::MAX_CHANNELS).map(|count| {
+                let key = match count {
+                    1 => "fx-width-mono",
+                    _ => "fx-width-stereo",
+                };
+
+                Choice::new(count, self.l10n.text(key))
+            }))
+            .collect::<Vec<_>>();
+
+        html! {
+            <row class="plugin-width center gap-sm" data-test="plugin-width">
+                <span class="plugin-ports-name" title={self.l10n.text("fx-width-hint")}>
+                    {self.l10n.text("fx-width")}
+                </span>
+                <Select<usize>
+                    current={plugin.width.to_stored() as usize}
+                    options={options}
+                    headed=false
+                    prompt={self.l10n.text("fx-width")}
+                    help={self.l10n.text("fx-width-hint")}
+                    test="plugin-width-select"
+                    onchange={link.callback(move |count: usize| {
+                        Msg::SetWidth(id, api::PluginWidth::from_stored(count as i64))
+                    })} />
+            </row>
+        }
+    }
+
+    /// How wide the strip hosting this chain is, which is what the chain
+    /// carries.
+    fn chain_width(&self, host: ChainHost) -> usize {
+        match host {
+            ChainHost::Port { id } => self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .map(|p| p.kind.channels()),
+            ChainHost::Bus { id } => self
+                .global
+                .buses()
+                .borrow()
+                .get(&id)
+                .map(|b| b.kind.channels()),
+        }
+        .unwrap_or(1)
+    }
+
+    /// The two widths one of a plugin's chain connections runs between: the
+    /// chain into the plugin on an input, the plugin into the chain on an
+    /// output.
+    fn chain_widths(&self, host: ChainHost, plugin: &Plugin, side: Direction) -> (usize, usize) {
+        let chain = self.chain_width(host);
+        let width = plugin.width.resolve(chain);
+
+        match side {
+            Direction::Input => (chain, width),
+            Direction::Output => (width, chain),
         }
     }
 
@@ -686,9 +830,80 @@ impl Plugins {
                 >
                     <icon name={if joined { "link" } else { "arrow-turn-down-right" }} />
                 </InlineToggle>
+                {self.chain_map(ctx, plugin, side, port)}
                 {row_with("wrap gap-sm", chips)}
             </row>
         }
+    }
+
+    /// **How the chain crosses one port, channel by channel.** The same
+    /// crossings the routing window draws against the chain's own line, put on
+    /// the port's row here so that both places say the same thing. Drawn only
+    /// where there is a choice: at one channel each way there is exactly one
+    /// crossing and the switch beside it already is it.
+    fn chain_map(
+        &self,
+        ctx: &Context<Self>,
+        plugin: &Plugin,
+        side: Direction,
+        port: u8,
+    ) -> Html {
+        if !plugin.ports.joined(side, usize::from(port)) {
+            return Html::default();
+        }
+
+        let host = ctx.props().host;
+        let widths = self.chain_widths(host, plugin, side);
+        let stored = plugin.ports.channels(side, usize::from(port));
+
+        // **Drawn where there is something to see.** A plugin as wide as the
+        // strip it stands in, wired the natural way, has one crossing per
+        // channel and no choice in them -- so the row says the port's name, the
+        // switch, and nothing else. A width of its own is a fold either way, and
+        // a map somebody has already crossed is a decision worth showing.
+        if widths.0 == widths.1 && stored.is_auto() {
+            return Html::default();
+        }
+
+        let id = plugin.id;
+        let link = ctx.link();
+
+        let map = stored.resolve(widths.0, widths.1);
+
+        let cells = (0..widths.0).flat_map(move |from| {
+            (0..widths.1).map(move |to| {
+                let on = map.get(from, to);
+
+                html! {
+                    <InlineToggle
+                        key={format!("{from}:{to}")}
+                        test="plugin-chain-cross"
+                        pressed={on}
+                        title={AttrValue::from(self.l10n.msg(
+                            "fx-chain-cross",
+                            &args([
+                                ("from", side_name(from, widths.0)),
+                                ("to", side_name(to, widths.1)),
+                            ]),
+                        ))}
+                        onclick={link.callback(move |e: MouseEvent| {
+                            e.stop_propagation();
+                            Msg::ToggleChainChannel(id, side, port, from, to)
+                        })}
+                    >
+                        <span data-from={from.to_string()} data-to={to.to_string()}>
+                            {format!(
+                                "{}>{}",
+                                side_name(from, widths.0),
+                                side_name(to, widths.1)
+                            )}
+                        </span>
+                    </InlineToggle>
+                }
+            })
+        });
+
+        row_with("wrap gap-sm plugin-chain-map", cells.collect::<Vec<_>>())
     }
 
     /// **What one of the plugin's inputs is reading, where it reads off a

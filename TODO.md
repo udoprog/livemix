@@ -36,32 +36,6 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
-### Plugins
-
-- [ ] **A plugin cannot be named.** Asked for by the user 2026-09-05: a chain
-  slot wears `kind.tag()`, so two compressors on one strip are the same three
-  letters twice and nothing says which is which. A name on the plugin row, on
-  the protocol and in the editor, worn by the slot on the mixer strip and
-  falling back to the tag where nothing has been typed. Lead.
-
-- [ ] **A plugin is as wide as the strip it stands in, and cannot be told
-  otherwise.** Asked for by the user 2026-09-05: a plugin should follow the
-  strip's MONO/stereo configuration *by default* and be able to be given a width
-  of its own, with every connection into and out of it routed channel by
-  channel. Today the plugin works the strip's own block in place, so its width
-  is the strip's and nothing crosses between two widths. Lead.
-
-  - [ ] `api::PluginWidth`: follow the host, or a fixed count.
-  - [ ] `ChainPorts` carries a `ChannelMap` per port per side.
-  - [ ] The audio thread runs a plugin in a scratch of its own width, and maps
-        the chain in and out of it.
-  - [ ] Stored, on the protocol, and on the server's state.
-  - [ ] **The chain stands on the routing matrix**, one line per axis at the
-        strip's width, opening out per channel like any other end — the user's
-        own instruction, so that "in chain" is wired where everything else is.
-  - [ ] The plugin editor grows a **routing section**: the width option, and
-        every port with how its connection is mapped.
-
 ### Routing
 
 - [ ] **A plugin's output can only be tapped into an output port.** Reported by
@@ -92,16 +66,10 @@ it.
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
 
-- **Two text fields are controlled the way the analyzer's range was**, found
-  while fixing it. Yew retypes an `<input>` from its props on every render its
-  component makes, so a controlled field is safe only where every keystroke is
-  fed straight back into the value it is given. `NumberField` now holds what is
-  typed itself; `TextInput` still does not, and two of its callers take only
-  `onchange` - the tracks directory (`Settings::tracks_page`) and a template's
-  name (`Settings::strip_templates_page`). Neither window repaints on its own
-  today, so neither is a live bug - which is exactly what the range was until an
-  analyzer was put in a window that repaints. Either give `TextInput` the same
-  held state or have both callers feed `oninput`.
+- **`E2E_SHOTS` writes into the checkout and nothing ignores it.** A run with it
+  set leaves `crates/e2e/1/*.png` sitting untracked, so the next `git add -A`
+  commits somebody's screenshots. One line in `.gitignore`, or a snapshot
+  directory under `target/` where every other build artefact already goes.
 
 - **Nothing stops the next `rgba($some-color, 0.5)`**, and one of those does
   nothing at all rather than failing. Every `$*-color` but `$light-color`,

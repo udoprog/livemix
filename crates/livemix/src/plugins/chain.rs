@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use api::{
     ChainHost, ChainPorts, Direction, Insertion, KeySource, PluginId, PluginKey, PluginKind,
-    PluginTap, Value,
+    PluginTap, PluginWidth, Value,
 };
 
 use crate::audio_math as math;
 use crate::meter::PeakMeter;
-use crate::mixer::{Keys, SpectrumTap, TapRoute, Taps};
+use crate::mixer::{Keys, Scratch, SpectrumTap, TapRoute, Taps};
 use crate::shared::{AtomicPluginLevels, AtomicPluginMeters, AtomicSpectrum};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
@@ -27,6 +27,11 @@ struct Slot {
     plugin: Box<dyn Plugin>,
     keys: Vec<PluginKey>,
     ports: ChainPorts,
+    width: PluginWidth,
+    /// The block the plugin works when it is not working the strip's own: its
+    /// own width, provisioned here on the control plane because the audio thread
+    /// cannot allocate one.
+    work: Scratch,
     taps: Vec<PluginTap>,
     settings: BTreeMap<ConfigKey, Value>,
     configured: bool,
@@ -46,6 +51,7 @@ impl Slot {
         enabled: bool,
         keys: Vec<PluginKey>,
         ports: ChainPorts,
+        width: PluginWidth,
         taps: Vec<PluginTap>,
         settings: BTreeMap<ConfigKey, Value>,
         levels: Arc<AtomicPluginLevels>,
@@ -58,6 +64,8 @@ impl Slot {
             enabled,
             keys,
             ports,
+            width,
+            work: Scratch::preallocated(),
             taps,
             engaged: GainSmoother::new(if enabled { 1.0 } else { 0.0 }),
             plugin: super::instantiate(kind),
@@ -114,6 +122,51 @@ impl Slot {
         self.settings.insert(*key, value.clone());
         self.configured = false;
         true
+    }
+}
+
+/// **What one slot does to the block it has been handed**, which is the same
+/// whether that block is the strip's own or a scratch of the plugin's own width.
+/// A free function rather than a method because the scratch is a field of the
+/// slot, and the plugin working it is another.
+#[allow(clippy::too_many_arguments)]
+fn run(
+    plugin: &mut dyn Plugin,
+    meters: &mut [[PeakMeter; MAX_CHANNELS]; dsp::MAX_OUTPUTS],
+    tap: Option<&mut SpectrumTap>,
+    work: &mut Blocks<'_>,
+    aux: &Aux<'_>,
+    outs: &mut Outs<'_>,
+    ctx: &Ctx,
+    spectrum: &SpectrumConfig,
+    levels: &mut Levels,
+) {
+    plugin.process(work, aux, outs, ctx, levels);
+
+    if let Some(main) = outs.get_mut(dsp::OUTPUT_MAIN) {
+        main.copy_from(work, api::ChannelMap::AUTO);
+    }
+
+    // The analyzer and the main output's meter read what the *plugin* made,
+    // which is not always what the strip goes on carrying: an effect with no
+    // output joined leaves the strip alone entirely, and its own reading is
+    // still the thing worth drawing.
+    if let Some(tap) = tap {
+        for channel in 0..work.channels() {
+            let Some(block) = work.get(channel) else {
+                continue;
+            };
+
+            tap.feed(channel, block, 1.0, spectrum);
+        }
+    }
+
+    for channel in 0..work.channels().min(MAX_CHANNELS) {
+        let Some(block) = work.get(channel) else {
+            continue;
+        };
+
+        meters[dsp::OUTPUT_MAIN][channel].attack(math::peak_abs(block));
     }
 }
 
@@ -284,25 +337,39 @@ impl Chain {
 
             let crossfading = start != 1.0 || end != 1.0;
 
-            let straight = slot.ports.joined(Direction::Input, dsp::INPUT_AUDIO)
-                && slot.ports.outputs == ChainPorts::DEFAULT.outputs;
+            let strip = audio.channels();
+            let width = slot.width.resolve(strip);
 
-            if crossfading || !straight {
+            let fed = slot.ports.joined(Direction::Input, dsp::INPUT_AUDIO);
+            let carries = slot.ports.outputs != 0;
+
+            // **Whether the strip's own block is the one the plugin works.** It
+            // is, where nothing has to cross to get in or out: the same width,
+            // fed by the chain and carrying it on with the main output alone,
+            // and neither end wired away from its natural fold. That is almost
+            // every plugin on almost every desk, and it is one block rather than
+            // two and a copy each way.
+            let straight = width == strip
+                && fed
+                && slot.ports.outputs == ChainPorts::DEFAULT.outputs
+                && slot
+                    .ports
+                    .channels(Direction::Input, dsp::INPUT_AUDIO)
+                    .is_auto()
+                && slot
+                    .ports
+                    .channels(Direction::Output, dsp::OUTPUT_MAIN)
+                    .is_auto();
+
+            if crossfading && carries {
                 bypass.capture(audio);
             }
 
             let mut outs = if taps.is_empty() {
                 Outs::default()
             } else {
-                taps.outs(host, slot.id, audio.channels(), ctx.frames)
+                taps.outs(host, slot.id, width, ctx.frames)
             };
-
-            if !slot.ports.joined(Direction::Input, dsp::INPUT_AUDIO) {
-                match slot.key(dsp::INPUT_AUDIO).and_then(|k| keys.signal(k)) {
-                    Some(signal) => audio.take_signal(&signal),
-                    None => audio.silence(),
-                }
-            }
 
             let aux = if slot.ports.joined(Direction::Input, dsp::INPUT_KEY) {
                 Aux::default()
@@ -314,41 +381,88 @@ impl Chain {
             };
 
             let mut levels = Levels::default();
-            slot.plugin
-                .process(audio, &aux, &mut outs, ctx, &mut levels);
+            let ports = slot.ports;
 
-            if let Some(main) = outs.get_mut(dsp::OUTPUT_MAIN) {
-                for channel in 0..main.channels() {
-                    let Some(from) = audio.get(channel) else {
+            if straight {
+                let Slot {
+                    plugin,
+                    meters,
+                    spectrum: tap,
+                    ..
+                } = &mut *slot;
+
+                run(
+                    &mut **plugin,
+                    meters,
+                    tap.as_mut(),
+                    audio,
+                    &aux,
+                    &mut outs,
+                    ctx,
+                    spectrum,
+                    &mut levels,
+                );
+            } else {
+                let key = slot.key(dsp::INPUT_AUDIO).and_then(|k| keys.signal(k));
+
+                let Slot {
+                    plugin,
+                    work,
+                    meters,
+                    spectrum: tap,
+                    ..
+                } = &mut *slot;
+
+                work.begin_overwrite(width, ctx.frames);
+                let mut scratch = work.blocks();
+
+                match (fed, key) {
+                    (true, _) => {
+                        scratch.copy_from(audio, ports.channels(Direction::Input, dsp::INPUT_AUDIO))
+                    }
+                    (false, Some(signal)) => scratch.take_signal(&signal),
+                    (false, None) => scratch.silence(),
+                }
+
+                run(
+                    &mut **plugin,
+                    meters,
+                    tap.as_mut(),
+                    &mut scratch,
+                    &aux,
+                    &mut outs,
+                    ctx,
+                    spectrum,
+                    &mut levels,
+                );
+
+                let mut carried = false;
+
+                for output in 0..dsp::MAX_OUTPUTS {
+                    if !ports.joined(Direction::Output, output) {
+                        continue;
+                    }
+
+                    // The main output is the block the plugin worked; the rest
+                    // are only ever read back out of a scratch.
+                    let source = match output {
+                        dsp::OUTPUT_MAIN => Some(&scratch),
+                        _ => outs.get(output),
+                    };
+
+                    let Some(source) = source else {
                         continue;
                     };
 
-                    let Some(to) = main.get_mut(channel) else {
-                        continue;
-                    };
+                    let map = ports.channels(Direction::Output, output);
 
-                    let len = to.len().min(from.len());
-                    to[..len].copy_from_slice(&from[..len]);
+                    match carried {
+                        true => audio.add_from(source, map),
+                        false => audio.copy_from(source, map),
+                    }
+
+                    carried = true;
                 }
-            }
-
-            let mut carried = slot.ports.joined(Direction::Output, dsp::OUTPUT_MAIN);
-
-            for output in dsp::OUTPUT_MAIN + 1..dsp::MAX_OUTPUTS {
-                if !slot.ports.joined(Direction::Output, output) {
-                    continue;
-                }
-
-                let Some(source) = outs.get(output) else {
-                    continue;
-                };
-
-                match carried {
-                    true => audio.add_from(source),
-                    false => audio.copy_from(source),
-                }
-
-                carried = true;
             }
 
             if crossfading {
@@ -366,44 +480,24 @@ impl Chain {
                     }
                 }
 
-                bypass.blend(audio, start, end);
+                if carries {
+                    bypass.blend(audio, start, end);
+                }
             }
 
-            if let Some(tap) = &mut slot.spectrum {
-                for channel in 0..audio.channels() {
-                    let Some(block) = audio.get(channel) else {
-                        continue;
-                    };
+            for output in dsp::OUTPUT_MAIN + 1..dsp::MAX_OUTPUTS {
+                if let Some(blocks) = outs.get(output) {
+                    for channel in 0..blocks.channels().min(MAX_CHANNELS) {
+                        let Some(block) = blocks.get(channel) else {
+                            continue;
+                        };
 
-                    tap.feed(channel, block, 1.0, spectrum);
+                        slot.meters[output][channel].attack(math::peak_abs(block));
+                    }
                 }
             }
 
             for output in 0..dsp::MAX_OUTPUTS {
-                let levels = if output == dsp::OUTPUT_MAIN {
-                    Some(&*audio)
-                } else {
-                    None
-                };
-
-                if let Some(blocks) = levels {
-                    for channel in 0..blocks.channels().min(MAX_CHANNELS) {
-                        let Some(block) = blocks.get(channel) else {
-                            continue;
-                        };
-
-                        slot.meters[output][channel].attack(math::peak_abs(block));
-                    }
-                } else if let Some(blocks) = outs.get(output) {
-                    for channel in 0..blocks.channels().min(MAX_CHANNELS) {
-                        let Some(block) = blocks.get(channel) else {
-                            continue;
-                        };
-
-                        slot.meters[output][channel].attack(math::peak_abs(block));
-                    }
-                }
-
                 slot.meter_cells.store(
                     output,
                     api::MeterLevels {
@@ -412,10 +506,6 @@ impl Chain {
                         midi: 0.0,
                     },
                 );
-            }
-
-            if !carried {
-                bypass.restore(audio);
             }
 
             if let Some((input, output)) = levels.audio() {
@@ -455,6 +545,7 @@ impl Chain {
                     want.enabled,
                     want.keys.clone(),
                     want.ports,
+                    want.width,
                     want.taps.clone(),
                     want.settings.clone(),
                     want.levels.clone(),
@@ -471,6 +562,7 @@ impl Chain {
             slot.keys.clear();
             slot.keys.extend_from_slice(&want.keys);
             slot.ports = want.ports;
+            slot.width = want.width;
             slot.taps.clear();
             slot.taps.extend_from_slice(&want.taps);
             slot.engaged
@@ -504,6 +596,7 @@ struct Wanted {
     enabled: bool,
     keys: Vec<PluginKey>,
     ports: ChainPorts,
+    width: PluginWidth,
     taps: Vec<PluginTap>,
     settings: BTreeMap<ConfigKey, Value>,
     levels: Arc<AtomicPluginLevels>,
@@ -585,6 +678,7 @@ impl Inserts {
                     enabled: p.enabled,
                     keys: p.keys.clone(),
                     ports: p.ports,
+                    width: p.width,
                     meters: p.meters.clone(),
                     taps: p.taps.clone(),
                     settings: p
@@ -634,20 +728,28 @@ impl Inserts {
 mod tests {
     use std::collections::BTreeMap;
 
-    use api::{ChainPorts, PluginId, PluginKind, Value};
+    use api::{ChainHost, ChainPorts, Direction, PluginId, PluginKind, PluginWidth, Value};
 
     use crate::shared::{AtomicPluginLevels, AtomicPluginMeters, AtomicSpectrum};
 
-    use super::{Chain, Slot};
+    use super::{Blocks, Bypass, Chain, Ctx, Keys, Slot, Taps};
     use crate::plugins::ConfigKey;
 
     fn slot(id: PluginId) -> Slot {
+        configured_slot(id, ChainPorts::DEFAULT, PluginWidth::FOLLOW)
+    }
+
+    /// An equalizer with no bands, which hands a block back exactly as it
+    /// arrived -- so that what a test reads is the chain's own wiring and
+    /// nothing the plugin did.
+    fn configured_slot(id: PluginId, ports: ChainPorts, width: PluginWidth) -> Slot {
         let mut slot = Slot::new(
             id,
             PluginKind::Eq,
             true,
             Vec::new(),
-            ChainPorts::DEFAULT,
+            ports,
+            width,
             Vec::new(),
             BTreeMap::new(),
             AtomicPluginLevels::shared(),
@@ -656,6 +758,93 @@ mod tests {
         );
         slot.configured = true;
         slot
+    }
+
+    /// Run one slot over a two-channel block and answer what the strip carries
+    /// away.
+    fn carried(ports: ChainPorts, width: PluginWidth, left: f32, right: f32) -> (f32, f32) {
+        let mut chain = Chain {
+            slots: vec![configured_slot(PluginId::random(), ports, width)],
+            active: true,
+        };
+
+        let mut channels = [vec![left; 8], vec![right; 8]];
+        let (first, second) = channels.split_at_mut(1);
+
+        let mut audio = Blocks::new(
+            [first[0].as_mut_slice(), second[0].as_mut_slice()].into_iter(),
+        );
+
+        let ctx = Ctx {
+            rate: 48_000.0,
+            frames: 8,
+        };
+
+        let mut bypass = Bypass::default();
+        bypass.reserve_limit();
+
+        let mut engine = crate::spectrum::SpectrumEngine::new();
+        let spectrum = engine.config(48_000);
+
+        chain.process(
+            ChainHost::Port {
+                id: api::PortId::new(1),
+            },
+            &mut audio,
+            &Keys::default(),
+            &mut Taps::default(),
+            &ctx,
+            &mut bypass,
+            &spectrum,
+        );
+
+        (channels[0][0], channels[1][0])
+    }
+
+    /// **A plugin narrower than the strip is fed by the fold and spread back by
+    /// it.** Two channels into one is a sum, and one back into two is the same
+    /// signal on both -- which is what an unset map on either side of the chain
+    /// means, and the whole reason a width of its own is usable without wiring
+    /// anything.
+    #[test]
+    fn a_mono_plugin_in_a_stereo_strip_sums_in_and_spreads_out() {
+        let (left, right) = carried(ChainPorts::DEFAULT, PluginWidth::fixed(1), 1.0, 3.0);
+
+        assert_eq!((left, right), (4.0, 4.0));
+    }
+
+    /// **A map on the chain is a map like any other.** Crossed over on the way
+    /// in, the plugin's own channels hold the other side of the strip, and with
+    /// the way out left alone the strip gets them back crossed.
+    #[test]
+    fn a_map_on_the_chain_wires_the_plugin_channel_by_channel() {
+        let swapped = api::ChannelMap::AUTO
+            .with(0, 1, true)
+            .with(1, 0, true)
+            .with(0, 0, false)
+            .with(1, 1, false);
+
+        let ports =
+            ChainPorts::DEFAULT.with_channels(Direction::Input, dsp::INPUT_AUDIO, swapped);
+
+        let (left, right) = carried(ports, PluginWidth::FOLLOW, 1.0, 3.0);
+
+        assert_eq!((left, right), (3.0, 1.0));
+    }
+
+    /// **A plugin with no output joined leaves the strip alone.** It still runs,
+    /// which is what an effect in a send is; what the strip carries away is what
+    /// it carried in.
+    #[test]
+    fn an_effect_in_a_send_does_not_touch_the_strip() {
+        let ports = ChainPorts {
+            outputs: 0,
+            ..ChainPorts::DEFAULT
+        };
+
+        let (left, right) = carried(ports, PluginWidth::FOLLOW, 1.0, 3.0);
+
+        assert_eq!((left, right), (1.0, 3.0));
     }
 
     #[test]

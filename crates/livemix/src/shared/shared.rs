@@ -7,8 +7,9 @@ use anyhow::Result;
 use api::{
     BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget,
     DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion,
-    KeySource, Kind, MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap, Polarity,
-    PortId, RecordingId, Rule, SampleTarget, SessionId, Signal, SnippetId, Style, TrackId,
+    KeySource, Kind, MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap,
+    PluginWidth, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId, Signal, SnippetId,
+    Style, TrackId,
     TrackTarget, Value, ValueExt,
 };
 use musli::{Decode, Encode};
@@ -1632,7 +1633,7 @@ mod tests {
         Value, place_plugin,
     };
 
-    use super::{AtomicMeter, AtomicState, Plugin, State};
+    use super::{AtomicMeter, AtomicState, Plugin, State, StoredPlugin};
     use crate::plugins::ConfigKey;
 
     /// **A take whose last name falls out of the history is named as it goes.**
@@ -2763,22 +2764,23 @@ mod tests {
         let plugin = Plugin::from_state(
             PluginId::random(),
             PluginKind::Eq,
-            Insertion::PreFader,
-            0,
-            true,
-            Default::default(),
-            vec![
-                api::PluginKey::new(0, port, Insertion::PostFader, ChannelMap::AUTO),
-                api::PluginKey::new(7, port, Insertion::PostFader, ChannelMap::AUTO),
-            ],
-            api::ChainPorts {
-                inputs: 0b111,
-                outputs: 0b111,
+            StoredPlugin {
+                insertion: Insertion::PreFader,
+                keys: vec![
+                    api::PluginKey::new(0, port, Insertion::PostFader, ChannelMap::AUTO),
+                    api::PluginKey::new(7, port, Insertion::PostFader, ChannelMap::AUTO),
+                ],
+                ports: api::ChainPorts {
+                    inputs: 0b111,
+                    outputs: 0b111,
+                    ..api::ChainPorts::DEFAULT
+                },
+                taps: vec![
+                    PluginTap::new(0, port, ChannelMap::AUTO),
+                    PluginTap::new(7, port, ChannelMap::AUTO),
+                ],
+                ..StoredPlugin::new(Insertion::PreFader, 0)
             },
-            vec![
-                PluginTap::new(0, port, ChannelMap::AUTO),
-                PluginTap::new(7, port, ChannelMap::AUTO),
-            ],
         );
 
         assert_eq!(
@@ -2786,6 +2788,7 @@ mod tests {
             api::ChainPorts {
                 inputs: 0b1,
                 outputs: 0b1,
+                ..api::ChainPorts::DEFAULT
             }
         );
         assert_eq!(plugin.taps, [PluginTap::new(0, port, ChannelMap::AUTO)]);

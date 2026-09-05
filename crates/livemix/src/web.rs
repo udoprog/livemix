@@ -1308,9 +1308,11 @@ async fn handler(
             host,
             id: p.id,
             kind: p.kind,
+            name: p.name.clone(),
             insertion: p.insertion,
             order: p.order,
             enabled: p.enabled,
+            width: p.width,
             settings: p
                 .settings()
                 .map(|(key, value)| (key.to_string(), value.clone()))
@@ -1941,6 +1943,39 @@ impl ws::Handler for MyHandler {
                     request.index,
                     request.joined,
                 );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginChainChannels => {
+                let Some(request) = incoming.read::<api::SetPluginChainChannelsRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_plugin_chain_channels(
+                    request.host,
+                    request.plugin_id,
+                    request.side,
+                    request.index,
+                    request.channels,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginWidth => {
+                let Some(request) = incoming.read::<api::SetPluginWidthRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_plugin_width(request.host, request.plugin_id, request.width);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPluginName => {
+                let Some(request) = incoming.read::<api::SetPluginNameRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_plugin_name(request.host, request.plugin_id, &request.name);
 
                 outgoing.write(api::Empty);
             }

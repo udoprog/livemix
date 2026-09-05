@@ -70,6 +70,43 @@
     color: $hint-color;
 }
 
+.plugin-name,
+.plugin-width {
+    font-size: $text-detail;
+
+    > .plugin-ports-name {
+        flex: 0 0 auto;
+        min-width: $field-width-sm;
+    }
+
+    > .segmented,
+    > .value-select {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+}
+
+.plugin-chain-map {
+    flex: 0 0 auto;
+
+    // A crossing here is two channel names rather than a glyph, so it gives up
+    // the square an `inline-toggle` is otherwise held to, and says on and off
+    // with a ground rather than with opacity alone: dimmer text among more text
+    // does not read as a switch that is off.
+    > inline-toggle {
+        aspect-ratio: auto;
+        padding: 0 $padding-sm;
+        border: 1px solid $border-color;
+        font-size: $text-note;
+        font-variant-numeric: tabular-nums;
+
+        &[aria-pressed='true'] {
+            border-color: $primary-color;
+            color: $primary-color;
+        }
+    }
+}
+
 .plugin-port-row {
     > channel {
         flex: 0 0 auto;

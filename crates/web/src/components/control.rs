@@ -502,7 +502,10 @@ impl ControlAddressExt for ControlAddress {
         let mine = match self {
             ControlAddress::Param { host, .. } | ControlAddress::Plugin { host, .. } => host,
             ControlAddress::Route {
-                route: api::RouteAddress::Key { host, .. } | api::RouteAddress::Tap { host, .. },
+                route:
+                    api::RouteAddress::Key { host, .. }
+                    | api::RouteAddress::Tap { host, .. }
+                    | api::RouteAddress::Chain { host, .. },
             } => host,
             _ => return false,
         };
@@ -528,6 +531,10 @@ fn route_ports(route: api::RouteAddress) -> Vec<PortId> {
                 ChainHost::Bus { .. } => vec![port],
             }
         }
+        api::RouteAddress::Chain { host, .. } => match host {
+            ChainHost::Port { id } => vec![id],
+            ChainHost::Bus { .. } => Vec::new(),
+        },
     }
 }
 
@@ -535,7 +542,9 @@ fn route_ports(route: api::RouteAddress) -> Vec<PortId> {
 fn route_buses(route: api::RouteAddress) -> Vec<BusId> {
     match route {
         api::RouteAddress::Send { bus, .. } | api::RouteAddress::Deliver { bus, .. } => vec![bus],
-        api::RouteAddress::Key { host, .. } | api::RouteAddress::Tap { host, .. } => match host {
+        api::RouteAddress::Key { host, .. }
+        | api::RouteAddress::Tap { host, .. }
+        | api::RouteAddress::Chain { host, .. } => match host {
             ChainHost::Bus { id } => vec![id],
             ChainHost::Port { .. } => Vec::new(),
         },
