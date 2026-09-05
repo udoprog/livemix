@@ -41,10 +41,20 @@ pub(crate) struct Playback {
 }
 
 impl Playback {
+    /// **Whether this lane sums a block in this cycle.** `ready` alone says a
+    /// lane has *something*, and for a MIDI lane that something is messages —
+    /// but a lane keeps the block it last filled, and a lane re-fed from an
+    /// audio strip to a MIDI one is the same lane with the same id, so the
+    /// block outlives the signal it was read for.
+    #[inline]
+    fn sums(&self) -> bool {
+        self.ready && !self.signal.is_midi()
+    }
+
     /// The block this track contributes, if it has one.
     #[inline]
     pub(crate) fn blocks(&self) -> Option<&Scratch> {
-        self.ready.then_some(&self.block)
+        self.sums().then_some(&self.block)
     }
 
     /// The ramp its fader is at across this block.
@@ -378,11 +388,12 @@ impl Playbacks {
         self.starved
     }
 
-    /// Every track injecting into `target` at `at`.
+    /// Every track injecting into `target` at `at`. See [`Playback::sums`] for
+    /// why a lane's readiness is not the whole of the question.
     #[inline]
     pub(crate) fn at(&self, target: TrackTarget, at: Insertion) -> impl Iterator<Item = &Playback> {
         self.tracks.iter().filter(move |p| {
-            p.ready && p.target == target && p.insertion.tap_index() == at.tap_index()
+            p.sums() && p.target == target && p.insertion.tap_index() == at.tap_index()
         })
     }
 
@@ -391,13 +402,13 @@ impl Playbacks {
     pub(crate) fn injects(&self, target: TrackTarget, at: Insertion) -> bool {
         self.tracks
             .iter()
-            .any(|p| p.ready && p.target == target && p.insertion.tap_index() == at.tap_index())
+            .any(|p| p.sums() && p.target == target && p.insertion.tap_index() == at.tap_index())
     }
 
     /// Whether anything is playing into `target` at all, wherever on it.
     #[inline]
     pub(crate) fn plays_into(&self, target: TrackTarget) -> bool {
-        self.tracks.iter().any(|p| p.ready && p.target == target)
+        self.tracks.iter().any(|p| p.sums() && p.target == target)
     }
 
     /// Whether any lane is *pointed* at `target`, whether or not it has audio to

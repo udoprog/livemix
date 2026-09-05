@@ -4074,3 +4074,46 @@ fn a_lane_unmuted_mid_take_does_not_empty_what_it_missed_into_one_cycle() {
         "and the lane is caught up"
     );
 }
+
+/// **A lane's block belongs to the signal it was read for.** `ready` says a
+/// lane has something this cycle, and for a MIDI lane that something is
+/// messages — but a lane keeps the block it last filled, and a lane re-fed from
+/// an audio strip to a MIDI one is the same lane with the same id, so the block
+/// survives the change of signal. Every audio accessor asked whether it was
+/// ready and nothing asked what it carried, so the last block of the audio it
+/// used to play went on being summed in wherever the lane now feeds.
+#[test]
+fn a_lane_re_fed_at_a_midi_point_does_not_go_on_playing_its_last_audio_block() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .build();
+
+    let mut feed = rig.play(Target::Output(0), Insertion::PostFaderEffects);
+    rig.set_transport(true, false);
+
+    let take = vec![0.5f32; 64];
+
+    for _ in 0..SETTLE {
+        let _ = feed.write(&[&take], 64);
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(rig.published(0, 0), &take[..], "the lane is heard as audio");
+
+    let mut into = rig
+        .refeed_events(0, Target::Input(0), Insertion::PreFader)
+        .expect("the lane");
+
+    assert!(into.write(0, MIDI_1_0, &[0x90, 60, 100]));
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published(0, 0),
+        &vec![0.0f32; 64][..],
+        "the block the lane last filled as an audio lane reached the point it now feeds"
+    );
+}

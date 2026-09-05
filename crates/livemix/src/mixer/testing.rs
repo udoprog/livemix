@@ -594,6 +594,31 @@ impl Rig {
         tx
     }
 
+    /// **Point a lane that has been playing audio at a MIDI point instead**,
+    /// keeping the id it has always had — which is what moving a lane's feed
+    /// from an audio strip to a MIDI one does, and the surface's feed picker
+    /// offers every strip whatever it carries.
+    pub fn refeed_events(
+        &mut self,
+        lane: usize,
+        target: Target,
+        at: Insertion,
+    ) -> Option<crate::tracks::EventProducer> {
+        let track = self.track_target(target);
+        let (tx, rx) = crate::tracks::EventRing::with_bytes(crate::tracks::EVENT_RING_BYTES);
+
+        let playback = self.playbacks.get_mut(lane)?;
+
+        playback.target = track;
+        playback.insertion = at;
+        playback.signal = api::Signal::Midi;
+        playback.width = 1;
+        playback.events = Some(rx);
+
+        self.restate_tracks();
+        Some(tx)
+    }
+
     /// Play a recording track back into `target` at `at`.
     pub fn play(&mut self, target: Target, at: Insertion) -> crate::tracks::Producer {
         let track = self.track_target(target);
