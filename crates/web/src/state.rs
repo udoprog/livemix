@@ -3908,23 +3908,60 @@ impl Global {
         request.is_pending().then_some(request)
     }
 
-    /// Change what a MIDI take plays: a gesture's worth of notes out and in.
+    /// **Change what a MIDI take plays**: a gesture's worth of notes out and
+    /// in, and whether the desk took it.
+    ///
+    /// The answer is the point. A refusal changes nothing on disk and so moves
+    /// no revision, which means nothing asks for the take's notes again - so an
+    /// editor told only that the request arrived would leave the gesture's
+    /// notes picked and its own idea of the take standing.
     pub(crate) fn edit_notes(
         &self,
         snippet_id: SnippetId,
         part: usize,
         remove: Vec<api::Note>,
         add: Vec<api::Note>,
+        on_taken: Callback<bool>,
     ) {
-        self.send(
-            Message::UpdatingMix,
-            api::EditNotesRequest {
-                snippet_id,
-                part: part as u32,
-                remove,
-                add,
-            },
-        );
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::EditNotesRequest {
+                    snippet_id,
+                    part: part as u32,
+                    remove,
+                    add,
+                })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::EditNotesResponse>()) {
+                            Ok(response) => on_taken.emit(response.taken),
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::UpdatingMix, error));
+                                on_taken.emit(false);
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Ask what one keyed table's row actually holds.

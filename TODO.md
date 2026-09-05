@@ -133,36 +133,6 @@ where meaning lives; one idea is drawn one way in both places it appears.
   off `$padding-*`. `AGENTS.md`'s *a value off the scale is a bug* is written
   about `gap`, and these are **hit targets**, where the argument is stronger.
 
-### Note edits and undo
-
-**Three of the four landed 2026-09-05** (`6fa9de4d`, `26f88167`, `d284ff13`),
-each reproduced first. The two async locks that came out of it are written into
-`AGENTS.md`'s lock order, which is where they belong.
-
-Two things from that round are worth keeping, because both change how the next
-race gets chased here:
-
-- **A race with no yield point in it cannot be staged deterministically**, so it
-  was measured instead: two undos on scoped OS threads, 39 wrong landings in
-  20,000 tries, every one at exactly the value the review predicted. The shipped
-  test runs 5,000 iterations in about a second and failed 12 times before the
-  fix. A stochastic test is the right shape here and the odds are written down
-  beside it; a test that waits for a yield that does not exist would have been a
-  test that cannot fail.
-- **The stronger case was the one nobody had named**: an undo and a redo
-  colliding on the *same* step, where the undo's claim moves the cursor onto the
-  step the redo then reads and neither has written its inverse back. That one is
-  fully deterministic - `run_note_work`'s `spawn_blocking` is a real yield - and
-  it put one note in the file twice.
-
-- [ ] **`EditNotes` answers `Empty` whether or not the edit was taken.**
-  `web.rs` drops the `bool` that `edit_notes` returns, so a refusal - a take
-  still recording, a part out of range, a file that would not read - is
-  indistinguishable from success and the roll goes on drawing the optimistic
-  result. **The hold is lifted**: the note-draw gesture landed
-  2026-09-05 (`da0f43ae`), so the wire can move once now, with everything that
-  wants to move with it.
-
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
@@ -451,6 +421,31 @@ works. None of them blocks the piano roll.
   repository can take it - it wants two machines and an hour.
 
 ## Not a work item
+
+- **Two things about chasing a race under `edit_notes`**, kept from the round
+  that closed 2026-09-05 (`6fa9de4d`, `26f88167`, `d284ff13`) because both
+  change how the next one gets chased. **A race with no yield point in it
+  cannot be staged deterministically**, so it was measured instead: two undos
+  on scoped OS threads, 39 wrong landings in 20,000 tries, every one at exactly
+  the value the review predicted; the shipped test runs 5,000 iterations in
+  about a second and failed 12 times before the fix. And **the stronger case
+  was the one nobody had named** - an undo and a redo colliding on the *same*
+  step, where the undo's claim moves the cursor onto the step the redo then
+  reads and neither has written its inverse back. That one is fully
+  deterministic, because `run_note_work`'s `spawn_blocking` is a real yield, and
+  it put one note in the file twice.
+
+- **A refused note edit is unreproduced from a browser, and that is a property
+  of the suite.** `EditNotes` answers whether the edit was taken as of
+  2026-09-06, and the three refusals - a take still being written, a part that
+  is not there, a file that would not read - are none of them reachable through
+  the piano roll: `crates/e2e` runs livemix `without_audio` and so records
+  nothing, importing is the only way a take gets onto a lane, and the roll never
+  sends a part it is not drawing. The reproduction that exists is
+  `web::tests::a_rolling_midi_take_refuses_an_edit`, which stages the rolling
+  take and asks through the handler - which is where the answer used to be
+  dropped. Recorded so the next reader does not go looking for a browser test
+  that cannot be written.
 
 - **A ring-full rewinding `read_to` was not closed by fixing the two defects
   above it**, 2026-09-05, which is why the four MIDI playback tests are worth

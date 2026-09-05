@@ -649,7 +649,7 @@ api::define! {
     pub type EditNotes;
     impl Endpoint for EditNotes {
         impl Request for EditNotesRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = EditNotesResponse;
     }
 
     pub type ReorderSnippet;

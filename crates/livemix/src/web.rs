@@ -2645,22 +2645,36 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared
-                    .edit_notes(
-                        request.snippet_id,
-                        request.part as usize,
-                        &request.remove,
-                        &request.add,
-                    )
-                    .await;
-
-                outgoing.write(api::Empty);
+                outgoing.write(edit_notes(&shared, &request).await);
             }
             api::Request::Unknown(_) => {}
         }
 
         Ok(())
     }
+}
+
+/// **One gesture's worth of notes out of a take and into it**, and whether the
+/// desk took it.
+///
+/// The answer is written down rather than dropped: a take still being written,
+/// a part that is not there and a file that would not read are all refusals
+/// that change nothing, and an editor told only that the request arrived cannot
+/// tell one from a change it can read back.
+async fn edit_notes(
+    shared: &crate::shared::SharedState<'_>,
+    request: &api::EditNotesRequest,
+) -> api::EditNotesResponse {
+    let taken = shared
+        .edit_notes(
+            request.snippet_id,
+            request.part as usize,
+            &request.remove,
+            &request.add,
+        )
+        .await;
+
+    api::EditNotesResponse { taken }
 }
 
 /// **One take's waveform, over the stretch the lane asked about.**
@@ -2918,10 +2932,18 @@ mod tests {
             velocity: 40,
         };
 
-        assert!(
-            state.edit_notes(snippet_id, 0, &was, &[moved]).await,
-            "the edit was taken"
-        );
+        let taken = super::edit_notes(
+            &state,
+            &api::EditNotesRequest {
+                snippet_id,
+                part: 0,
+                remove: was.clone(),
+                add: vec![moved],
+            },
+        )
+        .await;
+
+        assert!(taken.taken, "the edit was taken");
 
         let after = super::snippet_notes(&state, &ask()).await;
         assert_eq!(after.notes, [moved], "the take says what the edit made it");
@@ -2948,9 +2970,14 @@ mod tests {
         );
     }
 
-    /// **A take that is still being recorded refuses an edit.** The disk side
-    /// is appending to that file every pass and a rewrite under it is lost at
-    /// the next flush.
+    /// **A take that is still being recorded refuses an edit, and the answer
+    /// says so.** The disk side is appending to that file every pass and a
+    /// rewrite under it is lost at the next flush.
+    ///
+    /// Asked through the handler rather than through `edit_notes` itself,
+    /// because that is where the answer used to be dropped: the state layer
+    /// has always returned `false` here and the reply was `Empty` either way,
+    /// so an editor could not tell this from a change it could read back.
     #[tokio::test]
     async fn a_rolling_midi_take_refuses_an_edit() {
         use crate::shared::Shared;
@@ -2982,22 +3009,22 @@ mod tests {
         state.name_recording(recording_id, midi::name(&stem));
         state.extend_take(recording_id, snippet_id, 480, true);
 
-        assert!(
-            !state
-                .edit_notes(
-                    snippet_id,
-                    0,
-                    &[],
-                    &[api::Note {
-                        at: 0,
-                        len: 10,
-                        channel: 0,
-                        note: 60,
-                        velocity: 100
-                    }]
-                )
-                .await
-        );
+        let request = api::EditNotesRequest {
+            snippet_id,
+            part: 0,
+            remove: Vec::new(),
+            add: vec![api::Note {
+                at: 0,
+                len: 10,
+                channel: 0,
+                note: 60,
+                velocity: 100,
+            }],
+        };
+
+        let answer = super::edit_notes(&state, &request).await;
+
+        assert!(!answer.taken, "the take is still being written");
     }
 
     /// **A waveform answers about the stretch that was asked for, not the one

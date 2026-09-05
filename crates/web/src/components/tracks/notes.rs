@@ -484,7 +484,7 @@ impl Tracks {
     /// **Send one gesture's worth of notes**: the picked ones out, and the same
     /// notes as `nudge` leaves them in. The notes it makes are picked, so a
     /// second gesture carries on from where the first stopped.
-    fn send_nudge(&mut self, nudge: Nudge) -> bool {
+    fn send_nudge(&mut self, ctx: &Context<Self>, nudge: Nudge) -> bool {
         let Some((roll, remove)) = self.picked_notes() else {
             return false;
         };
@@ -499,12 +499,51 @@ impl Tracks {
             ..roll.clone()
         });
 
-        self.global.edit_notes(roll.snippet, roll.part, remove, add);
+        self.send_edit(ctx, roll.snippet, roll.part, remove, add);
+        true
+    }
+
+    /// **Send one edit and listen for the answer**, so that a refusal is not
+    /// silence. See [`Self::edit_refused`] for what a refusal costs.
+    fn send_edit(
+        &self,
+        ctx: &Context<Self>,
+        snippet_id: SnippetId,
+        part: usize,
+        remove: Vec<api::Note>,
+        add: Vec<api::Note>,
+    ) {
+        let key = (snippet_id, part);
+        let on_taken = ctx.link().callback(move |taken| Msg::Edited(key, taken));
+
+        self.global
+            .edit_notes(snippet_id, part, remove, add, on_taken);
+    }
+
+    /// **What a refused edit costs.** Nothing was written, so the recording's
+    /// revision has not moved and [`Self::want_notes`] would ask for nothing -
+    /// which would leave the roll's pick on notes the take does not carry.
+    /// Forgetting what was asked for is what makes the next pass ask again, and
+    /// the pick goes with it because the notes it names may never have existed.
+    pub(crate) fn edit_refused(&mut self, ctx: &Context<Self>, key: (SnippetId, usize)) -> bool {
+        self.drawn_notes.remove(&key);
+        self.asking_notes.remove(&key);
+
+        if let Some(roll) = self.roll.clone()
+            && (roll.snippet, roll.part) == key
+        {
+            self.roll = Some(Roll {
+                picked: Rc::new(HashSet::new()),
+                ..roll
+            });
+        }
+
+        self.want_notes(ctx);
         true
     }
 
     /// **Let a note drag go**, sending what it did as one edit.
-    pub(crate) fn drop_notes(&mut self) -> bool {
+    pub(crate) fn drop_notes(&mut self, ctx: &Context<Self>) -> bool {
         let Some(drag) = self.note_drag.take() else {
             return false;
         };
@@ -513,18 +552,17 @@ impl Tracks {
             return true;
         }
 
-        self.send_nudge(drag.nudge);
+        self.send_nudge(ctx, drag.nudge);
         true
     }
 
     /// Take the picked notes out of the take being edited.
-    pub(crate) fn remove_notes(&mut self) -> bool {
+    pub(crate) fn remove_notes(&mut self, ctx: &Context<Self>) -> bool {
         let Some((roll, remove)) = self.picked_notes() else {
             return false;
         };
 
-        self.global
-            .edit_notes(roll.snippet, roll.part, remove, Vec::new());
+        self.send_edit(ctx, roll.snippet, roll.part, remove, Vec::new());
 
         self.roll = Some(Roll {
             picked: Rc::new(HashSet::new()),
@@ -537,11 +575,14 @@ impl Tracks {
     /// **Make the picked notes harder or softer to have been struck.** This is
     /// the route a menu and a keyboard reach velocity by; the drag is `alt` on
     /// the note itself, and the colour it is drawn in is how it is read back.
-    pub(crate) fn nudge_velocity(&mut self, steps: i32) -> bool {
-        self.send_nudge(Nudge {
-            velocity: steps,
-            ..Nudge::default()
-        })
+    pub(crate) fn nudge_velocity(&mut self, ctx: &Context<Self>, steps: i32) -> bool {
+        self.send_nudge(
+            ctx,
+            Nudge {
+                velocity: steps,
+                ..Nudge::default()
+            },
+        )
     }
 
     /// Pick every note of the take the roll is on.
@@ -689,7 +730,7 @@ impl Tracks {
     /// A drawn note is one step of the grid long, which is the unit the snap
     /// that placed it works in, and is struck as hard as the take's last note
     /// was so that drawing into a part matches what is already there.
-    pub(crate) fn draw_note(&mut self, event: &MouseEvent) -> bool {
+    pub(crate) fn draw_note(&mut self, ctx: &Context<Self>, event: &MouseEvent) -> bool {
         if matches!(self.tool, Tool::Cut) {
             return false;
         }
@@ -751,8 +792,7 @@ impl Tracks {
             picked: Rc::new(HashSet::from([note.key()])),
         });
 
-        self.global
-            .edit_notes(snippet_id, part, Vec::new(), vec![note]);
+        self.send_edit(ctx, snippet_id, part, Vec::new(), vec![note]);
 
         true
     }

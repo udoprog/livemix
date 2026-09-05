@@ -976,6 +976,17 @@ pub struct EditNotesRequest {
     pub add: Vec<Note>,
 }
 
+/// **Whether the edit was taken.** A take still being written, a part that is
+/// not there, and a file that would not read are all refusals, and an editor
+/// that could not tell one from success would leave a gesture drawn that the
+/// desk never made. `taken` is false in every one of those cases and the file
+/// is unchanged.
+#[derive(Debug, Encode, Decode)]
+pub struct EditNotesResponse {
+    #[musli(default)]
+    pub taken: bool,
+}
+
 /// A DCA, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
 pub struct DcaUpdatedEvent {

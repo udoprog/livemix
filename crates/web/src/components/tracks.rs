@@ -787,6 +787,7 @@ pub(crate) enum Msg {
     JoinSelected,
     PartSelected,
     Notes((SnippetId, usize), Option<Vec<api::Note>>),
+    Edited((SnippetId, usize), bool),
     PressNote {
         snippet: SnippetId,
         part: usize,
@@ -2139,7 +2140,8 @@ impl Component for Tracks {
                 self.note_band = self.press_band(snippet, &event);
                 true
             }
-            Msg::DrawNote(event) => self.draw_note(&event),
+            Msg::DrawNote(event) => self.draw_note(ctx, &event),
+            Msg::Edited(key, taken) => !taken && self.edit_refused(ctx, key),
             Msg::PitchWheel {
                 track_id,
                 steps,
@@ -2152,7 +2154,7 @@ impl Component for Tracks {
             }
             Msg::RemoveNotes => {
                 self.menu = None;
-                self.remove_notes()
+                self.remove_notes(ctx)
             }
             Msg::PickAllNotes => {
                 self.menu = None;
@@ -2160,7 +2162,7 @@ impl Component for Tracks {
             }
             Msg::NudgeVelocity(steps) => {
                 self.menu = None;
-                self.nudge_velocity(steps)
+                self.nudge_velocity(ctx, steps)
             }
             Msg::Undo(redo) => {
                 self.global.undo(redo);
@@ -2174,7 +2176,7 @@ impl Component for Tracks {
                 if self.note_drag.is_some() {
                     self.note_band = None;
                     self.note_box = None;
-                    return self.drop_notes();
+                    return self.drop_notes(ctx);
                 }
 
                 if self.note_band.take().is_some() {
