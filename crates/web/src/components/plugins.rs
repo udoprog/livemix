@@ -2,7 +2,7 @@
 //! itself. The chain rail that puts a plugin here lives on the strip itself.
 
 use api::{ChainHost, Direction, Insertion, PluginId, PluginKey, PluginKind, SampleTarget, Style};
-use dsp::{ParamDesc, Setting, Unit, eq, expander, generator, voice};
+use dsp::{ParamDesc, Setting, Unit, eq, expander, generator, pitch, voice};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, Element};
@@ -516,28 +516,35 @@ impl Plugins {
                 let voice = plugin.count_at(voice::VOICE).max(0) as usize;
                 let amount = self.l10n.text(voice_amount(voice));
 
-                // The shift and the character are the same control asked two
-                // ways, so a voice offers whichever of them it reads and never
-                // both.
-                let dialled = voice == voice::PITCH;
+                let controls = plugin.params().iter().enumerate().map(|(index, param)| {
+                    let label = match index {
+                        voice::AMOUNT => amount.to_string(),
+                        _ => label_of(param.key),
+                    };
+
+                    self.control(ctx, plugin, param, label)
+                });
+
+                html! {
+                    <div class="plugin-params">{ for controls }</div>
+                }
+            }
+            PluginKind::Pitch => {
+                // An interval and a frequency shift are two different questions
+                // over the same output, so the shifter offers whichever pair the
+                // mode reads and never all three.
+                let interval = plugin.count_at(pitch::MODE).max(0) as usize == pitch::TWELVE_TET;
 
                 let controls = plugin
                     .params()
                     .iter()
                     .enumerate()
                     .filter(move |(index, _)| match *index {
-                        voice::CENTS => dialled,
-                        voice::AMOUNT => !dialled,
+                        pitch::NOTES | pitch::CENTS => interval,
+                        pitch::SHIFT => !interval,
                         _ => true,
                     })
-                    .map(|(index, param)| {
-                        let label = match index {
-                            voice::AMOUNT => amount.to_string(),
-                            _ => label_of(param.key),
-                        };
-
-                        self.control(ctx, plugin, param, label)
-                    });
+                    .map(|(_, param)| self.control(ctx, plugin, param, label_of(param.key)));
 
                 html! {
                     <div class="plugin-params">{ for controls }</div>

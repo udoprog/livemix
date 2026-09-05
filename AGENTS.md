@@ -357,6 +357,38 @@ it did before the control existed. It is filtered per channel *before* the
 stereo fold, because the fold rectifies and a filter after it would be a filter
 on the envelope rather than on the signal that made it.
 
+### Two plugins shift pitch, and one of them shifts frequency
+
+`plugins/shift.rs` is the delay-line shifter and the period search that locks its
+window, and both the voice changer and the pitch shifter run on it. The shifter
+used to be a *voice* — `voice::PITCH`, with a `cents` control the editor showed
+and hid by which voice was picked, which is a second plugin wearing the first
+one's face. It is `PluginKind::Pitch` now, and the voice changer has neither.
+
+**An interval and a frequency shift are not the same operation.** `12-TET`
+multiplies every partial by one ratio, which is the delay line; `Frequency`
+*adds* the same hertz to every partial, which takes them off the harmonic series
+and is a different construction — a pair of all-pass chains standing a quarter
+cycle apart, mixed against a quadrature oscillator. Two modes over one output,
+so the editor offers whichever pair the mode reads.
+
+**The eight all-pass coefficients were found by search and are checked by
+measurement**, not by reading them. Where the two chains are not a quarter cycle
+apart the unwanted sideband survives, and a frequency shifter leaking its mirror
+image is a ring modulator. `the_analytic_pair_is_equal_and_square` and
+`the_two_chains_stand_ninety_degrees_apart` are what say the numbers are worth
+anything; a set recalled from somewhere and pasted in measured 13 degrees out.
+
+**A plugin that swaps between two signal paths reads which path per sample.**
+Both of these dip the wet path to silence, adopt the other path and rise again,
+and the adoption happens *inside* a block. A path latched once at the top of
+`process` runs the old one for the rest of that block and the new one from the
+next, which is a splice at the block boundary — exactly what the dip exists to
+avoid, and it is worth about a quarter of full scale. What may be latched per
+block is the expensive part, the period search; the window it produces is
+answered whatever the path, because the other one may be taken up before the
+block ends.
+
 ### Keys and taps
 
 - A **key** (`api::PluginKey`, one row per *input*) says which strip that input

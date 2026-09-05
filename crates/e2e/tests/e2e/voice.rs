@@ -21,9 +21,6 @@ const OPTION: &str = "[data-test='select-option']";
 /// the thing under test and cannot also be the handle.
 const AMOUNT: &str = ".plugin-param[title^='amount']";
 
-/// The shift the one dialled voice takes instead of that control.
-const CENTS: &str = ".plugin-param[title^='cents']";
-
 async fn add_input(driver: &mut TestDriver) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;
     driver.find_one_by(ADD_INPUT).await?.click().await?;
@@ -79,7 +76,7 @@ pub async fn a_voice_is_chosen_and_renames_its_control(
     );
 
     driver.find_one_by(PICK_VOICE).await?.click().await?;
-    driver.wait_count(OPTION, 8).await?;
+    driver.wait_count(OPTION, 7).await?;
 
     driver
         .find_one_by_xpath("//*[@data-test='select-option'][.='Radio']")
@@ -93,19 +90,6 @@ pub async fn a_voice_is_chosen_and_renames_its_control(
         })
         .await?;
 
-
-
-    // Pitch is the one voice you dial rather than pick, so it trades the
-    // character control for a shift in cents.
-    driver.find_one_by(PICK_VOICE).await?.click().await?;
-    driver
-        .find_one_by_xpath("//*[@data-test='select-option'][.='Pitch']")
-        .await?
-        .click()
-        .await?;
-
-    driver.wait_count(CENTS, 1).await?;
-    driver.wait_count(AMOUNT, 0).await?;
     driver.snapshot("plugin-voice").await?;
 
     Ok(())

@@ -12,43 +12,23 @@ use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::biquad::{Biquad, Coeffs, Pass};
 use dsp::descriptor::voice as param;
 
-use super::delay_line::MAX_RATE;
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting, setting_i64};
-
-/// The window a pitch shifter aims for. Long enough that a voice keeps its
-/// body, short enough that the doubling it makes reads as character rather than
-/// as an echo -- and only ever *aimed* for, because what the window is actually
-/// set to is the nearest whole number of periods to it. See [`Pitch`].
-const WINDOW_MS: f32 = 40.0;
+use super::delay_line::memory_for;
+use super::shift::Shift;
+use super::{
+    Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, lerp, setting, setting_i64, swap_step,
+};
 
 /// The longest delay the flanger sweeps to.
 const FLANGE_MS: f32 = 12.0;
-
-/// How long the wet path takes to fall to silence and come back when the voice
-/// is changed. Long enough not to click, short enough to feel like a switch.
-const SWAP_MS: f32 = 12.0;
 
 /// How many all-pass stages the phaser sweeps. Four is the usual number: enough
 /// notches to be heard as movement rather than as a filter.
 const PHASER_STAGES: usize = 4;
 
-/// How fast the shifter's window glides to a new lock, per sample. The reference
-/// uses the same figure; it covers most of a move in about ten milliseconds,
-/// which is quick enough to follow a voice and slow enough not to splice.
-const WINDOW_GLIDE: f32 = 0.002;
-
-/// Samples of memory for a per-sample ring buffer holding `ms` at the fastest
-/// rate the mixer runs at. Sized once so that neither a voice nor a rate change
-/// can allocate on the audio thread.
-fn memory_for(ms: f32) -> usize {
-    ((MAX_RATE * (ms / 1000.0)).ceil() as usize).max(1)
-}
-
 /// Everything decoded from the voice changer's parameters.
 #[derive(Debug, Clone, Copy)]
 struct Config {
     voice: usize,
-    cents: f32,
     amount: f32,
     mix: f32,
     gain: f32,
@@ -58,7 +38,6 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             voice: param::CHIPMUNK,
-            cents: 0.0,
             amount: 0.5,
             mix: 1.0,
             gain: 1.0,
@@ -66,371 +45,11 @@ impl Default for Config {
     }
 }
 
-/// `a` at nothing, `b` at everything.
-#[inline]
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
 /// A soft clip that costs a divide rather than a transcendental, which is what a
 /// drive on the audio thread is worth.
 #[inline]
 fn saturate(sample: f32) -> f32 {
     sample / (1.0 + sample.abs())
-}
-
-/// How far the pitch search is decimated before it correlates. A period is
-/// hundreds of samples where a lag search is quadratic in the range, and no
-/// voice has a fundamental anywhere near the eighth of the rate this leaves.
-const DECIMATE: usize = 8;
-
-/// The decimated history the search runs over, which has to hold two of the
-/// longest period it looks for.
-const HISTORY: usize = 256;
-
-/// The slowest and fastest a voice is looked for.
-const MIN_HZ: f32 = 70.0;
-const MAX_HZ: f32 = 1000.0;
-
-/// Below this the input is taken as silence and the last period kept, because a
-/// window that falls back to a fixed length is the artefact this exists to
-/// avoid.
-const QUIET: f32 = 1e-4;
-
-/// The full-rate history the refinement reads, which has to hold the longest
-/// period it looks for and the support it correlates over on top.
-const FULL: usize = 2048;
-
-/// How many samples each full-rate correlation runs over. Fixed for every lag,
-/// because a support that shrank with the lag would tilt the parabola drawn
-/// through the answer -- which is the whole point of the refinement.
-const SUPPORT: usize = 512;
-
-/// **The period the shifter locks its window to.**
-///
-/// A two-tap shifter crossfades between reads half a window apart, and those two
-/// reads only line up where the window is a whole number of periods of what is
-/// going through it. Anywhere else they comb, and the comb sweeps -- which is
-/// heard as the shift being dirty rather than as a filter. Measured on a 234 Hz
-/// tone shifted by 1.6: a fixed 40 ms window buries the answer under five times
-/// its own energy in sidebands, and a window of whole periods leaves none at
-/// all.
-///
-/// **It does not need to find the fundamental**, only *a* period: twice the
-/// period is still a whole number of them, so the octave errors autocorrelation
-/// is prone to cost nothing here. What it does need is to be right to about half
-/// a percent, which is what the parabola through the peak buys.
-struct Pitch {
-    history: [f32; HISTORY],
-    write: usize,
-    full: [f32; FULL],
-    full_write: usize,
-    low: f32,
-    countdown: usize,
-    /// The period in samples at the full rate, or zero until one is found.
-    period: f32,
-}
-
-impl Pitch {
-    fn new() -> Self {
-        Self {
-            history: [0.0; HISTORY],
-            write: 0,
-            full: [0.0; FULL],
-            full_write: 0,
-            low: 0.0,
-            countdown: 0,
-            period: 0.0,
-        }
-    }
-
-    fn clear(&mut self) {
-        self.history = [0.0; HISTORY];
-        self.write = 0;
-        self.full = [0.0; FULL];
-        self.full_write = 0;
-        self.low = 0.0;
-        self.countdown = 0;
-        self.period = 0.0;
-    }
-
-    /// Take one sample in at the full rate, keeping every `DECIMATE`th under a
-    /// one-pole that stands in for the anti-alias filter a decimation wants.
-    #[inline]
-    fn feed(&mut self, sample: f32) {
-        self.full[self.full_write] = sample;
-        self.full_write = (self.full_write + 1) % FULL;
-
-        self.low += (sample - self.low) * 0.35;
-
-        if self.countdown > 0 {
-            self.countdown -= 1;
-            return;
-        }
-
-        self.countdown = DECIMATE - 1;
-        self.history[self.write] = self.low;
-        self.write = (self.write + 1) % HISTORY;
-    }
-
-    /// Search the history for the period, and keep it where nothing is found.
-    /// Run once a block rather than once a sample: a voice does not change pitch
-    /// within a buffer, and the search is the expensive part of this plugin.
-    fn search(&mut self, rate: f32) {
-        if rate <= 0.0 {
-            return;
-        }
-
-        // Oldest first, so that a lag is a plain offset.
-        let mut window = [0.0f32; HISTORY];
-
-        for (index, slot) in window.iter_mut().enumerate() {
-            *slot = self.history[(self.write + index) % HISTORY];
-        }
-
-        let energy: f32 = window.iter().map(|s| s * s).sum();
-
-        if energy < QUIET {
-            return;
-        }
-
-        let decimated = rate / DECIMATE as f32;
-        let min_lag = ((decimated / MAX_HZ).ceil() as usize).max(2);
-        let max_lag = ((decimated / MIN_HZ).floor() as usize).min(HISTORY / 2 - 2);
-
-        if min_lag >= max_lag {
-            return;
-        }
-
-        let correlate = |lag: usize| -> f32 {
-            let len = HISTORY - lag;
-            let mut sum = 0.0;
-            let mut here = 0.0;
-            let mut there = 0.0;
-
-            for index in 0..len {
-                let a = window[index];
-                let b = window[index + lag];
-                sum += a * b;
-                here += a * a;
-                there += b * b;
-            }
-
-            let norm = (here * there).sqrt();
-
-            if norm > 0.0 { sum / norm } else { 0.0 }
-        };
-
-        let mut best = min_lag;
-        let mut best_score = f32::MIN;
-
-        for lag in min_lag..=max_lag {
-            let score = correlate(lag);
-
-            if score > best_score {
-                best_score = score;
-                best = lag;
-            }
-        }
-
-        // Nothing periodic enough to lock to; what is there is kept.
-        if best_score < 0.5 {
-            return;
-        }
-
-        self.refine(best * DECIMATE);
-    }
-
-    /// **Turn a coarse lag into one worth locking a window to.** The decimated
-    /// search says roughly where the period is; a whole-lag answer there is
-    /// eight samples wide, which on a voice is several percent and well past
-    /// what the window can absorb. So the neighbourhood is walked again at the
-    /// full rate, over a support that does not change with the lag, and a
-    /// parabola drawn through the best three.
-    fn refine(&mut self, coarse: usize) {
-        let base = FULL - SUPPORT;
-
-        let correlate = |lag: usize| -> f32 {
-            if lag == 0 || lag > base {
-                return 0.0;
-            }
-
-            let mut sum = 0.0;
-            let mut here = 0.0;
-            let mut there = 0.0;
-
-            for index in 0..SUPPORT {
-                // Oldest first, so a lag is a plain offset back from the write
-                // head rather than a wrap to reason about twice.
-                let a = self.full[(self.full_write + base + index) % FULL];
-                let b = self.full[(self.full_write + base + index - lag) % FULL];
-                sum += a * b;
-                here += a * a;
-                there += b * b;
-            }
-
-            let norm = (here * there).sqrt();
-
-            if norm > 0.0 { sum / norm } else { 0.0 }
-        };
-
-        let low = coarse.saturating_sub(DECIMATE).max(1);
-        let high = (coarse + DECIMATE).min(base - 1);
-
-        if low >= high {
-            return;
-        }
-
-        let mut best = low;
-        let mut best_score = f32::MIN;
-
-        for lag in low..=high {
-            let score = correlate(lag);
-
-            if score > best_score {
-                best_score = score;
-                best = lag;
-            }
-        }
-
-        if best <= 1 || best + 1 > base {
-            return;
-        }
-
-        let (before, after) = (correlate(best - 1), correlate(best + 1));
-        let divisor = before - 2.0 * best_score + after;
-
-        let offset = if divisor.abs() > 1e-9 {
-            (0.5 * (before - after) / divisor).clamp(-0.5, 0.5)
-        } else {
-            0.0
-        };
-
-        self.period = best as f32 + offset;
-    }
-}
-
-/// **A pitch shifter, as a delay line read at a phase that moves.** Two taps a
-/// half-window apart, each under a triangle envelope, so that the read wrapping
-/// past the write is crossfaded rather than heard. The artefacts are the
-/// well-known ones for this construction and are part of the character.
-struct Shifter {
-    buffer: Vec<f32>,
-    write: usize,
-    phase: f32,
-    /// The window in use, which glides toward what the lock asks for rather
-    /// than stepping to it: a window that jumped would splice the two reads.
-    window: f32,
-}
-
-impl Shifter {
-    fn new() -> Self {
-        Self {
-            buffer: vec![0.0; memory_for(WINDOW_MS) * 2],
-            write: 0,
-            phase: 0.0,
-            window: 0.0,
-        }
-    }
-
-    fn clear(&mut self) {
-        self.buffer.fill(0.0);
-        self.write = 0;
-        self.phase = 0.0;
-        self.window = 0.0;
-    }
-
-    /// One sample in, one out, at `ratio` times the pitch. `wanted` is the
-    /// window the lock asks for, in samples; it never exceeds half the buffer,
-    /// which is what keeps the read behind the write.
-    fn process(&mut self, input: f32, ratio: f32, wanted: f32) -> f32 {
-        let len = self.buffer.len();
-
-        if len == 0 || wanted < 1.0 {
-            return input;
-        }
-
-        if self.window <= 0.0 {
-            self.window = wanted;
-        } else {
-            self.window += (wanted - self.window) * WINDOW_GLIDE;
-        }
-
-        let window = self.window;
-
-        if let Some(slot) = self.buffer.get_mut(self.write) {
-            *slot = input;
-        }
-
-        self.phase += 1.0 - ratio;
-
-        if self.phase >= window {
-            self.phase -= window;
-        }
-
-        if self.phase < 0.0 {
-            self.phase += window;
-        }
-
-        let first = self.phase;
-        let mut second = self.phase + window * 0.5;
-
-        if second >= window {
-            second -= window;
-        }
-
-        let out = self.read(first) * envelope(first, window)
-            + self.read(second) * envelope(second, window);
-
-        self.write = (self.write + 1) % len;
-        out
-    }
-
-    /// The sample `delay` behind the write head, interpolated between the two
-    /// it falls between.
-    fn read(&self, delay: f32) -> f32 {
-        let len = self.buffer.len();
-
-        if len == 0 {
-            return 0.0;
-        }
-
-        let mut at = self.write as f32 - delay;
-        let span = len as f32;
-
-        while at < 0.0 {
-            at += span;
-        }
-
-        while at >= span {
-            at -= span;
-        }
-
-        let index = at.floor() as usize;
-        let fraction = at - index as f32;
-
-        let first = self.buffer.get(index).copied().unwrap_or(0.0);
-        let second = self.buffer.get((index + 1) % len).copied().unwrap_or(0.0);
-
-        first + fraction * (second - first)
-    }
-}
-
-/// The triangle one tap fades under, so that two taps a half-window apart sum
-/// to unity wherever they are read.
-#[inline]
-fn envelope(phase: f32, window: f32) -> f32 {
-    let half = window * 0.5;
-
-    if half <= 0.0 {
-        return 0.0;
-    }
-
-    if phase < half {
-        phase / half
-    } else {
-        1.0 - (phase - half) / half
-    }
 }
 
 /// A modulated short delay with feedback, which is a flanger.
@@ -521,7 +140,6 @@ fn allpass_coeff(freq: f32, rate: f32) -> f32 {
 /// Everything one channel carries, since a voice is a filter state and two
 /// channels cannot share one.
 struct Channel {
-    shifter: Shifter,
     flange: Flange,
     stages: [AllPass; PHASER_STAGES],
     feedback: f32,
@@ -532,7 +150,6 @@ struct Channel {
 impl Channel {
     fn new() -> Self {
         Self {
-            shifter: Shifter::new(),
             flange: Flange::new(),
             stages: [AllPass::default(); PHASER_STAGES],
             feedback: 0.0,
@@ -542,7 +159,6 @@ impl Channel {
     }
 
     fn clear(&mut self) {
-        self.shifter.clear();
         self.flange.clear();
 
         for stage in &mut self.stages {
@@ -573,9 +189,10 @@ pub(crate) struct Voice {
     playing: usize,
     swap: Swap,
     fade: f32,
-    /// One period for the whole plugin: what is going through is one voice, and
-    /// the side it arrives on does not change its pitch.
-    pitch: Pitch,
+    /// The shifter three of the voices are built on, which finds one period for
+    /// the whole plugin: what is going through is one voice, and the side it
+    /// arrives on does not change its pitch.
+    shift: Shift,
     channels: [Channel; MAX_CHANNELS],
     carrier: f32,
     sweep: f32,
@@ -592,7 +209,7 @@ impl Default for Voice {
             playing: config.voice,
             swap: Swap::Settled,
             fade: 1.0,
-            pitch: Pitch::new(),
+            shift: Shift::default(),
             channels: std::array::from_fn(|_| Channel::new()),
             carrier: 0.0,
             sweep: 0.0,
@@ -611,9 +228,6 @@ impl Voice {
             param::CHIPMUNK => lerp(1.2, 2.0, amount),
             param::GIANT => lerp(1.0, 0.5, amount),
             param::DEMON => lerp(0.9, 0.65, amount),
-            // A hundred cents is a semitone and twelve hundred an octave, which
-            // is what makes this the one voice you dial rather than pick.
-            param::PITCH => (self.config.cents / 1200.0).exp2(),
             _ => 1.0,
         }
     }
@@ -636,17 +250,24 @@ impl Voice {
         let amount = self.config.amount;
         let ratio = self.ratio();
 
+        // Taken before the channel's own state, because the shifter is the one
+        // thing here that is not per channel: it finds a single period for the
+        // whole plugin, and the two borrows cannot be held at once.
+        let shifted = if param::shifts(voice) {
+            self.shift.process(channel, dry, ratio, window)
+        } else {
+            dry
+        };
+
         let Some(state) = self.channels.get_mut(channel) else {
             return dry;
         };
 
         match voice {
-            param::CHIPMUNK | param::GIANT | param::PITCH => {
-                state.shifter.process(dry, ratio, window)
-            }
+            param::CHIPMUNK | param::GIANT => shifted,
             // The growl is the beating between the shifted voice and the one
             // that made it, which is why this blends where the others replace.
-            param::DEMON => state.shifter.process(dry, ratio, window) * 0.65 + dry * 0.35,
+            param::DEMON => shifted * 0.65 + dry * 0.35,
             // A ring modulator rather than the reference's four-band vocoder,
             // whose own author recorded that it does not sound good. This is the
             // robot everybody knows, and it is one multiply.
@@ -709,7 +330,6 @@ impl Plugin for Voice {
 
         self.config = Config {
             voice,
-            cents: get(param::CENTS),
             amount: (get(param::AMOUNT) * 0.01).clamp(0.0, 1.0),
             mix: (get(param::MIX) * 0.01).clamp(0.0, 1.0),
             gain: dsp::from_db(get(param::OUTPUT_GAIN)),
@@ -736,38 +356,16 @@ impl Plugin for Voice {
             return;
         }
 
-        let aim = (rate * (WINDOW_MS / 1000.0)).max(1.0);
-        let shifting = param::shifts(self.playing);
-
         // The search is the expensive part, so it runs once a block rather than
-        // once a sample: a voice does not change pitch inside one buffer.
-        if shifting {
-            self.pitch.search(rate);
+        // once a sample, and only for a voice that reads it. The window is
+        // answered whatever the voice is, because a swap can take up a shifting
+        // voice part-way through this block.
+        if param::shifts(self.playing) {
+            self.shift.search(rate);
         }
 
-        let longest = self
-            .channels
-            .first()
-            .map_or(aim, |c| (c.shifter.buffer.len() as f32 * 0.5) - 1.0)
-            .max(1.0);
-
-        // **An even number of periods, never an odd one.** The two reads sit
-        // half a window apart, so the half has to be a whole number of periods
-        // too or they land antiphase and cancel. Measured on a 234 Hz tone
-        // shifted by 1.6: two, four, eight and ten periods leave no sidebands
-        // at all, where three, five, nine and eleven bury the answer under
-        // between nine and sixty thousand times its own energy.
-        //
-        // It also makes the octave errors autocorrelation is prone to harmless:
-        // an even count of a period that is really three of them is still even.
-        let window = match self.pitch.period {
-            period if period >= 1.0 => {
-                let pairs = (aim / (period * 2.0)).round().max(1.0);
-                (period * 2.0 * pairs).min(longest)
-            }
-            _ => aim,
-        };
-        let step = 1.0 / (rate * (SWAP_MS / 1000.0)).max(1.0);
+        let window = self.shift.window(rate);
+        let step = swap_step(rate);
 
         let dry_start = self.applied_dry;
         let dry_end = 1.0 - self.config.mix;
@@ -812,6 +410,7 @@ impl Plugin for Voice {
                         self.fade = 0.0;
                         self.playing = voice;
                         self.swap = Swap::Rising;
+                        self.shift.clear_lines();
 
                         for channel in &mut self.channels {
                             channel.clear();
@@ -840,7 +439,7 @@ impl Plugin for Voice {
                 input_peak = input_peak.max(dry.abs());
 
                 if channel == 0 {
-                    self.pitch.feed(dry);
+                    self.shift.feed(dry);
                 }
 
                 let wet = self.voice_sample(At {
@@ -875,7 +474,7 @@ impl Plugin for Voice {
             channel.clear();
         }
 
-        self.pitch.clear();
+        self.shift.clear();
 
         self.carrier = 0.0;
         self.sweep = 0.0;
@@ -980,43 +579,6 @@ mod tests {
         ((re * re + im * im).sqrt() / n as f64) as f32
     }
 
-    /// **Cents are cents.** Twelve hundred of them is an octave and seven
-    /// hundred a fifth, and the partial has to land on the bin that says so
-    /// rather than merely somewhere higher.
-    #[test]
-    fn a_shift_in_cents_lands_where_the_cents_say() {
-        const N: usize = 8192;
-
-        // Bin 24 at 48 kHz over 8192 samples. An octave up is bin 48 and a
-        // fifth up is bin 36, both whole bins, so neither leaks.
-        let hz = RATE * 24.0 / N as f32;
-
-        for (cents, expected) in [(1200.0f32, 48usize), (701.955, 36), (-1200.0, 12)] {
-            let mut plugin =
-                configured(&[(param::VOICE, param::PITCH as f32), (param::CENTS, cents)]);
-
-            let source = tone(hz, N * 14);
-            let mut blocks = source.chunks(N);
-
-            for chunk in blocks.by_ref().take(12) {
-                let mut warm = chunk.to_vec();
-                run(&mut plugin, &mut warm);
-            }
-
-            let mut block = blocks.next().unwrap().to_vec();
-            run(&mut plugin, &mut block);
-
-            let peak = (1..300)
-                .max_by(|a, b| bin(&block, *a).partial_cmp(&bin(&block, *b)).unwrap())
-                .unwrap();
-
-            assert_eq!(
-                peak, expected,
-                "{cents:+} cents put the tone on bin {peak}, not {expected}"
-            );
-        }
-    }
-
     /// **A shifted tone is a tone, not a smear.**
     ///
     /// The two reads of a two-tap shifter sit half a window apart, and line up
@@ -1026,7 +588,7 @@ mod tests {
     /// partial the shift asks for. Before the window was locked to the pitch
     /// that was 4.8 times the partial's own energy; an *odd* number of periods
     /// is worse than no lock at all. So this guards the arithmetic in
-    /// `Voice::process` that keeps the count even.
+    /// `Shift::window` that keeps the count even.
     #[test]
     fn a_shifted_tone_puts_its_energy_where_the_shift_says() {
         const N: usize = 8192;
@@ -1174,9 +736,10 @@ mod tests {
         let mut plugin = configured(&[]);
 
         let shifters: Vec<_> = plugin
+            .shift
             .channels
             .iter()
-            .map(|c| (c.shifter.buffer.capacity(), c.shifter.buffer.as_ptr()))
+            .map(|c| (c.buffer.capacity(), c.buffer.as_ptr()))
             .collect();
 
         let flanges: Vec<_> = plugin
@@ -1194,15 +757,15 @@ mod tests {
             }
         }
 
-        for (index, channel) in plugin.channels.iter().enumerate() {
+        for (index, channel) in plugin.shift.channels.iter().enumerate() {
             assert_eq!(
-                (
-                    channel.shifter.buffer.capacity(),
-                    channel.shifter.buffer.as_ptr()
-                ),
+                (channel.buffer.capacity(), channel.buffer.as_ptr()),
                 shifters[index],
                 "a shifter reallocated"
             );
+        }
+
+        for (index, channel) in plugin.channels.iter().enumerate() {
             assert_eq!(
                 (
                     channel.flange.buffer.capacity(),

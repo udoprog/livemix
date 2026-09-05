@@ -451,6 +451,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Align => &ALIGN,
         PluginKind::Delay => &DELAY,
         PluginKind::Voice => &VOICE,
+        PluginKind::Pitch => &PITCH,
     }
 }
 
@@ -842,7 +843,6 @@ pub mod voice {
         "Radio",
         "Underwater",
         "Alien",
-        "Pitch",
     ];
 
     pub const CHIPMUNK: usize = 0;
@@ -852,25 +852,20 @@ pub mod voice {
     pub const RADIO: usize = 4;
     pub const UNDERWATER: usize = 5;
     pub const ALIEN: usize = 6;
-    pub const PITCH: usize = 7;
-
-    /// The widest shift the control's travel reaches, an octave either way.
-    pub const MAX_CENTS: f32 = 1200.0;
 
     /// Whether a voice is made by shifting pitch, and so wants the window
     /// locked to what is going through it.
     #[inline]
     pub fn shifts(voice: usize) -> bool {
-        matches!(voice, CHIPMUNK | GIANT | DEMON | PITCH)
+        matches!(voice, CHIPMUNK | GIANT | DEMON)
     }
 
     pub const VOICE: usize = 0;
-    pub const CENTS: usize = 1;
-    pub const AMOUNT: usize = 2;
-    pub const MIX: usize = 3;
-    pub const OUTPUT_GAIN: usize = 4;
+    pub const AMOUNT: usize = 1;
+    pub const MIX: usize = 2;
+    pub const OUTPUT_GAIN: usize = 3;
 
-    pub const PARAMS: usize = 5;
+    pub const PARAMS: usize = 4;
 }
 
 // `amount` is one control that every voice reads differently -- the size of the
@@ -881,13 +876,6 @@ pub mod voice {
 // the range means.
 static VOICE_PARAMS: &[ParamDesc] = &[
     ParamDesc::choice("voice", voice::VOICES, voice::CHIPMUNK),
-    ParamDesc::new(
-        "cents",
-        -voice::MAX_CENTS,
-        voice::MAX_CENTS,
-        0.0,
-        Unit::Cents,
-    ),
     ParamDesc::percent("amount", 50.0),
     ParamDesc::percent("mix", 100.0),
     ParamDesc::db("output.gain", -24.0, 24.0, 0.0),
@@ -898,6 +886,82 @@ static VOICE: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: VOICE_PARAMS,
+};
+
+/// Parameter indices and layout for the pitch shifter.
+pub mod pitch {
+    /// **The two things "shift the pitch" can mean**, which are different
+    /// enough that one control cannot say both.
+    ///
+    /// A shift in [`TWELVE_TET`] multiplies every partial by the same ratio, so
+    /// a voice stays a voice an interval away: that is the musical answer, and
+    /// it is dialled the way an interval is spelled, in notes and cents of
+    /// twelve-tone equal temperament. A shift in [`FREQUENCY`] *adds* the same
+    /// number of hertz to every partial instead, which pulls them off the
+    /// harmonic series they were on -- inharmonic by construction, and the
+    /// reason a frequency shifter sounds like metal rather than like a singer.
+    pub static MODES: &[&str] = &["12-TET", "Frequency"];
+
+    pub const TWELVE_TET: usize = 0;
+    pub const FREQUENCY: usize = 1;
+
+    /// How far the interval reaches, an octave either way, and the fine control
+    /// beside it: a hundred cents is one note, so the two together cover every
+    /// interval in the range without either of them being unusable.
+    pub const MAX_NOTES: i64 = 12;
+    pub const MAX_CENTS: f32 = 100.0;
+
+    /// How far a pure frequency shift reaches, either way.
+    pub const MAX_SHIFT_HZ: f32 = 1000.0;
+
+    /// **The ratio an interval asks for**, which is the one number the shifter
+    /// is handed however the two controls above were left.
+    #[inline]
+    pub fn ratio_of(notes: i64, cents: f32) -> f32 {
+        ((notes as f32 + cents / 100.0) / 12.0).exp2()
+    }
+
+    pub const MODE: usize = 0;
+    pub const NOTES: usize = 1;
+    pub const CENTS: usize = 2;
+    pub const SHIFT: usize = 3;
+    pub const MIX: usize = 4;
+    pub const OUTPUT_GAIN: usize = 5;
+
+    pub const PARAMS: usize = 6;
+}
+
+// A shift you dial rather than pick. The voice changer next door shifts too,
+// but it does so by preset -- a different question asked of the same
+// machinery. `notes` and `cents` are read only in `12-TET` and `shift` only in
+// `Frequency`, so the editor offers whichever pair the mode reads and never
+// all three.
+static PITCH_PARAMS: &[ParamDesc] = &[
+    ParamDesc::choice("mode", pitch::MODES, pitch::TWELVE_TET),
+    ParamDesc::whole("notes", -pitch::MAX_NOTES, pitch::MAX_NOTES, 0, Unit::Count),
+    ParamDesc::new(
+        "cents",
+        -pitch::MAX_CENTS,
+        pitch::MAX_CENTS,
+        0.0,
+        Unit::Cents,
+    ),
+    ParamDesc::new(
+        "shift",
+        -pitch::MAX_SHIFT_HZ,
+        pitch::MAX_SHIFT_HZ,
+        0.0,
+        Unit::Hz,
+    ),
+    ParamDesc::percent("mix", 100.0),
+    ParamDesc::db("output.gain", -24.0, 24.0, 0.0),
+];
+
+static PITCH: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Pitch,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
+    params: PITCH_PARAMS,
 };
 
 /// Parameter indices and layout for the peak limiter.
@@ -1001,7 +1065,7 @@ mod tests {
 
     use super::{
         MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Range, Unit, align, compressor, delay, descriptor, eq,
-        expander, generator, limiter, reverb,
+        expander, generator, limiter, pitch, reverb, voice,
     };
 
     #[test]
@@ -1026,6 +1090,42 @@ mod tests {
         );
         assert_eq!(descriptor(PluginKind::Align).params.len(), align::PARAMS);
         assert_eq!(descriptor(PluginKind::Delay).params.len(), delay::PARAMS);
+        assert_eq!(descriptor(PluginKind::Voice).params.len(), voice::PARAMS);
+        assert_eq!(descriptor(PluginKind::Pitch).params.len(), pitch::PARAMS);
+    }
+
+    /// **The shift is dialled on the pitch shifter and nowhere else.** It used
+    /// to be a voice, and the editor showed or hid `cents` by which voice was
+    /// picked -- a second plugin wearing the first one's face. A `cents` back on
+    /// the voice changer is that arrangement coming back.
+    #[test]
+    fn a_shift_in_cents_belongs_to_the_pitch_shifter() {
+        let voice = descriptor(PluginKind::Voice);
+        assert!(!voice.params.iter().any(|param| param.key == "cents"));
+        assert!(!voice::VOICES.contains(&"Pitch"));
+
+        let param = descriptor(PluginKind::Pitch).params[pitch::CENTS];
+        assert_eq!(param.key, "cents");
+        assert_eq!(param.unit, Unit::Cents);
+    }
+
+    /// **An interval is the same interval however it is spelled.** `ratio_of` is
+    /// what the audio thread is handed, and the editor's reading has to be the
+    /// same call rather than the same arithmetic written out again.
+    #[test]
+    fn notes_and_cents_are_one_interval() {
+        // An octave, a fifth, and an octave down: the three that have exact
+        // names, so a rounding that crept in would show here first.
+        assert!((pitch::ratio_of(12, 0.0) - 2.0).abs() < 1e-5);
+        assert!((pitch::ratio_of(-12, 0.0) - 0.5).abs() < 1e-5);
+        assert!((pitch::ratio_of(7, 1.955) - 1.5).abs() < 1e-4);
+
+        // The cents are a hundredth of a note apiece, so a hundred of them is
+        // the note above and the two controls do not disagree at the seam.
+        assert!((pitch::ratio_of(3, 100.0) - pitch::ratio_of(4, 0.0)).abs() < 1e-6);
+
+        let param = descriptor(PluginKind::Pitch).params[pitch::MODE];
+        assert_eq!(param.unit, Unit::Choice(pitch::MODES));
     }
 
     #[test]

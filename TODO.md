@@ -36,6 +36,32 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
+### Plugins
+
+- [ ] **A plugin cannot be named.** Asked for by the user 2026-09-05: a chain
+  slot wears `kind.tag()`, so two compressors on one strip are the same three
+  letters twice and nothing says which is which. A name on the plugin row, on
+  the protocol and in the editor, worn by the slot on the mixer strip and
+  falling back to the tag where nothing has been typed. Lead.
+
+- [ ] **A plugin is as wide as the strip it stands in, and cannot be told
+  otherwise.** Asked for by the user 2026-09-05: a plugin should follow the
+  strip's MONO/stereo configuration *by default* and be able to be given a width
+  of its own, with every connection into and out of it routed channel by
+  channel. Today the plugin works the strip's own block in place, so its width
+  is the strip's and nothing crosses between two widths. Lead.
+
+  - [ ] `api::PluginWidth`: follow the host, or a fixed count.
+  - [ ] `ChainPorts` carries a `ChannelMap` per port per side.
+  - [ ] The audio thread runs a plugin in a scratch of its own width, and maps
+        the chain in and out of it.
+  - [ ] Stored, on the protocol, and on the server's state.
+  - [ ] **The chain stands on the routing matrix**, one line per axis at the
+        strip's width, opening out per channel like any other end — the user's
+        own instruction, so that "in chain" is wired where everything else is.
+  - [ ] The plugin editor grows a **routing section**: the width option, and
+        every port with how its connection is mapped.
+
 ### Routing
 
 - [ ] **A plugin's output can only be tapped into an output port.** Reported by

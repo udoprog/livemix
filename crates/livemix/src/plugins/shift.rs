@@ -1,0 +1,462 @@
+//! Shifting the pitch of a signal, which two plugins are built on: the pitch
+//! shifter, where the shift is the whole plugin and is dialled in cents, and the
+//! voice changer, where it is one of the things a preset is made of.
+
+use api::MAX_CHANNELS;
+
+use super::delay_line::memory_for;
+
+/// The window a pitch shifter aims for. Long enough that a voice keeps its
+/// body, short enough that the doubling it makes reads as character rather than
+/// as an echo -- and only ever *aimed* for, because what the window is actually
+/// set to is the nearest whole number of periods to it. See [`Pitch`].
+const WINDOW_MS: f32 = 40.0;
+
+/// How fast the shifter's window glides to a new lock, per sample. The reference
+/// uses the same figure; it covers most of a move in about ten milliseconds,
+/// which is quick enough to follow a voice and slow enough not to splice.
+const WINDOW_GLIDE: f32 = 0.002;
+
+/// How far the pitch search is decimated before it correlates. A period is
+/// hundreds of samples where a lag search is quadratic in the range, and no
+/// voice has a fundamental anywhere near the eighth of the rate this leaves.
+const DECIMATE: usize = 8;
+
+/// The decimated history the search runs over, which has to hold two of the
+/// longest period it looks for.
+const HISTORY: usize = 256;
+
+/// The slowest and fastest a voice is looked for.
+const MIN_HZ: f32 = 70.0;
+const MAX_HZ: f32 = 1000.0;
+
+/// Below this the input is taken as silence and the last period kept, because a
+/// window that falls back to a fixed length is the artefact this exists to
+/// avoid.
+const QUIET: f32 = 1e-4;
+
+/// The full-rate history the refinement reads, which has to hold the longest
+/// period it looks for and the support it correlates over on top.
+const FULL: usize = 2048;
+
+/// How many samples each full-rate correlation runs over. Fixed for every lag,
+/// because a support that shrank with the lag would tilt the parabola drawn
+/// through the answer -- which is the whole point of the refinement.
+const SUPPORT: usize = 512;
+
+/// **The period the shifter locks its window to.**
+///
+/// A two-tap shifter crossfades between reads half a window apart, and those two
+/// reads only line up where the window is a whole number of periods of what is
+/// going through it. Anywhere else they comb, and the comb sweeps -- which is
+/// heard as the shift being dirty rather than as a filter. Measured on a 234 Hz
+/// tone shifted by 1.6: a fixed 40 ms window buries the answer under five times
+/// its own energy in sidebands, and a window of whole periods leaves none at
+/// all.
+///
+/// **It does not need to find the fundamental**, only *a* period: twice the
+/// period is still a whole number of them, so the octave errors autocorrelation
+/// is prone to cost nothing here. What it does need is to be right to about half
+/// a percent, which is what the parabola through the peak buys.
+struct Pitch {
+    history: [f32; HISTORY],
+    write: usize,
+    full: [f32; FULL],
+    full_write: usize,
+    low: f32,
+    countdown: usize,
+    /// The period in samples at the full rate, or zero until one is found.
+    period: f32,
+}
+
+impl Pitch {
+    fn new() -> Self {
+        Self {
+            history: [0.0; HISTORY],
+            write: 0,
+            full: [0.0; FULL],
+            full_write: 0,
+            low: 0.0,
+            countdown: 0,
+            period: 0.0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.history = [0.0; HISTORY];
+        self.write = 0;
+        self.full = [0.0; FULL];
+        self.full_write = 0;
+        self.low = 0.0;
+        self.countdown = 0;
+        self.period = 0.0;
+    }
+
+    /// Take one sample in at the full rate, keeping every `DECIMATE`th under a
+    /// one-pole that stands in for the anti-alias filter a decimation wants.
+    #[inline]
+    fn feed(&mut self, sample: f32) {
+        self.full[self.full_write] = sample;
+        self.full_write = (self.full_write + 1) % FULL;
+
+        self.low += (sample - self.low) * 0.35;
+
+        if self.countdown > 0 {
+            self.countdown -= 1;
+            return;
+        }
+
+        self.countdown = DECIMATE - 1;
+        self.history[self.write] = self.low;
+        self.write = (self.write + 1) % HISTORY;
+    }
+
+    /// Search the history for the period, and keep it where nothing is found.
+    /// Run once a block rather than once a sample: a voice does not change pitch
+    /// within a buffer, and the search is the expensive part of this plugin.
+    fn search(&mut self, rate: f32) {
+        if rate <= 0.0 {
+            return;
+        }
+
+        // Oldest first, so that a lag is a plain offset.
+        let mut window = [0.0f32; HISTORY];
+
+        for (index, slot) in window.iter_mut().enumerate() {
+            *slot = self.history[(self.write + index) % HISTORY];
+        }
+
+        let energy: f32 = window.iter().map(|s| s * s).sum();
+
+        if energy < QUIET {
+            return;
+        }
+
+        let decimated = rate / DECIMATE as f32;
+        let min_lag = ((decimated / MAX_HZ).ceil() as usize).max(2);
+        let max_lag = ((decimated / MIN_HZ).floor() as usize).min(HISTORY / 2 - 2);
+
+        if min_lag >= max_lag {
+            return;
+        }
+
+        let correlate = |lag: usize| -> f32 {
+            let len = HISTORY - lag;
+            let mut sum = 0.0;
+            let mut here = 0.0;
+            let mut there = 0.0;
+
+            for index in 0..len {
+                let a = window[index];
+                let b = window[index + lag];
+                sum += a * b;
+                here += a * a;
+                there += b * b;
+            }
+
+            let norm = (here * there).sqrt();
+
+            if norm > 0.0 { sum / norm } else { 0.0 }
+        };
+
+        let mut best = min_lag;
+        let mut best_score = f32::MIN;
+
+        for lag in min_lag..=max_lag {
+            let score = correlate(lag);
+
+            if score > best_score {
+                best_score = score;
+                best = lag;
+            }
+        }
+
+        // Nothing periodic enough to lock to; what is there is kept.
+        if best_score < 0.5 {
+            return;
+        }
+
+        self.refine(best * DECIMATE);
+    }
+
+    /// **Turn a coarse lag into one worth locking a window to.** The decimated
+    /// search says roughly where the period is; a whole-lag answer there is
+    /// eight samples wide, which on a voice is several percent and well past
+    /// what the window can absorb. So the neighbourhood is walked again at the
+    /// full rate, over a support that does not change with the lag, and a
+    /// parabola drawn through the best three.
+    fn refine(&mut self, coarse: usize) {
+        let base = FULL - SUPPORT;
+
+        let correlate = |lag: usize| -> f32 {
+            if lag == 0 || lag > base {
+                return 0.0;
+            }
+
+            let mut sum = 0.0;
+            let mut here = 0.0;
+            let mut there = 0.0;
+
+            for index in 0..SUPPORT {
+                // Oldest first, so a lag is a plain offset back from the write
+                // head rather than a wrap to reason about twice.
+                let a = self.full[(self.full_write + base + index) % FULL];
+                let b = self.full[(self.full_write + base + index - lag) % FULL];
+                sum += a * b;
+                here += a * a;
+                there += b * b;
+            }
+
+            let norm = (here * there).sqrt();
+
+            if norm > 0.0 { sum / norm } else { 0.0 }
+        };
+
+        let low = coarse.saturating_sub(DECIMATE).max(1);
+        let high = (coarse + DECIMATE).min(base - 1);
+
+        if low >= high {
+            return;
+        }
+
+        let mut best = low;
+        let mut best_score = f32::MIN;
+
+        for lag in low..=high {
+            let score = correlate(lag);
+
+            if score > best_score {
+                best_score = score;
+                best = lag;
+            }
+        }
+
+        if best <= 1 || best + 1 > base {
+            return;
+        }
+
+        let (before, after) = (correlate(best - 1), correlate(best + 1));
+        let divisor = before - 2.0 * best_score + after;
+
+        let offset = if divisor.abs() > 1e-9 {
+            (0.5 * (before - after) / divisor).clamp(-0.5, 0.5)
+        } else {
+            0.0
+        };
+
+        self.period = best as f32 + offset;
+    }
+}
+
+/// **A pitch shifter, as a delay line read at a phase that moves.** Two taps a
+/// half-window apart, each under a triangle envelope, so that the read wrapping
+/// past the write is crossfaded rather than heard. The artefacts are the
+/// well-known ones for this construction and are part of the character.
+pub(crate) struct Shifter {
+    pub(super) buffer: Vec<f32>,
+    write: usize,
+    phase: f32,
+    /// The window in use, which glides toward what the lock asks for rather
+    /// than stepping to it: a window that jumped would splice the two reads.
+    window: f32,
+}
+
+impl Shifter {
+    fn new() -> Self {
+        Self {
+            buffer: vec![0.0; memory_for(WINDOW_MS) * 2],
+            write: 0,
+            phase: 0.0,
+            window: 0.0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.buffer.fill(0.0);
+        self.write = 0;
+        self.phase = 0.0;
+        self.window = 0.0;
+    }
+
+    /// One sample in, one out, at `ratio` times the pitch. `wanted` is the
+    /// window the lock asks for, in samples; it never exceeds half the buffer,
+    /// which is what keeps the read behind the write.
+    fn process(&mut self, input: f32, ratio: f32, wanted: f32) -> f32 {
+        let len = self.buffer.len();
+
+        if len == 0 || wanted < 1.0 {
+            return input;
+        }
+
+        if self.window <= 0.0 {
+            self.window = wanted;
+        } else {
+            self.window += (wanted - self.window) * WINDOW_GLIDE;
+        }
+
+        let window = self.window;
+
+        if let Some(slot) = self.buffer.get_mut(self.write) {
+            *slot = input;
+        }
+
+        self.phase += 1.0 - ratio;
+
+        if self.phase >= window {
+            self.phase -= window;
+        }
+
+        if self.phase < 0.0 {
+            self.phase += window;
+        }
+
+        let first = self.phase;
+        let mut second = self.phase + window * 0.5;
+
+        if second >= window {
+            second -= window;
+        }
+
+        let out = self.read(first) * envelope(first, window)
+            + self.read(second) * envelope(second, window);
+
+        self.write = (self.write + 1) % len;
+        out
+    }
+
+    /// The sample `delay` behind the write head, interpolated between the two
+    /// it falls between.
+    fn read(&self, delay: f32) -> f32 {
+        let len = self.buffer.len();
+
+        if len == 0 {
+            return 0.0;
+        }
+
+        let mut at = self.write as f32 - delay;
+        let span = len as f32;
+
+        while at < 0.0 {
+            at += span;
+        }
+
+        while at >= span {
+            at -= span;
+        }
+
+        let index = at.floor() as usize;
+        let fraction = at - index as f32;
+
+        let first = self.buffer.get(index).copied().unwrap_or(0.0);
+        let second = self.buffer.get((index + 1) % len).copied().unwrap_or(0.0);
+
+        first + fraction * (second - first)
+    }
+}
+
+/// The triangle one tap fades under, so that two taps a half-window apart sum
+/// to unity wherever they are read.
+#[inline]
+fn envelope(phase: f32, window: f32) -> f32 {
+    let half = window * 0.5;
+
+    if half <= 0.0 {
+        return 0.0;
+    }
+
+    if phase < half {
+        phase / half
+    } else {
+        1.0 - (phase - half) / half
+    }
+}
+
+/// **A pitch shifter across the channels of one signal.** One period for the
+/// whole of it -- what is going through is one voice, and the side it arrives on
+/// does not change its pitch -- and one delay line per channel, since two
+/// channels cannot share a read head.
+pub(crate) struct Shift {
+    pitch: Pitch,
+    pub(super) channels: [Shifter; MAX_CHANNELS],
+}
+
+impl Default for Shift {
+    fn default() -> Self {
+        Self {
+            pitch: Pitch::new(),
+            channels: std::array::from_fn(|_| Shifter::new()),
+        }
+    }
+}
+
+impl Shift {
+    /// Forget the history and the delay lines, leaving the search with nothing
+    /// found.
+    pub(crate) fn clear(&mut self) {
+        self.pitch.clear();
+        self.clear_lines();
+    }
+
+    /// Forget the delay lines alone, which is what swapping between two signal
+    /// paths wants: the period is a property of what is going through and has
+    /// not changed because the plugin took up a different path over it.
+    pub(crate) fn clear_lines(&mut self) {
+        for channel in &mut self.channels {
+            channel.clear();
+        }
+    }
+
+    /// Take one sample of the signal whose pitch is being searched for, which is
+    /// its first channel.
+    #[inline]
+    pub(crate) fn feed(&mut self, sample: f32) {
+        self.pitch.feed(sample);
+    }
+
+    /// **Look for the period.** Run once a block, before the frames are walked:
+    /// this is the expensive part, and a signal does not change pitch inside one
+    /// buffer. A plugin whose shifter cannot run this block may skip it, and
+    /// [`Shift::window`] then answers from whatever was last found.
+    #[inline]
+    pub(crate) fn search(&mut self, rate: f32) {
+        self.pitch.search(rate);
+    }
+
+    /// **The window to lock the two reads to**, in samples.
+    ///
+    /// **An even number of periods, never an odd one.** The two reads sit half a
+    /// window apart, so the half has to be a whole number of periods too or they
+    /// land antiphase and cancel. Measured on a 234 Hz tone shifted by 1.6: two,
+    /// four, eight and ten periods leave no sidebands at all, where three, five,
+    /// nine and eleven bury the answer under between nine and sixty thousand
+    /// times its own energy.
+    ///
+    /// It also makes the octave errors autocorrelation is prone to harmless: an
+    /// even count of a period that is really three of them is still even.
+    pub(crate) fn window(&self, rate: f32) -> f32 {
+        let aim = (rate * (WINDOW_MS / 1000.0)).max(1.0);
+
+        let longest = self
+            .channels
+            .first()
+            .map_or(aim, |c| (c.buffer.len() as f32 * 0.5) - 1.0)
+            .max(1.0);
+
+        match self.pitch.period {
+            period if period >= 1.0 => {
+                let pairs = (aim / (period * 2.0)).round().max(1.0);
+                (period * 2.0 * pairs).min(longest)
+            }
+            _ => aim,
+        }
+    }
+
+    /// One sample of one channel, shifted to `ratio` times its pitch.
+    #[inline]
+    pub(crate) fn process(&mut self, channel: usize, input: f32, ratio: f32, window: f32) -> f32 {
+        match self.channels.get_mut(channel) {
+            Some(shifter) => shifter.process(input, ratio, window),
+            None => input,
+        }
+    }
+}

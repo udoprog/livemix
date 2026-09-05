@@ -54,6 +54,7 @@ mod meters;
 mod midi;
 mod mixer;
 mod persistence;
+mod pitch;
 mod raw_settings;
 mod routing;
 mod rta;
@@ -288,6 +289,10 @@ e2e::harness! {
     voice::{
         a_voice_is_chosen_and_renames_its_control,
         a_chosen_voice_is_stored_and_comes_back,
+    },
+    pitch::{
+        a_mode_offers_the_controls_it_reads,
+        a_chosen_mode_is_stored_and_comes_back,
     },
     surface::{
         a_right_click_puts_a_control_on_a_surface,

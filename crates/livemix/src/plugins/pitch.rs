@@ -1,0 +1,723 @@
+//! A pitch shifter, asked two ways.
+//!
+//! In `12-TET` the shift is an interval: every partial is multiplied by one
+//! ratio, so what goes in comes back out a musical distance away. In `Frequency`
+//! the shift is a number of hertz *added* to every partial, which is a different
+//! construction and a different sound -- the partials no longer stand in whole
+//! ratios to one another, so a voice stops being a voice and starts being a
+//! bell. See [`dsp::descriptor::pitch::MODES`].
+
+use std::collections::BTreeMap;
+
+use api::{MAX_CHANNELS, PluginKind, Value};
+use dsp::descriptor::pitch as param;
+
+use super::shift::Shift;
+use super::{
+    Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, lerp, setting, setting_i64, swap_step,
+};
+
+/// Everything decoded from the shifter's parameters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Config {
+    mode: usize,
+    notes: i64,
+    cents: f32,
+    shift: f32,
+    mix: f32,
+    gain: f32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            mode: param::TWELVE_TET,
+            notes: 0,
+            cents: 0.0,
+            shift: 0.0,
+            mix: 1.0,
+            gain: 1.0,
+        }
+    }
+}
+
+/// **What the wet path is doing about a mode that changed.** The two modes are
+/// unrelated signal paths, so taking up the other one is a dip rather than a
+/// splice: the wet output falls to silence, the paths are cleared and the new
+/// mode adopted, and it rises again. The same arrangement the voice changer uses
+/// for the same reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Swap {
+    Settled,
+    Falling(usize),
+    Rising,
+}
+
+pub(crate) struct Pitch {
+    config: Config,
+    /// The mode actually being processed, which lags [`Config::mode`] by the
+    /// fall of a swap.
+    playing: usize,
+    swap: Swap,
+    fade: f32,
+    shift: Shift,
+    frequency: [Shifter; MAX_CHANNELS],
+    /// The quadrature oscillator a frequency shift is mixed against, shared by
+    /// the channels so a stereo signal moves together.
+    phase: f32,
+    applied_dry: f32,
+    applied_wet: f32,
+}
+
+impl Default for Pitch {
+    fn default() -> Self {
+        let config = Config::default();
+
+        Self {
+            config,
+            playing: config.mode,
+            swap: Swap::Settled,
+            fade: 1.0,
+            shift: Shift::default(),
+            frequency: std::array::from_fn(|_| Shifter::default()),
+            phase: 0.0,
+            applied_dry: 0.0,
+            applied_wet: 0.0,
+        }
+    }
+}
+
+impl Pitch {
+    /// The ratio the interval asks for, which is the same call the editor's
+    /// reading is written from.
+    #[inline]
+    fn ratio(&self) -> f32 {
+        param::ratio_of(self.config.notes, self.config.cents)
+    }
+}
+
+impl Plugin for Pitch {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, _: &Ctx) {
+        let get = |index| setting(PluginKind::Pitch, settings, index);
+        let get_i64 = |index| setting_i64(PluginKind::Pitch, settings, index);
+
+        let mode = get_i64(param::MODE).clamp(0, param::MODES.len() as i64 - 1) as usize;
+
+        self.config = Config {
+            mode,
+            notes: get_i64(param::NOTES),
+            cents: get(param::CENTS),
+            shift: get(param::SHIFT),
+            mix: (get(param::MIX) * 0.01).clamp(0.0, 1.0),
+            gain: dsp::from_db(get(param::OUTPUT_GAIN)),
+        };
+
+        if mode != self.playing && self.swap == Swap::Settled {
+            self.swap = Swap::Falling(mode);
+        }
+    }
+
+    fn process(
+        &mut self,
+        audio: &mut Blocks<'_>,
+        _: &Aux<'_>,
+        _: &mut Outs<'_>,
+        ctx: &Ctx,
+        levels: &mut Levels,
+    ) {
+        let channels = audio.channels().min(MAX_CHANNELS);
+        let frames = ctx.frames;
+        let rate = ctx.rate;
+
+        if channels == 0 || frames == 0 || rate <= 0.0 {
+            return;
+        }
+
+        let ratio = self.ratio();
+
+        // The search is the expensive part, so it runs once a block rather than
+        // once a sample, and only where the interval path is the one running.
+        // Which of the two paths that is has to be read *per sample*, though: a
+        // swap takes up the other one part-way through a block, and a path
+        // latched for the whole of it would splice at the boundary.
+        if self.playing == param::TWELVE_TET {
+            self.shift.search(rate);
+        }
+
+        let window = self.shift.window(rate);
+
+        // A pure frequency shift is a single-sideband mix, so the oscillator
+        // runs at the shift itself rather than at some multiple of it.
+        let step = self.config.shift / rate;
+        let swap = swap_step(rate);
+
+        let dry_start = self.applied_dry;
+        let dry_end = 1.0 - self.config.mix;
+        let wet_start = self.applied_wet;
+        let wet_end = self.config.mix * self.config.gain;
+
+        let mut input_peak = 0.0f32;
+        let mut output_peak = 0.0f32;
+
+        for frame in 0..frames {
+            let position = frame as f32 / frames as f32;
+            let dry_gain = lerp(dry_start, dry_end, position);
+            let wet_gain = lerp(wet_start, wet_end, position);
+
+            self.phase += step;
+
+            if self.phase >= 1.0 {
+                self.phase -= 1.0;
+            }
+
+            if self.phase < 0.0 {
+                self.phase += 1.0;
+            }
+
+            match self.swap {
+                Swap::Settled => {}
+                Swap::Falling(mode) => {
+                    self.fade -= swap;
+
+                    if self.fade <= 0.0 {
+                        self.fade = 0.0;
+                        self.playing = mode;
+                        self.swap = Swap::Rising;
+                        self.shift.clear_lines();
+
+                        for hilbert in &mut self.frequency {
+                            hilbert.clear();
+                        }
+                    }
+                }
+                Swap::Rising => {
+                    self.fade += swap;
+
+                    if self.fade >= 1.0 {
+                        self.fade = 1.0;
+                        self.swap = Swap::Settled;
+                    }
+                }
+            }
+
+            let angle = core::f32::consts::TAU * self.phase;
+            let (sin, cos) = (angle.sin(), angle.cos());
+
+            for channel in 0..channels {
+                let dry = match audio.get(channel).and_then(|block| block.get(frame)) {
+                    Some(sample) => *sample,
+                    None => continue,
+                };
+
+                input_peak = input_peak.max(dry.abs());
+
+                // Fed whichever path is running, so that taking up the interval
+                // again does not start on a period that stopped being looked for
+                // when the mode last changed.
+                if channel == 0 {
+                    self.shift.feed(dry);
+                }
+
+                let wet = if self.playing == param::TWELVE_TET {
+                    self.shift.process(channel, dry, ratio, window)
+                } else {
+                    match self.frequency.get_mut(channel) {
+                        // The analytic signal against a complex exponential:
+                        // one sideband survives and the other cancels, which is
+                        // what makes this a shift rather than a ring modulator.
+                        Some(hilbert) => {
+                            let (real, imaginary) = hilbert.process(dry);
+                            real * cos + imaginary * sin
+                        }
+                        None => dry,
+                    }
+                };
+
+                let out = dry * dry_gain + wet * wet_gain * self.fade;
+
+                output_peak = output_peak.max(out.abs());
+
+                if let Some(slot) = audio
+                    .get_mut(channel)
+                    .and_then(|block| block.get_mut(frame))
+                {
+                    *slot = out;
+                }
+            }
+        }
+
+        self.applied_dry = dry_end;
+        self.applied_wet = wet_end;
+
+        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
+    }
+
+    fn reset(&mut self) {
+        self.clear_paths();
+
+        self.phase = 0.0;
+        self.fade = 1.0;
+        self.swap = Swap::Settled;
+        self.playing = self.config.mode;
+        self.applied_dry = 0.0;
+        self.applied_wet = 0.0;
+    }
+}
+
+impl Pitch {
+    /// Forget both signal paths, which is what a mode change and a reset both
+    /// want: whichever one is about to run must not start on the other's memory.
+    fn clear_paths(&mut self) {
+        self.shift.clear();
+
+        for hilbert in &mut self.frequency {
+            hilbert.clear();
+        }
+    }
+}
+
+/// **The two all-pass chains a frequency shift is built on.**
+///
+/// A frequency shift needs the analytic signal: what arrived, and the same thing
+/// turned a quarter cycle at *every* frequency. No filter does that on its own.
+/// What does it is a pair of all-pass chains whose outputs differ by a quarter
+/// cycle across the band -- neither of them is the input, and that does not
+/// matter, because only the angle between the two is used. The second chain
+/// reads a sample later than the first, which is what the design is drawn
+/// against.
+///
+/// **What the pair is worth is the whole plugin.** Where the angle is not
+/// ninety degrees the unwanted sideband survives, and a frequency shifter
+/// leaking its mirror image sounds like a ring modulator. These eight numbers
+/// were found by search rather than by hand: they hold the angle to within
+/// 0.64 degrees from 30 Hz to 18 kHz, which leaves the wrong sideband about
+/// 45 dB down. Nothing here can be checked by reading it, so it is measured
+/// instead -- see `the_analytic_pair_is_equal_and_square`.
+const DELAYED_COEFFS: [f32; 4] = [0.446_135_4, 0.861_020_3, 0.972_697_1, 0.996_879_6];
+
+const TURNED_COEFFS: [f32; 4] = [0.142_848_9, 0.706_956_9, 0.937_495_5, 0.988_686_7];
+
+/// One second-order all-pass, which is what each stage of a chain above is:
+/// `(a - z^-2) / (1 - a z^-2)`, so it passes everything and turns the phase.
+#[derive(Default, Clone, Copy)]
+struct AllPass2 {
+    x2: f32,
+    x1: f32,
+    y2: f32,
+    y1: f32,
+}
+
+impl AllPass2 {
+    #[inline]
+    fn process(&mut self, input: f32, coeff: f32) -> f32 {
+        let out = coeff * (input + self.y2) - self.x2;
+
+        self.x2 = self.x1;
+        self.x1 = input;
+        self.y2 = self.y1;
+        self.y1 = out;
+
+        out
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// One channel's half of a frequency shifter: the two chains, and the sample of
+/// delay that puts them in step.
+#[derive(Default)]
+struct Shifter {
+    delayed: [AllPass2; 4],
+    turned: [AllPass2; 4],
+    previous: f32,
+}
+
+impl Shifter {
+    /// One sample in, the analytic pair out.
+    #[inline]
+    fn process(&mut self, input: f32) -> (f32, f32) {
+        let mut real = self.previous;
+
+        for (stage, coeff) in self.delayed.iter_mut().zip(DELAYED_COEFFS) {
+            real = stage.process(real, coeff);
+        }
+
+        let mut imaginary = input;
+
+        for (stage, coeff) in self.turned.iter_mut().zip(TURNED_COEFFS) {
+            imaginary = stage.process(imaginary, coeff);
+        }
+
+        self.previous = input;
+        (real, imaginary)
+    }
+
+    fn clear(&mut self) {
+        for stage in &mut self.delayed {
+            stage.clear();
+        }
+
+        for stage in &mut self.turned {
+            stage.clear();
+        }
+
+        self.previous = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use api::{PluginKind, Value};
+    use dsp::descriptor::pitch as param;
+
+    use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Pitch, Plugin, Shifter};
+
+    const RATE: f32 = 48_000.0;
+
+    fn settings(overrides: &[(usize, f32)]) -> BTreeMap<ConfigKey, Value> {
+        let descriptor = dsp::descriptor(PluginKind::Pitch);
+        let mut settings = BTreeMap::new();
+
+        for (index, p) in descriptor.params.iter().enumerate() {
+            let value = overrides
+                .iter()
+                .find(|(over, _)| *over == index)
+                .map(|(_, value)| *value)
+                .unwrap_or(p.default_f32());
+
+            settings.insert(p.key.parse::<ConfigKey>().unwrap(), p.encode(value));
+        }
+
+        settings
+    }
+
+    fn control() -> Ctx {
+        Ctx {
+            rate: RATE,
+            frames: 0,
+        }
+    }
+
+    fn configured(overrides: &[(usize, f32)]) -> Pitch {
+        let mut plugin = Pitch::default();
+        plugin.reconfigure(&settings(overrides), &control());
+        plugin
+    }
+
+    fn run(plugin: &mut Pitch, mono: &mut [f32]) {
+        let ctx = Ctx {
+            rate: RATE,
+            frames: mono.len(),
+        };
+
+        let mut blocks = Blocks::new([mono].into_iter());
+
+        plugin.process(
+            &mut blocks,
+            &Aux::default(),
+            &mut Outs::default(),
+            &ctx,
+            &mut Levels::default(),
+        );
+    }
+
+    /// A tone at `hz`, long enough to slice into blocks. See `voice.rs` for why
+    /// it is sliced rather than regenerated per block.
+    fn tone(hz: f32, frames: usize) -> Vec<f32> {
+        (0..frames)
+            .map(|i| (i as f32 * core::f32::consts::TAU * hz / RATE).sin() * 0.5)
+            .collect()
+    }
+
+    /// The magnitude of one bin of `block`, over a whole number of cycles so
+    /// that a partial landing on a bin does not leak into its neighbours.
+    fn bin(block: &[f32], k: usize) -> f32 {
+        let n = block.len();
+        let (mut re, mut im) = (0.0f64, 0.0f64);
+
+        for (index, sample) in block.iter().enumerate() {
+            let angle = core::f64::consts::TAU * k as f64 * index as f64 / n as f64;
+            re += *sample as f64 * angle.cos();
+            im -= *sample as f64 * angle.sin();
+        }
+
+        ((re * re + im * im).sqrt() / n as f64) as f32
+    }
+
+    /// The bin carrying the most energy, over the range a shift can reach.
+    fn peak(block: &[f32]) -> usize {
+        (1..600)
+            .max_by(|a, b| bin(block, *a).partial_cmp(&bin(block, *b)).unwrap())
+            .unwrap()
+    }
+
+    const N: usize = 8192;
+
+    /// Settle the plugin on a tone at `hz` and answer the block it produces once
+    /// it is running: the first blocks are the delay line filling and the wet
+    /// path fading up, which are not the reading.
+    fn settled(plugin: &mut Pitch, hz: f32) -> Vec<f32> {
+        let source = tone(hz, N * 14);
+        let mut blocks = source.chunks(N);
+
+        for chunk in blocks.by_ref().take(12) {
+            let mut warm = chunk.to_vec();
+            run(plugin, &mut warm);
+        }
+
+        let mut block = blocks.next().unwrap().to_vec();
+        run(plugin, &mut block);
+        block
+    }
+
+    /// **An interval is an interval.** Twelve notes is an octave and seven notes
+    /// and a couple of cents is a fifth, and the partial has to land on the bin
+    /// that says so rather than merely somewhere higher.
+    #[test]
+    fn an_interval_lands_where_the_notes_say() {
+        // Bin 24 at 48 kHz over 8192 samples. An octave up is bin 48 and a
+        // fifth up is bin 36, both whole bins, so neither leaks.
+        let hz = RATE * 24.0 / N as f32;
+
+        for (notes, cents, expected) in [(12i64, 0.0f32, 48usize), (7, 1.955, 36), (-12, 0.0, 12)] {
+            let mut plugin = configured(&[
+                (param::NOTES, notes as f32),
+                (param::CENTS, cents),
+            ]);
+
+            let block = settled(&mut plugin, hz);
+            let at = peak(&block);
+
+            assert_eq!(
+                at, expected,
+                "{notes} notes and {cents:+} cents put the tone on bin {at}, not {expected}"
+            );
+        }
+    }
+
+    /// **A pure frequency shift adds hertz where an interval multiplies them.**
+    /// That is the whole difference between the two modes, so it is measured on
+    /// the one signal that can tell them apart: two partials an octave apart. An
+    /// interval keeps them an octave apart; a frequency shift does not, and the
+    /// upper one moves by exactly what the lower one did.
+    #[test]
+    fn a_frequency_shift_moves_every_partial_by_the_same_hertz() {
+        let step = RATE / N as f32;
+
+        // Bins 30 and 60 -- an octave apart, both whole bins -- and a shift of
+        // ten bins, which is a whole number of bins too.
+        let (low, high, moved) = (30usize, 60usize, 10usize);
+
+        let source: Vec<f32> = (0..N * 14)
+            .map(|i| {
+                let at = i as f32 * core::f32::consts::TAU / RATE;
+                ((at * low as f32 * step).sin() + (at * high as f32 * step).sin()) * 0.25
+            })
+            .collect();
+
+        let mut plugin = configured(&[
+            (param::MODE, param::FREQUENCY as f32),
+            (param::SHIFT, moved as f32 * step),
+        ]);
+
+        let mut blocks = source.chunks(N);
+
+        for chunk in blocks.by_ref().take(12) {
+            let mut warm = chunk.to_vec();
+            run(&mut plugin, &mut warm);
+        }
+
+        let mut block = blocks.next().unwrap().to_vec();
+        run(&mut plugin, &mut block);
+
+        for (was, expected) in [(low, low + moved), (high, high + moved)] {
+            let moved_to = bin(&block, expected);
+            let stayed = bin(&block, was);
+
+            assert!(
+                moved_to > stayed * 4.0,
+                "the partial at bin {was} left {stayed:.4} behind and put only \
+                 {moved_to:.4} on bin {expected}"
+            );
+        }
+
+        // And the partials are no longer an octave apart, which is what makes
+        // this inharmonic rather than a transposition.
+        assert!(bin(&block, high * 2) < bin(&block, high + moved) * 0.25);
+    }
+
+    /// **The unwanted sideband is what the network is for.** A frequency shifter
+    /// built on a phase difference that is not ninety degrees leaves the mirror
+    /// image of the shift behind, and it is audible long before it is large. So
+    /// the two chains are measured rather than trusted: a tone shifted up must
+    /// leave almost nothing where a shift *down* would have put it.
+    #[test]
+    fn the_two_chains_stand_ninety_degrees_apart() {
+        let step = RATE / N as f32;
+
+        for at in [20usize, 60, 200, 600] {
+            let mut plugin = configured(&[
+                (param::MODE, param::FREQUENCY as f32),
+                (param::SHIFT, 10.0 * step),
+            ]);
+
+            let block = settled(&mut plugin, at as f32 * step);
+
+            let wanted = bin(&block, at + 10);
+            let mirror = bin(&block, at - 10);
+
+            assert!(
+                mirror < wanted * 0.1,
+                "at bin {at} the unwanted sideband was {mirror:.5} against {wanted:.5}"
+            );
+        }
+    }
+
+    /// The pair the network hands back is the same size at every frequency in
+    /// the band and a quarter cycle apart, which is the property the shift is
+    /// built on. Measured directly, so that a mistyped coefficient is a failure
+    /// here rather than a shifter that is quietly a ring modulator.
+    #[test]
+    fn the_analytic_pair_is_equal_and_square() {
+        // The band the pair was designed over. See `DELAYED_COEFFS`.
+        for hz in [30.0f32, 200.0, 1000.0, 5000.0, 18000.0] {
+            let mut shifter = Shifter::default();
+            let source = tone(hz, 1 << 15);
+
+            let (mut real, mut imaginary) = (Vec::new(), Vec::new());
+
+            for sample in &source {
+                let (a, b) = shifter.process(*sample);
+                real.push(a);
+                imaginary.push(b);
+            }
+
+            // The tail alone, so the filters' own startup is not the reading.
+            let tail = source.len() / 2;
+            let energy = |block: &[f32]| -> f32 {
+                (block[tail..].iter().map(|s| s * s).sum::<f32>() / (block.len() - tail) as f32)
+                    .sqrt()
+            };
+
+            let (a, b) = (energy(&real), energy(&imaginary));
+            assert!((a / b - 1.0).abs() < 0.05, "at {hz} Hz the pair was {a} and {b}");
+
+            // Two signals a quarter cycle apart have no correlation at all;
+            // anything else here is a phase error, which is the sideband.
+            let dot: f32 = real[tail..]
+                .iter()
+                .zip(&imaginary[tail..])
+                .map(|(a, b)| a * b)
+                .sum::<f32>()
+                / (real.len() - tail) as f32;
+
+            assert!(
+                (dot / (a * b)).abs() < 0.1,
+                "at {hz} Hz the pair correlated at {}",
+                dot / (a * b)
+            );
+        }
+    }
+
+    /// **Changing the mode is a dip, not a splice.** The two paths are unrelated
+    /// signals, so the sample either side of a switch has to be close enough
+    /// that nothing clicks.
+    #[test]
+    fn changing_the_mode_does_not_click() {
+        let mut plugin = configured(&[(param::NOTES, 5.0)]);
+        let source = tone(220.0, 1024 * 17);
+        let mut blocks = source.chunks(1024);
+
+        // The sample the switch happens *after*, so that the first step measured
+        // is the one across the switch rather than one against silence.
+        let mut last = 0.0f32;
+
+        for chunk in blocks.by_ref().take(8) {
+            let mut block = chunk.to_vec();
+            run(&mut plugin, &mut block);
+            last = block.last().copied().unwrap_or(0.0);
+        }
+
+        plugin.reconfigure(
+            &settings(&[
+                (param::MODE, param::FREQUENCY as f32),
+                (param::SHIFT, 200.0),
+            ]),
+            &control(),
+        );
+
+        let mut worst = 0.0f32;
+
+        for chunk in blocks.take(8) {
+            let mut block = chunk.to_vec();
+            run(&mut plugin, &mut block);
+
+            for sample in &block {
+                worst = worst.max((sample - last).abs());
+                last = *sample;
+            }
+        }
+
+        // A 220 Hz tone at this level slopes about 0.015 a sample, so anything
+        // an order past that is a splice rather than a signal.
+        assert!(
+            worst < 0.25,
+            "the mode changed with a step of {worst} in it"
+        );
+    }
+
+    #[test]
+    fn every_stored_value_survives_being_configured_from() {
+        let descriptor = dsp::descriptor(PluginKind::Pitch);
+
+        for (index, p) in descriptor.params.iter().enumerate() {
+            for value in [p.min_f32(), p.default_f32(), p.max_f32()] {
+                let mut plugin = configured(&[(index, value)]);
+                let mut block = vec![0.5f32; 128];
+                run(&mut plugin, &mut block);
+
+                assert!(
+                    block.iter().all(|s| s.is_finite()),
+                    "{} at {value} went non-finite",
+                    p.key
+                );
+            }
+        }
+    }
+
+    /// The delay lines are provisioned once, because `reconfigure` runs on the
+    /// audio thread and a mode change must not allocate. See `reverb.rs`.
+    #[test]
+    fn shifter_memory_is_provisioned_once() {
+        let mut plugin = configured(&[]);
+
+        let before: Vec<_> = plugin
+            .shift
+            .channels
+            .iter()
+            .map(|c| (c.buffer.capacity(), c.buffer.as_ptr()))
+            .collect();
+
+        for mode in 0..param::MODES.len() {
+            plugin.reconfigure(&settings(&[(param::MODE, mode as f32)]), &control());
+
+            for frames in [32, 511, crate::MAX_BLOCK_FRAMES, 7, 2048] {
+                let mut block = vec![0.1f32; frames];
+                run(&mut plugin, &mut block);
+            }
+        }
+
+        let after: Vec<_> = plugin
+            .shift
+            .channels
+            .iter()
+            .map(|c| (c.buffer.capacity(), c.buffer.as_ptr()))
+            .collect();
+
+        assert_eq!(before, after, "a shifter reallocated");
+    }
+}

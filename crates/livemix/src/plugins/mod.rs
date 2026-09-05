@@ -10,7 +10,9 @@ mod eq;
 mod expander;
 mod generator;
 mod limiter;
+mod pitch;
 mod reverb;
+mod shift;
 mod voice;
 
 use std::collections::BTreeMap;
@@ -86,6 +88,23 @@ pub(crate) fn setting_bool(
         Some(value) => param.decode_bool(value),
         None => param.default_bool(),
     }
+}
+
+/// `a` at nothing, `b` at everything.
+#[inline]
+pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// How long a wet path takes to fall to silence and come back when the thing
+/// making it is swapped for another outright. Long enough not to click, short
+/// enough to feel like a switch.
+const SWAP_MS: f32 = 12.0;
+
+/// How much of such a swap one sample covers.
+#[inline]
+pub(crate) fn swap_step(rate: f32) -> f32 {
+    1.0 / (rate * (SWAP_MS / 1000.0)).max(1.0)
 }
 
 /// How long a continuous parameter takes to arrive where it has been put, in
@@ -549,5 +568,6 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Align => Box::new(align::Align::default()),
         PluginKind::Delay => Box::new(delay::Echo::default()),
         PluginKind::Voice => Box::new(voice::Voice::default()),
+        PluginKind::Pitch => Box::new(pitch::Pitch::default()),
     }
 }
