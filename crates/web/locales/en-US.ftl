@@ -1178,6 +1178,11 @@ fx-remove = Remove
 # gate. It says the ratio it becomes, because the reading beside it is a ratio.
 fx-gate = ∞:1
 fx-gate-hint = Gate: shut all the way under the threshold, rather than a slope down to it. The ratio comes back when this is off.
+fx-voice-amount = Amount
+fx-voice-shift = Shift
+fx-voice-carrier = Carrier
+fx-voice-drive = Drive
+fx-voice-sweep = Sweep
 fx-key-tap = Tapped at
 fx-key-tap-hint = Where on the source strip this input reads
 fx-ins = Inputs

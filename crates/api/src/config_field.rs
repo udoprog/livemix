@@ -105,6 +105,8 @@ fields! {
     Decay = "decay",
     Diffusion = "diffusion",
     Mix = "mix",
+    Voice = "voice",
+    Amount = "amount",
     Predelay = "predelay",
     Size = "size",
     Width = "width",

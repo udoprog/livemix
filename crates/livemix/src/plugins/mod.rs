@@ -11,6 +11,7 @@ mod expander;
 mod generator;
 mod limiter;
 mod reverb;
+mod voice;
 
 use std::collections::BTreeMap;
 
@@ -547,5 +548,6 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Limiter => Box::new(limiter::Limiter::default()),
         PluginKind::Align => Box::new(align::Align::default()),
         PluginKind::Delay => Box::new(delay::Echo::default()),
+        PluginKind::Voice => Box::new(voice::Voice::default()),
     }
 }

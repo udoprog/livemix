@@ -448,6 +448,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Limiter => &LIMITER,
         PluginKind::Align => &ALIGN,
         PluginKind::Delay => &DELAY,
+        PluginKind::Voice => &VOICE,
     }
 }
 
@@ -825,6 +826,56 @@ static GENERATOR: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: GENERATOR_PARAMS,
+};
+
+/// Parameter indices and layout for the voice changer.
+pub mod voice {
+    /// The voices, each a preset over one signal path rather than a code path
+    /// of its own. The order is the order they are offered in.
+    pub static VOICES: &[&str] = &[
+        "Chipmunk",
+        "Giant",
+        "Demon",
+        "Robot",
+        "Radio",
+        "Underwater",
+        "Alien",
+    ];
+
+    pub const CHIPMUNK: usize = 0;
+    pub const GIANT: usize = 1;
+    pub const DEMON: usize = 2;
+    pub const ROBOT: usize = 3;
+    pub const RADIO: usize = 4;
+    pub const UNDERWATER: usize = 5;
+    pub const ALIEN: usize = 6;
+
+    pub const VOICE: usize = 0;
+    pub const AMOUNT: usize = 1;
+    pub const MIX: usize = 2;
+    pub const OUTPUT_GAIN: usize = 3;
+
+    pub const PARAMS: usize = 4;
+}
+
+// `amount` is one control that every voice reads differently -- the size of the
+// shift, the carrier a robot is built on, how hard a radio is driven, how fast a
+// sweep moves -- because a voice changer with a page of controls per voice is a
+// synthesizer, and this is a thing you turn on to sound different. It runs 0-100
+// and each voice maps that onto its own range; the preset is what the middle of
+// the range means.
+static VOICE_PARAMS: &[ParamDesc] = &[
+    ParamDesc::choice("voice", voice::VOICES, voice::CHIPMUNK),
+    ParamDesc::percent("amount", 50.0),
+    ParamDesc::percent("mix", 100.0),
+    ParamDesc::db("output.gain", -24.0, 24.0, 0.0),
+];
+
+static VOICE: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Voice,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
+    params: VOICE_PARAMS,
 };
 
 /// Parameter indices and layout for the peak limiter.

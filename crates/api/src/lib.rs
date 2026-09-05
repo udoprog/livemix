@@ -1369,6 +1369,8 @@ pub enum PluginKind {
     Align,
     #[musli(Text, name = "builtin:delay")]
     Delay,
+    #[musli(Text, name = "builtin:voice")]
+    Voice,
 }
 
 impl PluginKind {
@@ -1382,6 +1384,7 @@ impl PluginKind {
         PluginKind::Limiter,
         PluginKind::Align,
         PluginKind::Generator,
+        PluginKind::Voice,
     ];
 
     /// The stable string this plugin is stored and displayed as.
@@ -1396,6 +1399,7 @@ impl PluginKind {
             PluginKind::Limiter => "builtin:limiter",
             PluginKind::Align => "builtin:align",
             PluginKind::Delay => "builtin:delay",
+            PluginKind::Voice => "builtin:voice",
         }
     }
 
@@ -1411,6 +1415,7 @@ impl PluginKind {
             PluginKind::Limiter => "Limiter",
             PluginKind::Align => "Alignment",
             PluginKind::Delay => "Delay",
+            PluginKind::Voice => "Voice",
         }
     }
 
@@ -1427,6 +1432,7 @@ impl PluginKind {
             PluginKind::Limiter => "LIM",
             PluginKind::Align => "ALN",
             PluginKind::Delay => "DLY",
+            PluginKind::Voice => "VOX",
         }
     }
 }
@@ -1452,6 +1458,7 @@ impl FromStr for PluginKind {
             "builtin:limiter" => Ok(PluginKind::Limiter),
             "builtin:align" => Ok(PluginKind::Align),
             "builtin:delay" => Ok(PluginKind::Delay),
+            "builtin:voice" => Ok(PluginKind::Voice),
             _ => Err(()),
         }
     }

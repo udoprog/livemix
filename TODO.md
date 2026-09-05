@@ -45,83 +45,20 @@ it.
   longhand. The rest of the sweep landed as `eda57872`; this is the tail, and it
   is recorded nowhere but `UI_COMPONENTS.md` §5's header note.
 
-### Voice
-
-- [ ] **A voice changer: one plugin, a preset per voice.** Asked for by the user
-  2026-09-05, with `~/repo/AndroidMic/RustApp/src/audio/postprocessing.rs` named
-  as a source of worked implementations. **One `PluginKind::Voice`, not one kind
-  per voice** — the ask is *toggle between voices*, and a `Unit::Choice`
-  parameter is how this desk already spells a toggle between characters
-  (`generator::WAVEFORMS`). The chain rail then shows one slot whose character
-  changes, rather than seven slots of which six are bypassed.
-
-  **The voices**, each a preset over the same machinery rather than its own code
-  path. Ratios are the reference's, which are worth keeping because somebody
-  tuned them by ear:
-
-  | voice | what it is | reference |
-  |---|---|---|
-  | Chipmunk | pitch × 1.5 | `post_apply_pitch_shift(.., 1.5, 1.0)` |
-  | Giant | pitch × 0.75 | `post_apply_pitch_shift(.., 0.75, 1.0)` |
-  | Demon | pitch × 0.8 blended under the dry at 0.65 — the beating is the growl | `post_apply_pitch_shift(.., 0.8, 0.65)` |
-  | Robot | ring/vocoder against a fixed carrier | `post_apply_vocoder(.., 4, 120.0, 2.8, 0.9)` |
-  | Radio | bandpass about 1.2 kHz, Q 1.5, driven into clip | `post_apply_walkie_talkie(.., 1200.0, 1.5, 5.0, 1.0)` |
-  | Underwater | phaser, 1.5 Hz over 150–1200 Hz | `post_apply_phaser(.., 1.5, 150.0, 1200.0, 0.6, 0.7)` |
-  | Alien | flanger — a modulated short delay with feedback | `post_apply_flanger` |
-
-  **The reference's `Robot` preset is marked as not sounding great by its own
-  author**, in a comment. Take the structure, not the verdict: a 4-band vocoder
-  driven by a 120 Hz sawtooth is a thin robot, and either more bands or a plain
-  ring modulator is likely to sound better. Try both and keep the one that does.
-
-  - [ ] `api::PluginKind::Voice` — variant, `ALL`, `short`, `label`, `tag`.
-  - [ ] `dsp::descriptor` — a `VOICE` descriptor and a `pub mod voice` of
-        parameter indices, `AUDIO_ONLY` in and `MAIN_ONLY` out. Parameters:
-        `voice` (`ParamDesc::choice`), `amount` (percent, what the voice's own
-        character control is bound to), `mix` (percent), `output.gain` (dB).
-  - [ ] `crates/livemix/src/plugins/voice.rs` — the processor.
-  - [ ] `plugins::instantiate` and `mod voice`.
-  - [ ] The editor: an arm in `Plugins::editor` that hides the parameters a
-        voice does not use, the way the generator's arm hides `FREQ` on a noise
-        waveform. `amount` means a different thing per voice, so its label comes
-        from the voice rather than from the key.
-  - [ ] `en-US.ftl`: the plugin's name, the parameter labels, the voice names.
-  - [ ] An e2e that adds a Voice, switches the voice, and reads the switch back
-        after a reload.
-
-  **Building blocks, and what is already here.** Filtering is
-  `dsp::biquad` — `Coeffs::band`, `low_pass`, `high_pass`, and `Biquad::process`
-  — and nothing new is needed for Radio or the vocoder's band split. What is
-  *not* here:
-
-  - **A pitch shifter.** `plugins::delay_line::Delay` is an integer delay that
-    crossfades when it is retargeted; a shifter needs a fractional read at a
-    phase that moves every sample. Port the reference's: a ring buffer, two taps
-    a half-window apart, linear interpolation, triangle envelopes crossfading
-    between them. Cheap, and the artefacts are the well-known ones.
-  - **An LFO and an all-pass chain** for Underwater, and a **modulated
-    fractional delay** for Alien. Both are small and neither has a home yet.
-
-  **The realtime constraint that will bite.** `Plugin::reconfigure` runs on the
-  audio thread (`Slot::advance` calls it), so the shifter's ring buffer and the
-  flanger's delay must be sized **once**, for the longest window at
-  `delay_line::MAX_RATE`, and never resized when a voice or a rate changes — the
-  window then moves *within* a buffer that is already long enough. `reverb.rs`
-  does exactly this and has a test saying so
-  (`delay_memory_is_provisioned_once_and_reused_across_varying_block_lengths`);
-  write the equivalent one here.
-
-  **Switching a voice must not click.** Every voice is a different signal path,
-  so the switch is a crossfade rather than a splice. `GainSmoother` is what the
-  chain already uses to fade a slot in and out; the cheapest honest answer is to
-  fade the wet path down, swap, and fade it back up. Decide this before writing
-  the processor, not after.
-
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
+
+- **The voice changer's Robot was chosen on reasoning, not on ears.** Landed
+  2026-09-05. AndroidMic's own author recorded that their four-band vocoder
+  preset "does not sound great", so what went in is a ring modulator against a
+  40-160 Hz carrier — the robot everybody knows, and one multiply. It is the
+  conventional answer and the tests say it is bounded and finite, but **nobody
+  has listened to it**, and the same goes for whether `amount` lands in a useful
+  place on each of the seven voices. Half an hour with a microphone would settle
+  both; no test can.
 
 - **Two text fields are controlled the way the analyzer's range was**, found
   while fixing it. Yew retypes an `<input>` from its props on every render its

@@ -62,6 +62,7 @@ mod sessions;
 mod settings;
 mod surface;
 mod tracks;
+mod voice;
 
 e2e::harness! {
     buses::{
@@ -283,6 +284,10 @@ e2e::harness! {
         the_routing_window_follows_an_effects_own_switch,
         an_effects_window_reads_its_outputs_and_links,
         a_link_is_stored_and_comes_back,
+    },
+    voice::{
+        a_voice_is_chosen_and_renames_its_control,
+        a_chosen_voice_is_stored_and_comes_back,
     },
     surface::{
         a_right_click_puts_a_control_on_a_surface,

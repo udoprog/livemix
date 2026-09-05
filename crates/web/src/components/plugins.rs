@@ -2,7 +2,7 @@
 //! itself. The chain rail that puts a plugin here lives on the strip itself.
 
 use api::{ChainHost, Direction, Insertion, PluginId, PluginKey, PluginKind, SampleTarget, Style};
-use dsp::{ParamDesc, Setting, Unit, eq, expander, generator};
+use dsp::{ParamDesc, Setting, Unit, eq, expander, generator, voice};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, Element};
@@ -29,6 +29,21 @@ const NOTCH: Notch = Notch::new(5);
 
 /// One notch on a count, which counts whole things and so steps by one of them.
 const COUNT_NOTCH: Notch = Notch::new(1);
+
+/// **What the voice changer's one `amount` control is called**, which is a
+/// different word per voice: there is only ever one thing about a voice worth
+/// reaching for, and what that thing *is* changes. The descriptor says what a
+/// voice is; what to call its control is the browser's to decide, which is also
+/// what keeps these keys where `tools check-l10n` can see them.
+fn voice_amount(selected: usize) -> &'static str {
+    match selected {
+        voice::CHIPMUNK | voice::GIANT | voice::DEMON => "fx-voice-shift",
+        voice::ROBOT => "fx-voice-carrier",
+        voice::RADIO => "fx-voice-drive",
+        voice::UNDERWATER | voice::ALIEN => "fx-voice-sweep",
+        _ => "fx-voice-amount",
+    }
+}
 
 fn selected_band_for_delete(key: &str, section: Section) -> Option<usize> {
     (key == "Delete")
@@ -492,6 +507,23 @@ impl Plugins {
                     .params()
                     .iter()
                     .map(|param| self.control(ctx, plugin, param, label_of(param.key)));
+
+                html! {
+                    <div class="plugin-params">{ for controls }</div>
+                }
+            }
+            PluginKind::Voice => {
+                let voice = plugin.count_at(voice::VOICE).max(0) as usize;
+                let amount = self.l10n.text(voice_amount(voice));
+
+                let controls = plugin.params().iter().enumerate().map(|(index, param)| {
+                    let label = match index {
+                        voice::AMOUNT => amount.to_string(),
+                        _ => label_of(param.key),
+                    };
+
+                    self.control(ctx, plugin, param, label)
+                });
 
                 html! {
                     <div class="plugin-params">{ for controls }</div>
