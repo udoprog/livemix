@@ -145,51 +145,6 @@ works. None of them blocks the piano roll.
 
 ## Operational - the user's to settle
 
-- **`worktree-agent-a5ee447c08a23cc6a` is landed and its tree is clean.** Its
-  five commits were replayed onto `main` as `015e7349`, `f45a3d93`, `9bee4e1f`,
-  `1ab182e4` and `289fca49`, with one review fix folded into the second. As
-  above, `git branch --merged` will not list it. Removal is the user's:
-
-      rm -rf .claude/worktrees/agent-a5ee447c08a23cc6a
-      git worktree prune
-      git branch -D worktree-agent-a5ee447c08a23cc6a
-
-- **`worktree-agent-a3db8d826dc9ce319` is landed and its tree is clean.** Its
-  three substantive commits were replayed onto `main` as `145d3ea7`, `0948492c`
-  and `061df91b`; its fourth was a `cargo fmt` of files `main` had already
-  formatted, so it was skipped. `git branch --merged` will not list it — the
-  history is linear, so the branch was replayed rather than merged — but the
-  files it owns are byte for byte identical to `main`'s. Removal is the user's:
-
-      rm -rf .claude/worktrees/agent-a3db8d826dc9ce319
-      git worktree prune
-      git branch -D worktree-agent-a3db8d826dc9ce319
-
-- **`worktree-agent-a4dfc04f635dbc427` is finished, unmerged and now overtaken**,
-  as of 2026-09-05. It sits at `bb1c8a04` — "The chain is a set of a plugin's
-  outputs, and they are summed" — and reworks a plugin's in-chain setting from
-  one exclusive output into a per-output set that is summed, splits the plugin
-  editor's foot into inputs and outputs sections each with its own press into
-  the routing matrix, and fixes `tools check-classes`, which computed a
-  dead-rule list and then printed the other one.
-
-  Main has since grown the same feature from the user's own instruction, and a
-  wider one: `api::ChainPorts` is a mask **per side**, so inputs carry the
-  switch too, every input a plugin declares is keyable (`api::PluginKey`
-  replacing the one sidechain column a plugin used to have) and stands on the
-  routing window's destination axis, and the in-chain switch is on every line an
-  effect puts on either axis. See the plugin-ports section of `AGENTS.md`.
-
-  **Nothing in it is left to salvage**: the check-classes fix, which was the one
-  reason to read the branch before dropping it, landed on main in `3cf9d0f0`.
-  So this is a plain delete whenever the user wants it, and the only worktree
-  left — the other thirteen were pruned 2026-09-05, every one of them landed or
-  superseded:
-
-      rm -rf .claude/worktrees/agent-a4dfc04f635dbc427
-      git worktree prune
-      git branch -D worktree-agent-a4dfc04f635dbc427
-
 - **Two of the user's own branches want deleting**, decided 2026-09-03. Neither
   is merged and neither is wanted: `worktree-cut-tool` is the earlier draft of
   the razor that landed on 30 August as `c9c8e5ed`, and `worktree-routing-tweaks`
