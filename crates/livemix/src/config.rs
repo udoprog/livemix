@@ -115,6 +115,7 @@ impl Config {
             monitor: false,
             desktop: false,
             device: false,
+            virtual_instrument: false,
             midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
             layout: None,
@@ -147,6 +148,7 @@ impl Config {
                 monitor: false,
                 desktop: false,
                 device: false,
+                virtual_instrument: false,
                 midi: MidiMeter::Auto,
                 width: api::STRIP_UNITS,
                 layout: None,
@@ -252,6 +254,7 @@ pub(crate) struct Port {
     pub(crate) monitor: bool,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
+    pub(crate) virtual_instrument: bool,
     pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
     pub(crate) layout: Option<Value>,
@@ -307,6 +310,11 @@ impl Port {
                     && !self.signal.is_midi()
                 {
                     self.device = device;
+                }
+            }
+            ConfigField::Virtual => {
+                if let Some(virtual_instrument) = value.as_bool() {
+                    self.virtual_instrument = virtual_instrument;
                 }
             }
             ConfigField::Width => {
@@ -413,6 +421,7 @@ impl Port {
         port.controllers = self.controllers.clone();
         port.desktop = self.desktop;
         port.device = self.device;
+        port.virtual_instrument = self.virtual_instrument;
         port.midi = self.midi;
         port.width = self.width;
         port.layout = self.layout.clone();

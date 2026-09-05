@@ -202,6 +202,7 @@ impl<'a> AudioBackend<'a> {
             &mut self.bridge.sequence_events,
             &mut self.bridge.feeds,
             &mut self.bridge.taps,
+            &mut self.bridge.inject,
             alloc,
         );
 

@@ -1462,6 +1462,22 @@ pub struct MidiLearnEvent {
 #[derive(Debug, Encode, Decode)]
 pub struct MidiPanicRequest;
 
+/// Turn the virtual instrument's fake input device on or off. On, the desk
+/// carries an input port named for it, and it is offered everywhere a real
+/// input port is; off, it is nowhere.
+#[derive(Debug, Encode, Decode)]
+pub struct SetVirtualInstrumentRequest {
+    pub enabled: bool,
+}
+
+/// One strike on the virtual instrument. The server synthesizes the MIDI 1.0
+/// bytes: `velocity` other than zero is a note on, zero a note off.
+#[derive(Debug, Encode, Decode)]
+pub struct VirtualNoteRequest {
+    pub note: u8,
+    pub velocity: u8,
+}
+
 /// Stop this server and start it again from the executable on disk.
 #[derive(Debug, Encode, Decode)]
 pub struct RestartRequest;

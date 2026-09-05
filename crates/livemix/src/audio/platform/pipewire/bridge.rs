@@ -35,6 +35,9 @@ pub(super) struct Bridge {
     pub(super) icon: Option<String>,
     pub(super) feeds: Vec<(PortIndex, crate::network::Feed)>,
     pub(super) taps: Vec<(PortIndex, crate::network::Tap)>,
+    /// The virtual instrument's strike queue, wired to its port while it is
+    /// enabled. See [`Bridge::reconcile_feeds`].
+    pub(super) inject: Option<(PortIndex, crate::network::Receiver)>,
     pub(super) engine: Arc<crate::network::Engine>,
     pub(super) feeds_dirty: bool,
     pub(super) feedback: control::Feedback,
@@ -101,6 +104,7 @@ impl Bridge {
             devices: Vec::new(),
             feeds: Vec::new(),
             taps: Vec::new(),
+            inject: None,
             engine,
             feeds_dirty: true,
             feedback: control::Feedback::default(),

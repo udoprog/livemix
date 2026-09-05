@@ -23,6 +23,7 @@ pub(super) struct PipeWire<'a, 'arena> {
     pub(super) sequence_events: &'a mut SequenceEvents,
     pub(super) feeds: &'a mut [(PortIndex, crate::network::Feed)],
     pub(super) taps: &'a mut [(PortIndex, crate::network::Tap)],
+    pub(super) inject: &'a mut Option<(PortIndex, crate::network::Receiver)>,
 }
 
 /// The buffer a published sequence is assembled in.
@@ -42,6 +43,7 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
         sequence_events: &'a mut SequenceEvents,
         feeds: &'a mut [(PortIndex, crate::network::Feed)],
         taps: &'a mut [(PortIndex, crate::network::Tap)],
+        inject: &'a mut Option<(PortIndex, crate::network::Receiver)>,
         alloc: &'arena bumpalo::Bump,
     ) -> Self {
         Self {
@@ -51,6 +53,7 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
             sequence_events,
             feeds,
             taps,
+            inject,
             acquired: bumpalo::collections::Vec::new_in(alloc),
         }
     }
@@ -120,6 +123,13 @@ impl Transport for PipeWire<'_, '_> {
 
             let mut deliveries = RemoteDeliveries { feed: Some(feed) };
             visit(*port, &mut deliveries);
+        }
+
+        if let Some((index, source)) = self.inject.as_mut()
+            && !source.is_empty()
+        {
+            let mut deliveries = InjectedDeliveries { source };
+            visit(*index, &mut deliveries);
         }
 
         Ok(())
@@ -482,6 +492,21 @@ impl Deliveries for PipeWireDeliveries<'_> {
 /// The one source a remotely-fed port has this cycle.
 struct RemoteDeliveries<'a> {
     feed: Option<&'a mut crate::network::Feed>,
+}
+
+/// The virtual instrument's strikes, as the cycle sees them. What the port
+/// carries was decided when the desk minted it - MIDI, always - so like a
+/// remote feed this answers no question about the format.
+struct InjectedDeliveries<'a> {
+    source: &'a mut crate::network::Receiver,
+}
+
+impl Deliveries for InjectedDeliveries<'_> {
+    fn carries_events(&mut self, _: bool) {}
+
+    fn next(&mut self) -> Option<Delivery<'_>> {
+        Some(Delivery::Events(self.source))
+    }
 }
 
 impl Deliveries for RemoteDeliveries<'_> {

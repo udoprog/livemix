@@ -75,6 +75,28 @@ impl Bridge {
 
         self.wire_feeds(feeding);
         self.wire_taps(tapping);
+
+        let wanted = shared
+            .virtual_instrument_port()
+            .and_then(|port| self.to_port.get(&port)?.index(0));
+
+        match (self.inject.take(), wanted) {
+            (Some((standing, rx)), Some(wanted)) if standing == wanted => {
+                self.inject = Some((standing, rx));
+            }
+            (Some((standing, _)), _) => {
+                tracing::debug!(?standing, "The virtual instrument no longer feeds a port");
+            }
+            _ => {}
+        }
+
+        if self.inject.is_none()
+            && let Some(index) = wanted
+            && let Some(rx) = client.shared().take_virtual_inject()
+        {
+            tracing::debug!(?index, "The virtual instrument now feeds a port");
+            self.inject = Some((index, rx));
+        }
     }
 
     /// The streams arriving into this desk's ports.

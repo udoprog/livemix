@@ -228,6 +228,7 @@ impl Shared {
                 telling: broadcast::Sender::new(256),
                 told: Mutex::new(Vec::new()),
                 monitor: Mutex::new(super::Monitor::new()),
+                virtual_inject: Mutex::new(super::virtual_instrument::Inject::default()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
                 config_seq: Mutex::new(HashMap::new()),
@@ -482,6 +483,13 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn inner_monitor(&self) -> &Mutex<super::Monitor> {
         &self.inner.monitor
+    }
+
+    /// Both ends of the queue a strike on the virtual instrument is written
+    /// into and a cycle reads out of; see [`super::virtual_instrument`].
+    #[inline]
+    pub(crate) fn inner_virtual_inject(&self) -> &Mutex<super::virtual_instrument::Inject> {
+        &self.inner.virtual_inject
     }
 
     /// Pass one message on to whatever links are listening.
@@ -1187,6 +1195,7 @@ pub(super) struct Inner {
     telling: broadcast::Sender<(api::ControllerId, Arc<[u8]>)>,
     told: Mutex<Vec<(api::ControllerId, Vec<u8>)>>,
     monitor: Mutex<super::Monitor>,
+    virtual_inject: Mutex<super::virtual_instrument::Inject>,
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
     analyzer_views: Mutex<HashMap<(usize, u32), AnalyzerView>>,
     config_seq: Mutex<HashMap<(usize, api::ConfigScope, ConfigKey), u64>>,

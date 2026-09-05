@@ -195,6 +195,20 @@ impl EventSource for Feed {
     }
 }
 
+/// The same, for the virtual instrument's strike queue, which a cycle reads
+/// where a link's stream would be read.
+impl EventSource for Receiver {
+    fn drain(&mut self, sink: &mut dyn FnMut(Event<'_>)) {
+        Receiver::drain(self, &mut |data| {
+            sink(Event {
+                offset: 0,
+                kind: MIDI_1_0,
+                data,
+            });
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::network::Messages;

@@ -502,6 +502,18 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetVirtualInstrument;
+    impl Endpoint for SetVirtualInstrument {
+        impl Request for SetVirtualInstrumentRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type VirtualNote;
+    impl Endpoint for VirtualNote {
+        impl Request for VirtualNoteRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetMidiLearn;
     impl Endpoint for SetMidiLearn {
         impl Request for SetMidiLearnRequest;

@@ -2185,6 +2185,22 @@ impl ws::Handler for MyHandler {
                 shared.midi_panic();
                 outgoing.write(api::Empty);
             }
+            api::Request::SetVirtualInstrument => {
+                let Some(request) = incoming.read::<api::SetVirtualInstrumentRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_virtual_instrument(request.enabled);
+                outgoing.write(api::Empty);
+            }
+            api::Request::VirtualNote => {
+                let Some(request) = incoming.read::<api::VirtualNoteRequest>() else {
+                    return Ok(());
+                };
+
+                shared.virtual_note(request.note, request.velocity);
+                outgoing.write(api::Empty);
+            }
             api::Request::SetMidiLearn => {
                 let Some(request) = incoming.read::<api::SetMidiLearnRequest>() else {
                     return Ok(());

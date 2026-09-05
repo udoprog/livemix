@@ -2293,6 +2293,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             name: String::new(),
             gain: 1.0,
             trim: 1.0,
+            virtual_instrument: false,
             polarity: Polarity::FLAT,
             balance: 0.0,
             mute: false,
