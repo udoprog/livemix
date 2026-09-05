@@ -2425,4 +2425,94 @@ mod tests {
 
         Ok(())
     }
+
+    /// **A note edit is heard, not only drawn.** The disk side holds every
+    /// `.lmid` it has read against what the lane says it plays, and a note edit
+    /// moves nothing a take says about itself - so without a revision in that
+    /// number, a lane already rolling goes on handing out the copy it had.
+    ///
+    /// **The edit has to land past the read-ahead and without a seek**, which
+    /// is the only way this can go red: a seek moves the transport's generation
+    /// and that clears the held take on its own. The first version of this test
+    /// seeked, passed, and passed just as well with the revision taken out.
+    #[tokio::test]
+    async fn an_edit_reaches_a_lane_that_is_already_rolling() -> anyhow::Result<()> {
+        const MIDI: u32 = 2;
+        const RATE: u64 = 48_000;
+        const LATER: u64 = 72_000;
+
+        let mut rig = Rig::new()?;
+        let (track_id, mut into, mut out) = rig.midi_lane()?;
+
+        let ahead = (RATE as f32 * super::READAHEAD) as u64;
+        assert!(LATER > ahead, "the second note is inside the read-ahead");
+
+        rig.shared.shared().set_track_arm(track_id, true);
+
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        assert!(into.write(480, MIDI, &[0x90, 64, 100]));
+        assert!(into.write(960, MIDI, &[0x80, 64, 0]));
+        assert!(into.write(LATER, MIDI, &[0x90, 60, 100]));
+        assert!(into.write(LATER + 480, MIDI, &[0x80, 60, 0]));
+
+        rig.at(96_000);
+        rig.store.work().await?;
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        let snippet_id = rig.snippet(track_id).expect("the take");
+
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+
+        let mut bytes = Vec::new();
+        out.drain(&mut bytes);
+
+        assert_eq!(
+            played(&bytes),
+            [64, 64],
+            "the read-ahead reached the first note and not the second"
+        );
+
+        let was = api::Note {
+            at: LATER,
+            len: 480,
+            channel: 0,
+            note: 60,
+            velocity: 100,
+        };
+
+        assert!(
+            rig.shared
+                .shared()
+                .edit_notes(snippet_id, 0, &[was], &[api::Note { note: 67, ..was }])
+                .await,
+            "the edit was taken"
+        );
+
+        rig.at(60_000);
+        rig.store.work().await?;
+
+        let mut bytes = Vec::new();
+        out.drain(&mut bytes);
+
+        assert_eq!(
+            played(&bytes),
+            [67, 67],
+            "the lane is still playing the copy of the take it read before the edit"
+        );
+
+        Ok(())
+    }
+
+    /// Which pitches a run of messages carries, in the order they fall.
+    fn played(bytes: &[u8]) -> Vec<u8> {
+        super::midi::records(bytes)
+            .filter_map(|m| m.data.get(1).copied())
+            .collect()
+    }
 }
