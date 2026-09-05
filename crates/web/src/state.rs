@@ -2487,13 +2487,22 @@ impl Global {
 
             match plugins.get_mut(host, plugin_id) {
                 Some(plugin) if dsp::descriptor(plugin.kind).has_output(output as usize) => {
-                    match plugin
+                    let standing = plugin
                         .taps
-                        .iter_mut()
-                        .find(|tap| tap.output == output && tap.port == to_port)
-                    {
-                        Some(tap) => set(&mut tap.channels, Some(channels)),
-                        None => {
+                        .iter()
+                        .position(|tap| tap.output == output && tap.port == to_port);
+
+                    match (standing, channels.is_silent()) {
+                        (Some(index), true) => {
+                            plugin.taps.remove(index);
+                            true
+                        }
+                        (Some(index), false) => match plugin.taps.get_mut(index) {
+                            Some(tap) => set(&mut tap.channels, Some(channels)),
+                            None => false,
+                        },
+                        (None, true) => false,
+                        (None, false) => {
                             plugin.taps.push(PluginTap::new(output, to_port, channels));
                             true
                         }

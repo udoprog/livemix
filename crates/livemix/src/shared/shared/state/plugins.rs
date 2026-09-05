@@ -574,19 +574,28 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
-            match plugin
+            let standing = plugin
                 .taps
-                .iter_mut()
-                .find(|t| t.output == output && t.port == port)
-            {
-                Some(existing) => {
+                .iter()
+                .position(|t| t.output == output && t.port == port);
+
+            match (standing, channels.is_silent()) {
+                (Some(index), true) => {
+                    plugin.taps.remove(index);
+                }
+                (Some(index), false) => {
+                    let Some(existing) = plugin.taps.get_mut(index) else {
+                        return;
+                    };
+
                     if existing.channels == channels {
                         return;
                     }
 
                     existing.channels = channels;
                 }
-                None => plugin.taps.push(tap),
+                (None, true) => return,
+                (None, false) => plugin.taps.push(tap),
             }
         }
 

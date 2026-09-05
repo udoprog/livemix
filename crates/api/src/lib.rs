@@ -2787,6 +2787,16 @@ impl ChannelMap {
         self.0 & CHANNEL_MAP_EXPLICIT == 0
     }
 
+    /// **Whether this map assigns nothing, at any width.** A route switched off
+    /// at its last crossing resolves to this, and a route that delivers nowhere
+    /// is not a route -- which is what lets it be told from
+    /// [`ChannelMap::AUTO`], where nothing is said and the natural fold stands,
+    /// without knowing the two widths it runs between.
+    #[inline]
+    pub const fn is_silent(self) -> bool {
+        !self.is_auto() && self.0 & !CHANNEL_MAP_EXPLICIT == 0
+    }
+
     /// Whether source channel `from` feeds bus channel `to`.
     #[inline]
     pub const fn get(self, from: usize, to: usize) -> bool {

@@ -506,6 +506,12 @@ pub async fn an_effects_window_reads_its_outputs_and_links(
     driver.wait_count(OUT_TAP, 1).await?;
     driver.wait_texts(OUT_TAP, ["output1"]).await?;
 
+    // Breaking the link takes the chip with it: a tap that delivers nowhere is
+    // not a tap, and a chip is the window's word for one.
+    driver.press_nth(TAP_ON, 0).await?;
+    driver.wait_count(TAP_OFF, 3).await?;
+    driver.wait_count(OUT_TAP, 0).await?;
+
     Ok(())
 }
 
