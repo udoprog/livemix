@@ -270,7 +270,7 @@ impl Component for ClockStatus {
             <>
                 <InlineToggle
                     node_ref={self.anchor.clone()}
-                    class="toolbar-press"
+                    class="toolbar-glyph labelled"
                     test="toolbar-clock"
                     {title}
                     expanded={open}
