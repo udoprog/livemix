@@ -63,6 +63,31 @@ What is left is what it stopped short of, and each of these is small.
   **Recommended: the lane menu carries them**, since it exists, costs no screen
   space, and is already where *Fit the notes* lives.
 
+### Surface
+
+- [ ] **`side_name` means two different things, and one of them has three
+  spellings.** Found reading the session's own work back 2026-09-05, and most of
+  it is mine.
+
+  `plugins.rs`'s `side_name(channel, width)` answers `M`/`L`/`R` — *which side
+  of a stereo pair a channel is*. `routing.rs`'s `side_name(side: Direction)`
+  answers `input`/`output` — *which side of a plugin a port is*. Same name, two
+  unrelated questions, and a reader who has met one meets the other expecting it.
+
+  Then the first question has two more answers in the same file as the second:
+  `routing.rs`'s `side_of(channel)` is `L`/`R` with no mono case, and
+  `Effect::side` is `L`/`R` falling back to the effect's *name*. Three spellings
+  of one idea, disagreeing about what a mono channel is called.
+
+  One function, named for the question rather than the word — `channel_side`
+  beside `port_side` — and the mono case decided once.
+
+- [ ] **`.toolbar-glyph` and `.toolbar-press` differ by two properties.** Both
+  size an `<inline-toggle>` to the toolbar's 1.1em row and undo the square; the
+  press one also keeps a gap because it carries a word beside its glyph. Written
+  as two classes on two days by the same hand. A modifier on one would say the
+  relationship the pair currently only implies.
+
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation

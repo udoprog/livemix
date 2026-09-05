@@ -58,11 +58,17 @@ pressable thing below. Not a component; the thing components are built from.
 **Tier 1 — interactive atoms.**
 | Component | File | Call sites | Emits |
 |---|---|---|---|
-| `Toggle` | `components/toggle.rs` (76) | 41 / 15 files | `<toggle>` |
-| `InlineToggle` | `components/inline_toggle.rs` (54) | 6 / 2 files | `<inline-toggle>` |
+| `Toggle` | `components/toggle.rs` (76) | 39 / 14 files | `<toggle>` |
+| `InlineToggle` | `components/inline_toggle.rs` | 15 / 6 files | `<inline-toggle>` |
+| `PressReadout` | `components/readout.rs` | 3 / 3 files | `<readout>` |
 | `Switch` | `components/switch.rs` (82) | 7 / 5 files | `Toggle` + `.form-switch*` |
 | `MenuItem` | `ui/menu_item.rs` (79) | 52 | `<menu-item>` |
 | `Block` / `row()` | `components/block.rs` (189) | `Block::new` ×36 / 7 files | `<block>`, `<row>` |
+
+**`InlineToggle` more than doubled** when §5.7's audit converted the toolbar's
+icon presses onto it, and it grew an `expanded` prop with them: a press that
+opens a menu says `aria-expanded` and `aria-haspopup`, not `aria-pressed`.
+`PressReadout` is new and is the other half of that audit — see §5.7 and §6.
 
 **Tier 2 — composite / overlay.** `Select<T>`/`Choice<T>` (`components/select.rs`,
 288 lines, 21 sites) — a button that opens a `ContextMenu` of `MenuItem`s.
@@ -488,6 +494,11 @@ get flattened:
   that renders `<Toggle class="form-switch…">`. The pattern to keep
   building on when a *new* semantic variant is needed, rather than a new
   primitive.
+- **`PressReadout`** (`readout.rs`, added by §5.7's audit) — the same shape as
+  `Switch` and for the same reason: not a fourth element, but the `<readout>`
+  the strip and the transport already draw, made pressable. The gain, the peak
+  and the transport clock were each spelling `clickable`, `role="button"`,
+  `tabindex="0"` and `onkeydown={press()}` out for themselves.
 - **`LinkToggle`** stays **outside** this family entirely — see §7.
 
 **One open decision the two most recent toggle commits leave unresolved**:
@@ -548,6 +559,14 @@ Naming these explicitly so they don't get "unified" by accident later.
   `chain.adding` became `.chain.adding`, and so did the five e2e files that
   named the bare tag (`dynamics`, `eq`, `keys` — then `sidechain` —, `surface`,
   `routing`).
+- **The piano roll** (`components/piano_roll.rs`, `components/tracks/notes.rs`,
+  added 2026-09-05) — absolutely positioned rows and notes inside a take,
+  velocity carried as a `--velocity` custom property the opacity is computed
+  from. It is the third dense interactive drawing beside the waveform and the
+  analyzer and it is bespoke for the same reason they are: its geometry is two
+  zooms, one of which belongs to the timeline and one to the lane. Nothing
+  generic helps, and `AGENTS.md`'s "A view is called far more often than it is
+  written" is the constraint that shapes it.
 - **`Meter`/`Rotary`/`Slider`** — audio-console controls, already correctly
   shared across strip/matrix/toolbar as domain components, not candidates
   for further genericization into page-layout primitives.
