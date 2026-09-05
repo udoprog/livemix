@@ -187,6 +187,7 @@ pub(crate) enum Msg {
     SetRealtime(Option<bool>),
     SetBackend(Option<api::AudioBackendKind>),
     Force,
+    SetVirtualInstrument(bool),
     SetAutostart(bool),
     SetHost(String),
     HostMenu(bool),
@@ -679,6 +680,14 @@ impl Component for Settings {
             Msg::Force => {
                 let graph = props.graph;
                 self.global.force_clock(graph.quantum, graph.rate);
+                false
+            }
+            Msg::SetVirtualInstrument(enabled) => {
+                if self.global.virtual_instrument().is_some() == enabled {
+                    return false;
+                }
+
+                self.global.set_virtual_instrument(enabled);
                 false
             }
             Msg::SetAutostart(enabled) => {
@@ -1200,7 +1209,42 @@ impl Settings {
                 {self.buffers(ctx, &clock)}
 
                 {self.realtime_setting(ctx, &clock)}
+
+                {self.virtual_instrument(ctx)}
             </div>
+        }
+    }
+
+    /// The virtual instrument, which is one switch: on, the desk carries an
+    /// input port named for it and offers it everywhere a real one is offered;
+    /// off, that port is retired and it is nowhere.
+    fn virtual_instrument(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let on = self.global.virtual_instrument().is_some();
+
+        html! {
+            <>
+                <div class="form-rule" />
+                <span class="form-heading">
+                    {self.l10n.text("virtual-instrument")}
+                </span>
+
+                <Note
+                    text={self.l10n.text("virtual-instrument-hint")}
+                    detail={self.l10n.text("virtual-instrument-hint-detail")}
+                />
+
+                {self.setting(
+                    "virtual-instrument-enabled",
+                    "virtual-instrument-enabled-hint",
+                    self.switch(
+                        "virtual-instrument-enabled",
+                        on,
+                        link.callback(Msg::SetVirtualInstrument),
+                    ),
+                    None,
+                )}
+            </>
         }
     }
 

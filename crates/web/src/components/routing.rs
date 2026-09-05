@@ -3309,6 +3309,7 @@ mod tests {
             record: false,
             desktop: false,
             device: false,
+            virtual_instrument: false,
             midi: MidiMeter::Auto,
             fader: Fader::default(),
             width: api::STRIP_UNITS,

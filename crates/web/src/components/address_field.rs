@@ -87,6 +87,7 @@ mod tests {
             record: false,
             desktop: false,
             device: false,
+            virtual_instrument: false,
             midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
             layout: None,

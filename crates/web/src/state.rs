@@ -521,6 +521,9 @@ pub(crate) struct Port {
     pub(crate) fader: Fader,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
+    /// Whether this port is the virtual instrument's, rather than a device's.
+    /// The row is the device: it exists exactly while the instrument is on.
+    pub(crate) virtual_instrument: bool,
     pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
     pub(crate) layout: Option<StripLayoutConfig>,
@@ -567,6 +570,7 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Device => set(&mut self.device, value.as_bool()),
+            ConfigField::Virtual => set(&mut self.virtual_instrument, value.as_bool()),
             ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
@@ -4659,6 +4663,35 @@ impl Global {
         );
     }
 
+    /// Ask for the virtual instrument's fake input device, or ask for it to go
+    /// away. The desk answers by minting or retiring the port, so what comes
+    /// back is a port row rather than a reply to this.
+    #[inline]
+    pub(crate) fn set_virtual_instrument(&self, enabled: bool) {
+        self.send(
+            Message::UpdatingConfig,
+            api::SetVirtualInstrumentRequest { enabled },
+        );
+    }
+
+    /// Whether the virtual instrument's device is on the desk, which is the
+    /// only place the answer lives: the port is the device.
+    pub(crate) fn virtual_instrument(&self) -> Option<PortId> {
+        self.state
+            .ports
+            .borrow()
+            .values()
+            .find(|port| port.virtual_instrument)
+            .map(|port| port.id)
+    }
+
+    /// One strike on the virtual instrument, as the keyboard said it. A
+    /// velocity of zero is the release of the note it names.
+    #[inline]
+    pub(crate) fn virtual_note(&self, note: u8, velocity: u8) {
+        self.send(Message::PlayingNote, api::VirtualNoteRequest { note, velocity });
+    }
+
     /// Ask the server to stop and start again from the executable on disk.
     #[inline]
     pub(crate) fn restart(&self) {
@@ -5156,6 +5189,7 @@ mod tests {
                 record: false,
                 desktop: false,
                 device: false,
+                virtual_instrument: false,
                 midi: MidiMeter::Auto,
                 width: api::STRIP_UNITS,
                 layout: None,

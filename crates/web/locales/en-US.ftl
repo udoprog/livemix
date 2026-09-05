@@ -866,6 +866,12 @@ backend-unknown-detail = It arrives with the rest of the state. If this does not
 
 ## Startup (settings.rs)
 
+virtual-instrument = Virtual instrument
+virtual-instrument-hint = A keyboard on the screen, played like an instrument that is plugged in.
+virtual-instrument-hint-detail = It is offered wherever a real input is offered, so it can be routed anywhere, recorded onto a lane, and watched in the traffic window. Nothing downstream is told the notes came from the screen.
+virtual-instrument-enabled = Offer the instrument
+virtual-instrument-enabled-hint = Adds an input called Virtual Instrument to the desk. Turning it off takes the input away again, and anything routed from it is forgotten with it.
+
 startup-title = Startup
 startup-enabled = Start when you log in
 startup-enabled-hint = Installs livemix into your desktop's startup applications, launching it with the same address and database this server is using. Turning it off removes the entry again.
@@ -1957,6 +1963,7 @@ err-forcing-quantum = Setting the graph quantum
 err-importing = Importing a take
 err-reading-logs = Reading the log
 err-reading-retired = Reading the set-aside takes
+err-playing-note = Playing a note
 err-reading-midi = Reading MIDI traffic
 tracks-snap = Land on the playhead, on takes, and on the grid
 tracks-grid = Grid

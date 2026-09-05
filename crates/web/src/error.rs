@@ -117,6 +117,8 @@ pub(crate) enum Message {
     ReadingMidi,
     #[display("Reading the set-aside takes")]
     ReadingRetired,
+    #[display("Playing a note")]
+    PlayingNote,
 }
 
 impl Message {
@@ -145,6 +147,7 @@ impl Message {
             Message::ReadingLogs => "err-reading-logs",
             Message::ReadingMidi => "err-reading-midi",
             Message::ReadingRetired => "err-reading-retired",
+            Message::PlayingNote => "err-playing-note",
         }
     }
 }

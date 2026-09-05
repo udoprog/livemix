@@ -224,6 +224,7 @@ fn strip(
         fader: Fader::default(),
         desktop: false,
         device: false,
+        virtual_instrument: false,
         midi: api::MidiMeter::Auto,
         width: api::STRIP_UNITS,
         layout: None,
