@@ -48,6 +48,7 @@ fn memory_for(ms: f32) -> usize {
 #[derive(Debug, Clone, Copy)]
 struct Config {
     voice: usize,
+    cents: f32,
     amount: f32,
     mix: f32,
     gain: f32,
@@ -57,6 +58,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             voice: param::CHIPMUNK,
+            cents: 0.0,
             amount: 0.5,
             mix: 1.0,
             gain: 1.0,
@@ -609,6 +611,9 @@ impl Voice {
             param::CHIPMUNK => lerp(1.2, 2.0, amount),
             param::GIANT => lerp(1.0, 0.5, amount),
             param::DEMON => lerp(0.9, 0.65, amount),
+            // A hundred cents is a semitone and twelve hundred an octave, which
+            // is what makes this the one voice you dial rather than pick.
+            param::PITCH => (self.config.cents / 1200.0).exp2(),
             _ => 1.0,
         }
     }
@@ -636,7 +641,9 @@ impl Voice {
         };
 
         match voice {
-            param::CHIPMUNK | param::GIANT => state.shifter.process(dry, ratio, window),
+            param::CHIPMUNK | param::GIANT | param::PITCH => {
+                state.shifter.process(dry, ratio, window)
+            }
             // The growl is the beating between the shifted voice and the one
             // that made it, which is why this blends where the others replace.
             param::DEMON => state.shifter.process(dry, ratio, window) * 0.65 + dry * 0.35,
@@ -702,6 +709,7 @@ impl Plugin for Voice {
 
         self.config = Config {
             voice,
+            cents: get(param::CENTS),
             amount: (get(param::AMOUNT) * 0.01).clamp(0.0, 1.0),
             mix: (get(param::MIX) * 0.01).clamp(0.0, 1.0),
             gain: dsp::from_db(get(param::OUTPUT_GAIN)),
@@ -729,7 +737,7 @@ impl Plugin for Voice {
         }
 
         let aim = (rate * (WINDOW_MS / 1000.0)).max(1.0);
-        let shifting = matches!(self.playing, param::CHIPMUNK | param::GIANT | param::DEMON);
+        let shifting = param::shifts(self.playing);
 
         // The search is the expensive part, so it runs once a block rather than
         // once a sample: a voice does not change pitch inside one buffer.
@@ -970,6 +978,43 @@ mod tests {
         }
 
         ((re * re + im * im).sqrt() / n as f64) as f32
+    }
+
+    /// **Cents are cents.** Twelve hundred of them is an octave and seven
+    /// hundred a fifth, and the partial has to land on the bin that says so
+    /// rather than merely somewhere higher.
+    #[test]
+    fn a_shift_in_cents_lands_where_the_cents_say() {
+        const N: usize = 8192;
+
+        // Bin 24 at 48 kHz over 8192 samples. An octave up is bin 48 and a
+        // fifth up is bin 36, both whole bins, so neither leaks.
+        let hz = RATE * 24.0 / N as f32;
+
+        for (cents, expected) in [(1200.0f32, 48usize), (701.955, 36), (-1200.0, 12)] {
+            let mut plugin =
+                configured(&[(param::VOICE, param::PITCH as f32), (param::CENTS, cents)]);
+
+            let source = tone(hz, N * 14);
+            let mut blocks = source.chunks(N);
+
+            for chunk in blocks.by_ref().take(12) {
+                let mut warm = chunk.to_vec();
+                run(&mut plugin, &mut warm);
+            }
+
+            let mut block = blocks.next().unwrap().to_vec();
+            run(&mut plugin, &mut block);
+
+            let peak = (1..300)
+                .max_by(|a, b| bin(&block, *a).partial_cmp(&bin(&block, *b)).unwrap())
+                .unwrap();
+
+            assert_eq!(
+                peak, expected,
+                "{cents:+} cents put the tone on bin {peak}, not {expected}"
+            );
+        }
     }
 
     /// **A shifted tone is a tone, not a smear.**

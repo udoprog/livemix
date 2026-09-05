@@ -69,6 +69,7 @@ pub enum Unit {
     Ms,
     Q,
     Percent,
+    Cents,
     Bool,
     Choice(&'static [&'static str]),
     Count,
@@ -91,6 +92,7 @@ impl Unit {
             Unit::Ratio => ":1",
             Unit::Ms => " ms",
             Unit::Percent => " %",
+            Unit::Cents => " cents",
             Unit::Q | Unit::Bool | Unit::Choice(..) | Unit::Count => "",
         }
     }
@@ -840,6 +842,7 @@ pub mod voice {
         "Radio",
         "Underwater",
         "Alien",
+        "Pitch",
     ];
 
     pub const CHIPMUNK: usize = 0;
@@ -849,13 +852,25 @@ pub mod voice {
     pub const RADIO: usize = 4;
     pub const UNDERWATER: usize = 5;
     pub const ALIEN: usize = 6;
+    pub const PITCH: usize = 7;
+
+    /// The widest shift the control's travel reaches, an octave either way.
+    pub const MAX_CENTS: f32 = 1200.0;
+
+    /// Whether a voice is made by shifting pitch, and so wants the window
+    /// locked to what is going through it.
+    #[inline]
+    pub fn shifts(voice: usize) -> bool {
+        matches!(voice, CHIPMUNK | GIANT | DEMON | PITCH)
+    }
 
     pub const VOICE: usize = 0;
-    pub const AMOUNT: usize = 1;
-    pub const MIX: usize = 2;
-    pub const OUTPUT_GAIN: usize = 3;
+    pub const CENTS: usize = 1;
+    pub const AMOUNT: usize = 2;
+    pub const MIX: usize = 3;
+    pub const OUTPUT_GAIN: usize = 4;
 
-    pub const PARAMS: usize = 4;
+    pub const PARAMS: usize = 5;
 }
 
 // `amount` is one control that every voice reads differently -- the size of the
@@ -866,6 +881,13 @@ pub mod voice {
 // the range means.
 static VOICE_PARAMS: &[ParamDesc] = &[
     ParamDesc::choice("voice", voice::VOICES, voice::CHIPMUNK),
+    ParamDesc::new(
+        "cents",
+        -voice::MAX_CENTS,
+        voice::MAX_CENTS,
+        0.0,
+        Unit::Cents,
+    ),
     ParamDesc::percent("amount", 50.0),
     ParamDesc::percent("mix", 100.0),
     ParamDesc::db("output.gain", -24.0, 24.0, 0.0),

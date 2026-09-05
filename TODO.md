@@ -36,25 +36,6 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
-### Voice
-
-- [ ] **Chipmunk distorts**, reported by the user 2026-09-05 against `c425c0ac`.
-  The two-tap crossfading delay line is the cheap construction and its artefacts
-  are the well-known ones, but "significant distortion" at the default is a
-  defect rather than character. Suspects, in the order worth measuring: the
-  40 ms window, which is long; linear interpolation reading at up to 2x with no
-  band-limiting; and `amount` mapping the default 0.5 onto a ratio of 1.6 where
-  the reference tuned 1.5. **Measure before tuning** — a sine in, and the energy
-  that lands anywhere but the shifted partial.
-
-- [ ] **A voice that is only a pitch shift, in cents.** Asked for by the user
-  2026-09-05 alongside the distortion. The seven that landed are characters; this
-  is the plain tool — say the shift and get it, +/-1200 cents, and the parameter
-  takes a value typed in beyond that rather than being clamped to the slider's
-  travel. It shares the shifter with Chipmunk, Giant and Demon, so it is worth
-  doing *after* the distortion is measured: the same fix serves both, and this
-  voice is the one where the shifter's quality is the whole point.
-
 ### Routing
 
 - [ ] **A plugin's output can only be tapped into an output port.** Reported by

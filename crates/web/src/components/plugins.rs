@@ -516,14 +516,28 @@ impl Plugins {
                 let voice = plugin.count_at(voice::VOICE).max(0) as usize;
                 let amount = self.l10n.text(voice_amount(voice));
 
-                let controls = plugin.params().iter().enumerate().map(|(index, param)| {
-                    let label = match index {
-                        voice::AMOUNT => amount.to_string(),
-                        _ => label_of(param.key),
-                    };
+                // The shift and the character are the same control asked two
+                // ways, so a voice offers whichever of them it reads and never
+                // both.
+                let dialled = voice == voice::PITCH;
 
-                    self.control(ctx, plugin, param, label)
-                });
+                let controls = plugin
+                    .params()
+                    .iter()
+                    .enumerate()
+                    .filter(move |(index, _)| match *index {
+                        voice::CENTS => dialled,
+                        voice::AMOUNT => !dialled,
+                        _ => true,
+                    })
+                    .map(|(index, param)| {
+                        let label = match index {
+                            voice::AMOUNT => amount.to_string(),
+                            _ => label_of(param.key),
+                        };
+
+                        self.control(ctx, plugin, param, label)
+                    });
 
                 html! {
                     <div class="plugin-params">{ for controls }</div>

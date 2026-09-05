@@ -106,6 +106,7 @@ fields! {
     Diffusion = "diffusion",
     Mix = "mix",
     Voice = "voice",
+    Cents = "cents",
     Amount = "amount",
     Predelay = "predelay",
     Size = "size",

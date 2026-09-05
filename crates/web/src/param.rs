@@ -78,6 +78,9 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
         Unit::Ms => format!("{value:.0} ms"),
         Unit::Q => format!("Q {value:.2}"),
         Unit::Percent => format!("{value:.0} %"),
+        // Signed, because which way the shift goes is the whole of what this
+        // control says and a bare 0 reads as unset rather than as unshifted.
+        Unit::Cents => format!("{value:+.0} cents"),
         Unit::Db if value <= dsp::SILENCE_DB => "-∞ dB".to_owned(),
         Unit::Db if value >= -dsp::SILENCE_DB => "∞ dB".to_owned(),
         Unit::Db => format!("{value:.1} dB"),
