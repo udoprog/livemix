@@ -20,8 +20,9 @@ backlog. Current batches (each agent works in its own worktree):
   plugin editors and menu hints; remove ineffective or accidentally compounded
   rules without changing the chosen text scale. Note undo remains drafted and
   awaits the partial-batch policy below.
-- **channel_surface — priority 2:** inspect and fix the remaining long-name
-  layout problems in the raw data table and single-strip group titles.
+- **channel_surface — priority 2:** review the pre/post-fader treatments and
+  propose a consistent non-hue distinction across strips, chain drops and routing.
+  Preserve the routing matrix's connected/off/impossible glyphs.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
@@ -88,9 +89,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
 - [ ] **Clarify nested font-size containers.** `$text-base` resolves differently
   inside `.filter-bar`, `.plugin-editor` and `menu-item`;
   `.matrix-filter-name` is a no-op and `menu-hint` compounds `$text-row`.
-- [ ] **Bound long-name columns.** The raw data table's auto key column starves
-  values (`raw-page.png`); a one-strip group's `.group-title` truncates
-  “Buses” despite adjacent space.
 - [ ] **Trace remaining visual observations before treating them as defects:**
 
   - Resting/default magenta toggles may dominate the desk; inspect `lit()`
