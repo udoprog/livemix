@@ -401,13 +401,13 @@ acting on one, and verify a `[relayed]` before you believe it.
     against its own doc: `editor_takes` filters off-window takes and `quantize`
     iterates `track.snippets.values()` unfiltered.
 
-- [ ] **Deleting the track the piano-roll editor is open on strands half the
-  window.** **[relayed, verified]** `Msg::Changed` reaps thirteen fields and
-  **not `editing`**; the only `self.editing = None` in the crate is the close
-  toggle. `Tracks::editor` then bails and draws nothing - no `Split`, no close
-  button - while `lanes_style` still asks `self.editing.is_some()` and pins the
-  lanes at `flex: 0 1 50%`. **The bottom half is permanently blank with no
-  gesture on screen that gives it back.**
+- [ ] **The stranded editor is closed; what is left is that it has no browser
+  test.** Fixed 2026-09-06 (`011c3dea`): `Msg::Changed` reaps `editing` with the
+  other thirteen fields now, so the pane and the lanes go together. **No test**,
+  and the reason is the harness rather than the work: reaching it wants a MIDI
+  take on a lane, and `crates/e2e` builds livemix `without_audio` so it records
+  nothing and importing is the only way a take gets onto a lane. Whoever gives
+  the browser suite an import fixture closes this and several others with it.
 
 - [ ] **The undo failure path is closed but has no test.** Fixed 2026-09-06
   (`e08481d8`): `run_all_note_work` answers whether all of it landed, and undo
