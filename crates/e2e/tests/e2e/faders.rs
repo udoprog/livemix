@@ -330,6 +330,202 @@ pub async fn the_chain_takes_the_spare_height_and_not_the_fader(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn short_strips_keep_a_usable_plugin_rail(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    add_rail_strips(driver).await?;
+
+    for height in [TALL.1, SHORT.1] {
+        driver.set_window_size(TALL.0, height).await?;
+        rail_floors(driver).await?;
+        for selector in ["[data-test='mute']", "[data-test='readouts']"] {
+            let elements = driver
+                .find_all(By::Css(&format!("strip {selector}")))
+                .await?;
+            ensure!(elements.len() == 5, "every strip retains {selector}");
+            let first = elements[0].rect().await?;
+            for element in &elements[1..] {
+                let rect = element.rect().await?;
+                ensure!(
+                    (rect.y - first.y).abs() < 2.0,
+                    "{selector} lost alignment at window height {height}: {} versus {}",
+                    rect.y,
+                    first.y
+                );
+            }
+        }
+    }
+
+    driver.find_one_by(BUS_FX).await?.click().await?;
+    driver.wait_count(BUS_GAP, 2).await?;
+    for gap in driver.find_all(By::Css(BUS_GAP)).await? {
+        let rect = gap.rect().await?;
+        ensure!(
+            rect.height >= 14.0,
+            "empty rail must offer reachable insertion gaps"
+        );
+    }
+    for placed in 0..8 {
+        driver.wait_count(BUS_GAP, placed + 2).await?;
+        driver.press_nth(BUS_GAP, 0).await?;
+        driver.wait_count(EQ_PICK, 1).await?;
+        driver.find_one_by(EQ_PICK).await?.click().await?;
+        driver.wait_count(BUS_SLOT, placed + 1).await?;
+    }
+
+    let rail = driver
+        .find_one_by("strip[data-target-type='bus'] .chain")
+        .await?;
+    ensure!(
+        extent(&rail, "scrollHeight").await? > extent(&rail, "clientHeight").await? + 1.0,
+        "the filled short rail must have actual scrollable content"
+    );
+    let slots = driver.find_all(By::Css(BUS_SLOT)).await?;
+    let last = slots.last().context("last plugin")?;
+    last.scroll_into_view().await?;
+    ensure!(extent(&rail, "scrollTop").await? > 0.0);
+    inside_vertically(last, &rail).await?;
+    last.click().await?;
+    driver.wait_count("[data-test='plugin-editor']", 1).await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn very_short_strips_scroll_to_optional_bottom_controls(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const LAYOUT: &str = "[data-test='config-layout']";
+    const TRIM: &str = "strip[data-target-type='port'] rotary";
+    add_rail_strips(driver).await?;
+    driver.set_window_size(TALL.0, TALL.1).await?;
+    driver
+        .strip_menu(
+            "strip[data-target-type='port'] [data-test='strip-menu']",
+            0,
+            "config",
+        )
+        .await?;
+    driver
+        .wait_count(&format!("{LAYOUT} [data-test='layout-cell']"), 6)
+        .await?;
+    driver
+        .press_nth(&format!("{LAYOUT} [data-test='layout-add-row']"), 0)
+        .await?;
+    driver
+        .wait_count(&format!("{LAYOUT} [data-test='layout-cell']"), 7)
+        .await?;
+    driver
+        .press_nth(&format!("{LAYOUT} [data-test='layout-cell']"), 6)
+        .await?;
+    driver
+        .press_nth("[data-test='select-option'][data-choice='trim']", 0)
+        .await?;
+    driver.wait_count(TRIM, 1).await?;
+    driver
+        .find_one_by_xpath(
+            "//*[@data-window][.//*[@data-test='config-layout']]//*[@data-test='window-close']",
+        )
+        .await?
+        .click()
+        .await?;
+
+    let trim = driver.find_one_by(TRIM).await?;
+    let groups = driver.find_one_by(".groups").await?;
+    inside_vertically(&trim, &groups).await?;
+    driver.set_window_size(TALL.0, 450).await?;
+    driver
+        .wait_until("the short mixer to expose vertical scrolling", async || {
+            Ok(extent(&groups, "scrollHeight").await?
+                > extent(&groups, "clientHeight").await? + 1.0)
+        })
+        .await?;
+    rail_floors(driver).await?;
+
+    trim.scroll_into_view().await?;
+    ensure!(extent(&groups, "scrollTop").await? > 0.0);
+    inside_vertically(&trim, &groups).await?;
+    let before = trim.attr("title").await?;
+    trim.drag_by(0, -20).await?;
+    driver
+        .wait_until("the reachable trim to answer a pointer drag", async || {
+            Ok(trim.attr("title").await? != before)
+        })
+        .await?;
+    Ok(())
+}
+
+async fn add_rail_strips(driver: &mut TestDriver) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver
+        .find_one_by("[data-test='mix-edit']")
+        .await?
+        .click()
+        .await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .context_click()
+        .await?;
+    driver
+        .find_one_by("[data-test='add-signal-midi']")
+        .await?
+        .click()
+        .await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.press_nth("[data-test='add-dca']", 0).await?;
+    driver.wait_count("strip", 5).await?;
+    driver
+        .find_one_by("[data-test='mix-edit']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count("strip .chain.empty", 2).await?;
+    driver
+        .wait_count("strip .chain.empty [data-test='plugin-drop-zone']", 0)
+        .await?;
+    Ok(())
+}
+
+async fn rail_floors(driver: &TestDriver) -> Result<()> {
+    let rails = driver.find_all(By::Css("strip .chain")).await?;
+    ensure!(rails.len() == 5);
+    for rail in rails {
+        ensure!(
+            rail.rect().await?.height >= 48.0,
+            "every rail retains its usable floor"
+        );
+    }
+    for row in driver
+        .find_all(By::Css("strip .strip-row[data-grow='fill']"))
+        .await?
+    {
+        ensure!(
+            row.rect().await?.height >= 80.0,
+            "the fill row reserves header and rail height"
+        );
+    }
+    Ok(())
+}
+
+async fn extent(element: &e2e::TestElement, property: &str) -> Result<f64> {
+    Ok(element.prop(property).await?.parse()?)
+}
+
+async fn inside_vertically(element: &e2e::TestElement, viewport: &e2e::TestElement) -> Result<()> {
+    let element = element.rect().await?;
+    let viewport = viewport.rect().await?;
+    ensure!(
+        element.y >= viewport.y - 1.0
+            && element.y + element.height <= viewport.y + viewport.height + 1.0,
+        "the complete control must be reachable inside its scrolling viewport: {element:?} in {viewport:?}"
+    );
+    Ok(())
+}
+
 /// What the two rows are standing at.
 #[derive(Debug)]
 struct Rows {

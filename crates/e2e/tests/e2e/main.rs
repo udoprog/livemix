@@ -116,6 +116,8 @@ e2e::harness! {
         a_gain_the_fader_cannot_read_is_marked_and_refused,
         a_fader_is_drawn_to_the_room_it_is_given(desk),
         the_chain_takes_the_spare_height_and_not_the_fader(desk),
+        short_strips_keep_a_usable_plugin_rail,
+        very_short_strips_scroll_to_optional_bottom_controls,
         a_strips_meters_stand_together_left_of_its_fader,
         a_mono_strip_meter_is_as_wide_as_a_stereo_pair,
     },

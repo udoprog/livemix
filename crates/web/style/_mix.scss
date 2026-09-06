@@ -116,7 +116,7 @@ strip {
 
     >.strip-row[data-grow='fill'] {
         flex: 1 1 auto;
-        min-height: 0;
+        min-height: calc(#{$input-height} + #{$chain-height-min});
     }
 
     .strip-cell {
@@ -428,7 +428,7 @@ line-meter {
     background-color: $sunken-deep-color;
 
     flex: 1 1 auto;
-    min-height: 0;
+    min-height: $chain-height-min;
     overflow-y: auto;
 
     &.empty {
