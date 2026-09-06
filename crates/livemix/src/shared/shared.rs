@@ -992,6 +992,14 @@ impl<'a> SharedState<'a> {
 
     /// Every strip the desktop is being offered, in the order the surface draws
     /// them, with what its fader is doing.
+    ///
+    /// **A port of notes is never one of them**, whatever its row says. What
+    /// the desktop is handed is a volume slider, and a MIDI port has no level
+    /// for one to move - which is why the strip's dialog draws no switch for
+    /// it. A desk that stored the flag before there was a MIDI axis at all
+    /// would otherwise keep the port in the panel with nowhere left to take it
+    /// out. A bus is not asked: it takes whichever half a source gives it, so
+    /// one made for notes may be carrying samples by the time the panel opens.
     pub(crate) fn desktop_controls(&self) -> Vec<DesktopControl> {
         let mut out = Vec::new();
 
@@ -999,7 +1007,13 @@ impl<'a> SharedState<'a> {
             out.sort_by_key(|c| (c.order, c.target));
         }
 
-        for port in self.inner.ports.lock().values().filter(|p| p.desktop) {
+        for port in self
+            .inner
+            .ports
+            .lock()
+            .values()
+            .filter(|p| p.desktop && !p.signal.is_midi())
+        {
             out.push(DesktopControl {
                 target: DesktopTarget::Port { id: port.id },
                 order: port.order,
@@ -2250,6 +2264,53 @@ mod tests {
 
         state.set_bus_config(bus_id, key, api::Value::from(String::from("yes")));
         assert_eq!(offered(), Vec::new());
+    }
+
+    /// **A port of notes is never in the desktop's panel, however its row got
+    /// there.** The strip's dialog draws no switch for one - a MIDI port has no
+    /// level for a volume slider to move - so a desk that stored the flag
+    /// before there was a MIDI axis would keep the port in the panel with
+    /// nowhere left to take it out.
+    #[test]
+    fn a_port_of_notes_is_never_offered_to_the_desktop() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let key = api::ConfigField::Desktop.key();
+
+        let audio = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let notes = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
+
+        let offered = || {
+            state
+                .desktop_controls()
+                .into_iter()
+                .filter_map(|c| match c.target {
+                    api::DesktopTarget::Port { id } => Some(id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        state.set_port_config(audio, key, Value::i64(1));
+        state.set_port_config(notes, key, Value::i64(1));
+
+        let stored = |id| {
+            state
+                .ports()
+                .lock()
+                .get(&id)
+                .map(|p| p.desktop)
+                .unwrap_or_default()
+        };
+
+        assert!(
+            stored(notes),
+            "the row still says what it said; this is about what is read off it"
+        );
+
+        assert_eq!(offered(), vec![audio]);
     }
 
     /// The strip's own switch is the answer to "is anything here armed", and is
