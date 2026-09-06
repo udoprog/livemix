@@ -1114,6 +1114,7 @@ async fn handler(
             channels: t.channels,
             feed: t.feed,
             fold: t.fold,
+            capture: t.capture,
             armed: t.state.armed,
             gain: t.state.gain,
             muted: t.state.muted,
@@ -2459,6 +2460,14 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.set_track_fold(request.track_id, request.fold);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetTrackCapture => {
+                let Some(request) = incoming.read::<api::SetTrackCaptureRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_track_capture(request.track_id, request.capture);
                 outgoing.write(api::Empty);
             }
             api::Request::SetTrackArm => {

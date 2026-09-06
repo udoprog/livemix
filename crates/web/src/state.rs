@@ -287,6 +287,7 @@ pub(crate) struct Track {
     pub(crate) channels: ChannelMap,
     pub(crate) feed: Option<api::TrackFeed>,
     pub(crate) fold: api::Fold,
+    pub(crate) capture: api::TrackCapture,
     pub(crate) armed: bool,
     pub(crate) gain: f32,
     pub(crate) muted: bool,
@@ -3242,6 +3243,24 @@ impl Global {
         self.send(
             Message::UpdatingMix,
             api::SetTrackFoldRequest { track_id, fold },
+        );
+    }
+
+    /// Say which kinds a track's tap takes: samples, messages, or both.
+    pub(crate) fn set_track_capture(&self, track_id: TrackId, capture: api::TrackCapture) {
+        let changed = self
+            .tracks()
+            .borrow_mut()
+            .get_mut(&track_id)
+            .is_some_and(|t| set(&mut t.capture, Some(capture)));
+
+        if changed {
+            self.track_changed(Change::One(track_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetTrackCaptureRequest { track_id, capture },
         );
     }
 

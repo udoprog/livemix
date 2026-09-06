@@ -1262,6 +1262,7 @@ impl Component for App {
                         channels,
                         feed,
                         fold,
+                        capture,
                         armed,
                         gain,
                         muted,
@@ -1279,6 +1280,7 @@ impl Component for App {
                                     && t.channels == channels
                                     && t.feed == feed
                                     && t.fold == fold
+                                    && t.capture == capture
                                     && t.armed == armed
                                     && t.gain == gain
                                     && t.muted == muted
@@ -1295,6 +1297,7 @@ impl Component for App {
                                 t.channels = channels;
                                 t.feed = feed;
                                 t.fold = fold;
+                                t.capture = capture;
                                 t.armed = armed;
                                 t.gain = gain;
                                 t.muted = muted;
@@ -1313,6 +1316,7 @@ impl Component for App {
                                     channels,
                                     feed,
                                     fold,
+                                    capture,
                                     armed,
                                     gain,
                                     muted,

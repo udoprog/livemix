@@ -115,6 +115,7 @@ pub(crate) struct StoredTrack {
     channels: ChannelMap,
     feed: Option<api::TrackFeed>,
     fold: api::Fold,
+    capture: api::TrackCapture,
     armed: bool,
     gain: f32,
     muted: bool,
@@ -147,6 +148,7 @@ impl StoredTrack {
             channels: track.channels,
             feed: track.feed,
             fold: track.fold,
+            capture: track.capture,
             armed: track.state.armed,
             gain: track.state.gain,
             muted: track.state.muted,
@@ -167,6 +169,7 @@ impl StoredTrack {
             self.channels,
             self.feed,
             self.fold,
+            self.capture,
             TrackState {
                 armed: self.armed,
                 gain: self.gain,
@@ -243,6 +246,7 @@ pub struct Track {
     pub(crate) channels: ChannelMap,
     pub(crate) feed: Option<api::TrackFeed>,
     pub(crate) fold: api::Fold,
+    pub(crate) capture: api::TrackCapture,
     pub(crate) state: TrackState,
     pub(crate) height: u32,
     pub(crate) snippets: BTreeMap<SnippetId, Snippet>,
@@ -270,6 +274,7 @@ impl Track {
             ChannelMap::AUTO,
             None,
             api::Fold::default(),
+            api::TrackCapture::default(),
             TrackState::default(),
             0,
             BTreeMap::new(),
@@ -288,6 +293,7 @@ impl Track {
         channels: ChannelMap,
         feed: Option<api::TrackFeed>,
         fold: api::Fold,
+        capture: api::TrackCapture,
         state: TrackState,
         height: u32,
         snippets: BTreeMap<SnippetId, Snippet>,
@@ -302,6 +308,7 @@ impl Track {
             channels,
             feed,
             fold,
+            capture,
             state,
             height,
             control: AtomicTrack::shared(state),
@@ -879,6 +886,27 @@ impl<'a> SharedState<'a> {
             }
 
             track.fold = fold;
+        }
+
+        self.notify(ClientEvent::TrackUpdated(track_id));
+    }
+
+    /// Say which kinds a track's tap takes. What the tap actually offers
+    /// narrows it later, in `refresh_tracks`, so a choice survives being
+    /// pointed at a strip that cannot honour it.
+    pub(crate) fn set_track_capture(&self, track_id: TrackId, capture: api::TrackCapture) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if track.capture == capture {
+                return;
+            }
+
+            track.capture = capture;
         }
 
         self.notify(ClientEvent::TrackUpdated(track_id));

@@ -700,6 +700,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetTrackCapture;
+    impl Endpoint for SetTrackCapture {
+        impl Request for SetTrackCaptureRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type State;
     impl Broadcast for State {
         impl Event for StateEvent;
@@ -1344,6 +1350,21 @@ impl TrackTarget {
         match self {
             TrackTarget::Port { id } => ChainHost::Port { id },
             TrackTarget::Bus { id } => ChainHost::Bus { id },
+        }
+    }
+
+    /// **What a lane tapping or feeding this strip can carry**, as the pair
+    /// `(audio, notes)`. A port carries the one kind its format was negotiated
+    /// as; a bus is livemix's own summing point and holds samples and messages
+    /// side by side, so it offers both whatever it was made as.
+    #[inline]
+    pub fn offers(self, signal: impl FnOnce(PortId) -> Option<Signal>) -> (bool, bool) {
+        match self {
+            TrackTarget::Port { id } => match signal(id) {
+                Some(Signal::Midi) => (false, true),
+                _ => (true, false),
+            },
+            TrackTarget::Bus { .. } => (true, true),
         }
     }
 
@@ -2663,6 +2684,103 @@ impl ::sqll::FromColumn<'_> for SampleFormat {
 
 #[cfg(feature = "sqll")]
 impl ::sqll::BindValue for SampleFormat {
+    #[inline]
+    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
+        self.to_stored().bind_value(stmt, index)
+    }
+}
+
+/// **What a lane takes off the point it taps**: samples, messages, or both.
+///
+/// A stored choice, and one that can only ever narrow what the tap actually
+/// offers: a port carries the one kind its format was negotiated as, where a
+/// bus holds samples and messages side by side and so offers both. See
+/// [`TrackCapture::on`], which is the one place the two are put together so
+/// that the desk and a browser reach the same answer.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TrackCapture {
+    #[musli(Text, name = "both")]
+    #[default]
+    Both,
+    #[musli(Text, name = "audio")]
+    Audio,
+    #[musli(Text, name = "notes")]
+    Notes,
+}
+
+impl TrackCapture {
+    /// Every choice, in the order they are offered.
+    pub const ALL: [TrackCapture; 3] =
+        [TrackCapture::Both, TrackCapture::Audio, TrackCapture::Notes];
+
+    /// Whether samples are asked for.
+    #[inline]
+    pub const fn audio(self) -> bool {
+        matches!(self, TrackCapture::Both | TrackCapture::Audio)
+    }
+
+    /// Whether messages are asked for.
+    #[inline]
+    pub const fn notes(self) -> bool {
+        matches!(self, TrackCapture::Both | TrackCapture::Notes)
+    }
+
+    /// **What this choice comes to at a point offering `audio` and `notes`**, as
+    /// the pair `(audio, notes)`. Asking for a kind the point does not carry
+    /// gets nothing rather than an error, which is what a lane pointed at a
+    /// strip of the other kind has always done.
+    #[inline]
+    pub const fn on(self, audio: bool, notes: bool) -> (bool, bool) {
+        (self.audio() && audio, self.notes() && notes)
+    }
+
+    /// A short, stable string for the choice.
+    #[inline]
+    pub const fn short(self) -> &'static str {
+        match self {
+            TrackCapture::Both => "both",
+            TrackCapture::Audio => "audio",
+            TrackCapture::Notes => "notes",
+        }
+    }
+
+    /// How this is stored, as an integer; see [`Insertion::to_stored`] for why
+    /// it is one conversion rather than one per home.
+    #[inline]
+    pub const fn to_stored(self) -> i64 {
+        match self {
+            TrackCapture::Both => 0,
+            TrackCapture::Audio => 1,
+            TrackCapture::Notes => 2,
+        }
+    }
+
+    /// And back. **An unwritten key, and a discriminant from a build that is
+    /// not this one, both read as [`TrackCapture::Both`]** — the answer that
+    /// leaves every lane stored before this setting existed recording exactly
+    /// what it recorded then, because a port offers one kind either way.
+    #[inline]
+    pub const fn from_stored(value: i64) -> Self {
+        match value {
+            1 => TrackCapture::Audio,
+            2 => TrackCapture::Notes,
+            _ => TrackCapture::Both,
+        }
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::FromColumn<'_> for TrackCapture {
+    type Type = ::sqll::ty::Integer;
+
+    #[inline]
+    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
+        Ok(TrackCapture::from_stored(i64::from_column(stmt, index)?))
+    }
+}
+
+#[cfg(feature = "sqll")]
+impl ::sqll::BindValue for TrackCapture {
     #[inline]
     fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
         self.to_stored().bind_value(stmt, index)

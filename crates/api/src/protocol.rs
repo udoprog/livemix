@@ -705,6 +705,13 @@ pub struct SetTrackFoldRequest {
     pub fold: Fold,
 }
 
+/// Say which kinds a track's tap takes: samples, messages, or both.
+#[derive(Debug, Encode, Decode)]
+pub struct SetTrackCaptureRequest {
+    pub track_id: TrackId,
+    pub capture: TrackCapture,
+}
+
 /// Arm a track, or disarm it.
 #[derive(Debug, Encode, Decode)]
 pub struct SetTrackArmRequest {
@@ -2203,6 +2210,7 @@ pub struct TrackUpdatedEvent {
     pub channels: ChannelMap,
     pub feed: Option<TrackFeed>,
     pub fold: Fold,
+    pub capture: TrackCapture,
     pub armed: bool,
     pub gain: f32,
     pub muted: bool,

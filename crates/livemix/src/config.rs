@@ -842,6 +842,7 @@ pub(crate) struct Track {
     pub(crate) channels: ChannelMap,
     pub(crate) feed: Option<api::TrackFeed>,
     pub(crate) fold: api::Fold,
+    pub(crate) capture: api::TrackCapture,
     pub(crate) armed: bool,
     pub(crate) gain: f32,
     pub(crate) muted: bool,
@@ -898,6 +899,11 @@ impl Track {
                     self.fold = api::Fold::from_stored(fold);
                 }
             }
+            ConfigField::Capture => {
+                if let Some(capture) = value.as_i64() {
+                    self.capture = api::TrackCapture::from_stored(capture);
+                }
+            }
             ConfigField::Armed => {
                 if let Some(armed) = value.as_bool() {
                     self.armed = armed;
@@ -934,6 +940,7 @@ impl Track {
             self.channels,
             self.feed,
             self.fold,
+            self.capture,
             shared::TrackState {
                 armed: self.armed,
                 gain: self.gain,

@@ -1971,6 +1971,7 @@ pub(crate) fn track_value(t: &crate::shared::Track, field: ConfigField) -> Optio
         ConfigField::Channels => Value::i64(i64::from(t.channels.to_bits())),
         ConfigField::FeedInsertion => Value::i64(t.feed?.insertion.to_stored()),
         ConfigField::Fold => Value::i64(t.fold.to_stored()),
+        ConfigField::Capture => Value::i64(t.capture.to_stored()),
         ConfigField::Armed => Value::i64(i64::from(t.state.armed)),
         ConfigField::Gain => Value::f64(f64::from(t.state.gain)),
         ConfigField::Mute => Value::i64(i64::from(t.state.muted)),
@@ -2617,6 +2618,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 channels: ChannelMap::AUTO,
                 feed,
                 fold: api::Fold::Refuse,
+                capture: api::TrackCapture::Both,
                 armed: false,
                 gain: 1.0,
                 muted: false,
@@ -3297,6 +3299,43 @@ mod tests {
         assert_eq!(
             track.feed, None,
             "and the feed is gone rather than port zero"
+        );
+
+        Ok(())
+    }
+
+    /// **A lane that never said what it captures comes back capturing both**,
+    /// which on a port is the one kind the port carries and so is what every
+    /// lane stored before the setting existed already did.
+    #[tokio::test]
+    async fn a_lane_with_nothing_stored_captures_both() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let tap = api::TrackTarget::Bus { id: bus_id };
+        let left = state.add_track(Some(tap), Insertion::PreFader).unwrap();
+        let right = state.add_track(Some(tap), Insertion::PreFader).unwrap();
+
+        state.set_track_capture(right, api::TrackCapture::Notes);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let loaded = db.load().await?;
+
+        assert_eq!(
+            loaded.tracks[&left].capture,
+            api::TrackCapture::Both,
+            "an unwritten choice is both"
+        );
+        assert_eq!(
+            loaded.tracks[&right].capture,
+            api::TrackCapture::Notes,
+            "and one that was written is what was written"
         );
 
         Ok(())
