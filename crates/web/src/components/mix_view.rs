@@ -17,7 +17,7 @@ use crate::l10n::L10n;
 use crate::stored::is_default;
 
 /// Stored under the database's `mix` config key.
-const MIX_VERSION: u32 = 3;
+const MIX_VERSION: u32 = 4;
 
 /// The page sizes offered, in the order they are offered. [`PAGE_ALL`] first,
 /// because a surface small enough not to need paging is the normal case.
@@ -323,8 +323,6 @@ struct StoredView {
     #[musli(default, skip_encoding_if = is_default)]
     hidden: Vec<String>,
     #[musli(default, skip_encoding_if = is_default)]
-    shown: Vec<String>,
-    #[musli(default, skip_encoding_if = is_default)]
     feeding: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     pages: BTreeMap<String, usize>,
@@ -345,13 +343,7 @@ pub(crate) struct MixConfig {
     pub(crate) show_buses: bool,
     pub(crate) show_dcas: bool,
     pub(crate) page_size: usize,
-    /// The strips this view was told to hide, and the ones it was told to
-    /// show. A view writes down only what departs from the default, so between
-    /// them these two say everything somebody has decided and nothing they have
-    /// not. Nothing on the desk is hidden by default today, which leaves
-    /// `shown` carrying only what a view was told twice.
     pub(crate) hidden: BTreeSet<StripKey>,
-    pub(crate) shown: BTreeSet<StripKey>,
     pub(crate) feeding: Option<Feeding>,
     pub(crate) pages: BTreeMap<Group, usize>,
     /// Whether a mixer given over to routes shows every strip on the far side,
@@ -379,7 +371,6 @@ impl Default for MixConfig {
             show_dcas: true,
             page_size: PAGE_ALL,
             hidden: BTreeSet::new(),
-            shown: BTreeSet::new(),
             feeding: None,
             pages: BTreeMap::new(),
             show_all_routes: true,
@@ -390,38 +381,20 @@ impl Default for MixConfig {
 
 impl MixConfig {
     /// Whether this view draws `strip` at all when the surface is locked.
-    /// `by_default` is what a view that was never told answers with, which is
-    /// `true` everywhere but a test.
     #[inline]
-    pub(crate) fn shows(&self, strip: StripKey, by_default: bool) -> bool {
-        if self.hidden.contains(&strip) {
-            return false;
-        }
-
-        if self.shown.contains(&strip) {
-            return true;
-        }
-
-        by_default
+    pub(crate) fn shows(&self, strip: StripKey) -> bool {
+        !self.hidden.contains(&strip)
     }
 
     /// The same view with one strip hidden, or shown again. Only a departure
-    /// from the default is written down, so a view that agrees with every
-    /// default stores nothing at all.
-    pub(crate) fn with_shown(&self, strip: StripKey, shown: bool, by_default: bool) -> Self {
+    /// from visible is written down; showing it again removes that exception.
+    pub(crate) fn with_shown(&self, strip: StripKey, shown: bool) -> Self {
         let mut next = self.clone();
 
-        next.hidden.remove(&strip);
-        next.shown.remove(&strip);
-
-        if shown != by_default {
-            let departed = if shown {
-                &mut next.shown
-            } else {
-                &mut next.hidden
-            };
-
-            departed.insert(strip);
+        if shown {
+            next.hidden.remove(&strip);
+        } else {
+            next.hidden.insert(strip);
         }
 
         next
@@ -550,7 +523,6 @@ impl MixConfig {
             show_dcas: self.show_dcas,
             page_size: self.page_size,
             hidden: self.hidden.iter().map(|k| k.to_token()).collect(),
-            shown: self.shown.iter().map(|k| k.to_token()).collect(),
             feeding: self.feeding.map(|feeding| feeding.to_token()),
             pages: self
                 .pages
@@ -573,11 +545,6 @@ impl MixConfig {
             page_size: stored.page_size,
             hidden: stored
                 .hidden
-                .iter()
-                .filter_map(|t| StripKey::from_token(t))
-                .collect(),
-            shown: stored
-                .shown
                 .iter()
                 .filter_map(|t| StripKey::from_token(t))
                 .collect(),
@@ -649,6 +616,11 @@ impl MixConfigs {
         let stored: StoredView = value.decode()?;
 
         if stored.version != MIX_VERSION {
+            tracing::warn!(
+                version = stored.version,
+                expected = MIX_VERSION,
+                "Ignoring incompatible mixer view settings"
+            );
             return None;
         }
 
@@ -822,11 +794,8 @@ impl MixView {
     /// back, said where it is made: it is the only one a *strip* makes about the
     /// view it is drawn in.
     #[inline]
-    pub(crate) fn set_shown(&self, id: MixViewId, strip: StripKey, shown: bool, by_default: bool) {
-        self.set_config(
-            id,
-            self.configs.get(id).with_shown(strip, shown, by_default),
-        );
+    pub(crate) fn set_shown(&self, id: MixViewId, strip: StripKey, shown: bool) {
+        self.set_config(id, self.configs.get(id).with_shown(strip, shown));
     }
 
     /// What one mixer's inputs section is showing in place of its inputs.
@@ -1068,8 +1037,6 @@ mod tests {
             StripKey::Bus(api::BusId::new(3)),
         ]);
 
-        let shown = BTreeSet::from([StripKey::Port(Direction::Input, PortId::new(9))]);
-
         let configs = MixConfigs::default()
             .with(
                 FIRST_VIEW,
@@ -1078,7 +1045,6 @@ mod tests {
                     show_inputs: false,
                     page_size: 8,
                     hidden: hidden.clone(),
-                    shown: shown.clone(),
                     ..MixConfig::default()
                 },
             )
@@ -1097,7 +1063,11 @@ mod tests {
 
         assert_eq!(read, configs);
         assert_eq!(read.get(FIRST_VIEW).hidden, hidden);
-        assert_eq!(read.get(FIRST_VIEW).shown, shown);
+        assert!(
+            read.get(FIRST_VIEW)
+                .shows(StripKey::Port(Direction::Input, PortId::new(9)))
+        );
+        assert!(read.get(MixId::new(4)).hidden.is_empty());
         assert_eq!(read.ids(), vec![FIRST_VIEW, MixId::new(4)]);
         assert_eq!(MixConfigs::decode(&stored("{\"version\":999}")), None);
         assert!(
@@ -1234,7 +1204,7 @@ mod tests {
     /// arrangement, and a run nothing has turned is simply on its first page.
     #[test]
     fn an_unknown_group_is_dropped_rather_than_refused() {
-        let payload = r#"{"version":3,"pages":{"pi":2,"zz":9}}"#;
+        let payload = r#"{"version":4,"pages":{"pi":2,"zz":9}}"#;
         let view = MixConfigs::decode(&stored(payload)).expect("decodes");
 
         assert_eq!(view.page(Group::Ports(Direction::Input)), 2);
@@ -1256,7 +1226,7 @@ mod tests {
         assert_eq!(configs.without(second).ids(), vec![FIRST_VIEW]);
         assert!(configs.without(FIRST_VIEW).without(second).ids().is_empty());
 
-        let read = MixConfigs::decode(&stored(r#"{"version":3}"#)).expect("decodes");
+        let read = MixConfigs::decode(&stored(r#"{"version":4}"#)).expect("decodes");
         assert_eq!(read, MixConfig::default());
     }
 
@@ -1265,37 +1235,49 @@ mod tests {
     #[test]
     fn hiding_a_strip_is_a_property_of_one_view() {
         let strip = StripKey::Dca(api::DcaId::new(2));
-        let hidden = MixConfig::default().with_shown(strip, false, true);
+        let hidden = MixConfig::default().with_shown(strip, false);
 
-        assert!(!hidden.shows(strip, true));
-        assert!(MixConfig::default().shows(strip, true));
-        assert!(hidden.with_shown(strip, true, true).shows(strip, true));
+        assert!(!hidden.shows(strip));
+        assert!(MixConfig::default().shows(strip));
+        assert!(hidden.with_shown(strip, true).shows(strip));
     }
 
-    /// **A strip that defaults to hidden is shown by being told, and a view
-    /// writes down only what departs from the default.** Both halves are the
-    /// claim: a mixer that had to write "not shown" for every strip nobody has
-    /// ever thought about would store an arrangement it was never given, and a
-    /// strip told to show has to stay shown across a reload, which only a
-    /// written departure does.
     #[test]
-    fn a_default_hidden_strip_is_shown_by_being_told() {
-        let strip = StripKey::Port(Direction::Input, PortId::new(7));
-        let fresh = MixConfig::default();
+    fn only_hidden_exceptions_are_saved_and_showing_restores_the_default() {
+        assert_eq!(MixConfigs::SCOPE, api::ConfigScope::Session);
+        for strip in [
+            StripKey::Port(Direction::Input, PortId::new(7)),
+            StripKey::Port(Direction::Output, PortId::new(8)),
+            StripKey::Bus(api::BusId::new(9)),
+            StripKey::Dca(api::DcaId::new(10)),
+        ] {
+            let fresh = MixConfig::default();
+            assert!(fresh.shows(strip));
+            let hidden = fresh.with_shown(strip, false);
+            let configs = MixConfigs::default().with(FIRST_VIEW, hidden);
+            let payload = configs.encode(FIRST_VIEW).expect("view row");
+            let written = payload.to_json().expect("JSON");
+            assert!(written.contains("\"hidden\""));
+            assert!(!written.contains("\"shown\""));
+            let read = MixConfigs::decode(&payload).expect("current view");
+            assert!(!read.shows(strip));
 
-        assert!(!fresh.shows(strip, false));
-        assert!(fresh.hidden.is_empty() && fresh.shown.is_empty());
+            let restored = read.with_shown(strip, true);
+            assert_eq!(restored, fresh);
+            let configs = configs.with(FIRST_VIEW, restored);
+            assert!(!json(&configs, FIRST_VIEW).contains("\"hidden\""));
+            let reloaded = MixConfigs::decode(&configs.encode(FIRST_VIEW).unwrap()).unwrap();
+            assert!(reloaded.shows(strip));
+        }
+    }
 
-        let told = fresh.with_shown(strip, true, false);
-
-        assert!(told.shows(strip, false));
-        assert_eq!(told.shown.iter().copied().collect::<Vec<_>>(), [strip]);
-        assert!(told.hidden.is_empty());
-
-        let back = told.with_shown(strip, false, false);
-
-        assert!(!back.shows(strip, false));
-        assert!(back.hidden.is_empty() && back.shown.is_empty());
+    #[test]
+    fn the_retired_mixer_view_envelope_is_not_loaded() {
+        assert_eq!(MixConfigs::decode(&stored(r#"{"version":3}"#)), None);
+        assert_eq!(
+            MixConfigs::decode(&stored(r#"{"version":4}"#)),
+            Some(MixConfig::default())
+        );
     }
 
     /// Nothing is invented to fill a set out: not the first view, not a view

@@ -897,7 +897,7 @@ impl Look {
 
         let route = target.is_route() || flow == Flow::Sends;
 
-        look.shown = (!route).then(|| view.config(id).shows(key, true));
+        look.shown = (!route).then(|| view.config(id).shows(key));
         look.removable = !route;
 
         look.reorder = (!route).then(|| {
@@ -1559,7 +1559,7 @@ impl Component for Strip {
 
                 let key = target.key();
 
-                self.view.set_shown(view_id, key, !shown, true);
+                self.view.set_shown(view_id, key, !shown);
                 false
             }
             Msg::ToggleLinked if matches!(target, StripTarget::Send(..)) => {

@@ -141,6 +141,7 @@ e2e::harness! {
         a_strip_is_resized_by_its_edge_while_editing,
         a_long_name_is_fitted_to_the_strip,
         hiding_a_strip_shows_on_the_controller_that_asked,
+        strip_visibility_is_saved_per_view_and_session_and_editing_can_restore_it,
         removing_a_strip_is_asked_about_from_its_menu,
         a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses,
         a_midi_channel_is_connected_to_a_dca_like_any_other,

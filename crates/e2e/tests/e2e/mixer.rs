@@ -664,6 +664,92 @@ pub async fn hiding_a_strip_shows_on_the_controller_that_asked(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn strip_visibility_is_saved_per_view_and_session_and_editing_can_restore_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(BUS_STRIPS, 1).await?;
+    let first = driver
+        .find_one_by("[data-window^='mix:']")
+        .await?
+        .attr("data-window")
+        .await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.context_press_nth(BUS_MENU, 0).await?;
+    driver.find_one_by(STRIP_SHOWN).await?.click().await?;
+    driver.wait_count("strip.hidden", 1).await?;
+    driver.close_menu().await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(BUS_STRIPS, 0).await?;
+
+    driver.add_mixer().await?;
+    driver.wait_count(BUS_STRIPS, 1).await?;
+    driver
+        .find_one_by(&format!("[data-tab='{first}']"))
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(BUS_STRIPS, 0).await?;
+    driver.reload().await?;
+    driver
+        .wait_count(&format!("[data-window='{first}']"), 1)
+        .await?;
+    driver.wait_count(BUS_STRIPS, 0).await?;
+
+    // The same strips belong to the desk, but hiding one belongs to this
+    // session's view. A new session must not inherit that hidden exception.
+    driver
+        .find_one_by("[data-test='session-select']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='session-add']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count("[data-window='session']", 1).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.wait_count(BUS_STRIPS, 1).await?;
+    driver
+        .find_one_by("[data-test='session-select']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by(".session-join:not(.active)")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count(&format!("[data-window='{first}']"), 1)
+        .await?;
+    driver.wait_count(BUS_STRIPS, 0).await?;
+
+    // Editing exposes the hidden strip without clearing its stored choice;
+    // the eye restores it, and that restoration also survives a reload.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count("strip.hidden", 1).await?;
+    driver.context_press_nth(BUS_MENU, 0).await?;
+    driver
+        .wait_count("[data-test='strip-shown']:not(.active)", 1)
+        .await?;
+    driver.find_one_by(STRIP_SHOWN).await?.click().await?;
+    driver.wait_count("strip.hidden", 0).await?;
+    driver.close_menu().await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(BUS_STRIPS, 1).await?;
+    driver.reload().await?;
+    driver
+        .wait_count(&format!("[data-window='{first}']"), 1)
+        .await?;
+    driver.wait_count(BUS_STRIPS, 1).await?;
+    Ok(())
+}
+
 /// **The two questions a strip is read for, a row each**: where the fader has
 /// been pushed, and how loud that came out.
 #[tracing::instrument(skip_all)]

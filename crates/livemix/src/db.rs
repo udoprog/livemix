@@ -4278,7 +4278,7 @@ mod tests {
                     Op::UpsertSessionConfig {
                         id: SessionId::DEFAULT,
                         key: api::mix_key(api::MixId::new(2)),
-                        value: stored(r#"{"version":3}"#),
+                        value: stored(r#"{"version":4}"#),
                     },
                 ],
             )?;
@@ -4297,7 +4297,7 @@ mod tests {
                 ("color".to_owned(), "\"#ff0000\"".to_owned()),
                 ("dock.left".to_owned(), "30".to_owned()),
                 ("layout".to_owned(), r#"{"version":6}"#.to_owned()),
-                ("mix[0x2]".to_owned(), r#"{"version":3}"#.to_owned()),
+                ("mix[0x2]".to_owned(), r#"{"version":4}"#.to_owned()),
                 ("name".to_owned(), r#""default""#.to_owned()),
                 ("text-color".to_owned(), "\"#00000000\"".to_owned()),
                 ("window[0x1f]".to_owned(), r#"{"version":1}"#.to_owned()),
