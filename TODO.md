@@ -89,9 +89,10 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   than here.
 
 - [ ] **An *Internal* / *External* filter, beside *Audio* and *MIDI*.** Asked
-  for by the user 2026-09-06. **Unblocked and ready to dispatch**: the device
-  work landed (`1bcaa690`), so `is_synthetic` exists beside `is_remote` and the
-  virtual instrument is the first internal device there is to filter.
+  for by the user 2026-09-06. **Dispatched the same day on
+  `internal-external-filter`**, once the device work landed (`1bcaa690`) and
+  `is_synthetic` gave it both the bit to read and the first internal device
+  there has ever been to filter.
 
   The routing window already carries two runs of filters per side: what kind of
   *thing* an end is (`RoutingKind` - devices, inputs, buses, outputs, control,
@@ -152,6 +153,11 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   which is the cost the gate exists to avoid. What is wanted is a chain saying
   whether it still has something to *emit* - a tail that has not decayed - which
   is a question the plugins do not currently answer.
+
+  **Dispatched 2026-09-06 on `a-tail-outlives-its-source`**, with the emit-aware
+  chain as the recommendation and a bounded settling window named as an
+  acceptable second best. **The greying rule does not change** - only the gate on
+  the audio pass does.
 
   **Worth separating in your head**: the user asked for a rule about what a
   strip *greys*. That the same value also decides which buses the audio pass
@@ -276,8 +282,9 @@ so the name picked is a stored key and cannot be tidied later.
 ### A piano roll editor under the tracks list
 
 - [ ] **Double-clicking a MIDI track opens an editor below the list.** Asked for
-  by the user 2026-09-06. **Not dispatched** - four workers were already out
-  when it arrived.
+  by the user 2026-09-06 and **dispatched the same day on `piano-roll-editor`**,
+  once the first wave was in. The worker may land the pane and the double-click
+  first and leave quantize for a second commit; that split was offered.
 
   **Much less new work than it reads as.** `piano_roll.rs` is 593 lines and
   already draws a take's notes as elements rather than one path, precisely so
