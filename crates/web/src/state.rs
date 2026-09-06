@@ -605,12 +605,14 @@ impl Port {
 
     /// The label for a channel this port does not have.
     ///
-    /// A rule may still name an absent endpoint. The current width describes
-    /// what exists now, not what that rule referred to: using `channel_label`
-    /// would give a missing right channel the mono port's unsuffixed name.
-    /// This positional fallback retains a side; it cannot recover the absent
-    /// endpoint's signal kind from the port's current layout.
+    /// The MIDI suffix survives disable and follows audio-width changes;
+    /// removed audio rules do not. Other absent indices cannot use the current
+    /// width to infer a mono/stereo label, so retain a positional fallback.
     pub(crate) fn absent_channel_label(&self, channel: usize) -> String {
+        if channel == self.kind.channels() {
+            return format!("{} MIDI", self.name);
+        }
+
         let side = if channel == 0 { "L" } else { "R" };
         format!("{} {side}", self.name)
     }
@@ -5278,6 +5280,34 @@ mod tests {
             mute: false,
             solo,
         };
+    }
+
+    #[test]
+    fn a_dormant_midi_rule_keeps_its_label_at_every_audio_width() {
+        let global = global();
+        let id = PortId::new(1);
+        port(&global, id, false);
+        let mut ports = global.ports().borrow_mut();
+        let port = ports.get_mut(&id).unwrap();
+        port.name = "Keys".into();
+
+        for kind in [Kind::Stereo, Kind::Mono, Kind::None, Kind::Unknown] {
+            port.kind = kind;
+            let suffix = kind.channels();
+            port.midi_enabled = false;
+            assert_eq!(port.endpoint_count(), suffix);
+            assert_eq!(port.absent_channel_label(suffix), "Keys MIDI");
+            assert_eq!(port.absent_channel_label(suffix + 1), "Keys R");
+            port.midi_enabled = true;
+            assert_eq!(port.channel_label(suffix), "Keys MIDI");
+            assert_eq!(port.absent_channel_label(suffix), "Keys MIDI");
+        }
+
+        port.kind = Kind::Stereo;
+        assert_eq!(port.channel_label(0), "Keys L");
+        assert_eq!(port.channel_label(1), "Keys R");
+        port.kind = Kind::Mono;
+        assert_eq!(port.channel_label(0), "Keys");
     }
 
     /// **The lamp is lit by a switch anywhere.**

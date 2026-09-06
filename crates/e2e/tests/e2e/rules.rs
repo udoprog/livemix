@@ -110,6 +110,118 @@ pub async fn a_rule_can_be_asked_for_again(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn a_dormant_midi_rule_keeps_its_name_when_the_audio_width_changes(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const MIDI: &str = "[data-test='config-midi-enabled']";
+    const MIDI_RULE: &str = ".rules-page > .rules-section:last-child";
+
+    open_rules(driver).await?;
+    // A right-channel audio rule must be retired on narrowing, not mistaken
+    // for the MIDI rule moving into its former channel index.
+    driver.press_nth(RULE_ADD, 1).await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.press_nth(MIDI, 0).await?;
+    driver
+        .wait_count(&format!("{MIDI}[aria-pressed='true']"), 1)
+        .await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.strip_menu(PORT_MENU, 0, "rules").await?;
+    driver.wait_count(RULE_ADD, 3).await?;
+    driver.press_nth(RULE_ADD, 2).await?;
+    driver.wait_count(RULE_INPUT, 2).await?;
+    let input = driver
+        .find_all(By::Css(RULE_INPUT))
+        .await?
+        .pop()
+        .context("no MIDI rule")?;
+    input.clear().await?;
+    input.send_keys("true\n").await?;
+    driver
+        .wait_until("the MIDI rule to be stored", async || {
+            Ok(driver
+                .find_one_by(&format!("{MIDI_RULE} {RULE_INPUT}"))
+                .await?
+                .prop("value")
+                .await?
+                == "true")
+        })
+        .await?;
+    let label = driver
+        .find_one_by(&format!("{MIDI_RULE} {RULES_FILTER}"))
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        label.ends_with(" MIDI"),
+        "the live endpoint is not named MIDI: {label}"
+    );
+
+    for (width, enabled, rules) in [
+        ("stereo", false, 2),
+        ("mono", false, 1),
+        ("none", false, 1),
+        ("none", true, 1),
+        ("stereo", true, 1),
+        ("stereo", false, 1),
+    ] {
+        driver.windows_run("toolbar-mixers", "mixers-open").await?;
+        driver.strip_menu(PORT_MENU, 0, "config").await?;
+        driver.choose("kind", width).await?;
+        if driver.find_one_by(MIDI).await?.pressed().await? != enabled {
+            driver.press_nth(MIDI, 0).await?;
+        }
+        driver
+            .wait_count(&format!("{MIDI}[aria-pressed='{enabled}']"), 1)
+            .await?;
+        driver.windows_run("toolbar-mixers", "mixers-open").await?;
+        driver.strip_menu(PORT_MENU, 0, "rules").await?;
+        driver.wait_count(RULE_INPUT, rules).await?;
+        driver
+            .wait_count(
+                RULES_FILTER,
+                match width {
+                    "stereo" => 3,
+                    "mono" => 2,
+                    _ => 1,
+                },
+            )
+            .await?;
+        driver.wait_count(MIDI_RULE, 1).await?;
+        ensure!(
+            driver
+                .find_one_by(&format!("{MIDI_RULE} {RULE_INPUT}"))
+                .await?
+                .prop("value")
+                .await?
+                == "true",
+            "the MIDI rule was replaced by an audio rule"
+        );
+        driver
+            .wait_texts(&format!("{MIDI_RULE} {RULES_FILTER}"), [label.as_str()])
+            .await?;
+        driver
+            .wait_count(
+                &format!("{MIDI_RULE} [data-test='rules-absent']"),
+                usize::from(!enabled),
+            )
+            .await?;
+    }
+    driver.reload().await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+    driver
+        .wait_texts(&format!("{MIDI_RULE} {RULES_FILTER}"), [label.as_str()])
+        .await?;
+    driver
+        .wait_count(&format!("{MIDI_RULE} [data-test='rules-absent']"), 1)
+        .await?;
+    Ok(())
+}
+
 /// **Narrowing the window to one port leaves that port's channels and nothing
 /// else.** The gesture is the channel head, which makes the same window a
 /// routing line's menu and a strip's menu open from outside.

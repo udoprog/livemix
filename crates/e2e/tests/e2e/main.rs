@@ -256,6 +256,7 @@ e2e::harness! {
     },
     rules::{
         a_rule_can_be_asked_for_again,
+        a_dormant_midi_rule_keeps_its_name_when_the_audio_width_changes,
         filtering_narrows_the_list_to_one_port(graph),
         a_device_narrows_the_window_and_stays_narrowed(graph),
     },
