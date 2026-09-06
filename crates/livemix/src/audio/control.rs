@@ -967,6 +967,28 @@ pub(crate) struct TrackScratch {
     pub(crate) live: HashSet<TrackId>,
 }
 
+/// **Which halves of a lane are provisioned to record**, given what the target
+/// offers, what it is actually carrying, and what the lane was told to take.
+///
+/// The three are different questions and capture answers to all of them. A bus
+/// **offers** both kinds whatever it was made as, deliberately: it holds
+/// samples and messages side by side and a source of either may arrive later,
+/// which is why `TrackTarget::offers` is unconditional and why narrowing it
+/// would be the wrong fix. But provisioning off the offer alone writes the half
+/// that got nothing - a lane on an audio-only bus wrote a `.lmid`, a recording
+/// row and a snippet spanning the whole pass holding no messages, and on a
+/// notes-only bus a WAV of gap-padded silence, once per pass and never reaped
+/// because a snippet names it.
+///
+/// So the offer is intersected with what the desk says the target **carries**,
+/// which `refresh_feeds` has already worked out. `refresh_tracks` runs on every
+/// reconcile, so a bus that starts carrying the other kind provisions the lane
+/// for it on the next pass rather than needing anything to notice.
+fn captured(wants: api::TrackCapture, offers: (bool, bool), carries: api::Carries) -> (bool, bool) {
+    let (audio, notes) = offers;
+    wants.on(audio && carries.audio, notes && carries.events)
+}
+
 pub(crate) fn refresh_tracks(
     scratch: &mut TrackScratch,
     mixer: &mut Processor,
@@ -1044,10 +1066,31 @@ pub(crate) fn refresh_tracks(
         let offered =
             |t: api::TrackTarget| t.offers(|id| shared.ports().lock().get(&id).map(|p| p.signal));
 
+        let carried = |t: api::TrackTarget| match t {
+            api::TrackTarget::Bus { id } => shared
+                .buses()
+                .lock()
+                .get(&id)
+                .map(|b| api::Carries {
+                    audio: b.carries.audio,
+                    events: b.carries.events,
+                })
+                // Not `Carries::default()`, which is the audio seed a strip
+                // starts at. A bus that is not there carries nothing.
+                .unwrap_or(api::Carries {
+                    audio: false,
+                    events: false,
+                }),
+            api::TrackTarget::Port { .. } => {
+                let (audio, events) = offered(t);
+                api::Carries { audio, events }
+            }
+        };
+
         let (capture_audio, capture_notes) = match target {
             Some(t) => {
                 let (audio, notes) = offered(t);
-                wants.on(audio, notes)
+                captured(wants, (audio, notes), carried(t))
             }
             None => (false, false),
         };
@@ -1309,6 +1352,84 @@ mod tests {
 
     /// Cycles to close one health window at a 64-frame quantum and 48 kHz.
     const WINDOW: usize = 800;
+
+    /// **A lane records the half its target is actually carrying**, not the
+    /// half it is offered. A bus offers both kinds whatever it was made as, and
+    /// that offer is deliberate - but a lane on an audio-only bus that
+    /// provisions notes writes a `.lmid`, a recording row and a snippet
+    /// spanning the pass with no messages in it, every pass, and nothing reaps
+    /// it because a snippet names it. The mirror on a notes-only bus is a WAV
+    /// of gap-padded silence.
+    #[test]
+    fn a_lane_records_the_half_its_target_carries() {
+        use api::{Carries, TrackCapture};
+
+        use super::captured;
+
+        const OFFERS_BOTH: (bool, bool) = (true, true);
+
+        let audio_only = Carries {
+            audio: true,
+            events: false,
+        };
+
+        let notes_only = Carries {
+            audio: false,
+            events: true,
+        };
+
+        let both = Carries {
+            audio: true,
+            events: true,
+        };
+
+        assert_eq!(
+            captured(TrackCapture::Both, OFFERS_BOTH, audio_only),
+            (true, false),
+            "a lane taking both on an audio-only bus provisioned a note take \
+             that nothing would ever write to"
+        );
+
+        assert_eq!(
+            captured(TrackCapture::Both, OFFERS_BOTH, notes_only),
+            (false, true),
+            "a lane taking both on a notes-only bus provisioned a WAV of silence"
+        );
+
+        assert_eq!(
+            captured(TrackCapture::Both, OFFERS_BOTH, both),
+            (true, true),
+            "a bus carrying both is what the offer was always for"
+        );
+
+        assert_eq!(
+            captured(TrackCapture::Audio, OFFERS_BOTH, both),
+            (true, false),
+            "what the lane was told to take still narrows it"
+        );
+
+        let nothing = Carries {
+            audio: false,
+            events: false,
+        };
+
+        assert_eq!(
+            captured(TrackCapture::Both, OFFERS_BOTH, nothing),
+            (false, false),
+            "a bus carrying nothing yet records nothing, and gains the half it \
+             is given on the next reconcile"
+        );
+
+        assert_eq!(
+            Carries::default(),
+            Carries {
+                audio: true,
+                events: false,
+            },
+            "Carries::default is the audio seed a strip starts at, not an \
+             empty one - so a bus that is not there must say so itself"
+        );
+    }
 
     /// **Health reaches shared state even when no cycle could be timed.**
     #[test]
