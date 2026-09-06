@@ -326,6 +326,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn control_surfaces_are_indexed_searchable_reference_help() {
+        let surface = page("control-surfaces").expect("surface help is indexed");
+        assert_eq!(surface.kind, Kind::Reference);
+        assert_eq!(surface.title, "Control surfaces");
+        let hits = search("live reference");
+        assert!(!hits.is_empty());
+        assert!(
+            hits.iter()
+                .any(|hit| pages()[hit.page].id == "control-surfaces")
+        );
+        assert!(
+            !owed(&TutorialConfig::default())
+                .iter()
+                .any(|page| page.id == surface.id)
+        );
+    }
+
     /// **The manual is never put up.** Only what is owed is owed: a reference
     /// page carries a version like everything else, and a reader who has never
     /// opened livemix is still shown the introduction and nothing else.

@@ -7,9 +7,13 @@ The mixer window is the desk itself: one strip per channel, one strip per bus,
 side by side. A strip's fader, mute and solo work exactly the same whether the
 strip is a channel or a bus - a bus is mixed just like anything else feeding it.
 
-A strip carries either **audio or MIDI**, chosen when it is made and fixed
-afterwards. A MIDI strip has no fader, trim or effects, since none of those mean
-anything to a note or a controller message. See [MIDI](midi).
+An input or output channel has an audio width of **None, Mono or Stereo** and
+an independent **MIDI** switch. Both can be changed later. The connected signal
+determines which meters appear and whether audio controls can be used; controls
+that have no audio to act on stay visible but greyed. A channel with audio
+channels can have audio effects configured. To turn notes into sound, route
+them to a bus hosting a synthesizer; a channel's own effects chain does not
+receive MIDI. See [MIDI](midi).
 
 ## Sending a channel to more than one place
 
@@ -85,6 +89,7 @@ and one taken after is AFL.
   [Port matching](port-matching).
 - **Plugins** are the effects sitting in a strip's chain. See
   [Effects](effects).
-- **Sessions** save which windows are open and which strips are on show, and
-  nothing else - every other setting here is shared by everyone looking at this
-  desk.
+- **Sessions** keep window layouts, visible strips and control-surface
+  arrangements. Mixer values remain shared by everyone looking at this desk.
+- [Control surfaces](control-surfaces) gather selected controls into a grid
+  without changing this desk's layout.

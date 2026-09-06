@@ -59,15 +59,14 @@ those instructions is written.
 A **controller** is a piece of hardware, such as a knob box or a MIDI keyboard.
 They can be used to drive livemix's own controls instead of carrying sound
 through it. See [MIDI](midi). Anything in livemix that can go either to a
-surface (which is like a synthetic controller) or a controller is known as a
+[control surface](control-surfaces) or a controller is known as a
 **control**. This includes knobs, faders, buttons, and much more.
 
 ## Keeping things
 
-- A **session** remembers which windows were open and which strips were on
-  show. It is a saved view rather than a saved mix - every other setting on
-  this page belongs to the desk itself, and is shared by everyone looking
-  at it.
+- A **session** remembers window layouts, visible strips and control-surface
+  arrangements. It is a saved view rather than a saved mix - mixer values
+  belong to the desk itself, and are shared by everyone looking at it.
 - A **track** records what a channel is already carrying, and can play it
   back into the desk later, at the same point it was recorded. See
   [Tracks](tracks).
