@@ -3,8 +3,8 @@
 use core::fmt;
 
 use api::{
-    BusId, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget, Direction,
-    Insertion, PluginId, PluginKind, Polarity, PortId, Signal, Style, Transfer,
+    BusId, Carries, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget,
+    Direction, Insertion, PluginId, PluginKind, Polarity, PortId, Signal, Style, Transfer,
 };
 use yew::prelude::*;
 
@@ -567,7 +567,7 @@ impl Look {
                     channels: port.kind.channels(),
                     notes,
                     audio_meter: !notes,
-                    midi_meter: port.midi.draws(port.signal),
+                    midi_meter: port.midi.draws(Carries::of(port.signal)),
                     fader: Some(port.fader),
                     analyze: !notes && port.analyze,
                     meter: (!notes).then_some(port.meter),
@@ -618,7 +618,7 @@ impl Look {
                     channels: from.kind.channels(),
                     notes: from.signal.is_midi(),
                     audio_meter: !from.signal.is_midi(),
-                    midi_meter: from.midi.draws(from.signal),
+                    midi_meter: from.midi.draws(Carries::of(from.signal)),
                     fader: Some(state.fader),
                     analyze: state.analyze,
                     meter: Some(state.meter),
@@ -653,7 +653,7 @@ impl Look {
                     channels: bus.kind.channels(),
                     notes: bus.signal.is_midi(),
                     audio_meter: !bus.signal.is_midi(),
-                    midi_meter: bus.midi.draws(bus.signal),
+                    midi_meter: bus.midi.draws(bus.carries),
                     fader: Some(bus.fader),
                     analyze: bus.analyze,
                     meter: Some(bus.meter),
@@ -742,7 +742,7 @@ impl Look {
                     channels,
                     notes: bus.signal.is_midi(),
                     audio_meter: !bus.signal.is_midi(),
-                    midi_meter: bus.midi.draws(bus.signal),
+                    midi_meter: bus.midi.draws(bus.carries),
                     fader: Some(fader),
                     analyze: false,
                     meter: None,
@@ -786,7 +786,7 @@ impl Look {
                     channels: far.kind.channels(),
                     notes: far.signal.is_midi(),
                     audio_meter: !far.signal.is_midi(),
-                    midi_meter: far.midi.draws(far.signal),
+                    midi_meter: far.midi.draws(Carries::of(far.signal)),
                     fader: Some(far.fader),
                     analyze: false,
                     meter: None,

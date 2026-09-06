@@ -3030,9 +3030,14 @@ impl Default for Carries {
 /// Whether a strip draws a MIDI meter beside its audio one.
 ///
 /// This is a preference about the meter and never a statement about the
-/// channel. What a channel carries decides what its strip can do - a chain, a
-/// fader and its switches are audio - and this decides nothing but which bands
-/// are drawn.
+/// channel. What a channel carries decides what its strip can do, and this
+/// decides nothing but which bands are drawn.
+///
+/// `Auto` follows [`Carries`], so a band appears wherever notes reach and not
+/// where they only might. The other two are worth keeping over it: `Off`
+/// suppresses a band where notes are incidental and the strip is narrow, and
+/// `On` pins one that would otherwise come and go as routing changes, which is
+/// worse to watch than one somebody asked for.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MidiMeter {
     #[default]
@@ -3045,12 +3050,11 @@ pub enum MidiMeter {
 }
 
 impl MidiMeter {
-    /// Whether a channel carrying `signal` draws a MIDI meter under this
-    /// setting.
+    /// Whether a strip that `carries` draws a MIDI meter under this setting.
     #[inline]
-    pub fn draws(self, signal: Signal) -> bool {
+    pub fn draws(self, carries: Carries) -> bool {
         match self {
-            MidiMeter::Auto => signal.is_midi(),
+            MidiMeter::Auto => carries.events,
             MidiMeter::On => true,
             MidiMeter::Off => false,
         }
@@ -4387,12 +4391,12 @@ mod tests {
     use core::str::FromStr;
 
     use super::{
-        AddGraphLinkRequest, BusId, Channel, ChannelMap, Color, ConfigField,
+        AddGraphLinkRequest, BusId, Carries, Channel, ChannelMap, Color, ConfigField,
         DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId, GraphLinkUpdatedEvent, HealthEvent,
-        Insertion, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET,
-        PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, Rule, SessionId, SessionItem,
-        Signal, StateEvent, Style, SurfaceId, TrackCapture, TrackTarget, ValueExt, WindowId,
-        peak_bucket, peak_level, spectrum_band, value_from_json,
+        Insertion, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MidiMeter, MixId,
+        PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, Rule, SessionId,
+        SessionItem, Signal, StateEvent, Style, SurfaceId, TrackCapture, TrackTarget, ValueExt,
+        WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
 
     /// **What a lane captures is its choice narrowed by what its tap offers**,
@@ -5310,5 +5314,73 @@ mod tests {
         assert!(Signal::from_str("control").is_err());
         assert!(Signal::Midi.is_midi());
         assert!(!Signal::Audio.is_midi());
+    }
+
+    /// **A band is drawn for notes that are there, not for notes a channel
+    /// could take.** An audio bus with a keyboard routed into it draws one
+    /// under *auto*, which is the whole reason this reads what reaches a strip
+    /// rather than what the strip was made as; before that, *always* was the
+    /// only way to see a keyboard that was plainly playing.
+    ///
+    /// **And the setting is not thereby redundant.** *Never* suppresses a band
+    /// where notes are incidental, and *always* pins one that would otherwise
+    /// appear and vanish as routing changes.
+    #[test]
+    fn a_midi_band_follows_what_reaches_the_strip() {
+        let notes = Carries::of(Signal::Midi);
+        let samples = Carries::of(Signal::Audio);
+
+        let both = Carries {
+            audio: true,
+            events: true,
+        };
+
+        assert!(MidiMeter::Auto.draws(notes));
+        assert!(!MidiMeter::Auto.draws(samples));
+        assert!(
+            MidiMeter::Auto.draws(both),
+            "a keyboard routed into an audio bus drew no band"
+        );
+
+        for carries in [notes, samples, both] {
+            assert!(MidiMeter::On.draws(carries));
+            assert!(!MidiMeter::Off.draws(carries));
+        }
+    }
+
+    /// **What a strip nothing reaches carries is what it was made as**, which
+    /// is the only thing `signal` still answers.
+    #[test]
+    fn a_strip_nothing_reaches_carries_what_it_was_made_as() {
+        assert_eq!(Carries::default(), Carries::of(Signal::Audio));
+
+        assert_eq!(
+            Carries::of(Signal::Audio),
+            Carries {
+                audio: true,
+                events: false,
+            }
+        );
+
+        assert_eq!(
+            Carries::of(Signal::Midi),
+            Carries {
+                audio: false,
+                events: true,
+            }
+        );
+
+        assert!(
+            !Carries::of(Signal::Midi).is_empty(),
+            "a strip is made as something"
+        );
+
+        assert!(
+            Carries {
+                audio: false,
+                events: false,
+            }
+            .is_empty()
+        );
     }
 }
