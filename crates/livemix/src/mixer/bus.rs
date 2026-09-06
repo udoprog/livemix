@@ -11,7 +11,7 @@ use crate::spectrum::SpectrumConfig;
 
 use super::{
     Analysis, Balance, Captures, Dynamics, Events, InputPort, Keys, Notes, OutputPort, Playbacks,
-    Scratch, SoloBus, Taps, carries_events, entry, event_message, event_velocity,
+    Scratch, SoloBus, Taps, carries_events, event_message, event_velocity,
 };
 
 /// The processing state of one source feeding a bus.
@@ -495,6 +495,11 @@ impl BusData {
     /// half of [`BusData::merge_sources`], run after the audio pass so that a
     /// destination's own messages keep the order they had before a synthesizer
     /// stood between the two.
+    ///
+    /// **A destination with no tracker is a destination nothing attached**, and
+    /// is passed over rather than grown a tracker here: `notes` is provisioned
+    /// by `audio::control::attach_bus_output`, because this runs on the audio
+    /// thread and the audio thread does not allocate.
     pub(crate) fn deliver_events(&mut self, outputs: &mut [OutputPort]) {
         let muted = self.dynamics.mute;
         let mut sounding = self.holding;
@@ -517,7 +522,9 @@ impl BusData {
                 .get(slot)
                 .is_some_and(|o| o.routed && o.channels.resolve(1, 1).get(0, 0));
 
-            let notes = entry(&mut self.notes, slot);
+            let Some(notes) = self.notes.get_mut(slot) else {
+                continue;
+            };
 
             if muted || !delivering {
                 if !notes.is_empty() {

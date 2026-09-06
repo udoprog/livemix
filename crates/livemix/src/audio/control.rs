@@ -388,6 +388,16 @@ pub(crate) fn attach_bus_input(
 }
 
 /// Attach one delivery *out of* a bus, at the slot the backend resolved.
+///
+/// **The destination's note tracker is grown here and nowhere else.**
+/// [`BusData::deliver_events`] reads that list once per cycle on the audio
+/// thread, which never allocates; the destination is already known here and the
+/// control plane is already writing to the same slot, so the growth belongs on
+/// this side of the line. It is grown and never cleared: what a receiver is
+/// holding outlives every edit to the route that reaches it, the untick that is
+/// about to finish it included.
+///
+/// [`BusData::deliver_events`]: crate::mixer::BusData::deliver_events
 pub(crate) fn attach_bus_output(
     mixer: &mut Processor,
     bus_id: ApiBusId,
@@ -407,6 +417,8 @@ pub(crate) fn attach_bus_output(
     data.port = port;
     data.routed = true;
     data.channels = channels;
+
+    entry(&mut bus_data.notes, slot);
 
     bus_data.rebuild_routes();
 }

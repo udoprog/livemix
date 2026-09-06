@@ -4215,6 +4215,62 @@ fn notes_owed_to_a_destination_are_not_paid_to_its_replacement() {
     );
 }
 
+/// **A destination attached while the desk is running is delivered to**, and
+/// the tracker that takes was grown on the control plane rather than inside
+/// the cycle. `BusData::deliver_events` reads that list on the audio
+/// thread, which never allocates, and the capacity is what says the growth
+/// happened where it was meant to: a list that is only ever grown in the cycle
+/// is one an audio thread can be made to wait on a lock for.
+#[test]
+fn a_destination_attached_at_runtime_costs_the_cycle_no_allocation() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .midi_output()
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+    assert!(rig.published_midi(1).is_empty());
+
+    rig.send_to(0, 1);
+
+    let capacity = rig.mixer.buses[0].notes.capacity();
+
+    assert!(
+        rig.mixer.buses[0].notes.len() > rig.output_port(1, 0),
+        "the destination's tracker was not provisioned when it was attached"
+    );
+
+    rig.feed_midi(0, &[(0, &[0x90, 64, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(1),
+        [(0, vec![0x90, 64, 100])],
+        "a destination attached while the desk was running got nothing"
+    );
+
+    assert_eq!(
+        rig.mixer.buses[0].notes.capacity(),
+        capacity,
+        "the cycle grew the tracker list, which is an allocation on the audio thread"
+    );
+
+    rig.set_mute(Target::Bus(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(1),
+        [(0, vec![0x80, 64, 0])],
+        "and it was left holding what it was sent"
+    );
+}
+
 /// **A bus takes a keyboard and a microphone side by side.** `main` is an audio
 /// bus and every bus a desk starts with is; being able to carry messages is not
 /// something a second bus has to be made for. Each source leaves by the
