@@ -265,6 +265,27 @@ where meaning lives; one idea is drawn one way in both places it appears.
   otherwise appear and vanish as routing changes, and a meter that comes and goes
   when you re-patch is worse than one you asked for.
 
+  **The user settled the shape of it on 2026-09-06, and it is wider than the
+  meter.** Asked whether a MIDI lane should keep its tap-point picker, they said
+  to keep every option, *"in case audio is routed through it"*, and to show the
+  ones that do not apply as disabled - with the meters going the other way:
+  audio meters are not drawn where no audio reaches, and the same in reverse for
+  the MIDI-only widgets. So the rule is:
+
+  > **What a strip offers follows what actually reaches it, and what does not
+  > apply is disabled rather than absent.** A meter is the exception - a band
+  > for a signal that is not there is drawn as nothing at all rather than as a
+  > dead bar.
+
+  This **revises `Look`**, whose doc says today that a channel of notes has no
+  fader, no chain, no trim and no analyzer because those are all about samples.
+  Under the rule they are all still there and all disabled until samples reach
+  it. `Carries` is the mechanism for the whole of it, which is why this sits
+  here rather than in its own item.
+
+  **Not dispatched**: it lands on `Look` and `strip.rs`, which the virtual
+  instrument agent is in right now. It goes out when that branch has merged.
+
 - [ ] **A bus merge allocates on the audio thread.** `entry(&mut bus.notes,
   slot)` in `BusData::merge` grows the per-destination `Notes` list with
   `Vec::resize_with` inside the cycle. **`AGENTS.md` bans this outright** and the
