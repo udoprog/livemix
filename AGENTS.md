@@ -309,8 +309,20 @@ Explicit MIDI panic is different from route cleanup: it deliberately stops all
 channels. Each existing output retains its place in the 64-message burst until
 admitted, and repeated presses coalesce while that burst is pending. Carried
 messages precede the burst and newer admitted strikes follow it. A stalled
-endpoint keeps its pending panic; a removed or recreated endpoint does not,
-even if it reuses the same strip or transport slot.
+endpoint keeps its pending panic, including while its original PipeWire
+transport retires. A fully removed or recreated endpoint does not, even if it
+reuses the same strip or transport slot.
+
+**Deleting a PipeWire MIDI output retires its original transport first.** New
+producers and any audio endpoints disconnect immediately; the MIDI endpoint,
+receiver identity and existing links remain while carried events and releases
+drain. Its matching rules are removed, so no new receiver can inherit that debt.
+Completion requires returned `NEED_DATA` IO slots, including both asynchronous
+slots, not merely admission to a buffer. Receiver revisions catch replacements
+that reuse a mix ID. A monotonic two-second deadline also wakes an idle backend;
+replacement, expiry and shutdown warn rather than waiting indefinitely. Teardown
+runs outside the processing callback. Network queue admission provides no such
+remote acknowledgement, so this guarantee is specific to PipeWire.
 
 Internal synths receive panic directly, including bypassed slots on idle buses.
 Putting emergency stop in the ordinary MIDI merge would let a full buffer delay

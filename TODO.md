@@ -8,9 +8,9 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** implement bounded PipeWire MIDI output
-  retirement: retain the old receivers while releasing notes and awaiting their
-  buffer acknowledgement; expire after two seconds or cancel if receivers change.
+- **channel_backend — priority 1:** adversarial source review of pitch/shift DSP
+  and Voice Alien/Underwater tails; distinguish concrete defects from measurements
+  that require user-run audio tests. Do not change unresolved instrument policies.
   Solo redesign will replace the old modes: use configured monitors, or the
   ordinary outputs when no monitor is configured, for the separate solo mix.
   Normal internal processing continues; other external audio stays quiet.
@@ -54,12 +54,12 @@ its partial-batch handling is not complete.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
-- [ ] **Release notes before deleting their output transport.** Ordinary pending
-  release retry is fixed, but removal currently destroys the output before
-  another cycle can deliver its offs. PipeWire retirement is assigned above;
-  remote-peer delivery acknowledgement remains separate because its send queue
-  cannot prove consumption. Windows needs an event transport first. Never pay
-  old debt to a replacement port.
+- [ ] **Acknowledge note releases before retiring a remote-peer output.** The
+  network send queue cannot prove remote consumption. PipeWire now retains the
+  original MIDI endpoint for releases and downstream buffer acknowledgement,
+  bounded by two seconds; verify this on a live daemon as well as the added
+  regression tests. Windows needs an event transport first. Never pay old debt
+  to a replacement port.
 
 ## Tracks, persistence and regression coverage
 
