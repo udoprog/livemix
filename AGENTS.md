@@ -2531,6 +2531,21 @@ variants somebody remembered to list.** So when you add a `WindowKind` variant
 that carries anything, add it to that test in the same commit - the test is not
 exhaustive by construction and the compiler will not tell you.
 
+## At an infinite ratio an expander has no knee
+
+A gate steps, and a step has no arc to round off — all a knee could do is move
+the switching point by half its width, which the threshold already says. So
+`expander_out_db` reads the knee as zero once the ratio is infinite.
+
+**The rule lives in the DSP function and not at its callers**, because the
+shaper and the transfer plot both go through it, and a rule stated twice is a
+plot that will eventually disagree with what you hear. The panel drops the knee
+row while the gate is pressed, the way the shifter and the generator drop the
+controls their mode does not read.
+
+**The compressor is a different case and keeps its knee at every ratio**: it has
+no early return, so its soft-knee arm still applies however high the ratio goes.
+
 ## A bus is not a signal kind
 
 **A bus is the one end of the matrix that is not a wire**, and that is why the

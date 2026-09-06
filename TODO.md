@@ -114,55 +114,6 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   happens at width 2 as well as at width 4 is to be reported rather than
   squeezed.
 
-### An expander at infinite ratio has no knee
-
-- [ ] **The knee stops applying and stops being offered** - *in flight*.
-  Reported by the user 2026-09-06 and **verified before dispatch**:
-  `expander_out_db` returns early at `ratio >= INFINITE_RATIO` with
-  `if 2.0 * under >= knee { input_db } else { input_db - range }`, a hard branch
-  that never reaches the soft-knee arm below it. So the knee's whole effect
-  there is to move the gate's switching point to `threshold + knee / 2`, which
-  buys nothing a threshold change could not and **misleads**: a person setting a
-  knee expects a soft transition and gets a hard one that has moved.
-
-  **The compressor does not share it** - `compressor_out_db` has no
-  infinite-ratio return, so its knee genuinely softens at any ratio. Infinite
-  ratio is the gate boolean (`descriptor.rs:679`), not a value on the ratio
-  control. **The trap**: two tests in `dynamics.rs` around lines 250 and 270
-  pass a 6 dB knee with `INFINITE_RATIO` and so currently assert a gate opening
-  3 dB above its threshold - they are pinning the defect and want re-pinning,
-  not deleting.
-
-### Surfaces, and typing an exact value
-
-Both reported by the user 2026-09-06 and dispatched as two workers, because the
-first is about what a surface owns and the second is about one control's
-behaviour.
-
-- [ ] **A surface is never a "controller", and decides for itself how a control
-  is drawn** - *in flight*. The vocabulary first: a *controller* is a physical
-  MIDI device and a *surface* is what livemix draws, and `control-add-to-new =
-  Add to a new controller` is one instance of the confusion rather than the
-  list. Then the fault, **found before dispatch**: `Msg::SetWidget` in
-  `control_menu.rs` does `for id in self.view.holding(address)` and writes the
-  chosen widget into **every** surface holding that control, reading the current
-  one back from `holders.first()` arbitrarily. The per-cell storage is already
-  right - a widget lives on a `Cell` of a `SurfaceView` - so **the model does not
-  change**; what is wrong is the fan-out, and the open question is what a
-  right-click even means when it is made away from a surface, which is the case
-  the user says makes no sense. Also: a range should be drawable as a slider, and
-  `Widget` has no slider today.
-
-- [ ] **A slider's readout takes a typed value** - *in flight*. Click the
-  number, get a field, set an exact value; an invalid one shows an indicator;
-  abandoning restores what was there. The parsing has to be the inverse of
-  `param::format_value`, since a person types back what they just read, units and
-  all. `NumberField` is the house pattern for this and is to be reused or
-  explicitly found wanting. **The trap**: an open `<input>` has to hold the
-  keyboard, or typing a number drives the transport - `ui/keys.rs`'s
-  `holds_keyboard` already answers for `INPUT`, so it is to be checked rather
-  than assumed.
-
 ### Two windows the user reported on 2026-09-06
 
 - [x] **The Rules window.** Landed 2026-09-06 (`0ff20815`, `bff0daa0`).
@@ -382,6 +333,21 @@ or opens a group for it. An entry sits here only until it has been read.
   is nowhere to send a release in that state, which is the argument for leaving
   it; it is recorded because "dropped" and "finished" are different and only one
   of them leaves a quiet synth.
+
+- **`PreparedCurve::new` states where a gate opens for a second time, and now
+  slightly stale.** `crates/livemix/src/plugins/dynamics.rs` computes the
+  expander's fast-path boundary as `threshold + knee.max(0.0) * 0.5 +
+  FAST_PATH_GUARD_DB`, which still carries the half-knee offset that
+  `expander_out_db` stopped honouring on 2026-09-06. **Not a bug** - the region
+  is `Above(edge)` and a larger edge is strictly conservative, so it stays a
+  subset of the true identity region - but it costs a gated expander with a wide
+  knee a few samples of fast path, and it is a second statement of a rule that
+  now lives in one place. Reported rather than fixed.
+
+- **The manual may still say an expander's knee applies at any ratio.**
+  `crates/web/assets/help/` was not read when the rule changed on 2026-09-06, so
+  if it describes the knee that sentence is now stale. Cheap to check and nobody
+  has.
 
 - **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
   next pass does not have to rediscover its own edges. The pass covered the MIDI
