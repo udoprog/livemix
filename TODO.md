@@ -352,7 +352,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   range deliberately, which is why this is not a worker's to settle.
 
 - [ ] **`capture_notes` never back-dates its take, so the head of every MIDI
-  take is dropped.** **[relayed, verified]** `capture_audio` opens at
+  take is dropped.** *[`a-take-that-starts-where-it-was-armed`]* **[relayed, verified]** `capture_audio` opens at
   `position.saturating_sub(available / width)`; `capture_notes` opens at
   `position` flat and then drops every message with
   `message.frame.checked_sub(take.at)`. The audio thread stamps from the moment
@@ -365,7 +365,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   audio side; there is no MIDI analogue.
 
 - [ ] **A lane on a bus writes an empty take of the kind it did not record,
-  every pass.** **[relayed, verified]** `TrackTarget::Bus { .. } => (true,
+  every pass.** *[`a-take-that-starts-where-it-was-armed`]* **[relayed, verified]** `TrackTarget::Bus { .. } => (true,
   true)` unconditionally, and `refresh_tracks` intersects it with the lane's
   `TrackCapture` but **not with the bus's `Carries`, which `refresh_feeds`
   computes right next door.** Arm a lane on an audio-only bus and roll: you get
@@ -377,7 +377,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   `refresh_tracks`, where the answer is already in hand.
 
 - [ ] **A lane that goes away, or stops carrying notes, never finishes what it
-  left sounding.** **[relayed, verified]** `sounding` is released only inside
+  left sounding.** *[`every-source-that-goes-lets-go`]* **[relayed, verified]** `sounding` is released only inside
   `Playback::poll_events`, which `poll` calls only `if track.notes`, and
   `Playbacks::want` ends `self.tracks = kept`, dropping the `Playback` and its
   `Notes` together. Three browser-reachable routes: delete the lane mid-note;
@@ -387,7 +387,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   hand trackers to `midi_pending` with the comment *a tracker left behind is
   worse*. A lane has no equivalent hand-off.
 
-- [ ] **The bridge keeps a strike queue whose writing end has been replaced.**
+- [ ] **The bridge keeps a strike queue whose writing end has been replaced.** *[`every-source-that-goes-lets-go`]*
   **[relayed, verified]** `Bridge::reconcile_feeds`'s
   `match (self.inject.take(), struck)` first arm carries the standing receiver
   across unconditionally, and `Receiver` has no `has_writer`. Double-click the
@@ -397,7 +397,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   until restart.** The whole take/carry-across block is unexercised - every
   `mixer/tests.rs` test calls `rig.inject` by hand.
 
-- [ ] **Four faults in the piano roll's editing gestures.** **[relayed, mostly
+- [ ] **Four faults in the piano roll's editing gestures.** *[`a-gesture-that-moves-what-it-says`]* **[relayed, mostly
   verified]** All four are live and visible.
   - **`quantize` duplicates a note that spans a razor cut** and pins the copy at
     the cut. `cut_snippet` makes two snippets sharing one recording and the
@@ -422,7 +422,7 @@ acting on one, and verify a `[relayed]` before you believe it.
     iterates `track.snippets.values()` unfiltered.
 
 - [ ] **Deleting the track the piano-roll editor is open on strands half the
-  window.** **[relayed, verified]** `Msg::Changed` reaps thirteen fields and
+  window.** *[`a-gesture-that-moves-what-it-says`]* **[relayed, verified]** `Msg::Changed` reaps thirteen fields and
   **not `editing`**; the only `self.editing = None` in the crate is the close
   toggle. `Tracks::editor` then bails and draws nothing - no `Split`, no close
   button - while `lanes_style` still asks `self.editing.is_some()` and pins the
@@ -450,7 +450,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   interface or a flapping peer link writes the same bytes to disk per flap.
 
 - [ ] **`sync_lanes` reads the formats and claims the ends under two separate
-  locks.** **[relayed, verified structurally]** `exchange.formats(track_id)`
+  locks.** *[`a-take-that-starts-where-it-was-armed`]* **[relayed, verified structurally]** `exchange.formats(track_id)`
   then `claim_disk(track_id)`, with the `Lane` stamped from the first. If
   `provision` lands between them - any change to a lane's capture setting,
   target, feed, width or rate - the new `Lane` carries old formats and new ends;
@@ -472,7 +472,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   clean up** - `PortConfigRemoved` never fires, the row stays on disk
   permanently and unreachable.
 
-- [ ] **Two virtual-instrument faults on the way in and out.** **[relayed;
+- [ ] **Two virtual-instrument faults on the way in and out.** *[`every-source-that-goes-lets-go`]* **[relayed;
   the first verified]** Turning the device off **swallows the releases for keys
   still held** - `virtual_note` returns early on `!enabled` and
   `set_virtual_instrument(false)` clears the config first, so key-up is dropped;
