@@ -170,14 +170,21 @@ pub fn compressor_out_db(input_db: f32, threshold: f32, ratio: f32, knee: f32) -
 }
 
 /// The level a downward expander turns `input_db` into, in decibels.
+///
+/// **At an infinite ratio the knee is zero.** A gate steps, and there is no arc
+/// across it for a knee to round off; all a knee could do is move the step half
+/// its width, which is the threshold's own job and reads as the threshold
+/// lying. It is read as zero here rather than at either caller so that the audio
+/// and whatever plots the curve cannot disagree about where the gate opens.
 pub fn expander_out_db(input_db: f32, threshold: f32, ratio: f32, knee: f32, range: f32) -> f32 {
     let ratio = ratio.max(1.0);
-    let knee = knee.max(0.0);
+    let gate = ratio >= crate::INFINITE_RATIO;
+    let knee = if gate { 0.0 } else { knee.max(0.0) };
     let range = range.max(0.0);
     let under = input_db - threshold;
 
-    if ratio >= crate::INFINITE_RATIO {
-        return if 2.0 * under >= knee {
+    if gate {
+        return if under >= 0.0 {
             input_db
         } else {
             input_db - range
@@ -243,21 +250,38 @@ mod tests {
         assert!((expander_out_db(-60.0, -40.0, 2.0, 0.0, 60.0) + 80.0).abs() < 1e-4);
     }
 
-    /// **An infinite ratio is a gate**: unity at the top of the knee, the whole
-    /// range under it, and nothing in between for a signal to sit on.
+    /// **An infinite ratio is a gate**: unity at the threshold, the whole range
+    /// under it, and nothing in between for a signal to sit on.
     #[test]
     fn an_expander_at_an_infinite_ratio_is_a_step() {
         let gate = |x| expander_out_db(x, -40.0, crate::INFINITE_RATIO, 6.0, 60.0);
 
-        // The knee's own top is where a signal stops being touched, exactly as
-        // it is at any other ratio.
-        assert!((gate(-37.0) + 37.0).abs() < 1e-4);
+        // The threshold is where a signal stops being touched, and it is where
+        // the control says it is: a knee does not move it.
+        assert!((gate(-40.0) + 40.0).abs() < 1e-4);
         assert!((gate(0.0)).abs() < 1e-4);
 
         // And a hair under it is already all the way down, where at 20:1 it
         // would have been a decibel or two.
-        assert!((gate(-37.1) - (-37.1 - 60.0)).abs() < 1e-4);
+        assert!((gate(-40.1) - (-40.1 - 60.0)).abs() < 1e-4);
         assert!((gate(-90.0) - (-90.0 - 60.0)).abs() < 1e-4);
+    }
+
+    /// **A knee at an infinite ratio is nothing at all.** There is no arc for it
+    /// to round off, so the only thing it could do is slide the step, and a
+    /// threshold that moves when a knee is turned is a threshold that lies.
+    #[test]
+    fn an_expanders_knee_does_nothing_at_an_infinite_ratio() {
+        for knee in [0.0, 0.5, 6.0, 24.0] {
+            let mut x = -100.0;
+
+            while x <= 0.0 {
+                let out = expander_out_db(x, -40.0, crate::INFINITE_RATIO, knee, 60.0);
+                let flat = expander_out_db(x, -40.0, crate::INFINITE_RATIO, 0.0, 60.0);
+                assert_eq!(out, flat, "knee {knee} changed the gate at {x}");
+                x += 0.1;
+            }
+        }
     }
 
     /// **A range as deep as the silence floor is infinite, and not nearly so.**
@@ -267,7 +291,7 @@ mod tests {
     #[test]
     fn an_expanders_deepest_range_reaches_exact_silence() {
         let range = -crate::SILENCE_DB;
-        let out = expander_out_db(-90.0, -40.0, crate::INFINITE_RATIO, 6.0, range);
+        let out = expander_out_db(-90.0, -40.0, crate::INFINITE_RATIO, 0.0, range);
 
         assert_eq!(crate::from_db(out - (-90.0)), 0.0);
     }

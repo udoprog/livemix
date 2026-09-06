@@ -32,6 +32,11 @@ const RATIO_SLIDER: &str = ".plugin-param[data-control$='/ratio'] slider";
 /// the generic parameter rows, so a compressor never has one to find.
 const GATE: &str = "[data-test='plugin-gate']";
 
+/// The knee row, which an expander offers only while it is still a slope. A
+/// gate steps, and `dsp::expander_out_db` reads its knee as zero, so the row
+/// goes away with the press rather than sitting there doing nothing.
+const KNEE: &str = ".plugin-param[data-control$='/knee']";
+
 /// How deep the gate goes, which is the other thing about an expander that has
 /// an end past which there is no number worth printing.
 const RANGE_SLIDER: &str = ".plugin-param[data-control$='/range'] slider";
@@ -128,7 +133,8 @@ pub async fn a_plugins_meters_stand_together_beside_its_curve(
 }
 
 /// **An expander's infinite ratio is a press beside the slider, not the top of
-/// its travel.**
+/// its travel.** And the press takes the knee off the panel with it, because a
+/// gate has none to set.
 #[tracing::instrument(skip_all)]
 pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
     driver: &mut TestDriver,
@@ -138,6 +144,7 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
 
     driver.wait_count(RATIO, 1).await?;
     driver.wait_count(GATE, 1).await?;
+    driver.wait_count(KNEE, 1).await?;
 
     driver.wait_texts(RATIO_VALUE, ["2.0:1"]).await?;
 
@@ -163,6 +170,8 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
 
     driver.wait_texts(RATIO_VALUE, ["∞:1"]).await?;
 
+    driver.wait_count(KNEE, 0).await?;
+
     let slider = driver.find_one_by(RATIO_SLIDER).await?;
 
     ensure!(
@@ -185,6 +194,7 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
 
     driver.find_one_by(GATE).await?.click().await?;
     driver.wait_texts(RATIO_VALUE, ["2.0:1"]).await?;
+    driver.wait_count(KNEE, 1).await?;
 
     ensure!(
         driver

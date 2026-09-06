@@ -504,6 +504,11 @@ impl Plugins {
         let body = match plugin.kind {
             PluginKind::Eq => self.equalizer(ctx, plugin, rate),
             PluginKind::Compressor | PluginKind::Expander => {
+                // The gate moves out of the list and up beside the ratio it
+                // takes over, and while it is pressed the knee goes with it:
+                // `dsp::expander_out_db` reads a knee as zero at an infinite
+                // ratio, so a control left on screen would be one that does
+                // nothing.
                 let gated = matches!(plugin.kind, PluginKind::Expander)
                     .then(|| plugin.flag(expander::GATE));
 
@@ -511,7 +516,11 @@ impl Plugins {
                     .params()
                     .iter()
                     .enumerate()
-                    .filter(move |(index, _)| gated.is_none() || *index != expander::GATE)
+                    .filter(move |(index, _)| match (gated, *index) {
+                        (Some(_), expander::GATE) => false,
+                        (Some(on), expander::KNEE) => !on,
+                        _ => true,
+                    })
                     .map(|(index, param)| {
                         let extra = match gated {
                             Some(on) if index == expander::RATIO => Extra {
