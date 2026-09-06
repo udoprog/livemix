@@ -252,6 +252,8 @@ impl Component for Raw {
                 }}
 
                 <EntityTable
+                    class={classes!("raw-table")}
+                    columns="fit-content(35%) minmax(0, 1fr) auto"
                     test="raw-table"
                     empty={(self.asked && self.entries.is_empty())
                         .then(|| self.l10n.text("raw-empty"))}

@@ -91,6 +91,152 @@ pub async fn the_raw_page_lists_the_stored_keys(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn long_raw_keys_leave_room_to_read_and_edit_values(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const NAME: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='name']]//input[@data-test='raw-value']";
+    const EXPAND_LAYOUT: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='layout']]//*[@data-test='raw-expand']";
+    driver.set_window_size(1600, 1000).await?;
+    open_raw(driver).await?;
+    driver
+        .wait_until("a long window key to be listed", async || {
+            Ok(driver
+                .find_all_texts(RAW_KEY)
+                .await?
+                .iter()
+                .any(|key| key.starts_with("window[") && key.len() >= 24))
+        })
+        .await?;
+    let table = driver.find_one_by(RAW_TABLE).await?;
+    let narrow = table.rect().await?;
+    ensure!(
+        narrow.width >= 280.0 && narrow.width <= 320.0,
+        "exercise the 320px dock, got {narrow:?}"
+    );
+    raw_columns_fit(driver).await?;
+
+    let key = driver
+        .find_one_by_xpath(
+            "(//*[@data-test='raw-key'][starts-with(text(),'window[')][string-length(text()) >= 24])[1]",
+        )
+        .await?;
+    let key_box = key.rect().await?;
+    let simple_key = driver
+        .find_one_by_xpath("//*[@data-test='raw-key'][text()='name']")
+        .await?
+        .rect()
+        .await?;
+    ensure!(
+        key_box.height > simple_key.height + 1.0,
+        "long keys wrap instead of starving values"
+    );
+    ensure!(key.prop("scrollWidth").await?.parse::<f64>()? <= key_box.width + 1.0);
+    ensure!(key_box.width <= narrow.width * 0.35 + 1.0);
+
+    let name = driver.find_one_by_xpath(NAME).await?;
+    let original = name.value().await?;
+    let draft = format!("\"{}\"", "long-payload-".repeat(12));
+    name.send_keys(&retype(&draft)).await?;
+    ensure!(name.value().await? == draft);
+    raw_columns_fit(driver).await?;
+    name.send_keys("\u{e00c}").await?;
+    driver
+        .wait_until("Escape to restore the raw value", async || {
+            Ok(name.value().await? == original)
+        })
+        .await?;
+
+    driver
+        .find_one_by_xpath(EXPAND_LAYOUT)
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("textarea[data-test='raw-value']", 1)
+        .await?;
+    raw_columns_fit(driver).await?;
+    ensure!(
+        driver
+            .find_one_by("textarea[data-test='raw-value']")
+            .await?
+            .rect()
+            .await?
+            .height
+            > 40.0
+    );
+    driver
+        .find_one_by_xpath(EXPAND_LAYOUT)
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .find_one_by_xpath(
+            "//*[@data-window][.//*[@data-test='raw-table']]//*[@data-test='window-maximize']",
+        )
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("the raw table to use the wider window", async || {
+            Ok(table.rect().await?.width > 800.0)
+        })
+        .await?;
+    raw_columns_fit(driver).await?;
+    let wide_key = key.rect().await?;
+    let simple_key = driver
+        .find_one_by_xpath("//*[@data-test='raw-key'][text()='name']")
+        .await?
+        .rect()
+        .await?;
+    ensure!(
+        (wide_key.height - simple_key.height).abs() < 1.0,
+        "normal keys retain one line when there is room"
+    );
+    ensure!(
+        wide_key.width < table.rect().await?.width * 0.35,
+        "the key column retains intrinsic width on a wide table"
+    );
+    Ok(())
+}
+
+async fn raw_columns_fit(driver: &TestDriver) -> Result<()> {
+    let table = driver.find_one_by(RAW_TABLE).await?;
+    let bounds = table.rect().await?;
+    ensure!(
+        table.prop("scrollWidth").await?.parse::<f64>()?
+            <= table.prop("clientWidth").await?.parse::<f64>()? + 1.0,
+        "raw rows must not cause horizontal overflow"
+    );
+    let values = driver
+        .find_all(By::Css("[data-test='raw-table'] [data-test='raw-value']"))
+        .await?;
+    ensure!(values.len() >= 5);
+    for value in values {
+        let rect = value.rect().await?;
+        ensure!(
+            rect.width >= bounds.width * 0.35,
+            "the raw value needs useful width: {rect:?} in {bounds:?}"
+        );
+    }
+    for element in driver
+        .find_all(By::Css(
+            "[data-test='raw-table'] .entity-input, [data-test='raw-table'] .entity-action",
+        ))
+        .await?
+    {
+        let rect = element.rect().await?;
+        ensure!(rect.width > 0.0 && rect.height > 0.0);
+        ensure!(
+            rect.x >= bounds.x - 1.0 && rect.x + rect.width <= bounds.x + bounds.width + 1.0,
+            "raw fields and actions remain inside the table"
+        );
+    }
+    Ok(())
+}
+
 /// A payload typed here is written the way the control that owns the setting
 /// writes it, so it reaches the model and the server alike, and a value that is
 /// not JSON is refused where there is somewhere to say so, rather than being

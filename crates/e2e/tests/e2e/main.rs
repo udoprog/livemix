@@ -207,6 +207,7 @@ e2e::harness! {
         an_arrangement_reaches_the_database_while_livemix_is_running,
     },
     raw_settings::{
+        long_raw_keys_leave_room_to_read_and_edit_values,
         the_raw_page_lists_the_stored_keys,
         a_stored_payload_can_be_edited_and_saved,
         enter_stores_the_payload_being_edited,

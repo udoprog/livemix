@@ -29,6 +29,11 @@
     }
 }
 
+.raw-table .entity-name {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
 .form.narrow .entity-table {
     grid-template-columns: minmax(0, 1fr);
 }
