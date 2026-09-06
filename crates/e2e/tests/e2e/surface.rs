@@ -220,6 +220,75 @@ pub async fn a_cell_is_drawn_as_the_control_allows(
     Ok(())
 }
 
+/// **How a control is drawn belongs to the surface it is drawn on.** One
+/// control can sit on any number of surfaces, so the choice cannot be the
+/// control's: dressing the mute as a readout on one surface has to leave every
+/// other surface holding it exactly as it was. And a right-click made away from
+/// a surface — on the strip, where the same control also lives — has no surface
+/// in hand to answer for, so it is not asked the question at all.
+#[tracing::instrument(skip_all)]
+pub async fn a_widget_is_the_surfaces_own(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    driver.add_surface().await?;
+    driver.add_surface().await?;
+
+    raise(driver, MIX_TAB).await?;
+    driver.find_one_by(PORT_MUTE).await?.context_click().await?;
+    driver.wait_count(ADD_TO, 2).await?;
+    driver.press_nth(ADD_TO, 0).await?;
+
+    driver.find_one_by(PORT_MUTE).await?.context_click().await?;
+    driver.wait_count(ADD_TO, 1).await?;
+    driver.press_nth(ADD_TO, 0).await?;
+
+    let mut tabs = Vec::new();
+
+    for tab in driver.find_all(By::Css(SURFACE_TAB)).await? {
+        tabs.push(format!("[data-tab='{}']", tab.attr("data-tab").await?));
+    }
+
+    ensure!(
+        tabs.len() == 2 && tabs[0] != tabs[1],
+        "two surfaces were not made: {tabs:?}"
+    );
+
+    raise(driver, &tabs[1]).await?;
+    driver.wait_count(CELL, 1).await?;
+    driver.find_one_by(CONTROL).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver
+        .find_one_by("[data-test='control-widget'][data-choice='readout']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("[data-test='control'][data-widget='readout']", 1)
+        .await?;
+    driver.snapshot("surface-widget-is-its-own").await?;
+
+    raise(driver, &tabs[0]).await?;
+    driver.wait_count(CELL, 1).await?;
+    driver
+        .wait_count("[data-test='control'][data-widget='toggle']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='control'][data-widget='readout']", 0)
+        .await?;
+
+    raise(driver, MIX_TAB).await?;
+    driver.find_one_by(PORT_MUTE).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.wait_count(WIDGET, 0).await?;
+    driver
+        .wait_count("[data-test='control-widget-default']", 0)
+        .await?;
+
+    Ok(())
+}
+
 /// A control already on a surface is offered the way back off it, and taking
 /// that leaves the surface empty rather than leaving a cell drawing nothing.
 #[tracing::instrument(skip_all)]

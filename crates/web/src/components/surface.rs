@@ -1,4 +1,9 @@
 //! The control surface: a grid of live references to controls living elsewhere.
+//!
+//! The grid names itself with `data-surface` because the control menu opens off
+//! a document listener and has nothing but the pressed element to go on. How a
+//! control is drawn is one surface's own, so the menu has to know which surface
+//! the press landed on before it can offer to change it.
 
 use web_sys::HtmlElement;
 use yew::prelude::*;
@@ -369,7 +374,11 @@ impl Component for Surface {
         });
 
         html! {
-            <column class={classes!("surface", editing.then_some("arranging"))} data-test="surface">
+            <column
+                class={classes!("surface", editing.then_some("arranging"))}
+                data-test="surface"
+                data-surface={id.to_string()}
+            >
                 {bar}
 
                 <div ref={&self.grid} class="surface-grid" style={tracks}>

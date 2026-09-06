@@ -14,9 +14,17 @@ use crate::l10n::{L10n, args};
 use crate::ui::{ContextMenu, MenuItem, OpenWindows, WindowKind, copy};
 
 /// What the menu is aimed at, and where the pointer was when it was asked for.
+///
+/// `surface` is the surface the press landed on, and is `None` everywhere else
+/// a control is drawn — a strip, a plugin panel, the routing matrix. **How a
+/// control is drawn belongs to a cell of one surface**, so a press with no
+/// surface in hand has no widget to change: the same control can sit on three
+/// surfaces wearing three faces, and neither writing all three nor reading one
+/// of them back at random is an answer.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Aim {
     address: ControlAddress,
+    surface: Option<SurfaceId>,
     x: f64,
     y: f64,
 }
@@ -105,9 +113,10 @@ impl Component for ControlMenu {
                 return;
             }
 
-            let address = event
-                .target()
-                .and_then(|target| target.dyn_into::<Element>().ok())
+            let target = event.target().and_then(|t| t.dyn_into::<Element>().ok());
+
+            let address = target
+                .as_ref()
                 .and_then(|element| element.closest("[data-control]").ok().flatten())
                 .and_then(|element| element.get_attribute("data-control"))
                 .and_then(|token| token.parse::<ControlAddress>().ok());
@@ -116,10 +125,17 @@ impl Component for ControlMenu {
                 return;
             };
 
+            let surface = target
+                .as_ref()
+                .and_then(|element| element.closest("[data-surface]").ok().flatten())
+                .and_then(|element| element.get_attribute("data-surface"))
+                .and_then(|token| token.parse::<SurfaceId>().ok());
+
             event.prevent_default();
 
             link.send_message(Msg::Open(Aim {
                 address,
+                surface,
                 x: f64::from(event.client_x()),
                 y: f64::from(event.client_y()),
             }));
@@ -147,7 +163,7 @@ impl Component for ControlMenu {
     }
 
     fn update(&mut self, _: &Context<Self>, msg: Msg) -> bool {
-        let aimed = self.aim.as_ref().map(|aim| aim.address);
+        let aimed = self.aim.clone();
         let redraw = self.answer(msg, aimed);
 
         self.open.set(self.aim.is_some());
@@ -162,7 +178,9 @@ impl Component for ControlMenu {
 impl ControlMenu {
     /// What one press means. Split out so [`Component::update`] has one place to
     /// put the shared open-flag back in step afterwards.
-    fn answer(&mut self, msg: Msg, aimed: Option<ControlAddress>) -> bool {
+    fn answer(&mut self, msg: Msg, aim: Option<Aim>) -> bool {
+        let aimed = aim.as_ref().map(|aim| aim.address);
+
         match msg {
             Msg::Open(aim) => {
                 self.aim = Some(aim);
@@ -214,13 +232,13 @@ impl ControlMenu {
                 true
             }
             Msg::SetWidget(widget) => {
-                if let Some(address) = aimed {
-                    for id in self.view.holding(address) {
-                        let config = self.view.config(id);
+                if let Some(aim) = &aim
+                    && let Some(id) = aim.surface
+                {
+                    let config = self.view.config(id);
 
-                        if let Some(index) = config.find(address) {
-                            self.view.set_config(id, config.with_widget(index, widget));
-                        }
+                    if let Some(index) = config.find(aim.address) {
+                        self.view.set_config(id, config.with_widget(index, widget));
                     }
                 }
 
@@ -332,15 +350,14 @@ impl ControlMenu {
             None => (AttrValue::from(address.to_string()), None),
         };
 
-        let current = holders
-            .first()
-            .and_then(|&id| {
-                let config = self.view.config(id);
-                config
-                    .find(address)
-                    .map(|index| config.cells[index].widget())
-            })
-            .unwrap_or_else(|| address.default_widget());
+        let drawn = aim.surface.and_then(|id| {
+            let config = self.view.config(id);
+            config
+                .find(address)
+                .map(|index| config.cells[index].widget())
+        });
+
+        let current = drawn.unwrap_or_else(|| address.default_widget());
 
         let elsewhere = self
             .view
@@ -473,7 +490,7 @@ impl ControlMenu {
                     {for remove}
                 </menu-group>
 
-                if !holders.is_empty() {
+                if drawn.is_some() {
                     <separator />
 
                     <menu-label>{self.l10n.text("control-widget")}</menu-label>

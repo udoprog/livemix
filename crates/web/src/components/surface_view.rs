@@ -884,6 +884,27 @@ mod tests {
         assert_eq!(short.rows(), 1);
     }
 
+    /// A second fixed identifier, for the claim that needs two surfaces.
+    fn other() -> SurfaceId {
+        SurfaceId::new(0x2f)
+    }
+
+    /// **How a control is drawn is one cell's own.** The same control on two
+    /// surfaces is one control and two cells, so dressing it on one has to
+    /// leave the other exactly as it was — which is what a widget living on the
+    /// cell rather than on the control is for.
+    #[test]
+    fn a_widget_is_one_surfaces_own() {
+        let both = SurfaceConfigs::default()
+            .with(id(), SurfaceConfig::default().with_control(gain(1)))
+            .with(other(), SurfaceConfig::default().with_control(gain(1)));
+
+        let dressed = both.with(id(), both.get(id()).with_widget(0, Some(Widget::Knob)));
+
+        assert_eq!(dressed.get(id()).cells[0].widget(), Widget::Knob);
+        assert_eq!(dressed.get(other()).cells[0].widget(), Widget::Fader);
+    }
+
     #[test]
     fn a_cell_reports_where_it_sits() {
         let cell = Cell {
