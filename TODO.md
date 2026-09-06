@@ -71,54 +71,135 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   watches saved under the old shape. The tap belongs in the event pass, not the
   audio one.
 
-- [ ] **The virtual instrument's queue can die and never come back, and a MIDI
-  strip has a hole where the readouts go** - *in flight*. Reported by the user
-  2026-09-06: playing the instrument moves no MIDI meter.
+- [x] **The virtual instrument's dead queue, and the MIDI strip's readouts.**
+  Landed 2026-09-06 (`e8d3f393`, `fcc8cb04`). The queue: `Sender::has_reader`
+  counts the `Arc`, and `virtual_note` re-mints on that as well as on the port
+  changing, so a strike is never written into a ring nobody holds. The strip:
+  `api::MeterMessage` packs a message's first three bytes into one more atomic
+  beside the velocity, read back through the decoder the traffic window already
+  uses.
 
-  **The metering path is not the fault** and was walked end to end - `read_inputs`
-  folds each channel's `event_peak` into `Analysis::mark_event`, `publish_meters`
-  stores it, `AtomicMeter` carries `midi` in its own `AtomicU32`, `GainSampler`
-  reads every port unconditionally, and `a_midi_meter_reads_how_hard_a_note_was_
-  played_and_then_falls` pins the whole of it.
+  **The alignment was diagnosed wrong and the measurement corrected it.** Mute
+  and solo are not pushed out of line by the missing readouts - they sit *above*
+  them, and `Chain` growing is what moves them. Putting the readouts back left
+  all 38px still there; drawing the `Analyze` row on a notes strip anyway makes
+  the two mutes line up exactly. **The user's rule of 2026-09-06 already answers
+  what to do** - what does not apply is disabled rather than absent - so the
+  analyze press is drawn and disabled, and that belongs with `Carries` rather
+  than here.
 
-  **The strikes stop arriving.** `take_virtual_inject()` hands out the queue's
-  reading end once; `reconcile_feeds` drops that receiver whenever the wanted
-  port index is `None` or has moved; and `virtual_note` re-mints only when the
-  *port* changed, so the sender goes on working and every strike lands in a ring
-  nobody holds. `Bridge::new` starting at `inject: None` reaches the same dead
-  end. `a_queue_does_not_outlive_its_port` covers the port going away and not
-  this.
+- [ ] **The instrument becomes a virtual external source.** Designed 2026-09-06
+  and **deliberately not begun**, because the migration hazard below wants an
+  answer first and a half-converted tree is the one thing the overhaul licence
+  does not excuse.
 
-  **Widened 2026-09-06, same agent**: the instrument becomes **a virtual
-  external source rather than an input node**, so that the strip in the mixer is
-  indistinguishable from an ordinary input port that happens to be fed by it. A
-  hardware keyboard is a node in the graph a rule wires into a port and this
-  should be the same; `Port::synthesised` is the axis, and the instrument's port
-  should stop answering yes to it. Two things sent back rather than decided: what
-  becomes of the dedicated settings view, whose stated reason - that the port
-  lacked an input's settings - evaporates under this, and what an already-stored
-  `ConfigField::Virtual` row comes back up as.
+  **The machinery is nearly all there.** `wanted_wires` already matches a rule
+  against `graph_nodes`/`graph_ports` and yields `(GlobalId, PortIndex)`, and
+  `upsert_graph_node`/`upsert_graph_port` are ordinary mutators. Publish a
+  synthetic node and MIDI output port for the instrument, give it a reserved
+  `GlobalId` - `is_remote` is a bit test, so it wants an `is_synthetic` sibling
+  - and partition the instrument's wire out of `wanted_wires`' output in
+  `reconcile_feeds` before the rest resolves against `engine.stream_at`, the
+  strike queue being that one's stream. About 30 lines in `feeds.rs`. Then
+  republish after `clear_graph`, since a daemon restart empties the patchbay and
+  would take the instrument with it; have `set_virtual_instrument(true)` write
+  the graph-link rule beside the port it mints; drop the `config-synthesised`
+  note. `reconcile_feeds` stays untestable, but `wanted_wires` is pure with an
+  injectable index and the partition can be unit-tested there.
 
-  **And the strip has no readouts column at all** when it carries notes -
-  `readouts` is gated on `look.fader.is_some() && !look.notes` - so mute and solo
-  stand out of line with every neighbouring strip. The user wants that space
-  filled with **a reading of the last event seen**, which needs the message
-  itself published, not just the velocity the meter already carries.
+  **The dedicated settings view does not need reversing, because there is no
+  dedicated view.** The instrument already takes the ordinary port dialog, every
+  absence in it is decided by `Config::carries_notes` rather than by
+  `synthesised`, and the *Own device* switch the MIDI arm removes before
+  `synthesised` is consulted is dead code. Only the note goes.
 
-- [x] **A paint tool for MIDI takes, and a velocity lane under the roll.**
-  Landed 2026-09-06 (`3217ff0c`, `1806b66c`, `84bf097e`). The design question -
-  what double-clicking a take opens - was answered by looking: **the roll is
-  already the editor and no mode was built.** Adding, removing, moving and
-  velocity were all genuinely there already, driven by 39 standing browser
-  tests; what was missing was a take to double-click, which `api::DrawTake` now
-  supplies.
+  **`ConfigField::Virtual` stays**, for identity - it is what finds the port,
+  what the settings switch reads, and through `Port::synthesised` what keeps the
+  strip hidden by default. Its meaning narrows from *the desk synthesises what
+  arrives here* to *this is the port the instrument was made for*, with no wire
+  or storage change.
 
-  Two things the worker left and named. **A stem drag is coarse on a short
-  strip** - at 30px the whole 0..127 is 30px - which is inherent to the strip's
-  height and mitigated by the alt-drag and by Louder/Softer. And **painting is
-  not restricted to MIDI lanes**: a painted take on an audio lane draws and
-  edits, wearing the existing `mismatched` treatment where the widths disagree.
-  Refusing it instead is a decision nobody has needed yet.
+  **The hazard, and the reason this is not dispatched.** Under the new shape the
+  port is fed by a rule, and a desk stored before the change has none - so it
+  comes back up looking entirely correct and making no sound, which is exactly
+  the report that started this. **The lead's answer is that the load path writes
+  the rule for a port carrying the flag and no rule**, because *silence is the
+  failure to avoid* and the alternative reproduces the bug just fixed. Put to
+  the user 2026-09-06; build it that way unless they say otherwise.
+
+- [ ] **`reconcile_feeds` drops the strike queue when the port index merely
+  moves**, where it could keep it and re-index. Harmless now - the next strike
+  remakes the queue and carries its own bytes - so it costs one control-plane
+  pass. Doing it properly means keying `Bridge::inject` on the `PortId` as well
+  as the `PortIndex`, which is what tells an index that moved from a port that
+  was replaced, across `bridge.rs`, `feeds.rs`, `transport.rs` and `mod.rs`.
+  `reconcile_feeds` needs a real PipeWire stream and is read rather than tested
+  either way. **The reshaping above may delete it**, so it waits on that.
+
+- [ ] **`./win-build.sh -c` has not run since `PortChannel` gained a field.**
+  The WASAPI backend is `cfg(windows)` and nothing in the Linux sweep compiles
+  it, so a `mixer::` type change is exactly what it would catch. Wants the
+  worktree `WIN_MOUNT`.
+
+### A synthesizer in the chain
+
+**Queued, not dispatched. It goes behind the virtual instrument work**, because
+that work changes what feeds a chain and where a strike lives, and a synth built
+against the old shape would be built twice. Asked for by the user 2026-09-06,
+who left the architecture to the implementing agent and said to pick the
+recommended options.
+
+**What it is**: a builtin plugin that takes notes in and puts samples out,
+in-chain - multiple voices, a choice of generator, and the usual controls a
+table synth has.
+
+**What is already here to build on, and it is more than it looks.**
+`PluginKind::Generator` already makes audio out of nothing in a chain, and its
+`waveform` parameter is already a `ParamDesc::choice` over
+`["Sine", "Triangle", "Saw", "Square", "White", "Pink"]` in
+`crates/dsp/src/descriptor.rs`. That is the generator picker the user asked for,
+already spelled, already tested. Parameters are declared in `descriptor.rs`; the
+plugin itself implements `reconfigure`, `process` and `reset` from the `Plugin`
+trait in `crates/livemix/src/plugins/mod.rs`.
+
+**The one thing that is missing from the trait**: `Plugin::process` is handed
+`audio`, `aux`, `outs`, `ctx` and `levels` - and **no events**. The messages
+themselves are not far away: they are already buffered per channel in
+`PortChannel::events` and the MIDI monitor's widening turns on the same fact. So
+this is a matter of letting a chain see what is already sitting there, not of
+carrying notes somewhere new.
+
+**The crux, and the thing to decide before writing any DSP.** Today **no port
+carries two kinds** - the settled rule is that the bus is the adapter, taking
+either signal from a source and handing each destination the half its wire is.
+A synth is **the first thing that converts a kind inside a strip**: notes go in
+one end and samples come out the other. So either the rule widens for a chain,
+or the synth's output lands somewhere the rule already allows. Whichever is
+chosen has to be written down, because the rule as stated retires a whole phase
+of planned work and must not be quietly undone.
+
+**The user's constraint stands over all of it**: a sampled audio sweep and a
+MIDI propagation are two distinct processing steps and neither is forced into
+the other's shape. Their own suggested shape honours it - an event-driven pass
+that renders a block once, which the audio pass then consumes - and it is the
+recommended one.
+
+**Realtime rules are not negotiable here.** No allocation, no locking and no
+panicking operations on the audio thread. Polyphony means a **fixed pool of
+voices** sized at reconfigure time, never a list that grows when a chord is
+played. Note that `BusData::merge` already breaks the allocation ban and is
+filed separately; do not copy it.
+
+**Recommended parameter set**, to be confirmed by whoever implements it: the
+generator choice above, a voice count, an ADSR envelope, a filter with cutoff
+and resonance, detune and octave, and glide. Anything past that is a second
+pass.
+
+**A name trap**: `PluginKind::Voice` already exists and is a voice *changer*
+(chipmunk and friends), so a synth cannot take that name and "voices" is an
+overloaded word in this tree. `PluginKind`'s variants carry
+`#[musli(Text, name = "builtin:...")]`, which makes each one **stored text** -
+so the name picked is a stored key and cannot be tidied later.
 
 ### Surfaces, and typing an exact value
 
@@ -210,8 +291,15 @@ where meaning lives; one idea is drawn one way in both places it appears.
   it. `Carries` is the mechanism for the whole of it, which is why this sits
   here rather than in its own item.
 
-  **Not dispatched**: it lands on `Look` and `strip.rs`, which the virtual
-  instrument agent is in right now. It goes out when that branch has merged.
+  **The first thing it owes is the analyze row.** A strip carrying notes draws
+  no `Analyze` row, and that is the whole of why its mute and solo stand 38px
+  below their neighbours' - measured 2026-09-06 by drawing the row anyway and
+  watching the two line up. Under the rule the press is drawn and disabled. The
+  browser test that landed with the readouts pins only that the column exists
+  and stands as tall as what it replaces, so it will not go red when the row
+  arrives.
+
+  **Ready to dispatch**: it lands on `Look` and `strip.rs`, which are now clear.
 
 - [ ] **A bus merge allocates on the audio thread.** `entry(&mut bus.notes,
   slot)` in `BusData::merge` grows the per-destination `Notes` list with

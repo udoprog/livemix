@@ -2660,6 +2660,47 @@ carrying events has to release what it was holding — solo, mute, unrouting,
 removal. Three tests already pinned the older cases and
 `solo_finishes_the_notes_of_the_strip_it_takes_away` pins this one.
 
+## A ring with two ends can say whether the other one is still there
+
+`Sender::has_reader` counts the `Arc`, and it exists because **a sender whose
+receiver has been dropped goes on accepting every byte written into it** - so
+nothing about writing says the queue has stopped being drained.
+
+That was the whole of the virtual instrument's dead end, reported by the user
+2026-09-06 as a meter that would not move: the reading end is handed out once,
+the bridge may drop it without the port moving, and the sender left behind still
+worked, so every strike went into a ring nobody held. **Anything handing out a
+single reading end has to be able to ask whether it still exists**, and whatever
+re-mints has to notify the backend to come and take the new one - the notify is
+the mechanism, not a courtesy.
+
+## The reading on a MIDI strip is the last voice message
+
+**And that filter is on the audio thread on purpose.** A desk taking MIDI clock
+is sent one several times a block and nobody played any of them, so a reading
+that latched whatever arrived last would stand empty through a performance.
+`mixer::event_message` reads through `api::MidiMessage`, the same decoder the
+traffic window draws its lines with, so the two ends cannot disagree about what
+a note is.
+
+**Marking the message is a separate call from marking the velocity.** A note-off
+has no velocity to mark and is still the last thing that was played, which is
+why a released key reads as off rather than leaving the strip naming a key
+nobody is holding.
+
+## A missing row on a strip moves the rows above it, not below
+
+The shipped layout is `Link, Taps, Chain, Switches, Fader, Analyze`, and
+**`Chain` is the row that grows** - so a row absent *below* `Switches` is
+absorbed by `Chain` growing, which pushes mute and solo **down**. A strip
+carrying notes was missing two of them, the readouts inside `Fader` and
+`Analyze` itself.
+
+**Measure this by drawing the suspected row anyway and re-reading the rects.**
+The arithmetic is not obvious from the markup, and a diagnosis that reasons from
+it costs a round: this one was first blamed on the readouts alone, and putting
+them back left 38px of the 38px still there.
+
 ## A meter preference is not a capability
 
 **`MidiMeter` says how a strip's meter is drawn and nothing else.** `Auto | On |
