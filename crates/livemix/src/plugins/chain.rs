@@ -401,6 +401,16 @@ impl Chain {
         self.active
     }
 
+    /// Whether an enabled slot in this chain makes audio out of nothing. See
+    /// [`dsp::Source`]: `enabled` rather than `engaged` because what is asked
+    /// is a stored choice and not where a ramp has got to.
+    #[inline]
+    pub(crate) fn produces_audio(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| slot.enabled && dsp::descriptor(slot.kind).produces_audio())
+    }
+
     /// Every link this chain's plugins are keyed by.
     #[inline]
     pub(crate) fn key_sources(&self) -> impl Iterator<Item = KeySource> + '_ {
@@ -827,6 +837,14 @@ impl Inserts {
                 },
             );
         }
+    }
+
+    /// Whether either chain makes audio out of nothing, which is what lets a
+    /// channel with nothing routed into it still carry audio. See
+    /// [`Chain::produces_audio`].
+    #[inline]
+    pub(crate) fn produces_audio(&self) -> bool {
+        self.pre.produces_audio() || self.post.produces_audio()
     }
 
     /// Every link either chain's plugins are keyed by.

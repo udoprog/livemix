@@ -3315,6 +3315,7 @@ mod tests {
             channel: Channel::default(),
             kind: Kind::Mono,
             signal,
+            carries: api::Carries::of(signal),
             style: Style::default(),
             controllers: Vec::new(),
             analyze: false,

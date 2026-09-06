@@ -470,6 +470,14 @@ pub(crate) struct Props {
 /// a row drops it out of the middle, which stands its mute and its solo out of
 /// line with its neighbours'.
 ///
+/// **It is read here and never worked out here.** A channel carries audio only
+/// where something can actually produce it, and one of the things that can is a
+/// generator in its own chain - so the answer does not follow from the kind the
+/// strip was made as, and a strip with nothing reaching it greys until
+/// something does. See [`api::Carries`]; the desk publishes it on every port
+/// and bus. A DCA is the one exception and holds no signal of its own, so
+/// `dca_carries` sums what its targets say.
+///
 /// A meter is the exception and is simply not drawn, because a band for a
 /// signal that is not there says something false rather than nothing.
 /// `audio_meter` and `midi_meter` say which bands there are, and they are a
@@ -524,6 +532,37 @@ struct Feeds {
     into: String,
 }
 
+/// **What a DCA's fader can mean, which is what its targets carry between
+/// them.** A DCA holds no signal of its own, so there is nothing for the desk
+/// to publish about it - but every input here is a fact the desk published
+/// about a port or a bus, so this is a sum of answers rather than one of its
+/// own. A DCA nothing is assigned to rides nothing and greys.
+fn dca_carries(global: &Global, dca: &state::Dca) -> Carries {
+    let ports = global.ports().borrow();
+    let buses = global.buses().borrow();
+
+    let mut carries = Carries {
+        audio: false,
+        events: false,
+    };
+
+    for target in dca.targets.iter() {
+        let rides = match *target {
+            DcaTarget::Port { id } => ports.get(&id).map(|p| p.carries),
+            DcaTarget::Bus { id } => buses.get(&id).map(|b| b.carries),
+        };
+
+        let Some(rides) = rides else {
+            continue;
+        };
+
+        carries.audio |= rides.audio;
+        carries.events |= rides.events;
+    }
+
+    carries
+}
+
 impl Look {
     /// Read the whole of what this strip draws, or `None` when the thing it
     /// draws is not there.
@@ -562,7 +601,7 @@ impl Look {
                 let ports = global.ports().borrow();
                 let port = ports.get(&port_id)?;
 
-                let carries = Carries::of(port.signal);
+                let carries = port.carries;
 
                 Look {
                     name: port.name.clone(),
@@ -611,7 +650,7 @@ impl Look {
                     Flow::Sends => (bus.name.clone(), bus.style, bus.width),
                 };
 
-                let source_carries = Carries::of(from.signal);
+                let source_carries = from.carries;
 
                 Look {
                     name,
@@ -686,13 +725,15 @@ impl Look {
                 let dcas = global.dcas().borrow();
                 let dca = dcas.get(&dca_id)?;
 
+                let carries = dca_carries(global, dca);
+
                 Look {
                     name: dca.name.clone(),
                     style: dca.style,
                     feeds: None,
                     channels: 1,
-                    carries: Carries::of(Signal::Audio),
-                    audio_meter: true,
+                    carries,
+                    audio_meter: carries.audio,
                     midi_meter: false,
                     fader: Some(dca.fader),
                     analyze: false,
@@ -784,7 +825,7 @@ impl Look {
                     Flow::Receives => from,
                 };
 
-                let far_carries = Carries::of(far.signal);
+                let far_carries = far.carries;
 
                 Look {
                     name: far.name.clone(),

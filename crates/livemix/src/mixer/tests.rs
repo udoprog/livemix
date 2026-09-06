@@ -4067,29 +4067,205 @@ fn a_pass_visits_a_bus_only_where_something_of_its_kind_reaches_it() {
 
     assert_eq!(
         carries(&idle),
-        (true, false),
-        "a bus nothing reaches at all is what it was made as"
+        (false, false),
+        "a bus nothing reaches at all claimed to carry what it was made as"
     );
 
     let idle_midi = Rig::builder().duration(64).midi_bus().build();
 
-    assert_eq!(carries(&idle_midi), (false, true));
+    assert_eq!(carries(&idle_midi), (false, false));
+}
+
+/// **A generator makes audio out of nothing, so a bus with one in its chain is
+/// live with nothing routed into it.** This is the whole reason what a strip
+/// carries cannot be read off its routes alone, and the reason a plugin has to
+/// declare it: `dsp::Source` is what says so, and byte-for-byte the generator's
+/// declaration was an equalizer's until it did.
+#[test]
+fn a_generator_in_the_chain_is_a_source_all_by_itself() {
+    use api::PluginKind;
+
+    let carries = |rig: &Rig| {
+        (
+            rig.mixer.buses[0].carries.audio,
+            rig.mixer.buses[0].carries.events,
+        )
+    };
+
+    for insertion in [Insertion::PreFader, Insertion::PostFader] {
+        let generated = Rig::builder()
+            .duration(64)
+            .bus(Kind::Mono)
+            .builtin(Target::Bus(0), insertion, PluginKind::Generator)
+            .build();
+
+        assert_eq!(
+            carries(&generated),
+            (true, false),
+            "a bus generating its own signal at {insertion:?} was called empty"
+        );
+    }
+
+    let shaped = Rig::builder()
+        .duration(64)
+        .bus(Kind::Mono)
+        .builtin(Target::Bus(0), Insertion::PreFader, PluginKind::Eq)
+        .build();
+
+    assert_eq!(
+        carries(&shaped),
+        (false, false),
+        "a plugin that only shapes what it is given was read as a source"
+    );
+
+    let mut bypassed = Rig::builder()
+        .duration(64)
+        .bus(Kind::Mono)
+        .builtin(Target::Bus(0), Insertion::PreFader, PluginKind::Generator)
+        .build();
+
+    bypassed.set_builtin_enabled(0, false);
+    bypassed.mixer.refresh_feeds();
+
+    assert_eq!(
+        carries(&bypassed),
+        (false, false),
+        "a generator somebody switched off was still counted as a source"
+    );
+
+    bypassed.set_builtin_enabled(0, true);
+    bypassed.mixer.refresh_feeds();
+
+    assert_eq!(
+        carries(&bypassed),
+        (true, false),
+        "switching the generator back on did not bring the bus back"
+    );
+}
+
+/// **What a generator is set to is a runtime value and never moves this.** A
+/// strip that greyed as its level was turned down would make routing follow a
+/// knob, so the level and the mix are both left where they would silence it and
+/// the answer has to stay the same.
+#[test]
+fn what_a_generator_carries_does_not_follow_its_knobs() {
+    use std::collections::BTreeMap;
+
+    use api::{PluginKind, Value};
+
+    use crate::plugins::ConfigKey;
+
+    let mut settings = BTreeMap::new();
+
+    settings.insert(
+        "level".parse::<ConfigKey>().expect("descriptor key"),
+        Value::f64(-60.0),
+    );
+
+    settings.insert(
+        "mix".parse::<ConfigKey>().expect("descriptor key"),
+        Value::f64(0.0),
+    );
+
+    let mut rig = Rig::builder().duration(64).bus(Kind::Mono).build();
+
+    rig.attach_builtin(Target::Bus(0), PluginKind::Generator, settings, Vec::new());
+
+    rig.mixer.refresh_feeds();
+
+    assert!(
+        rig.mixer.buses[0].carries.audio,
+        "a generator turned all the way down stopped counting as a source"
+    );
+}
+
+/// **A port's answer is its own too, and for the same reason.** A MIDI input
+/// with a generator on it carries both: the notes it was negotiated for, and
+/// the samples the chain makes out of nothing. That is what a surface cannot
+/// work out from the port's kind, and why `PortUpdatedEvent` carries the answer
+/// rather than the surface fabricating one.
+#[test]
+fn a_ports_own_chain_decides_what_it_carries() {
+    use api::PluginKind;
+
+    let plain = Rig::builder().duration(64).midi_input().build();
+
+    assert_eq!(
+        (
+            plain.mixer.inputs[0].carries.audio,
+            plain.mixer.inputs[0].carries.events
+        ),
+        (false, true),
+        "a keyboard with nothing on it was read as audio"
+    );
+
+    let generated = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .builtin(Target::Input(0), Insertion::PreFader, PluginKind::Generator)
+        .build();
+
+    assert_eq!(
+        (
+            generated.mixer.inputs[0].carries.audio,
+            generated.mixer.inputs[0].carries.events
+        ),
+        (true, true),
+        "a keyboard whose chain generates audio did not carry it"
+    );
+
+    let output = Rig::builder()
+        .duration(64)
+        .midi_output()
+        .builtin(
+            Target::Output(0),
+            Insertion::PostFader,
+            PluginKind::Generator,
+        )
+        .build();
+
+    assert_eq!(
+        (
+            output.mixer.outputs[0].carries.audio,
+            output.mixer.outputs[0].carries.events
+        ),
+        (true, true),
+        "an output port's chain was not read the way an input port's is"
+    );
 }
 
 /// **The mixer writes down what moved, because it is the only thing that
 /// knows.** A strip offers what reaches it and hides nothing it merely cannot
-/// use, so a browser has to be told - and this is the one place where routes
-/// and negotiated formats are both in view. Only a departure is written down:
-/// a bus that goes on carrying what it was made as has nothing to report, and
-/// a surface redrawing every strip on every cycle would be worse than one that
-/// is a moment late.
+/// use, so a browser has to be told - and this is the one place where routes,
+/// chains and negotiated formats are all in view. Only a departure is written
+/// down: a surface redrawing every strip on every cycle would be worse than one
+/// that is a moment late.
 #[test]
 fn what_a_bus_started_carrying_is_written_down_for_the_surface() {
     let idle = Rig::builder().duration(64).bus(Kind::Mono).build();
 
+    assert_eq!(
+        idle.mixer.carries_changed,
+        [(
+            idle.mixer.buses[0].id,
+            api::Carries {
+                audio: false,
+                events: false,
+            }
+        )],
+        "a bus that stopped claiming to carry audio did not say so"
+    );
+
+    let routed = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .route(0, 0)
+        .build();
+
     assert!(
-        idle.mixer.carries_changed.is_empty(),
-        "a bus carrying what it was made as reported a change"
+        routed.mixer.carries_changed.is_empty(),
+        "a bus that carries exactly what it was made as reported a change"
     );
 
     let keyboard = Rig::builder()
@@ -4130,6 +4306,54 @@ fn what_a_bus_started_carrying_is_written_down_for_the_surface() {
             }
         )],
         "a MIDI bus a microphone reaches did not say so"
+    );
+}
+
+/// **A port's answer travels the same way a bus's does.** The surface used to
+/// fabricate one out of the port's kind, which was right for exactly as long as
+/// a port's chain could not make audio; now the desk says. Only a departure is
+/// written down, and an empty slot is not a channel and says nothing at all.
+#[test]
+fn what_a_port_started_carrying_is_written_down_for_the_surface() {
+    use api::PluginKind;
+
+    let plain = Rig::builder().duration(64).input(Kind::Mono).build();
+
+    assert!(
+        plain.mixer.port_carries_changed.is_empty(),
+        "a port carrying exactly what it was made as reported a change"
+    );
+
+    let keyboard = Rig::builder().duration(64).midi_input().build();
+
+    assert_eq!(
+        keyboard.mixer.port_carries_changed,
+        [(
+            keyboard.mixer.inputs[0].id,
+            api::Carries {
+                audio: false,
+                events: true,
+            }
+        )],
+        "a keyboard did not say it carries notes and no samples"
+    );
+
+    let generated = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .builtin(Target::Input(0), Insertion::PreFader, PluginKind::Generator)
+        .build();
+
+    assert_eq!(
+        generated.mixer.port_carries_changed,
+        [(
+            generated.mixer.inputs[0].id,
+            api::Carries {
+                audio: true,
+                events: true,
+            }
+        )],
+        "a keyboard whose chain generates audio did not say so"
     );
 }
 

@@ -910,7 +910,7 @@ pub(crate) fn settle(mixer: &mut Processor, client: &SharedClient) {
     publish_carries(mixer, client);
 }
 
-/// Hand the surface what the mixer worked out about which buses carry what.
+/// Hand the surface what the mixer worked out about which channels carry what.
 ///
 /// **Between cycles, like everything else here that reads the model.** A format
 /// negotiated while nothing is being reconciled moves the answer too, so a
@@ -918,12 +918,17 @@ pub(crate) fn settle(mixer: &mut Processor, client: &SharedClient) {
 /// pass; both are cheap when nothing moved, because `refresh_feeds` writes down
 /// only what changed.
 pub(crate) fn publish_carries(mixer: &mut Processor, client: &SharedClient) {
-    if mixer.carries_changed.is_empty() {
-        return;
+    if !mixer.carries_changed.is_empty() {
+        client.shared().set_bus_carries(&mixer.carries_changed);
+        mixer.carries_changed.clear();
     }
 
-    client.shared().set_bus_carries(&mixer.carries_changed);
-    mixer.carries_changed.clear();
+    if !mixer.port_carries_changed.is_empty() {
+        client
+            .shared()
+            .set_port_carries(&mixer.port_carries_changed);
+        mixer.port_carries_changed.clear();
+    }
 }
 
 /// Scratch the track pass reuses, so a desk full of takes does not allocate

@@ -30,6 +30,29 @@ pub enum SignalRole {
     Control,
 }
 
+/// **What a plugin puts out that nothing upstream handed it.** A channel
+/// carries audio when something on it can *produce* audio, and a plugin in the
+/// chain is one of the two things that can be that something; the other is a
+/// route into it. This is what lets a strip with a generator on it and nothing
+/// routed in stay live.
+///
+/// **It is static per kind, and deliberately not read off a parameter.** A
+/// generator turned all the way down or mixed all the way out is still a
+/// source: what its knobs are set to is a runtime value, and greying that
+/// followed a knob would move as the knob was turned. What is honoured instead
+/// is whether the slot is enabled, which is a stored choice somebody made.
+///
+/// A synthesizer takes notes in and puts samples out, so its answer is
+/// conditional on the channel carrying events rather than unconditional. That
+/// is a further variant here when there is one to declare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// Nothing of its own: what leaves is what arrived, shaped.
+    Nothing,
+    /// Audio, out of nothing at all.
+    Audio,
+}
+
 /// One of a plugin's inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputDesc {
@@ -402,6 +425,7 @@ impl ParamDesc {
 #[derive(Debug, Clone, Copy)]
 pub struct PluginDescriptor {
     pub kind: PluginKind,
+    pub source: Source,
     pub inputs: &'static [InputDesc],
     pub outputs: &'static [OutputDesc],
     pub params: &'static [ParamDesc],
@@ -435,6 +459,13 @@ impl PluginDescriptor {
     #[inline]
     pub fn takes_key(&self) -> bool {
         self.inputs.len() > INPUT_KEY
+    }
+
+    /// Whether this plugin puts out audio nothing upstream gave it. See
+    /// [`Source`], and `Inserts::produces_audio` in livemix, which is what asks.
+    #[inline]
+    pub fn produces_audio(&self) -> bool {
+        matches!(self.source, Source::Audio)
     }
 }
 
@@ -613,6 +644,7 @@ static EQ_PARAMS: &[ParamDesc] = eq_params![
 
 static EQ: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Eq,
+    source: Source::Nothing,
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: EQ_PARAMS,
@@ -648,6 +680,7 @@ static COMPRESSOR_PARAMS: &[ParamDesc] = &[
 
 static COMPRESSOR: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Compressor,
+    source: Source::Nothing,
     inputs: AUDIO_AND_KEY,
     outputs: MAIN_ONLY,
     params: COMPRESSOR_PARAMS,
@@ -728,6 +761,7 @@ static EXPANDER_PARAMS: &[ParamDesc] = &[
 
 static EXPANDER: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Expander,
+    source: Source::Nothing,
     inputs: AUDIO_AND_KEY,
     outputs: MAIN_ONLY,
     params: EXPANDER_PARAMS,
@@ -775,6 +809,7 @@ static REVERB_PARAMS: &[ParamDesc] = &[
 
 static REVERB: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Reverb,
+    source: Source::Nothing,
     inputs: AUDIO_ONLY,
     outputs: MAIN_DRY_AND_WET,
     params: REVERB_PARAMS,
@@ -826,6 +861,7 @@ static GENERATOR_PARAMS: &[ParamDesc] = &[
 
 static GENERATOR: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Generator,
+    source: Source::Audio,
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: GENERATOR_PARAMS,
@@ -883,6 +919,7 @@ static VOICE_PARAMS: &[ParamDesc] = &[
 
 static VOICE: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Voice,
+    source: Source::Nothing,
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: VOICE_PARAMS,
@@ -1000,6 +1037,7 @@ static PITCH_PARAMS: &[ParamDesc] = &[
 
 static PITCH: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Pitch,
+    source: Source::Nothing,
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: PITCH_PARAMS,
@@ -1037,6 +1075,7 @@ static LIMITER_PARAMS: &[ParamDesc] = &[
 // is not a ceiling at all.
 static LIMITER: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Limiter,
+    source: Source::Nothing,
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: LIMITER_PARAMS,
@@ -1056,6 +1095,7 @@ static ALIGN_PARAMS: &[ParamDesc] = &[ParamDesc::ms("delay", 0.0, align::MAX_DEL
 
 static ALIGN: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Align,
+    source: Source::Nothing,
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: ALIGN_PARAMS,
@@ -1095,6 +1135,7 @@ static DELAY_PARAMS: &[ParamDesc] = &[
 
 static DELAY: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Delay,
+    source: Source::Nothing,
     inputs: AUDIO_ONLY,
     outputs: MAIN_DRY_AND_WET,
     params: DELAY_PARAMS,
@@ -1108,6 +1149,21 @@ mod tests {
         MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Range, Unit, align, compressor, delay, descriptor, eq,
         expander, generator, limiter, pitch, reverb, voice,
     };
+
+    /// **The generator is the only builtin that makes audio out of nothing**,
+    /// and until it said so its declaration was byte-for-byte an equalizer's.
+    /// What reads this decides whether a strip greys, so a new plugin that
+    /// forgets to declare itself is a live channel drawn dead.
+    #[test]
+    fn a_generator_is_the_only_plugin_that_is_a_source() {
+        for &kind in PluginKind::ALL {
+            assert_eq!(
+                descriptor(kind).produces_audio(),
+                kind == PluginKind::Generator,
+                "{kind:?} disagrees with what it declares as a source"
+            );
+        }
+    }
 
     #[test]
     fn every_plugin_has_the_parameters_its_indices_name() {

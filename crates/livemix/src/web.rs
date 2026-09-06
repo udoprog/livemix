@@ -960,6 +960,7 @@ async fn handler(
             order: p.order,
             kind: p.kind,
             signal: p.signal,
+            carries: p.carries,
             controllers: p.controllers.clone(),
             gain: p.state.gain,
             trim: p.trim,

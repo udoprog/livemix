@@ -75,6 +75,7 @@ mod tests {
             channel: Channel::default(),
             kind: Kind::Mono,
             signal: Signal::Audio,
+            carries: api::Carries::of(Signal::Audio),
             style: Style::default(),
             controllers: Vec::new(),
             analyze: false,

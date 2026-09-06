@@ -211,6 +211,7 @@ fn strip(
         channel: ChannelLabel::default(),
         kind,
         signal,
+        carries: api::Carries::of(signal),
         style: Style::default(),
         controllers: Vec::new(),
         analyze: false,

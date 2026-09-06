@@ -81,6 +81,10 @@ pub(crate) struct Processor {
     /// `audio::control::publish_carries`, because what a bus carries is decided
     /// here and drawn there.
     pub(crate) carries_changed: Vec<(ApiBusId, Carries)>,
+    /// The same for ports, on both sides. A port's answer is its negotiated
+    /// format plus what its own chain makes out of nothing, and the second half
+    /// is why the surface cannot work it out from the port's kind.
+    pub(crate) port_carries_changed: Vec<(ApiPortId, Carries)>,
     pub(crate) timings: VecDeque<u64>,
     pub(crate) bypass: Bypass,
     pub(crate) spectrum: SpectrumEngine,
@@ -123,6 +127,7 @@ fn finish_output(
         analysis,
         inserts,
         fed: _,
+        carries: _,
     } = d;
 
     if !*ready {
@@ -275,6 +280,7 @@ impl Processor {
             output_channels: ChannelIndex::default(),
             to_bus: HashMap::new(),
             carries_changed: Vec::new(),
+            port_carries_changed: Vec::new(),
             timings: VecDeque::with_capacity(TIMING_SAMPLES),
             bypass: {
                 let mut bypass = Bypass::default();
@@ -1011,14 +1017,19 @@ impl Processor {
         self.refresh_taps();
     }
 
-    /// Re-establish which output ports anything can reach, and which of the two
-    /// bus passes each bus takes part in. Both are questions about routes and
-    /// negotiated formats, so both are settled here rather than asked inside a
-    /// cycle; see [`Carries`].
+    /// Re-establish which output ports anything can reach, and what each
+    /// channel carries. Both are questions about routes, chains and negotiated
+    /// formats, so both are settled here rather than asked inside a cycle; see
+    /// [`Carries`].
     ///
-    /// A bus whose answer moved is written down so the surface can be told:
-    /// what a strip offers follows what reaches it, and this is the only place
-    /// that knows.
+    /// **A channel carries audio only where something can actually produce it.**
+    /// That is a route handing it samples, a lane or a recording pointed at it,
+    /// or an enabled plugin in its own chain that makes audio out of nothing.
+    /// So an empty audio bus carries nothing and its strip greys, which is the
+    /// honest reading: there is no signal there to fade, trim or analyze.
+    ///
+    /// A channel whose answer moved is written down so the surface can be told.
+    /// This is the only place that has routes, chains and formats all in view.
     pub(crate) fn refresh_feeds(&mut self) {
         let Processor {
             inputs,
@@ -1028,6 +1039,7 @@ impl Processor {
             captures,
             playbacks,
             carries_changed,
+            port_carries_changed,
             ..
         } = self;
 
@@ -1056,9 +1068,9 @@ impl Processor {
 
             let fed_events = playbacks.points_events_at(track);
 
-            let carries = match (audio || fed_audio, events || fed_events) {
-                (false, false) => Carries::of(bus.signal),
-                (audio, events) => Carries { audio, events },
+            let carries = Carries {
+                audio: audio || fed_audio || bus.inserts.produces_audio(),
+                events: events || fed_events,
             };
 
             if bus.carries != carries {
@@ -1068,8 +1080,32 @@ impl Processor {
             }
         }
 
+        // A slot between ports, or one a removed port left behind, is not a
+        // channel and has nothing to report about.
+        for input in inputs.iter_mut().filter(|d| d.id != ApiPortId::EMPTY) {
+            let carries = input.read_carries();
+
+            if input.carries != carries {
+                input.carries = carries;
+                port_carries_changed.retain(|&(id, _)| id != input.id);
+                port_carries_changed.push((input.id, carries));
+            }
+        }
+
         for d in outputs.iter_mut() {
             d.fed = playbacks.points_at(TrackTarget::Port { id: d.id });
+
+            if d.id == ApiPortId::EMPTY {
+                continue;
+            }
+
+            let carries = d.read_carries();
+
+            if d.carries != carries {
+                d.carries = carries;
+                port_carries_changed.retain(|&(id, _)| id != d.id);
+                port_carries_changed.push((d.id, carries));
+            }
         }
 
         for bus in buses.iter() {

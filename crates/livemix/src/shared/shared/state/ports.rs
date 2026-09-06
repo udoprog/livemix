@@ -56,6 +56,9 @@ pub struct Port {
     pub(crate) channel: Channel,
     pub(crate) kind: Kind,
     pub(crate) signal: Signal,
+    /// What actually reaches this port, as the mixer last worked it out. Held
+    /// here so the surface can be told; nothing on this side decides it.
+    pub(crate) carries: Carries,
     pub(crate) style: Style,
     /// The controllers that read this port. **A list, because a port may be
     /// joined to as many as somebody gives it**, and each reads what crosses it
@@ -145,6 +148,7 @@ impl Port {
             channel,
             kind,
             signal,
+            carries: Carries::of(signal),
             style,
             controllers: Vec::new(),
             analyze,
@@ -505,6 +509,36 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::PortUpdated(port_id));
+    }
+
+    /// Write down what the mixer says reaches these ports, and tell every
+    /// surface whose answer moved.
+    ///
+    /// **The audio backend is not told**, for the reason
+    /// [`SharedState::set_bus_carries`] gives: it is the one that said so.
+    pub(crate) fn set_port_carries(&self, changed: &[(PortId, Carries)]) {
+        let mut moved = Vec::new();
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            for &(port_id, carries) in changed {
+                let Some(port) = ports.get_mut(&port_id) else {
+                    continue;
+                };
+
+                if port.carries == carries {
+                    continue;
+                }
+
+                port.carries = carries;
+                moved.push(port_id);
+            }
+        }
+
+        for port_id in moved {
+            self.notify_observers(ClientEvent::PortUpdated(port_id));
+        }
     }
 
     /// Enable or disable spectrum analysis for a port.

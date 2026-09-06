@@ -1,7 +1,7 @@
 //! Livemix ports, and the mapping between them and the PipeWire ports that
 //! back their individual channels.
 
-use api::{ChannelMap, Insertion, PortId as ApiPortId};
+use api::{Carries, ChannelMap, Insertion, PortId as ApiPortId};
 
 use crate::plugins::Inserts;
 
@@ -26,6 +26,9 @@ pub(crate) struct DirectOutMix {
 pub(crate) struct InputPort {
     pub(crate) id: ApiPortId,
     pub(crate) channels: Vec<PortChannel>,
+    /// What this port carries, as `refresh_feeds` last worked it out. Held so
+    /// only a departure is reported to the surface.
+    pub(crate) carries: Carries,
     pub(crate) active: bool,
     pub(crate) solo_open: bool,
     pub(crate) dynamics: Dynamics,
@@ -60,6 +63,16 @@ impl InputPort {
     #[inline]
     pub(crate) fn carries_audio(&self) -> bool {
         self.channels.iter().any(|c| !carries_events(c.format))
+    }
+
+    /// What this port carries, which is its negotiated format plus anything its
+    /// own chain makes out of nothing. See [`Carries`].
+    #[inline]
+    pub(crate) fn read_carries(&self) -> Carries {
+        Carries {
+            audio: self.carries_audio() || self.inserts.produces_audio(),
+            events: self.carries_events(),
+        }
     }
 
     /// The source-fader gain a route still has to apply, given where it taps.
@@ -130,6 +143,7 @@ impl InputPort {
     pub(crate) fn clear(&mut self) {
         self.id = ApiPortId::EMPTY;
         self.channels.clear();
+        self.carries = Carries::default();
         self.active = false;
         self.solo_open = false;
         self.dynamics = Dynamics::default();
@@ -164,6 +178,7 @@ impl InputPort {
 pub(crate) struct OutputPort {
     pub(crate) id: ApiPortId,
     pub(crate) channels: Vec<PortChannel>,
+    pub(crate) carries: Carries,
     pub(crate) ready: bool,
     pub(crate) fed: bool,
     pub(crate) monitor: bool,
@@ -174,9 +189,24 @@ pub(crate) struct OutputPort {
 }
 
 impl OutputPort {
+    /// What this port carries, read exactly as an input port's is: its own
+    /// negotiated format plus anything its chain makes out of nothing.
+    #[inline]
+    pub(crate) fn read_carries(&self) -> Carries {
+        Carries {
+            audio: self.channels.iter().any(|c| !carries_events(c.format))
+                || self.inserts.produces_audio(),
+            events: self
+                .channels
+                .first()
+                .is_some_and(|c| carries_events(c.format)),
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         self.id = ApiPortId::EMPTY;
         self.channels.clear();
+        self.carries = Carries::default();
         self.ready = false;
         self.fed = false;
         self.monitor = false;

@@ -511,6 +511,10 @@ pub(crate) struct Port {
     pub(crate) channel: Channel,
     pub(crate) kind: Kind,
     pub(crate) signal: Signal,
+    /// What actually reaches this port, as the desk worked it out. Never
+    /// derived here: a port's chain can make audio out of nothing, and only the
+    /// desk has the chain and the negotiated format both in view.
+    pub(crate) carries: Carries,
     pub(crate) style: Style,
     /// The controllers that read this port, where it is one a MIDI controller
     /// is reached through.
@@ -5292,6 +5296,7 @@ mod tests {
                 channel: Channel::default(),
                 kind: Kind::Mono,
                 signal: Signal::Audio,
+                carries: api::Carries::of(Signal::Audio),
                 style: Style::default(),
                 controllers: Vec::new(),
                 analyze: false,

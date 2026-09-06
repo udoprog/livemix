@@ -2984,13 +2984,19 @@ impl ::sqll::BindValue for Signal {
 /// whichever half a source gives it, and is walked by whichever of the two
 /// passes has anything to do. This says which.
 ///
-/// A strip nothing reaches carries what it was *made* as, which is
-/// [`Carries::of`]. A port is that case for ever - one negotiated format, one
-/// kind - and a bus is that case only while it is idle.
+/// **A strip carries audio only where something can actually produce it.** That
+/// is a route handing it samples, a lane or a recording pointed at it, or an
+/// enabled plugin in its own chain that makes audio out of nothing - a
+/// generator does, and `dsp::Source` is where a plugin says so. Nothing is a
+/// source merely by being declared audio, so a bus with nothing routed in
+/// carries nothing at all and its strip greys. That is the honest reading:
+/// there is no signal there to fade, to trim or to analyze.
 ///
-/// The desk decides this and the surface reads it: what a strip offers follows
-/// what reaches it, and a control that cannot mean anything is drawn disabled
-/// rather than taken away. A meter is the exception and is simply not drawn.
+/// The desk decides this and the surface reads it - `Processor::refresh_feeds`
+/// is the one place with routes, chains and negotiated formats all in view.
+/// What a strip offers follows what reaches it, and a control that cannot mean
+/// anything is drawn disabled rather than taken away. A meter is the exception
+/// and is simply not drawn.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Carries {
     pub audio: bool,
@@ -2998,7 +3004,10 @@ pub struct Carries {
 }
 
 impl Carries {
-    /// What a strip nothing reaches carries.
+    /// **The nominal reading a strip starts at, before the desk has said
+    /// anything.** It is what the strip was *made* as and not a finding, so it
+    /// is only ever a seed: the mixer replaces it the first time it works the
+    /// answer out, and a build with no audio backend keeps it for ever.
     #[inline]
     pub const fn of(signal: Signal) -> Self {
         match signal {
@@ -5348,10 +5357,13 @@ mod tests {
         }
     }
 
-    /// **What a strip nothing reaches carries is what it was made as**, which
-    /// is the only thing `signal` still answers.
+    /// **A strip's nominal reading is what it was made as, and it is only ever
+    /// a seed.** It is what `signal` still answers and all it answers: the desk
+    /// replaces it the first time it works out what actually reaches the strip,
+    /// and a strip nothing reaches carries nothing. So the empty answer is a
+    /// real one here rather than a state the code has to avoid.
     #[test]
-    fn a_strip_nothing_reaches_carries_what_it_was_made_as() {
+    fn a_strips_nominal_reading_is_what_it_was_made_as() {
         assert_eq!(Carries::default(), Carries::of(Signal::Audio));
 
         assert_eq!(
@@ -5373,6 +5385,11 @@ mod tests {
         assert!(
             !Carries::of(Signal::Midi).is_empty(),
             "a strip is made as something"
+        );
+
+        assert!(
+            Carries::of(Signal::Audio).audio && !Carries::of(Signal::Audio).events,
+            "the seed says one kind and never both"
         );
 
         assert!(

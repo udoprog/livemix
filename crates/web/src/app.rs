@@ -668,6 +668,7 @@ impl Component for App {
                         order,
                         kind,
                         signal,
+                        carries,
                         controllers,
                         gain,
                         trim,
@@ -691,6 +692,7 @@ impl Component for App {
                                     && port.controllers == controllers
                                     && port.order == order
                                     && port.kind == kind
+                                    && port.carries == carries
                                     && port.analyze == analyze
                                     && port.meter == meter
                                     && port.trim == trim
@@ -710,6 +712,7 @@ impl Component for App {
                                 port.controllers = controllers;
                                 port.order = order;
                                 port.kind = kind;
+                                port.carries = carries;
                                 port.analyze = analyze;
                                 port.meter = meter;
                                 port.trim = trim;
@@ -730,6 +733,7 @@ impl Component for App {
                                     channel: api::Channel::default(),
                                     kind,
                                     signal,
+                                    carries,
                                     style: api::Style::default(),
                                     controllers,
                                     analyze,
