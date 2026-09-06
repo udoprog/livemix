@@ -778,8 +778,8 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
 
             Some(Reading {
                 channels: bus.kind.channels(),
-                midi: bus.signal.is_midi(),
-                audio: !bus.signal.is_midi(),
+                midi: bus.carries.events,
+                audio: bus.carries.audio,
                 ..reading
             })
         }
