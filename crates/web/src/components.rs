@@ -2,7 +2,7 @@ mod toolbar;
 pub(crate) use self::toolbar::Toolbar;
 
 mod strip;
-pub(crate) use self::strip::{Flow, Strip, StripTarget, Wired};
+pub(crate) use self::strip::{Flow, Strip, StripTarget, Wired, dca_carries};
 
 mod rotary;
 pub(crate) use self::rotary::{Readout, Rotary};

@@ -9,7 +9,7 @@ use dsp::Unit;
 use yew::prelude::*;
 
 use crate::components::{
-    Block, Fader, Meter, Readout, Rotary, Scale, Slider, StripTarget, tap_glyph,
+    Block, Fader, Meter, Readout, Rotary, Scale, Slider, StripTarget, dca_carries, tap_glyph,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -595,7 +595,9 @@ fn route_buses(route: api::RouteAddress) -> Vec<BusId> {
 /// `midi` and `audio` say which meter bands there are, and they are a
 /// preference as well as a fact: what the desk says a strip *carries*, answered
 /// through [`api::MidiMeter`] exactly as `strip::Look` answers it, so a channel
-/// told to always draw a MIDI band gets it on a surface too.
+/// told to always draw a MIDI band gets it on a surface too. A DCA holds no
+/// signal of its own and is answered by `dca_carries` on both sides, so one
+/// riding nothing greys here as well as on its strip.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Reading {
     pub(crate) position: i32,
@@ -804,7 +806,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
             Some(Reading {
                 channels: 1,
                 midi: false,
-                audio: true,
+                audio: dca_carries(global, dca).audio,
                 ..reading
             })
         }

@@ -552,7 +552,7 @@ struct Feeds {
 /// to publish about it - but every input here is a fact the desk published
 /// about a port or a bus, so this is a sum of answers rather than one of its
 /// own. A DCA nothing is assigned to rides nothing and greys.
-fn dca_carries(global: &Global, dca: &state::Dca) -> Carries {
+pub(crate) fn dca_carries(global: &Global, dca: &state::Dca) -> Carries {
     let ports = global.ports().borrow();
     let buses = global.buses().borrow();
 

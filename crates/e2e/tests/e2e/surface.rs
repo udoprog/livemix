@@ -166,6 +166,67 @@ pub async fn a_borrowed_control_draws_the_band_its_channel_was_told_to(
     Ok(())
 }
 
+/// **A DCA's band on a surface is what its targets carry**, the same sum its
+/// own strip greys on. A DCA holds no signal of its own, so a surface that drew
+/// it a band regardless would say one thing here and the opposite three inches
+/// away on the strip.
+#[tracing::instrument(skip_all)]
+pub async fn a_dcas_band_on_a_surface_is_what_it_rides(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const ADD_DCA: &str = "[data-test='add-dca']";
+    const DCA_STRIP: &str = "strip[data-target-type='dca']";
+    const DCA_GAIN: &str = "strip[data-target-type='dca'] [data-control$='/gain']";
+    const CONFIG: &str = "[data-window='config']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(ADD_DCA).await?.click().await?;
+    driver.wait_count(DCA_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG, 1).await?;
+    driver
+        .press_nth(&format!("{CONFIG} [data-test='dca-add']"), 0)
+        .await?;
+    driver.press_nth("menu [data-test='dca-item']", 0).await?;
+    driver
+        .wait_count(&format!("{CONFIG} [data-test='dca-assigned']"), 1)
+        .await?;
+
+    driver.find_one_by(DCA_GAIN).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(ADD_TO_NEW).await?.click().await?;
+    driver.wait_count(SURFACE, 1).await?;
+
+    // The DCA is one fader over whatever it rides, so one bar and not the
+    // port's pair.
+    driver.wait_count(SURFACE_AUDIO_BARS, 1).await?;
+    driver.wait_count(SURFACE_MIDI_BARS, 0).await?;
+
+    raise(driver, MIX_TAB).await?;
+
+    driver
+        .press_nth(&format!("{CONFIG} [data-test='dca-unlink']"), 0)
+        .await?;
+
+    driver
+        .wait_count(&format!("{CONFIG} [data-test='dca-assigned']"), 0)
+        .await?;
+
+    raise(driver, SURFACE_TAB).await?;
+
+    driver.wait_count(SURFACE_AUDIO_BARS, 0).await?;
+    driver.wait_count(SURFACE_MIDI_BARS, 0).await?;
+
+    Ok(())
+}
+
 /// The second right-click is the browser's.
 #[tracing::instrument(skip_all)]
 pub async fn a_second_right_click_is_the_browsers(
