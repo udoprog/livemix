@@ -12,9 +12,11 @@
 //!
 //! A strike crosses the websocket as a note and a velocity, and the server
 //! synthesizes the MIDI 1.0 bytes into the same queue a cycle reads the way it
-//! reads a peer's feed. Nothing downstream - routing, recording, the traffic
-//! window, the meter - asks how the bytes arrived, because the answer is the
-//! same as for hardware: they were in the input channel's events this cycle.
+//! reads a peer's feed. Once the bytes are in the input channel's events they
+//! are indistinguishable from hardware's, but *getting* them there is not
+//! nothing: the queue has two ends held by two different threads, and the
+//! reading end can go without the port going with it. See
+//! [`SharedState::virtual_note`].
 
 use crate::network::{Messages, Receiver, Sender};
 
@@ -33,8 +35,8 @@ pub(crate) const NAME: &str = "Virtual Instrument";
 /// Both ends of the queue between a strike and a cycle, and the port they were
 /// made for. The receiver is handed to the audio backend once, which is why
 /// there is one and not a clone per taker - and why the port is here: a queue
-/// whose reading end has gone with the port it fed is a queue that has to be
-/// made again rather than written into.
+/// whose port or whose reading end has gone is a queue that has to be made
+/// again rather than written into.
 #[derive(Default)]
 pub(crate) struct Inject {
     port: Option<PortId>,
@@ -84,6 +86,12 @@ impl SharedState<'_> {
 
     /// One strike, as the keyboard said it: a note on at `velocity`, or a note
     /// off where the velocity is zero, as MIDI 1.0 bytes.
+    ///
+    /// The queue is made here rather than with the port, and made again
+    /// whenever the standing one cannot be reached - a different port, or a
+    /// reading end the backend has taken and since dropped. Either way the
+    /// event that follows is what asks the backend to come back for it, so a
+    /// queue is never written into with nobody holding the other end.
     pub(crate) fn virtual_note(&self, note: u8, velocity: u8) {
         let Some(port) = self.virtual_instrument_port() else {
             return;
@@ -100,7 +108,9 @@ impl SharedState<'_> {
         let created = {
             let mut inject = self.inner_virtual_inject().lock();
 
-            if inject.sender.is_none() || inject.port != Some(port) {
+            let reachable = inject.sender.as_ref().is_some_and(Sender::has_reader);
+
+            if !reachable || inject.port != Some(port) {
                 let (sender, receiver) = Messages::with_bytes(INJECT_BYTES);
                 inject.port = Some(port);
                 inject.sender = Some(sender);
@@ -175,7 +185,11 @@ mod tests {
         state.virtual_note(60, 96);
 
         assert!(told_about(&client, port));
-        assert!(state.take_virtual_inject().is_some());
+
+        // Held rather than dropped: a queue is standing only while somebody is
+        // reading it, which is what the strike below is about.
+        let held = state.take_virtual_inject();
+        assert!(held.is_some());
 
         state.virtual_note(60, 0);
 
@@ -222,6 +236,46 @@ mod tests {
         received.drain(&mut |data| heard.push(data.to_vec()));
 
         assert_eq!(heard, [vec![0x90, 60, 96]]);
+    }
+
+    /// **A reading end can go without the port going with it, and the queue has
+    /// to be made again when it does.** The backend takes the receiver once and
+    /// may let it go while the port stands exactly where it was - a bridge
+    /// rebuilt after a daemon restart, or a reconcile pass that could not
+    /// resolve the port's index that instant. The sender left behind still
+    /// accepts every byte written into it, so nothing about a strike says the
+    /// ring has stopped being drained, and `take_virtual_inject` had already
+    /// handed out the only reading end there was.
+    #[test]
+    fn a_strike_makes_the_queue_again_once_its_reader_has_gone() {
+        let shared = desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        let port = state.virtual_instrument_port().expect("the port");
+
+        state.virtual_note(60, 96);
+
+        drop(state.take_virtual_inject().expect("a queue to read"));
+
+        let client = shared.notify_client();
+
+        state.virtual_note(62, 80);
+
+        assert!(
+            told_about(&client, port),
+            "nothing asked the backend back for the queue"
+        );
+
+        let mut received = state
+            .take_virtual_inject()
+            .expect("a queue to read, made again");
+
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(heard, [vec![0x90, 62, 80]]);
     }
 
     #[test]

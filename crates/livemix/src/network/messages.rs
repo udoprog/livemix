@@ -152,6 +152,14 @@ impl Sender {
     pub(crate) fn take_dropped(&self) -> u32 {
         self.inner.dropped.swap(0, Ordering::Relaxed)
     }
+
+    /// Whether anything still holds the reading end. A ring has exactly two
+    /// ends and neither is cloneable, so what a writer needs to know before
+    /// writing into a ring nobody drains is whether the other one is still
+    /// there.
+    pub(crate) fn has_reader(&self) -> bool {
+        Arc::strong_count(&self.inner) > 1
+    }
 }
 
 /// The reading end.
@@ -261,6 +269,26 @@ mod tests {
         let mut out = Vec::new();
         rx.drain(&mut |message| out.push(message.to_vec()));
         out
+    }
+
+    /// **A writer can tell whether anything is still reading.** A sender whose
+    /// receiver has been dropped goes on accepting messages perfectly happily,
+    /// so nothing about writing says the ring has stopped being drained; the
+    /// count of the two ends is the only thing that does.
+    #[test]
+    fn a_sender_says_when_its_reader_has_gone() {
+        let (mut tx, rx) = Messages::with_bytes(1024);
+
+        assert!(tx.has_reader());
+        assert!(tx.send(&[0x90, 60, 100]));
+
+        drop(rx);
+
+        assert!(!tx.has_reader());
+        assert!(
+            tx.send(&[0x90, 62, 100]),
+            "a ring nobody reads still takes what is written into it"
+        );
     }
 
     /// Messages come out whole, in order, once.
