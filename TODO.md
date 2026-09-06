@@ -16,10 +16,9 @@ backlog. Current batches (each agent works in its own worktree):
   and normal external playback suppressed. Path-gating implementation is paused;
   confirm mode replacement, monitor fallback and external MIDI behavior first.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 2:** continue the note-undo work only after
-  the partial-batch policy is answered.
-  Note undo based on actual changes and deterministic
-  failure coverage is drafted but awaiting the partial-batch policy below.
+- **channel_contract — priority 2:** fix the misleading and orphaned source
+  documentation listed below. Note undo remains drafted and awaits the
+  partial-batch policy below.
 - **channel_surface — priority 2:** keep the plugin rail usable on short strips.
   Inspect the existing screenshot and add browser geometry regressions.
 
