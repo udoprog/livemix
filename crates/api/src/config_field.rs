@@ -187,7 +187,17 @@ impl ConfigField {
     /// takes.
     pub const CACHE: [ConfigField; 2] = [ConfigField::Timings, ConfigField::History];
 
-    /// The configuration a port carries, in the order a dialog lays it out.
+    /// What the server broadcasts about a port one key at a time, rather than
+    /// as a field of [`PortUpdatedEvent`](crate::PortUpdatedEvent) — sent when
+    /// the port is created and again in the restate a newly-dirty client asks
+    /// for. **It is not a dialog's field list**, and nothing lays a dialog out
+    /// from it.
+    ///
+    /// **A field taken out of here is one a browser only ever learns by
+    /// watching it change**, because creation and restate send what this list
+    /// names and nothing else. `PortConfigChanged` is not filtered by the
+    /// list, so a later edit still arrives; what is lost is the value a client
+    /// starts from, and the strip draws its default in place of it.
     pub const PORT: [ConfigField; 10] = [
         ConfigField::Controller,
         ConfigField::Name,
