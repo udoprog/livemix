@@ -77,10 +77,8 @@ pub(crate) enum Undo {
     DropTrack {
         track_id: TrackId,
     },
-    /// **What a gesture in the piano roll did to a MIDI take's notes.** The two
-    /// lists are what the step takes out and what it puts in, so stepping the
-    /// other way is the same step with them swapped - which is why applying one
-    /// does not have to read the file to know what would put it back.
+    /// A requested note change. Its inverse comes from the file rewrite, which
+    /// can also displace a note another edit put at the requested onset.
     Notes {
         recording_id: RecordingId,
         remove: Vec<api::Note>,
@@ -91,10 +89,8 @@ pub(crate) enum Undo {
 
 /// **A rewrite of a MIDI take's file that a history step has asked for.**
 ///
-/// A step is applied under the tracks lock and a `.lmid` is read and written on
-/// a blocking task, so the two cannot be one thing. `apply_undo` answers with
-/// the work rather than doing it, and [`SharedState::run_note_work`] does it
-/// before anything is told the notes have moved.
+/// File work runs on a blocking task, with no tracks guard held. The returned
+/// work describes the actual changes and is what history inverts.
 pub(crate) struct NoteWork {
     recording_id: RecordingId,
     remove: Vec<api::Note>,
@@ -187,6 +183,23 @@ impl StoredTrack {
 pub(crate) struct History {
     pub(crate) steps: Vec<Undo>,
     pub(crate) at: usize,
+    #[musli(skip)]
+    claim: Option<HistoryClaim>,
+}
+
+/// Keep the in-flight operation named while newer edits truncate or evict its
+/// slot. The claim is runtime-only: disk work is never resumed from the cache.
+#[derive(Debug)]
+struct HistoryClaim {
+    index: Option<usize>,
+    step: Undo,
+}
+
+/// A batch can change some files and fail on others. The two halves belong on
+/// opposite sides of the history cursor; neither describes the requested batch.
+struct Applied {
+    back: Option<Undo>,
+    retry: Option<Undo>,
 }
 
 impl History {
@@ -218,6 +231,9 @@ impl History {
 
         for step in &self.steps {
             walk(step, into);
+        }
+        if let Some(claim) = &self.claim {
+            walk(&claim.step, into);
         }
     }
 
@@ -1397,10 +1413,18 @@ impl<'a> SharedState<'a> {
             let mut undo = self.inner.undo.lock();
 
             let at = undo.at;
+            if let Some(claim) = &mut undo.claim {
+                claim.index = claim.index.filter(|index| *index < at);
+            }
             let ahead = undo.steps.split_off(at);
             undo.steps.push(step);
 
             let dropped = (undo.steps.len() > UNDO_DEPTH).then(|| undo.steps.remove(0));
+            if dropped.is_some()
+                && let Some(claim) = &mut undo.claim
+            {
+                claim.index = claim.index.and_then(|index| index.checked_sub(1));
+            }
             undo.at = undo.steps.len();
             (ahead, dropped)
         };
@@ -1552,165 +1576,192 @@ impl<'a> SharedState<'a> {
         })
     }
 
-    /// Take one step back, if there is one.
+    /// Take one step back, returning whether any part made progress. A partial
+    /// result keeps successful inverses and leaves failed parts retryable.
     ///
     /// **This is `async` because a step can carry a note edit**, which is a
     /// `.lmid` read and written on a blocking task. Everything else a step does
-    /// is a change to state under a lock; the file work is collected on the way
-    /// through and done afterwards, so nothing holds a lock across it.
+    /// is a change to state under a lock; no synchronous guard is held across
+    /// the file work.
     ///
-    /// **The cursor moves before the work, not after it.** Two presses that
-    /// arrive together are two tasks, and a cursor written at the end let both
-    /// of them read the same step and apply it twice - which for a note edit
-    /// meant the same notes added a second time.
-    ///
-    /// **One press at a time, over `stepping`.** Moving the cursor under the
-    /// lock is not enough on its own: claiming a step, applying it, doing its
-    /// file work and writing the inverse back are four things, and a press
-    /// arriving in the middle of them reads a step whose inverse has not been
-    /// written yet. An undo and a redo together are the case that bites, since
-    /// the undo's claim moves the cursor onto the very step the redo reads, and
-    /// both then apply it. Nothing between the claim and the write-back means
-    /// anything unless the whole sequence is one press, so the lock is held
-    /// across all of it. It is taken by nothing the audio thread reaches, and
-    /// it is taken before `note_work`, never after.
+    /// `stepping` serializes presses through file work and inverse publication.
+    /// New synchronous edits can still remember a step meanwhile, so the
+    /// cursor stays put and a transient claim follows its slot through their
+    /// truncations. Completion moves only the claimed operation, never a newer
+    /// edit that has taken its index. The async lock precedes `note_work` and
+    /// neither is reachable from the audio thread.
     pub(crate) async fn undo(&self) -> bool {
-        let _held = self.inner.stepping.lock().await;
-
-        let Some((index, step)) = ({
-            let mut undo = self.inner.undo.lock();
-
-            undo.can_undo()
-                .then(|| {
-                    let index = undo.at.checked_sub(1)?;
-                    let step = undo.steps.get(index)?.clone();
-                    undo.at = index;
-                    Some((index, step))
-                })
-                .flatten()
-        }) else {
-            return false;
-        };
-
-        let mut work = Vec::new();
-
-        let Some(back) = self.apply_undo(step, &mut work) else {
-            self.inner.undo.lock().at = index.saturating_add(1);
-            return false;
-        };
-
-        if !self.run_all_note_work(work).await {
-            self.inner.undo.lock().at = index.saturating_add(1);
-            return false;
-        }
-
-        if let Some(held) = self.inner.undo.lock().steps.get_mut(index) {
-            *held = back;
-        }
-
-        self.mark_history_dirty();
-        true
+        self.step_history(false).await
     }
 
-    /// Take one step forward, if one was given up. See [`SharedState::undo`]
-    /// for why this is `async` and why one press runs at a time.
+    /// Take one step forward, returning whether any part made progress. See
+    /// [`SharedState::undo`] for why one press runs at a time.
     pub(crate) async fn redo(&self) -> bool {
+        self.step_history(true).await
+    }
+
+    async fn step_history(&self, redo: bool) -> bool {
         let _held = self.inner.stepping.lock().await;
 
-        let Some((index, step)) = ({
+        let step = {
             let mut undo = self.inner.undo.lock();
-
-            undo.can_redo()
-                .then(|| {
-                    let index = undo.at;
-                    let step = undo.steps.get(index)?.clone();
-                    undo.at = index.saturating_add(1);
-                    Some((index, step))
-                })
-                .flatten()
-        }) else {
-            return false;
+            let index = if redo {
+                if !undo.can_redo() {
+                    return false;
+                }
+                undo.at
+            } else {
+                if !undo.can_undo() {
+                    return false;
+                }
+                undo.at - 1
+            };
+            let Some(step) = undo.steps.get(index).cloned() else {
+                return false;
+            };
+            undo.claim = Some(HistoryClaim {
+                index: Some(index),
+                step: step.clone(),
+            });
+            step
         };
 
-        let mut work = Vec::new();
-
-        let Some(back) = self.apply_undo(step, &mut work) else {
-            self.inner.undo.lock().at = index;
-            return false;
-        };
-
-        if !self.run_all_note_work(work).await {
-            self.inner.undo.lock().at = index;
-            return false;
-        }
-
-        if let Some(held) = self.inner.undo.lock().steps.get_mut(index) {
-            *held = back;
-        }
-
-        self.mark_history_dirty();
-        true
-    }
-
-    /// Do the file work a step left behind, in the order it was collected, and
-    /// answer whether all of it landed.
-    ///
-    /// **A step whose file work failed is a step that was not taken**, and
-    /// saying otherwise is worse than refusing: the cursor moves, the step is
-    /// replaced by its inverse, no `RecordingUpdated` goes out and every
-    /// browser still draws the old notes - and a redo then re-applies an add
-    /// the file never lost, which `Take::paired` reads as one zero-length note
-    /// plus one running to the end of the take. `run_note_work` answers `None`
-    /// for a missing recording row, a file that is not a `.lmid`, an unset
-    /// tracks directory, or any IO error, and none of those is a step.
-    async fn run_all_note_work(&self, work: Vec<NoteWork>) -> bool {
-        let mut all = true;
-
-        for one in work {
-            all &= self.run_note_work(one).await.is_some();
-        }
-
-        all
-    }
-
-    /// Apply one step, and answer the step that would put *that* back. File
-    /// work goes into `work` rather than being done here; see
-    /// [`SharedState::undo`].
-    fn apply_undo(&self, step: Undo, work: &mut Vec<NoteWork>) -> Option<Undo> {
-        match step {
-            Undo::Batch(steps) => {
-                let mut back = Vec::with_capacity(steps.len());
-
-                for step in steps.into_iter().rev() {
-                    back.extend(self.apply_undo(step, work));
+        let Applied { back, retry } = self.apply_undo(step, &mut HashSet::new()).await;
+        let applied = back.is_some();
+        let failed = retry.is_some();
+        let (dropped, retryable, changed) = (|| {
+            let mut undo = self.inner.undo.lock();
+            // Replacing/clearing history cancels its claim too. The file result
+            // still answers the press, but cannot resurrect the cleared list.
+            let Some(claim) = undo.claim.take() else {
+                return (None, false, false);
+            };
+            let Some(back) = back else {
+                return (None, failed && claim.index.is_some(), false);
+            };
+            let retryable = failed && claim.index.is_some();
+            if let Some(index) = claim.index {
+                if let Some(retry) = retry {
+                    undo.steps[index] = retry;
+                } else {
+                    undo.steps.remove(index);
+                    if index < undo.at {
+                        undo.at -= 1;
+                    }
                 }
-
-                // A sub-step fails before it changes anything, so what
-                // survived is what was applied - and if nothing survived, the
-                // batch is a step that was not taken. Answering so is what
-                // leaves it in the history to be retried.
-                if back.is_empty() {
-                    return None;
-                }
-
-                back.reverse();
-                Some(Undo::Batch(back))
             }
+            let at = undo.at;
+            undo.steps.insert(at, back);
+            if redo {
+                undo.at += 1;
+            }
+            if undo.steps.len() > UNDO_DEPTH {
+                // A split at the oldest end must not evict either the inverse
+                // just published or the remainder it promises can be retried.
+                let dropped = if at == 0 || (retryable && claim.index == Some(0)) {
+                    undo.steps.len() - 1
+                } else {
+                    0
+                };
+                if dropped < undo.at {
+                    undo.at -= 1;
+                }
+                (Some(undo.steps.remove(dropped)), retryable, true)
+            } else {
+                (None, retryable, true)
+            }
+        })();
+        if let Some(dropped) = dropped {
+            self.report_forgotten(&dropped);
+        }
+        if failed {
+            let action = if redo { "redo" } else { "undo" };
+            match (applied, retryable) {
+                (true, true) => tracing::warn!(
+                    action,
+                    "Only part of the history step was applied. Successful changes were kept; \
+                     only the unapplied parts remain available for the same action to retry."
+                ),
+                (false, true) => tracing::warn!(
+                    action,
+                    "The history step could not be applied. Nothing changed; the step remains \
+                     available for the same action to retry."
+                ),
+                _ => tracing::warn!(
+                    action,
+                    applied,
+                    "History work failed, but its retry was discarded by a newer edit or \
+                     replacement of the history. Any successful changes were kept."
+                ),
+            }
+        }
+        if changed {
+            self.mark_history_dirty();
+        }
+        applied
+    }
+
+    /// Each inverse is built only after its change lands. Failed sub-steps keep
+    /// their original order, while inverses run in reverse completion order.
+    /// A failed file blocks later changes to that same recording for this
+    /// press: they could displace a note its pending removal still names.
+    async fn apply_undo(&self, step: Undo, blocked: &mut HashSet<RecordingId>) -> Applied {
+        if let Undo::Batch(steps) = step {
+            let mut back = Vec::with_capacity(steps.len());
+            let mut retry = Vec::new();
+            for step in steps.into_iter().rev() {
+                let applied = Box::pin(self.apply_undo(step, blocked)).await;
+                back.extend(applied.back);
+                retry.extend(applied.retry);
+            }
+            retry.reverse();
+            return Applied {
+                back: (!back.is_empty()).then_some(Undo::Batch(back)),
+                retry: (!retry.is_empty()).then_some(Undo::Batch(retry)),
+            };
+        }
+        let recording = match &step {
+            Undo::Notes { recording_id, .. } => Some(*recording_id),
+            _ => None,
+        };
+        if recording.is_some_and(|id| blocked.contains(&id)) {
+            return Applied {
+                back: None,
+                retry: Some(step),
+            };
+        }
+        let back = self.apply_single_undo(step.clone()).await;
+        if back.is_none()
+            && let Some(id) = recording
+        {
+            blocked.insert(id);
+        }
+        Applied {
+            retry: back.is_none().then_some(step),
+            back,
+        }
+    }
+
+    async fn apply_single_undo(&self, step: Undo) -> Option<Undo> {
+        match step {
+            Undo::Batch(_) => unreachable!("batches are split by apply_undo"),
             Undo::Notes {
                 recording_id,
                 remove,
                 add,
             } => {
-                work.push(NoteWork {
-                    recording_id,
-                    remove: remove.clone(),
-                    add: add.clone(),
-                });
+                let done = self
+                    .run_note_work(NoteWork {
+                        recording_id,
+                        remove,
+                        add,
+                    })
+                    .await?;
 
                 Some(Undo::Notes {
                     recording_id,
-                    remove: add,
-                    add: remove,
+                    remove: done.add,
+                    add: done.remove,
                 })
             }
             Undo::RestoreSnippet { track_id, snippet } => {
@@ -2419,6 +2470,28 @@ impl<'a> SharedState<'a> {
         remove: &[api::Note],
         add: &[api::Note],
     ) -> bool {
+        self.edit_notes_inner(
+            snippet_id,
+            part,
+            remove,
+            add,
+            #[cfg(test)]
+            None,
+        )
+        .await
+    }
+
+    async fn edit_notes_inner(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+        remove: &[api::Note],
+        add: &[api::Note],
+        #[cfg(test)] pause: Option<(&tokio::sync::Notify, &tokio::sync::Notify)>,
+    ) -> bool {
+        // File publication and remembering its inverse are one transaction.
+        // A second editor or history press must not fit between them.
+        let _held = self.inner.stepping.lock().await;
         let (recording_id, offset, len) = {
             let tracks = self.inner.tracks.lock();
             let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id));
@@ -2456,6 +2529,12 @@ impl<'a> SharedState<'a> {
         let Some(done) = self.run_note_work(work).await else {
             return false;
         };
+
+        #[cfg(test)]
+        if let Some((entered, resume)) = pause {
+            entered.notify_one();
+            resume.notified().await;
+        }
 
         self.remember(Undo::Notes {
             recording_id,
@@ -2548,7 +2627,22 @@ impl<'a> SharedState<'a> {
                 let removed: Vec<_> = removed.into_values().collect();
                 let added: Vec<_> = added.into_values().collect();
                 let (bytes, removed) = take.edited(end, &removed, &added);
-                storage.write(&path, &bytes)?;
+                // Truncating the live file makes even a failed write an edit.
+                // Publish a complete sibling instead; random names also keep
+                // a staging file left by an interrupted run out of harm's way.
+                let mut name = path.file_name().ok_or_else(|| anyhow::anyhow!("missing take filename"))?.to_os_string();
+                name.push(format!(".{}.editing", RecordingId::random()));
+                let staged = path.with_file_name(name);
+                if let Err(error) = storage.write(&staged, &bytes)
+                    .and_then(|()| storage.rename(&staged, &path))
+                {
+                    if let Err(cleanup) = storage.remove(&staged)
+                        && cleanup.kind() != std::io::ErrorKind::NotFound
+                    {
+                        tracing::warn!(?cleanup, path = %staged.display(), "Could not remove a failed note-edit staging file");
+                    }
+                    return Err(error.into());
+                }
                 anyhow::Ok(Some((removed, added)))
             })
             .await
@@ -2875,6 +2969,148 @@ mod tests {
     const RATE: u32 = 48_000;
     const DIRECTORY: &str = "/takes";
 
+    #[derive(Default)]
+    struct Failing {
+        inner: Memory,
+        failure: std::sync::Mutex<Vec<WriteAttempt>>,
+        writes: std::sync::Mutex<Vec<PathBuf>>,
+        rename_failure: std::sync::Mutex<Option<PathBuf>>,
+        remove_failure: std::sync::Mutex<Option<PathBuf>>,
+        retired: tokio::sync::Notify,
+    }
+
+    #[derive(Clone, Copy)]
+    enum WriteFault {
+        Before,
+        Short,
+        Flush,
+        Rename,
+        Cleanup,
+    }
+
+    struct WriteAttempt {
+        path: PathBuf,
+        fault: Option<WriteFault>,
+        pause: Option<(Arc<tokio::sync::Notify>, std::sync::mpsc::Receiver<()>)>,
+    }
+
+    impl Failing {
+        fn fail_write(&self, path: &Path) {
+            self.fault(path, WriteFault::Before);
+        }
+
+        fn fault(&self, path: &Path, fault: WriteFault) {
+            self.failure.lock().unwrap().push(WriteAttempt {
+                path: path.to_owned(),
+                fault: Some(fault),
+                pause: None,
+            });
+        }
+
+        fn pause_write(
+            &self,
+            path: &Path,
+            fail: bool,
+        ) -> (Arc<tokio::sync::Notify>, std::sync::mpsc::Sender<()>) {
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let (resume, waiting) = std::sync::mpsc::channel();
+            self.failure.lock().unwrap().push(WriteAttempt {
+                path: path.to_owned(),
+                fault: fail.then_some(WriteFault::Before),
+                pause: Some((entered.clone(), waiting)),
+            });
+            (entered, resume)
+        }
+
+        fn writes(&self) -> Vec<PathBuf> {
+            std::mem::take(&mut *self.writes.lock().unwrap())
+        }
+    }
+
+    impl Storage for Failing {
+        fn open(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
+            self.inner.open(path)
+        }
+
+        fn create(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
+            self.inner.create(path)
+        }
+
+        fn list(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+            self.inner.list(directory)
+        }
+
+        fn remove(&self, path: &Path) -> io::Result<()> {
+            let mut failure = self.remove_failure.lock().unwrap();
+            if failure.as_deref() == Some(path) {
+                failure.take();
+                return Err(io::Error::other("test cleanup refused"));
+            }
+            self.inner.remove(path)
+        }
+
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            let mut failure = self.rename_failure.lock().unwrap();
+            if failure.as_deref() == Some(to) {
+                failure.take();
+                return Err(io::Error::other("test publication refused"));
+            }
+            self.inner.rename(from, to)
+        }
+
+        fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+            let target = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(".editing"))
+                .and_then(|name| name.rsplit_once('.'))
+                .map(|(name, _)| path.with_file_name(name))
+                .unwrap_or_else(|| path.to_owned());
+            self.writes.lock().unwrap().push(target.clone());
+            let failure = {
+                let mut failure = self.failure.lock().unwrap();
+                failure
+                    .iter()
+                    .position(|failure| failure.path == target)
+                    .map(|index| failure.remove(index))
+            };
+            if let Some(failure) = failure {
+                if let Some((entered, resume)) = failure.pause {
+                    entered.notify_one();
+                    let _ = resume.recv();
+                }
+                match failure.fault {
+                    Some(WriteFault::Before) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "test write refused",
+                        ));
+                    }
+                    Some(WriteFault::Short | WriteFault::Cleanup) => {
+                        self.inner.write(path, &bytes[..bytes.len() / 2])?;
+                        if matches!(failure.fault, Some(WriteFault::Cleanup)) {
+                            *self.remove_failure.lock().unwrap() = Some(path.to_owned());
+                        }
+                        return Err(io::Error::new(io::ErrorKind::WriteZero, "test short write"));
+                    }
+                    Some(WriteFault::Flush) => {
+                        self.inner.write(path, bytes)?;
+                        return Err(io::Error::other("test flush refused"));
+                    }
+                    Some(WriteFault::Rename) => {
+                        *self.rename_failure.lock().unwrap() = Some(target);
+                    }
+                    None => {}
+                }
+            }
+            self.inner.write(path, bytes)?;
+            if path.to_string_lossy().ends_with(".removed.json") {
+                self.retired.notify_one();
+            }
+            Ok(())
+        }
+    }
+
     /// **Memory that takes its time over a read.** Two rewrites of one take
     /// that are not serialized against each other both read the file before
     /// either has written it, and the delay is what makes that reliable rather
@@ -2928,6 +3164,15 @@ mod tests {
             delay: Duration::from_millis(100),
         });
 
+        let (snippet_id, path) = take_on_storage(state, messages, storage.clone());
+        (snippet_id, storage, path)
+    }
+
+    fn take_on_storage(
+        state: &SharedState<'_>,
+        messages: &[(u64, &[u8])],
+        storage: Arc<dyn Storage>,
+    ) -> (SnippetId, PathBuf) {
         state.set_storage(storage.clone());
         state.set_tracks_directory(PathBuf::from(DIRECTORY));
 
@@ -2953,7 +3198,787 @@ mod tests {
 
         state.extend_take(recording_id, snippet_id, 480, false);
 
-        (snippet_id, storage, path)
+        (snippet_id, path)
+    }
+
+    #[tokio::test]
+    async fn note_undo_inverts_the_file_change_not_its_requested_lists() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let storage = Arc::new(Failing::default());
+        let (snippet, path) = take_on_storage(
+            &state,
+            &[(0, &[0x90, 60, 100]), (120, &[0x80, 60, 0])],
+            storage.clone(),
+        );
+        let original = note(0, 120, 60, 100);
+        let intervening = note(0, 240, 60, 80);
+        assert!(state.edit_notes(snippet, 0, &[original], &[]).await);
+        let recording_id = state
+            .tracks()
+            .lock()
+            .values()
+            .find_map(|track| track.snippets.get(&snippet))
+            .unwrap()
+            .recording_id();
+        state
+            .run_note_work(NoteWork {
+                recording_id,
+                remove: Vec::new(),
+                add: vec![intervening],
+            })
+            .await
+            .expect("intervening file edit without replacing history");
+        assert!(state.undo().await);
+        assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [original]);
+        assert!(state.redo().await);
+        assert_eq!(
+            midi::open(&*storage, &path).unwrap().notes(480),
+            [intervening],
+            "redo must restore the note undo actually displaced"
+        );
+        assert!(state.undo().await);
+        assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [original]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_note_file_write_preserves_undo_and_redo_for_retry() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let storage = Arc::new(Failing::default());
+        let (snippet, path) = take_on_storage(&state, &[], storage.clone());
+        let added = note(0, 120, 60, 100);
+        assert!(state.edit_notes(snippet, 0, &[], &[added]).await);
+        for undoing in [true, false] {
+            let history = state.history_blob().unwrap();
+            let bytes = storage.read(&path).unwrap();
+            let revision = state.inner.note_revision.load(Ordering::Relaxed);
+            storage.fail_write(&path);
+            assert!(!if undoing {
+                state.undo().await
+            } else {
+                state.redo().await
+            });
+            assert_eq!(
+                state.history_blob().unwrap(),
+                history,
+                "failed press moved history"
+            );
+            assert_eq!(
+                storage.read(&path).unwrap(),
+                bytes,
+                "failed publication changed the take"
+            );
+            assert_eq!(state.inner.note_revision.load(Ordering::Relaxed), revision);
+            assert!(if undoing {
+                state.undo().await
+            } else {
+                state.redo().await
+            });
+            let wanted = if undoing { vec![] } else { vec![added] };
+            assert_eq!(
+                midi::open(&*storage, &path).unwrap().notes(480),
+                wanted,
+                "retry must apply once, without duplicating a note"
+            );
+        }
+    }
+
+    fn snippet_at(state: &SharedState<'_>, snippet: SnippetId) -> u64 {
+        state
+            .tracks()
+            .lock()
+            .values()
+            .find_map(|track| track.snippets.get(&snippet))
+            .unwrap()
+            .at
+    }
+
+    async fn note_batch(
+        state: &SharedState<'_>,
+        storage: &Arc<Failing>,
+        count: u8,
+    ) -> Vec<(SnippetId, PathBuf, api::Note)> {
+        let mut takes = Vec::new();
+        let mut steps = Vec::new();
+        for index in 0..count {
+            let (snippet, path) = take_on_storage(state, &[], storage.clone());
+            let added = note(0, 120, 60 + index, 100);
+            assert!(state.edit_notes(snippet, 0, &[], &[added]).await);
+            steps.push(state.inner.undo.lock().steps.last().unwrap().clone());
+            takes.push((snippet, path, added));
+        }
+        state.restore_history(History {
+            steps: vec![Undo::Batch(steps)],
+            at: 1,
+            claim: None,
+        });
+        storage.writes();
+        takes
+    }
+
+    async fn history_press(state: &SharedState<'_>, redo: bool) -> bool {
+        if redo {
+            state.redo().await
+        } else {
+            state.undo().await
+        }
+    }
+
+    fn assert_note_files(
+        storage: &Failing,
+        takes: &[(SnippetId, PathBuf, api::Note)],
+        present: &[bool],
+    ) {
+        for ((_, path, note), present) in takes.iter().zip(present) {
+            assert_eq!(
+                midi::open(storage, path).unwrap().notes(480),
+                if *present { vec![*note] } else { vec![] },
+                "actual notes in {}",
+                path.display(),
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_note_batches_retry_only_failures_in_both_directions() {
+        for redo in [false, true] {
+            let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+            let state = shared.shared();
+            let storage = Arc::new(Failing::default());
+            let takes = note_batch(&state, &storage, 5).await;
+            if redo {
+                assert!(state.undo().await);
+                storage.writes();
+            }
+            for index in [1, 3] {
+                storage.fail_write(&takes[index].1);
+            }
+            assert!(history_press(&state, redo).await, "some parts progressed");
+            let order: Vec<_> = if redo {
+                (0..5).collect()
+            } else {
+                (0..5).rev().collect()
+            };
+            assert_eq!(
+                storage.writes(),
+                order
+                    .iter()
+                    .map(|i| takes[*i].1.clone())
+                    .collect::<Vec<_>>()
+            );
+            assert_note_files(&storage, &takes, &[redo, !redo, redo, !redo, redo]);
+
+            // Persisting the split must retain both sides, not the original
+            // requested batch or merely its successful inverse.
+            let bytes = state.history_blob().unwrap();
+            state.restore_history(musli::storage::from_slice(&bytes).unwrap());
+            for index in [1, 3] {
+                storage.fail_write(&takes[index].1);
+            }
+            assert!(!history_press(&state, redo).await);
+            assert_eq!(
+                state.history_blob().unwrap(),
+                bytes,
+                "failed retry lost its opposite-side inverse"
+            );
+            let remaining: Vec<_> = order
+                .iter()
+                .filter(|i| **i == 1 || **i == 3)
+                .map(|i| takes[*i].1.clone())
+                .collect();
+            assert_eq!(storage.writes(), remaining);
+            assert_note_files(&storage, &takes, &[redo, !redo, redo, !redo, redo]);
+
+            assert!(history_press(&state, redo).await);
+            assert_eq!(
+                storage.writes(),
+                remaining,
+                "a successful part was replayed"
+            );
+            assert_note_files(&storage, &takes, &[redo; 5]);
+            assert!(
+                !history_press(&state, redo).await,
+                "all parts have completed"
+            );
+
+            assert!(history_press(&state, !redo).await);
+            assert_note_files(&storage, &takes, &[redo, !redo, redo, !redo, redo]);
+            assert!(history_press(&state, !redo).await);
+            assert_note_files(&storage, &takes, &[!redo; 5]);
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_undo_redo_and_undo_keep_the_unapplied_remainder() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let storage = Arc::new(Failing::default());
+        let takes = note_batch(&state, &storage, 2).await;
+        storage.fail_write(&takes[0].1);
+        assert!(state.undo().await);
+        assert_note_files(&storage, &takes, &[true, false]);
+        storage.writes();
+        assert!(state.redo().await);
+        assert_eq!(storage.writes(), [takes[1].1.clone()]);
+        assert_note_files(&storage, &takes, &[true, true]);
+        assert!(state.undo().await);
+        assert_eq!(storage.writes(), [takes[1].1.clone()]);
+        assert_note_files(&storage, &takes, &[true, false]);
+        assert!(
+            state.undo().await,
+            "the previously failed part still exists"
+        );
+        assert_eq!(storage.writes(), [takes[0].1.clone()]);
+        assert_note_files(&storage, &takes, &[false, false]);
+        assert!(state.redo().await);
+        assert!(state.redo().await);
+        assert_note_files(&storage, &takes, &[true, true]);
+    }
+
+    #[tokio::test]
+    async fn a_partial_step_at_the_depth_limit_keeps_both_sides_of_the_split() {
+        for redo in [false, true] {
+            let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+            let state = shared.shared();
+            let storage = Arc::new(Failing::default());
+            state.set_storage(storage.clone());
+            state.set_tracks_directory(PathBuf::from(DIRECTORY));
+            let mut removed = Vec::new();
+            for _ in 0..2 {
+                let track = state.add_track(None, api::Insertion::PostFader).unwrap();
+                let (recording, snippet) = state
+                    .begin_recording(track, 0, RATE, api::Signal::Audio, 2, 0)
+                    .unwrap();
+                let stem = crate::tracks::file::stem(0, recording);
+                state.name_recording(recording, crate::tracks::file::wav_name(&stem));
+                state.extend_take(recording, snippet, 480, false);
+                let path = crate::tracks::file::wav_path(Path::new(DIRECTORY), &stem);
+                storage.inner.write(&path, b"audio marker").unwrap();
+                state.remove_snippet(snippet);
+                removed.push((state.inner.undo.lock().steps.last().unwrap().clone(), path));
+            }
+            let takes = note_batch(&state, &storage, 2).await;
+            if redo {
+                assert!(state.undo().await);
+            }
+            let future = state.placed(takes[0].0).unwrap();
+            {
+                let mut history = state.inner.undo.lock();
+                history
+                    .steps
+                    .extend(std::iter::repeat_n(future, UNDO_DEPTH - 3));
+                history
+                    .steps
+                    .extend(removed.iter().map(|(step, _)| step.clone()));
+            }
+            let failed = usize::from(redo);
+            storage.fail_write(&takes[failed].1);
+            assert!(history_press(&state, redo).await);
+            assert_note_files(&storage, &takes, &[true, false]);
+            tokio::time::timeout(Duration::from_secs(5), storage.retired.notified())
+                .await
+                .unwrap();
+            assert_eq!(storage.read(&removed[0].1).unwrap(), b"audio marker");
+            assert!(
+                storage.open(&removed[1].1).is_err(),
+                "the far redo tail should have retired"
+            );
+            let retired = crate::tracks::retired::list(&*storage, Path::new(DIRECTORY)).unwrap();
+            assert_eq!(
+                retired.len(),
+                1,
+                "report_forgotten must receive only the evicted tail"
+            );
+            assert_eq!(
+                retired[0].file,
+                removed[1].1.file_name().unwrap().to_str().unwrap()
+            );
+            assert_eq!(retired[0].pass, api::RetiredPass::Forgotten);
+            {
+                let history = state.inner.undo.lock();
+                assert_eq!((history.at, history.steps.len()), (1, UNDO_DEPTH));
+            }
+            let split = state.history_blob().unwrap();
+            storage.fail_write(&takes[failed].1);
+            assert!(!history_press(&state, redo).await);
+            assert_eq!(state.history_blob().unwrap(), split);
+            assert!(
+                history_press(&state, !redo).await,
+                "depth must not evict the successful inverse"
+            );
+            assert_note_files(&storage, &takes, &[!redo; 2]);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn partial_note_work_preserves_newer_moves_and_respects_history_replacement() {
+        for redo in [false, true] {
+            for replace in [false, true] {
+                let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+                let state = shared.shared();
+                let storage = Arc::new(Failing::default());
+                let takes = note_batch(&state, &storage, 2).await;
+                if redo {
+                    assert!(state.undo().await);
+                }
+                let first = usize::from(!redo);
+                let last = 1 - first;
+                let (entered, resume) = storage.pause_write(&takes[last].1, true);
+                let edit = async {
+                    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                        .await
+                        .unwrap();
+                    assert_note_files(&storage, &takes, &[true, false]);
+                    if replace {
+                        let moved = state.placed(takes[0].0).unwrap();
+                        state.move_snippet(takes[0].0, 100, None);
+                        state.restore_history(History {
+                            steps: vec![moved],
+                            at: 1,
+                            claim: None,
+                        });
+                    } else {
+                        state.move_snippet(takes[0].0, 100, None);
+                    }
+                    resume.send(()).unwrap();
+                };
+                let (applied, ()) = tokio::join!(history_press(&state, redo), edit);
+                assert!(applied);
+                assert_eq!(snippet_at(&state, takes[0].0), 100);
+                if redo && !replace {
+                    assert!(
+                        state.undo().await,
+                        "the completed redo is newer than the move"
+                    );
+                    assert_eq!(snippet_at(&state, takes[0].0), 100);
+                }
+                assert!(state.undo().await, "the move still occupies its own slot");
+                assert_eq!(snippet_at(&state, takes[0].0), 0);
+                if !redo && !replace {
+                    assert!(
+                        state.undo().await,
+                        "failed undo remains below the newer move"
+                    );
+                    assert_note_files(&storage, &takes, &[false, false]);
+                } else {
+                    assert!(
+                        !state.undo().await,
+                        "discarded/replaced history must not reappear"
+                    );
+                }
+                if replace {
+                    assert_note_files(&storage, &takes, &[true, false]);
+                    assert_eq!(state.inner.undo.lock().steps.len(), 1);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_note_publication_never_replaces_the_original_take() {
+        for redo in [false, true] {
+            for fault in [
+                WriteFault::Short,
+                WriteFault::Flush,
+                WriteFault::Rename,
+                WriteFault::Cleanup,
+            ] {
+                let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+                let state = shared.shared();
+                let storage = Arc::new(Failing::default());
+                let takes = note_batch(&state, &storage, 1).await;
+                if redo {
+                    assert!(state.undo().await);
+                }
+                let path = &takes[0].1;
+                let original = storage.read(path).unwrap();
+                let history = state.history_blob().unwrap();
+                let revision = state.inner.note_revision.load(Ordering::Relaxed);
+                let unrelated = path.with_extension("unrelated.editing");
+                storage
+                    .inner
+                    .write(&unrelated, b"unrelated staging bytes")
+                    .unwrap();
+                storage.fault(path, fault);
+                assert!(!history_press(&state, redo).await);
+                assert_eq!(storage.read(path).unwrap(), original);
+                assert_eq!(state.history_blob().unwrap(), history);
+                assert_eq!(state.inner.note_revision.load(Ordering::Relaxed), revision);
+                let before_retry = storage.list(Path::new(DIRECTORY)).unwrap();
+                assert_eq!(
+                    before_retry.len(),
+                    if matches!(fault, WriteFault::Cleanup) {
+                        3
+                    } else {
+                        2
+                    }
+                );
+                let retained: Vec<_> = before_retry
+                    .iter()
+                    .filter(|file| *file != path)
+                    .map(|file| (file.clone(), storage.read(file).unwrap()))
+                    .collect();
+                assert!(history_press(&state, redo).await);
+                assert_note_files(&storage, &takes, &[redo]);
+                assert_eq!(storage.list(Path::new(DIRECTORY)).unwrap(), before_retry);
+                for (file, bytes) in retained {
+                    assert_eq!(
+                        storage.read(&file).unwrap(),
+                        bytes,
+                        "retry overwrote or removed a different staging file"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_and_failed_history_results_reach_the_log_reader() {
+        use tracing::instrument::WithSubscriber as _;
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        let after = crate::logging::since(0).next.saturating_sub(1);
+        async {
+            let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+            let state = shared.shared();
+            let storage = Arc::new(Failing::default());
+            let takes = note_batch(&state, &storage, 2).await;
+            storage.fail_write(&takes[0].1);
+            assert!(
+                state.undo().await,
+                "true means partial progress here, not full completion"
+            );
+            storage.fail_write(&takes[0].1);
+            assert!(!state.undo().await, "this retry made no progress");
+        }
+        .with_subscriber(tracing_subscriber::registry().with(crate::logging::collector()))
+        .await;
+        let logs = crate::logging::since(after);
+        for message in [
+            "Successful changes were kept",
+            "Nothing changed; the step remains",
+        ] {
+            assert!(
+                logs.entries
+                    .iter()
+                    .any(|entry| entry.level == api::LogLevel::Warn
+                        && entry.message.contains(message)
+                        && entry.message.contains("undo")),
+                "batch outcome was not available to the Logs endpoint: {message}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_note_batch_inverts_dependent_changes_in_reverse_completion_order() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let storage = Arc::new(Failing::default());
+        let (snippet, path) = take_on_storage(&state, &[], storage.clone());
+        let first = note(0, 120, 60, 100);
+        let second = note(0, 240, 60, 80);
+        assert!(state.edit_notes(snippet, 0, &[], &[first]).await);
+        let add = state.inner.undo.lock().steps.last().unwrap().clone();
+        assert!(state.edit_notes(snippet, 0, &[first], &[second]).await);
+        let replace = state.inner.undo.lock().steps.last().unwrap().clone();
+        state.restore_history(History {
+            steps: vec![Undo::Batch(vec![add, replace])],
+            at: 1,
+            claim: None,
+        });
+        for _ in 0..2 {
+            assert!(state.undo().await);
+            assert!(midi::open(&*storage, &path).unwrap().notes(480).is_empty());
+            assert!(state.redo().await);
+            assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [second]);
+            let history = state.inner.undo.lock();
+            assert_eq!((history.at, history.steps.len()), (1, 1));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_note_step_defers_its_recording_dependencies_but_not_other_files() {
+        for redo in [false, true] {
+            let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+            let state = shared.shared();
+            let storage = Arc::new(Failing::default());
+            let (snippet, path) = take_on_storage(
+                &state,
+                &[(0, &[0x90, 60, 100]), (120, &[0x80, 60, 0])],
+                storage.clone(),
+            );
+            let original = note(0, 120, 60, 100);
+            let replacement = note(0, 240, 60, 80);
+            assert!(state.edit_notes(snippet, 0, &[original], &[]).await);
+            let remove = state.inner.undo.lock().steps.last().unwrap().clone();
+            assert!(state.edit_notes(snippet, 0, &[], &[replacement]).await);
+            let add = state.inner.undo.lock().steps.last().unwrap().clone();
+            let (other, other_path) = take_on_storage(&state, &[], storage.clone());
+            let independent = note(0, 120, 67, 100);
+            assert!(state.edit_notes(other, 0, &[], &[independent]).await);
+            let other_step = state.inner.undo.lock().steps.last().unwrap().clone();
+            state.restore_history(History {
+                // The dependency crosses a nested batch boundary too.
+                steps: vec![Undo::Batch(vec![
+                    remove,
+                    Undo::Batch(vec![add, other_step]),
+                ])],
+                at: 1,
+                claim: None,
+            });
+            if redo {
+                assert!(state.undo().await);
+            }
+            storage.writes();
+            storage.fail_write(&path);
+            assert!(
+                history_press(&state, redo).await,
+                "the independent file progressed"
+            );
+            let attempted = storage.writes();
+            assert_eq!(
+                attempted.iter().filter(|file| **file == path).count(),
+                1,
+                "a later same-recording step must not invalidate the failed removal"
+            );
+            assert_eq!(
+                attempted.iter().filter(|file| **file == other_path).count(),
+                1
+            );
+            assert_eq!(
+                midi::open(&*storage, &path).unwrap().notes(480),
+                [if redo { original } else { replacement }]
+            );
+            assert_eq!(
+                midi::open(&*storage, &other_path).unwrap().notes(480),
+                if redo { vec![independent] } else { vec![] }
+            );
+            let split = state.history_blob().unwrap();
+            storage.fail_write(&path);
+            assert!(!history_press(&state, redo).await);
+            assert_eq!(storage.writes(), [path.clone()]);
+            assert_eq!(state.history_blob().unwrap(), split);
+            assert!(
+                history_press(&state, redo).await,
+                "the failed removal and deferred dependent step remain applicable"
+            );
+            assert_eq!(storage.writes(), [path.clone(), path.clone()]);
+            assert_eq!(
+                midi::open(&*storage, &path).unwrap().notes(480),
+                [if redo { replacement } else { original }]
+            );
+            assert!(history_press(&state, !redo).await);
+            assert!(history_press(&state, !redo).await);
+            assert_eq!(
+                midi::open(&*storage, &path).unwrap().notes(480),
+                [if redo { original } else { replacement }]
+            );
+            assert_eq!(
+                midi::open(&*storage, &other_path).unwrap().notes(480),
+                if redo { vec![] } else { vec![independent] }
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_published_note_edit_remembers_before_another_note_transaction_runs() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let storage = Arc::new(Failing::default());
+        let (snippet, path) = take_on_storage(&state, &[], storage.clone());
+        state.restore_history(History::default());
+        let first = [note(0, 120, 60, 100)];
+        let second = [note(0, 240, 60, 80)];
+        let entered = tokio::sync::Notify::new();
+        let resume = tokio::sync::Notify::new();
+        let one = state.edit_notes_inner(snippet, 0, &[], &first, Some((&entered, &resume)));
+        let two = async {
+            entered.notified().await;
+            assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), first);
+            assert!(
+                state.inner.note_work.try_lock().is_ok(),
+                "file work has finished"
+            );
+            assert!(
+                state.inner.stepping.try_lock().is_err(),
+                "inverse publication still owns the transaction"
+            );
+            assert!(
+                state.inner.undo.lock().steps.is_empty(),
+                "first inverse is not remembered yet"
+            );
+            let mut edit = std::pin::pin!(state.edit_notes(snippet, 0, &first, &second));
+            std::future::poll_fn(|cx| {
+                assert!(
+                    std::future::Future::poll(edit.as_mut(), cx).is_pending(),
+                    "a later file edit passed an unpublished inverse"
+                );
+                std::task::Poll::Ready(())
+            })
+            .await;
+            state.move_snippet(snippet, 100, None);
+            assert_eq!(
+                snippet_at(&state, snippet),
+                100,
+                "synchronous take edits remain available"
+            );
+            resume.notify_one();
+            edit.await
+        };
+        let (one, two) = tokio::join!(one, two);
+        assert!(one && two);
+        assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), second);
+        assert!(state.undo().await);
+        assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), first);
+        assert!(state.undo().await);
+        assert!(midi::open(&*storage, &path).unwrap().notes(480).is_empty());
+        assert_eq!(snippet_at(&state, snippet), 100);
+        assert!(state.undo().await);
+        assert_eq!(snippet_at(&state, snippet), 0);
+        assert!(!state.undo().await);
+        assert!(state.redo().await);
+        assert!(state.redo().await);
+        assert!(state.redo().await);
+        assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), second);
+    }
+
+    #[tokio::test]
+    async fn empty_history_presses_do_not_publish_or_create_steps() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let before = state.history_blob().unwrap();
+        let revision = state.inner.note_revision.load(Ordering::Relaxed);
+        assert!(!state.undo().await);
+        assert!(!state.redo().await);
+        assert_eq!(state.history_blob().unwrap(), before);
+        assert_eq!(state.inner.note_revision.load(Ordering::Relaxed), revision);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn note_history_completion_preserves_edits_remembered_during_file_work() {
+        for redo in [false, true] {
+            for fail in [false, true] {
+                let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+                let state = shared.shared();
+                let storage = Arc::new(Failing::default());
+                let (snippet, path) = take_on_storage(&state, &[], storage.clone());
+                let added = note(0, 120, 60, 100);
+                assert!(state.edit_notes(snippet, 0, &[], &[added]).await);
+                if redo {
+                    assert!(state.undo().await);
+                }
+                let (entered, resume) = storage.pause_write(&path, fail);
+                let press = async {
+                    if redo {
+                        state.redo().await
+                    } else {
+                        state.undo().await
+                    }
+                };
+                let edit = async {
+                    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                        .await
+                        .expect("file work entered");
+                    state.move_snippet(snippet, 100, None);
+                    resume.send(()).unwrap();
+                };
+                let (applied, ()) = tokio::join!(press, edit);
+                assert_eq!(applied, !fail);
+                assert_eq!(snippet_at(&state, snippet), 100);
+                let sounding = if redo { !fail } else { fail };
+                assert_eq!(
+                    midi::open(&*storage, &path).unwrap().notes(480),
+                    if sounding { vec![added] } else { vec![] }
+                );
+                if redo && !fail {
+                    assert!(
+                        state.undo().await,
+                        "the completed redo is the newest file change"
+                    );
+                    assert_eq!(snippet_at(&state, snippet), 100);
+                    assert!(midi::open(&*storage, &path).unwrap().notes(480).is_empty());
+                }
+                assert!(
+                    state.undo().await,
+                    "newer remembered take move was not overwritten or skipped"
+                );
+                assert_eq!(snippet_at(&state, snippet), 0);
+                if !redo && !fail {
+                    assert!(state.redo().await, "redo the newer move first");
+                    assert_eq!(snippet_at(&state, snippet), 100);
+                    assert!(midi::open(&*storage, &path).unwrap().notes(480).is_empty());
+                    assert!(state.redo().await, "then restore the undone note");
+                    assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [added]);
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_in_flight_note_step_respects_history_clearing_and_depth() {
+        for clear in [false, true] {
+            for fail in [false, true] {
+                let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+                let state = shared.shared();
+                let storage = Arc::new(Failing::default());
+                let (snippet, path) = take_on_storage(&state, &[], storage.clone());
+                let added = note(0, 120, 60, 100);
+                assert!(state.edit_notes(snippet, 0, &[], &[added]).await);
+                let before = state.history_blob().unwrap();
+                let (entered, resume) = storage.pause_write(&path, fail);
+                let edit = async {
+                    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                        .await
+                        .expect("file work entered");
+                    assert_eq!(
+                        state.history_blob().unwrap(),
+                        before,
+                        "claim metadata must not change stored history"
+                    );
+                    if clear {
+                        state.restore_history(History::default());
+                        state.move_snippet(snippet, 100, None);
+                    } else {
+                        for index in 1..=UNDO_DEPTH {
+                            state.move_snippet(snippet, index as u64 * 100, None);
+                        }
+                    }
+                    resume.send(()).unwrap();
+                };
+                let (applied, ()) = tokio::join!(state.undo(), edit);
+                assert_eq!(applied, !fail);
+                {
+                    let history = state.inner.undo.lock();
+                    assert_eq!(history.steps.len(), if clear { 1 } else { UNDO_DEPTH });
+                    assert_eq!(
+                        history.at,
+                        if clear {
+                            1
+                        } else {
+                            UNDO_DEPTH - usize::from(!fail)
+                        }
+                    );
+                    assert!(history.claim.is_none());
+                }
+                assert!(
+                    state.undo().await,
+                    "the latest move survives the in-flight claim"
+                );
+                assert_eq!(
+                    snippet_at(&state, snippet),
+                    if clear {
+                        0
+                    } else {
+                        (UNDO_DEPTH as u64 - 1) * 100
+                    }
+                );
+                assert_eq!(
+                    midi::open(&*storage, &path).unwrap().notes(480),
+                    if fail { vec![added] } else { vec![] }
+                );
+            }
+        }
     }
 
     /// **Two edits of one take in flight at once are two whole rewrites of its
