@@ -63,6 +63,10 @@ const RETURN: &str = "[data-test='tracks-return']";
 /// the whole claim is that the menu is not on the page until it is asked for.
 const SOLO_TAP: &str = "[data-test='solo-tap']";
 const CONFIG_METER: &str = "[data-test='config-meter']";
+
+/// The label that row stands under, which says only what is being set: what
+/// moving the tap does is behind the mark beside it.
+const CONFIG_METER_LABEL: &str = "[data-test='setting-config-meter'] .form-label";
 const TAP_POINTS: &str = ".menu-choice";
 const TAP_POINT_ACTIVE: &str = ".menu-choice.active";
 const TAP_POINT_OTHER: &str = ".menu-choice:not(.active)";
@@ -386,6 +390,8 @@ pub async fn the_edit_window_draws_the_same_tap_button(
         .await?;
     driver.wait_count(CONFIG_METER, 1).await?;
     driver.wait_count(TAP_POINTS, 0).await?;
+
+    driver.wait_texts(CONFIG_METER_LABEL, ["Metering"]).await?;
 
     let before = driver.find_one_by(CONFIG_METER).await?.text().await?;
 
