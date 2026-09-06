@@ -72,13 +72,19 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   outside that brief. Whoever takes it answers for views stored under the old
   shape.
 
-- [ ] **A DCA's carries is summed on the surface, not published by the desk.** *The look at it is dispatched on `seeing-what-landed`; the publishing question is not.*
-  `dca_carries` in `strip.rs` unions the published `carries` of a DCA's targets.
-  Every input to that union is a desk-computed fact, so nothing is being
-  guessed - but it is the one channel whose answer is not published, and a
+- [ ] **A DCA's carries is summed on the browser side, not published by the
+  desk.** `dca_carries` in `strip.rs` unions the published `carries` of a DCA's
+  targets. Every input to that union is a desk-computed fact, so nothing is
+  being guessed - but it is the one channel whose answer is not published, and a
   `DcaUpdatedEvent` field would need a recompute fan-out whenever any target's
   answer or assignment moved. Recorded as a decision, not an oversight.
-  **Consequence to look at**: an unassigned DCA now greys and draws no meter.
+
+  **The consequence has been looked at and is closed.** An unassigned DCA greys
+  and draws no meter, which was checked in a browser on 2026-09-06; the strip
+  keeps its level rather than growing a note readout (`9baf55e9`), the control
+  surface answers from the same `dca_carries` rather than a constant
+  (`98fe3b53`), and the greyed meter says why (`f010d750`). What is left here is
+  only the publishing question.
 
 - [ ] **`./win-build.sh -c` has not run since `PortChannel` gained a field, and
   there is now unverified Windows code behind it.** The WASAPI backend is
@@ -183,15 +189,6 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
-- [ ] **A greyed knob on the control surface still does not say why.** *[`a-stylesheet-that-means-what-it-says`]* **Half of
-  this landed** on 2026-09-06 (`9baf55e9`): `Rotary` gained an optional `title`
-  that displaces its own reading, `Slider` and `Fader` already had one, and
-  `strip.rs` passes a reason at every site it greys - the trim and balance knobs,
-  the fader, and the readouts. **What is left is `control.rs`**, where
-  `meters`'s `dim` greys on `!target.signal()` and the `<Rotary>` beside it
-  passes `disabled` with no `title`, so a pale knob on a control surface is the
-  one place the reason is still missing. The prop exists; this is the call site.
-
 - [ ] **The plugin chain needs a floor.** Answered by the user 2026-09-06: a
   short panel should keep the rail and let the strip scroll, rather than the
   chain giving up its space until there is no drop target left. `fader-short.png`
@@ -204,16 +201,33 @@ where meaning lives; one idea is drawn one way in both places it appears.
   kinds, and that baseline is what a person scans horizontally across a mixer.
   So this is a floor, not a removal.
 
-- [ ] **A type token still means three sizes.** *[`a-stylesheet-that-means-what-it-says`]* Most of the geometry item
-  landed 2026-09-05 (`4af3dbb3`) - the ticks are `$hint-color`, the two
-  spellings of a 1px edge are one `ring`, `.btn` is off the padding scale, and
-  `.entity-cell` and `.entity-input` are the same size, so a cell no longer
-  jumps when you click into it. **Its first bullet was a false premise and was
-  undone 2026-09-06 (`95f3bdf6`)** - see *Not a work item*. **What is left is
-  the scale itself**: the eight-step em scale sits on three px bases now that
-  `$font-size-detail` is gone, so `$text-sm` is still a menu size, a matrix size
-  and a strip size rather than one size. `$text-note` and `$text-row` are 6%
-  apart and both appear inside one `menu`. Measured, not claimed.
+- [ ] **`$text-base` is the token that means several sizes, and it is the one
+  whose name says it does not.** Measured 2026-09-06, and **the item this
+  replaces was wrong on two of its three claims**: the scale sits on *two* px
+  bases, not three (18px for `body`/`menu`/`help-body`, 12px for
+  `strip`/`.matrix`/`.rotary`/`.form-help-bubble`), and `$text-note` and
+  `$text-row` never appear inside one `menu` - `$text-note`'s five uses are none
+  of them in a menu. `$text-sm` meaning a menu size and a strip size is two
+  sizes and is the documented design working.
+
+  What is real: **the list of sizing containers is short by at least three.**
+  `.filter-bar`, `.plugin-editor` (both `$text-detail`) and `menu-item`
+  (`$text-row`) each set a size and contain further sized rules, so `$text-base`
+  resolves to 18px, 12px, 14.4px or 16.2px depending on where it is written.
+  Two consequences found with it: **`.matrix-filter-name` is a no-op** - it
+  writes `$text-base`, which is `1em`, inside `.filter-bar` with nothing between
+  them that sets a size - and **`menu-hint` writes `$text-row` inside
+  `menu-item`, which also writes `$text-row`**, compounding to 0.81 of the menu.
+  Legal under the rule as written, and still a place where reading the rule does
+  not tell you the size.
+
+  **The candidate change, not taken**: drop `$text-note`. It sits 6% from
+  `$text-detail` and 6% from `$text-row` where every other adjacent pair is 12%
+  or more apart, and it never shares a container with either - so it names a
+  difference nothing on the page can show. Its five rules go to `$text-detail`,
+  except `.window-title` which reads as a title and wants `$text-row`. That
+  takes the scale to seven steps and **needs an `AGENTS.md` edit, so it is the
+  user's call rather than a worker's.**
 
 - [ ] **A red-green eye loses a fact about signal flow.** Pre-fader against
   post-fader is `$danger` against `$success` **and nothing else** - no glyph, no
@@ -224,21 +238,6 @@ where meaning lives; one idea is drawn one way in both places it appears.
   carries the value. **Leave the matrix's connected/off/impossible alone** - that
   one is carried by glyph shape and survives intact.
 
-- [ ] **"Off" and "impossible" differ by 3% opacity** *[`a-stylesheet-that-means-what-it-says`]*, on the two states a person
-  scans a routing row for. `.link-toggle.off icon` is 0.15 against
-  `.matrix-void icon` 0.12, and both are effectively invisible. Raise "off" to
-  something legible and give "impossible" a different treatment rather than a
-  fainter version of the same one. `routing-effect.png`,
-  `matrix-device-voids.png`.
-
-- [ ] **Nine raw `rgba($dark-color, ...)` where every neighbour uses the theme.** *[`a-stylesheet-that-means-what-it-says`]*
-  **The plot half landed** on 2026-09-06 (`19894083`): `$plot-background-color`
-  is `var(--sunken-deep-color)` now and the five plot surfaces follow the theme
-  with it. What was filed as six raw alphas is **nine**, and they sit where the
-  rules around them use `theme.lift`/`sink`: `_plugins.scss:197`,
-  `_surface.scss:173`, and six in `_tracks.scss` (433, 459, 460, 540, 544, 602,
-  603). They read in light and wash out in dark.
-
 - [ ] **Motion disagrees with itself, and one cue animates to nothing.**
   `@keyframes control-learning` takes its 1px outline to `transparent` at 50%, so
   **for half of every cycle nothing says the desk is waiting for you** -
@@ -247,27 +246,46 @@ where meaning lives; one idea is drawn one way in both places it appears.
   1.4s ease-in-out, `toolbar-solo-blink` is 1s `steps(1, end)`, a hard flash and
   the loudest motion on the desk.
 
-- [ ] **One idea, drawn twice or more.** *[`a-stylesheet-that-means-what-it-says`]* Each is small; together they are why the
-  surface does not read as one system.
-  - **Four "drop here" recipes**: `@mixin drop-target`,
-    `.window-dock-drop-region`, `.window-joining`, `.tab.tab-ghost` - and the
-    dock one covers a quarter of the screen.
-  - **Three green/amber/red triads**: `$success/$warning/$danger`, `$plot-*`,
-    `$meter-*`. They roughly agree in dark and diverge badly in light, where one
-    "clear" state is drawn `#2b7526` in one place and `#87e475` in another.
-  - **Three swatches**: 0.85em circle, 0.75em square, 6px square.
-  - **Two tabs in one window**: `.window-tabs > .tab` explicitly undoes `.tab`'s
-    ring and replaces its active wash with plain `$raised-color`.
-  - `.bus-token` is `$warning-color` while `$bus-color` exists and is what
-    `block.sources` uses, so **a bus reads as a warning in the DCA editor and as
-    itself in the strip**.
-  - `.help-hit` and `.help-hit-current` are `$warning-color`, which in light is
-    near-identical in value to `$solo-color` - **the manual's search highlight
-    reads as the solo treatment**.
-  - `@include reading` dresses `input.transport-clock`, which is editable, the
-    same as four readouts that are not.
-  - `block.solo` and `block.solo-safe` share one `block-variant($solo-color)` for
-    two different states.
+- [ ] **One idea, drawn twice or more - what is left after the three that were
+  unambiguous.** `.bus-token`, the manual's search highlight and the four "drop
+  here" recipes landed 2026-09-06 (`31d7593b`). Each of the five below was
+  measured and left with a reason, so **none is a straight defect and each wants
+  a decision rather than a sweep**:
+
+  - **The three triads are two.** `$plot-success/warning/danger` were already
+    collapsed by `19894083`, so the item's own example is gone. What is left is
+    `$meter-under/warn/over` - fixed hex, no theme - and that looks deliberate:
+    a meter segment is a lamp read against an unlit ground, and `$success-color`
+    in light is `#2b7526`, which on a lit meter would read as unlit. **The
+    recommendation is to move them into `_theme.scss` with the same value in
+    both themes**, so the file says they are theme-independent on purpose rather
+    than leaving them looking like an oversight beside `$meter-unlit-color`,
+    which is a theme token.
+  - **The two tabs are one class doing two jobs.** `.tab` outside
+    `.window-tabs` has exactly one user: the settings page's section picker, an
+    `aria-haspopup="menu"` dropdown button with a chevron. So the overrides
+    exist to undo button dressing on a draggable tab, and unifying the drawing
+    would make the picker look draggable or the tabs look like buttons. **The
+    real fix is for the settings picker to stop wearing `tab`**, which is a
+    `.rs` rename plus a `classes.rs` allowance and bigger than a stylesheet
+    item.
+  - **The three swatches are two ideas at three sizes.** `.swatch` marks an
+    entity's identity colour; `.dsp-legend-swatch` and `.rta-swatch` both mark a
+    series in a plot and are one idea at two sizes, one of them a fixed pixel
+    beside text that scales. **Collapse the two plot legends onto one em size
+    and leave `.swatch` alone** - folding the port dot in would change the
+    desk's identity marker everywhere.
+  - **`@include reading` on `input.transport-clock` - the premise does not
+    hold.** `strip > column > readout` wears the same plate and *is* typeable,
+    through the context-menu door `AGENTS.md` settles under *A reading you can
+    type into*. So the plate means "a reading" and whether one is typeable is
+    answered by the pointer. What is actually missing is that **nothing says a
+    reading is typeable before you try**, which is a question for the user.
+  - **`block.solo` and `block.solo-safe` already differ by shape** - an S
+    against a lock - which is the argument used to leave the matrix's
+    connected/off/impossible alone. `block.solo-safe` only ever appears on a
+    control surface, never on a strip, so the two are never seen side by side.
+    **Leave it.**
 
 - [ ] **Two places where a long name starves what the page is for.**
   `.data-table`'s key column is `auto` and unbounded, so one long window id
@@ -277,15 +295,22 @@ where meaning lives; one idea is drawn one way in both places it appears.
   "B…" over a one-strip group with 800px of empty mixer beside it**. That one is
   not the rig: the window is 1265px wide.
 
-- [ ] **Six raw pixel grip sizes in `_tracks.scss`** *[`a-stylesheet-that-means-what-it-says`]* - 4, 6, 6, 7, 8, 8 - none
-  off `$padding-*`. `AGENTS.md`'s *a value off the scale is a bug* is written
-  about `gap`, and these are **hit targets**, where the argument is stronger.
-
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
+
+- **Three raw pixels left in `_tracks.scss`** - `.tracks-ghost-at`'s
+  `left: 3px`, `.piano-stem`'s `width: 5px`, and `--editor-velocity: 48px`.
+  None is a hit target, so none is covered by the grip argument that took the
+  other six onto the scale 2026-09-06. Recorded so the next reader knows they
+  were seen and passed over.
+
+- **Three raw `rgba($light-color, ...)` remain**, and two of them are right.
+  `_plugins.scss:203` and `:210` are `.eq-handle.off`/`.selected`, which sit on
+  `$scrim-color` - a deliberately always-dark token - so `$light-color` is
+  correct there. `_rta.scss:190` was not chased.
 
 - **A DCA riding only MIDI channels draws a note readout fed by nothing.**
   `strip::Look`'s `notes_only` is `carries.events && !audio`, true for a DCA

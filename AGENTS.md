@@ -1866,9 +1866,21 @@ Two things to get right when adding one:
   overriding it needs `$text-base` to mean "the base", not `1.5em` to mean "undo
   the 0.7".
 - **A leaf whose container is not the base picks the step that lands nearest
-  against that container**, so it keeps its size rather than compounding down:
-  `.matrix-filter-name` is `$text-note` of `.matrix`'s 14px, which is 12px, not
-  `$text-sm`, which would land it at 10px.
+  against that container**, so it keeps its size rather than compounding down.
+  **The worked example that used to sit here was stale on all three of its
+  counts and was removed 2026-09-06**: it said `.matrix-filter-name` is
+  `$text-note` of `.matrix`'s 14px, and in fact the rule writes `$text-base`,
+  `.matrix` is `$font-size-sm` at 12px, and `.matrix-filter-name` is not inside
+  `.matrix` at all - it is inside `.filter-bar`, whose `$text-detail` is where
+  the 14.4px it actually resolves to comes from. Measure the container before
+  picking the step; do not take a number off this page.
+
+  **The trap the rule does not name**: a container that sets a size and holds
+  further sized rules is itself a base, and there are more of those than the
+  seven listed above - `.filter-bar`, `.plugin-editor` and `menu-item` among
+  them. So `$text-base`, whose name asserts it is *the* base, resolves to four
+  different sizes depending on where it is written. Writing it inside such a
+  container is a no-op, which is what `.matrix-filter-name` now is.
 
 ### Sends and Feeds, and the word that changed direction
 
