@@ -24,8 +24,9 @@ The add button's MIDI choice is a shortcut to that setup.
 
 Audio controls become available when audio reaches the channel. When only
 notes arrive, the fader and audio controls are greyed and the MIDI meter
-shows the activity. A channel with audio channels can host effects, including
-a synthesizer that turns incoming notes into audio.
+shows the activity. A channel with audio channels can host audio effects.
+To turn incoming notes into audio, route the channel's MIDI into a bus with
+a synthesizer in its effects chain; channel effects do not receive MIDI.
 
 Enable the **Virtual Instrument** in Settings, then connect its MIDI output
 to any channel with MIDI support in Routing. Clicking or typing notes in the
