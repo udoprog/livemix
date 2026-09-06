@@ -1717,7 +1717,7 @@ pub struct ClearMidiMonitorResponse {
 pub struct MidiMonitorResponse {
     pub events: Vec<MidiEvent>,
     pub sources: Vec<MidiSource>,
-    pub missed: u64,
+    pub missed: bool,
     pub next: u64,
     pub now: u64,
 }

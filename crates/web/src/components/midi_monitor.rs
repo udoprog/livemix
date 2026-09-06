@@ -32,6 +32,148 @@ const POLL_MS: i32 = 100;
 /// How many messages this window keeps.
 const KEEP_EVENTS: usize = 2_000;
 
+#[derive(Default)]
+struct History {
+    devices: VecDeque<api::MidiEvent>,
+    buses: VecDeque<api::MidiEvent>,
+    epoch: u64,
+    request: u64,
+    pending: Option<(u64, u64)>,
+    replace: bool,
+}
+
+impl History {
+    fn request(&mut self) -> Option<(u64, u64)> {
+        if self.pending.is_some() {
+            return None;
+        }
+        self.request = self.request.wrapping_add(1);
+        let request = (self.request, self.epoch);
+        self.pending = Some(request);
+        Some(request)
+    }
+
+    fn finish(&mut self, request: (u64, u64)) -> bool {
+        if self.pending != Some(request) {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
+
+    fn reconnect(&mut self) {
+        self.invalidate();
+        self.pending = None;
+        // A bulk state refresh cannot tell us which buses disappeared while
+        // offline. Replace from an authoritative history snapshot instead.
+        self.replace = true;
+    }
+
+    fn request_after(&self, after: u64) -> u64 {
+        if self.replace { 0 } else { after }
+    }
+
+    fn begin_response(&mut self, next: u64, after: &mut u64) -> bool {
+        if !self.replace && next > *after {
+            return false;
+        }
+        self.clear();
+        *after = 0;
+        true
+    }
+
+    fn admit(
+        &self,
+        epoch: u64,
+        response: api::MidiMonitorResponse,
+    ) -> Option<api::MidiMonitorResponse> {
+        (epoch == self.epoch).then_some(response)
+    }
+
+    fn invalidate(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    fn buses_changed(
+        &mut self,
+        change: Change<api::BusId>,
+        live: impl Fn(api::BusId) -> bool,
+        sources: &mut Vec<api::MidiSource>,
+    ) {
+        let Change::One(id) = change else {
+            return;
+        };
+        if live(id) {
+            return;
+        }
+        // One bounded epoch invalidates every response captured before an
+        // explicit deletion; bulk initial state is not evidence of retirement.
+        self.invalidate();
+        let subject = api::MidiSubject::Bus { id };
+        self.retain(|event| event.subject != subject);
+        sources.retain(|source| source.subject != subject);
+    }
+
+    fn push(&mut self, event: api::MidiEvent) {
+        let events = if matches!(event.subject, api::MidiSubject::Bus { .. }) {
+            &mut self.buses
+        } else {
+            &mut self.devices
+        };
+        if events.len() >= KEEP_EVENTS {
+            events.pop_front();
+        }
+        events.push_back(event);
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &api::MidiEvent> {
+        self.devices.iter().chain(&self.buses)
+    }
+
+    fn shown(&self, only: Option<api::MidiSubject>) -> Vec<&api::MidiEvent> {
+        let mut shown = self
+            .iter()
+            .filter(|event| only.is_none_or(|subject| subject == event.subject))
+            .collect::<Vec<_>>();
+        shown.sort_by_key(|event| event.seq);
+        shown
+    }
+
+    fn take(&mut self, after: &mut u64, next: u64, events: Vec<api::MidiEvent>) -> bool {
+        let mut moved = false;
+        for event in events {
+            if event.seq <= *after {
+                continue;
+            }
+            *after = event.seq;
+            self.push(event);
+            moved = true;
+        }
+        *after = (*after).max(next.saturating_sub(1));
+        moved
+    }
+
+    fn len(&self) -> usize {
+        self.devices.len().saturating_add(self.buses.len())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.devices.is_empty() && self.buses.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.invalidate();
+        self.replace = false;
+        self.devices.clear();
+        self.buses.clear();
+    }
+
+    fn retain(&mut self, keep: impl Fn(&api::MidiEvent) -> bool) {
+        self.devices.retain(&keep);
+        self.buses.retain(keep);
+    }
+}
+
 /// How close to the bottom still counts as being at the bottom, in pixels. The
 /// log window's own, and for the reason stated there: a browser's scroll
 /// arithmetic is fractional.
@@ -44,7 +186,8 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
     Poll,
-    Arrived(api::MidiMonitorResponse),
+    Arrived((u64, u64), api::MidiMonitorResponse),
+    BusesChanged(Change<api::BusId>),
     Reconnected,
     Only(Option<api::MidiSubject>),
     Clear,
@@ -78,12 +221,13 @@ pub(crate) struct MidiMonitor {
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _connection: Listener<()>,
     _ports: Listener<Change<api::PortId>>,
+    _buses: Listener<Change<api::BusId>>,
     _graph: Listener<()>,
     _config: Listener<Change<api::ConfigKey>>,
-    events: VecDeque<api::MidiEvent>,
+    events: History,
     sources: Vec<api::MidiSource>,
     after: u64,
-    missed: u64,
+    missed: bool,
     now: u64,
     only: Option<api::MidiSubject>,
     follow: bool,
@@ -109,6 +253,7 @@ impl Component for MidiMonitor {
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
 
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
+        let _buses = global.on_buses(ctx.link().callback(Msg::BusesChanged));
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
 
         let _config =
@@ -139,12 +284,13 @@ impl Component for MidiMonitor {
             _open_windows_handle,
             _connection,
             _ports,
+            _buses,
             _graph,
             _config,
-            events: VecDeque::new(),
+            events: History::default(),
             sources: Vec::new(),
             after: 0,
-            missed: 0,
+            missed: false,
             now: 0,
             only: ctx.props().only,
             follow: true,
@@ -174,20 +320,31 @@ impl Component for MidiMonitor {
                 true
             }
             Msg::Poll => {
-                if !self.ticker.claim() {
+                let Some(request) = self.events.request() else {
                     return false;
-                }
+                };
 
-                self.global
-                    .midi_monitor(self.after, ctx.link().callback(Msg::Arrived));
+                self.global.midi_monitor(
+                    self.events.request_after(self.after),
+                    ctx.link()
+                        .callback(move |response| Msg::Arrived(request, response)),
+                );
                 false
             }
-            Msg::Arrived(response) => {
-                self.ticker.release();
+            Msg::Arrived(request, response) => {
+                if !self.events.finish(request) {
+                    return false;
+                }
+                let Some(response) = self.events.admit(request.1, response) else {
+                    // Keep the cursor unchanged: the replacement poll can
+                    // still recover device lines from the rejected response.
+                    ctx.link().send_message(Msg::Poll);
+                    return false;
+                };
                 self.take(response)
             }
             Msg::Reconnected => {
-                self.ticker.release();
+                self.events.reconnect();
                 ctx.link().send_message(Msg::Poll);
                 false
             }
@@ -218,8 +375,8 @@ impl Component for MidiMonitor {
             Msg::Cleared(response) => {
                 self.events.clear();
 
-                self.after = response.next;
-                self.missed = 0;
+                self.after = response.next.saturating_sub(1);
+                self.missed = false;
                 self.scroll = self.follow;
                 true
             }
@@ -270,6 +427,12 @@ impl Component for MidiMonitor {
                 self.follow = follow;
                 true
             }
+            Msg::BusesChanged(change) => {
+                let buses = self.global.buses().borrow();
+                self.events
+                    .buses_changed(change, |id| buses.get(&id).is_some(), &mut self.sources);
+                true
+            }
             Msg::Changed => true,
             Msg::Ignore => false,
         }
@@ -310,11 +473,7 @@ impl Component for MidiMonitor {
             .map(|source| self.source(ctx, source, now, named))
             .collect::<Html>();
 
-        let shown = self
-            .events
-            .iter()
-            .filter(|event| self.only.is_none_or(|only| event.subject == only))
-            .collect::<Vec<_>>();
+        let shown = self.events.shown(self.only);
 
         let count = self.l10n.msg(
             "midi-monitor-count",
@@ -324,13 +483,10 @@ impl Component for MidiMonitor {
             ]),
         );
 
-        let missed = (self.missed > 0).then(|| {
+        let missed = self.missed.then(|| {
             html! {
                 <span class="form-hint" data-test="midi-monitor-missed">
-                    {self.l10n.msg(
-                        "midi-monitor-missed",
-                        &args([("missed", self.missed.to_string())]),
-                    )}
+                    {self.l10n.text("midi-monitor-missed")}
                 </span>
             }
         });
@@ -482,13 +638,12 @@ impl Component for MidiMonitor {
 impl MidiMonitor {
     /// Take what the server answered with.
     fn take(&mut self, response: api::MidiMonitorResponse) -> bool {
-        if response.next < self.after {
-            self.events.clear();
-            self.after = 0;
-            self.missed = 0;
+        let reset = self.events.begin_response(response.next, &mut self.after);
+        if reset {
+            self.missed = false;
         }
 
-        let mut moved = response.missed != self.missed;
+        let mut moved = reset || response.missed != self.missed;
         self.missed = response.missed;
 
         if self.now != response.now {
@@ -510,20 +665,9 @@ impl MidiMonitor {
             moved = true;
         }
 
-        for event in response.events {
-            if event.seq <= self.after {
-                continue;
-            }
-
-            self.after = event.seq;
-
-            while self.events.len() >= KEEP_EVENTS {
-                self.events.pop_front();
-            }
-
-            self.events.push_back(event);
-            moved = true;
-        }
+        moved |= self
+            .events
+            .take(&mut self.after, response.next, response.events);
 
         if moved && self.follow {
             self.scroll = true;
@@ -1222,4 +1366,225 @@ fn clock(at: u64) -> String {
         date.get_seconds(),
         date.get_milliseconds(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{History, KEEP_EVENTS};
+    use crate::state::Change;
+    use api::{BusId, MidiEvent, MidiMonitorResponse, MidiSource, MidiSubject, PortId};
+
+    fn event(seq: u64, bus: bool) -> MidiEvent {
+        MidiEvent {
+            seq,
+            at: seq,
+            subject: if bus {
+                MidiSubject::Bus { id: BusId::new(1) }
+            } else {
+                MidiSubject::Port { id: PortId::new(1) }
+            },
+            port: if bus { PortId::EMPTY } else { PortId::new(1) },
+            data: vec![0xf8],
+            len: 1,
+        }
+    }
+
+    #[test]
+    fn independent_window_histories_remain_bounded_and_chronological() {
+        let mut history = History::default();
+        history.push(event(1, false));
+        for seq in 2..KEEP_EVENTS as u64 + 4 {
+            history.push(event(seq, true));
+        }
+        assert_eq!(history.len(), KEEP_EVENTS + 1);
+        assert_eq!(history.shown(None)[0].seq, 1);
+        for seq in KEEP_EVENTS as u64 + 4..KEEP_EVENTS as u64 * 2 + 4 {
+            history.push(event(seq, false));
+        }
+        assert_eq!(history.len(), KEEP_EVENTS * 2);
+        let shown = history.shown(None);
+        assert!(shown.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+        assert_eq!(
+            history
+                .shown(Some(MidiSubject::Bus { id: BusId::new(1) }))
+                .len(),
+            KEEP_EVENTS
+        );
+        history.retain(|event| !matches!(event.subject, MidiSubject::Bus { .. }));
+        assert_eq!(history.len(), KEEP_EVENTS);
+        assert!(
+            history
+                .shown(None)
+                .iter()
+                .all(|event| event.port == PortId::new(1))
+        );
+        history.clear();
+        assert!(history.is_empty());
+    }
+
+    #[test]
+    fn polling_advances_past_retired_holes_without_duplicating_lines() {
+        let mut history = History::default();
+        let mut after = 0;
+        assert!(history.take(&mut after, 4, vec![event(1, false), event(3, true)]));
+        assert_eq!(after, 3);
+        assert!(!history.take(&mut after, 5, Vec::new()));
+        assert_eq!(after, 4);
+        assert!(history.take(&mut after, 6, vec![event(3, true), event(5, false)]));
+        assert_eq!(history.len(), 3);
+        assert_eq!(after, 5);
+        history.clear();
+        let next = 6u64;
+        after = next.saturating_sub(1);
+        assert!(history.take(&mut after, 7, vec![event(6, true)]));
+        assert_eq!(
+            history.shown(None)[0].seq,
+            6,
+            "clear must not skip the first new line"
+        );
+    }
+
+    #[test]
+    fn a_delayed_response_cannot_restore_a_retired_bus_or_skip_device_replay() {
+        let mut history = History::default();
+        history.push(event(1, false));
+        history.push(event(2, true));
+        let source = |bus| MidiSource {
+            subject: event(0, bus).subject,
+            label: String::new(),
+            count: 1,
+            at: 0,
+            state: Vec::new(),
+        };
+        let mut sources = vec![source(false), source(true)];
+        let mut after = 2;
+        let request = history.request().expect("initial poll");
+        let requested = request.1;
+        let delayed = MidiMonitorResponse {
+            events: vec![event(3, false), event(4, true)],
+            sources: sources.clone(),
+            next: 5,
+            ..Default::default()
+        };
+        history.buses_changed(Change::All, |_| false, &mut sources);
+        assert_eq!(
+            history.epoch, requested,
+            "initial bulk state is not deletion"
+        );
+        history.buses_changed(Change::One(BusId::new(1)), |_| true, &mut sources);
+        assert_eq!(history.epoch, requested, "a live row is not deletion");
+        history.buses_changed(Change::One(BusId::new(1)), |_| false, &mut sources);
+        assert_eq!(history.len(), 1);
+        assert_eq!(sources, [source(false)]);
+        assert!(history.finish(request), "stale owner releases its own slot");
+        assert!(history.admit(requested, delayed).is_none());
+        assert_eq!(
+            after, 2,
+            "rejection must not consume the unseen device line"
+        );
+        let retry = history.request().expect("rejected response can repoll");
+        assert!(history.finish(retry));
+        let replay = history
+            .admit(
+                retry.1,
+                MidiMonitorResponse {
+                    events: vec![event(3, false)],
+                    sources: vec![source(false)],
+                    next: 5,
+                    ..Default::default()
+                },
+            )
+            .expect("fresh response");
+        assert!(
+            !replay.missed,
+            "intentional retirement creates no gap warning"
+        );
+        sources = replay.sources;
+        history.take(&mut after, replay.next, replay.events);
+        assert_eq!(
+            history
+                .shown(None)
+                .iter()
+                .map(|event| event.seq)
+                .collect::<Vec<_>>(),
+            [1, 3]
+        );
+        assert_eq!(sources, [source(false)]);
+        assert_eq!(after, 4, "the retired bus's hole is acknowledged");
+        let before_clear = history.epoch;
+        history.clear();
+        assert!(
+            history
+                .admit(before_clear, MidiMonitorResponse::default())
+                .is_none()
+        );
+        assert!(history.is_empty());
+    }
+
+    #[test]
+    fn reconnect_replaces_offline_retirements_without_releasing_a_newer_poll() {
+        let mut history = History::default();
+        let mut after = 0;
+        history.take(&mut after, 3, vec![event(1, false), event(2, true)]);
+        let old = history.request().expect("poll before disconnect");
+        history.reconnect();
+        assert_eq!(history.request_after(after), 0);
+        assert_eq!(history.len(), 2, "retain display until snapshot admission");
+        let fresh = history.request().expect("replacement poll");
+
+        // An old callback arriving while the replacement is outstanding must
+        // not unlock it, allowing a second same-epoch snapshot to race it.
+        assert!(!history.finish(old));
+        assert!(history.request().is_none());
+        assert_eq!(history.pending, Some(fresh));
+
+        let response = MidiMonitorResponse {
+            events: vec![event(1, false), event(3, false), event(4, false)],
+            sources: vec![MidiSource {
+                subject: event(0, false).subject,
+                label: String::new(),
+                count: 3,
+                at: 4,
+                state: Vec::new(),
+            }],
+            next: 5,
+            ..Default::default()
+        };
+        assert!(
+            response.next > after,
+            "same server has kept receiving traffic"
+        );
+        assert!(history.finish(fresh));
+        let response = history.admit(fresh.1, response).expect("fresh snapshot");
+        assert!(!response.missed, "retirement is not an eviction");
+        assert!(history.begin_response(response.next, &mut after));
+        assert!(history.is_empty());
+        history.take(&mut after, response.next, response.events);
+        assert_eq!(
+            history
+                .shown(None)
+                .iter()
+                .map(|event| event.seq)
+                .collect::<Vec<_>>(),
+            [1, 3, 4],
+            "older device history is replayed once, removed bus history is gone"
+        );
+        assert_eq!(response.sources.len(), 1);
+        assert!(matches!(
+            response.sources[0].subject,
+            MidiSubject::Port { .. }
+        ));
+        assert_eq!(after, 4);
+        assert_eq!(history.request_after(after), 4);
+
+        let following = history.request().expect("incremental poll");
+        assert!(!history.finish(old));
+        assert!(!history.finish(fresh), "duplicate callback is not an owner");
+        assert!(history.request().is_none());
+        assert!(history.finish(following));
+        assert!(!history.begin_response(6, &mut after));
+        history.take(&mut after, 6, vec![event(5, false)]);
+        assert_eq!(history.len(), 4);
+        assert_eq!(after, 5);
+    }
 }

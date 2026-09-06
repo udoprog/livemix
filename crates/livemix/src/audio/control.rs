@@ -1385,6 +1385,58 @@ mod tests {
     const WINDOW: usize = 800;
 
     #[test]
+    fn watched_bus_publication_cannot_evict_device_history_or_revive_a_removed_bus() {
+        let shared = crate::shared::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let bus = *state.buses().lock().keys().next().expect("default bus");
+        let (_, device) =
+            crate::shared::midi_testing::deaf_controller(&state, api::MidiProtocol::Raw);
+        state.on_midi_message(device, &[0xb0, 7, 64]);
+        let mut rig = Rig::builder()
+            .duration(64)
+            .midi_input()
+            .bus(Kind::Mono)
+            .route(0, 0)
+            .build();
+        rig.mixer.buses[0].id = bus;
+        rig.mixer.watch_buses(&[bus]);
+        let mut feedback = super::Feedback::default();
+        let clock: &[u8] = &[0xf8];
+        rig.feed_midi(0, &vec![(0, clock); 1024]);
+        for _ in 0..3 {
+            rig.cycle().expect("bus event merge");
+            super::deliver_controllers(&mut feedback, &mut rig.mixer, &state);
+        }
+        let answer = state.midi_monitor(0);
+        assert!(answer.missed);
+        assert_eq!(answer.events.first().map(|event| event.port), Some(device));
+        assert_eq!(answer.events.len(), 2001);
+        let bus_source = answer
+            .sources
+            .iter()
+            .find(|source| source.subject == api::MidiSubject::Bus { id: bus })
+            .unwrap();
+        assert_eq!(bus_source.count, 3072);
+        super::deliver_controllers(&mut feedback, &mut rig.mixer, &state);
+        assert_eq!(
+            state.midi_monitor(0).next,
+            answer.next,
+            "one cycle was published twice"
+        );
+        state.remove_bus(bus);
+        // The old backend watch can outlive the authoritative removal until
+        // its next reconcile; that delayed publication must be rejected.
+        rig.cycle().expect("old backend snapshot");
+        super::deliver_controllers(&mut feedback, &mut rig.mixer, &state);
+        let retired = state.midi_monitor(answer.next - 1);
+        assert!(retired.events.is_empty());
+        assert!(!retired.missed);
+        assert_eq!(retired.next, answer.next);
+        assert_eq!(retired.sources.len(), 1);
+        assert_eq!(state.midi_monitor(0).events.len(), 1);
+    }
+
+    #[test]
     fn recreated_midi_suffixes_do_not_inherit_an_earlier_panic() {
         use crate::mixer::PortIndex;
         use api::{Direction, PortId};

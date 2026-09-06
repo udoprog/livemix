@@ -7,15 +7,16 @@ use api::{MidiControl, MidiMessage, MidiSubject, PortId, ValueExt};
 
 use super::SharedState;
 
-/// How many messages are kept.
+/// How many messages are kept per history, so bus bursts cannot evict devices.
 const KEEP_EVENTS: usize = 2_000;
 
 /// What has been heard, and what is being heard.
 #[derive(Default)]
 pub(crate) struct Monitor {
     events: VecDeque<api::MidiEvent>,
+    bus_events: VecDeque<api::MidiEvent>,
     next: u64,
-    oldest: u64,
+    evicted: u64,
     sources: HashMap<MidiSubject, Source>,
 }
 
@@ -25,7 +26,6 @@ impl Monitor {
     pub(super) fn new() -> Self {
         Self {
             next: 1,
-            oldest: 1,
             ..Self::default()
         }
     }
@@ -56,28 +56,24 @@ struct Held {
     at: u64,
 }
 
-impl SharedState<'_> {
-    /// Write down one message on its way past.
-    pub(crate) fn note_midi(&self, subject: MidiSubject, port: PortId, data: &[u8]) {
-        if !self.midi_logging() {
-            return;
-        }
-
+impl Monitor {
+    fn note(&mut self, subject: MidiSubject, port: PortId, data: &[u8]) {
         let at = now_ms();
-        let mut monitor = self.inner_monitor().lock();
+        let seq = self.next;
+        self.next = seq.wrapping_add(1);
+        let events = match subject {
+            MidiSubject::Bus { .. } => &mut self.bus_events,
+            _ => &mut self.events,
+        };
 
-        let seq = monitor.next;
-        monitor.next = seq.wrapping_add(1);
-
-        while monitor.events.len() >= KEEP_EVENTS {
-            let Some(dropped) = monitor.events.pop_front() else {
+        while events.len() >= KEEP_EVENTS {
+            let Some(dropped) = events.pop_front() else {
                 break;
             };
-
-            monitor.oldest = dropped.seq.saturating_add(1);
+            self.evicted = self.evicted.max(dropped.seq);
         }
 
-        monitor.events.push_back(api::MidiEvent {
+        events.push_back(api::MidiEvent {
             seq,
             at,
             subject,
@@ -90,7 +86,7 @@ impl SharedState<'_> {
             len: data.len() as u32,
         });
 
-        let source = monitor.sources.entry(subject).or_default();
+        let source = self.sources.entry(subject).or_default();
         source.count = source.count.saturating_add(1);
         source.at = at;
 
@@ -109,6 +105,27 @@ impl SharedState<'_> {
                     at,
                 },
             );
+        }
+    }
+}
+
+impl SharedState<'_> {
+    /// Write down one message on its way past.
+    pub(crate) fn note_midi(&self, subject: MidiSubject, port: PortId, data: &[u8]) {
+        if !self.midi_logging() {
+            return;
+        }
+
+        if let MidiSubject::Bus { id } = subject {
+            // Removal uses this same order. A late backend drain cannot put a
+            // deleted bus back into the history after its subject was retired.
+            let buses = self.buses().lock();
+            if !buses.contains_key(&id) {
+                return;
+            }
+            self.inner_monitor().lock().note(subject, port, data);
+        } else {
+            self.inner_monitor().lock().note(subject, port, data);
         }
     }
 
@@ -140,19 +157,29 @@ impl SharedState<'_> {
             return;
         }
 
-        for source in monitor.sources.values_mut() {
-            source.state.retain(|_, held| held.port != port);
+        for (subject, source) in &mut monitor.sources {
+            if !matches!(subject, MidiSubject::Bus { .. }) {
+                source.state.retain(|_, held| held.port != port);
+            }
         }
 
         let heard = monitor
             .events
             .iter()
+            .chain(&monitor.bus_events)
             .map(|event| event.subject)
             .collect::<std::collections::HashSet<_>>();
 
         monitor
             .sources
             .retain(|subject, source| !source.state.is_empty() || heard.contains(subject));
+    }
+
+    pub(crate) fn forget_midi_subject(&self, subject: MidiSubject) {
+        let mut monitor = self.inner_monitor().lock();
+        monitor.events.retain(|event| event.subject != subject);
+        monitor.bus_events.retain(|event| event.subject != subject);
+        monitor.sources.remove(&subject);
     }
 
     /// Forget where one source's controls are, and nothing else.
@@ -167,7 +194,8 @@ impl SharedState<'_> {
         let mut monitor = self.inner_monitor().lock();
 
         monitor.events.clear();
-        monitor.oldest = monitor.next;
+        monitor.bus_events.clear();
+        monitor.evicted = 0;
 
         monitor.next
     }
@@ -181,8 +209,6 @@ impl SharedState<'_> {
             .collect::<HashMap<_, _>>();
 
         let monitor = self.inner_monitor().lock();
-
-        let oldest = monitor.oldest;
 
         let mut sources = monitor
             .sources
@@ -222,15 +248,22 @@ impl SharedState<'_> {
                 .then_with(|| a.subject.cmp(&b.subject))
         });
 
+        let mut events = monitor
+            .events
+            .iter()
+            .chain(&monitor.bus_events)
+            .filter(|event| event.seq > after)
+            .cloned()
+            .collect::<Vec<_>>();
+        events.sort_by_key(|event| event.seq);
+
         api::MidiMonitorResponse {
-            events: monitor
-                .events
-                .iter()
-                .filter(|event| event.seq > after)
-                .cloned()
-                .collect(),
+            events,
             sources,
-            missed: oldest.saturating_sub(after.saturating_add(1)),
+            // Separate bounded tails can leave holes before a retained older
+            // event. A high-water mark answers whether a gap exists without
+            // pretending that every sequence before it was evicted.
+            missed: monitor.evicted > after,
             next: monitor.next,
             now: now_ms(),
         }
@@ -277,6 +310,22 @@ mod tests {
         Shared::from_config(&config).unwrap()
     }
 
+    fn bus(state: &crate::shared::SharedState<'_>) -> api::BusId {
+        let before = state
+            .buses()
+            .lock()
+            .keys()
+            .copied()
+            .collect::<std::collections::HashSet<_>>();
+        state.add_bus(api::Kind::Mono, api::Signal::Midi);
+        *state
+            .buses()
+            .lock()
+            .keys()
+            .find(|id| !before.contains(id))
+            .expect("new bus")
+    }
+
     /// **What has been done and what is being done are one fold of one
     /// stream.** Every message is in the log in the order it arrived, and the
     /// live table holds only the last of them per control — a knob turned
@@ -296,7 +345,7 @@ mod tests {
 
         assert_eq!(answer.events.len(), 3);
         assert_eq!(answer.next, 4);
-        assert_eq!(answer.missed, 0);
+        assert!(!answer.missed);
 
         let values = answer
             .events
@@ -330,7 +379,7 @@ mod tests {
     fn a_bus_is_a_source_of_its_own() {
         let shared = desk();
         let state = shared.shared();
-        let bus = api::BusId::new(4);
+        let bus = bus(&state);
 
         state.note_bus_midi(bus, &[0x90, 60, 100]);
 
@@ -528,7 +577,7 @@ mod tests {
         assert!(answer.events.is_empty(), "the log was not cleared");
         assert_eq!(answer.sources.len(), 1, "the controls went with the log");
         assert_eq!(answer.sources[0].state[0].value, 64);
-        assert_eq!(answer.missed, 0);
+        assert!(!answer.missed);
 
         state.on_midi_message(port, &[0xb0, 7, 100]);
 
@@ -546,10 +595,7 @@ mod tests {
             1,
             "its messages went with its controls"
         );
-        assert_eq!(
-            answer.missed, 0,
-            "forgetting a fold is not losing a message"
-        );
+        assert!(!answer.missed, "forgetting a fold is not losing a message");
     }
 
     /// A key that is down says so, and stops saying so when it is let go — the
@@ -577,7 +623,7 @@ mod tests {
     /// never get: the ring is a tail, and a window that quietly began
     /// mid-sentence would be one nobody could trust about the beginning.
     #[test]
-    fn what_has_rolled_out_of_the_ring_is_counted() {
+    fn what_has_rolled_out_of_the_ring_is_reported() {
         let shared = desk();
         let state = shared.shared();
         let device = PortId::new(7);
@@ -590,11 +636,11 @@ mod tests {
         let answer = state.midi_monitor(0);
 
         assert_eq!(answer.events.len(), super::KEEP_EVENTS);
-        assert_eq!(answer.missed, 10);
+        assert!(answer.missed);
 
         let next = state.midi_monitor(answer.next - 1);
         assert!(next.events.is_empty());
-        assert_eq!(next.missed, 0);
+        assert!(!next.missed);
     }
 
     /// What cannot be read is still written down. A clock tick names no
@@ -743,7 +789,145 @@ mod tests {
 
         let answer = state.midi_monitor(0);
 
-        assert_eq!(answer.missed, 0, "nothing rolled out of the ring");
+        assert!(!answer.missed, "nothing rolled out of the ring");
         assert_eq!(answer.events.len(), 1);
+    }
+
+    #[test]
+    fn independent_histories_keep_older_device_lines_and_report_real_gaps() {
+        let shared = desk();
+        let state = shared.shared();
+        let device = PortId::new(7);
+        let _ = heard_on(&state, device);
+        let bus = bus(&state);
+        state.on_midi_message(device, &[0xb0, 7, 64]);
+        state.note_bus_midi(bus, &[0x90, 60, 100]);
+        let initial = state.midi_monitor(0);
+        assert_eq!(
+            initial.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        for _ in 0..super::KEEP_EVENTS {
+            state.note_bus_midi(bus, &[0xf8]);
+        }
+        let answer = state.midi_monitor(0);
+        assert_eq!(answer.events.len(), super::KEEP_EVENTS + 1);
+        assert_eq!(answer.events[0].port, device);
+        assert_eq!(answer.events[0].seq, 1);
+        assert_eq!(answer.events[1].seq, 3);
+        assert!(answer.missed, "seq2 was evicted despite retained seq1");
+        assert!(state.midi_monitor(1).missed);
+        assert!(
+            !state.midi_monitor(2).missed,
+            "that client already saw seq2"
+        );
+        assert!(state.midi_monitor(answer.next - 1).events.is_empty());
+        let after = answer.next - 1;
+        state.on_midi_message(device, &[0x90, 64, 100]);
+        state.note_bus_midi(bus, &[0x80, 60, 0]);
+        state.on_midi_message(device, &[0x80, 64, 0]);
+        let incremental = state.midi_monitor(after);
+        assert_eq!(
+            incremental.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            [after + 1, after + 2, after + 3]
+        );
+        assert!(!incremental.missed);
+        // Device overflow cannot spend the bus's independent retention budget.
+        for _ in 0..super::KEEP_EVENTS {
+            state.on_midi_message(device, &[0xf8]);
+        }
+        let full = state.midi_monitor(0);
+        assert_eq!(full.events.len(), super::KEEP_EVENTS * 2);
+        assert_eq!(
+            full.events
+                .iter()
+                .filter(|e| matches!(e.subject, MidiSubject::Bus { .. }))
+                .count(),
+            super::KEEP_EVENTS
+        );
+    }
+
+    #[test]
+    fn removed_bus_subjects_cannot_return_in_a_late_publication() {
+        let shared = desk();
+        let state = shared.shared();
+        let going = bus(&state);
+        let staying = bus(&state);
+        let (_, device) = control_port(&state);
+        state.note_bus_midi(going, &[0x90, 60, 100]);
+        state.on_midi_message(device, &[0xf8]);
+        state.note_bus_midi(staying, &[0x90, 64, 100]);
+        state.remove_bus(going);
+        state.note_bus_midi(going, &[0x90, 67, 100]);
+        let answer = state.midi_monitor(0);
+        assert_eq!(
+            answer.next, 4,
+            "late publication allocated another sequence"
+        );
+        assert_eq!(
+            answer.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            [2, 3]
+        );
+        assert!(!answer.missed, "intentional retirement is not overflow");
+        assert!(
+            answer
+                .sources
+                .iter()
+                .all(|s| s.subject != MidiSubject::Bus { id: going })
+        );
+        state.retire_port(device);
+        let after_port = state.midi_monitor(0);
+        assert_eq!(after_port.events.len(), 1);
+        assert_eq!(
+            after_port.events[0].subject,
+            MidiSubject::Bus { id: staying }
+        );
+        assert_eq!(after_port.sources.len(), 1);
+        assert!(!after_port.missed);
+    }
+
+    #[test]
+    fn clearing_and_disabling_logging_cover_both_histories() {
+        let shared = desk();
+        let state = shared.shared();
+        let bus = bus(&state);
+        let device = PortId::new(7);
+        let _ = heard_on(&state, device);
+        state.on_midi_message(device, &[0x90, 60, 100]);
+        for _ in 0..super::KEEP_EVENTS + 1 {
+            state.note_bus_midi(bus, &[0x90, 64, 100]);
+        }
+        assert!(state.midi_monitor(0).missed);
+        let next = state.clear_midi_monitor();
+        let cleared = state.midi_monitor(0);
+        assert!(cleared.events.is_empty());
+        assert!(!cleared.missed);
+        assert_eq!(
+            cleared.sources.len(),
+            2,
+            "clear log does not clear controls"
+        );
+        state.set_config(
+            api::ConfigKey::field(api::ConfigField::MidiLog),
+            api::value_of(&false).unwrap(),
+        );
+        state.on_midi_message(device, &[0x80, 60, 0]);
+        state.note_bus_midi(bus, &[0x80, 64, 0]);
+        let disabled = state.midi_monitor(next - 1);
+        assert_eq!(disabled.next, next);
+        assert!(disabled.events.is_empty());
+        assert_eq!(disabled.sources, cleared.sources);
+        state.set_config(
+            api::ConfigKey::field(api::ConfigField::MidiLog),
+            api::value_of(&true).unwrap(),
+        );
+        state.on_midi_message(device, &[0x80, 60, 0]);
+        state.note_bus_midi(bus, &[0x80, 64, 0]);
+        let resumed = state.midi_monitor(next - 1);
+        assert_eq!(
+            resumed.events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            [next, next + 1]
+        );
+        assert!(!resumed.missed);
     }
 }

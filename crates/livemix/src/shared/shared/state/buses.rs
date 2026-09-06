@@ -410,6 +410,7 @@ impl<'a> SharedState<'a> {
         let mut buses = self.inner.buses.lock();
 
         if buses.remove(&bus_id).is_some() {
+            self.forget_midi_subject(api::MidiSubject::Bus { id: bus_id });
             drop(buses);
             self.as_desk()
                 .remove_config(api::MidiWatch::key(api::MidiWatchTarget::Bus {
