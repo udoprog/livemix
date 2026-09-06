@@ -540,6 +540,10 @@ impl<'a> SharedState<'a> {
             drop(ports);
 
             self.forget_midi_source(port_id);
+            self.as_desk()
+                .remove_config(api::MidiWatch::key(api::MidiWatchTarget::Port {
+                    id: port_id,
+                }));
 
             self.restate_arrangement(&ClientEvent::PortRemoved(port_id));
             self.inner.notify(origin, ClientEvent::PortRemoved(port_id));

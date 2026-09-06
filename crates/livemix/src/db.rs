@@ -3345,6 +3345,62 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn retiring_a_channel_removes_only_its_stored_midi_watch() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let shared = Shared::from_config(&db.load().await?)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        let port = state.add_port(Direction::Input, Kind::None, true);
+        let kept = state.add_port(Direction::Input, Kind::None, true);
+        let bus = *state.buses().lock().keys().next().unwrap();
+        let port_watch = api::MidiWatch::key(api::MidiWatchTarget::Port { id: port });
+        let bus_watch = api::MidiWatch::key(api::MidiWatchTarget::Bus { id: bus });
+        let kept_watch = api::MidiWatch::key(api::MidiWatchTarget::Port { id: kept });
+
+        for key in [port_watch, bus_watch, kept_watch] {
+            state.set_config(key, api::MidiWatch.encode().unwrap());
+        }
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+        let loaded = db.load().await?;
+        for key in [port_watch, bus_watch, kept_watch] {
+            assert!(loaded.config.contains_key(&key));
+        }
+
+        let observer = shared.notify_client();
+        let retiring = observer.shared();
+        retiring.remove_port(port);
+        retiring.remove_bus(bus);
+        let removed = std::iter::from_fn(|| observer.next())
+            .filter_map(|(origin, event)| match event {
+                ClientEvent::ConfigRemoved(key) => Some((origin, key)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(removed.len(), 2);
+        for key in [port_watch, bus_watch] {
+            assert!(
+                removed
+                    .iter()
+                    .any(|&(origin, removed)| origin == api::ChannelId::NONE && removed == key),
+                "the requesting browser must see the derived watch removal"
+            );
+        }
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+        let loaded = db.load().await?;
+        assert!(!loaded.config.contains_key(&port_watch));
+        assert!(!loaded.config.contains_key(&bus_watch));
+        assert!(loaded.config.contains_key(&kept_watch));
+        assert_eq!(
+            Shared::from_config(&loaded)?.shared().watched(),
+            [api::MidiWatchTarget::Port { id: kept }]
+        );
+        Ok(())
+    }
+
     /// Audio layout and MIDI support are independent persisted choices.
     #[tokio::test]
     async fn a_port_keeps_what_it_carries_across_a_restart() -> Result<()> {

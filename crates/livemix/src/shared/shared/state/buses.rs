@@ -411,6 +411,10 @@ impl<'a> SharedState<'a> {
 
         if buses.remove(&bus_id).is_some() {
             drop(buses);
+            self.as_desk()
+                .remove_config(api::MidiWatch::key(api::MidiWatchTarget::Bus {
+                    id: bus_id,
+                }));
             self.notify(ClientEvent::BusRemoved(bus_id));
             self.drop_dca_assignments(DcaTarget::Bus { id: bus_id });
             self.drop_tracks(TrackTarget::Bus { id: bus_id });
