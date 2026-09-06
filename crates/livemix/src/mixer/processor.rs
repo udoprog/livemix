@@ -17,9 +17,9 @@ use crate::shared::{Health, Running, Transport as SharedTransport};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
-    Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Ear, Events,
-    Format, InputPort, Keys, Notes, OutputPort, Playbacks, PortChannel, PortIndex, SoloBus, Taps,
-    Transport, carries_events, entry, event_velocity, panic_into,
+    Acquire, Acquired, Analysis, BusData, BusId, Captures, Carries, ChannelIndex, Delivery, Ear,
+    Events, Format, InputPort, Keys, Notes, OutputPort, Playbacks, PortChannel, PortIndex, SoloBus,
+    Taps, Transport, carries_events, event_velocity, panic_into,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -307,6 +307,10 @@ impl Processor {
                 {
                     c.format = format;
                 }
+
+                // What a source carries is half of what says which passes a bus
+                // takes part in, and negotiation lands after the routes do.
+                self.refresh_feeds();
             }
             Direction::Output => {
                 let Some((slot, channel)) = self.output_channels.get(port) else {
@@ -981,16 +985,53 @@ impl Processor {
         self.refresh_taps();
     }
 
-    /// Re-establish which output ports anything can reach.
+    /// Re-establish which output ports anything can reach, and which of the two
+    /// bus passes each bus takes part in. Both are questions about routes and
+    /// negotiated formats, so both are settled here rather than asked inside a
+    /// cycle; see [`Carries`].
     pub(crate) fn refresh_feeds(&mut self) {
         let Processor {
             inputs,
             outputs,
             buses,
             taps,
+            captures,
             playbacks,
             ..
         } = self;
+
+        for bus in buses.iter_mut() {
+            let track = TrackTarget::Bus { id: bus.id };
+
+            let mut audio = false;
+            let mut events = false;
+
+            for &slot in bus.input_slots.iter() {
+                let Some(input) = inputs.get(slot) else {
+                    continue;
+                };
+
+                audio |= input.carries_audio();
+                events |= input.carries_events();
+            }
+
+            // A lane, a plugin tap or an armed recording reaches the mix
+            // without being routed in, so a bus with nothing but a keyboard
+            // sent to it still has an audio pass to run where one of those
+            // names it.
+            let fed_audio = playbacks.points_audio_at(track)
+                || captures.records_audio(track)
+                || taps.feeds_bus(bus.id);
+
+            let fed_events = playbacks.points_events_at(track);
+
+            let idle = !audio && !events && !fed_audio && !fed_events;
+
+            bus.carries = Carries {
+                audio: audio || fed_audio || (idle && !bus.signal.is_midi()),
+                events: events || fed_events || (idle && bus.signal.is_midi()),
+            };
+        }
 
         for d in outputs.iter_mut() {
             d.fed = playbacks.points_at(TrackTarget::Port { id: d.id });
@@ -1388,6 +1429,11 @@ impl Processor {
 
     /// Phase 3: sum every enabled route into the accumulator of the output port
     /// it feeds.
+    ///
+    /// **Only buses anything audio reaches**, which is a question about what is
+    /// routed in rather than about what kind the bus was made as; see
+    /// [`Carries`]. A bus carrying only messages is merged in `merge_buses` and
+    /// costs this pass nothing.
     pub(crate) fn mix_buses(&mut self, spectrum: &SpectrumConfig) {
         let duration = self.duration;
 
@@ -1405,7 +1451,7 @@ impl Processor {
         } = self;
 
         for bus in buses.iter_mut() {
-            if bus.signal.is_midi() {
+            if !bus.carries.audio {
                 continue;
             }
 
@@ -1415,8 +1461,15 @@ impl Processor {
         }
     }
 
-    /// Every MIDI bus: its sources merged into it, and it merged into its
-    /// destinations.
+    /// Every bus anything event reaches: its sources merged into it, and it
+    /// merged into its destinations.
+    ///
+    /// **Separate from `mix_buses` and separately timed.** A bus is walked here
+    /// because messages are routed into it, not because of what kind it was
+    /// made as, and a bus carrying a microphone and a keyboard side by side is
+    /// walked by both passes over accumulators that never meet; see `Carries`.
+    /// A bus nothing event reaches costs this pass nothing, unless it is still
+    /// holding a note somebody has to be told to stop.
     pub(crate) fn merge_buses(&mut self) {
         let Processor {
             inputs,
@@ -1428,90 +1481,11 @@ impl Processor {
         } = self;
 
         for bus in buses.iter_mut() {
-            if !bus.signal.is_midi() {
+            if !bus.carries.events && !bus.sounding {
                 continue;
             }
 
-            bus.events.begin();
-
-            let muted = bus.dynamics.mute;
-
-            if !muted {
-                for &slot in bus.input_slots.iter() {
-                    let Some(link) = bus.inputs.get(slot) else {
-                        continue;
-                    };
-
-                    if !link.enabled {
-                        continue;
-                    }
-
-                    let Some(input) = inputs.get(slot) else {
-                        continue;
-                    };
-
-                    if !input.active || input.dynamics.mute {
-                        continue;
-                    }
-
-                    let Some(src) = input.channels.first() else {
-                        continue;
-                    };
-
-                    for event in src.events.iter() {
-                        bus.events.push(event);
-                    }
-                }
-            }
-
-            let track = TrackTarget::Bus { id: bus.id };
-
-            captures.capture_events(track, &bus.events);
-            playbacks.play_events(track, &mut bus.events);
-
-            let velocity = bus
-                .events
-                .iter()
-                .fold(0.0f32, |peak, e| peak.max(event_velocity(e.kind, e.data)));
-
-            if velocity > 0.0 {
-                bus.analysis.mark_event(velocity);
-            }
-
-            for &slot in bus.output_slots.iter() {
-                let Some(output) = outputs.get_mut(slot) else {
-                    continue;
-                };
-
-                let Some(out) = output.channels.first_mut() else {
-                    continue;
-                };
-
-                if !carries_events(out.format) || !output.ready || !out.active {
-                    continue;
-                }
-
-                let delivering = bus
-                    .outputs
-                    .get(slot)
-                    .is_some_and(|o| o.routed && o.channels.resolve(1, 1).get(0, 0));
-
-                let notes = entry(&mut bus.notes, slot);
-
-                if muted || !delivering {
-                    if !notes.is_empty() {
-                        notes.release(&mut out.events);
-                    }
-
-                    continue;
-                }
-
-                for event in bus.events.iter() {
-                    notes.observe(event.kind, event.data);
-                    out.event_peak = out.event_peak.max(event_velocity(event.kind, event.data));
-                    out.events.push(event);
-                }
-            }
+            bus.merge(inputs, outputs, captures, playbacks);
         }
     }
 

@@ -9,8 +9,8 @@ use api::{BusId as ApiBusId, Direction, GlobalId, TrackId};
 
 use crate::SharedClient;
 use crate::mixer::{
-    Analysis, Balance, BusData, BusId, Dynamics, Events, PortChannel, PortIndex, Processor,
-    Scratch, entry,
+    Analysis, Balance, BusData, BusId, Carries, Dynamics, Events, PortChannel, PortIndex,
+    Processor, Scratch, entry,
 };
 use crate::plugins::Inserts;
 use crate::shared::{
@@ -319,8 +319,10 @@ pub(crate) fn attach_bus(
                 analysis: Analysis::default(),
                 kind: bus.kind,
                 signal: bus.signal,
+                carries: Carries::default(),
                 events: Events::default(),
                 notes: Vec::new(),
+                sounding: false,
             });
 
             mixer.to_bus.insert(bus_id, BusId(at));

@@ -11,7 +11,7 @@ use crate::spectrum::SpectrumConfig;
 
 use super::{
     Analysis, Balance, Captures, Dynamics, Events, InputPort, Keys, Notes, OutputPort, Playbacks,
-    Scratch, SoloBus, Taps,
+    Scratch, SoloBus, Taps, carries_events, entry, event_velocity,
 };
 
 /// The processing state of one source feeding a bus.
@@ -46,8 +46,31 @@ impl BusId {
     }
 }
 
-/// A bus: one mix, as wide as its own channel layout, summed from the sources
-/// routed into it and delivered to the ports routed out of it.
+/// **What reaches a bus, by kind.** A bus is not one kind or the other. It
+/// holds two accumulators — [`BusData::scratch`] for samples and
+/// [`BusData::events`] for messages — and one is filled by the audio pass and
+/// the other by the event pass, which never see each other's data. This says
+/// which of the two passes has anything to do, so a bus with a microphone and a
+/// keyboard routed into it is visited by both, separately.
+///
+/// [`BusData::signal`] is what the bus was *made* as, and answers only for a
+/// bus nothing reaches at all: an idle bus costs each pass exactly what it did
+/// when the pass asked what kind the bus was.
+///
+/// Recomputed on the control plane by `Processor::refresh_feeds`, because what
+/// reaches a bus is a question about routes and negotiated formats and the
+/// audio thread may not go asking.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Carries {
+    pub(crate) audio: bool,
+    pub(crate) events: bool,
+}
+
+/// A bus: one mix, as wide as its own channel layout, summed from the audio
+/// sources routed into it and delivered to the ports routed out of it, and one
+/// merge of the messages of every event source routed into it, delivered to the
+/// same. The two are separate accumulators filled by separate passes; see
+/// [`Carries`].
 pub(crate) struct BusData {
     pub(crate) id: ApiBusId,
     pub(crate) inputs: Vec<BusInputMix>,
@@ -61,8 +84,13 @@ pub(crate) struct BusData {
     pub(crate) analysis: Analysis,
     pub(crate) kind: Kind,
     pub(crate) signal: Signal,
+    pub(crate) carries: Carries,
     pub(crate) events: Events,
     pub(crate) notes: Vec<Notes>,
+    /// Whether any destination is holding a note this bus started. A bus that
+    /// stops carrying events has to be visited once more to finish them, or the
+    /// last thing a route ever did is leave a synth sounding.
+    pub(crate) sounding: bool,
 }
 
 impl BusData {
@@ -317,7 +345,7 @@ impl BusData {
                     continue;
                 };
 
-                if !out.active {
+                if !out.active || carries_events(out.format) {
                     continue;
                 }
 
@@ -330,5 +358,108 @@ impl BusData {
                 }
             }
         }
+    }
+
+    /// Merge every event source routed into the bus, and hand the result to
+    /// every destination that carries messages.
+    ///
+    /// **This is the other half of [`BusData::mix`] and shares nothing with
+    /// it.** Merging is an interleave by offset and never an addition, so the
+    /// two passes touch different accumulators, run at different points of the
+    /// cycle and are timed apart; a note is never a sample and a sample is never
+    /// a note. A bus routed both ways is walked by both, once each.
+    pub(crate) fn merge(
+        &mut self,
+        inputs: &[InputPort],
+        outputs: &mut [OutputPort],
+        captures: &mut Captures,
+        playbacks: &Playbacks,
+    ) {
+        self.events.begin();
+
+        let muted = self.dynamics.mute;
+
+        if !muted {
+            for &slot in self.input_slots.iter() {
+                let Some(link) = self.inputs.get(slot) else {
+                    continue;
+                };
+
+                if !link.enabled {
+                    continue;
+                }
+
+                let Some(input) = inputs.get(slot) else {
+                    continue;
+                };
+
+                if !input.active || input.dynamics.mute {
+                    continue;
+                }
+
+                let Some(src) = input.channels.first() else {
+                    continue;
+                };
+
+                for event in src.events.iter() {
+                    self.events.push(event);
+                }
+            }
+        }
+
+        let track = TrackTarget::Bus { id: self.id };
+
+        captures.capture_events(track, &self.events);
+        playbacks.play_events(track, &mut self.events);
+
+        let velocity = self
+            .events
+            .iter()
+            .fold(0.0f32, |peak, e| peak.max(event_velocity(e.kind, e.data)));
+
+        if velocity > 0.0 {
+            self.analysis.mark_event(velocity);
+        }
+
+        let mut sounding = false;
+
+        for &slot in self.output_slots.iter() {
+            let Some(output) = outputs.get_mut(slot) else {
+                continue;
+            };
+
+            let Some(out) = output.channels.first_mut() else {
+                continue;
+            };
+
+            if !carries_events(out.format) || !output.ready || !out.active {
+                continue;
+            }
+
+            let delivering = self
+                .outputs
+                .get(slot)
+                .is_some_and(|o| o.routed && o.channels.resolve(1, 1).get(0, 0));
+
+            let notes = entry(&mut self.notes, slot);
+
+            if muted || !delivering {
+                if !notes.is_empty() {
+                    notes.release(&mut out.events);
+                }
+
+                continue;
+            }
+
+            for event in self.events.iter() {
+                notes.observe(event.kind, event.data);
+                out.event_peak = out.event_peak.max(event_velocity(event.kind, event.data));
+                out.events.push(event);
+            }
+
+            sounding |= !notes.is_empty();
+        }
+
+        self.sounding = sounding;
     }
 }

@@ -3793,6 +3793,141 @@ fn muting_a_midi_bus_finishes_every_destination() {
     }
 }
 
+/// **A bus takes a keyboard and a microphone side by side.** `main` is an audio
+/// bus and every bus a desk starts with is; being able to carry messages is not
+/// something a second bus has to be made for. Each source leaves by the
+/// destination that can carry it, and neither is in the other's way.
+#[test]
+fn a_bus_carries_a_keyboard_and_a_microphone_side_by_side() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .midi_input()
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .midi_output()
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    let block = ramp_block(64);
+    rig.feed(0, &block);
+    rig.feed_midi(1, &[(0, &[0x90, 60, 100])]);
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published(0, 0),
+        &block[..],
+        "the microphone did not reach the speakers"
+    );
+
+    assert_eq!(
+        rig.published_midi(1),
+        [(0, vec![0x90, 60, 100])],
+        "the keyboard did not reach the synth"
+    );
+}
+
+/// **Neither pass reads what the other wrote.** A keyboard summed as samples
+/// would be a click on the speakers and a microphone merged as messages would be
+/// nonsense at the synth; both destinations are on the same bus here, and each
+/// gets one of the two and nothing of the other.
+#[test]
+fn what_a_bus_merges_is_not_what_it_sums() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .midi_input()
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .midi_output()
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.feed_midi(1, &[(0, &[0x90, 60, 100])]);
+
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.published_midi(0).is_empty(),
+        "samples were published as messages"
+    );
+
+    assert!(
+        rig.published(1, 0).iter().all(|&s| s == 0.0),
+        "messages were published as samples"
+    );
+}
+
+/// **What a bus takes part in is a question about what is routed into it**, not
+/// about what kind it was made as, and each pass skips a bus with nothing of its
+/// own to do.
+#[test]
+fn a_pass_visits_a_bus_only_where_something_of_its_kind_reaches_it() {
+    let carries = |rig: &Rig| {
+        (
+            rig.mixer.buses[0].carries.audio,
+            rig.mixer.buses[0].carries.events,
+        )
+    };
+
+    let both = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .midi_input()
+        .bus(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .build();
+
+    assert_eq!(carries(&both), (true, true));
+
+    let keyboard_only = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .bus(Kind::Mono)
+        .route(0, 0)
+        .build();
+
+    assert_eq!(
+        carries(&keyboard_only),
+        (false, true),
+        "an audio bus nothing audio reaches was still summed"
+    );
+
+    let microphone_only = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .midi_bus()
+        .route(0, 0)
+        .build();
+
+    assert_eq!(
+        carries(&microphone_only),
+        (true, false),
+        "a MIDI bus a microphone reaches was not summed"
+    );
+
+    let idle = Rig::builder().duration(64).bus(Kind::Mono).build();
+
+    assert_eq!(
+        carries(&idle),
+        (true, false),
+        "a bus nothing reaches at all is what it was made as"
+    );
+
+    let idle_midi = Rig::builder().duration(64).midi_bus().build();
+
+    assert_eq!(carries(&idle_midi), (false, true));
+}
+
 /// **What a control surface sends is heard and mixed nowhere.**
 #[test]
 fn what_a_control_surface_sends_reaches_the_control_plane() {

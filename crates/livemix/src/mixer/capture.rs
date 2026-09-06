@@ -231,6 +231,16 @@ impl Captures {
         self.dropped = self.dropped.saturating_add(dropped);
     }
 
+    /// Whether anything armed is recording samples off `target`, wherever on it
+    /// it taps. A bus with nothing but messages routed into it still owes such a
+    /// lane its silence, which is a run of zeroes rather than a gap.
+    #[inline]
+    pub(crate) fn records_audio(&self, target: TrackTarget) -> bool {
+        self.tracks
+            .iter()
+            .any(|c| c.armed && !c.signal.is_midi() && c.target == target)
+    }
+
     /// Whether anything armed taps `target` at `at`.
     #[inline]
     pub(crate) fn taps(&self, target: TrackTarget, at: Insertion) -> bool {

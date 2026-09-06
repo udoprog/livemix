@@ -44,6 +44,24 @@ pub(crate) struct InputPort {
 }
 
 impl InputPort {
+    /// Whether this port hands a bus messages. A port carrying messages has the
+    /// one channel, which is why the first answers for the port.
+    #[inline]
+    pub(crate) fn carries_events(&self) -> bool {
+        self.channels
+            .first()
+            .is_some_and(|c| carries_events(c.format))
+    }
+
+    /// Whether this port hands a bus samples. A channel whose format is not yet
+    /// negotiated counts, because audio is what a port is until something says
+    /// otherwise and a bus that stopped mixing while a device came up would go
+    /// quiet for no reason a listener could name.
+    #[inline]
+    pub(crate) fn carries_audio(&self) -> bool {
+        self.channels.iter().any(|c| !carries_events(c.format))
+    }
+
     /// The source-fader gain a route still has to apply, given where it taps.
     #[inline]
     pub(crate) fn source_ramp(&self, insertion: Insertion) -> (f32, f32) {

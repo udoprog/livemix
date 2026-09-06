@@ -1878,8 +1878,10 @@ fn attach_bus(
             analysis: Analysis::default(),
             kind,
             signal,
+            carries: Default::default(),
             events: Events::default(),
             notes: Vec::new(),
+            sounding: false,
         });
     }
 

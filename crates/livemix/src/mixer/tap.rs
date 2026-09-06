@@ -114,6 +114,13 @@ impl Taps {
         self.routes.iter().filter_map(|route| route.to.port())
     }
 
+    /// Whether any tap is aimed at one bus, which is a reason for that bus to be
+    /// mixed even where nothing audio is routed into it.
+    #[inline]
+    pub(crate) fn feeds_bus(&self, bus: api::BusId) -> bool {
+        self.routes.iter().any(|route| route.to.bus() == Some(bus))
+    }
+
     /// The blocks one plugin's outputs render into this cycle.
     pub(crate) fn outs(
         &mut self,

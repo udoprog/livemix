@@ -418,6 +418,25 @@ impl Playbacks {
         self.tracks.iter().any(|p| p.target == target)
     }
 
+    /// Whether any lane carrying samples is pointed at `target`. Like
+    /// [`Playbacks::points_at`], this asks where a lane aims rather than
+    /// whether it has anything to play, so what it answers does not flicker
+    /// cycle to cycle.
+    #[inline]
+    pub(crate) fn points_audio_at(&self, target: TrackTarget) -> bool {
+        self.tracks
+            .iter()
+            .any(|p| !p.signal.is_midi() && p.target == target)
+    }
+
+    /// The same for a lane carrying messages.
+    #[inline]
+    pub(crate) fn points_events_at(&self, target: TrackTarget) -> bool {
+        self.tracks
+            .iter()
+            .any(|p| p.signal.is_midi() && p.target == target)
+    }
+
     /// Sum every track playing into a port at one point.
     pub(crate) fn play_channels(
         &self,
