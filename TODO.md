@@ -40,12 +40,14 @@ event processing remain separate.
 
 - [ ] **lead**: shared model, persistence, integration, documentation and
   compile checks. Builds and tests are left to the user.
-- [ ] **channel_contract**: wire types, audio layout, capability helpers and
-  command-line callers.
+- [x] **channel_contract**: wire types, audio layout, capability helpers,
+  peer offers and mapped routing. Landed through `d0689992`; API compile check
+  passed, runtime tests remain the user's.
 - [ ] **channel_backend**: provision audio plus an optional MIDI endpoint,
   virtual-device delivery, processing and cycle regression tests.
-- [ ] **channel_surface**: independent channel controls, routing endpoints,
-  frontend state and browser regressions.
+- [x] **channel_surface**: independent channel controls, routing endpoints,
+  frontend state and browser regressions, through `b407db38`. Web compile check
+  passed; e2e compilation awaits backend integration.
 
 **Checklists, so an unfinished one is visible at a glance.** Tick a box as it
 lands and prune the whole item once every box is ticked - what landed is `git
@@ -59,14 +61,18 @@ this file current* in `AGENTS.md`.
 
 ### Carrying MIDI everywhere
 
-**The user's principle, given 2026-09-06**: every channel should carry MIDI if
-it is given it. Today you turn on the Virtual Instrument, open Routing, and the
-cell against `main` is greyed out - because `main` was made as audio and livemix
-only joins two ends carrying the same kind of signal.
+- [ ] **channel_backend, next after channel integration**: in-place output
+  solo opens the paths feeding that output. User settled this on 2026-09-06;
+  cover audio and MIDI paths with cycle tests, including unrelated outputs.
 
 **The constraint over all of it, also the user's**: a sampled audio sweep and a
 MIDI propagation are two distinct processing steps and stay that way. Neither is
 forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
+
+- [ ] **The Windows backend has no MIDI transport.** Found while giving ports
+  independent audio/MIDI endpoints. Its audio binding must ignore the optional
+  event endpoint, but hardware MIDI and Virtual Instrument injection still need
+  a Windows event transport; the PipeWire implementation does not supply one.
 
 - [ ] **`Voice` ignores the sample rate its `reconfigure` is handed**, exactly as
   `Pitch` did. It is built on the same `Shift`, `Shift::tail(rate)` now exists,
@@ -75,7 +81,7 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   both plugins simply wrote `_: &Ctx`. Do not repeat the belief that the
   signature needs widening; it was in a brief and it was wrong.
 
-- [ ] **A removed channel leaves its `midi-watch` row behind.** Not new with
+- [ ] **channel_contract**: **A removed channel leaves its `midi-watch` row behind.** Not new with
   buses - retiring a port has always forgotten the monitor source and left the
   stored key, so the watch list can name something that is gone. Harmless and
   pre-existing; found 2026-09-06 while widening the key.
@@ -172,7 +178,7 @@ timeline column to the pixel, or every drag is scaled wrong and a drawn note
 lands away from the pointer. Both boxes reserve a scrollbar gutter and a test
 measures it.
 
-- [ ] **Double-clicking a track with no MIDI takes does nothing at all.** The
+- [ ] **channel_surface**: **Double-clicking a track with no MIDI takes does nothing at all.** The
   menu entry only appears for MIDI lanes, so there is an honest route in and
   this is not a dead end - but a gesture that silently does nothing is the exact
   shape of the report that opened 2026-09-06, where a switch appeared not to
@@ -180,7 +186,7 @@ measures it.
   note into one is already a supported gesture and an empty editor says what
   silence cannot.
 
-- [ ] **The seam position is not stored and resets on reload.** `TracksConfig`
+- [ ] **channel_surface**: **The seam position is not stored and resets on reload.** `TracksConfig`
   is a **stored** shape and widening it was outside the brief. Whoever takes it
   answers for configs written before the field.
 
@@ -393,7 +399,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   until restart.** The whole take/carry-across block is unexercised - every
   `mixer/tests.rs` test calls `rig.inject` by hand.
 
-- [ ] **One of the piano roll's four gesture faults is left: quantize
+- [ ] **channel_surface**: **One of the piano roll's four gesture faults is left: quantize
   duplicates a note that spans a razor cut.** The other three landed
   2026-09-06 - the head drag holds the tail (`d6c6ff51`), quantize leaves the
   length alone (`38ea6ead`), and it reaches only the takes the pane is showing
@@ -433,7 +439,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   put a note somewhere it never was*. Not touched, and a separate question from
   the reporting.
 
-- [ ] **Publishing what a channel carries rewrites the configuration database.**
+- [ ] **channel_contract**: **Publishing what a channel carries rewrites the configuration database.**
   **[relayed, verified]** `set_port_carries`/`set_bus_carries` reach
   `notify_observers`, which skips only audio-backend clients - so the
   persistence client gets `PortUpdated` on every carries change, `port_ops`
@@ -455,7 +461,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   0, in one sample. Hold eight notes, lower the count to four: an audible click,
   on a plugin whose `Voice::strike` goes to trouble to avoid exactly that.
 
-- [ ] **`Port::remove_config` answers "did the value change", not "can this be
+- [ ] **channel_contract**: **`Port::remove_config` answers "did the value change", not "can this be
   forgotten".** **[relayed, not verified]** `ConfigField::Virtual =>
   core::mem::take(&mut self.virtual_instrument)` returns the previous flag, so
   for any boolean field **the `false` rows are exactly the ones it refuses to
@@ -531,7 +537,7 @@ or opens a group for it. An entry sits here only until it has been read.
     is not, and `probe.rs` documents that call as what catches a mis-negotiated
     MIDI port.
 
-- **A note starting before its part's offset, and a note dragged past its part's
+- **channel_surface**: **A note starting before its part's offset, and a note dragged past its part's
   end.** **[relayed, not verified]** Two halves of the same missing clamp, both
   from the 2026-09-06 adversarial pass. A straddling note is drawn at a negative
   `left` and clipped by `.tracks-part { overflow: hidden }`, but every gesture
@@ -976,21 +982,6 @@ work under it means anything.
   reached from anything. **Whether it should exist is yours**: it may be a
   generated artifact somebody consults, or it may be dead.
 
-- **Soloing an output port in place silences the whole desk, and that is
-  probably not what anybody wanted.** Found 2026-09-06 by probing rather than by
-  reading, while checking whether the *event* path's mirror of this was a bug.
-  It is not: the mirror is faithful. The audio side is the question.
-
-  `solo.active` goes true for any solo at all, `in_place_dim` then returns the
-  dim for every path, and **nothing an output solo does can open a path** - so at
-  the default dim of `0.0` every input is dimmed to silence. In cue mode it works
-  and is genuinely useful: mix `1.0`, monitor `1.0`.
-
-  `AGENTS.md` claimed the opposite - *"soloing an output does nothing in place"* -
-  and has been corrected to say what actually happens. **The question is what it
-  should do**: open its own path, be refused in place, or stay as it is and have
-  the manual say so. **Deliberately unpinned by a test**, because a guard would
-  make the change harder for whoever is told to make it.
 
 - **A MIDI lane's tap point is decorative.** Nothing stands between two points of
   a MIDI strip — trim, polarity, balance and the fader are all arithmetic on
@@ -1138,18 +1129,6 @@ work under it means anything.
   Anybody making them align would need a subgrid or a shared template, and
   should know they are adding behaviour rather than restoring it.
 
-- **A single output port carrying both signals is possible and is not needed.**
-  Worked out 2026-09-06 while teaching a bus to carry both, then made moot the
-  same day: a crossing is relaxed only where an end is a bus, so the bus is the
-  adapter and every port stays one kind. Kept because the finding cost real
-  reading. One PipeWire port negotiates one `ENUM_FORMAT` - `AUDIO`/`DSP` or
-  `APPLICATION`/`CONTROL` in `format.rs::add_port_params` - so one port truly
-  cannot do both; **but a livemix port is already a list of PipeWire ports**
-  (`PortMapping::channels`), so a mixed port would be n+1 of them and nothing in
-  the format code would have to bend. What would be in the way is a convention:
-  four sites decide a port is MIDI from channel 0 alone - `finish_output`,
-  `Processor::tell`, `deliver_direct_events` and `BusData::merge` - and they
-  would want *the* event channel rather than *the first* channel.
 
 - **The virtual instrument's typing layout is settled: `Z` and `X` keep the
   octave.** Answered by the user 2026-09-06, against the alternative of a

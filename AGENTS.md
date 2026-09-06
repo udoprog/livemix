@@ -69,7 +69,7 @@ What that permits, and what it does not:
   what the version check buys and why it is preferred to reading both spellings.
 - **A default for a missing field is not weight, and stays.** Settled by the
   user 2026-09-03, over the six in `api` that let a setting written by an older
-  build still load - a port with no `signal` is an audio port, a peer row
+  build still load - a port with no `midi_enabled` has MIDI off, a peer row
   written before there was an address to store, and four more. A missing field
   wanting an answer is ordinary and twists nothing; it is a different thing from
   a design bent to fit a row already written, which is what the list above is
@@ -111,7 +111,7 @@ changing all five, in this order:
    (`AtomicState`, `AtomicValue`, `AtomicMeter`, `AtomicSpectrum`).
 5. `crates/livemix/src/db.rs` — statements, the `Op` enum, the drain.
 
-Entities: **ports** (in/out, mono/stereo), **buses**, **bus input links** (a
+Entities: **ports** (in/out, none/mono/stereo audio plus optional MIDI), **buses**, **bus input links** (a
 send), **bus output links**, **direct outs** (`port_output_links`), **DCAs**,
 **graph links**, **plugins** (`port_plugins` / `bus_plugins`), **plugin keys**,
 **plugin taps**, **tracks**, **snippets**, **sessions**.
@@ -263,6 +263,24 @@ and two of them have already cost a debugging session:
 `window[0x1f]`, `dock.left`), told apart by their key and by nothing else —
 which is what a plugin's position already does beside its parameters.
 
+### Independent channel endpoints
+
+An input or output port's audio width is `Kind::None`, `Mono` or `Stereo`;
+`midi_enabled` adds one event endpoint after the audio prefix. Both are keyed
+settings, so MIDI can be switched without replacing the strip or its routes.
+Audio processing must use the audio prefix, never the transport vector's length.
+Event delivery locates the MIDI endpoint rather than assuming channel zero.
+
+A graph rule stores a transport channel index. Changing audio width moves
+the MIDI rule to the new suffix, including a dormant rule while MIDI is off;
+audio rules on removed channels are removed so they cannot become MIDI rules.
+These derived changes are sent unattributed so the browser that asked sees them.
+
+The Virtual Instrument is an internal graph device. One queue is drained once
+per cycle and replayed to every matched MIDI endpoint. It is not an input strip
+and does not claim one particular channel. A peer likewise offers separate
+audio and MIDI streams, with identity keyed by port and format.
+
 ### DCAs
 
 A DCA is a fader carrying no signal, only the strips assigned to it: its gain
@@ -295,19 +313,12 @@ complete before a monitor is handed it. A monitor never feeds the cue.
 anything on its path is soloed or solo safe, propagating both ways (a soloed send
 opens its port; a soloed bus opens every send into it). The dim is applied once
 per path at its source — input port, or a send staying up for another bus's sake.
-**Buses and output ports are never dimmed** - but the sentence that used to
-follow this one, *"so soloing an output does nothing in place"*, **is false and
-was corrected 2026-09-06**. The output is not dimmed; everything feeding it is.
-`solo.active` goes true for any solo, `in_place_dim` then returns the dim for
-every path, and **nothing an output solo does can open a path** - so at the
-default dim of `0.0`, soloing an output port in place silences the whole desk.
-In cue mode it behaves and is useful: mix `1.0`, monitor `1.0`.
-
-**This is written down as a fault, not as a rule.** It is in `TODO.md` under
-*Open decisions* because whether an output solo should open its own path is the
-user's to settle, and until they do, the event path mirroring it faithfully is
-correct behaviour mirroring incorrect behaviour. Do not pin it with a test - a
-guard would make the change harder for whoever is told to make it.
+**Buses and output ports are never dimmed. In-place output solo must open the
+paths feeding that output.** Settled by the user 2026-09-06. The implementation
+is tracked in TODO.md until landed: the old implementation activates global
+solo without opening any source path, silencing the desk at the default dim.
+Tests should require the chosen output's feeding paths to stay open for both
+audio and MIDI, with unrelated paths still subject to solo.
 
 **Solo safe** is per-strip, lives in shared `State` beside gain/mute/solo (so
 `Dynamics::fold` can `or` a DCA's in), and rides `SetSoloSafeRequest` rather than
@@ -656,8 +667,8 @@ both sides of the wire. The two rings are built to two widths
 as `ConfigField::Capture` in `TRACK_ROW`: both, audio, or notes. The choice can
 only ever **narrow** what the point actually offers, and `TrackTarget::offers`
 is the one place that is decided, so the desk and a browser reach the same
-answer: a port carries the one kind its format was negotiated as, a bus holds
-samples and messages side by side and so offers both. **An unwritten key and a
+answer: a port offers its configured audio width and optional MIDI endpoint;
+a bus offers both. **An unwritten key and a
 discriminant from another build both read as `Both`**, which on a port is what
 every lane did before the setting existed.
 
@@ -2496,8 +2507,8 @@ not the permission.
   rather than a keyed row, and why `port_plugins.kind` is a `TEXT` column read by
   the loader for the same reason. Do not "tidy" `Direction` into the pattern
   above, and do not move it into keyed configuration; the whole point is that it
-  cannot be absent. (`ports.signal` *does* have a safe default - `0` is audio,
-  which is what every port written before that column existed was.)
+  cannot be absent. MIDI support has a safe default and belongs in keyed
+  configuration: an unwritten switch is off.
 
 ## Who is working on this
 
@@ -2808,17 +2819,17 @@ it is unavailable** rather than leaving the stylesheet to swallow the press,
 which is what lets `block.unavailable` keep pointer events and be hovered at
 all.
 
-`Look::carries` is the axis, and it is `BusData::carries` for a bus and
-`Carries::of(signal)` for a port - a port has one negotiated format and is the
-idle case for ever.
+`Look::carries` is the axis. Both ports and buses publish the backend's answer
+from connected sources, playback, capture and enabled generators. A configured
+endpoint alone is not a connected source. The `without_audio` browser harness
+keeps a nominal capability seed because no backend replaces it there.
 
 ## A meter preference is not a capability
 
 **`MidiMeter` says how a strip's meter is drawn and nothing else.** `Auto | On |
-Off`, and `draws(signal)` answers whether the MIDI band appears. What a channel
-*can do* is a different question, asked of the signal — `signal.is_midi()`,
-which is what `Config::carries_notes` asks and what `Look::notes` asks. **Read
-the preference into a meter and never into a gate.**
+Off`, and `draws(carries)` answers whether the MIDI band appears. What a channel
+can accept is independently configured by its audio `Kind` and `midi_enabled`.
+Read the preference into a meter and never into an endpoint gate.
 
 That distinction cost a defect. `Look` held one `midi` field fed by `draws()`,
 and it decided the plugin chain, the fader, the switches, the analyzer and
@@ -2902,33 +2913,16 @@ as a defect**, and do not add a hover cue without asking again.
 
 ## What a port's dialog may honestly offer
 
-**A port is a strip, a signal and a place in the graph, and the dialog has to
-ask all three.** What a setting may honestly offer is answered twice over:
+Audio layout and MIDI support are independent choices, settled by the user
+2026-09-06. Every port can expose zero, one or two audio endpoints and one MIDI
+endpoint. The audio layout picker stays available even without an audio source;
+a setting that decides what can be connected cannot depend on something already
+being connected.
 
-- **What does this port carry?** A port carrying notes has no samples for a
-  trim, no point along it to meter at, no channel to stand on and no mono/stereo
-  width to fold. `Config::carries_notes` is that axis.
-- **What stands behind it?** A port the desk synthesises has no node out in the
-  graph to publish itself as. `Port::synthesised` is that one - **a category,
-  not an accident**: a metronome or a test tone answers yes and nothing else
-  changes.
-
-The virtual instrument is where both came up, but **only the second is peculiar
-to it**. The first was a standing fault nobody had named: every MIDI port on the
-desk was being offered a trim, a tap point and a channel, and a MIDI port's *Own
-device* switch drew a control the server had refused since it was written -
-`config.rs`'s `ConfigField::Device` arm ignores the value when `signal.is_midi()`.
-
-Worth knowing before reaching for a capability system: once the MIDI axis is
-applied, `synthesised` governs almost nothing left in the dialog - the device
-switch that MIDI already killed, and a note saying why the rest is absent.
-
-**A default is not a stored choice.** `MixConfig.hidden` is a person's own
-decision about their own view, so a strip that should start hidden is not
-written into it. `MixConfig` stores *departures from a default* -
-`shown` beside `hidden`, with `StripKey::shown_by_default` answering the rest -
-so a view nobody has touched stores nothing at all, and changing a default later
-does not have to migrate every stored view.
+The MIDI switch is `ConfigField::MidiEnabled`, not `Midi`: the latter only
+controls the meter preference. An own-device node exposes the audio endpoints;
+the MIDI endpoint remains on the mixer node. A stored device preference may stay
+on while audio is None, so restoring audio also restores the device.
 
 ## At an infinite ratio an expander has no knee
 
@@ -2947,25 +2941,16 @@ no early return, so its soft-knee arm still applies however high the ratio goes.
 
 ## A bus is not a signal kind
 
-**A bus is the one end of the matrix that is not a wire**, and that is why the
-signal rule is guarded rather than deleted. Every other end - a port of this
-desk, a port of the machine, a port of a plugin - has a format negotiated once
-and carries that and nothing else. A bus is livemix's own summing point: it
-holds samples and events side by side, takes whichever half a source gives it,
-and hands a destination the half that destination's wire is.
+A bus holds samples and events side by side. It takes whichever half a source
+gives it and hands a destination the half that destination supports. The user's
+2026-09-06 channel change extends that independence to mixer ports: each audio
+endpoint still negotiates audio, and an optional extra endpoint negotiates MIDI.
+One transport endpoint never changes into two formats.
 
-So `Crossing::of` relaxes a signal mismatch **only where one end is a bus**. A
-direct out (`Port → Port`), a graph link, a plugin key input and a plugin tap
-are two fixed-format wires with nothing between them to hold the other kind, so
-a mismatch there is a route that could never carry anything and stays void.
-
-**The consequence is worth knowing before anybody proposes a dual-format port:
-no port ever has to carry two kinds.** The bus is the adapter. A keyboard
-reaches `main` and leaves through a MIDI output while a microphone leaves the
-same bus through an audio one, and `what_a_bus_merges_is_not_what_it_sums` pins
-it. A single physical output carrying both is possible - a livemix port is
-already a list of PipeWire ports - and is not needed; see *Not a work item* in
-`TODO.md` for what it would cost.
+Routing draws the audio endpoints and the MIDI endpoint separately. Internal
+sends and direct outs remain one route carrying the supported signals; their
+channel map describes the audio fold, while MIDI uses the route's enabled state.
+Device connections select a particular endpoint and therefore remain separate.
 
 **And it is what lets a recording lane on a bus take a take of each kind.**
 `a_lane_plays_a_take_of_each_kind_in_one_cycle` is
@@ -3031,21 +3016,14 @@ their sum.
 
 ## A synthesizer converts a kind, and a bus is still the adapter
 
-**The rule did not widen. No port carries two kinds.** A synthesizer takes notes
-in and puts samples out, which makes it the first thing that converts a kind
-*inside* a strip - but it converts it in the one place where both kinds already
-sit side by side. A bus is not one kind or the other: it holds a merge of
-messages and a sum of samples as two accumulators filled by two passes. A
-synthesizer in a bus's chain reads the merge and adds into the sum. That is the
-bus adapting, done with a plugin rather than by splitting a wire, and a port
-channel still has exactly one negotiated format.
+A synthesizer in a bus chain reads its event merge and adds samples to its audio
+sum. The event and audio passes stay separate.
 
-**A port hands its chain no messages at all.** `Inserts::produces_audio` takes a
-`bool` saying whether notes reach the host, and a port asks with `false` however
-its own channels are negotiated. So a synthesizer standing in a port's chain is
-honestly no source: on an audio port there are no notes, and on a MIDI port
-there is nowhere for samples to go - `source_block` refuses to hand out an event
-channel's buffer. The one host that answers `true` is a bus.
+Input and output channels can now hold audio and MIDI together, but their
+chains still receive no MIDI messages. This channel-routing change does not
+add note-driven processing to port chains: route notes to a bus containing the
+synthesizer to produce audio. A port's audio width merely makes an audio chain
+available; it does not supply that chain with notes.
 
 **The event pass runs before the audio pass, and that ordering is load-bearing.**
 `BusData::merge` is split in two. `merge_sources` settles this cycle's merge
@@ -3064,10 +3042,10 @@ them to the plugin, so a synth declaring no tail would never see them. Nothing
 would be audible, and the voices would stay held: the chord comes back the
 moment anything reaches that bus again.
 
-**A bus that carries only notes can be given a chain, and only a bus.** The
-plugin picker was gated on a strip already carrying audio, which made the
-synthesizer unreachable - a bus fed by nothing but a keyboard carries no audio
-*until* a synthesizer is in its chain. A port keeps the audio gate.
+**A chain must be configurable before it produces audio.** The plugin picker
+is available on buses and on ports with an audio width. Gating it on active
+audio would make a generator unreachable on an unconnected input and a synth
+unreachable on a bus fed only by a keyboard.
 
 **`encoded_settings` sits beside `plugin_settings` in the rig on purpose.**
 `plugin_settings` stores every value as an `f64`, and **a parameter whose range
