@@ -11,7 +11,7 @@ use api::{
 use crate::audio_math as math;
 use crate::meter::PeakMeter;
 use crate::mixer::{Keys, Scratch, SpectrumTap, TapRoute, Taps};
-use crate::shared::{AtomicPluginLevels, AtomicPluginMeters, AtomicSpectrum};
+use crate::shared::{AtomicChainMeters, AtomicPluginLevels, AtomicPluginMeters, AtomicSpectrum};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use crate::gain_smoother::GainSmoother;
@@ -267,11 +267,62 @@ fn run(
     meters.read(Direction::Output, dsp::OUTPUT_MAIN, work);
 }
 
+/// **A peak meter per channel of each end of a chain.** What the strip hands
+/// the run, and what the run hands on: the two boundaries the routing matrix's
+/// single chain end stands for, one per axis. Everything between them is a
+/// plugin port, and a plugin port already has a meter of its own.
+#[derive(Default)]
+struct ChainMeters {
+    input: [PeakMeter; MAX_CHANNELS],
+    output: [PeakMeter; MAX_CHANNELS],
+}
+
+impl ChainMeters {
+    /// Let both ends fall by one cycle's worth.
+    fn decay_by(&mut self, decay: f32) {
+        for meter in self.input.iter_mut().chain(self.output.iter_mut()) {
+            meter.decay_by(decay);
+        }
+    }
+
+    /// Take the peak of every channel at one end.
+    fn read(&mut self, side: Direction, blocks: &Blocks<'_>) {
+        let end = match side {
+            Direction::Input => &mut self.input,
+            Direction::Output => &mut self.output,
+        };
+
+        for channel in 0..blocks.channels().min(MAX_CHANNELS) {
+            let Some(block) = blocks.get(channel) else {
+                continue;
+            };
+
+            end[channel].attack(math::peak_abs(block));
+        }
+    }
+
+    /// What one end is reading now.
+    fn levels(&self, side: Direction) -> api::MeterLevels {
+        let end = match side {
+            Direction::Input => &self.input,
+            Direction::Output => &self.output,
+        };
+
+        api::MeterLevels {
+            left: end[0].level(),
+            right: end[1].level(),
+            midi: 0.0,
+        }
+    }
+}
+
 /// An ordered run of plugins at one insertion point.
 #[derive(Default)]
 pub(crate) struct Chain {
     slots: Vec<Slot>,
     active: bool,
+    metered: bool,
+    meters: ChainMeters,
 }
 
 impl Chain {
@@ -279,6 +330,10 @@ impl Chain {
     pub(crate) fn advance(&mut self, ctx: &Ctx, cycle_nanos: u64, alpha: f32) {
         let mut active = false;
         let decay = PeakMeter::decay_multiplier(cycle_nanos);
+
+        // Released whether or not anything is looking, so that a chain end that
+        // stops being drawn falls away instead of freezing at its last reading.
+        self.meters.decay_by(decay);
 
         for slot in &mut self.slots {
             slot.advance(ctx, cycle_nanos, alpha);
@@ -423,6 +478,10 @@ impl Chain {
         bypass: &mut Bypass,
         spectrum: &SpectrumConfig,
     ) {
+        if self.metered {
+            self.meters.read(Direction::Input, audio);
+        }
+
         for slot in &mut self.slots {
             let (start, end) = (slot.engaged.previous(), slot.engaged.current());
 
@@ -616,6 +675,10 @@ impl Chain {
                 slot.levels.store(input, output, detector, curve_out);
             }
         }
+
+        if self.metered {
+            self.meters.read(Direction::Output, audio);
+        }
     }
 
     /// Apply one setting delta to the runtime slot it addresses.
@@ -711,6 +774,7 @@ struct Wanted {
 pub(crate) struct Inserts {
     pub(crate) pre: Chain,
     pub(crate) post: Chain,
+    chain_meters: Option<Arc<AtomicChainMeters>>,
 }
 
 impl Inserts {
@@ -719,6 +783,47 @@ impl Inserts {
     pub(crate) fn advance(&mut self, ctx: &Ctx, cycle_nanos: u64, alpha: f32) {
         self.pre.advance(ctx, cycle_nanos, alpha);
         self.post.advance(ctx, cycle_nanos, alpha);
+    }
+
+    /// Adopt the cells this host's chain ends are published to.
+    #[inline]
+    pub(crate) fn attach_meters(&mut self, meters: &Arc<AtomicChainMeters>) {
+        self.chain_meters = Some(meters.clone());
+    }
+
+    /// **Say whether anything is drawing this host's chain.** The reading is a
+    /// peak scan over a block per end per cycle, so it is taken only while a
+    /// view is looking at the strip's effects -- the same demand that decides
+    /// whether their own ports are read. See `Chain::set_metered`.
+    #[inline]
+    pub(crate) fn set_chain_metered(&mut self, metered: bool) {
+        self.pre.metered = metered;
+        self.post.metered = metered;
+    }
+
+    /// **Publish both ends of this host's chain.** A host has two insert
+    /// points and the matrix gives it one chain end, so the pair carries the
+    /// louder boundary of the two -- which on the ordinary desk, with plugins
+    /// at one insertion only, is exactly that chain's own.
+    #[inline]
+    pub(crate) fn publish(&self) {
+        let Some(cell) = &self.chain_meters else {
+            return;
+        };
+
+        for side in [Direction::Input, Direction::Output] {
+            let pre = self.pre.meters.levels(side);
+            let post = self.post.meters.levels(side);
+
+            cell.store(
+                side,
+                api::MeterLevels {
+                    left: pre.left.max(post.left),
+                    right: pre.right.max(post.right),
+                    midi: 0.0,
+                },
+            );
+        }
     }
 
     /// Every link either chain's plugins are keyed by.
@@ -875,6 +980,7 @@ mod tests {
         let mut chain = Chain {
             slots: vec![configured_slot(PluginId::random(), ports, width)],
             active: true,
+            ..Chain::default()
         };
 
         let mut channels = [vec![left; 8], vec![right; 8]];

@@ -236,7 +236,7 @@ pub(crate) fn attach_port(
 
     let wanted = p.kind.channels();
 
-    let (data_channels, dynamics, analysis, balance, head) = match direction {
+    let (data_channels, dynamics, analysis, balance, inserts, head) = match direction {
         Direction::Input => {
             let data = entry(&mut mixer.inputs, slot);
             data.id = p.id;
@@ -247,6 +247,7 @@ pub(crate) fn attach_port(
                 &mut data.dynamics,
                 &mut data.analysis,
                 &mut data.balance,
+                &mut data.inserts,
                 Some((&mut data.trim, &mut data.polarity)),
             )
         }
@@ -259,6 +260,7 @@ pub(crate) fn attach_port(
                 &mut data.dynamics,
                 &mut data.analysis,
                 &mut data.balance,
+                &mut data.inserts,
                 None,
             )
         }
@@ -267,6 +269,7 @@ pub(crate) fn attach_port(
     dynamics.set_dcas(dcas);
     dynamics.attach(&p.control, p.state, is_new);
     analysis.attach(&p.meter, &p.spectra, p.meter_insertion, p.analyze);
+    inserts.attach_meters(&p.chain_meters);
     balance.attach(&p.balance_control, p.balance, is_new);
 
     if let Some((trim, polarity)) = head {
@@ -337,6 +340,8 @@ pub(crate) fn attach_bus(
 
     d.analysis
         .attach(&bus.meter, &bus.spectra, bus.meter_insertion, bus.analyze);
+
+    d.inserts.attach_meters(&bus.chain_meters);
 
     d.kind = bus.kind;
 

@@ -1351,7 +1351,14 @@ impl TrackTarget {
     }
 }
 
-/// The target of a sample.
+/// **The target of a sample.**
+///
+/// A strip's chain is *two* of these and not one. It stands on the routing
+/// matrix as a single end, but that end carries two signals -- what the strip
+/// hands the chain, and what the chain hands on -- and which of them is read is
+/// the axis the end stands on: as a source it feeds the effects' inputs, as a
+/// destination it collects their outputs. Everything between the two is a
+/// plugin's own port, and already has a meter of its own.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type")]
 pub enum SampleTarget {
@@ -1375,6 +1382,10 @@ pub enum SampleTarget {
         id: PluginId,
         input: u8,
     },
+    #[musli(Text, name = "chain-in")]
+    ChainIn { host: ChainHost },
+    #[musli(Text, name = "chain-out")]
+    ChainOut { host: ChainHost },
 }
 
 impl SampleTarget {
@@ -1384,7 +1395,9 @@ impl SampleTarget {
         match self {
             SampleTarget::Plugin { .. }
             | SampleTarget::PluginOut { .. }
-            | SampleTarget::PluginIn { .. } => Insertion::Unknown,
+            | SampleTarget::PluginIn { .. }
+            | SampleTarget::ChainIn { .. }
+            | SampleTarget::ChainOut { .. } => Insertion::Unknown,
             _ => insertion,
         }
     }

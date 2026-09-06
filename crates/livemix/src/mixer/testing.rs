@@ -13,7 +13,8 @@ use api::{
 
 use crate::plugins::ConfigKey;
 use crate::shared::{
-    AtomicMeter, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicValue, Plugin, State,
+    AtomicChainMeters, AtomicMeter, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicValue,
+    Plugin, State,
     StoredPlugin,
 };
 
@@ -396,6 +397,7 @@ struct Controls {
     polarity: Arc<AtomicPolarity>,
     balance: Arc<AtomicValue>,
     meter: Arc<AtomicMeter>,
+    chain_meters: Arc<AtomicChainMeters>,
     spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
 }
 
@@ -1177,6 +1179,12 @@ impl Rig {
         self.controls(target).meter.load()
     }
 
+    /// What one end of a target's chain last published, which is what the
+    /// routing matrix draws on the `In chain` line of that strip.
+    pub fn chain_meter(&self, target: Target, side: api::Direction) -> MeterLevels {
+        self.controls(target).chain_meters.load(side)
+    }
+
     /// What one of the attached plugin's outputs last published, which is what
     /// the routing matrix draws beside that output's name.
     pub fn plugin_meter(&self, output: u8) -> MeterLevels {
@@ -1789,6 +1797,9 @@ fn attach_input(
     d.dry.reserve_limit();
     d.post.reserve_limit();
 
+    let chain_meters = AtomicChainMeters::shared();
+    d.inserts.attach_meters(&chain_meters);
+
     Controls {
         slot,
         channels,
@@ -1797,6 +1808,7 @@ fn attach_input(
         polarity,
         balance,
         meter,
+        chain_meters,
         spectra,
     }
 }
@@ -1828,6 +1840,9 @@ fn attach_output(
     d.analysis
         .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
 
+    let chain_meters = AtomicChainMeters::shared();
+    d.inserts.attach_meters(&chain_meters);
+
     Controls {
         slot,
         channels,
@@ -1836,6 +1851,7 @@ fn attach_output(
         polarity,
         balance,
         meter,
+        chain_meters,
         spectra,
     }
 }
@@ -1877,6 +1893,9 @@ fn attach_bus(
     bus.analysis
         .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
 
+    let chain_meters = AtomicChainMeters::shared();
+    bus.inserts.attach_meters(&chain_meters);
+
     Controls {
         slot: index,
         channels: kind.channels(),
@@ -1885,6 +1904,7 @@ fn attach_bus(
         polarity,
         balance,
         meter,
+        chain_meters,
         spectra,
     }
 }

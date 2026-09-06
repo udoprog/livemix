@@ -2065,6 +2065,68 @@ fn an_effects_inputs_read_while_they_are_watched() {
     );
 }
 
+/// **A strip's chain reads both of its ends, and only while somebody is
+/// looking.** The routing matrix gives a chain one line and that line stands for
+/// two signals — what the strip handed the chain, and what the chain hands on —
+/// so a plugin that changes the level has to move the two apart. Gated like a
+/// plugin's own ports: a chain nobody is drawing costs a scan per end per block
+/// for nothing.
+#[test]
+fn a_chain_reads_both_its_ends_while_it_is_watched() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    // A compressor that never reduces — the threshold is at the top and the
+    // ratio is unity — so all it does is add its makeup, which puts the far end
+    // of the chain twice as loud as the near one.
+    rig.tap_builtin(
+        Target::Input(0),
+        PluginKind::Compressor,
+        plugin_settings(&[
+            ("threshold", 0.0),
+            ("ratio", 1.0),
+            ("knee", 0.0),
+            ("makeup", 6.0206),
+        ]),
+        dsp::OUTPUT_MAIN as u8,
+        [],
+    );
+
+    rig.feed(0, &vec![0.5f32; 64]);
+    settle(&mut rig);
+
+    assert_eq!(
+        rig.chain_meter(Target::Input(0), Direction::Input).left,
+        0.0,
+        "a chain end read while nothing was drawing it"
+    );
+
+    rig.watch_attached_outputs(true);
+    rig.feed(0, &vec![0.5f32; 64]);
+    settle(&mut rig);
+
+    let entering = rig.chain_meter(Target::Input(0), Direction::Input).left;
+    let leaving = rig.chain_meter(Target::Input(0), Direction::Output).left;
+
+    assert!(
+        (entering - 0.5).abs() < 0.01,
+        "the chain was handed {entering} rather than the block fed into the strip"
+    );
+
+    assert!(
+        (leaving - 1.0).abs() < 0.02,
+        "the chain handed on {leaving} rather than the makeup applied to {entering}"
+    );
+}
+
 /// **An effect on an input channel feeds a bus the way that channel's own send
 /// does, in the same cycle.** That is the whole of this feature and the reason
 /// the delivery had to move inside `Bus::mix`: a bus takes its sources there,

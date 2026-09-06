@@ -767,7 +767,9 @@ impl Component for Rta {
                     }
                     SampleTarget::Plugin { .. }
                     | SampleTarget::PluginOut { .. }
-                    | SampleTarget::PluginIn { .. } => {}
+                    | SampleTarget::PluginIn { .. }
+                    | SampleTarget::ChainIn { .. }
+                    | SampleTarget::ChainOut { .. } => {}
                 }
 
                 return false;
@@ -1615,7 +1617,17 @@ impl Rta {
     }
 }
 
+/// What a trace is called. A chain end borrows the name of the strip hosting
+/// it, the way its line on the routing matrix does.
 fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue {
+    let target = match target {
+        SampleTarget::ChainIn { host } | SampleTarget::ChainOut { host } => match host {
+            ChainHost::Port { id } => SampleTarget::Port { id },
+            ChainHost::Bus { id } => SampleTarget::Bus { id },
+        },
+        target => target,
+    };
+
     match target {
         SampleTarget::Port { id } => global
             .ports()
@@ -1655,6 +1667,9 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue 
             .find(|p| p.id == id)
             .map(|p| AttrValue::from(p.title().to_owned()))
             .unwrap_or_else(|| l10n.text("rta-unnamed-plugin")),
+        SampleTarget::ChainIn { .. } | SampleTarget::ChainOut { .. } => {
+            l10n.text("rta-unnamed-port")
+        }
     }
 }
 

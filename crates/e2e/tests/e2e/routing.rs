@@ -591,6 +591,14 @@ const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
 /// The chain of a channel, standing on the axis its effects' ports do not.
 const CHAIN_LINE_TO: &str = "[data-test='routing-line'][data-kind='chain'][data-axis='to']";
 
+/// **The chain end is metered like the effect ports standing in it**, and the
+/// axis says which of its two signals: a row reads what the strip handed the
+/// chain, a column reads what the chain hands on.
+const CHAIN_METER_LINE: &str = "[data-test='routing-line'][data-kind='chain'][data-axis='from'] \
+     line-meter.run-meter-line";
+const CHAIN_METER_COLUMN: &str = "[data-test='routing-line'][data-kind='chain'][data-axis='to'] \
+     .meter.run-meter-column";
+
 const SHOW_FX: &str = "[data-test='routing-fx']:not([aria-disabled])";
 const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
 /// The same press on the other axis. Kept apart since `Opened::Effects` grew an
@@ -658,6 +666,9 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
 
     driver.wait_count(EFFECT_METER_LINE, 1).await?;
     driver.wait_count(EFFECT_METER_COLUMN, 2).await?;
+
+    driver.wait_count(CHAIN_METER_LINE, 1).await?;
+    driver.wait_count(CHAIN_METER_COLUMN, 1).await?;
 
     driver.wait_count(KEY_CELL, 2).await?;
     driver.wait_count(KEY_ON, 0).await?;

@@ -1520,6 +1520,53 @@ impl AtomicMeter {
     }
 }
 
+/// **The two ends of one strip's chain**, as the audio thread publishes them
+/// and a client reads them. Both insert points of a host fold into the one
+/// pair: the matrix draws a single chain end per strip, so a desk with a
+/// pre-fader chain and a post-fader chain reads the louder boundary of the two.
+#[derive(Debug)]
+pub struct AtomicChainMeters {
+    input: AtomicMeter,
+    output: AtomicMeter,
+}
+
+impl AtomicChainMeters {
+    /// A fresh pair, both silent.
+    #[inline]
+    pub(crate) fn shared() -> Arc<Self> {
+        Arc::new(Self {
+            input: AtomicMeter {
+                bits: AtomicU64::new(AtomicMeter::pack(MeterLevels::default())),
+                midi: AtomicU32::new(0f32.to_bits()),
+            },
+            output: AtomicMeter {
+                bits: AtomicU64::new(AtomicMeter::pack(MeterLevels::default())),
+                midi: AtomicU32::new(0f32.to_bits()),
+            },
+        })
+    }
+
+    /// What one end of the chain is carrying.
+    #[inline]
+    pub(crate) fn load(&self, side: Direction) -> MeterLevels {
+        self.side(side).load()
+    }
+
+    /// Store the latest level for one end.
+    #[inline]
+    pub(crate) fn store(&self, side: Direction, levels: MeterLevels) {
+        self.side(side).store(levels);
+    }
+
+    #[inline]
+    fn side(&self, side: Direction) -> &AtomicMeter {
+        match side {
+            Direction::Input => &self.input,
+            Direction::Output => &self.output,
+        }
+    }
+}
+
 /// Apply a stored on-or-off value, answering whether it moved.
 fn set_midi(current: &mut MidiMeter, value: &Value) -> bool {
     match value.as_i64().map(MidiMeter::from_stored) {

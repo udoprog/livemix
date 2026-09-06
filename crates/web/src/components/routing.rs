@@ -1888,7 +1888,7 @@ impl Routing {
         // wants it. It goes first, because it is what the effects below it are
         // standing in rather than one more thing beside them.
         if chain && let Some(effect) = hosted.first() {
-            lines.extend(self.chain_lines(host, effect.chain));
+            lines.extend(self.chain_lines(host, effect.chain, axis));
         }
 
         if showing {
@@ -1931,10 +1931,21 @@ impl Routing {
     /// axis the effects' ports do not and is opened out per channel like any
     /// other end. One line per host rather than one per effect: it is the same
     /// chain every effect in the strip is standing in.
-    fn chain_lines(&self, host: ChainHost, width: usize) -> Vec<Line> {
+    ///
+    /// **Which of the chain's two signals the line meters is the axis it stands
+    /// on.** One end, two signals: a row feeds the effects' inputs and so reads
+    /// what the strip handed the chain, while a column collects their outputs
+    /// and so reads what the chain hands on. See [`Crossing::of`], which pairs
+    /// the same two ways round.
+    fn chain_lines(&self, host: ChainHost, width: usize, axis: RoutingAxis) -> Vec<Line> {
         let opened = self.opened(Opened::Channels { host }) && width > 1;
         let channels = if opened { width } else { 1 };
         let label = self.l10n.text("routing-chain");
+
+        let source = match axis {
+            RoutingAxis::From => SampleSource::ChainIn(host),
+            RoutingAxis::To => SampleSource::ChainOut(host),
+        };
 
         (0..channels)
             .map(|channel| Line {
@@ -1949,7 +1960,7 @@ impl Routing {
                     true => format!("{label} {}", channel_side(channel, width)),
                     false => label.to_string(),
                 },
-                source: SampleSource::None,
+                source,
                 slot: None,
             })
             .collect()

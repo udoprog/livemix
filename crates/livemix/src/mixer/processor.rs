@@ -921,19 +921,29 @@ impl Processor {
             move |id: PluginId| watching.iter().any(|&(h, p)| h == host && p == id)
         };
 
+        // **And the chain itself is read on the same demand.** Nothing draws a
+        // strip's chain end without drawing the effects standing in it -- the
+        // routing matrix asks for both from the one band -- so the watch a
+        // plugin's ports already answer to is the watch the chain's two ends
+        // answer to as well, rather than a second one saying the same thing.
+        let watched = |host: ChainHost| watching.iter().any(|&(h, _)| h == host);
+
         for port in self.inputs.iter_mut() {
             let host = ChainHost::Port { id: port.id };
             port.inserts.set_metered(looking(host));
+            port.inserts.set_chain_metered(watched(host));
         }
 
         for port in self.outputs.iter_mut() {
             let host = ChainHost::Port { id: port.id };
             port.inserts.set_metered(looking(host));
+            port.inserts.set_chain_metered(watched(host));
         }
 
         for bus in self.buses.iter_mut() {
             let host = ChainHost::Bus { id: bus.id };
             bus.inserts.set_metered(looking(host));
+            bus.inserts.set_chain_metered(watched(host));
         }
     }
 
@@ -1592,14 +1602,17 @@ impl Processor {
     pub(crate) fn publish_meters(&self) {
         for d in &self.inputs {
             d.analysis.publish();
+            d.inserts.publish();
         }
 
         for d in &self.outputs {
             d.analysis.publish();
+            d.inserts.publish();
         }
 
         for bus in &self.buses {
             bus.analysis.publish();
+            bus.inserts.publish();
 
             for link in bus.inputs.iter() {
                 link.analysis.publish();

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use api::{MeterLevels, SampleTarget};
+use api::{ChainHost, MeterLevels, SampleTarget};
 use tokio::time::{self, Interval, MissedTickBehavior};
 
 use crate::Shared;
@@ -15,6 +15,9 @@ pub struct GainSampler {
     shared: Shared,
     interval: Interval,
     samples: Vec<(SampleTarget, MeterLevels)>,
+    /// Which strips have a chain, so that the two chain ends are read off the
+    /// hosts that have one rather than off every port and bus on the desk.
+    hosted: Vec<ChainHost>,
 }
 
 impl GainSampler {
@@ -26,6 +29,7 @@ impl GainSampler {
             shared,
             interval,
             samples: Vec::new(),
+            hosted: Vec::new(),
         }
     }
 
@@ -34,40 +38,20 @@ impl GainSampler {
         self.interval.tick().await;
 
         self.samples.clear();
+        self.hosted.clear();
 
         let state = self.shared.shared();
-
-        {
-            let ports = state.ports().lock();
-
-            for p in ports.values() {
-                self.samples
-                    .push((SampleTarget::Port { id: p.id }, p.meter.load()));
-            }
-        }
-
-        {
-            let buses = state.buses().lock();
-
-            for b in buses.values() {
-                self.samples
-                    .push((SampleTarget::Bus { id: b.id }, b.meter.load()));
-
-                for (&port, bi) in b.inputs.iter() {
-                    if !bi.enabled {
-                        continue;
-                    }
-
-                    self.samples
-                        .push((SampleTarget::BusInput { bus: b.id, port }, bi.meter.load()));
-                }
-            }
-        }
 
         {
             let plugins = state.plugins().lock();
 
             for (&host, chain) in plugins.iter() {
+                if chain.is_empty() {
+                    continue;
+                }
+
+                self.hosted.push(host);
+
                 for plugin in chain {
                     let descriptor = dsp::descriptor(plugin.kind);
 
@@ -96,7 +80,71 @@ impl GainSampler {
             }
         }
 
+        {
+            let ports = state.ports().lock();
+
+            for p in ports.values() {
+                self.samples
+                    .push((SampleTarget::Port { id: p.id }, p.meter.load()));
+
+                Self::chain_ends(
+                    &mut self.samples,
+                    &self.hosted,
+                    ChainHost::Port { id: p.id },
+                    &p.chain_meters,
+                );
+            }
+        }
+
+        {
+            let buses = state.buses().lock();
+
+            for b in buses.values() {
+                self.samples
+                    .push((SampleTarget::Bus { id: b.id }, b.meter.load()));
+
+                Self::chain_ends(
+                    &mut self.samples,
+                    &self.hosted,
+                    ChainHost::Bus { id: b.id },
+                    &b.chain_meters,
+                );
+
+                for (&port, bi) in b.inputs.iter() {
+                    if !bi.enabled {
+                        continue;
+                    }
+
+                    self.samples
+                        .push((SampleTarget::BusInput { bus: b.id, port }, bi.meter.load()));
+                }
+            }
+        }
+
         state.update_client_samples(self.samples.iter().map(|(t, v)| (t, *v)));
         Ok(())
+    }
+
+    /// Both ends of one host's chain, where it has a chain at all. A strip with
+    /// no effects has no chain end on the matrix and so has nothing to say here.
+    fn chain_ends(
+        samples: &mut Vec<(SampleTarget, MeterLevels)>,
+        hosted: &[ChainHost],
+        host: ChainHost,
+        meters: &crate::shared::AtomicChainMeters,
+    ) {
+        if !hosted.contains(&host) {
+            return;
+        }
+
+        samples.push((
+            SampleTarget::ChainIn { host },
+            meters.load(api::Direction::Input),
+        ));
+
+        samples.push((
+            SampleTarget::ChainOut { host },
+            meters.load(api::Direction::Output),
+        ));
     }
 }
