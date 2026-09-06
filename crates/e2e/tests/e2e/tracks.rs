@@ -772,7 +772,7 @@ async fn take_up(driver: &TestDriver, tool: &str) -> Result<()> {
     driver.choose("tracks-tools", tool).await
 }
 
-/// **Both tools stand on the row, and exactly one of them is lit.** A mode
+/// **Every tool stands on the row, and exactly one of them is lit.** A mode
 /// nothing on screen names is a window that has stopped answering presses for
 /// no reason the hand can see, so what is asserted is what the row says rather
 /// than only the behaviour behind it.
@@ -792,9 +792,115 @@ pub async fn the_picker_names_the_tool_in_hand(
     driver.wait_count(TOOL_LIT, 1).await?;
     driver.snapshot("tracks-tools").await?;
 
+    take_up(driver, "paint").await?;
+    driver.wait_count(&lit("paint"), 1).await?;
+    driver.wait_count(TOOL_LIT, 1).await?;
+
     take_up(driver, "hand").await?;
     driver.wait_count(&lit("hand"), 1).await?;
     driver.wait_count(TOOL_LIT, 1).await?;
+
+    Ok(())
+}
+
+/// The stretch the paint tool is drawing out, before it is let go.
+const PAINT_MARK: &str = "[data-test='paint-mark']";
+
+/// **The paint tool drags out a take that was never recorded, and the roll
+/// then fills it in.** This is the whole point of it: the take has to reach the
+/// desk as a MIDI take with a file behind it, or the double-click that draws
+/// the first note has nothing to write into.
+#[tracing::instrument(skip_all)]
+pub async fn the_paint_tool_drags_out_a_take_to_play_notes_into(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    driver.wait_count(TAKE, 0).await?;
+
+    take_up(driver, "paint").await?;
+
+    let lane = driver.find_one_by(".tracks-timeline").await?;
+    lane.drag_by(120, 0).await?;
+
+    driver.wait_count(PAINT_MARK, 1).await?;
+    driver.snapshot("tracks-painting").await?;
+
+    let mark = driver.find_one_by(PAINT_MARK).await?.rect().await?;
+
+    driver.drop_held().await?;
+
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(PAINT_MARK, 0).await?;
+    driver.wait_count(ROLL, 1).await?;
+    driver.wait_count(NOTE, 0).await?;
+
+    let take = driver.find_one_by(TAKE).await?.rect().await?;
+
+    ensure!(
+        (take.width - mark.width).abs() < 8.0,
+        "the take came out {} wide where the mark said {}",
+        take.width,
+        mark.width
+    );
+
+    take_up(driver, "hand").await?;
+
+    let roll = driver.find_one_by(ROLL).await?;
+    let over = roll.rect().await?;
+
+    roll.double_click_by(0, -(over.height * 0.2) as i64).await?;
+
+    driver.wait_count(NOTE, 1).await?;
+    driver.snapshot("tracks-painted-take").await?;
+
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(NOTE, 0).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 0).await?;
+
+    driver.find_one_by(REDO).await?.click().await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    Ok(())
+}
+
+/// **The paint tool paints where the hand would have grabbed.** A press that
+/// lands on a take, on a note or on a stem is a stretch being dragged out over
+/// them rather than the take being moved or the note being taken hold of, which
+/// is what a modal tool means and is the half that is easy to leave wired to
+/// the hand.
+#[tracing::instrument(skip_all)]
+pub async fn the_paint_tool_paints_over_a_take_rather_than_moving_it(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let was = starts(driver).await?;
+    let boxes = take_boxes(driver).await?;
+
+    take_up(driver, "paint").await?;
+
+    first_note(driver).await?.drag_by(60, 0).await?;
+    driver.wait_count(PAINT_MARK, 1).await?;
+    driver.drop_held().await?;
+
+    driver.wait_count(TAKE, 2).await?;
+
+    ensure!(
+        starts(driver).await? == was,
+        "painting over a note moved it"
+    );
+
+    let now = take_boxes(driver).await?;
+
+    ensure!(
+        now.first() == boxes.first(),
+        "painting over a take moved it: {now:?} against {boxes:?}"
+    );
 
     Ok(())
 }

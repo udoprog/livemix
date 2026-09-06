@@ -96,14 +96,16 @@ pub(crate) enum Picking {
     Feed(TrackId),
 }
 
-/// **What a press on the timeline means.** Modal, because the two answers want
-/// the same gesture: a razor that needed a modifier held would be a razor you
-/// cannot use with the hand that is holding the mouse.
+/// **What a press on the timeline means.** Modal, because the three answers
+/// want the same gesture: a razor that needed a modifier held would be a razor
+/// you cannot use with the hand that is holding the mouse, and the same is true
+/// of a brush.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tool {
     #[default]
     Hand,
     Cut,
+    Paint,
 }
 
 /// A lane being dragged up or down the column of heads.
@@ -201,6 +203,14 @@ enum Gesture {
     Pan {
         from: f64,
         start: f64,
+    },
+    /// A stretch being dragged out on `lane` for a take that has not been
+    /// recorded. `from` and `to` are frames, in the order they were pressed and
+    /// dragged rather than in order.
+    Paint {
+        lane: usize,
+        from: u64,
+        to: u64,
     },
 }
 
@@ -455,7 +465,7 @@ impl TakePresses {
             let ruler = ruler.clone();
 
             link.batch_callback(move |e: PointerEvent| {
-                if e.button() != 0 {
+                if e.button() != 0 || matches!(tool, Tool::Paint) {
                     return None;
                 }
 
@@ -483,7 +493,7 @@ impl TakePresses {
                 let lanes = lanes.clone();
 
                 link.batch_callback(move |e: PointerEvent| {
-                    if e.button() != 0 {
+                    if e.button() != 0 || matches!(tool, Tool::Paint) {
                         return None;
                     }
 
@@ -809,6 +819,7 @@ pub(crate) enum Msg {
         event: PointerEvent,
     },
     DrawNote(MouseEvent),
+    Painted(bool),
     PitchWheel {
         track_id: TrackId,
         steps: i32,
@@ -1651,17 +1662,33 @@ impl Component for Tracks {
                 true
             }
             Msg::PressSurface { at, y, pan } => {
-                self.pressed = Some(if pan {
-                    Gesture::Pan {
+                if pan {
+                    self.pressed = Some(Gesture::Pan {
                         from: at,
                         start: self.start,
-                    }
-                } else {
-                    Gesture::Sweep {
-                        at: self.frames_of(at),
-                        y,
-                    }
+                    });
+
+                    return false;
+                }
+
+                if matches!(self.tool, Tool::Paint) {
+                    return self.press_paint(at, y);
+                }
+
+                self.pressed = Some(Gesture::Sweep {
+                    at: self.frames_of(at),
+                    y,
                 });
+
+                false
+            }
+            Msg::Painted(taken) => {
+                if !taken {
+                    self.errors.emit(Error::new(
+                        Message::Painting,
+                        self.l10n.text("tracks-paint-refused"),
+                    ));
+                }
 
                 false
             }
@@ -2051,6 +2078,20 @@ impl Component for Tracks {
                         self.start = start;
                         true
                     }
+                    Some(Gesture::Paint { lane, from, .. }) => {
+                        let painting = Gesture::Paint {
+                            lane,
+                            from,
+                            to: self.painted(at),
+                        };
+
+                        if self.pressed == Some(painting) {
+                            return false;
+                        }
+
+                        self.pressed = Some(painting);
+                        true
+                    }
                     None => false,
                 }
             }
@@ -2138,6 +2179,18 @@ impl Component for Tracks {
                 self.refit_pitch();
                 true
             }
+            Msg::PressNote { event, .. } | Msg::PressNoteBand { event, .. }
+                if matches!(self.tool, Tool::Paint) =>
+            {
+                let (Some(at), Some(y)) = (
+                    fraction_of(&self.ruler, &event),
+                    down_of(&self.lanes, &event),
+                ) else {
+                    return false;
+                };
+
+                self.press_paint(at, y)
+            }
             Msg::PressNote {
                 snippet,
                 part,
@@ -2195,6 +2248,10 @@ impl Component for Tracks {
 
                 let pressed = self.pressed.take();
                 let band = self.band.take();
+
+                if let Some(Gesture::Paint { lane, from, to }) = pressed {
+                    return self.paint(ctx, lane, from, to);
+                }
 
                 if let Some(seam) = self.seam.take() {
                     if let Some(start) = self.part_start(seam.snippet_id, seam.part) {
@@ -2483,7 +2540,11 @@ impl Component for Tracks {
                 {self.transport(ctx)}
                 <section
                     ref={self.lanes.clone()}
-                    class={classes!("tracks-lanes", matches!(self.tool, Tool::Cut).then_some("cutting"))}
+                    class={classes!(
+                        "tracks-lanes",
+                        matches!(self.tool, Tool::Cut).then_some("cutting"),
+                        matches!(self.tool, Tool::Paint).then_some("painting"),
+                    )}
                     style={format!("--head-width: {}px", self.head_width())}
                     tabindex="0"
                     {onpointerdown}
@@ -2496,6 +2557,7 @@ impl Component for Tracks {
                 >
                     {self.ruler(ctx)}
                     {lanes}
+                    {self.paint_mark()}
                     <button
                         ref={self.anchor.clone()}
                         type="button"
@@ -2520,6 +2582,59 @@ impl Tracks {
         let rate = self.samples.samples().borrow().sample_rate();
 
         if rate == 0 { 48_000.0 } else { f64::from(rate) }
+    }
+
+    /// **Where an edge of a painted stretch lands**, which is wherever a take's
+    /// own edge would land: the same grid, the same takes and the same playhead.
+    fn painted(&self, at: f64) -> u64 {
+        let frame = self.frames_of(at);
+        self.snap_point(frame, Landing::Take).unwrap_or(frame)
+    }
+
+    /// Begin painting a take out on whichever lane the press landed on.
+    fn press_paint(&mut self, at: f64, y: f64) -> bool {
+        let Some(lane) = self.lane_at(y) else {
+            return false;
+        };
+
+        let frame = self.painted(at);
+
+        self.pressed = Some(Gesture::Paint {
+            lane,
+            from: frame,
+            to: frame,
+        });
+
+        true
+    }
+
+    /// **Ask the desk for the take that was painted out.**
+    ///
+    /// A press that never moved is a take one step of the grid long, the way a
+    /// double-click on empty roll draws a note one step long: a gesture that
+    /// answered with nothing at all would read as a tool that does not work,
+    /// and the edge is there to be pulled afterwards.
+    fn paint(&mut self, ctx: &Context<Self>, lane: usize, from: u64, to: u64) -> bool {
+        let Some(track_id) = self
+            .global
+            .tracks()
+            .borrow()
+            .values()
+            .nth(lane)
+            .map(|t| t.id)
+        else {
+            return true;
+        };
+
+        let step = (self.global.tracks_config().grid() * self.rate()).round() as u64;
+
+        let at = from.min(to);
+        let len = from.abs_diff(to).max(step.max(1));
+
+        self.global
+            .draw_take(track_id, at, len, ctx.link().callback(Msg::Painted));
+
+        true
     }
 
     /// A fraction across the timeline, as a frame on the transport.

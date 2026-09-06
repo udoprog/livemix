@@ -50,6 +50,16 @@
     }
 }
 
+.tracks-lanes.painting {
+    &,
+    .tracks-take,
+    .tracks-edge,
+    .piano-note,
+    .piano-stem {
+        cursor: cell;
+    }
+}
+
 .tracks-empty {
     padding: $padding-xl;
     text-align: center;
@@ -153,6 +163,15 @@
     z-index: 3;
     border: 1px solid $link-color;
     background: theme.alpha($link-color, 15%);
+    pointer-events: none;
+}
+
+.tracks-paint {
+    position: absolute;
+    z-index: 4;
+    border: 1px dashed $primary-color;
+    border-radius: $border-radius-sm;
+    background: theme.alpha($primary-color, 25%);
     pointer-events: none;
 }
 

@@ -47,11 +47,20 @@ The **playhead** is where the desk is currently reading from. Play, stop and
 rewind all move it, and so does the cut tool, which leaves it exactly where it
 cut.
 
-The pointer itself is one of two tools, and whichever is in force is lit:
+The pointer itself is one of three tools, and whichever is in force is lit:
 
 - The **hand** selects takes and moves them.
 - The **cut** tool cuts whatever is under the pointer and leaves the playhead
   there.
+- The **paint** tool drags out an empty take to play notes into. Take it up
+  and drag across a lane: what comes out is a MIDI take of the length you
+  dragged, with nothing in it yet, and the piano roll is where it is filled in.
+  A press that does not move paints one step of the grid, and either edge can
+  be pulled afterwards like any other take's.
+
+Painting reaches for what is under the pointer no more than cutting does: a
+drag that starts over a take, a note or a stem paints across them rather than
+picking anything up. Only the hand moves things.
 
 Takes may overlap, and where they do, the one in front is the one heard.
 **Forward** and **back** move a selected take through that stack, and a take
@@ -65,8 +74,12 @@ reads in bars instead of time.
 ## Notes and the piano roll
 
 A lane whose channel carries MIDI has no waveform to draw, so its takes are
-drawn as a **piano roll** instead. How a MIDI channel is made, and what it can
-be wired to, is on [MIDI](midi).
+drawn as a **piano roll** instead, and so does a take the paint tool drew out.
+How a MIDI channel is made, and what it can be wired to, is on [MIDI](midi).
+
+The roll is always the editor: there is no mode to enter and nothing to open.
+A take drawn out with the paint tool is empty, and double-clicking anywhere in
+it puts the first note there.
 
 ### What the roll shows
 

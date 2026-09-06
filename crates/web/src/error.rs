@@ -111,6 +111,8 @@ pub(crate) enum Message {
     ForcingQuantum,
     #[display("Importing a take")]
     Importing,
+    #[display("Drawing a take")]
+    Painting,
     #[display("Reading the log")]
     ReadingLogs,
     #[display("Reading MIDI traffic")]
@@ -144,6 +146,7 @@ impl Message {
             Message::UpdatingSession => "err-updating-session",
             Message::ForcingQuantum => "err-forcing-quantum",
             Message::Importing => "err-importing",
+            Message::Painting => "err-painting",
             Message::ReadingLogs => "err-reading-logs",
             Message::ReadingMidi => "err-reading-midi",
             Message::ReadingRetired => "err-reading-retired",

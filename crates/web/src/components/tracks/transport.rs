@@ -199,6 +199,12 @@ impl Tracks {
                     .glyph(html! {
                         <icon name="scissors" class="block-glyph" aria-hidden="true" />
                     }),
+                Choice::new(Tool::Paint, self.l10n.text("tracks-tool-paint"))
+                    .key("paint")
+                    .hint(self.l10n.text("tracks-tool-paint-hint"))
+                    .glyph(html! {
+                        <icon name="paint-brush" class="block-glyph" aria-hidden="true" />
+                    }),
             ];
 
             html! {
@@ -341,6 +347,56 @@ impl Tracks {
                     "left: {left:.1}px; width: {:.1}px; top: {from_y:.1}px; height: {:.1}px",
                     (right - left).max(0.0),
                     (to_y - from_y).max(0.0),
+                )}
+            />
+        }
+    }
+
+    /// **The take being painted, drawn where it would land.** It stands on the
+    /// lane the press began on and only across it, because that is where the
+    /// take is going: the sweep's band crosses lanes and this one cannot.
+    pub(crate) fn paint_mark(&self) -> Html {
+        let Some(Gesture::Paint { lane, from, to }) = self.pressed else {
+            return Html::default();
+        };
+
+        let (Some(lanes), Some(ruler)) = (
+            self.lanes.cast::<web_sys::Element>(),
+            self.ruler.cast::<web_sys::Element>(),
+        ) else {
+            return Html::default();
+        };
+
+        let tracks = self.global.tracks().borrow();
+
+        let Some(track) = tracks.values().nth(lane) else {
+            return Html::default();
+        };
+
+        let mut top = ruler.get_bounding_client_rect().height();
+
+        for other in tracks.values().take(lane) {
+            top += f64::from(self.lane_height(other.id));
+        }
+
+        let height = f64::from(self.lane_height(track.id));
+
+        let lanes = lanes.get_bounding_client_rect();
+        let ruler = ruler.get_bounding_client_rect();
+
+        let offset = ruler.left() - lanes.left();
+        let width = ruler.width();
+
+        let left = offset + self.percent_of(from.min(to)) / 100.0 * width;
+        let right = offset + self.percent_of(from.max(to)) / 100.0 * width;
+
+        html! {
+            <span
+                class="tracks-paint"
+                data-test="paint-mark"
+                style={format!(
+                    "left: {left:.1}px; width: {:.1}px; top: {top:.1}px; height: {height:.1}px",
+                    (right - left).max(1.0),
                 )}
             />
         }

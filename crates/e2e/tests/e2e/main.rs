@@ -369,6 +369,8 @@ e2e::harness! {
         removing_a_lane_is_asked_about_before_it_happens,
         a_lane_and_a_take_are_silenced_on_their_own,
         the_picker_names_the_tool_in_hand,
+        the_paint_tool_drags_out_a_take_to_play_notes_into,
+        the_paint_tool_paints_over_a_take_rather_than_moving_it,
         the_razor_says_where_it_would_cut,
         a_stack_of_takes_is_joined_into_a_crossfade,
         the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut,

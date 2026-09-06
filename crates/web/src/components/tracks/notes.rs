@@ -746,7 +746,7 @@ impl Tracks {
     /// that placed it works in, and is struck as hard as the take's last note
     /// was so that drawing into a part matches what is already there.
     pub(crate) fn draw_note(&mut self, ctx: &Context<Self>, event: &MouseEvent) -> bool {
-        if matches!(self.tool, Tool::Cut) {
+        if !matches!(self.tool, Tool::Hand) {
             return false;
         }
 
