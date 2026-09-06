@@ -641,6 +641,36 @@ both sides of the wire. The two rings are built to two widths
 (`api::Fold`, default `Fold::Refuse`); `Fold::Natural` folds on the disk side
 (`file::fold_block`). No resampler.
 
+**A lane says which kinds it takes off its tap** - `api::TrackCapture`, stored
+as `ConfigField::Capture` in `TRACK_ROW`: both, audio, or notes. The choice can
+only ever **narrow** what the point actually offers, and `TrackTarget::offers`
+is the one place that is decided, so the desk and a browser reach the same
+answer: a port carries the one kind its format was negotiated as, a bus holds
+samples and messages side by side and so offers both. **An unwritten key and a
+discriminant from another build both read as `Both`**, which on a port is what
+every lane did before the setting existed.
+
+**Do not derive the offer from `BusData::carries`.** `refresh_feeds` computes
+`carries.audio` partly from `Captures::records_audio`, so a lane reading it
+would keep itself alive - it would record audio because the bus carries audio
+because the lane records audio. A bus offers both by construction instead.
+
+**Recording both is two takes, not one take of two files.** A take is one
+recording, and the two kinds are two files, two lengths and two rows - so
+`store::Lane` holds `writing_audio` and `writing_notes` and `start_take` is
+called once per kind. The two playback halves keep their own `Cursor`, because
+they top up separate rings and run out at different places, and **the generation
+and arrangement reset is taken once, above both**, or one half swallows the
+other's restart. On the audio thread `Playback::sums` is the sample half and
+`Playback::sends` the note half: one readiness for the two would let the samples
+answer for the messages.
+
+**What the tap offers is decided per signal, not per lane.** The picker draws
+all three answers and greys the ones the point cannot give, and **what is lit is
+what would be recorded now rather than what is stored** - a lane left at both on
+an audio channel reads audio, because saying "both" there would be the setting
+reading itself back rather than an answer.
+
 **Three ways a take comes into being, and only two of them are a history
 step.** Recording one and `tracks::import` place a take without remembering
 anything; `DrawTake`, which is the paint tool's, remembers `Undo::DropSnippet`,
@@ -2827,6 +2857,10 @@ same bus through an audio one, and `what_a_bus_merges_is_not_what_it_sums` pins
 it. A single physical output carrying both is possible - a livemix port is
 already a list of PipeWire ports - and is not needed; see *Not a work item* in
 `TODO.md` for what it would cost.
+
+**And it is what lets a recording lane on a bus take a take of each kind.**
+`a_lane_plays_a_take_of_each_kind_in_one_cycle` is
+`what_a_bus_merges_is_not_what_it_sums` one layer up.
 
 **`BusData::signal` is a default, not a gate.** Settled 2026-09-06, when a bus
 was taught to carry audio and MIDI at once. What a bus *may* carry is

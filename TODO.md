@@ -143,34 +143,39 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
 
 ### A tap that records audio, notes, or both
 
-- [ ] **A track says what its tap captures, and both is one of the answers** -
-  *in flight*. Asked for by the user 2026-09-06: choose audio or MIDI or both at
-  the recording tap; recording both makes **two separate takes**; and playing an
-  audio take and a note take at the same place on one track does not conflict.
+- [x] **A track says what its tap captures, and both is one of the answers.**
+  Landed 2026-09-06 (`b3754a6d`, `6c4d7323`, `4b3e6c73`, `1fee15de`).
+  `api::TrackCapture` stored as `ConfigField::Capture`; a lane on a bus records
+  a take of each kind and plays both back in one cycle.
 
-  **A track has no signal today** - `Track` carries a target, an insertion,
-  channels, a feed and a fold, and the kind of a take lives on
-  `Recording::signal` instead, derived from whatever the target strip is. So the
-  setting being asked for does not exist anywhere yet.
+  **The brief's premise was half wrong and the worker corrected it**: the
+  *sample* ring was built unconditionally, but the *event* rings only when
+  `signal.is_midi()`, so a lane asking for both would have found no event ring
+  at all. Each ring is now built when its own half is wanted, which also stops a
+  MIDI lane paying for a sample ring it never writes.
 
-  **The rings for it are already provisioned.** `tracks::Ends` holds
-  `capture_tx`/`capture_rx` *and* `capture_events_tx`/`capture_events_rx`, and
-  the same pair on the playback side, for every track regardless of kind. That
-  is the ~384KB a MIDI lane spends on audio rings it never writes - defended in
-  *Open decisions* as worth it for uniformity - and this is the feature that
-  makes it load-bearing rather than merely tidy.
+  **A bug it exposed and fixed**: `export::render` walked every take on a lane,
+  so a lane holding only notes handed back a WAV of silence and called it the
+  take - a wrong answer rather than a refusal - and on a mixed lane the `.lmid`
+  decided the rate and width of the whole render.
 
-  **Two takes at one place is the part to get right.** `Snippet` already carries
-  an `ord` and `parts`, so stacking is not new, but a lane holding an audio take
-  and a note take over the same range is new by design rather than by accident.
-  The two playback paths are already separate - `play_events` against the sample
-  path - which is what makes this clean instead of a conflict, and the standing
-  constraint that the two stay distinct processing steps is the reason it is.
+- [ ] **Playback is not gated by the capture setting**, and the cost is worth
+  watching rather than paying blind. It follows what the *feed point* offers, so
+  you can record both, set capture to audio only, and still hear both takes -
+  which is the right answer for a setting that says what to *record*. But it
+  means **any lane feeding a bus provisions both ring pairs and runs both poll
+  paths every cycle**, about 256KB and one extra poll per lane. Nobody has
+  measured whether that shows up on a desk with many lanes. Revisit with a
+  measurement, not a hunch.
 
-  **It reopens a question that was just closed.** *A MIDI lane's tap point is
-  decorative* was answered by the user with keep-and-disable; a lane that can
-  carry both makes the tap point meaningful again for the audio half, so the
-  disabling has to be decided per signal rather than per lane.
+- [ ] **Three smaller things the capture work left**, all named by the worker.
+  `export::take` on a single MIDI take still refuses through a failed
+  `file::open` rather than by asking what kind it is - graceful, and
+  pre-existing. The `records` block in the lane menu (Rate / Channels / Samples)
+  describes the audio half only on a lane holding both. And **no browser test
+  presses the picker on a bus lane**, because the suite's `one_lane` builds an
+  input port and making a bus-tapping lane through the UI was more scaffolding
+  than the assertion was worth; the engine tests cover the bus case.
 
 ### A synthesizer in the chain
 
