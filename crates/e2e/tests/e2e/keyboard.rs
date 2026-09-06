@@ -167,10 +167,10 @@ pub async fn a_channel_can_gain_audio_channels_before_a_synthesizer_is_added(
         .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
         .await?;
     driver
-        .press_nth("[data-test='plugin-pick'][data-kind='SYN']", 0)
+        .press_nth("[data-test='plugin-pick'][data-kind='builtin:synth']", 0)
         .await?;
     driver
-        .wait_count("[data-test='plugin-slot'][data-kind='SYN']", 1)
+        .wait_count("[data-test='plugin-slot'][data-kind='builtin:synth']", 1)
         .await?;
 
     Ok(())
