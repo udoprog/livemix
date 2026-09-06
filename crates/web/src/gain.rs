@@ -1,5 +1,7 @@
 use core::fmt;
 
+use dsp::Unit;
+
 /// **The fader's own travel is `api::fader`'s**, not this file's.
 pub(crate) use api::fader::{FADER_MAX, FADER_STEPS, from_gain, to_gain};
 
@@ -122,6 +124,28 @@ pub(crate) fn to_db(gain: f32) -> impl fmt::Display {
     Db(db(gain))
 }
 
+/// A fader reading typed back into the knob position that prints it: the
+/// inverse of [`to_db`], through the travel [`to_gain`] describes.
+///
+/// **A reading is read the way it was printed.** The readout leaves the unit to
+/// the column it stands in and prints a bare `-3.5`, and `-∞` at the bottom;
+/// both read back, and so does the `-3.5 dB` a hand types out of habit, because
+/// what strips the unit is the same [`param::parse_unit`] a plugin's field uses.
+///
+/// **Past an end is the end**, as a drag past the travel is and as a plugin's
+/// field is. The clamp is in decibels rather than in positions so that a number
+/// far past the top cannot reach the arithmetic in [`from_gain`] as an infinity.
+///
+/// [`param::parse_unit`]: crate::param::parse_unit
+pub(crate) fn parse_position(typed: &str) -> Option<u32> {
+    let top = db(to_gain(FADER_MAX, FADER_STEPS));
+
+    let db = crate::param::parse_unit(Unit::Db, typed)?
+        .clamp(api::fader::FADER_SILENCE_DB.min(top), top);
+
+    Some(from_gain(from_db(db), FADER_STEPS).min(FADER_MAX))
+}
+
 #[test]
 fn test_trim_knob_spans_the_api_range() {
     assert_eq!(TRIM_MIN, (api::MIN_TRIM_DB * TRIM_PER_DB) as i32);
@@ -150,4 +174,62 @@ fn test_gain() {
         let knob = crate::gain::from_gain(gain, crate::gain::FADER_STEPS);
         assert_eq!(n, knob);
     }
+}
+
+/// What the readout prints is what the field takes back, at every position the
+/// travel has. The two are the halves of one conversation: a reading that does
+/// not read back as itself is a fader that walks whenever it is looked at.
+#[test]
+fn a_printed_reading_is_read_back_as_the_position_that_printed_it() {
+    for knob in 0..=FADER_MAX {
+        let printed = to_db(to_gain(knob, FADER_STEPS)).to_string();
+
+        let back = parse_position(&printed);
+
+        assert_eq!(
+            back.map(|at| to_db(to_gain(at, FADER_STEPS)).to_string())
+                .as_deref(),
+            Some(printed.as_str()),
+            "{knob} printed {printed:?} and read back as {back:?}"
+        );
+    }
+}
+
+/// **The unit is optional and either end is reachable by name.** A hand types
+/// what it read, and what it read has no unit on it; a hand that writes the unit
+/// anyway means the same thing.
+#[test]
+fn a_reading_takes_its_unit_and_both_infinities() {
+    assert_eq!(parse_position("0.0"), Some(UNARY));
+    assert_eq!(parse_position("0 dB"), Some(UNARY));
+    assert_eq!(parse_position(" 0dB "), Some(UNARY));
+
+    assert_eq!(parse_position("-∞"), Some(0));
+    assert_eq!(parse_position("-∞ dB"), Some(0));
+    assert_eq!(parse_position("∞"), Some(FADER_MAX));
+
+    assert_eq!(parse_position("-3.5"), parse_position("-3.5 dB"));
+    assert!(parse_position("-3.5").is_some_and(|at| at < UNARY));
+}
+
+/// **Past an end is the end**, and nothing on the way there reaches the travel's
+/// arithmetic as an infinity.
+#[test]
+fn a_reading_past_an_end_lands_on_it() {
+    assert_eq!(parse_position("1000 dB"), Some(FADER_MAX));
+    assert_eq!(parse_position("-1000 dB"), Some(0));
+    assert_eq!(parse_position("12"), Some(FADER_MAX));
+    assert_eq!(parse_position("13"), Some(FADER_MAX));
+}
+
+/// Text a fader does not read as at all is refused, which is what the field
+/// marks rather than takes.
+#[test]
+fn what_is_not_a_reading_at_all_is_refused() {
+    assert_eq!(parse_position(""), None);
+    assert_eq!(parse_position("   "), None);
+    assert_eq!(parse_position("loud"), None);
+    assert_eq!(parse_position("NaN"), None);
+    assert_eq!(parse_position("5 ms"), None);
+    assert_eq!(parse_position("-3.5 dB please"), None);
 }

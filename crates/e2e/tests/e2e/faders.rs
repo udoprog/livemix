@@ -351,3 +351,252 @@ async fn measure(driver: &TestDriver) -> Result<Drawn> {
 fn px(value: &str) -> f64 {
     value.trim_end_matches("px").parse().unwrap_or_default()
 }
+
+/// The gain reading on the one bus strip, as the readout it is and as the field
+/// a double-click makes of it. Both wear the same mark, because they are the
+/// same reading in two states; the element says which state.
+const BUS_POSITION: &str = "strip[data-target-type='bus'] readout[data-test='position']";
+const BUS_GAIN_FIELD: &str = "strip[data-target-type='bus'] .value-field";
+
+/// `End` as WebDriver spells it. The top of the travel is where a test can start
+/// from and name what it started at, which a press on the track is not.
+const END_KEY: &str = "\u{e010}";
+
+/// How long to watch the fader after a double-click. It has to outlast the
+/// window `ValueField` waits out before it takes a press as a press: the snap to
+/// unity this guards against would arrive at the end of that window rather than
+/// with the press.
+const SNAP_WINDOW: Duration = Duration::from_millis(800);
+
+/// **A fader's level can be said outright.** Pointing is only ever as exact as a
+/// hand and twelve hundred steps allow; a double-click on the reading opens it
+/// as a field, and what is typed is read back through the decibels the reading
+/// is printed in — bare, or with the unit the column head leaves off.
+///
+/// **The door is the second press because the first already means something.** A
+/// press on this reading returns the fader to unity and goes on doing so; what
+/// it must not do is snap the fader to unity on the way to a number being typed
+/// over it, which would leave a hand typing over a reading of `0.0` on a fader
+/// nobody asked to move.
+#[tracing::instrument(skip_all)]
+pub async fn a_typed_gain_is_the_level_the_fader_takes(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver
+        .find_one_by(BUS_FADER)
+        .await?
+        .send_keys(END_KEY)
+        .await?;
+
+    driver.wait_texts(BUS_POSITION, ["12.0"]).await?;
+
+    let top = driver.find_one_by(BUS_FADER).await?.attr(POSITION).await?;
+
+    driver.snapshot("strip-gain-readout").await?;
+
+    driver
+        .find_one_by(BUS_POSITION)
+        .await?
+        .double_click()
+        .await?;
+
+    driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+
+    ensure!(
+        driver.find_one_by(BUS_GAIN_FIELD).await?.value().await? == "12.0",
+        "the field opened holding {:?} rather than what the readout read",
+        driver.find_one_by(BUS_GAIN_FIELD).await?.value().await?
+    );
+
+    driver.snapshot("strip-gain-field").await?;
+
+    let deadline = time::Instant::now() + SNAP_WINDOW;
+
+    while time::Instant::now() < deadline {
+        let now = driver.find_one_by(BUS_FADER).await?.attr(POSITION).await?;
+
+        ensure!(
+            now == top,
+            "the double-click took the fader from {top} to {now} on its way to opening the field"
+        );
+
+        let holding = driver.find_one_by(BUS_GAIN_FIELD).await?.value().await?;
+
+        ensure!(
+            holding == "12.0",
+            "the field is holding {holding:?}, which is not the reading it opened on"
+        );
+
+        time::sleep(Duration::from_millis(25)).await;
+    }
+
+    driver
+        .find_one_by(BUS_GAIN_FIELD)
+        .await?
+        .send_keys("-3.5")
+        .await?;
+
+    driver.press_key(Key::Enter).await?;
+
+    driver.wait_count(BUS_GAIN_FIELD, 0).await?;
+    driver.wait_texts(BUS_POSITION, ["-3.5"]).await?;
+
+    let moved = driver.find_one_by(BUS_FADER).await?.attr(POSITION).await?;
+
+    ensure!(
+        moved != top,
+        "the readout says -3.5 but the fader never left {top}"
+    );
+
+    // Past the end is the end, exactly as a drag past the travel is, and the
+    // unit is taken because a hand types back what it read even where the
+    // readout leaves the unit to the scale beside it.
+    driver
+        .find_one_by(BUS_POSITION)
+        .await?
+        .double_click()
+        .await?;
+
+    driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+
+    driver
+        .find_one_by(BUS_GAIN_FIELD)
+        .await?
+        .send_keys("99 dB")
+        .await?;
+
+    driver.press_key(Key::Enter).await?;
+
+    driver.wait_texts(BUS_POSITION, ["12.0"]).await?;
+
+    let fader = driver.find_one_by(BUS_FADER).await?;
+
+    ensure!(
+        fader.attr(POSITION).await? == fader.attr("aria-valuemax").await?,
+        "a level past the top of the travel left the fader short of it"
+    );
+
+    // And the press the field moved aside for still means what it always did.
+    driver.find_one_by(BUS_POSITION).await?.click().await?;
+
+    driver.wait_texts(BUS_POSITION, ["0.0"]).await?;
+    driver.wait_count(BUS_GAIN_FIELD, 0).await?;
+
+    Ok(())
+}
+
+/// **A level the fader cannot read at all is marked and not taken**, and leaving
+/// it standing puts the reading back. Escape is the other way out, and neither
+/// moves the fader.
+///
+/// **The field holds the keyboard while it is open.** The space in the middle of
+/// what is typed here is the transport's play key, and the transport's own
+/// listener takes that press away from the page when it answers for it; an open
+/// field is a press the page does not get to answer.
+#[tracing::instrument(skip_all)]
+pub async fn a_gain_the_fader_cannot_read_is_marked_and_refused(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver
+        .find_one_by(BUS_FADER)
+        .await?
+        .send_keys(END_KEY)
+        .await?;
+
+    driver.wait_texts(BUS_POSITION, ["12.0"]).await?;
+
+    let top = driver.find_one_by(BUS_FADER).await?.attr(POSITION).await?;
+
+    driver
+        .find_one_by(BUS_POSITION)
+        .await?
+        .double_click()
+        .await?;
+
+    driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+
+    driver
+        .find_one_by(BUS_GAIN_FIELD)
+        .await?
+        .send_keys("5 ms")
+        .await?;
+
+    ensure!(
+        driver.find_one_by(BUS_GAIN_FIELD).await?.value().await? == "5 ms",
+        "the field holds {:?}; the transport answered for a key typed into it",
+        driver.find_one_by(BUS_GAIN_FIELD).await?.value().await?
+    );
+
+    driver
+        .wait_until(
+            "the field to say it cannot read what it holds",
+            async || {
+                Ok(driver
+                    .find_one_by(BUS_GAIN_FIELD)
+                    .await?
+                    .attr("aria-invalid")
+                    .await?
+                    == "true")
+            },
+        )
+        .await?;
+
+    ensure!(
+        driver
+            .find_one_by(BUS_GAIN_FIELD)
+            .await?
+            .attr("class")
+            .await?
+            .contains("invalid"),
+        "the field is not wearing the mark every other field in the desk wears"
+    );
+
+    driver.snapshot("strip-gain-field-invalid").await?;
+
+    driver.press_key(Key::Enter).await?;
+    driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+
+    driver.press_key(Key::Tab).await?;
+
+    driver.wait_count(BUS_GAIN_FIELD, 0).await?;
+    driver.wait_texts(BUS_POSITION, ["12.0"]).await?;
+
+    ensure!(
+        driver.find_one_by(BUS_FADER).await?.attr(POSITION).await? == top,
+        "the fader moved for a level nothing could read"
+    );
+
+    // Escape is the way out of a number half typed, and it leaves the fader
+    // exactly where the hand found it.
+    driver
+        .find_one_by(BUS_POSITION)
+        .await?
+        .double_click()
+        .await?;
+
+    driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+
+    driver
+        .find_one_by(BUS_GAIN_FIELD)
+        .await?
+        .send_keys("-20.0")
+        .await?;
+
+    driver.press_key(Key::Escape).await?;
+
+    driver.wait_count(BUS_GAIN_FIELD, 0).await?;
+    driver.wait_texts(BUS_POSITION, ["12.0"]).await?;
+
+    ensure!(
+        driver.find_one_by(BUS_FADER).await?.attr(POSITION).await? == top,
+        "a level typed and given up on moved the fader anyway"
+    );
+
+    Ok(())
+}

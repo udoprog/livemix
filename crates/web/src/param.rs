@@ -100,7 +100,7 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
 /// taken. What is refused is text this parameter does not read as at all, which
 /// is a different thing from asking for more than there is.
 pub(crate) fn parse_setting(param: &ParamDesc, typed: &str) -> Option<Setting> {
-    let value = parse_value(param, typed)?;
+    let value = parse_unit(param.unit, typed)?;
 
     Some(match param.unit {
         Unit::Count => Setting::Int((value.round() as i64).clamp(param.min_i64(), param.max_i64())),
@@ -108,13 +108,16 @@ pub(crate) fn parse_setting(param: &ParamDesc, typed: &str) -> Option<Setting> {
     })
 }
 
-/// What a typed reading is worth before the parameter's own ends are put on it.
-/// A switch and a list of names are not typed into, so neither reads as
-/// anything.
-fn parse_value(param: &ParamDesc, typed: &str) -> Option<f32> {
+/// What a typed reading is worth before any ends are put on it. A switch and a
+/// list of names are not typed into, so neither reads as anything.
+///
+/// **The unit rather than the parameter**, because a reading printed in a unit
+/// is read back in it whether or not a plugin printed it: a strip's fader reads
+/// in decibels and has no [`ParamDesc`] to describe it. See [`crate::gain`].
+pub(crate) fn parse_unit(unit: Unit, typed: &str) -> Option<f32> {
     let typed = typed.trim();
 
-    match param.unit {
+    match unit {
         Unit::Bool | Unit::Choice(..) => None,
         // The one unit printed in two scales, so it is read in two: what a row
         // says in kilohertz has to be typeable back as it stands.

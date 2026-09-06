@@ -158,6 +158,20 @@ strip {
                 @include block-variant($danger-color);
             }
         }
+
+        >column>.value-field {
+            min-width: 0;
+            width: 100%;
+            height: math.div($input-height, 2);
+            padding: 0 $padding-sm;
+
+            border-top-left-radius: $border-radius;
+            border-top-right-radius: $border-radius;
+            border-bottom-left-radius: 0;
+            border-bottom-right-radius: 0;
+
+            text-align: center;
+        }
     }
 }
 

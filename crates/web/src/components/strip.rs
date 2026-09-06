@@ -11,10 +11,9 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Fader, Feeding, InlineToggle, Landing,
-    Meter, MixView, MixViewId, PeakReadout, PluginPicker, PressReadout, Readout, Rotary,
-    SampleSource, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
-    StripWidget, TapSelect, TemplateView, block_row, channel_name, col_with, menu_row_middle,
-    name_length,
+    Meter, MixView, MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale,
+    StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates, StripWidget, TapSelect,
+    TemplateView, ValueField, block_row, channel_name, col_with, menu_row_middle, name_length,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -909,7 +908,8 @@ pub(crate) struct Strip {
 /// The presses a strip carries that do not depend on anything it draws.
 struct Presses {
     set_gain: Callback<i32>,
-    unary: Callback<MouseEvent>,
+    unary: Callback<()>,
+    type_gain: Callback<u32>,
     trim: Callback<i32>,
     balance: Callback<i32>,
     link: Callback<MouseEvent>,
@@ -950,7 +950,8 @@ impl Presses {
     fn new(link: &html::Scope<Strip>) -> Self {
         Self {
             set_gain: link.callback(|value: i32| Msg::SetInput(value.max(0) as u32)),
-            unary: link.callback(|_: MouseEvent| Msg::SetInput(gain::UNARY)),
+            unary: link.callback(|()| Msg::SetInput(gain::UNARY)),
+            type_gain: link.callback(Msg::SetInput),
             trim: link.callback(Msg::SetTrim),
             balance: link.callback(Msg::SetBalance),
             link: link.callback(|_: MouseEvent| Msg::ToggleLinked),
@@ -2426,6 +2427,7 @@ impl Component for Strip {
         };
 
         let unary_gain = presses.unary.clone();
+        let type_gain = presses.type_gain.clone();
         let gain_display =
             gain::to_db(gain::to_gain(self.gain.get(), gain::FADER_STEPS)).to_string();
 
@@ -2578,13 +2580,15 @@ impl Component for Strip {
         let readouts = (look.fader.is_some() && !look.notes).then(|| {
             html! {
                 <column class="gap-none" data-test="readouts">
-                    <PressReadout
+                    <ValueField<u32>
                         test="position"
                         title={self.l10n.text("strip-gain-unity")}
-                        onclick={unary_gain}
-                    >
-                        {gain_display}
-                    </PressReadout>
+                        reading={AttrValue::from(gain_display)}
+                        onpress={unary_gain}
+                        parse={Callback::from(|typed: AttrValue| {
+                            gain::parse_position(&typed)
+                        })}
+                        oncommit={type_gain} />
 
                     <PeakReadout
                         sample_source={target.sample()}

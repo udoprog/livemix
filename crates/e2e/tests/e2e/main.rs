@@ -104,6 +104,8 @@ e2e::harness! {
     },
     faders::{
         solo_does_not_move_the_fader,
+        a_typed_gain_is_the_level_the_fader_takes,
+        a_gain_the_fader_cannot_read_is_marked_and_refused,
         a_fader_is_drawn_to_the_room_it_is_given(desk),
         the_chain_takes_the_spare_height_and_not_the_fader(desk),
         a_strips_meters_stand_together_left_of_its_fader,
