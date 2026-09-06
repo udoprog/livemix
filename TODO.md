@@ -351,19 +351,6 @@ acting on one, and verify a `[relayed]` before you believe it.
   asked for; leaving it means a key that plays noise. The descriptor allows the
   range deliberately, which is why this is not a worker's to settle.
 
-- [ ] **`capture_notes` never back-dates its take, so the head of every MIDI
-  take is dropped.** **[relayed, verified]** `capture_audio` opens at
-  `position.saturating_sub(available / width)`; `capture_notes` opens at
-  `position` flat and then drops every message with
-  `message.frame.checked_sub(take.at)`. The audio thread stamps from the moment
-  `Captures::poll` sees armed, the disk side opens on a 250 ms tick, so
-  **0-250 ms at the head of every MIDI take is gone** - and gone asymmetrically:
-  a note struck inside the window and released after loses its note-on and keeps
-  its note-off, so `Take::paired` finds a release with no strike and the note
-  vanishes. On a lane taking both, **one pass produces two takes at different
-  places on the same lane.** `arming_during_a_pass_opens_a_take_there` pins the
-  audio side; there is no MIDI analogue.
-
 - [ ] **A lane on a bus writes an empty take of the kind it did not record,
   every pass.** **[relayed, verified]** `TrackTarget::Bus { .. } => (true,
   true)` unconditionally, and `refresh_tracks` intersects it with the lane's
@@ -375,17 +362,6 @@ acting on one, and verify a `[relayed]` before you believe it.
   `reap` will not collect it because a snippet names it. **The reviewer's own
   recommendation**: intersect `offers` with the bus's `Carries` in
   `refresh_tracks`, where the answer is already in hand.
-
-- [ ] **A lane that goes away, or stops carrying notes, never finishes what it
-  left sounding.** **[relayed, verified]** `sounding` is released only inside
-  `Playback::poll_events`, which `poll` calls only `if track.notes`, and
-  `Playbacks::want` ends `self.tracks = kept`, dropping the `Playback` and its
-  `Notes` together. Three browser-reachable routes: delete the lane mid-note;
-  re-point its feed from a MIDI bus to an audio port, which makes the release
-  path unreachable for ever; re-point from bus A to bus B. **This is the exact
-  hazard `remove_port`/`remove_bus` were reworked for in this range** - they
-  hand trackers to `midi_pending` with the comment *a tracker left behind is
-  worse*. A lane has no equivalent hand-off.
 
 - [ ] **The bridge keeps a strike queue whose writing end has been replaced.**
   **[relayed, verified]** `Bridge::reconcile_feeds`'s
