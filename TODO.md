@@ -53,8 +53,8 @@ MIDI propagation are two distinct processing steps and stay that way. Neither is
 forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
 
 - [ ] **The traffic view watches any channel.** Phase 2, dispatched 2026-09-06
-  on `a-bus-carries-watchable-traffic`. Once
-  `main` carries the keyboard, a person will open the traffic window on `main`.
+  on `a-bus-carries-watchable-traffic`. Once `main` carries the keyboard, a
+  person will open the traffic window on `main`.
   `MidiSubject` has only `Controller` and `Port`, and `MidiWatch::key` takes a
   `PortId` - and it is a **stored** key, so widening it has to answer for
   watches saved under the old shape. The tap belongs in the event pass, not the
@@ -76,8 +76,8 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   shape.
 
 - [ ] **`Pitch` declares no tail, and it holds one.** Dispatched 2026-09-06 on
-  `a-bus-carries-watchable-traffic`. Left by
-  `a-tail-outlives-its-source`, which gave every other plugin built on a delay
+  `a-bus-carries-watchable-traffic`. Left by `a-tail-outlives-its-source`, which
+  gave every other plugin built on a delay
   line an honest answer: a reverb its predelay plus its RT60, an echo its time
   times the repeats left before one is inaudible, an aligner its offset. The
   shifter holds a window of audio, so its honest tail is tens of milliseconds -
@@ -543,7 +543,7 @@ or opens a group for it. An entry sits here only until it has been read.
   wanted by the user; recorded because the behaviour changed, not because
   anything is outstanding.
 
-- **A control surface does not honour `MidiMeter` at all.** `Control::look` in
+- **A control surface does not honour `MidiMeter` at all.** *Dispatched 2026-09-06 on `notes-that-nobody-releases`.* `Control::look` in
   `components/control.rs` computes `midi: port.signal.is_midi()` and never reads
   the preference, so a channel told to always draw a MIDI band gets it on the
   mixer strip and not on a surface. A missing feature rather than the conflation
@@ -558,18 +558,18 @@ or opens a group for it. An entry sits here only until it has been read.
 - **`Config::desktop`'s doc comment is `solo_safe`'s**, copy-pasted: "Whether
   this strip is currently exempt from an in-place solo." One line.
 
-- **A bus link that is disabled hangs its notes.** `rebuild_routes` drops it from
+- **A bus link that is disabled hangs its notes.** *Dispatched 2026-09-06 on `notes-that-nobody-releases`.* `rebuild_routes` drops it from
   `input_slots`, so `merge` never visits it again to release what it was holding.
   The same family as the filed `remove_port` fault and the same fix: the control
   plane hands the notes to `midi_pending`. Found 2026-09-06 while writing solo,
   which does not widen it.
 
-- **A MIDI panic forgets direct-out trackers but not bus trackers.**
+- **A MIDI panic forgets direct-out trackers but not bus trackers.** *Dispatched 2026-09-06 on `notes-that-nobody-releases`.*
   `deliver_direct_events` clears `direct.notes` and leaves `bus.notes` and
   `link.notes` believing notes are sounding, so a later gate emits note-offs the
   panic already covered. Harmless, inconsistent.
 
-- **Soloing an output port opens no path, so every event path gates** - the exact
+- **Soloing an output port opens no path, so every event path gates** *Dispatched 2026-09-06 on `notes-that-nobody-releases`.* - the exact
   mirror of it dimming every audio path in place. Existing output-solo semantics,
   mirrored rather than reinterpreted 2026-09-06. Recorded in case the audio
   behaviour was itself never intended.
