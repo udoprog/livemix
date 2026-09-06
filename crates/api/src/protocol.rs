@@ -928,6 +928,13 @@ pub struct Note {
 }
 
 impl Note {
+    /// A shared recording's note belongs to the part containing its onset.
+    /// A clipped continuation is visible in later parts but cannot edit the
+    /// physical note whose head belongs elsewhere.
+    pub fn starts_in(&self, offset: u64, len: u64) -> bool {
+        self.at >= offset && self.at < offset.saturating_add(len)
+    }
+
     /// Where the note stops sounding.
     #[inline]
     pub fn end(&self) -> u64 {

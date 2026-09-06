@@ -95,6 +95,25 @@ pub(crate) struct Nudge {
 }
 
 impl Nudge {
+    /// Keep the onset reachable in its owning part without truncating a held
+    /// note at a razor cut. Head drags still leave the release where it was.
+    pub(crate) fn in_part(&self, note: &api::Note, offset: u64, len: u64) -> api::Note {
+        let mut moved = self.applied(note);
+        moved.at = moved.at.clamp(
+            offset,
+            offset
+                .saturating_add(len)
+                .saturating_sub(MIN_LEN)
+                .max(offset),
+        );
+        if self.len == 0 {
+            moved.len = note.len;
+        } else if self.len == self.at.saturating_neg() {
+            moved.len = note.end().saturating_sub(moved.at).max(MIN_LEN);
+        }
+        moved
+    }
+
     /// Whether this moves anything at all.
     #[inline]
     pub(crate) fn is_still(&self) -> bool {
@@ -163,6 +182,7 @@ pub(crate) struct PianoRollProps {
     pub(crate) nudge: Nudge,
     pub(crate) lane: bool,
     pub(crate) press: Callback<(NoteKey, Grab, PointerEvent)>,
+    pub(crate) continuation_title: AttrValue,
 }
 
 impl PartialEq for PianoRollProps {
@@ -175,6 +195,7 @@ impl PartialEq for PianoRollProps {
             || self.nudge != other.nudge
             || self.lane != other.lane
             || self.press != other.press
+            || self.continuation_title != other.continuation_title
         {
             return false;
         }
@@ -247,6 +268,8 @@ impl Component for PianoRoll {
             .filter_map(|note| {
                 let (key, picked, drawn) = shown(props, high, note)?;
 
+                let owned = note.starts_in(props.offset, props.len);
+
                 let left = (drawn.at as f64 - props.offset as f64) / len * 100.0;
                 let width = (drawn.len as f64 / len * 100.0).max(0.4);
                 let top = f64::from(high.saturating_sub(drawn.note)) * row;
@@ -262,6 +285,7 @@ impl Component for PianoRoll {
                         }
 
                         e.stop_propagation();
+                        if !owned { return; }
                         press.emit((key, part, e));
                     })
                 };
@@ -269,14 +293,15 @@ impl Component for PianoRoll {
                 Some(html! {
                     <span
                         key={format!("{}-{}-{}", note.channel, note.note, note.at)}
-                        class={classes!("piano-note", picked.then_some("picked"))}
+                        class={classes!("piano-note", picked.then_some("picked"), (!owned).then_some("piano-note-continuation"))}
+                        aria-disabled={(!owned).to_string()}
                         data-test="note"
                         data-note={drawn.note.to_string()}
                         data-channel={drawn.channel.to_string()}
                         data-velocity={drawn.velocity.to_string()}
                         data-at={drawn.at.to_string()}
                         data-len={drawn.len.to_string()}
-                        title={said(&drawn)}
+                        title={if owned { AttrValue::from(said(&drawn)) } else { props.continuation_title.clone() }}
                         style={format!(
                             "left: {left:.4}%; width: {width:.4}%; \
                              top: {top:.4}%; height: {row:.4}%; \
@@ -296,6 +321,7 @@ impl Component for PianoRoll {
             .iter()
             .flat_map(|notes| notes.iter())
             .take(MAX_NOTES)
+            .filter(|note| note.starts_in(props.offset, props.len))
             .filter_map(|note| {
                 let (key, picked, drawn) = shown(props, high, note)?;
 
@@ -351,10 +377,10 @@ impl Component for PianoRoll {
 /// notes without asking twice.
 fn shown(props: &PianoRollProps, high: u8, note: &api::Note) -> Option<(NoteKey, bool, api::Note)> {
     let key = note.key();
-    let picked = props.picked.contains(&key);
+    let picked = note.starts_in(props.offset, props.len) && props.picked.contains(&key);
 
     let drawn = match picked && !props.nudge.is_still() {
-        true => props.nudge.applied(note),
+        true => props.nudge.in_part(note, props.offset, props.len),
         false => *note,
     };
 
@@ -638,6 +664,38 @@ mod tests {
 
         assert_eq!(moved.at, 1_250);
         assert_eq!(moved.len, note.len, "a move changed the length");
+    }
+
+    #[test]
+    fn a_note_cannot_be_nudged_out_of_its_owning_part() {
+        let note = api::Note {
+            at: 120,
+            len: 240,
+            channel: 0,
+            note: 60,
+            velocity: 100,
+        };
+        assert!(note.starts_in(100, 140));
+        assert!(
+            !note.starts_in(240, 140),
+            "the clipped tail is not another editable note"
+        );
+        for (delta, at) in [(-10_000, 100), (10_000, 239)] {
+            let moved = Nudge {
+                at: delta,
+                ..Nudge::default()
+            }
+            .in_part(&note, 100, 140);
+            assert_eq!((moved.at, moved.len), (at, note.len));
+            let head = Nudge {
+                at: delta,
+                len: -delta,
+                ..Nudge::default()
+            }
+            .in_part(&note, 100, 140);
+            assert!(head.starts_in(100, 140));
+            assert_eq!(head.end(), note.end());
+        }
     }
 
     /// **A drag holds a note to the keyboard, to a length and to a velocity**,

@@ -282,6 +282,13 @@ impl Tracks {
     ) -> bool {
         let extend = event.ctrl_key() || event.shift_key() || event.meta_key();
 
+        let Some((_, offset, len)) = self.part_place(snippet_id, part) else {
+            return false;
+        };
+        if key.2 < offset || key.2 >= offset.saturating_add(len) {
+            return false;
+        }
+
         let grab = match event.alt_key() {
             true => Grab::Velocity,
             false => grab,
@@ -469,14 +476,14 @@ impl Tracks {
     fn picked_span(&self, snippet_id: SnippetId, part: usize) -> Option<(u64, u64)> {
         let roll = self.roll.as_ref()?;
         let notes = self.notes.get(&(snippet_id, part))?;
-        let (start, offset) = self.part_origin(snippet_id, part)?;
+        let (start, offset, len) = self.part_place(snippet_id, part)?;
 
         let mut head = u64::MAX;
         let mut tail = 0;
 
         for note in notes
             .iter()
-            .filter(|note| roll.picked.contains(&note.key()))
+            .filter(|note| note.starts_in(offset, len) && roll.picked.contains(&note.key()))
         {
             let at = start.saturating_add(note.at.saturating_sub(offset));
 
@@ -493,10 +500,11 @@ impl Tracks {
     fn picked_notes(&self) -> Option<(Roll, Vec<api::Note>)> {
         let roll = self.roll.clone()?;
         let notes = self.notes.get(&(roll.snippet, roll.part))?;
+        let (_, offset, len) = self.part_place(roll.snippet, roll.part)?;
 
         let picked = notes
             .iter()
-            .filter(|note| roll.picked.contains(&note.key()))
+            .filter(|note| note.starts_in(offset, len) && roll.picked.contains(&note.key()))
             .copied()
             .collect::<Vec<_>>();
 
@@ -511,9 +519,13 @@ impl Tracks {
             return false;
         };
 
+        let Some((_, offset, len)) = self.part_place(roll.snippet, roll.part) else {
+            return false;
+        };
+
         let add = remove
             .iter()
-            .map(|note| nudge.applied(note))
+            .map(|note| nudge.in_part(note, offset, len))
             .collect::<Vec<_>>();
 
         self.roll = Some(Roll {
@@ -617,8 +629,18 @@ impl Tracks {
             return false;
         };
 
+        let Some((_, offset, len)) = self.part_place(roll.snippet, roll.part) else {
+            return false;
+        };
+
         self.roll = Some(Roll {
-            picked: Rc::new(notes.iter().map(|note| note.key()).collect()),
+            picked: Rc::new(
+                notes
+                    .iter()
+                    .filter(|note| note.starts_in(offset, len))
+                    .map(|note| note.key())
+                    .collect(),
+            ),
             ..roll
         });
 
@@ -691,7 +713,7 @@ impl Tracks {
             return;
         };
 
-        let Some((start, offset)) = self.part_origin(band.snippet, band.part) else {
+        let Some((start, offset, len)) = self.part_place(band.snippet, band.part) else {
             return;
         };
 
@@ -707,7 +729,7 @@ impl Tracks {
             _ => HashSet::new(),
         };
 
-        for note in notes.iter() {
+        for note in notes.iter().filter(|note| note.starts_in(offset, len)) {
             let at = start.saturating_add(note.at.saturating_sub(offset));
             let end = at.saturating_add(note.len);
 
@@ -724,14 +746,6 @@ impl Tracks {
             part: band.part,
             picked: Rc::new(picked),
         });
-    }
-
-    /// **Where a take's part sits on the transport, and where it starts in its
-    /// recording.** A note is stamped in recording frames so that it keeps its
-    /// name as the take is moved; the pair is what puts it back on the ruler.
-    fn part_origin(&self, snippet_id: SnippetId, part: usize) -> Option<(u64, u64)> {
-        let (start, offset, _) = self.part_place(snippet_id, part)?;
-        Some((start, offset))
     }
 
     /// The same, and how much of the recording the part plays, which is what a

@@ -411,6 +411,7 @@ e2e::harness! {
         the_editor_fits_a_narrow_window_without_scrolling_sideways,
         the_roll_stands_in_the_same_column_as_the_timeline,
         quantize_puts_the_notes_on_the_grid_and_leaves_the_ones_on_it,
+        a_razor_cut_note_has_one_editable_onset_and_quantizes_once,
         quantize_moves_the_picked_notes_and_leaves_the_rest,
         a_note_is_removed_from_the_editor_by_the_delete_key,
     },

@@ -293,17 +293,26 @@ impl Tracks {
                 .snippets
                 .values()
                 .filter(|snippet| self.is_midi(snippet) && self.shows(snippet))
-                .flat_map(|snippet| (0..snippet.parts.len()).map(move |at| (snippet.id, at)))
+                .flat_map(|snippet| {
+                    snippet
+                        .parts
+                        .iter()
+                        .enumerate()
+                        .map(move |(at, part)| ((snippet.id, at), part.recording_id))
+                })
                 .collect::<Vec<_>>()
         };
 
-        let picked = self
-            .quantize_pick()
-            .filter(|roll| parts.contains(&(roll.snippet, roll.part)));
+        let picked = self.quantize_pick().filter(|roll| {
+            parts
+                .iter()
+                .any(|(key, _)| *key == (roll.snippet, roll.part))
+        });
 
         let mut moved = false;
+        let mut visited = HashSet::new();
 
-        for key in parts {
+        for (key, recording) in parts {
             if picked
                 .as_ref()
                 .is_some_and(|roll| (roll.snippet, roll.part) != key)
@@ -325,6 +334,9 @@ impl Tracks {
             let mut add = HashMap::new();
 
             for note in notes.iter() {
+                if !note.starts_in(offset, span) || !visited.insert((recording, note.key())) {
+                    continue;
+                }
                 if picked
                     .as_ref()
                     .is_some_and(|roll| !roll.picked.contains(&note.key()))

@@ -532,7 +532,8 @@ tracks-editor-open = Open the notes on this track in the editor below the list
 tracks-editor-open-label = Edit notes
 tracks-editor-close = Close the note editor
 tracks-editor-seam = Drag to divide the window between the list and the editor, or double-click to halve it
-tracks-editor-empty = Nothing on this track plays over what you are looking at. Move the view, or zoom out, to bring a take into the editor.
+tracks-editor-empty = Double-click here to draw a note, or move the view to bring an existing take into the editor.
+tracks-note-continuation = This note starts in another part. Edit it where it starts.
 
 # Quantize. What a person picks is which notes it moves, so that is what the
 # press says; and the promise that makes it safe to try is the second half of

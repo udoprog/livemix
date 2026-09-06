@@ -3011,6 +3011,82 @@ pub async fn the_editor_fits_a_narrow_window_without_scrolling_sideways(
 /// Quantize, which is the one gesture the pane adds rather than inherits.
 const EDITOR_QUANTIZE: &str = "[data-test='note-editor-quantize']";
 
+#[tracing::instrument(skip_all)]
+pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+    let (across, grid) = scale(driver).await?;
+    shove(driver, 0, ((across * 0.3).round() as i64).max(6)).await?;
+    let shoved = editor_starts(driver).await?[0];
+    ensure!(shoved % grid != 0, "the regression needs an off-grid onset");
+    driver.reload().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.wait_count(TAKE, 1).await?;
+    take_up(driver, "cut").await?;
+    let take = driver.find_one_by(TAKE).await?;
+    let rect = take.rect().await?;
+    take.click_by(
+        (across * 1.25 - rect.width / 2.0).round() as i64,
+        -(rect.height / 2.0) as i64 + 2,
+    )
+    .await?;
+    driver.wait_count(TAKE, 2).await?;
+    take_up(driver, "hand").await?;
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
+    let continuation = format!("{EDITOR_NOTE}.piano-note-continuation");
+    driver.wait_count(&continuation, 1).await?;
+    ensure!(driver.find_one_by(&continuation).await?.disabled().await?);
+    let before = editor_starts(driver).await?;
+    driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
+    driver
+        .wait_until("the owning part to quantize the note", async || {
+            Ok(editor_starts(driver)
+                .await?
+                .first()
+                .is_some_and(|at| at % grid == 0))
+        })
+        .await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
+    let quantized = editor_starts(driver).await?;
+    ensure!(
+        quantized[0] == quantized[1],
+        "the continuation became a second physical note: {quantized:?}"
+    );
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver
+        .wait_until("one undo to restore the one physical note", async || {
+            Ok(editor_starts(driver).await? == before)
+        })
+        .await?;
+    driver.find_one_by(&continuation).await?.click().await?;
+    driver
+        .wait_count(&format!("{EDITOR_NOTE}.picked"), 0)
+        .await?;
+
+    let first = driver
+        .find_one_by(&format!("{EDITOR_NOTE}:not(.piano-note-continuation)"))
+        .await?;
+    first.drag_by((across * 5.0) as i64, 0).await?;
+    driver.drop_held().await?;
+    driver
+        .wait_until("the onset to stop at its part boundary", async || {
+            let starts = editor_starts(driver).await?;
+            Ok(starts
+                .first()
+                .is_some_and(|at| *at > shoved && (*at as f64) < grid as f64 * 1.3))
+        })
+        .await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
+    driver.reload().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
+    Ok(())
+}
+
 /// Where each note the pane is drawing begins, in frames of its recording.
 async fn editor_starts(driver: &TestDriver) -> Result<Vec<u64>> {
     Ok(driver

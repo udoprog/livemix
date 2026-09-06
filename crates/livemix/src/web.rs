@@ -2956,7 +2956,7 @@ async fn snippet_notes(
     let notes = take
         .notes(end)
         .into_iter()
-        .filter(|note| note.at < to && note.end() >= request.from)
+        .filter(|note| note.at < to && note.end() > request.from)
         .collect();
 
     api::SnippetNotesResponse {

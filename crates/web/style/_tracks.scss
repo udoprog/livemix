@@ -578,6 +578,11 @@ $take-band: $padding-lg;
     cursor: ew-resize;
 }
 
+.piano-note-continuation {
+    opacity: 0.55;
+    &, .piano-note-head, .piano-note-tail { cursor: not-allowed; }
+}
+
 .piano-note-head {
     left: 0;
 }
@@ -832,4 +837,3 @@ $take-band: $padding-lg;
         opacity: 1;
     }
 }
-

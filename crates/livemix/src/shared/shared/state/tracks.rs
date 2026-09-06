@@ -2419,19 +2419,33 @@ impl<'a> SharedState<'a> {
         remove: &[api::Note],
         add: &[api::Note],
     ) -> bool {
-        let recording_id = {
+        let (recording_id, offset, len) = {
             let tracks = self.inner.tracks.lock();
             let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id));
 
             match snippet {
                 Some(snippet) if snippet.recording => return false,
                 Some(snippet) => match snippet.parts.get(part) {
-                    Some(held) => held.recording_id,
+                    Some(held) => (held.recording_id, held.offset, held.len),
                     None => return false,
                 },
                 None => return false,
             }
         };
+
+        if remove
+            .iter()
+            .chain(add)
+            .any(|note| !note.starts_in(offset, len))
+            || add.iter().any(|note| {
+                note.len == 0
+                    || note.channel > 15
+                    || note.note > 127
+                    || !(1..=127).contains(&note.velocity)
+            })
+        {
+            return false;
+        }
 
         let work = NoteWork {
             recording_id,
@@ -2454,9 +2468,10 @@ impl<'a> SharedState<'a> {
 
     /// **Rewrite one MIDI take's file**, and say what it actually took out.
     ///
-    /// The answer differs from what was asked where a note is not there any
-    /// more, and the history step is built from the answer so that stepping
-    /// back cannot put a note somewhere it never was.
+    /// A stale removal refuses the whole gesture. Two views of a shared
+    /// recording must not turn the same physical note into two replacements.
+    /// Additions sharing an onset are merged, including an existing note there;
+    /// history carries that displaced note so undo restores it exactly.
     ///
     /// Everything a browser is told about this happens after the write, so a
     /// question asked on the back of the news cannot be answered from the file
@@ -2512,15 +2527,36 @@ impl<'a> SharedState<'a> {
             blocking::spawn("edit-notes", move || {
                 let take = crate::tracks::midi::open(&*storage, &path)?;
                 let end = take.end();
-                let (bytes, removed) = take.edited(end, &remove, &add);
+                let held = take.notes(end);
+                if remove.iter().any(|note| !held.contains(note)) {
+                    return anyhow::Ok(None);
+                }
+                let mut removed: std::collections::BTreeMap<_, _> =
+                    remove.iter().map(|note| (note.key(), *note)).collect();
+                let mut added = std::collections::BTreeMap::new();
+                for note in add {
+                    added
+                        .entry(note.key())
+                        .and_modify(|held: &mut api::Note| held.len = held.len.max(note.len))
+                        .or_insert(note);
+                }
+                for note in &held {
+                    if added.contains_key(&note.key()) {
+                        removed.insert(note.key(), *note);
+                    }
+                }
+                let removed: Vec<_> = removed.into_values().collect();
+                let added: Vec<_> = added.into_values().collect();
+                let (bytes, removed) = take.edited(end, &removed, &added);
                 storage.write(&path, &bytes)?;
-                anyhow::Ok(removed)
+                anyhow::Ok(Some((removed, added)))
             })
             .await
         };
 
-        let removed = match written {
-            Ok(Ok(removed)) => removed,
+        let (removed, added) = match written {
+            Ok(Ok(Some(done))) => done,
+            Ok(Ok(None)) => return None,
             Ok(Err(error)) => {
                 tracing::warn!(?error, file, "Could not edit a MIDI take");
                 return None;
@@ -2545,7 +2581,7 @@ impl<'a> SharedState<'a> {
         Some(NoteWork {
             recording_id,
             remove: removed,
-            add,
+            add: added,
         })
     }
 
@@ -2942,6 +2978,75 @@ mod tests {
             take.notes(360),
             [first, second],
             "an edit that was answered yes is missing from the file"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cut_note_is_edited_only_from_its_onset_and_only_once() {
+        let config = crate::config::Config::new();
+        let shared = crate::Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+        let (head, storage, path) =
+            take_on_slow_storage(&state, &[(120, &[0x90, 60, 100]), (360, &[0x80, 60, 0])]);
+        let tail = state
+            .cut_snippet(head, 240)
+            .expect("a razor cut inside the note");
+        let original = note(120, 240, 60, 100);
+        let moved = note(100, 240, 60, 100);
+        assert!(
+            !state.edit_notes(tail, 0, &[original], &[]).await,
+            "the visible tail cannot delete the head's note"
+        );
+        assert!(
+            !state
+                .edit_notes(head, 0, &[original], &[note(240, 240, 60, 100)])
+                .await,
+            "an onset cannot leave its owning part"
+        );
+        assert!(
+            state
+                .edit_notes(head, 0, &[original, original], &[moved, moved])
+                .await
+        );
+        assert!(
+            !state
+                .edit_notes(tail, 0, &[original], &[note(240, 240, 60, 100)])
+                .await
+        );
+        assert!(
+            !state
+                .edit_notes(head, 0, &[original], &[note(110, 240, 60, 100)])
+                .await,
+            "a stale copy cannot duplicate the replacement"
+        );
+        assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [moved]);
+        assert!(state.undo().await, "one accepted edit is one undo step");
+        assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [original]);
+    }
+
+    #[tokio::test]
+    async fn editing_onto_an_existing_onset_keeps_one_note_and_undo_restores_both() {
+        let config = crate::config::Config::new();
+        let shared = crate::Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+        let (snippet, storage, path) = take_on_slow_storage(
+            &state,
+            &[
+                (0, &[0x90, 60, 100]),
+                (100, &[0x80, 60, 0]),
+                (240, &[0x90, 60, 90]),
+                (360, &[0x80, 60, 0]),
+            ],
+        );
+        let first = note(0, 100, 60, 100);
+        let second = note(240, 120, 60, 90);
+        let moved = note(240, 100, 60, 100);
+        assert!(state.edit_notes(snippet, 0, &[first], &[moved]).await);
+        assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [moved]);
+        assert!(state.undo().await);
+        assert_eq!(
+            midi::open(&*storage, &path).unwrap().notes(480),
+            [first, second]
         );
     }
 
