@@ -4,7 +4,7 @@ use core::fmt;
 
 use api::{
     BusId, Carries, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget,
-    Direction, Insertion, PluginId, PluginKind, Polarity, PortId, Signal, Style, Transfer,
+    Direction, Insertion, PluginId, PluginKind, Polarity, PortId, Style, Transfer,
 };
 use yew::prelude::*;
 
@@ -212,7 +212,7 @@ impl StripTarget {
         let ports = global.ports().borrow();
         let port = ports.get(&id)?;
 
-        (port.direction == Direction::Input && port.signal.is_midi())
+        (port.direction == Direction::Input && port.midi_enabled)
             .then_some(api::MidiWatchTarget::Port { id })
     }
 
@@ -344,17 +344,21 @@ impl Wired {
     /// **What the matrix shows when this end is asked where it is wired**, one
     /// axis at a time: the end pinned on `axis`, and opposite it only the kinds
     /// the model lets it meet.
-    pub(crate) fn matrix(self, axis: RoutingAxis, signal: Signal) -> RoutingFilter {
+    pub(crate) fn matrix(self, axis: RoutingAxis, capabilities: api::Carries) -> RoutingFilter {
         let ports = RoutingKind::Ports(Direction::Input);
         let outputs = RoutingKind::Ports(Direction::Output);
-        let carried = RoutingSignal::of(signal);
+        let carried = match (capabilities.audio, capabilities.events) {
+            (true, false) => Some(RoutingSignal::Audio),
+            (false, true) => Some(RoutingSignal::Midi),
+            _ => None,
+        };
 
         let (end, pinned, facing, carrying) = match (self, axis) {
             (Wired::Port(Direction::Input, id), RoutingAxis::To) => (
                 RoutingEnd::port(id),
                 ports,
                 &[RoutingKind::Devices][..],
-                Some(carried),
+                carried,
             ),
             (Wired::Port(Direction::Input, id), RoutingAxis::From) => (
                 RoutingEnd::port(id),
@@ -372,7 +376,7 @@ impl Wired {
                 RoutingEnd::port(id),
                 outputs,
                 &[RoutingKind::Devices][..],
-                Some(carried),
+                carried,
             ),
             (Wired::Bus(id), RoutingAxis::To) => {
                 (RoutingEnd::Bus(id), RoutingKind::Buses, &[ports][..], None)
@@ -385,7 +389,19 @@ impl Wired {
             ),
         };
 
-        RoutingFilter::wiring(axis, end, pinned, facing, carrying)
+        let mut filter = RoutingFilter::wiring(axis, end, pinned, facing, carrying);
+
+        if facing.contains(&RoutingKind::Devices)
+            && capabilities.audio
+            && capabilities.events
+            && let Some(seed) = filter.seed.as_mut()
+        {
+            *seed = seed
+                .carrying(axis.opposite(), RoutingSignal::Audio)
+                .carrying(axis.opposite(), RoutingSignal::Midi);
+        }
+
+        filter
     }
 }
 
@@ -819,7 +835,7 @@ impl Look {
                     sends: None,
                     linked: editing.then(|| {
                         !bus.output_delivery(to)
-                            .is_empty(bus.kind.channels(), to.kind.channels())
+                            .is_empty(bus.kind.channels().max(1), to.kind.channels().max(1))
                     }),
                     shown: None,
                     removable: false,
@@ -866,7 +882,7 @@ impl Look {
                     linked: editing.then(|| {
                         !from
                             .direct_delivery(to)
-                            .is_empty(from.kind.channels(), to.kind.channels())
+                            .is_empty(from.kind.channels().max(1), to.kind.channels().max(1))
                     }),
                     shown: None,
                     removable: false,
@@ -1125,12 +1141,12 @@ impl Strip {
                 .ports()
                 .borrow()
                 .get(&id)
-                .map(|port| port.signal),
-            Wired::Bus(id) => self.global.buses().borrow().get(&id).map(|bus| bus.signal),
+                .map(|port| port.capabilities()),
+            Wired::Bus(id) => self.global.buses().borrow().get(&id).map(|bus| bus.carries),
         };
 
         Some(WindowKind::Routing(
-            wired.matrix(axis, signal.unwrap_or(Signal::Audio)),
+            wired.matrix(axis, signal.unwrap_or_default()),
         ))
     }
 
@@ -1849,6 +1865,7 @@ impl Component for Strip {
         // a pointer rests on them, so a strip keeps its shape while what is
         // routed to it changes.
         let audio = look.carries.audio;
+        let hosts_audio = look.channels != 0;
         let notes_only = look.carries.events && !audio;
 
         // A DCA holds no signal of its own, so what it waits for is a strip to
@@ -2070,7 +2087,7 @@ impl Component for Strip {
         let plugins = target.host().map(|_| {
             let count = look.enabled_plugins;
 
-            let title = if audio {
+            let title = if hosts_audio {
                 AttrValue::from(self.l10n.msg("strip-fx", &args([("count", count)])))
             } else {
                 nothing_reaches.clone()
@@ -2083,8 +2100,8 @@ impl Component for Strip {
                         <span class="plugin-count">{count}</span>
                     </>
                 })
-                .pressed(look.plugins_open && audio)
-                .unavailable(!audio)
+                .pressed(look.plugins_open && hosts_audio)
+                .unavailable(!hosts_audio)
                 .onclick(presses.plugins.clone())
         });
 
@@ -2228,21 +2245,7 @@ impl Component for Strip {
             let carried = self.carry.get();
             let lifted = carried.filter(|c| c.from == host).map(|c| c.plugin_id);
 
-            // **A bus that only carries notes can still be given a chain**, and
-            // it is the one host where that is true: a bus holds a sum of
-            // samples of its own beside its merge of messages, so a synthesizer
-            // put there has somewhere to play. A port has one kind and no such
-            // place, so a chain on one is still offered only where audio
-            // reaches it -- otherwise the picker would offer a synthesizer that
-            // could never be heard.
-            //
-            // This is what keeps the feature reachable at all: a bus fed by
-            // nothing but a keyboard carries no audio *until* the synthesizer is
-            // in its chain, so gating the picker on audio alone would mean it
-            // could never be put there.
-            let hosts_notes = look.carries.events && matches!(host, ChainHost::Bus { .. });
-
-            let adding = (look.editing || look.plugins_open) && (audio || hosts_notes);
+            let adding = (look.editing || look.plugins_open) && hosts_audio;
 
             let slot = |plugin: &ChainSlot| {
                 let id = plugin.id;

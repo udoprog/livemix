@@ -209,8 +209,8 @@ fn strip(
         order,
         name: name.to_owned(),
         channel: ChannelLabel::default(),
-        kind,
-        signal,
+        kind: if signal.is_midi() { Kind::None } else { kind },
+        midi_enabled: signal.is_midi(),
         carries: api::Carries::of(signal),
         style: Style::default(),
         controllers: Vec::new(),
@@ -440,7 +440,16 @@ fn Bench(props: &BenchProps) -> Html {
                 .ports()
                 .borrow()
                 .values()
-                .map(|port| (port.id, port.signal))
+                .map(|port| {
+                    (
+                        port.id,
+                        if port.midi_enabled {
+                            Signal::Midi
+                        } else {
+                            Signal::Audio
+                        },
+                    )
+                })
                 .collect::<Vec<_>>();
 
             let frame = Cell::new(0u64);

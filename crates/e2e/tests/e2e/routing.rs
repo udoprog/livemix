@@ -103,6 +103,32 @@ pub async fn a_direct_out_is_one_tick_between_two_ports(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_direct_out_survives_without_audio_channels(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for (index, add) in [ADD_INPUT, ADD_OUTPUT].into_iter().enumerate() {
+        driver.find_one_by(add).await?.context_click().await?;
+        driver.press_nth("[data-test='add-signal-midi']", 0).await?;
+        driver.wait_count(PORT_STRIPS, index + 1).await?;
+    }
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(DIRECT_OFF, 1).await?;
+    driver.press_nth(DIRECT_CELL, 0).await?;
+    driver.wait_count(DIRECT_ON, 1).await?;
+    driver.reload().await?;
+    driver.wait_count(DIRECT_ON, 1).await?;
+    driver.press_nth(DIRECT_CELL, 0).await?;
+    driver.wait_count(DIRECT_OFF, 1).await?;
+    Ok(())
+}
+
 /// Make the first `count` port strips stereo, from the edit window each strip's
 /// menu opens.
 async fn make_stereo(driver: &TestDriver, count: usize) -> Result<()> {

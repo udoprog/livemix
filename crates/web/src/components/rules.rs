@@ -236,7 +236,7 @@ impl Component for Rules {
                     .is_some_and(|on| on.iter().any(|&(port, _)| port == p.id)),
             })
             .flat_map(|p| {
-                let present = p.channels().len();
+                let present = p.endpoint_count();
 
                 let named = graph_links
                     .values()
@@ -415,6 +415,12 @@ impl Rules {
         only: Option<&BTreeSet<GraphLinkId>>,
     ) -> Html {
         let RuleTarget::Channel(port, channel) = target;
+        let midi = self
+            .global
+            .ports()
+            .borrow()
+            .get(&port)
+            .is_some_and(|port| port.midi_enabled && channel as usize == port.kind.channels());
 
         let rows = graph_links
             .iter()
@@ -445,6 +451,7 @@ impl Rules {
                         {style}
                         source={SampleSource::Port(port)}
                         channel={channel as usize}
+                        {midi}
                         title={self.l10n.text("rules-filter-port")}
                         data_test="rules-filter"
                         onclick={onfilter}

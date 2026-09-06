@@ -3872,10 +3872,11 @@ pub async fn a_midi_channel_keeps_the_controls_it_cannot_use_and_greys_them(
     for greyed in [
         "[data-control$='/trim'].unavailable",
         "[data-control$='/record'].unavailable",
-        "[data-control*='/polarity:'].unavailable",
     ] {
         driver.wait_count(greyed, 1).await?;
     }
+
+    driver.wait_count("[data-control*='/polarity:']", 0).await?;
 
     driver
         .wait_count(&format!("{MIDI_STRIP} [data-control$='/mute']"), 1)

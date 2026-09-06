@@ -373,7 +373,7 @@ impl Inspector {
                         .values()
                         .filter(|port| port.direction == direction)
                         .map(|port| {
-                            let (id, channels) = (port.id, port.kind.channels());
+                            let (id, channels) = (port.id, port.endpoint_count());
 
                             let onclick = link.callback(move |_: MouseEvent| {
                                 if channels > 1 {
@@ -433,8 +433,7 @@ impl Inspector {
                     return Html::default();
                 };
 
-                let sides = port
-                    .channels()
+                let sides = (0..port.endpoint_count())
                     .map(|channel| {
                         let channel = channel as u32;
 
@@ -450,7 +449,11 @@ impl Inspector {
                                 {onclick}
                             >
                                 <span class="fill">
-                                    {channel_side(channel as usize, port.kind.channels())}
+                                    {if port.midi_enabled && channel as usize == port.kind.channels() {
+                                        self.l10n.text("kind-midi").to_string()
+                                    } else {
+                                        channel_side(channel as usize, port.kind.channels()).to_string()
+                                    }}
                                 </span>
                                 {mark}
                             </MenuItem>

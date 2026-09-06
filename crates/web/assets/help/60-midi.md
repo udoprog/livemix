@@ -6,9 +6,9 @@ version: 0.0.0
 livemix handles MIDI in two separate ways, and it helps to keep them apart from
 the start:
 
-- A **MIDI channel** is a channel of the desk that carries notes and controller
-  messages instead of audio. It is patched, routed and metered like any other
-  channel.
+- A channel with **MIDI support** carries notes and controller messages,
+  alongside audio when audio channels are configured. It is patched, routed
+  and metered like any other channel.
 - A **controller** is a piece of hardware, such as a knob box or a fader
   bank, that drives livemix's own controls - a fader, a mute - rather than
   carrying anything through the mix. It does not sit on the desk at all.
@@ -17,9 +17,19 @@ Neither one has to be plugged into this machine directly - see [Peers](peers).
 
 ## MIDI channels
 
-Add one the way any channel is added; the button offers audio or MIDI. The
-strip has no fader, no trim, no polarity and no effects, since none of those
-mean anything to a message - a note is not a level.
+Open a channel's settings and turn on **MIDI support**. Routing then shows a
+MIDI endpoint beside its audio endpoints. **Audio channels** can be None,
+Mono or Stereo independently; None makes a channel that carries only MIDI.
+The add button's MIDI choice is a shortcut to that setup.
+
+Audio controls become available when audio reaches the channel. When only
+notes arrive, the fader and audio controls are greyed and the MIDI meter
+shows the activity. A channel with audio channels can host effects, including
+a synthesizer that turns incoming notes into audio.
+
+Enable the **Virtual Instrument** in Settings, then connect its MIDI output
+to any channel with MIDI support in Routing. Clicking or typing notes in the
+Virtual Instrument window feeds every channel connected to it.
 
 Here is one channel of each kind, running side by side. The audio strip is on
 the left.
@@ -40,10 +50,9 @@ such as on the routing matrix:
 midi-channel
 ```
 
-Routing works for MIDI the way it does for audio, with one exception: livemix
-will not draw a cell between a MIDI channel and an audio one. Where two MIDI
-sources feed one destination, they are *interleaved* by arrival time rather
-than summed the way audio would be.
+Audio endpoints connect to audio endpoints, and MIDI endpoints to MIDI
+endpoints. A bus can carry both. Where two MIDI sources feed one destination,
+their messages are interleaved by arrival time rather than summed like audio.
 
 ### Notes that were left on
 
@@ -187,4 +196,3 @@ Leave feedback off for a controller with nothing to move, and for one that
 echoes back whatever it is sent, since that one would fight the mix it is
 meant to be driving. Only the hardware itself knows which kind it is, so
 livemix asks rather than guessing.
-

@@ -226,7 +226,7 @@ impl Bus {
         match self.inputs.get(&from.id) {
             Some(input) if input.enabled => input
                 .channels
-                .resolve(from.kind.channels(), self.kind.channels()),
+                .resolve(from.kind.channels().max(1), self.kind.channels().max(1)),
             _ => ChannelMap::NONE,
         }
     }
@@ -238,7 +238,7 @@ impl Bus {
         match self.outputs.get(&to.id) {
             Some(output) => output
                 .channels
-                .resolve(self.kind.channels(), to.kind.channels()),
+                .resolve(self.kind.channels().max(1), to.kind.channels().max(1)),
             None => ChannelMap::NONE,
         }
     }
@@ -510,7 +510,7 @@ pub(crate) struct Port {
     pub(crate) name: String,
     pub(crate) channel: Channel,
     pub(crate) kind: Kind,
-    pub(crate) signal: Signal,
+    pub(crate) midi_enabled: bool,
     /// What actually reaches this port, as the desk worked it out. Never
     /// derived here: a port's chain can make audio out of nothing, and only the
     /// desk has the chain and the negotiated format both in view.
@@ -544,13 +544,21 @@ pub(crate) struct PortOutput {
 }
 
 impl Port {
+    pub(crate) fn capabilities(&self) -> Carries {
+        Carries::configured(self.kind, self.midi_enabled)
+    }
+
+    pub(crate) fn endpoint_count(&self) -> usize {
+        self.kind.channels() + usize::from(self.midi_enabled)
+    }
+
     /// The assignments a direct out shows in the routing matrix: what it
     /// actually delivers, or nothing at all where there is no route.
     pub(crate) fn direct_delivery(&self, to: &Port) -> ChannelMap {
         match self.outputs.get(&to.id) {
             Some(output) => output
                 .channels
-                .resolve(self.kind.channels(), to.kind.channels()),
+                .resolve(self.kind.channels().max(1), to.kind.channels().max(1)),
             None => ChannelMap::NONE,
         }
     }
@@ -576,6 +584,7 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Device => set(&mut self.device, value.as_bool()),
+            ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.as_bool()),
             ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
@@ -585,6 +594,10 @@ impl Port {
 
     /// The label for one channel of this port.
     pub(crate) fn channel_label(&self, channel: usize) -> String {
+        if self.midi_enabled && channel == self.kind.channels() {
+            return format!("{} MIDI", self.name);
+        }
+
         if !self.kind.is_stereo() {
             return self.name.clone();
         }
@@ -597,12 +610,6 @@ impl Port {
     pub(crate) fn absent_channel_label(&self, channel: usize) -> String {
         let side = if channel == 0 { "L" } else { "R" };
         format!("{} {side}", self.name)
-    }
-
-    /// The channels of this port, as indices.
-    #[inline]
-    pub(crate) fn channels(&self) -> std::ops::Range<usize> {
-        0..self.kind.channels()
     }
 }
 
@@ -2069,11 +2076,11 @@ impl Global {
             .ports()
             .borrow()
             .get(&from_port)
-            .map_or(1, |port| port.kind.channels());
+            .map_or(1, |port| port.kind.channels().max(1));
 
         let changed = match self.buses().borrow_mut().get_mut(&bus_id) {
             Some(bus) => {
-                let to = bus.kind.channels();
+                let to = bus.kind.channels().max(1);
                 let input = bus.inputs.entry(from_port).or_default();
 
                 let enabled = !channels.resolve(from, to).is_empty(from, to);
@@ -3012,8 +3019,8 @@ impl Global {
             Message::UpdatingMix,
             api::AddPortRequest {
                 direction,
-                kind,
-                signal,
+                kind: if signal.is_midi() { Kind::None } else { kind },
+                midi_enabled: signal.is_midi(),
             },
         );
     }
@@ -3027,7 +3034,7 @@ impl Global {
     /// Whether any port on this desk carries MIDI.
     #[inline]
     pub(crate) fn has_midi(&self) -> bool {
-        self.ports().borrow().values().any(|p| p.signal.is_midi())
+        self.ports().borrow().values().any(|p| p.midi_enabled)
     }
 
     /// Add a bus, likewise named by the server.
@@ -5287,7 +5294,7 @@ mod tests {
                 name: String::new(),
                 channel: Channel::default(),
                 kind: Kind::Mono,
-                signal: Signal::Audio,
+                midi_enabled: false,
                 carries: api::Carries::of(Signal::Audio),
                 style: Style::default(),
                 controllers: Vec::new(),

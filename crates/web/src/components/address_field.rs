@@ -74,7 +74,7 @@ mod tests {
             name: String::from("Kick"),
             channel: Channel::default(),
             kind: Kind::Mono,
-            signal: Signal::Audio,
+            midi_enabled: false,
             carries: api::Carries::of(Signal::Audio),
             style: Style::default(),
             controllers: Vec::new(),

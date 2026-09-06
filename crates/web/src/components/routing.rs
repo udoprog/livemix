@@ -285,6 +285,12 @@ impl Crossing {
             _ => {}
         }
 
+        let (a, b) = if from.signal.is_midi() || to.signal.is_midi() {
+            (None, None)
+        } else {
+            (a, b)
+        };
+
         // The chain reaches the ports of the effects standing in *it* and
         // nothing else: it is not a place a signal can be sent from one strip to
         // another, it is the strip's own signal where the effect sits.
@@ -491,7 +497,7 @@ fn heard_on<'a>(
     row: Endpoints,
 ) -> Option<PortId> {
     ports.into_iter().find_map(|port| {
-        if port.direction != Direction::Input || !port.signal.is_midi() {
+        if port.direction != Direction::Input || !port.midi_enabled {
             return None;
         }
 
@@ -502,8 +508,8 @@ fn heard_on<'a>(
             graphs.foreign,
             &endpoints,
             port.id,
-            None,
-            port.kind.channels(),
+            Some(port.kind.channels() as u32),
+            port.endpoint_count(),
         )
         .is_on()
         .then_some(port.id)
@@ -722,27 +728,40 @@ fn route_delivery(
     match route {
         api::RouteAddress::Send { bus, port, .. } => {
             let (bus, port) = (buses.get(&bus)?, ports.get(&port)?);
+            let widths = (port.kind.channels().max(1), bus.kind.channels().max(1));
+            let map = bus
+                .inputs
+                .get(&port.id)
+                .filter(|input| input.enabled)
+                .map_or(ChannelMap::NONE, |input| {
+                    input.channels.resolve(widths.0, widths.1)
+                });
 
-            Some((
-                bus.input_delivery(port),
-                (port.kind.channels(), bus.kind.channels()),
-            ))
+            Some((map, widths))
         }
         api::RouteAddress::Deliver { bus, port, .. } => {
             let (bus, port) = (buses.get(&bus)?, ports.get(&port)?);
+            let widths = (bus.kind.channels().max(1), port.kind.channels().max(1));
+            let map = bus
+                .outputs
+                .get(&port.id)
+                .map_or(ChannelMap::NONE, |output| {
+                    output.channels.resolve(widths.0, widths.1)
+                });
 
-            Some((
-                bus.output_delivery(port),
-                (bus.kind.channels(), port.kind.channels()),
-            ))
+            Some((map, widths))
         }
         api::RouteAddress::Direct { source, port, .. } => {
             let (source, port) = (ports.get(&source)?, ports.get(&port)?);
+            let widths = (source.kind.channels().max(1), port.kind.channels().max(1));
+            let map = source
+                .outputs
+                .get(&port.id)
+                .map_or(ChannelMap::NONE, |output| {
+                    output.channels.resolve(widths.0, widths.1)
+                });
 
-            Some((
-                source.direct_delivery(port),
-                (source.kind.channels(), port.kind.channels()),
-            ))
+            Some((map, widths))
         }
         api::RouteAddress::Key {
             host,
@@ -929,7 +948,15 @@ pub(crate) fn write_route(
 
     let (map, widths) = route_delivery(global, route)?;
     let (from, to) = route.channels();
-    let channels = map.toggled(from, to, widths);
+    let channels = if from.is_none() && to.is_none() {
+        if on {
+            ChannelMap::AUTO
+        } else {
+            ChannelMap::NONE
+        }
+    } else {
+        map.toggled(from, to, widths)
+    };
 
     match route {
         api::RouteAddress::Send { bus, port, .. } => {
@@ -1639,14 +1666,31 @@ impl Routing {
             let shown = showing(props.kinds, axis, kind) && (own_side || met);
 
             let lines = (shown && end.allows(RoutingEnd::Port(port.id))).then(|| {
-                self.channel_lines(
+                let mut lines = self.channel_lines(
                     host,
                     port.kind,
-                    port.signal,
+                    Signal::Audio,
                     controllers::is_connected(&self.global, port.id),
                     SampleSource::Port(port.id),
                     Some(direction),
-                )
+                );
+
+                if port.midi_enabled {
+                    lines.push(Line {
+                        end: End::Port(port.id),
+                        side: Some(direction),
+                        controller: None,
+                        channel: Some(port.kind.channels()),
+                        width: 1,
+                        signal: Signal::Midi,
+                        control: controllers::is_connected(&self.global, port.id),
+                        label: self.l10n.text("kind-midi").to_string(),
+                        source: SampleSource::Port(port.id),
+                        slot: None,
+                    });
+                }
+
+                lines
             });
 
             self.group(
@@ -1849,6 +1893,9 @@ impl Routing {
         side: Option<Direction>,
     ) -> Vec<Line> {
         let width = kind.channels();
+        if width == 0 {
+            return Vec::new();
+        }
         let end = match host {
             ChainHost::Port { id } => End::Port(id),
             ChainHost::Bus { id } => End::Bus(id),
@@ -1869,6 +1916,7 @@ impl Routing {
                         (Signal::Midi, _) => "kind-midi",
                         (_, Kind::Stereo) => "kind-stereo",
                         (_, Kind::Mono | Kind::Unknown) => "kind-mono",
+                        (_, Kind::None) => "kind-none",
                     })
                     .to_string(),
                 source,
@@ -2195,6 +2243,10 @@ impl Routing {
         buses: &ById<BusId, Bus>,
         effects: &[Effect],
     ) -> bool {
+        if from.signal.is_midi() || to.signal.is_midi() {
+            return route_on(&self.global, cell.address()).unwrap_or(false);
+        }
+
         let effect = |host, id| {
             effects
                 .iter()
@@ -2408,6 +2460,8 @@ impl Routing {
                 data-slot="line"
                 data-axis={axis.test()}
                 data-kind={self.line_kind(run, line)}
+                data-signal={if line.signal.is_midi() { "midi" } else { "audio" }}
+                data-channel={line.channel.map(|channel| channel.to_string())}
                 data-side={line.side.map(Direction::port_name)}
                 data-node={self.node_name(run)}
             >
@@ -3369,8 +3423,12 @@ mod tests {
             order: 0,
             name: String::new(),
             channel: Channel::default(),
-            kind: Kind::Mono,
-            signal,
+            kind: if signal.is_midi() {
+                Kind::None
+            } else {
+                Kind::Mono
+            },
+            midi_enabled: signal.is_midi(),
             carries: api::Carries::of(signal),
             style: Style::default(),
             controllers: Vec::new(),
@@ -3559,6 +3617,62 @@ mod tests {
             why(&port(2, Direction::Output), &device()),
             Ok(Cell::Link { .. })
         ));
+    }
+
+    #[test]
+    fn a_midi_endpoint_after_stereo_audio_targets_its_own_graph_channel() {
+        let mut input = midi(port(1, Direction::Input));
+        input.channel = Some(2);
+
+        assert!(matches!(
+            why(&midi(device()), &input),
+            Ok(Cell::Link {
+                channel: Some(2),
+                ..
+            })
+        ));
+        assert_eq!(why(&device(), &input), Err("routing-void-signal"));
+
+        let mut output = midi(port(2, Direction::Output));
+        output.channel = Some(1);
+        assert!(matches!(
+            why(&output, &midi(device())),
+            Ok(Cell::Link {
+                channel: Some(1),
+                ..
+            })
+        ));
+        assert!(matches!(
+            why(&input, &output),
+            Ok(Cell::Direct {
+                from: None,
+                to: None,
+                ..
+            })
+        ));
+        assert!(matches!(
+            why(&input, &bus()),
+            Ok(Cell::Input {
+                from: None,
+                to: None,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_mixed_channels_wiring_press_offers_audio_and_midi_devices() {
+        let filter = crate::components::strip::Wired::Port(Direction::Input, PortId::new(1))
+            .matrix(
+                RoutingAxis::To,
+                api::Carries::configured(Kind::Stereo, true),
+            );
+        let seed = filter.seed.expect("wiring seeds its device filters");
+
+        assert!(seed.from.devices);
+        assert!(seed.from.audio);
+        assert!(seed.from.midi);
+        assert_eq!(filter.to, crate::ui::RoutingEnd::Port(PortId::new(1)));
     }
 
     /// **And at no other pairing.** Each is refused for its own reason, because

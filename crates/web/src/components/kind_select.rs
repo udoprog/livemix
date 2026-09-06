@@ -9,6 +9,8 @@ use crate::l10n::L10n;
 pub(crate) struct Props {
     pub(crate) value: Kind,
     pub(crate) onchange: Callback<Kind>,
+    #[prop_or(false)]
+    pub(crate) allow_none: bool,
 }
 
 /// Which channel layout a port or bus carries, as the one button every closed
@@ -17,16 +19,22 @@ pub(crate) struct Props {
 pub(crate) fn KindSelect(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
 
-    let current = if props.value.is_stereo() {
-        Kind::Stereo
-    } else {
-        Kind::Mono
+    let current = match props.value {
+        Kind::Unknown => Kind::Mono,
+        kind => kind,
     };
 
-    let options = vec![
+    let mut options = vec![
         Choice::new(Kind::Mono, l10n.text("kind-mono")).key("mono"),
         Choice::new(Kind::Stereo, l10n.text("kind-stereo")).key("stereo"),
     ];
+
+    if props.allow_none {
+        options.insert(
+            0,
+            Choice::new(Kind::None, l10n.text("kind-none")).key("none"),
+        );
+    }
 
     html! {
         <Select<Kind>

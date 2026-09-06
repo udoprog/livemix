@@ -79,6 +79,7 @@ pub(crate) enum Msg {
     SetDesktop(bool),
     SetDevice(bool),
     SetMidi(api::MidiMeter),
+    ToggleMidiEnabled,
     SetProtocol(MidiProtocol),
     SetFeedback(bool),
     SetAdvertise(bool),
@@ -322,6 +323,17 @@ impl Component for Config {
                 self.set_config_value(ctx, ConfigField::Midi, api::Value::i64(midi.to_stored()));
                 false
             }
+            Msg::ToggleMidiEnabled => {
+                if let Some(port) = self.identity(ctx).and_then(|id| id.port) {
+                    self.set_config_value(
+                        ctx,
+                        ConfigField::MidiEnabled,
+                        api::Value::from(!port.midi_enabled),
+                    );
+                }
+
+                false
+            }
             Msg::SetProtocol(protocol) => {
                 if let ConfigTarget::Controller(id) = ctx.props().target {
                     controllers::set_protocol(&self.global, id, protocol);
@@ -451,14 +463,14 @@ impl Component for Config {
                     &self.l10n,
                     "config-layout",
                     layout_hint,
-                    html! { <KindSelect value={kind} onchange={onkind} /> },
+                    html! { <KindSelect value={kind} onchange={onkind} allow_none={id.port.is_some()} /> },
                     None,
                 )
             });
 
             let channel_field = id
                 .port
-                .filter(|port| !port.midi && !id.kind.is_some_and(Kind::is_stereo))
+                .filter(|_| id.kind.is_some_and(|kind| kind.channels() == 1))
                 .map(|port| {
                     let onchannel = ctx.link().callback(Msg::SetChannel);
 
@@ -477,7 +489,7 @@ impl Component for Config {
 
             let monitor_field = id
                 .port
-                .filter(|port| !port.midi && matches!(port.direction, Direction::Output))
+                .filter(|port| matches!(port.direction, Direction::Output))
                 .map(|port| {
                     let monitor = port.monitor;
                     let onclick = ctx
@@ -505,6 +517,25 @@ impl Component for Config {
                 });
 
             let oncolor = ctx.link().callback(Msg::SetColor);
+            let midi_enabled = id.port.map(|port| {
+                form::setting(
+                    &self.l10n,
+                    "config-midi-enabled",
+                    "config-midi-enabled-hint",
+                    html! {
+                        <Toggle
+                            active={port.midi_enabled}
+                            pressed={port.midi_enabled}
+                            test="config-midi-enabled"
+                            onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleMidiEnabled)}
+                        >
+                            <icon name="musical-note" />
+                            <span>{self.l10n.text("kind-midi")}</span>
+                        </Toggle>
+                    },
+                    None,
+                )
+            });
             let ontextcolor = ctx.link().callback(Msg::SetTextColor);
             let onstyle = ctx.link().callback(Msg::SetStyle);
 
@@ -567,6 +598,7 @@ impl Component for Config {
                     )}
 
                     {layout_field}
+                    {midi_enabled}
                     {channel_field}
                     {monitor_field}
                     {colour_fields}
@@ -644,7 +676,7 @@ impl Component for Config {
                 let id = controllers::side(&self.global, controller, direction)?;
                 let port = ports.get(&id)?;
 
-                let joined = self.joined_to(id, direction, port.kind.channels());
+                let joined = self.joined_to(id, direction, port.endpoint_count());
 
                 Some((id, joined, port.style))
             };
@@ -989,10 +1021,7 @@ struct PortIdentity {
     channel: api::Channel,
     direction: Direction,
     monitor: bool,
-    /// What this port carries, which the dialog has to ask because a MIDI port
-    /// leaves off the fields that are about a signal. See
-    /// [`Config::carries_notes`].
-    midi: bool,
+    midi_enabled: bool,
 }
 
 impl Config {
@@ -1037,17 +1066,15 @@ impl Config {
                 let ports = self.global.ports().borrow();
                 let p = ports.get(&port_id)?;
 
-                let midi = p.signal.is_midi();
-
                 Some(Identity {
                     name: p.name.clone(),
-                    kind: (!midi).then_some(p.kind),
+                    kind: Some(p.kind),
                     style: p.style,
                     port: Some(PortIdentity {
                         channel: p.channel,
                         direction: p.direction,
                         monitor: p.monitor,
-                        midi,
+                        midi_enabled: p.midi_enabled,
                     }),
                     noun: "config-noun-port",
                 })
@@ -1124,39 +1151,9 @@ impl Config {
         )
     }
 
-    /// **Whether the target carries notes rather than samples.** A trim, a
-    /// meter's tap point, a channel to stand on, a mono/stereo width and an
-    /// in-place dim are every one of them arithmetic on a signal, so on a MIDI
-    /// port there is nothing for any of them to work on and the dialog does not
-    /// offer them. This is a fact about MIDI rather than about any one port -
-    /// the virtual instrument is only where it was noticed.
-    ///
-    /// **Asked of ports alone, and that is the answer rather than a gap.** A
-    /// port carries the one kind its format was negotiated as and will never
-    /// carry the other, so a control it cannot use is gone for good and taking
-    /// it away costs nothing. A bus is the one end of the matrix that is not a
-    /// wire: it takes whichever half a source gives it, so its fader, its tap
-    /// and its solo safe are all waiting on the next route rather than
-    /// meaningless. Those are greyed on what the desk says the bus *carries* -
-    /// see [`Current`] - which is where a bus of notes is answered.
-    fn carries_notes(&self, ctx: &Context<Self>) -> bool {
-        let ConfigTarget::Port(id) = ctx.props().target else {
-            return false;
-        };
-
-        self.global
-            .ports()
-            .borrow()
-            .get(&id)
-            .is_some_and(|port| port.signal.is_midi())
-    }
-
-    /// Whether the desktop offers this strip in its volume panel. `None` where
-    /// there is no such switch to show: a MIDI port has no level for a panel
-    /// slider to move, and a send, a controller and a node are not strips.
+    /// Whether the desktop offers this strip in its volume panel.
     fn desktop(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
-            ConfigTarget::Port(_) if self.carries_notes(ctx) => None,
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.desktop),
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.desktop),
             ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.desktop),
@@ -1166,12 +1163,9 @@ impl Config {
         }
     }
 
-    /// Whether this port stands in the graph as a node of its own. A media
-    /// class is an audio one, so a MIDI port is refused one by the server and
-    /// offered no switch for it here.
+    /// Whether this port stands in the graph as a node of its own.
     fn device(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
-            ConfigTarget::Port(_) if self.carries_notes(ctx) => None,
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.device),
             ConfigTarget::Bus(..)
             | ConfigTarget::Dca(..)
@@ -1224,7 +1218,6 @@ impl Config {
     /// Whether this strip stays up under somebody else's solo.
     fn solo_safe(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
-            ConfigTarget::Port(_) if self.carries_notes(ctx) => None,
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.solo_safe),
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.solo_safe),
             ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.solo_safe),
@@ -1323,13 +1316,11 @@ impl Config {
                     };
                 };
 
-                let midi = p.signal.is_midi();
-
                 Current {
-                    meter: (!midi).then_some(p.meter),
+                    meter: Some(p.meter),
                     meter_effects: true,
                     insertion: None,
-                    trim: (!midi && matches!(p.direction, Direction::Input)).then_some(p.trim),
+                    trim: matches!(p.direction, Direction::Input).then_some(p.trim),
                     audio: p.carries.audio,
                 }
             }

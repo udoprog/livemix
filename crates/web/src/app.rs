@@ -667,7 +667,7 @@ impl Component for App {
                         port_id,
                         order,
                         kind,
-                        signal,
+                        midi_enabled,
                         carries,
                         controllers,
                         gain,
@@ -692,6 +692,7 @@ impl Component for App {
                                     && port.controllers == controllers
                                     && port.order == order
                                     && port.kind == kind
+                                    && port.midi_enabled == midi_enabled
                                     && port.carries == carries
                                     && port.analyze == analyze
                                     && port.meter == meter
@@ -712,6 +713,7 @@ impl Component for App {
                                 port.controllers = controllers;
                                 port.order = order;
                                 port.kind = kind;
+                                port.midi_enabled = midi_enabled;
                                 port.carries = carries;
                                 port.analyze = analyze;
                                 port.meter = meter;
@@ -732,7 +734,7 @@ impl Component for App {
                                     name: String::new(),
                                     channel: api::Channel::default(),
                                     kind,
-                                    signal,
+                                    midi_enabled,
                                     carries,
                                     style: api::Style::default(),
                                     controllers,

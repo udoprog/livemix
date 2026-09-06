@@ -43,6 +43,126 @@ const OFFERED: &str = "[data-test='rule-hardware-row']";
 /// there is something on both sides of the line.
 const HEADING: &str = "[data-test='rule-hardware-menu'] menu-label";
 
+const MIDI_ENABLED: &str = "[data-test='config-midi-enabled']";
+const INPUT_AUDIO: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port'][data-side='input'][data-signal='audio']";
+const INPUT_MIDI: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port'][data-side='input'][data-signal='midi']";
+const INSTRUMENT_LINK: &str = "[data-test='routing-link-cell'] .link-toggle";
+
+#[tracing::instrument(skip_all)]
+pub async fn an_existing_audio_channel_can_take_the_virtual_instrument(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    enable_instrument(driver).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(STRIP_MENU, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver.choose("kind", "stereo").await?;
+    driver.wait_count(MIDI_ENABLED, 1).await?;
+    ensure!(!driver.find_one_by(MIDI_ENABLED).await?.pressed().await?);
+    driver.press_nth(MIDI_ENABLED, 0).await?;
+    driver
+        .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='true']"), 1)
+        .await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(INPUT_AUDIO, 1).await?;
+    driver.wait_count(INPUT_MIDI, 1).await?;
+    driver
+        .wait_count(&format!("{INPUT_MIDI}[data-channel='2']"), 1)
+        .await?;
+    driver.wait_count(INSTRUMENT_LINK, 1).await?;
+    driver.press_nth(INSTRUMENT_LINK, 0).await?;
+
+    driver.strip_menu(STRIP_MENU, 0, "rules").await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver.choose("kind", "none").await?;
+    driver
+        .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='true']"), 1)
+        .await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(INPUT_AUDIO, 0).await?;
+    driver
+        .wait_count(&format!("{INPUT_MIDI}[data-channel='0']"), 1)
+        .await?;
+    driver.wait_count(INSTRUMENT_LINK, 1).await?;
+
+    driver.reload().await?;
+    driver.wait_count(INPUT_AUDIO, 0).await?;
+    driver
+        .wait_count(&format!("{INPUT_MIDI}[data-channel='0']"), 1)
+        .await?;
+    driver.strip_menu(STRIP_MENU, 0, "rules").await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver.choose("kind", "mono").await?;
+    driver.press_nth(MIDI_ENABLED, 0).await?;
+    driver
+        .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='false']"), 1)
+        .await?;
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(INPUT_AUDIO, 1).await?;
+    driver.wait_count(INPUT_MIDI, 0).await?;
+    driver.wait_count(INSTRUMENT_LINK, 0).await?;
+
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver.press_nth(MIDI_ENABLED, 0).await?;
+    driver.open_window("toolbar-routing").await?;
+    driver
+        .wait_count(&format!("{INPUT_MIDI}[data-channel='1']"), 1)
+        .await?;
+    driver.wait_count(INPUT_AUDIO, 1).await?;
+    driver.wait_count(INSTRUMENT_LINK, 1).await?;
+
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn a_channel_can_gain_audio_channels_before_a_synthesizer_is_added(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.press_nth(ADD_MIDI, 0).await?;
+    driver.wait_count(MIDI_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver
+        .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='true']"), 1)
+        .await?;
+    driver.choose("kind", "stereo").await?;
+    driver
+        .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='true']"), 1)
+        .await?;
+
+    const FX: &str = "strip[data-target-type='port'] [data-test='plugins']:not(.unavailable)";
+    driver.wait_count(FX, 1).await?;
+    driver.press_nth(FX, 0).await?;
+    driver
+        .wait_count(".chain.adding [data-test='plugin-drop-zone']", 2)
+        .await?;
+    driver
+        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
+        .await?;
+    driver
+        .press_nth("[data-test='plugin-pick'][data-kind='SYN']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='plugin-slot'][data-kind='SYN']", 1)
+        .await?;
+
+    Ok(())
+}
+
 /// Turn the instrument on, from the settings page that owns the switch.
 pub(crate) async fn enable_instrument(driver: &TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;

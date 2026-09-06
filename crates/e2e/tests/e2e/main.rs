@@ -212,6 +212,7 @@ e2e::harness! {
     },
     routing::{
         a_direct_out_is_one_tick_between_two_ports,
+        a_midi_direct_out_survives_without_audio_channels,
         a_stereo_thing_is_one_row_until_it_is_opened,
         what_the_matrix_has_opened_out_is_the_sessions,
         a_direct_out_is_routed_a_channel_at_a_time,
@@ -432,6 +433,8 @@ e2e::harness! {
         the_solo_lamp_arrives_on_a_press_and_leaves_on_one(tutorial),
     },
     keyboard::{
+        an_existing_audio_channel_can_take_the_virtual_instrument,
+        a_channel_can_gain_audio_channels_before_a_synthesizer_is_added,
         the_keyboard_is_two_octaves_of_keys,
         a_key_reads_held_for_as_long_as_it_is_held,
         raising_the_octave_moves_the_keys_and_drops_what_was_held,

@@ -685,6 +685,7 @@ rotary-hint = { $name }: { $value }. Drag to set, double-click to centre.
 ## Channel layout and position pickers (kind_select.rs, channel_select.rs)
 
 kind-mono = Mono
+kind-none = None
 kind-stereo = Stereo
 # What a collapsed line says where the layout has nothing to add: a MIDI channel
 # carries events rather than a count of audio channels, so naming it Mono
@@ -1154,8 +1155,10 @@ config-node-name-hint = What to call this device on this desk. Left empty it ans
 config-route-name = { $from } to { $to }
 config-empty = Press the cog on a strip to edit it here.
 config-name = Name
-config-layout = Layout
-config-layout-hint-port = A stereo port is two channels behind one fader, with a meter each.
+config-layout = Audio channels
+config-layout-hint-port = Audio channels this port presents. None removes its audio endpoints; MIDI support is independent.
+config-midi-enabled = MIDI support
+config-midi-enabled-hint = Present a MIDI endpoint in Routing, alongside any audio channels. Connect a MIDI device or the virtual instrument to feed notes into this channel.
 config-layout-hint-bus = How wide the mix is. Every route in and out of the bus follows it unless it maps its channels explicitly.
 config-channel = Channel
 config-channel-hint = The position this port carries, as the graph sees it.

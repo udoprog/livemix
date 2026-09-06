@@ -669,7 +669,7 @@ impl Mix {
                 let strips = self
                     .port_strips(ctx, Direction::Output, |to| {
                         !bus.output_delivery(to)
-                            .is_empty(bus.kind.channels(), to.kind.channels())
+                            .is_empty(bus.kind.channels().max(1), to.kind.channels().max(1))
                     })
                     .into_iter()
                     .map(|id| self.strip(ctx, StripTarget::BusOut(bus_id, id, flow)))
@@ -692,7 +692,7 @@ impl Mix {
                         show_all
                             || !b
                                 .input_delivery(from)
-                                .is_empty(from.kind.channels(), b.kind.channels())
+                                .is_empty(from.kind.channels().max(1), b.kind.channels().max(1))
                     })
                     .map(|b| (b.order, b.id))
                     .collect::<Vec<_>>();
@@ -708,7 +708,7 @@ impl Mix {
                     .port_strips(ctx, Direction::Output, |to| {
                         !from
                             .direct_delivery(to)
-                            .is_empty(from.kind.channels(), to.kind.channels())
+                            .is_empty(from.kind.channels().max(1), to.kind.channels().max(1))
                     })
                     .into_iter()
                     .map(|to_id| self.strip(ctx, StripTarget::Direct(from_id, to_id, flow)))
@@ -734,7 +734,7 @@ impl Mix {
                         show_all
                             || !b
                                 .output_delivery(to)
-                                .is_empty(b.kind.channels(), to.kind.channels())
+                                .is_empty(b.kind.channels().max(1), to.kind.channels().max(1))
                     })
                     .map(|b| (b.order, b.id))
                     .collect::<Vec<_>>();
@@ -750,7 +750,7 @@ impl Mix {
                     .port_strips(ctx, Direction::Input, |from| {
                         !from
                             .direct_delivery(to)
-                            .is_empty(from.kind.channels(), to.kind.channels())
+                            .is_empty(from.kind.channels().max(1), to.kind.channels().max(1))
                     })
                     .into_iter()
                     .map(|from_id| self.strip(ctx, StripTarget::Direct(from_id, to_id, flow)))

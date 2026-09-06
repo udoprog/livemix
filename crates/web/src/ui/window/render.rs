@@ -7,9 +7,9 @@ use super::{
     DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector, Keyboard,
     KeyboardEvent, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor,
     Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, ResizeEdges, Routing, RoutingAxis,
-    RoutingFilter, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings, Signal,
-    StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, Wired, args,
-    classes, controllers, html, nodes,
+    RoutingFilter, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings, StripKey,
+    Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, Wired, args, classes,
+    controllers, html, nodes,
 };
 
 impl WindowManager {
@@ -616,7 +616,7 @@ impl WindowManager {
     /// What the edit window's own buttons act on: the end whose wiring it can
     /// follow, what that end carries, and the noun to call it when asking
     /// whether to delete it.
-    fn config_actions(&self, target: ConfigTarget) -> Option<(Wired, Signal, AttrValue)> {
+    fn config_actions(&self, target: ConfigTarget) -> Option<(Wired, api::Carries, AttrValue)> {
         match target {
             ConfigTarget::Port(port_id) => {
                 let ports = self.global.ports().borrow();
@@ -624,7 +624,7 @@ impl WindowManager {
 
                 Some((
                     Wired::Port(port.direction, port_id),
-                    port.signal,
+                    port.capabilities(),
                     self.l10n.text("config-noun-port"),
                 ))
             }
@@ -634,7 +634,7 @@ impl WindowManager {
 
                 Some((
                     Wired::Bus(bus_id),
-                    bus.signal,
+                    bus.carries,
                     self.l10n.text("config-noun-bus"),
                 ))
             }

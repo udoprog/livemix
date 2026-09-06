@@ -735,7 +735,7 @@ impl Tracks {
                     .ports()
                     .borrow()
                     .get(&id)
-                    .map(|port| port.signal)
+                    .map(|port| port.capabilities())
             }),
             None => (false, false),
         };
