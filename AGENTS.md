@@ -2828,6 +2828,15 @@ suppresses a band where notes are incidental and the strip is two units wide,
 and *always* pins one that would otherwise appear and vanish as routing changes,
 which is worse to watch than one somebody asked for.
 
+**`Off` on a MIDI port is not a port asked to draw an audio meter**, and this
+was re-filed twice on that premise. `audio_meter` is `carries.audio`, which is
+false on such a port whatever the preference says, so `Off` suppresses the
+*MIDI* band and leaves the strip with no meter - which is the narrow-strip use
+the setting exists for. The last-played readout follows `notes_only` rather than
+`MidiMeter` and survives it. What is genuinely true is that `On` and `Auto` are
+indistinguishable there, and that is not worth a per-target picker. **Settled
+2026-09-06; do not re-open it as a defect.**
+
 ## A reading you can type into
 
 **Clicking away takes the value; Escape puts it back.** Settled by the user

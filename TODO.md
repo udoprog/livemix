@@ -302,6 +302,17 @@ where meaning lives; one idea is drawn one way in both places it appears.
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
 
+- **A DCA riding only MIDI channels draws a note readout fed by nothing.**
+  `strip::Look`'s `notes_only` is `carries.events && !audio`, true for a DCA
+  whose targets are all MIDI ports - so the strip takes `data-signal="midi"` and
+  renders `MidiReadout` where its gain readout was. But `StripTarget::Dca(_)`
+  samples `SampleSource::None`, so that readout can only ever say idle. The
+  reasoning above `readouts` covers the *empty* DCA - events false, so it keeps
+  its greyed level, correctly - and not this one. Same family as the surface
+  band fixed 2026-09-06 but on the strip side, and it wants a decision about
+  what a DCA's readout row should say rather than a mechanical fix. Found
+  2026-09-06 by the worker that fixed the surface half.
+
 - **The manual says nothing about the virtual instrument.** The keyboard landed
   2026-09-06 with a window, a switch on the audio page and five browser tests,
   and `crates/web/assets/help/` does not mention it - so the one place a person
@@ -366,22 +377,6 @@ or opens a group for it. An entry sits here only until it has been read.
   if it describes the knee that sentence is now stale. Cheap to check and nobody
   has.
 
-- **A MIDI bus is still offered settings a bus carrying notes has no use for** *[`a-dialog-offers-what-it-can-mean`]* -
-  the meter tap, solo safe and the desktop switch. `Config::carries_notes`
-  answers only for ports, deliberately, because extending it to buses changes
-  `buses::` behaviour nobody asked about. The same shape as the port fault fixed
-  2026-09-06, and the obvious next one.
-
-- **`MidiMeter` on a MIDI port can still be set to `Off`** *[`a-dialog-offers-what-it-can-mean`]*, asking a port with no
-  audio to draw an audio meter. Left alone 2026-09-06 as the one meter setting
-  that plausibly applies; recorded so it is a decision rather than an oversight.
-
-- **DCAs are offered on a MIDI strip's dialog.** *[`a-dialog-offers-what-it-can-mean`]* A DCA is a fader, meaningless
-  for notes - but a DCA also carries mute, and a MIDI strip does draw a mute.
-  Flagged 2026-09-06 rather than decided. Written then as *the virtual
-  instrument's dialog*; the instrument has no dialog of its own once it becomes
-  a device, but the question stands for every MIDI strip and always did.
-
 - **Whether a lane can record from a MIDI port at all was never verified.**
   Cheap to check and nobody has. The clause that used to follow this - that
   arming the instrument from its strip needs the strip shown first - goes with
@@ -410,12 +405,6 @@ or opens a group for it. An entry sits here only until it has been read.
   2026-09-06 by `the_row_resets_from_its_slider_and_from_its_name`. Confirmed
   wanted by the user; recorded because the behaviour changed, not because
   anything is outstanding.
-
-- **A port stored with `desktop = true` before the MIDI axis landed can never be *[`a-dialog-offers-what-it-can-mean`]*
-  cleared.** `Config::desktop` returns `None` for a port carrying notes, so the
-  dialog draws no toggle - but `Shared::desktop_controls` filters only on
-  `p.desktop` with no signal check, so the port stays in the desktop menu with no
-  UI left to take it out. Migration-shaped and narrow. Found 2026-09-06.
 
 - **The fader's typed value has no keyboard door.** `PressReadout`'s Enter and
   Space synthesize a click, which now means unity after the settle. Opening the
@@ -512,13 +501,6 @@ or opens a group for it. An entry sits here only until it has been read.
   and it is invisible.** Whether it deserves saying, or whether the take should
   instead grow to hold the note, is a question about what a take's length means
   rather than a defect.
-
-- **`Control::look`'s DCA branch reports `audio: true` unconditionally** *[`a-dialog-offers-what-it-can-mean`]*, where
-  `strip::Look` asks `dca_carries`. So a DCA riding nothing draws an audio band
-  on a control surface and greys on its strip - one idea drawn two ways, which
-  is the thing the look standard is against. Out of scope for the `MidiMeter`
-  fix that found it (a DCA never draws a MIDI band); `dca_carries` would have to
-  become `pub(crate)`. Found 2026-09-06.
 
 - **`merge_sources` now merges only from a source that carries events**, which
   changed a path nobody was watching: a MIDI lane pointed at an *audio* input
