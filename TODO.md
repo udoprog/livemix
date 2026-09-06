@@ -290,52 +290,28 @@ where meaning lives; one idea is drawn one way in both places it appears.
   32px or say what the rule was trying to buy - **a rule that never matched is
   worse than none**, because the next reader takes it as fact.
 
-- [ ] **Publish `Carries` to the browser and teach `Auto` to read it.** The
-  answer to whether `MidiMeter` is superfluous, and it is the opposite of what
-  was expected: **the setting is load-bearing right now, and today's bus work is
-  what made it so.** `MidiMeter::Auto` asks `signal.is_midi()`, and `signal` is
-  no longer a gate - it is what a bus was *made* as. So on an audio bus with a
-  keyboard routed into it, `Auto` draws no MIDI band while notes are flowing,
-  and `On` is the only way to see that band at all. Removing the setting would
-  remove the only mechanism rather than a redundant one.
+- [x] **Publish `Carries`, and grey what a strip cannot use.** Landed
+  2026-09-06 (`58834aef`, `9e9e2ccf`, `20ac0dd8`, `79cbd0eb`). `Carries` is a
+  wire type now, `MidiMeter::Auto` reads it instead of the signal, `Look::notes`
+  became `Look::carries`, and the analyze row is drawn and greyed rather than
+  dropped - measured, both mutes now at the same y. `MidiMeter` stays, and that
+  is settled twice over now.
 
-  `BusData::carries` is `pub(crate)` and never published, so the browser cannot
-  ask the question. Publish it, let `Auto` read it, and the same change fixes
-  `Look::notes` - a bus made as MIDI with a microphone routed in is drawn with no
-  fader and no chain today. `Look` was shaped to make that widening mechanical.
+  A fourth reader of `signal` turned up outside the brief and was fixed with it:
+  `control.rs`'s `Reading` for a bus drew only audio bars on a control surface
+  for a bus whose own strip drew both.
 
-  **Even then the setting stays.** `Off` suppresses a band where notes are
-  incidental and the strip is two units wide; `On` pins a band that would
-  otherwise appear and vanish as routing changes, and a meter that comes and goes
-  when you re-patch is worse than one you asked for.
+- [ ] **Three greyed things that do not say why.** `rotary.unavailable` and
+  `fader[aria-disabled]` both keep `pointer-events: none`, and `Rotary`'s title
+  is its own reading, so only the blocks and the tap picker carry the reason a
+  control is pale. **Giving `Rotary` a `why` prop is two lines.** The rule wants
+  the reason readable everywhere it applies, not only where it was easy.
 
-  **The user settled the shape of it on 2026-09-06, and it is wider than the
-  meter.** Asked whether a MIDI lane should keep its tap-point picker, they said
-  to keep every option, *"in case audio is routed through it"*, and to show the
-  ones that do not apply as disabled - with the meters going the other way:
-  audio meters are not drawn where no audio reaches, and the same in reverse for
-  the MIDI-only widgets. So the rule is:
-
-  > **What a strip offers follows what actually reaches it, and what does not
-  > apply is disabled rather than absent.** A meter is the exception - a band
-  > for a signal that is not there is drawn as nothing at all rather than as a
-  > dead bar.
-
-  This **revises `Look`**, whose doc says today that a channel of notes has no
-  fader, no chain, no trim and no analyzer because those are all about samples.
-  Under the rule they are all still there and all disabled until samples reach
-  it. `Carries` is the mechanism for the whole of it, which is why this sits
-  here rather than in its own item.
-
-  **The first thing it owes is the analyze row.** A strip carrying notes draws
-  no `Analyze` row, and that is the whole of why its mute and solo stand 38px
-  below their neighbours' - measured 2026-09-06 by drawing the row anyway and
-  watching the two line up. Under the rule the press is drawn and disabled. The
-  browser test that landed with the readouts pins only that the column exists
-  and stands as tall as what it replaces, so it will not go red when the row
-  arrives.
-
-  *In flight* from 2026-09-06.
+- [ ] **The Windows backend publishes `Carries` a pass late.** Its `set_format`
+  calls are either inside a reconcile pass or in `rebind`, which only ever sets
+  `Format::Audio`, so the between-cycles call that PipeWire got has no
+  equivalent there. Harmless in that the answer still arrives, late rather than
+  wrong. Pairs with the unrun `./win-build.sh -c` below.
 
 - [ ] **A bus merge allocates on the audio thread.** `entry(&mut bus.notes,
   slot)` in `BusData::merge` grows the per-destination `Notes` list with
