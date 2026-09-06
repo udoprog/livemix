@@ -338,6 +338,7 @@ e2e::harness! {
         a_chosen_mode_is_stored_and_comes_back,
     },
     chain::{
+        a_notes_only_bus_picker_follows_the_gap_before_and_after_its_sources,
         a_named_effect_is_named_on_the_strip,
         a_width_of_its_own_opens_the_chain_out,
         the_chain_is_a_line_of_the_matrix,

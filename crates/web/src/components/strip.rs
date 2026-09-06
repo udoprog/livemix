@@ -2438,12 +2438,15 @@ impl Component for Strip {
                 rail.push(zone(insertion, position));
             }
 
-            let picker = self.chain_add.map(|(insertion, _)| {
+            let picker = self.chain_add.map(|(insertion, position)| {
+                let sources_only =
+                    super::plugin_picker::sources_only(&self.global, host, insertion, position);
                 html! {
                     <PluginPicker
                         anchor={self.add_anchor.clone()}
                         l10n={self.l10n.clone()}
                         {insertion}
+                        {sources_only}
                         on_close={presses.close_add.clone()}
                         on_pick={presses.add.clone()}
                     />

@@ -40,6 +40,87 @@ async fn add_input(driver: &mut TestDriver) -> Result<()> {
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn a_notes_only_bus_picker_follows_the_gap_before_and_after_its_sources(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SYNTH: &str = "[data-test='plugin-pick'][data-kind='builtin:synth']";
+    const GENERATOR: &str = "[data-test='plugin-pick'][data-kind='builtin:generator']";
+    const EQ_PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:eq']";
+    const POWER: &str = "[data-test='plugin-slot'][data-kind='builtin:synth'] .chain-power";
+    const BUS_FX: &str = "strip[data-target-type='bus'] [data-test='plugins']";
+    const MIDI_BUS_FX: &str =
+        "strip[data-target-type='bus'][data-signal='midi'] [data-test='plugins']";
+
+    async fn choices(driver: &TestDriver, gap: usize, audio: bool) -> Result<()> {
+        driver.press_nth(GAP, gap).await?;
+        driver.wait_count(SYNTH, 1).await?;
+        driver.wait_count(GENERATOR, 1).await?;
+        driver.wait_count(EQ_PICK, usize::from(audio)).await?;
+        driver.press_key(Key::Escape).await?;
+        driver.wait_count(".plugin-picker", 0).await?;
+        Ok(())
+    }
+
+    driver.wait_page("page-mix").await?;
+    // The empty test desk still contains its audio-preset main bus. It keeps
+    // every choice; only the MIDI bus added below should be restricted.
+    driver
+        .wait_count("strip[data-target-type='bus']", 1)
+        .await?;
+    driver.find_one_by(BUS_FX).await?.click().await?;
+    driver.wait_count(GAP, 2).await?;
+    choices(driver, 0, true).await?;
+    driver.find_one_by(BUS_FX).await?.click().await?;
+    driver.wait_count(GAP, 0).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver
+        .find_one_by("[data-test='add-bus']")
+        .await?
+        .context_click()
+        .await?;
+    driver
+        .find_one_by("[data-test='add-signal-midi']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("strip[data-target-type='bus']", 2)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(MIDI_BUS_FX).await?.click().await?;
+    driver.wait_count(GAP, 2).await?;
+    choices(driver, 0, false).await?;
+    driver.press_nth(GAP, 1).await?;
+    driver.find_one_by(SYNTH).await?.click().await?;
+    driver.wait_count(GAP, 3).await?;
+    choices(driver, 0, false).await?;
+    choices(driver, 1, false).await?;
+    choices(driver, 2, true).await?;
+
+    driver.find_one_by(POWER).await?.click().await?;
+    driver
+        .wait_count("[data-test='plugin-slot'].bypassed", 1)
+        .await?;
+    choices(driver, 2, false).await?;
+    driver.find_one_by(POWER).await?.click().await?;
+    driver
+        .wait_count("[data-test='plugin-slot'].bypassed", 0)
+        .await?;
+
+    // A pre-fader source also feeds the beginning of the post-fader chain;
+    // the later synth did not make that earlier gap useful on its own.
+    driver.press_nth(GAP, 0).await?;
+    driver.find_one_by(GENERATOR).await?.click().await?;
+    driver.wait_count(GAP, 4).await?;
+    choices(driver, 0, false).await?;
+    choices(driver, 1, true).await?;
+    choices(driver, 2, true).await?;
+    choices(driver, 3, true).await?;
+    Ok(())
+}
+
 /// Put an equalizer on `input1` and open its own window.
 async fn open_eq(driver: &mut TestDriver) -> Result<()> {
     driver.press_nth(PORT_FX, 0).await?;
