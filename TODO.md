@@ -20,9 +20,9 @@ backlog. Current batches (each agent works in its own worktree):
   audio export. Keep these as separate commits with regression coverage.
   Note undo based on actual changes and deterministic
   failure coverage is drafted but awaiting the partial-batch policy below.
-- **channel_surface — priority 2:** fix DCA color/narrow assignment rows
-  and add control-surface help.
-  Use separate commits and browser regressions for behavior changes.
+- **channel_surface — priority 2:** close the class-audit prose loophole,
+  then finish the three scoped styling consolidations below. Use separate
+  commits and regression coverage; preserve appearance for consolidations.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
@@ -135,11 +135,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
   word as a class use; tooltip “click to cycle” keeps unwritten `.cycle` alive.
   Check `.midi-filter` and `.card` too. Require class context, not a token
   appearing in arbitrary user-facing text.
-- [ ] **Keep a narrow DCA assignment row on one line where it fits.**
-  `EntityTable` stacks a short token and unlink icon; a scoped opt-out needs
-  a class prop.
-- [ ] **Draw the DCA's chosen color in its lists.** `.dca-token` uses fixed
-  `$dca-color` while callers supply an inert `--port-color`.
 - [ ] **Fix horizontal scrolling in a 320px plugin panel.** This subsumes the
   duplicate clipped expander `∞:1` reports; inspect `expander-gate.png` and
   `expander-ratio.png`.
@@ -160,8 +155,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
 
 ## Documentation and tooling
 
-- [ ] **Write help for the on-screen control surface.** The concepts parenthesis
-  and hardware MIDI page do not explain it.
 - [ ] **Finish controller/surface/mixer vocabulary cleanup.** Inspect
   `e2e/tests/e2e/mixer.rs`, web `mix.rs` / `mix_view.rs` / `strip.rs`,
   and server audio control, mixer tests/capture and shared control. A renamed
