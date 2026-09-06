@@ -1731,8 +1731,8 @@ impl Processor {
         )?;
         time_it!(mix_buses, self.mix_buses(&spectrum_config));
         time_it!(deliver_direct, self.deliver_direct());
-        time_it!(deliver_direct, self.deliver_direct_events());
-        time_it!(deliver_direct, self.merge_buses());
+        time_it!(deliver_direct_events, self.deliver_direct_events());
+        time_it!(merge_buses, self.merge_buses());
         time_it!(deliver_taps, self.deliver_taps());
         time_it!(
             write_outputs,
