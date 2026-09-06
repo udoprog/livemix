@@ -83,7 +83,7 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   and draws no meter, which was checked in a browser on 2026-09-06; the strip
   keeps its level rather than growing a note readout (`9baf55e9`), the control
   surface answers from the same `dca_carries` rather than a constant
-  (`98fe3b53`), and the greyed meter says why (`f010d750`). What is left here is
+  (`37a65d29`), and the greyed meter says why (`744da950`). What is left here is
   only the publishing question.
 
 - [ ] **`./win-build.sh -c` has not run since `PortChannel` gained a field, and
@@ -91,7 +91,7 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   `cfg(windows)` and nothing in the Linux sweep compiles it, so a `mixer::` type
   change is exactly what it would catch. Wants the worktree `WIN_MOUNT`.
 
-  **`6159a028` added a `refresh_feeds` call to `Control::rebind`, a
+  **`e0a3a72b` added a `refresh_feeds` call to `Control::rebind`, a
   `publish_carries` call beside it, and a whole new `cfg(windows)` test
   (`a_rebind_settles_what_an_output_strip_carries`) that has never been
   compiled, let alone run.** The worker had no Windows target and `win-build.sh`
@@ -203,7 +203,7 @@ where meaning lives; one idea is drawn one way in both places it appears.
   sets.
 
 - [ ] **The bipolar fill anchored at the detent did not reach the third
-  control.** `ce800191` fixed `<slider>` and `.rotary`; it did not reach
+  control.** `c5eda90c` fixed `<slider>` and `.rotary`; it did not reach
   `<input type="range">`. `config::trim_control` renders the strip's **Input
   trim** as a raw `input.form-range-input` over `gain::TRIM_MIN` `-240` to
   `TRIM_MAX` `+240` - dead bipolar, unity at 0 - so at **0.0 dB the track is
@@ -284,7 +284,7 @@ where meaning lives; one idea is drawn one way in both places it appears.
 
 - [ ] **One idea, drawn twice or more - what is left after the three that were
   unambiguous.** `.bus-token`, the manual's search highlight and the four "drop
-  here" recipes landed 2026-09-06 (`31d7593b`). Each of the five below was
+  here" recipes landed 2026-09-06 (`cf679f40`). Each of the five below was
   measured and left with a reason, so **none is a straight defect and each wants
   a decision rather than a sweep**:
 
@@ -327,7 +327,7 @@ where meaning lives; one idea is drawn one way in both places it appears.
 
 ### What the adversarial review of 2026-09-06 found
 
-**Read against `ba9cdead..ca3e6bdc`, 215 commits.** The reviewer marked its own
+**Read against `ba9cdead..3be66b0b`, 215 commits.** The reviewer marked its own
 attribution and it is kept here, because it says how much a finding has been
 looked at: **[traced]** it read itself, **[relayed, verified]** a subagent
 claimed and it checked, **[relayed]** a subagent claimed and it did not. It
@@ -335,13 +335,13 @@ spawned four `Explore` subagents against instructions and said so; they were
 read-only and the worktree was clean, and the attribution exists because of it.
 
 **Its most severe finding was verified in full and closed the same day**
-(`929e498a`): a bus link naming a removed port reached a foreign key and exited
+(`3032955f`): a bus link naming a removed port reached a foreign key and exited
 the daemon. That one was checked link by link before it was believed, and it
 held. **The rest are as the reviewer left them** - read the attribution before
 acting on one, and verify a `[relayed]` before you believe it.
 
 - [ ] **Whether a synth voice should be clamped to Nyquist, or go on aliasing.**
-  The unbounded half was the defect and is closed (`1a660543`): the wrap is
+  The unbounded half was the defect and is closed (`fd73abb2`): the wrap is
   `fract()` now, so a voice pitched over the sample rate stays on the scale
   instead of reaching 4.9e6. **What is left is a musical decision rather than a
   fix.** `transpose` reaches +49 semitones and nothing clamps
@@ -630,7 +630,7 @@ or opens a group for it. An entry sits here only until it has been read.
   2026-09-06 by the worker that fixed the surface half.
 
 - **The far synth on a deleted output strip cannot be told, and nothing on this
-  side can tell it.** Closed as far as it goes on 2026-09-06 (`8d065a7f`):
+  side can tell it.** Closed as far as it goes on 2026-09-06 (`6a4d5c6b`):
   nobody *else* is told in its place, which was the reachable half. The other
   half is not a mixer change. By the time `control::remove_port` runs, the
   bridge has already taken the port out of `output_channels` and off the node,
@@ -645,7 +645,7 @@ or opens a group for it. An entry sits here only until it has been read.
 - **`set_format(Output, ...)` does not call `refresh_feeds` and
   `set_format(Input, ...)` does — on PipeWire as well as Windows.** So an output
   port's carries change from a negotiated format waits for the next `settle` on
-  both platforms. `6159a028` put a `refresh_feeds` at the end of the Windows
+  both platforms. `e0a3a72b` put a `refresh_feeds` at the end of the Windows
   `rebind`, which covers that path only; the PipeWire between-cycles format
   event still has the asymmetry. Found 2026-09-06 while doing the Windows half
   and left because it was not in the item and is the same shape on both sides.
@@ -868,8 +868,8 @@ because it is what makes the range computable next time:
 
 | review | last run against |
 |---|---|
-| adversarial | `ca3e6bdc`, 2026-09-06 |
-| visual | `ca3e6bdc`, 2026-09-06 |
+| adversarial | `3be66b0b`, 2026-09-06 |
+| visual | `3be66b0b`, 2026-09-06 |
 
 **Where the 2026-09-06 adversarial pass stopped:**
 
@@ -1090,7 +1090,7 @@ work under it means anything.
   - **No new bound lock pair in production code.** Every new `lock()` in the
     range is test code or a scoped single-lock block that notifies after
     dropping. The documented order is intact.
-  - **No new allocation on the audio thread.** `44c80b54` genuinely closed the
+  - **No new allocation on the audio thread.** `7fb9d187` genuinely closed the
     `entry()`/`resize_with` hole - `entry` now appears only in `testing.rs` and
     `audio/control.rs`. `midi_pending` drains a POD payload, so nothing is freed
     in the cycle either.
