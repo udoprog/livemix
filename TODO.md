@@ -8,21 +8,19 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** adversarial source review of pitch/shift DSP
-  and Voice Alien/Underwater tails; distinguish concrete defects from measurements
-  that require user-run audio tests. Do not change unresolved instrument policies.
+- **channel_backend — priority 1:** implement the separate solo listening mix in
+  the engine, API and control plane, with real processing-cycle regressions.
   Solo redesign will replace the old modes: use configured monitors, or the
   ordinary outputs when no monitor is configured, for the separate solo mix.
   Normal internal processing continues; other external audio stays quiet.
-  External MIDI behavior still awaits an answer. Path-gating work is retired.
+  MIDI keeps flowing normally during solo. Path-gating work is retired.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
 - **channel_contract — priority 2:** trace nested font-size containers in filters,
   plugin editors and menu hints; remove ineffective or accidentally compounded
   rules without changing the chosen text scale. Note undo remains drafted and
   awaits the partial-batch policy below.
-- **channel_surface — priority 2:** review the pre/post-fader treatments and
-  propose a consistent non-hue distinction across strips, chain drops and routing.
-  Preserve the routing matrix's connected/off/impossible glyphs.
+- **channel_surface — priority 1:** update solo settings, explanations and browser
+  regressions for the single listening-mix behavior; remove mode/dim controls.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
@@ -38,7 +36,7 @@ its partial-batch handling is not complete.
   normal internal processing running, sum the selected signals for monitoring,
   and suppress normal external playback while solo is active. The user chose
   replacement of the old modes and ordinary outputs as the listening fallback
-  when no monitor is configured. External MIDI behavior still needs an answer.
+  when no monitor is configured. MIDI continues normally during solo.
   Cover shared buses, plugin-only
   feeds, tap-to-bus paths, recording, and MIDI-to-audio instruments with real
   processing-cycle tests. The older path-gating drafts are not the new design.
@@ -52,6 +50,11 @@ its partial-batch handling is not complete.
 - [ ] **Measure Voice Alien/Underwater tails.** Their feedback/all-pass histories
   remain outside the shifting presets' tail fix. Bound audible decay across
   sample rates and sweep positions before choosing a budget.
+- [ ] **Finish the pitch/voice source-review findings.** Verify and fix lost mode
+  changes during an active transition, Pitch's omitted pending harmonic tail,
+  and low-note period-search coverage at 96/192 kHz. The existing Voice test
+  currently expects the stale intermediate target. Add regressions rather than
+  changing those expectations alone; do not choose the separate high-pitch policy.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.

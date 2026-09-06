@@ -354,8 +354,9 @@ for both route changes and assignments without adding information.
 sums selected signals into a separate listening mix.** Normal external playback
 is suppressed while solo is active. This replaces the old modes: configured
 monitor outputs carry the solo mix, or ordinary outputs do when no monitor is
-configured (user decision 2026-09-07). External MIDI behavior still needs an
-answer; the implementation below is the current code, not that completed redesign.
+configured (user decision 2026-09-07). MIDI continues normally during solo,
+including external hardware synth feeds; solo changes audio listening only.
+The implementation below is the current code, not that completed redesign.
 Do not resume the parked path-gating drafts. Solo-safe was removed by
 the user's decision on 2026-09-06: no strip exempts itself from this selection.
 Its removal drops old MIDI mappings and saved control surfaces as whole setups
