@@ -73,13 +73,7 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
 
 ### Two windows the user reported on 2026-09-06
 
-- [ ] **The Rules window** - *in flight*. Filtering by device from the context
-  menu does nothing at all; it should also look and feel like filtering in
-  Routing and the mixer rather than being a third spelling. `rules-hint` goes.
-  The toggles and the add buttons take the shared classes instead of their own -
-  the wired toggle is far too wide with a huge icon - "Add device" and "Add rule"
-  lose their text, and *Add rule* becomes a ghost `+` below the rules like every
-  other ghost add. The inline inspector tree stops being expanded by default.
+- [x] **The Rules window.** Landed 2026-09-06 (`0ff20815`, `bff0daa0`).
 - [x] **The Log window.** Landed 2026-09-06 (`6f2fab69`).
 
 ### The look

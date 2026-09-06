@@ -2511,6 +2511,26 @@ it in. That is what keeps two sessions from fighting over the same paragraph,
 and it is why a worker's report should say what belongs in them rather than
 assuming the lead will infer it.
 
+## A window's filter lives or dies in StoredWindow
+
+**A `WindowKind` variant carrying an id that the stored form has no field for is
+erased on the next render**, not on reload. `LayoutState::set_layout` rebuilds
+the live window map from the stored form *as it applies it*, so a round trip
+through `StoredWindow::from_window` and `into_window` happens immediately. A
+press that retargets a window to something the stored form cannot hold looks
+inert: the retarget happens, the round trip undoes it, and nothing anywhere
+reports a loss.
+
+That is exactly how `RulesFilter::Device` was dead from the day it was written -
+`Port` had a `port` field and `Link` had a `link` field, and the device had
+nowhere to be written. Found 2026-09-06 after the user reported that filtering
+did nothing.
+
+**`a_window_row_keeps_what_it_is_showing` is the guard, and it only guards the
+variants somebody remembered to list.** So when you add a `WindowKind` variant
+that carries anything, add it to that test in the same commit - the test is not
+exhaustive by construction and the compiler will not tell you.
+
 ## A bus is not a signal kind
 
 **A bus is the one end of the matrix that is not a wire**, and that is why the
