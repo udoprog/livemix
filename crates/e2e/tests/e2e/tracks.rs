@@ -3147,3 +3147,106 @@ pub async fn a_note_is_removed_from_the_editor_by_the_delete_key(
 
     Ok(())
 }
+
+/// **The timeline is the same column in the list and in the note editor,
+/// whether or not the list is scrolling.**
+///
+/// A note is dragged on the roll and read against the ruler above it, so the
+/// two columns have to agree to the pixel: a roll wider than the ruler scales
+/// every drag by the difference. The list reserves its scrollbar gutter
+/// whether or not a scrollbar is up, which is what keeps the columns level
+/// when a lane is added or the window is made short.
+///
+/// The short window is the half that would catch a reflow, so this asserts the
+/// list really is scrolling there — a browser drawing overlay scrollbars has
+/// nothing to reserve and would pass without the gutter.
+#[tracing::instrument(skip_all)]
+pub async fn the_roll_stands_in_the_same_column_as_the_timeline(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    async fn column(driver: &TestDriver, selector: &str) -> Result<(f64, f64)> {
+        let rect = driver.find_one_by(selector).await?.rect().await?;
+        Ok((rect.x, rect.width))
+    }
+
+    async fn level(driver: &TestDriver, when: &str) -> Result<(f64, f64)> {
+        let ruler = column(driver, ".tracks-ruler").await?;
+        let roll = column(driver, ".tracks-editor-roll").await?;
+
+        ensure!(
+            (ruler.0 - roll.0).abs() < 1.0 && (ruler.1 - roll.1).abs() < 1.0,
+            "{when}: the ruler stands at {ruler:?} and the roll under it at {roll:?}"
+        );
+
+        Ok(ruler)
+    }
+
+    open_editor(driver, session).await?;
+
+    driver.set_window_size(1200, 1000).await?;
+    driver.wait_count(EDITOR_ROLL, 1).await?;
+
+    let lanes = driver.find_one_by(".tracks-lanes").await?;
+    let roomy = lanes.prop("scrollHeight").await?.parse::<f64>()?;
+    let shown = lanes.prop("clientHeight").await?.parse::<f64>()?;
+
+    ensure!(
+        roomy <= shown + 1.0,
+        "the list was already scrolling at full height, so this proves nothing"
+    );
+
+    let tall = level(driver, "with room to spare").await?;
+
+    driver.set_window_size(1200, 420).await?;
+
+    driver
+        .wait_until(
+            "the list to be taller than the room it is given",
+            async || {
+                let lanes = driver.find_one_by(".tracks-lanes").await?;
+                let whole = lanes.prop("scrollHeight").await?.parse::<f64>()?;
+                let shown = lanes.prop("clientHeight").await?.parse::<f64>()?;
+                Ok(whole > shown + 1.0)
+            },
+        )
+        .await?;
+
+    let short = level(driver, "with the list scrolling").await?;
+
+    ensure!(
+        (tall.1 - short.1).abs() < 1.0,
+        "the timeline is {} wide with room to spare and {} once the list scrolls",
+        tall.1,
+        short.1
+    );
+
+    // A narrow dock is where a column that reflows shows, and where a list
+    // answering with a sideways scrollbar would be broken rather than tight.
+    // Only the list is asked: the ruler and the roll are windows onto a
+    // timeline longer than themselves and are meant to be clipped.
+    driver.set_window_size(620, 700).await?;
+    driver.wait_count(EDITOR_ROLL, 1).await?;
+
+    let narrow = level(driver, "in a narrow window").await?;
+
+    ensure!(
+        narrow.1 > 40.0,
+        "the dock left {}px of timeline to work in",
+        narrow.1
+    );
+
+    let lanes = driver.find_one_by(".tracks-lanes").await?;
+    let drawn = lanes.prop("clientWidth").await?.parse::<f64>()?;
+    let whole = lanes.prop("scrollWidth").await?.parse::<f64>()?;
+
+    ensure!(
+        whole <= drawn + 1.0,
+        "the list is {whole}px wide inside a {drawn}px window"
+    );
+
+    driver.snapshot("tracks-columns-level").await?;
+
+    driver.set_window_size(1600, 1000).await?;
+    Ok(())
+}

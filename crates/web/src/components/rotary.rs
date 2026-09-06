@@ -97,6 +97,10 @@ pub(crate) struct Props {
     pub(crate) step: i32,
     #[prop_or_default]
     pub(crate) disabled: bool,
+    /// What to say instead of the reading, for a knob that is greyed and owes
+    /// the pointer a reason.
+    #[prop_or_default]
+    pub(crate) title: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) fill: bool,
     #[prop_or_default]
@@ -333,13 +337,16 @@ impl Component for Rotary {
                 data-test="rotary"
                 data-control={props.address.map(|a| a.to_string())}
                 data-learning={self.learning.then(|| "true".to_string())}
-                title={self.l10n.msg(
-                    "rotary-hint",
-                    &args([
-                        ("name", props.name.to_string()),
-                        ("value", readout.clone()),
-                    ]),
-                )}
+                title={match props.title.clone() {
+                    Some(title) => title,
+                    None => AttrValue::from(self.l10n.msg(
+                        "rotary-hint",
+                        &args([
+                            ("name", props.name.to_string()),
+                            ("value", readout.clone()),
+                        ]),
+                    )),
+                }}
                 {onpointerdown}
                 {onpointermove}
                 {onpointerup}

@@ -1725,3 +1725,100 @@ pub async fn a_midi_channel_is_watched_from_its_own_menu(
 
     Ok(())
 }
+
+/// Making a bus, and the signal offered on a right-click over the press.
+const ADD_BUS: &str = "[data-test='add-bus']";
+
+/// The two bus strips this makes: the desk's own, which carries samples, and
+/// the one made to carry notes. A strip says `data-signal` only where it
+/// carries notes and nothing else, which is what tells the two apart.
+const AUDIO_BUS_MENU: &str =
+    "strip[data-target-type='bus']:not([data-signal]) [data-test='strip-menu']";
+const MIDI_BUS_MENU: &str =
+    "strip[data-target-type='bus'][data-signal='midi'] [data-test='strip-menu']";
+
+/// The row the traffic window's device list keeps for a watched bus, and the
+/// press on it that lets go.
+const WATCHED_BUS: &str = "[data-test='midi-devices-row'][data-held='watch']";
+const DETACH_BUS: &str = "[data-test='midi-devices-detach'][data-bus]";
+
+/// **A bus is watched from its own strip and let go of from the traffic
+/// window's list.**
+///
+/// The strip offers the ear on what the bus *carries* rather than on what it
+/// was made as, so a bus of samples has no ear to offer and a bus of notes
+/// does. That is also why the window keeps a row of its own for a watched bus:
+/// the strip's press goes away the moment the bus stops carrying messages, and
+/// a watch with nowhere left to press would be one nothing could let go of.
+#[tracing::instrument(skip_all)]
+pub async fn a_bus_is_watched_from_its_strip_and_let_go_from_the_list(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_BUS).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(MIDI_BUS_MENU, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // A bus of samples carries nothing the window could draw, so it is not
+    // offered the ear at all.
+    driver.context_press_nth(AUDIO_BUS_MENU, 0).await?;
+    driver.wait_count(STRIP_MENU_OPEN, 1).await?;
+    driver.wait_count(WATCH_ROW, 0).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(STRIP_MENU_OPEN, 0).await?;
+
+    driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
+    driver.wait_count(WATCH_ROW, 1).await?;
+    driver.wait_count(WATCH_ON, 0).await?;
+    driver.press_nth(WATCH_ROW, 0).await?;
+
+    // Pressing it opens the window and puts the bus in its list, with a press
+    // of its own to let go by.
+    driver.wait_count(TRAFFIC_WINDOW, 1).await?;
+    driver.wait_count(WATCHED_BUS, 1).await?;
+    driver.wait_count(DETACH_BUS, 1).await?;
+    driver.wait_count(TRAFFIC_NONE, 0).await?;
+
+    driver.snapshot("midi-watch-a-bus").await?;
+
+    // The strip says it is being listened to, read with the window out of the
+    // way -- it docks over the mixer.
+    driver
+        .find_one_by(By::XPath(TRAFFIC_CLOSE))
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(TRAFFIC_WINDOW, 0).await?;
+    driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
+    driver.wait_count(WATCH_ON, 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(STRIP_MENU_OPEN, 0).await?;
+
+    // Letting go from the list is the half the strip cannot do once the bus
+    // stops carrying, so it is the half that has to work from here.
+    driver.open_window(TRAFFIC_ENTRY).await?;
+    driver.wait_count(WATCHED_BUS, 1).await?;
+    driver.press_nth(DETACH_BUS, 0).await?;
+    driver.wait_count(WATCHED_BUS, 0).await?;
+    driver.wait_count(DETACH_BUS, 0).await?;
+    driver.wait_count(TRAFFIC_NONE, 1).await?;
+
+    driver
+        .find_one_by(By::XPath(TRAFFIC_CLOSE))
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(TRAFFIC_WINDOW, 0).await?;
+    driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
+    driver.wait_count(WATCH_ROW, 1).await?;
+    driver.wait_count(WATCH_ON, 0).await?;
+
+    Ok(())
+}

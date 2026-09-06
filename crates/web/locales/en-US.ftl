@@ -617,6 +617,7 @@ strip-record-label = R
 # never apply - and a strip that dropped these rows would stand its mute and
 # solo out of line with its neighbours'.
 strip-no-audio = Nothing is sending audio here. This control has nothing to work on until something does.
+strip-dca-empty = Nothing is riding this group yet. This control has nothing to work on until a channel is assigned to it.
 # The heading of the section holding the meter's tap, and the button in it. One
 # key for both: the section and the menu the button opens are the same question
 # asked twice, and two spellings of it would be two things to keep in step.

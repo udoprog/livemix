@@ -3975,3 +3975,75 @@ pub async fn the_menus_common_presses_are_a_bar_of_glyphs(
 
     Ok(())
 }
+
+/// **A DCA nothing rides greys its fader and draws no band, and still reads out
+/// the level it is set to.**
+///
+/// A DCA holds no signal of its own, so what reaches it is the union of what
+/// its targets carry and nothing assigned is nothing to ride. The reading is
+/// the half worth pinning: what stays is the *level*, greyed beside the fader
+/// it belongs to, because a MIDI reading on a group that has never carried a
+/// note reads as a fault rather than as an empty group.
+#[tracing::instrument(skip_all)]
+pub async fn a_dca_nothing_rides_greys_and_draws_no_band(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const DCA: &str = "strip[data-target-type='dca']";
+    const WINDOW: &str = "[data-window='config']";
+
+    let on_dca = |what: &str| format!("{DCA} {what}");
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.press_nth("[data-test='add-dca']", 0).await?;
+    driver.wait_count(DCA, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver
+        .wait_count(&on_dca("[data-control$='/gain'][aria-disabled='true']"), 1)
+        .await?;
+    driver.wait_count(&on_dca(".meter"), 0).await?;
+
+    driver
+        .wait_count(&on_dca("[data-test='position'].unavailable"), 1)
+        .await?;
+    driver
+        .wait_count(&on_dca("[data-test='midi-event']"), 0)
+        .await?;
+    driver
+        .wait_count(&on_dca("[data-test='midi-amount']"), 0)
+        .await?;
+
+    driver.snapshot("dca-nothing-rides").await?;
+
+    driver.context_press_nth(PORT_TOOLS, 0).await?;
+    driver.press_nth("menu [data-test='config']", 0).await?;
+    driver.wait_count(WINDOW, 1).await?;
+
+    driver
+        .press_nth(&format!("{WINDOW} [data-test='dca-add']"), 0)
+        .await?;
+    driver.press_nth("menu [data-test='dca-item']", 0).await?;
+    driver
+        .wait_count(&format!("{WINDOW} [data-test='dca-assigned']"), 1)
+        .await?;
+
+    // One channel riding it is enough for the whole strip to mean something
+    // again, which is what says the greying followed the assignment rather
+    // than the kind the DCA was made as.
+    driver
+        .wait_count(&on_dca("[data-control$='/gain'][aria-disabled='true']"), 0)
+        .await?;
+    driver.wait_count(&on_dca(".meter"), 1).await?;
+    driver
+        .wait_count(&on_dca("[data-test='position'].unavailable"), 0)
+        .await?;
+
+    driver.snapshot("dca-ridden").await?;
+
+    Ok(())
+}

@@ -1850,18 +1850,24 @@ impl Component for Strip {
         // routed to it changes.
         let audio = look.carries.audio;
         let notes_only = look.carries.events && !audio;
-        let no_audio = self.l10n.text("strip-no-audio");
+
+        // A DCA holds no signal of its own, so what it waits for is a strip to
+        // ride it rather than a source to send it audio.
+        let nothing_reaches = self.l10n.text(match target {
+            StripTarget::Dca(_) => "strip-dca-empty",
+            _ => "strip-no-audio",
+        });
 
         let tap_prompt = if audio {
             self.l10n.text("strip-meter-tap-title")
         } else {
-            no_audio.clone()
+            nothing_reaches.clone()
         };
 
         let source_prompt = if audio {
             self.l10n.text("strip-source-tap-title")
         } else {
-            no_audio.clone()
+            nothing_reaches.clone()
         };
 
         let presses = &self.presses;
@@ -2067,7 +2073,7 @@ impl Component for Strip {
             let title = if audio {
                 AttrValue::from(self.l10n.msg("strip-fx", &args([("count", count)])))
             } else {
-                no_audio.clone()
+                nothing_reaches.clone()
             };
 
             Block::new("plugins", "plugins", title)
@@ -2114,7 +2120,7 @@ impl Component for Strip {
             let title = if audio {
                 self.l10n.text("strip-record")
             } else {
-                no_audio.clone()
+                nothing_reaches.clone()
             };
 
             Block::new("record", "record", title)
@@ -2137,7 +2143,7 @@ impl Component for Strip {
             let title = if audio {
                 self.l10n.text("strip-analyze")
             } else {
-                no_audio.clone()
+                nothing_reaches.clone()
             };
 
             let block = Block::new("analyze", "analyze", title)
@@ -2562,6 +2568,7 @@ impl Component for Strip {
                     max={gain::TRIM_MAX}
                     step={10}
                     disabled={ctx.props().disabled || !audio}
+                    title={(!audio).then(|| nothing_reaches.clone())}
                     onchange={presses.trim.clone()} />
             }
         });
@@ -2577,6 +2584,7 @@ impl Component for Strip {
                     min={gain::BALANCE_MIN}
                     max={gain::BALANCE_MAX}
                     disabled={ctx.props().disabled || !audio}
+                    title={(!audio).then(|| nothing_reaches.clone())}
                     onchange={presses.balance.clone()} />
             }
         });
@@ -2597,7 +2605,7 @@ impl Component for Strip {
                 let channels = look.channels;
                 let l10n = self.l10n.clone();
                 let link = link.clone();
-                let why = no_audio.clone();
+                let why = nothing_reaches.clone();
 
                 (0..channels).map(move |channel| {
                     let inverted = polarity.inverted(channel);
@@ -2706,7 +2714,14 @@ impl Component for Strip {
         let menu_polarity = polarity.clone();
         let menu_knobs = knobs;
 
-        let readouts = if !audio {
+        // **A strip reads out what reaches it, and a strip nothing reaches
+        // reads out nothing.** The voice message is the reading a channel of
+        // *notes* shows, so it follows `notes_only` rather than the absence of
+        // audio - a bus with nothing routed in and a DCA with nothing assigned
+        // both carry no audio and have no notes to name either, and greying
+        // the level they already had says "not yet" where a MIDI reading on a
+        // strip that has never seen a note says "broken".
+        let readouts = if notes_only {
             Some(html! {
                 <column class="gap-none" data-test="readouts">
                     <MidiReadout
@@ -2715,11 +2730,22 @@ impl Component for Strip {
                 </column>
             })
         } else if look.fader.is_some() {
+            // The level is a setting and greys with the fader it belongs to;
+            // the peak is a measurement and needs a signal to measure, which a
+            // DCA does not have at all.
+            let unset = classes!((!audio).then_some("unavailable"));
+            let unread = classes!((!signal || !audio).then_some("unavailable"));
+
             Some(html! {
                 <column class="gap-none" data-test="readouts">
                     <ValueField<u32>
                         test="position"
-                        title={self.l10n.text("strip-gain-unity")}
+                        class={unset}
+                        disabled={!audio}
+                        title={match audio {
+                            true => self.l10n.text("strip-gain-unity"),
+                            false => nothing_reaches.clone(),
+                        }}
                         reading={AttrValue::from(gain_display)}
                         onpress={unary_gain}
                         menu={self.l10n.text("strip-gain-type")}
@@ -2730,7 +2756,7 @@ impl Component for Strip {
 
                     <PeakReadout
                         sample_source={target.sample()}
-                        class={classes!((!signal).then_some("unavailable"))}
+                        class={unread}
                         title={self.l10n.text("strip-peak")} />
                 </column>
             })
@@ -2769,6 +2795,10 @@ impl Component for Strip {
                         scale={Scale::Fader}
                         notch={NOTCH}
                         disabled={ctx.props().disabled || !audio}
+                        title={match audio {
+                            true => AttrValue::default(),
+                            false => nothing_reaches.clone(),
+                        }}
                         address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Gain })}
                         onchange={presses.set_gain.clone()} />
                 }
