@@ -2904,6 +2904,56 @@ pub async fn the_seam_divides_the_window_between_the_list_and_the_editor(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn the_note_editor_keeps_its_split_across_reload(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    let before = driver.find_one_by(EDITOR_SEAM).await?.attr("style").await?;
+    driver
+        .find_one_by(EDITOR_SEAM)
+        .await?
+        .drag_by(0, -100)
+        .await?;
+    driver.drop_held().await?;
+    driver
+        .wait_until("the seam to move", async || {
+            Ok(driver.find_one_by(EDITOR_SEAM).await?.attr("style").await? != before)
+        })
+        .await?;
+    let moved = driver.find_one_by(EDITOR_SEAM).await?.attr("style").await?;
+    driver.reload().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    ensure!(
+        driver.find_one_by(EDITOR_SEAM).await?.attr("style").await? == moved,
+        "reloading discarded the settled split"
+    );
+    driver
+        .find_one_by(EDITOR_SEAM)
+        .await?
+        .double_click()
+        .await?;
+    driver
+        .wait_until("the split to reset", async || {
+            Ok(driver.find_one_by(EDITOR_SEAM).await?.attr("style").await? == before)
+        })
+        .await?;
+    driver.reload().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    ensure!(
+        driver.find_one_by(EDITOR_SEAM).await?.attr("style").await? == before,
+        "reset was not saved"
+    );
+    Ok(())
+}
+
 /// **The pane is usable in a narrow window and never scrolls sideways.** The
 /// tracks window is one a person docks, and a panel that answers a narrow dock
 /// by growing a horizontal scrollbar is broken rather than tight.

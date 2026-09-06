@@ -30,6 +30,8 @@ struct Stored {
     #[musli(default, skip_encoding_if = is_default)]
     head_width: Option<u32>,
     #[musli(default, skip_encoding_if = is_default)]
+    editor_split: Option<f64>,
+    #[musli(default, skip_encoding_if = is_default)]
     tempo: Option<Tempo>,
 }
 
@@ -122,6 +124,7 @@ pub struct TracksConfig {
     pub tempo: Option<Tempo>,
     pub return_on_stop: bool,
     pub head_width: Option<u32>,
+    pub editor_split: Option<f64>,
 }
 
 impl TracksConfig {
@@ -138,6 +141,17 @@ impl TracksConfig {
     /// The narrowest and widest it may be dragged.
     pub const MIN_HEAD_WIDTH: u32 = 160;
     pub const MAX_HEAD_WIDTH: u32 = 480;
+
+    pub const MIN_EDITOR_SPLIT: f64 = 0.2;
+    pub const MAX_EDITOR_SPLIT: f64 = 0.8;
+
+    /// Keep both halves reachable, even when raw settings supplied the value.
+    pub fn editor_split(&self) -> f64 {
+        self.editor_split
+            .filter(|at| at.is_finite())
+            .unwrap_or(0.5)
+            .clamp(Self::MIN_EDITOR_SPLIT, Self::MAX_EDITOR_SPLIT)
+    }
 
     /// How wide a head is, resolved.
     #[inline]
@@ -202,6 +216,7 @@ impl TracksConfig {
             snap: stored.snap,
             grid: stored.grid,
             head_width: stored.head_width,
+            editor_split: stored.editor_split,
             tempo: stored.tempo,
         })
     }
@@ -218,6 +233,7 @@ impl TracksConfig {
             snap: self.snap,
             grid: self.grid,
             head_width: self.head_width,
+            editor_split: self.editor_split,
             tempo: self.tempo,
         })
     }
@@ -286,6 +302,7 @@ mod tests {
             snap: true,
             grid: Some(0.25),
             head_width: Some(320),
+            editor_split: Some(0.35),
             tempo: Some(Tempo {
                 bpm: 96.0,
                 beats: 6,
@@ -322,6 +339,7 @@ mod tests {
                 snap: false,
                 grid: None,
                 head_width: None,
+                editor_split: None,
                 tempo: None,
             })
         );
@@ -340,6 +358,38 @@ mod tests {
         });
 
         assert!(payload.contains(r#""zoom-focus":"pointer""#), "{payload}");
+    }
+
+    #[test]
+    fn the_editor_split_is_stored_and_keeps_both_halves_reachable() {
+        let config = TracksConfig {
+            editor_split: Some(0.35),
+            ..TracksConfig::default()
+        };
+        let saved = json(&config);
+        assert!(saved.contains("editor-split"));
+        assert_eq!(
+            TracksConfig::decode(&stored(&saved))
+                .unwrap()
+                .editor_split(),
+            0.35
+        );
+        assert_eq!(TracksConfig::default().editor_split(), 0.5);
+        for (at, expected) in [
+            (f64::NAN, 0.5),
+            (f64::INFINITY, 0.5),
+            (-1.0, 0.2),
+            (2.0, 0.8),
+        ] {
+            assert_eq!(
+                TracksConfig {
+                    editor_split: Some(at),
+                    ..TracksConfig::default()
+                }
+                .editor_split(),
+                expected
+            );
+        }
     }
 
     /// A grid is any interval in seconds, not only one of the stops offered, and

@@ -19,32 +19,20 @@ use super::*;
 use crate::components::seam::{Seam as Split, Seamed};
 use crate::components::{MIN_LEN, is_black, pitch_name};
 
-/// **Which track the editor is showing, and how much of the window the list
-/// above it keeps.** `at` is unset until somebody drags the seam, which is what
-/// makes a double-click on the seam - [`Seamed::Even`] - an answer rather than
-/// another position.
+/// The open track and the in-flight seam drag. Settled sizing belongs to the
+/// tracks settings, so closing the pane does not discard it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Editing {
     pub(crate) track: TrackId,
     pub(crate) at: Option<f64>,
 }
 
-/// How much of the window the list keeps when the pane is opened, which is
-/// half: the pane is opened to work in, and the list is what you came from.
-const EDITOR_AT: f64 = 0.5;
-
-/// The least and the most of the window the list may be dragged to. Neither end
-/// is nothing, because a seam dragged to an edge leaves one half unreachable and
-/// there is no gesture that gives it back.
-const EDITOR_MIN: f64 = 0.2;
-const EDITOR_MAX: f64 = 0.8;
-
 impl Tracks {
     /// How much of the window the tracks list keeps.
     fn editor_at(&self) -> f64 {
         self.editing
             .and_then(|editing| editing.at)
-            .unwrap_or(EDITOR_AT)
+            .unwrap_or_else(|| self.global.tracks_config().editor_split())
     }
 
     /// What the lanes are told to take, which is nothing at all while the pane
@@ -89,8 +77,19 @@ impl Tracks {
 
         let at = match seamed {
             Seamed::Moving(at) => Some(at),
-            Seamed::Settled => return false,
-            Seamed::Even => None,
+            Seamed::Settled | Seamed::Even => {
+                let mut next = self.global.tracks_config();
+                next.editor_split = match seamed {
+                    Seamed::Settled => editing.at.or(next.editor_split),
+                    _ => None,
+                };
+                self.store_tracks(next);
+                self.editing = Some(Editing {
+                    at: None,
+                    ..editing
+                });
+                return true;
+            }
         };
 
         if editing.at == at {
@@ -141,8 +140,8 @@ impl Tracks {
             <>
                 <Split
                     at={self.editor_at()}
-                    min={EDITOR_MIN}
-                    max={EDITOR_MAX}
+                    min={api::TracksConfig::MIN_EDITOR_SPLIT}
+                    max={api::TracksConfig::MAX_EDITOR_SPLIT}
                     title={self.l10n.text("tracks-editor-seam")}
                     onseam={link.callback(Msg::EditorSeam)} />
                 <section class="tracks-editor" data-test="note-editor">
