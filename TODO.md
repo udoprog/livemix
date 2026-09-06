@@ -192,6 +192,23 @@ overloaded word in this tree. `PluginKind`'s variants carry
 `#[musli(Text, name = "builtin:...")]`, which makes each one **stored text** -
 so the name picked is a stored key and cannot be tidied later.
 
+**Four things the synth does not do, named by the worker rather than found
+later.** All are honest scope rather than gaps, and none blocks it.
+
+- [ ] **Bend, aftertouch and the sustain pedal are not read.** Note on and off
+  are, note-on at zero velocity included, and CC 120/123. Bend wants a
+  bend-range parameter, which the recommended set deliberately has not got -
+  this is the item's own "second pass".
+- [ ] **It is omni: the MIDI channel is ignored**, there being no channel filter
+  parameter.
+- [ ] **A notes-only bus is offered every plugin in the picker**, most of which
+  do nothing until a synth is in front of them. Honest, but filtering that list
+  to note-driven plugins on such a strip would be kinder.
+- [ ] **No browser coverage exists and none can.** `crates/e2e` builds livemix
+  `without_audio` and cannot see this path at all, so the whole of the proof is
+  8 rig tests in `mixer/tests.rs` and 11 plugin-level ones. Recorded so the
+  absence reads as a fact about the harness rather than as an omission.
+
 ### A piano roll editor under the tracks list
 
 - [ ] **Double-clicking a MIDI track opens an editor below the list.** Asked for
