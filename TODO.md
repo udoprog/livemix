@@ -98,34 +98,34 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
-- [ ] **What `4af3dbb3` left orphaned: a ring, four insets and an icon size** -
-  *in flight*. Four reports from the user 2026-09-06, all one commit's fallout
-  and all one question - what a control's inset is, and what that means for an
-  icon that fills its box.
+- [ ] **What else `4af3dbb3` changed without saying so: the type got smaller in
+  four places.** Landing the padding and icon work turned this up and left it
+  alone, because it is a typographic decision rather than a defect. That commit
+  deleted `$font-size-detail` (14px) and remapped its two users to
+  `$font-size-sm` (12px) - the whole routing `.matrix` and the popover; took the
+  entity table's name field from `$text-base` to `$text-sm` (1em to 0.7em); took
+  the context menu from `$text-note` to `$text-row` (0.85em to 0.9em); and took
+  `.matrix-filter-name` the other way, `$text-note` to `$text-base`, 0.85em to
+  1em.
 
-  **The mechanism**: `icon { height: 100%; aspect-ratio: 1 }`, so **a
-  container's vertical padding is what sizes its icon**. That commit changed
-  `.btn` from `padding: $padding` to `padding: 0 $padding-lg` - no vertical inset
-  - so every icon in a `.btn` grew to the full control height. Separately it
-  turned several borders into `@include ring(...)`, a box-shadow, and
-  `toggle.toolbar-item`'s `border: 0` cannot remove a box-shadow, so the DSP item
-  in the toolbar wears a ring it never used to.
+  **That last one is what made the filter bar tight** - the labels grew 17%
+  inside 2px of side padding. It was answered by widening the padding rather than
+  by putting the size back, so that reverting one line of a deliberate pass stays
+  the user's call. Ask before touching any of the four.
 
-  The four: the toolbar item's stray edge; icons too large in `.btn`; filter-bar
-  toggles too tight; and **an icon-only control should be square** rather than a
-  wide pill - `@mixin square-control` and the `:has()` precedent are both already
-  in the tree. **The requirement is the comparison, not the absolute size**: a
-  `.btn` and a `toggle` side by side must read the same, icon and text alike.
-  Likely cause of the mismatch even at equal padding: `.btn` takes
-  `control-height` on `height` and `toggle` on `min-height`.
+- [ ] **Two dead rules in the stylesheet, both harmless, both misleading.**
+  Filed while landing the icon work.
 
-  **Do not restore `padding: $padding` blindly** - the review's complaint that
-  produced the change was real, insets across same-rank controls ran 10px, 6px,
-  6px, 6px. And the bar is a *toolbar*, not a status bar; that rename rides with
-  it, except `ConfigField::StatusBar` which is a **stored key**.
+  `.form-switch-bare`'s nested `&:hover:not(:disabled) > .switch-box {
+  border-color: $primary-color }` in `_input.scss` does nothing - the switch box
+  has no border any more, and `4af3dbb3` added the `--switch-edge` replacement
+  further down the same file without deleting this. Delete it.
 
-  This is the third, fourth, fifth and sixth regression traced to that one
-  commit, after the strip's fader growth and the toolbar ring.
+  `.matrix-filter`'s `height: 1.75em` never applies: it is a `<toggle>`, and
+  `toggle`'s `min-height: $input-height` beats it at every font size the filter
+  bar uses. The pills are 32px, not the 25px the rule claims. Either state the
+  32px or say what the rule was trying to buy - **a rule that never matched is
+  worse than none**, because the next reader takes it as fact.
 
 - [ ] **Publish `Carries` to the browser and teach `Auto` to read it.** The
   answer to whether `MidiMeter` is superfluous, and it is the opposite of what

@@ -2034,6 +2034,36 @@ and two containers set it.
 matched nothing at all - the only icon near a form label is the `Help` glyph and
 that sits inside `.form-help` - and was deleted rather than converted.
 
+### What sizes a glyph, and what an edge answers to
+
+Three rules from one commit's fallout, `4af3dbb3`, which cost six reports.
+
+**A border override does not remove a ring.** When an edge is converted from
+`border` to `@include ring(...)` it becomes a box-shadow, and every `border: 0`
+and `border-color` written to undo or recolour that edge stops working in
+silence. A box-shadow answers to `box-shadow: none` and to nothing else -
+`.chip-dashed` already spells it that way. That commit converted eight rules and
+left `toggle.toolbar-item` wearing the edge it had spent a line removing. **Grep
+for `border` overrides on the same selector family before converting one.**
+
+**An icon fills its container, so a control's vertical inset sizes its glyph.**
+`icon { height: 100% }` means two different things depending on whether the
+parent's height is definite: in a `.btn`, which states `height`, it resolves to
+the full control height; in a `toggle`, which states only `min-height`, it
+resolves to nothing - which is why every glyph in a toggle is stated in `em` and
+why `_glyphs.scss` exists at all. **The two mechanisms scale differently**, a
+padding-derived glyph being fixed in px and a toggle's in `em`, so they agree at
+exactly one font size and padding can never make the two skins match. Only an
+`em` height can: `:where(.btn, toggle) > icon { height: 1em }` says the default
+at bare-element specificity, so every glyph class still outranks it.
+
+**A control whose only content is an icon is square** -
+`.btn:has(> icon):not(:has(> :not(icon)))`, with `@mixin square-control`. "Only
+an icon" means no non-icon *element* child, which is the safe direction: an
+empty or hidden `<span>` keeps a control its natural width. But **a text node
+has no selector**, so `<button class="btn"><icon/>{"Text"}</button>` would be
+squared over its label. Wrap a label in a `<span>`.
+
 ### Splitting a file that has grown too big
 
 Three of these have been done - `shared.rs` 7475 to 2705, `window.rs` 7122 to
@@ -4162,6 +4192,19 @@ unreachable.
   | externally tagged, any payload | yes | **no** |
   | internally tagged, **named** fields | yes | yes |
   | internally tagged, **tuple** payload | **no** | no |
+
+- **A stored key survives a rename of everything around it.** The bar along the
+  top was renamed from status bar to toolbar on 2026-09-06 - the module, the
+  types, the props, the messages, the tests, the `data-test` marks and seventeen
+  l10n keys - and `api::ConfigField::StatusBar = "status-bar"` **stayed exactly
+  as it was**, with the reason written at its use site on `ToolbarConfig::KEY`.
+  A renamed key reads as a *missing* key, a missing key means show everything,
+  and so the rename would quietly put every item a person had put away back on
+  the bar. *Stored setups are dropped, not migrated* is paired here with *silence
+  is the failure to avoid*, and this rename has no loud failure at all: the
+  `VERSION` envelope guards payload shape, not key names. `ConfigField`'s one
+  rule is that the variant name is the stored text, so the variant cannot be
+  tidied either.
 
 - `MidiMapping` stores its address as **text**, and that is the right shape
   rather than an inherited one. An address is a path, it round-trips through its
