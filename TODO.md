@@ -201,15 +201,6 @@ where meaning lives; one idea is drawn one way in both places it appears.
   kinds, and that baseline is what a person scans horizontally across a mixer.
   So this is a floor, not a removal.
 
-- [ ] **Drop `$text-note` and take the scale to seven steps.** *[`a-step-nothing-can-show`]*
-  **Answered by the user 2026-09-06** and dispatched the same day. `$text-note`
-  is `0.85em`, 6% from `$text-detail` and 6% from `$text-row`, where every other
-  adjacent pair is 12% or more apart - and it never shares a container with
-  either, so it names a difference nothing on the page can show. Its five uses
-  go to `$text-detail`, except `.window-title`, which reads as a title and wants
-  `$text-row`. **`AGENTS.md` documents an eight-step scale and has to describe
-  seven**, in the same commit rather than a follow-up.
-
 - [ ] **`$text-base` is the token that means several sizes, and it is the one
   whose name says it does not.** Measured 2026-09-06, and **the item this
   replaces was wrong on two of its three claims**: the scale sits on *two* px
@@ -293,6 +284,28 @@ where meaning lives; one idea is drawn one way in both places it appears.
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
+
+- **The class audit's dead-rule half can be kept green by prose.** Found
+  2026-09-06 while dropping `$text-note`. **`.cycle` has no writer**: nothing
+  under `crates/web/src` writes `class="cycle"` or `classes!("cycle")`, and the
+  rule survives `every_styled_rule_is_written_or_accounted_for` only because
+  `mentioned()` reads every double-quoted literal for class-shaped tokens and
+  `plugins.rs` carries `title={format!("{}, click to cycle", param.key)}` - the
+  word *cycle* in a tooltip is what keeps a dead rule alive. **This is a hole in
+  the guard rather than one dead rule**: any stylesheet rule whose name happens
+  to appear as a word in any user-facing string is unfalsifiable by that test,
+  and the worker notes `.midi-filter` and `.card` look like the same species.
+  Worth deciding whether the fallback should require a class-shaped *context*
+  rather than a class-shaped token.
+
+- **`.plugin-chain-map` and `.eq-section-title` are now the smallest text in the
+  plugin panel**, at 11.52px. `$text-note` was equidistant from `$text-detail`
+  and `$text-row` by construction, so "pick the nearest" did not decide them and
+  they went down with the other three. Both were read in a screenshot and are
+  legible - `M`/`L`/`R` on the chain map, "High pass at 80 Hz" as the section
+  title. **If 11.5px is judged too small, `$text-row` is the other equidistant
+  answer** and is a one-line change to each. Recorded so it is a decision rather
+  than a default.
 
 - **Three raw pixels left in `_tracks.scss`** - `.tracks-ghost-at`'s
   `left: 3px`, `.piano-stem`'s `width: 5px`, and `--editor-velocity: 48px`.
