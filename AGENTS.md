@@ -3021,7 +3021,9 @@ on while audio is None, so restoring audio also restores the device.
 
 A gate steps, and a step has no arc to round off — all a knee could do is move
 the switching point by half its width, which the threshold already says. So
-`expander_out_db` reads the knee as zero once the ratio is infinite.
+`expander_knee` reads the knee as zero once the ratio is infinite. Both
+`expander_out_db` and the optimized unity boundary use that result; otherwise
+a stored knee needlessly keeps an open gate on the expensive scalar path.
 
 **The rule lives in the DSP function and not at its callers**, because the
 shaper and the transfer plot both go through it, and a rule stated twice is a
