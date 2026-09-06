@@ -54,12 +54,16 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
 
 - [x] **The engine.** Landed 2026-09-06 (`aaaf4097`, `e7541977`): a bus is two
   accumulators gated on what reaches it, not one kind chosen when it was made.
-- [ ] **The permission surface** - *in flight*. `Crossing::of` stops voiding a
-  signal mismatch and the storage guards stop refusing, so the cell is offerable
-  and the route stores. Until it lands the engine change is invisible.
-- [ ] **Output ports.** Phase 2, not dispatched. The answer is already worked
-  out - a mixed output is n+1 PipeWire ports, and what is in the way is the
-  `.first()` convention at four sites; see *New tasks*.
+- [x] **The permission surface.** Landed 2026-09-06 (`a12d8ec5`): a crossing is
+  relaxed where either end is a bus, and refused where neither is.
+- [x] **Output ports** - **not needed**, and the reason is the rule above. Under
+  it no port ever carries two kinds: the bus is the adapter, taking either
+  signal from a source and handing each destination the half that
+  destination's wire is. `what_a_bus_merges_is_not_what_it_sums` pins exactly
+  that - a bus fed a microphone and a keyboard publishes samples on the audio
+  output and messages on the MIDI one. A single physical output carrying both
+  would still want the `.first()` work in *New tasks*, but nothing the user
+  asked for needs it.
 - [ ] **The traffic view watches any channel.** Phase 2, not dispatched. Once
   `main` carries the keyboard, a person will open the traffic window on `main`.
   `MidiSubject` has only `Controller` and `Port`, and `MidiWatch::key` takes a
@@ -285,20 +289,6 @@ or opens a group for it. An entry sits here only until it has been read.
 - **`SampleTarget` has chain variants now**, `ChainIn { host }` and
   `ChainOut { host }`, so a new exhaustive match over it has two more arms to
   answer for than it did before 2026-09-06.
-
-- **A mixed output port is n+1 PipeWire ports, not one port carrying both.**
-  Established 2026-09-06 while the bus was taught to carry both, and it is what
-  unblocks the output half. A single PipeWire port negotiates one `ENUM_FORMAT` -
-  `AUDIO`/`DSP` or `APPLICATION`/`CONTROL` in `format.rs::add_port_params` - so
-  one port genuinely cannot do both. **But a livemix port is already a list of
-  PipeWire ports** (`PortMapping::channels`), each with its own format, so
-  nothing in the format code has to bend. What is in the way instead is a
-  convention: **four sites decide a port is MIDI from channel 0 alone** -
-  `finish_output`, `Processor::tell`, `deliver_direct_events` and
-  `BusData::merge`. A mixed output wants them asking for *the* event channel
-  rather than *the first* channel, which suggests an
-  `OutputPort::event_channel() -> Option<usize>` and an audio-channels-then-MIDI
-  layout.
 
 - **A held note whose channel stops carrying events is dropped rather than
   finished.** `BusData::sounding` brings a bus back for one more merge so a
@@ -583,6 +573,19 @@ work under it means anything.
   repository can take it - it wants two machines and an hour.
 
 ## Not a work item
+
+- **A single output port carrying both signals is possible and is not needed.**
+  Worked out 2026-09-06 while teaching a bus to carry both, then made moot the
+  same day: a crossing is relaxed only where an end is a bus, so the bus is the
+  adapter and every port stays one kind. Kept because the finding cost real
+  reading. One PipeWire port negotiates one `ENUM_FORMAT` - `AUDIO`/`DSP` or
+  `APPLICATION`/`CONTROL` in `format.rs::add_port_params` - so one port truly
+  cannot do both; **but a livemix port is already a list of PipeWire ports**
+  (`PortMapping::channels`), so a mixed port would be n+1 of them and nothing in
+  the format code would have to bend. What would be in the way is a convention:
+  four sites decide a port is MIDI from channel 0 alone - `finish_output`,
+  `Processor::tell`, `deliver_direct_events` and `BusData::merge` - and they
+  would want *the* event channel rather than *the first* channel.
 
 - **The virtual instrument's typing layout is settled: `Z` and `X` keep the
   octave.** Answered by the user 2026-09-06, against the alternative of a

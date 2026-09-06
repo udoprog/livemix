@@ -2513,6 +2513,26 @@ assuming the lead will infer it.
 
 ## A bus is not a signal kind
 
+**A bus is the one end of the matrix that is not a wire**, and that is why the
+signal rule is guarded rather than deleted. Every other end - a port of this
+desk, a port of the machine, a port of a plugin - has a format negotiated once
+and carries that and nothing else. A bus is livemix's own summing point: it
+holds samples and events side by side, takes whichever half a source gives it,
+and hands a destination the half that destination's wire is.
+
+So `Crossing::of` relaxes a signal mismatch **only where one end is a bus**. A
+direct out (`Port → Port`), a graph link, a plugin key input and a plugin tap
+are two fixed-format wires with nothing between them to hold the other kind, so
+a mismatch there is a route that could never carry anything and stays void.
+
+**The consequence is worth knowing before anybody proposes a dual-format port:
+no port ever has to carry two kinds.** The bus is the adapter. A keyboard
+reaches `main` and leaves through a MIDI output while a microphone leaves the
+same bus through an audio one, and `what_a_bus_merges_is_not_what_it_sums` pins
+it. A single physical output carrying both is possible - a livemix port is
+already a list of PipeWire ports - and is not needed; see *Not a work item* in
+`TODO.md` for what it would cost.
+
 **`BusData::signal` is a default, not a gate.** Settled 2026-09-06, when a bus
 was taught to carry audio and MIDI at once. What a bus *may* carry is
 `BusData::carries` - a `Carries { audio, events }` recomputed on the control
