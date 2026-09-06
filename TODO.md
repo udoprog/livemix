@@ -17,8 +17,8 @@ backlog. Current batches (each agent works in its own worktree):
   and normal external playback suppressed. Path-gating implementation is paused;
   confirm mode replacement, monitor fallback and external MIDI behavior first.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 2:** show both media kinds in lane/take
-  metadata and add browser coverage for bus-lane capture selection.
+- **channel_contract — priority 2:** simplify mixer visibility to a hidden-strip
+  set, then make take-drag previews agree between the timeline and piano pane.
   Keep these as separate commits with regression coverage.
   Note undo based on actual changes and deterministic
   failure coverage is drafted but awaiting the partial-batch policy below.
@@ -74,13 +74,6 @@ its partial-batch handling is not complete.
 
 - [ ] **Simplify `MixConfig::shown` and `by_default`.** Strips no longer default
   to hidden. Remove the unused half of the stored visibility model coherently.
-- [ ] **Show both media kinds in mixed-lane metadata.** Rate/Channels/Samples in
-  the lane menu describe only audio.
-- [ ] **Label MIDI takes accurately in their menu.** The take menu currently
-  calls them audio and displays Float32 samples. Reuse the MIDI metadata view
-  without changing audio take details.
-- [ ] **Add browser coverage for the capture picker on a bus lane.** The existing
-  picker fixture uses an input port; engine coverage is not this UI assertion.
 - [ ] **Preview take dragging in the piano pane.** The list moves the take's
   preview while the pane keeps drawing its stored position.
 - [ ] **Test note-file failure during undo/redo.** The failure return/cursor
