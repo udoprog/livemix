@@ -453,7 +453,11 @@ impl Synth {
     /// of the audio pass: every voice summed once, filtered once, and left for
     /// the strip to take.
     fn render(&mut self, at: usize, frames: usize, rate: f32) {
-        let voices = self.config.voices.min(param::MAX_VOICES);
+        let voices = self
+            .voices
+            .iter()
+            .rposition(Voice::sounding)
+            .map_or(0, |at| at + 1);
         let glide = self.config.glide;
         let config = self.config;
 
@@ -536,12 +540,11 @@ impl Plugin for Synth {
             level: dsp::from_db(get(param::LEVEL)),
         };
 
-        // A voice past the new count is never walked by `render` again, so it
-        // is cleared here rather than left holding a note that would come back
-        // the moment the count was raised. Cleared, not released: nothing walks
-        // it any more, so a release it was left in would never be stepped.
+        // A reduced pool stops accepting strikes there, but still owes the
+        // sounding voices their releases. Rendering and tail accounting walk
+        // those voices until their envelopes finish.
         for voice in self.voices.iter_mut().skip(self.config.voices) {
-            *voice = Voice::default();
+            voice.release();
         }
     }
 
@@ -620,12 +623,7 @@ impl Plugin for Synth {
     /// the tail buys; a release dialled to nothing would buy no block, and the
     /// voices would be left held with no key anywhere to let go of.
     fn tail(&self) -> usize {
-        let pool = self
-            .voices
-            .get(..self.config.voices)
-            .unwrap_or(&self.voices[..]);
-
-        if !pool.iter().any(Voice::sounding) {
+        if !self.voices.iter().any(Voice::sounding) {
             return 0;
         }
 
@@ -715,6 +713,12 @@ mod tests {
     /// Run one block through `synth` with `events` placed in it, answering the
     /// peak of what came out.
     fn block(synth: &mut Synth, ctx: &Ctx, events: &[(u32, &[u8])]) -> f32 {
+        samples(synth, ctx, events)
+            .iter()
+            .fold(0.0f32, |peak, s| peak.max(s.abs()))
+    }
+
+    fn samples(synth: &mut Synth, ctx: &Ctx, events: &[(u32, &[u8])]) -> Vec<f32> {
         let held = messages(events);
         let aux = Aux::default().with_notes(Messages::new(&held));
 
@@ -731,7 +735,7 @@ mod tests {
 
         drop(blocks);
 
-        left.iter().fold(0.0f32, |peak, s| peak.max(s.abs()))
+        left
     }
 
     /// How many voices of the pool are making anything.
@@ -860,6 +864,108 @@ mod tests {
         );
 
         assert_eq!(sounding(&synth), 1);
+    }
+
+    #[test]
+    fn lowering_polyphony_sounds_like_releasing_the_removed_voice() {
+        let config = |voices| {
+            settings(&[
+                (param::VOICES, voices),
+                (param::ATTACK, 1.0),
+                (param::DECAY, 1.0),
+                (param::SUSTAIN, 100.0),
+                (param::RELEASE, 100.0),
+            ])
+        };
+        let ctx = Ctx {
+            rate: RATE,
+            frames: FRAMES,
+        };
+        let mut reduced = Synth::default();
+        let mut released = Synth::default();
+        for synth in [&mut reduced, &mut released] {
+            synth.reconfigure(&config(2.0), &ctx);
+            block(synth, &ctx, &[(0, &[0x90, 60, 100]), (0, &[0x90, 67, 100])]);
+            block(synth, &ctx, &[(0, &[0x80, 60, 0])]);
+            for _ in 0..12 {
+                block(synth, &ctx, &[]);
+            }
+            assert_eq!(synth.voices[0].stage, Stage::Idle);
+            assert_eq!(synth.voices[1].stage, Stage::Sustain);
+        }
+
+        reduced.reconfigure(&config(1.0), &ctx);
+        assert_eq!(reduced.voices[1].stage, Stage::Release);
+        assert!(!reduced.voices[1].held);
+        assert!(
+            reduced.tail() >= RATE as usize / 10,
+            "the retiring voice still owes its release"
+        );
+        let actual = samples(&mut reduced, &ctx, &[]);
+        let expected = samples(&mut released, &ctx, &[(0, &[0x80, 67, 0])]);
+        assert!(actual.iter().any(|sample| sample.abs() > INAUDIBLE));
+        assert_eq!(
+            actual, expected,
+            "lowering the count spliced the signal instead of releasing it"
+        );
+
+        for count in [1.0, 1.0, 2.0] {
+            reduced.reconfigure(&config(count), &ctx);
+            assert_eq!(
+                samples(&mut reduced, &ctx, &[]),
+                samples(&mut released, &ctx, &[]),
+                "reconfiguring or widening restarted a retiring voice"
+            );
+        }
+        for _ in 0..12 {
+            block(&mut reduced, &ctx, &[]);
+        }
+        assert_eq!(sounding(&reduced), 0);
+        assert_eq!(reduced.tail(), 0);
+        assert!(block(&mut reduced, &ctx, &[]) < INAUDIBLE);
+    }
+
+    #[test]
+    fn new_notes_cannot_restrike_or_steal_voices_outside_the_reduced_pool() {
+        let config = |voices| settings(&[(param::VOICES, voices), (param::RELEASE, 100.0)]);
+        let (mut synth, ctx) = synth(&[(param::VOICES, 3.0), (param::RELEASE, 100.0)]);
+        block(
+            &mut synth,
+            &ctx,
+            &[
+                (0, &[0x90, 60, 100]),
+                (0, &[0x90, 64, 100]),
+                (0, &[0x90, 67, 100]),
+            ],
+        );
+        let retired = [
+            (synth.voices[1].note, synth.voices[1].age),
+            (synth.voices[2].note, synth.voices[2].age),
+        ];
+        synth.reconfigure(&config(1.0), &ctx);
+
+        for note in [64, 67, 72] {
+            assert!(block(&mut synth, &ctx, &[(0, &[0x90, note, 100])]) > INAUDIBLE);
+            assert_eq!(synth.voices[0].note, note);
+            assert!(synth.voices[0].held);
+            for (voice, &(note, age)) in synth.voices[1..3].iter().zip(&retired) {
+                assert_eq!((voice.note, voice.age), (note, age));
+                assert!(!voice.held, "a new strike reached a retiring voice");
+                assert_eq!(voice.stage, Stage::Release);
+            }
+        }
+
+        for _ in 0..12 {
+            block(&mut synth, &ctx, &[]);
+        }
+        assert_eq!(sounding(&synth), 1);
+        synth.reconfigure(&config(3.0), &ctx);
+        block(&mut synth, &ctx, &[]);
+        assert_eq!(
+            sounding(&synth),
+            1,
+            "widening revived notes whose releases had ended"
+        );
     }
 
     /// **A panic controller releases everything.** A note left on with nothing
