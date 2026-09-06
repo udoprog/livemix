@@ -161,7 +161,7 @@ impl Dcas {
         html! {
             <div class="entity-row" data-test="dca-assigned" key={dca_id.to_string()}>
                 <span class="entity-name">
-                    <span class="member-token dca-token">{name.clone()}</span>
+                    <span class="member-token dca-token" style={dca.style.port_style()}>{name.clone()}</span>
                 </span>
 
                 <span class="actions entity-actions">
@@ -190,7 +190,7 @@ impl Dcas {
         html! {
             <MenuItem test="dca-item" {onclick}>
                 <icon name="plus" class="menu-glyph" aria-hidden="true" />
-                <span class="member-token dca-token">{dca.name.clone()}</span>
+                <span class="member-token dca-token" style={dca.style.port_style()}>{dca.name.clone()}</span>
             </MenuItem>
         }
     }

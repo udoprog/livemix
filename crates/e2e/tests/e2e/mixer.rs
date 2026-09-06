@@ -1010,6 +1010,129 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
+    const COLOUR: &str = "[data-test='setting-config-colour']";
+    const TEXT: &str = "[data-test='setting-config-text-colour']";
+    const OFFER: &str = "[data-test='dca-item'] .dca-token";
+    const ASSIGNED: &str = "[data-test='dca-assigned'] .dca-token";
+
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.press_nth("[data-test='add-dca']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='dca']", 1)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(DCA_MENU, 0, "config").await?;
+    for field in [COLOUR, TEXT] {
+        driver
+            .find_one_by(&format!("{field} button:has(icon[name='backspace'])"))
+            .await?
+            .click()
+            .await?;
+    }
+    driver.strip_menu(PORT_TOOLS, 0, "config").await?;
+    driver.press_nth("[data-test='dca-add']", 0).await?;
+    let token = driver.find_one_by(OFFER).await?;
+    ensure!(!token.text().await?.is_empty());
+    let fallback = token.css("background-color").await?;
+    ensure!(
+        fallback != "rgba(0, 0, 0, 0)",
+        "an uncolored DCA still has its token skin"
+    );
+    driver.close_menu().await?;
+
+    driver.strip_menu(DCA_MENU, 0, "config").await?;
+    driver
+        .press_nth(&format!("{COLOUR} [data-test='colour-roll']"), 0)
+        .await?;
+    let background = css_rgb(
+        &driver
+            .find_one_by(&format!("{COLOUR} input"))
+            .await?
+            .value()
+            .await?,
+    )?;
+    let foreground = css_rgb(
+        &driver
+            .find_one_by(&format!("{TEXT} input"))
+            .await?
+            .value()
+            .await?,
+    )?;
+
+    driver.strip_menu(PORT_TOOLS, 0, "config").await?;
+    driver.press_nth("[data-test='dca-add']", 0).await?;
+    let offered = driver.find_one_by(OFFER).await?;
+    ensure!(
+        offered.css("background-color").await? == background,
+        "the chooser uses the DCA's chosen color"
+    );
+    ensure!(
+        offered.css("color").await? == foreground,
+        "the chooser uses the DCA's chosen text color"
+    );
+    ensure!(
+        background != fallback,
+        "the chosen color must exercise a non-default skin"
+    );
+    driver.press_nth("[data-test='dca-item']", 0).await?;
+    driver.wait_count(ASSIGNED, 1).await?;
+    let assigned = driver.find_one_by(ASSIGNED).await?;
+    ensure!(
+        assigned.css("background-color").await? == background,
+        "the assigned list uses the same chosen color"
+    );
+    ensure!(assigned.css("color").await? == foreground);
+
+    driver.strip_menu(DCA_MENU, 0, "config").await?;
+    for field in [COLOUR, TEXT] {
+        driver
+            .find_one_by(&format!("{field} button:has(icon[name='backspace'])"))
+            .await?
+            .click()
+            .await?;
+    }
+    driver.strip_menu(PORT_TOOLS, 0, "config").await?;
+    ensure!(
+        driver
+            .find_one_by(ASSIGNED)
+            .await?
+            .css("background-color")
+            .await?
+            == fallback,
+        "clearing the chosen color restores the assigned token's fallback"
+    );
+    driver.press_nth("[data-test='dca-unlink']", 0).await?;
+    driver.press_nth("[data-test='dca-add']", 0).await?;
+    ensure!(
+        driver
+            .find_one_by(OFFER)
+            .await?
+            .css("background-color")
+            .await?
+            == fallback
+    );
+    Ok(())
+}
+
+fn css_rgb(hex: &str) -> Result<String> {
+    let color = u32::from_str_radix(hex.trim_start_matches('#'), 16)?;
+    Ok(format!(
+        "rgb({}, {}, {})",
+        (color >> 16) & 255,
+        (color >> 8) & 255,
+        color & 255
+    ))
+}
+
 /// **A channel of notes is connected to a DCA like any other.** A DCA is a
 /// shared fader, which is nothing to a channel with no fader, but it carries a
 /// shared mute and a shared solo as well and grouping those across MIDI

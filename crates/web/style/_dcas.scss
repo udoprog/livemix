@@ -1,5 +1,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
+@use 'theme';
 
 .assign-list {
     .assign-rows {
@@ -66,5 +67,6 @@
 }
 
 .dca-token {
-    @include lit($dca-color);
+    background-color: var(--port-color, #{theme.lift($dca-color, 20%)});
+    color: var(--port-text-color, #{$dark-text-color});
 }
