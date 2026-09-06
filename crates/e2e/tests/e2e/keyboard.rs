@@ -48,6 +48,11 @@ const INPUT_AUDIO: &str = "[data-test='routing-line'][data-axis='to'][data-kind=
 const INPUT_MIDI: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port'][data-side='input'][data-signal='midi']";
 const INSTRUMENT_LINK: &str = "[data-test='routing-link-cell'] .link-toggle";
 
+async fn channel_menu(driver: &TestDriver, item: &str) -> Result<()> {
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.strip_menu(STRIP_MENU, 0, item).await
+}
+
 #[tracing::instrument(skip_all)]
 pub async fn an_existing_audio_channel_can_take_the_virtual_instrument(
     driver: &mut TestDriver,
@@ -59,13 +64,17 @@ pub async fn an_existing_audio_channel_can_take_the_virtual_instrument(
     driver.wait_count(STRIP_MENU, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    channel_menu(driver, "config").await?;
     driver.choose("kind", "stereo").await?;
+    driver.choose("config-midi", "on").await?;
     driver.wait_count(MIDI_ENABLED, 1).await?;
     ensure!(!driver.find_one_by(MIDI_ENABLED).await?.pressed().await?);
     driver.press_nth(MIDI_ENABLED, 0).await?;
     driver
         .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='true']"), 1)
+        .await?;
+    driver
+        .wait_texts("[data-test='config-midi']", ["Always"])
         .await?;
 
     driver.open_window("toolbar-routing").await?;
@@ -77,9 +86,10 @@ pub async fn an_existing_audio_channel_can_take_the_virtual_instrument(
     driver.wait_count(INSTRUMENT_LINK, 1).await?;
     driver.press_nth(INSTRUMENT_LINK, 0).await?;
 
-    driver.strip_menu(STRIP_MENU, 0, "rules").await?;
+    channel_menu(driver, "rules").await?;
     driver.wait_count(RULE_INPUT, 1).await?;
-    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver.wait_count(ADD_DEVICE, 1).await?;
+    channel_menu(driver, "config").await?;
     driver.choose("kind", "none").await?;
     driver
         .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='true']"), 1)
@@ -97,21 +107,24 @@ pub async fn an_existing_audio_channel_can_take_the_virtual_instrument(
     driver
         .wait_count(&format!("{INPUT_MIDI}[data-channel='0']"), 1)
         .await?;
-    driver.strip_menu(STRIP_MENU, 0, "rules").await?;
+    channel_menu(driver, "rules").await?;
     driver.wait_count(RULE_INPUT, 1).await?;
 
-    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    channel_menu(driver, "config").await?;
     driver.choose("kind", "mono").await?;
     driver.press_nth(MIDI_ENABLED, 0).await?;
     driver
         .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='false']"), 1)
+        .await?;
+    driver
+        .wait_texts("[data-test='config-midi']", ["Always"])
         .await?;
     driver.open_window("toolbar-routing").await?;
     driver.wait_count(INPUT_AUDIO, 1).await?;
     driver.wait_count(INPUT_MIDI, 0).await?;
     driver.wait_count(INSTRUMENT_LINK, 0).await?;
 
-    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    channel_menu(driver, "config").await?;
     driver.press_nth(MIDI_ENABLED, 0).await?;
     driver.open_window("toolbar-routing").await?;
     driver

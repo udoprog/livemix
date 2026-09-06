@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use api::{
-    AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, crossing,
+    AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, Kind, PortId,
+    crossing,
 };
 
 pub(crate) use api::crossing::{Action, Endpoint, Endpoints, Linked};
@@ -38,9 +39,11 @@ pub(crate) fn action(
     direction: Direction,
     port: PortId,
     channel: Option<u32>,
-    channels: usize,
+    kind: Kind,
+    midi_enabled: bool,
 ) -> Option<Action> {
-    let endpoints = endpoints(graph_ports, graph_nodes, row, direction);
+    let mut endpoints = endpoints(graph_ports, graph_nodes, row, direction);
+    let (channel, channels) = crossing::scope(&mut endpoints, kind, midi_enabled, channel)?;
 
     crossing::action(
         &endpoints,

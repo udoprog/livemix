@@ -487,12 +487,14 @@ impl Rules {
                         >
                             <icon name="plus" />
                         </button>
-                        <midi_devices::AddDevice
-                            port={port}
-                            channel={channel}
-                            rules={claimed}
-                            test="rule-hardware"
-                        />
+                        if midi {
+                            <midi_devices::AddDevice
+                                port={port}
+                                channel={channel}
+                                rules={claimed}
+                                test="rule-hardware"
+                            />
+                        }
                     </row>
                 }
             </column>

@@ -5,9 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::{
-    BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SampleTarget, SessionId, Signal,
-};
+use api::{BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SampleTarget, SessionId};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;

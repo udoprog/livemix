@@ -866,10 +866,10 @@ fn chain_width(
 /// is. What a mapping naming a crossing is read as.
 pub(crate) fn route_on(global: &Global, route: api::RouteAddress) -> Option<bool> {
     if let api::RouteAddress::Link { row, port, channel } = route {
-        let (direction, channels) = {
+        let (direction, kind, midi_enabled) = {
             let ports = global.ports().borrow();
             let livemix = ports.get(&port)?;
-            (livemix.direction, livemix.kind.channels())
+            (livemix.direction, livemix.kind, livemix.midi_enabled)
         };
 
         let graph_ports = global.graph_ports().borrow();
@@ -877,11 +877,9 @@ pub(crate) fn route_on(global: &Global, route: api::RouteAddress) -> Option<bool
         let graph_links = global.graph_links().borrow();
         let foreign = global.foreign_links().borrow();
 
-        let endpoints = graph::endpoints(&graph_ports, &graph_nodes, row, direction);
-
-        if endpoints.is_empty() {
-            return None;
-        }
+        let mut endpoints = graph::endpoints(&graph_ports, &graph_nodes, row, direction);
+        let (channel, channels) =
+            api::crossing::scope(&mut endpoints, kind, midi_enabled, channel)?;
 
         let held = graph::cell_over(&graph_links, &foreign, &endpoints, port, channel, channels);
         return Some(held.is_on());
@@ -904,10 +902,10 @@ pub(crate) fn write_route(
     }
 
     if let api::RouteAddress::Link { row, port, channel } = route {
-        let (direction, channels) = {
+        let (direction, kind, midi_enabled) = {
             let ports = global.ports().borrow();
             let livemix = ports.get(&port)?;
-            (livemix.direction, livemix.kind.channels())
+            (livemix.direction, livemix.kind, livemix.midi_enabled)
         };
 
         let acted = {
@@ -925,7 +923,8 @@ pub(crate) fn write_route(
                 direction,
                 port,
                 channel,
-                channels,
+                kind,
+                midi_enabled,
             )
         };
 
@@ -2219,7 +2218,12 @@ impl Routing {
             return Linked::Open;
         };
 
-        let endpoints = graph::endpoints(graphs.ports, graphs.nodes, row, livemix.direction);
+        let mut endpoints = graph::endpoints(graphs.ports, graphs.nodes, row, livemix.direction);
+        let Some((channel, channels)) =
+            api::crossing::scope(&mut endpoints, livemix.kind, livemix.midi_enabled, channel)
+        else {
+            return Linked::Open;
+        };
 
         graph::cell_over(
             graphs.links,
@@ -2227,7 +2231,7 @@ impl Routing {
             &endpoints,
             port,
             channel,
-            livemix.kind.channels(),
+            channels,
         )
     }
 
