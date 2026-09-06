@@ -240,6 +240,10 @@ fn write_entries(
 
         let flag3 = flags3.get(&row.id).map(String::as_str);
 
+        // `UN` is reserved for the United Nations, which speaks no language, so
+        // its flag stands for nothing here. No row in `to-3166.csv` maps to it
+        // today, and this is what would keep one out: `un.svg` *is* vendored,
+        // so `flag_map`'s "has an SVG" filter passes `UN` straight through.
         let m = if let Some(flag) = flag1.or(flag3)
             && !flag.eq_ignore_ascii_case("UN")
         {
