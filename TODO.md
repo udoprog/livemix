@@ -9,7 +9,7 @@ Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
 - **channel_backend — priority 1:** remove the stale gate fast-path boundary
-  formula in a separate commit.
+  formula, then investigate delivery of note releases before output removal.
   Solo redesign is waiting for
   clarification: the user now wants a
   separate bus summing soloed signals, with normal internal processing retained
@@ -20,7 +20,8 @@ backlog. Current batches (each agent works in its own worktree):
   Note undo remains drafted and awaits the
   partial-batch policy below.
 - **channel_surface — priority 2:** keep the plugin rail usable on short strips.
-  Inspect the existing screenshot and add browser geometry regressions.
+  Then fix MIDI-learning visibility and attention timing. Inspect the existing
+  screenshot and add browser geometry regressions for the rail.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
