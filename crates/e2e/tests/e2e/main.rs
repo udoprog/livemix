@@ -378,6 +378,7 @@ e2e::harness! {
         a_take_names_the_file_it_plays_and_who_else_plays_it,
         a_take_sends_the_playhead_to_either_end_from_one_run,
         a_lane_says_what_it_records_the_way_a_take_says_what_it_holds,
+        lane_capture_metadata_separates_audio_from_midi,
         lane_points_follow_audio_on_their_tap_and_playback_targets,
         home_and_end_move_the_playhead_to_the_ends_of_the_tape,
         removing_a_lane_is_asked_about_before_it_happens,

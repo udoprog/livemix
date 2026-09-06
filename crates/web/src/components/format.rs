@@ -17,30 +17,51 @@ pub(crate) struct Props {
 pub(crate) fn Format(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
 
-    let rate = if props.rate == 0 {
+    html! {
+        <div class="segmented format" data-test={props.test.clone()}>
+            {cell(&l10n, "format-rate", rate(&l10n, props.rate))}
+            {cell(&l10n, "format-channels", props.channels.max(1).to_string())}
+            {cell(&l10n, "format-samples", l10n.text(label(props.format)).to_string())}
+        </div>
+    }
+}
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct MidiProps {
+    pub(crate) rate: u32,
+    #[prop_or_default]
+    pub(crate) test: Option<AttrValue>,
+}
+
+/// MIDI timestamps share the graph clock, but messages are not audio samples.
+#[function_component]
+pub(crate) fn MidiFormat(props: &MidiProps) -> Html {
+    let l10n = use_ctx::<L10n>();
+    html! {
+        <div class="segmented format" data-test={props.test.clone()}>
+            {cell(&l10n, "format-timestamp-rate", rate(&l10n, props.rate))}
+            {cell(&l10n, "format-events", l10n.text("format-midi-events").to_string())}
+        </div>
+    }
+}
+
+fn rate(l10n: &L10n, rate: u32) -> String {
+    if rate == 0 {
         "-".to_string()
     } else {
         l10n.msg(
             "format-rate-value",
-            &crate::l10n::args([("rate", props.rate.to_string())]),
+            &crate::l10n::args([("rate", rate.to_string())]),
         )
-    };
+    }
+}
 
-    let cell = |label: &str, value: String| {
-        html! {
-            <readout class="format-field">
-                <span class="form-hint">{l10n.text(label)}</span>
-                <span class="form-value">{value}</span>
-            </readout>
-        }
-    };
-
+fn cell(l10n: &L10n, label: &str, value: String) -> Html {
     html! {
-        <div class="segmented format" data-test={props.test.clone()}>
-            {cell("format-rate", rate)}
-            {cell("format-channels", props.channels.max(1).to_string())}
-            {cell("format-samples", l10n.text(label(props.format)).to_string())}
-        </div>
+        <readout class="format-field">
+            <span class="form-hint">{l10n.text(label)}</span>
+            <span class="form-value">{value}</span>
+        </readout>
     }
 }
 

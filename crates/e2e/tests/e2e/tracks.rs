@@ -181,6 +181,66 @@ const TAKE: &str = "[data-test='take']";
 const TAKE_FORMAT: &str = "[data-test='take-format']";
 const LANE_FORMAT: &str = "[data-test='lane-format']";
 const FORMAT_FIELD: &str = ".format-field";
+const LANE_MIDI_FORMAT: &str = "[data-test='lane-midi-format']";
+
+async fn lane_formats(driver: &TestDriver, audio: bool, midi: bool) -> Result<()> {
+    driver.wait_count(LANE_FORMAT, usize::from(audio)).await?;
+    driver
+        .wait_count(LANE_MIDI_FORMAT, usize::from(midi))
+        .await?;
+    driver
+        .wait_count("[data-test='lane-format-audio-label']", usize::from(audio))
+        .await?;
+    driver
+        .wait_count("[data-test='lane-format-midi-label']", usize::from(midi))
+        .await?;
+    if audio {
+        driver
+            .wait_texts("[data-test='lane-format-audio-label']", ["Audio"])
+            .await?;
+        driver
+            .wait_texts(
+                &format!("{LANE_FORMAT} .form-hint"),
+                ["Rate", "Channels", "Samples"],
+            )
+            .await?;
+        let values = driver
+            .find_all_texts(&format!("{LANE_FORMAT} .form-value"))
+            .await?;
+        ensure!(
+            values[1..] == ["2", "32-bit float"],
+            "audio metadata changed: {values:?}"
+        );
+    }
+    if midi {
+        driver
+            .wait_texts("[data-test='lane-format-midi-label']", ["MIDI"])
+            .await?;
+        driver
+            .wait_texts(
+                &format!("{LANE_MIDI_FORMAT} .form-hint"),
+                ["Timestamp rate", "Events"],
+            )
+            .await?;
+        let values = driver
+            .find_all_texts(&format!("{LANE_MIDI_FORMAT} .form-value"))
+            .await?;
+        ensure!(
+            values.len() == 2 && values[1] == "MIDI 1.0 events",
+            "MIDI metadata: {values:?}"
+        );
+        if audio {
+            let audio = driver
+                .find_all_texts(&format!("{LANE_FORMAT} .form-value"))
+                .await?;
+            ensure!(
+                audio[0] == values[0],
+                "capture timestamps must use the same graph clock"
+            );
+        }
+    }
+    Ok(())
+}
 
 /// Make a lane, and bring a second of 16-bit mono WAV onto it.
 async fn import_take(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
@@ -545,6 +605,51 @@ pub async fn a_lane_says_what_it_records_the_way_a_take_says_what_it_holds(
         .wait_count(&format!("{LANE_FORMAT} input"), 0)
         .await?;
 
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn lane_capture_metadata_separates_audio_from_midi(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    lane_formats(driver, true, false).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver
+        .press_nth("[data-test='config-midi-enabled']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='config-midi-enabled'][aria-pressed='true']", 1)
+        .await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    lane_formats(driver, true, true).await?;
+
+    for (choice, audio, midi) in [(2, false, true), (1, true, false), (0, true, true)] {
+        driver.press_nth(CAPTURE, choice).await?;
+        lane_formats(driver, audio, midi).await?;
+    }
+
+    // A notes-only selection on an audio-only tap captures neither kind. No
+    // backend is needed: these are configured offers, not activity meters.
+    driver.press_nth(CAPTURE, 2).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver
+        .press_nth("[data-test='config-midi-enabled']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='config-midi-enabled'][aria-pressed='false']", 1)
+        .await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    lane_formats(driver, false, false).await?;
+    driver.wait_count(CAPTURE_ON, 0).await?;
     Ok(())
 }
 

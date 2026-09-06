@@ -284,19 +284,31 @@ impl Tracks {
         }
     }
 
-    /// What a lane records: how fast, how wide, and what its samples are.
+    /// The capture settings, not a summary of the files already on the lane.
     pub(crate) fn records(&self, track: &Track) -> Html {
         let Some(channels) = self.tap_width(track) else {
             return Html::default();
         };
+        let (audio, notes) = self.capture_offers(track);
+        let (audio, notes) = track.capture.on(audio, notes);
+        let rate = self.samples.samples().borrow().sample_rate();
 
         html! {
-            <Format
-                rate={self.samples.samples().borrow().sample_rate()}
-                channels={channels.min(usize::from(u8::MAX)) as u8}
-                format={api::SampleFormat::Float32}
-                test="lane-format"
-            />
+            <>
+                if audio {
+                    <menu-label data-test="lane-format-audio-label">{self.l10n.text("tracks-capture-audio-label")}</menu-label>
+                    <Format
+                        {rate}
+                        channels={channels.min(usize::from(u8::MAX)) as u8}
+                        format={api::SampleFormat::Float32}
+                        test="lane-format"
+                    />
+                }
+                if notes {
+                    <menu-label data-test="lane-format-midi-label">{self.l10n.text("tracks-capture-notes-label")}</menu-label>
+                    <MidiFormat {rate} test="lane-midi-format" />
+                }
+            </>
         }
     }
 

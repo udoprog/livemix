@@ -26,7 +26,7 @@ use crate::state::{
 use web_sys::HtmlInputElement;
 
 use crate::components::seam::Seamed;
-use crate::components::{Confirm, Format};
+use crate::components::{Confirm, Format, MidiFormat};
 use crate::error::{Error, ErrorSink, Message};
 use crate::ui::{ContextMenu, MenuItem, SizeWatch, is_typing};
 
@@ -3026,6 +3026,18 @@ impl Tracks {
                 {insertion_toggle(current, on_change)}
             </ContextMenu>
         }
+    }
+
+    fn capture_offers(&self, track: &Track) -> (bool, bool) {
+        track.target.map_or((false, false), |target| {
+            target.offers(|id| {
+                self.global
+                    .ports()
+                    .borrow()
+                    .get(&id)
+                    .map(|port| port.capabilities())
+            })
+        })
     }
 
     /// How wide the strip a lane *taps* is, if this copy knows.

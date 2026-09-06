@@ -245,7 +245,7 @@ mod tap_select;
 pub(crate) use self::tap_select::TapSelect;
 
 mod format;
-pub(crate) use self::format::Format;
+pub(crate) use self::format::{Format, MidiFormat};
 
 mod confirm;
 pub(crate) use self::confirm::Confirm;

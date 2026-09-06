@@ -617,6 +617,7 @@ impl Tracks {
                     self.point_button(ctx, track_id, Point::Tap, track.insertion),
                 ])}
                 {self.capture_row(ctx, track)}
+                {self.records(track)}
 
                 <menu-label>{self.l10n.text("tracks-menu-feed")}</menu-label>
                 {block_row([
@@ -642,8 +643,6 @@ impl Tracks {
                         track.feed.map(|f| f.insertion).unwrap_or(track.insertion),
                     ),
                 ])}
-
-                {self.records(track)}
 
                 <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
 
@@ -720,7 +719,7 @@ impl Tracks {
     /// **Which kinds a lane takes off its tap.** Every choice is drawn and the
     /// ones the tap cannot give are drawn unavailable rather than left out, so
     /// what a lane could record is readable from a lane that cannot record it.
-    /// A bus offers both; a port offers the one kind it carries.
+    /// A bus offers both; a port offers its configured audio and MIDI endpoints.
     ///
     /// **What is lit is what would be recorded now**, not what is stored: a
     /// lane left at both on an audio channel records audio, and saying "both"
@@ -729,16 +728,7 @@ impl Tracks {
         let track_id = track.id;
         let link = ctx.link();
 
-        let (audio, notes) = match track.target {
-            Some(target) => target.offers(|id| {
-                self.global
-                    .ports()
-                    .borrow()
-                    .get(&id)
-                    .map(|port| port.capabilities())
-            }),
-            None => (false, false),
-        };
+        let (audio, notes) = self.capture_offers(track);
 
         let taking = track.capture.on(audio, notes);
 
