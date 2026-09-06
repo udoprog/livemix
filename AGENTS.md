@@ -2557,6 +2557,37 @@ variants somebody remembered to list.** So when you add a `WindowKind` variant
 that carries anything, add it to that test in the same commit - the test is not
 exhaustive by construction and the compiler will not tell you.
 
+## A note has no cue, so a solo answers it in place
+
+Both halves of an audio solo fail for messages. There is nothing to copy a note
+into — a monitor is a pair of speakers, not a synthesiser — and there is no
+seven tenths of a note. So the event pass reads one thing,
+`SoloBus::gates_events` (which is just `active`), and answers the only way a
+stream of messages can be answered: **while anything is soloed, a path that is
+not open carries nothing, and what it was holding is finished.**
+
+**It never reads `SoloRouting`.** Cue and in place differ over *where* the answer
+is delivered, and a MIDI output is never a monitor, so for notes there is one
+place. `a_note_has_no_cue_so_a_solo_answers_it_the_same_either_way` pins that
+both routings produce byte-identical MIDI.
+
+**`ignores_mute` does not reach notes.** It exists because a cue is a copy taken
+at a tap point and you can PFL a muted channel; there is no copy of a note, so
+mute stays strictly ahead of solo. `solo.insertion` and `solo.tap()` are
+meaningless here for the same reason — a MIDI strip has no fader and no tap
+point. **Solo safe does reach them**, and cost nothing: `solo_open` already
+propagates through `Dynamics::cued`.
+
+**The two passes share `solo_open` and nothing else.** `BusData::merge` takes a
+`bool`, not a `SoloBus`. The audio half folds the same decision into a fader as a
+ramped dim; the event half gates and releases.
+
+**Silencing a stream of notes means finishing them, never truncating them.** A
+note has no decay: it is on until something says otherwise. Every path that stops
+carrying events has to release what it was holding — solo, mute, unrouting,
+removal. Three tests already pinned the older cases and
+`solo_finishes_the_notes_of_the_strip_it_takes_away` pins this one.
+
 ## A meter preference is not a capability
 
 **`MidiMeter` says how a strip's meter is drawn and nothing else.** `Auto | On |
