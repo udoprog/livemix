@@ -49,6 +49,18 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
+- [ ] **The plugin chain needs a floor.** Answered by the user 2026-09-06: a
+  short panel should keep the rail and let the strip scroll, rather than the
+  chain giving up its space until there is no drop target left. `fader-short.png`
+  at 700px is the frame - no rail, nothing to drop onto, and no way to tell that
+  is what happened. Give `strip > .strip-row[data-grow='fill']` a minimum and
+  let the strip overflow; check what that does to a strip carrying every
+  optional row before calling it done. **The empty rail stays on strips that can
+  never host a chain** - DCA, send, bus-out, direct-out, MIDI - because it is
+  what keeps mute, solo, the readouts and the fader on one baseline across strip
+  kinds, and that baseline is what a person scans horizontally across a mixer.
+  So this is a floor, not a removal.
+
 - [ ] **A type token still means three sizes.** Most of the geometry item
   landed 2026-09-05 (`4af3dbb3`) - the ticks are `$hint-color`, the two
   spellings of a 1px edge are one `ring`, `.btn` is off the padding scale, and
@@ -167,6 +179,46 @@ or opens a group for it. An entry sits here only until it has been read.
   prose is not the same job as deleting your own. Read what each was
   describing before removing it - one of them may be a claim worth keeping
   somewhere real.
+
+- **A value fill anchored at the minimum is wrong for a bipolar parameter, and
+  the slider and the rotary have the same question.** The new slider's travel
+  fills from the minimum, which is right for a gain and wrong for anything whose
+  zero is the middle of its range: the pitch shifter at **0 Hz draws a 40% fill**
+  (`plugin-slider`/`plugin-pitch` frames, 2026-09-06). The open rotary item -
+  *the knob's value ring never tracks the value* - is the same defect on the
+  other control, and **one decision fixes both**: anchor the fill and the ring at
+  the detent rather than at the minimum. Worth doing together so the two do not
+  arrive at different answers, which is exactly what *one idea, drawn twice* is
+  about.
+
+- **The plugin panel scrolls sideways at 320px**, which is what clips the `∞`
+  chip the visual review saw and could not trace. Found 2026-09-06 while
+  regridding the editor. The harness's dock is 320px and is not itself a defect,
+  but a panel that scrolls horizontally is one wherever it happens.
+
+- **Generated Rust is written unformatted, and it looks like data loss.**
+  `cargo run -p tools -- iso3166` emits one-line struct literals where the
+  committed file is rustfmt-expanded, so a bare regeneration produces a
+  ~1,200-line diff that is pure formatting; `iso639` emits an unsorted `use`.
+  Anyone regenerating these will think they destroyed the file. The generator
+  should run `rustfmt` over what it writes. Found 2026-09-06.
+
+- **A dead guard in `generate::write_entries`**: `&& !flag.eq_ignore_ascii_case("UN")`.
+  No row in `to-3166.csv` maps a language to `UN` - checked, zero - so it never
+  fires against the current data. Either it is guarding against a row somebody
+  might add, in which case say so beside it, or it goes.
+
+- **`crates/api/Cargo.toml` depends on `locales` and nothing under
+  `crates/api/src` uses it.** Seen 2026-09-06.
+
+- **The flag rule cannot see a locale whose country no language maps to.** The
+  vendored set is derived from `crates/iso639/data/to-3166.csv`, so a future
+  `Locale::ALL` entry naming a country outside it draws the UN flag and
+  `download-icons` will not fetch its real one. Closing it means unioning
+  `Locale::ALL`'s countries in, which needs `tools` to depend on `api` - and
+  `tools` runs on Trunk's pre-build hook, where `api` is far too much to build.
+  Recorded rather than chased: the fallback is visible and correct, so this
+  costs a flag rather than a failure.
 
 - **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
   next pass does not have to rediscover its own edges. The pass covered the MIDI
@@ -337,33 +389,6 @@ work under it means anything.
   whose publish path forks on `carries_events`. **The user's to settle**, and
   the answer decides whether a bus is a signal path or a MIDI one.
 
-- **Should the plugin chain have a floor, and should a strip that can never hold
-  one draw the rail at all?** Two pre-existing questions found 2026-09-06 while
-  undoing the fader hunk, both older than it. The chain row has no `min-height`,
-  so in a short panel it shrinks to nothing - `fader-short.png` at 700px shows
-  no rail and no drop target. Giving it a floor means the strip overflows in a
-  short panel instead, which may be worse. Separately, a strip that can never
-  host a chain - DCA, send, bus-out, direct-out, any MIDI strip - still draws
-  `<column class="chain empty" />` into a `fill` row that takes all the spare
-  height, a sunken block that can never hold anything. **That is probably the
-  frame the visual review was actually reacting to**, and it is the half of its
-  complaint that has something in it.
-
-- **The virtual instrument's letters reach an octave and a third, not two
-  octaves.** The item asked for two octaves on QWERTY with `Z` and `X` moving
-  them, and the two are incompatible: two octaves is fourteen white keys, which
-  needs the home row *and* the bottom row - and the bottom row starts `Z X`.
-  What landed 2026-09-06 is the layout a hand knows from every other keyboard on
-  a screen - whites on `A` through `L`, blacks on `W` through `P`, `Z` and `X`
-  for the octave - reaching `C` to `D#` of the next one, over a keyboard that
-  **draws** two octaves and is played the rest of the way with the mouse. The
-  alternative is the tracker layout, four rows with the bottom two carrying the
-  lower octave, and it costs `Z` and `X`. **Two octaves typed, or `Z` and `X`?**
-
-Three came out of landing MIDI tracks on 2026-09-05, and each is a question
-about what a MIDI lane's surface should *offer* rather than about how anything
-works. None of them blocks the piano roll.
-
 - **A MIDI lane's tap point is decorative.** Nothing stands between two points of
   a MIDI strip — trim, polarity, balance and the fader are all arithmetic on
   samples — so `capture_events` and `play_events` ignore the `Insertion` and
@@ -470,6 +495,15 @@ works. None of them blocks the piano roll.
   repository can take it - it wants two machines and an hour.
 
 ## Not a work item
+
+- **The virtual instrument's typing layout is settled: `Z` and `X` keep the
+  octave.** Answered by the user 2026-09-06, against the alternative of a
+  tracker layout that would have bought the full two octaves and cost those two
+  keys. So the letters reach `C` to `D#` of the next octave - whites on `A`
+  through `L`, blacks on `W` through `P` - over a keyboard that draws two
+  octaves and is played the rest of the way with the mouse. **Settled, not to be
+  re-asked**: the layout every other on-screen keyboard uses is worth more than
+  the extra seven keys.
 
 - **The visual review's fader bullet was wrong, and a green suite said nothing
   about it.** `4af3dbb3` swapped `strip > .strip-row[data-grow='fader']` to

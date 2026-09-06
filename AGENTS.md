@@ -2469,12 +2469,46 @@ There is no artefact and no publish step. A release is the three installs:
     trunk build --release && cargo install --path ./crates/livemix --features bundle && cargo install --path crates/cli
 
 **Run it only when the user asks**, which they often will as "release it" after
-a milestone rather than as part of finishing an item. `trunk build` needs the
-submodules, so from a worktree it wants `git submodule update --init
---recursive` first or the first of the three fails.
+a milestone rather than as part of finishing an item. The three run as they are
+written, from a worktree as from the checkout.
 
 The cli crate's binary is **`livemixctl`**, not `livemix-cli` — the name to
 check for if you are confirming an install landed.
+
+## The icons and flags are in the tree
+
+**There are no submodules.** There were two - `3rdparty/heroicons` and
+`3rdparty/flag-icons` - and they were the single most reliable way to lose an
+afternoon here: a worktree never inherited them, so the first `trunk build` in
+one failed with "3rdparty submodule is not initialized" and looked like a broken
+build rather than a missing checkout. They were vendored on 2026-09-06.
+
+- **The SVGs are committed**: `crates/web/icons/` (324 heroicons) and
+  `crates/web/flags/` (113 flags), beside the `crates/web/taps/` and
+  `crates/web/glyphs/` that were always in the tree. `index.html` copies all
+  four the same way.
+- **`3rdparty/` is now what is owed**, not what is fetched: each upstream's
+  licence verbatim, and `3rdparty/NOTICE` naming the project, the URL, the
+  pinned revision and what was taken where. Both sets are MIT.
+- **`cargo run -p tools -- download-icons` refreshes them**, and is part of
+  `download-all`. It shallow-fetches each pinned revision into a temporary
+  directory, writes only what changed, deletes what the rule no longer takes,
+  and rewrites `NOTICE` from the same table - so a version bump moves the
+  attribution in the same run. Running it twice produces no diff.
+
+**Only the flags a defined language resolves to are vendored**, which is why
+there are 113 and not 271. The rule is *every ISO 3166-1 code that
+`crates/iso639/data/to-3166.csv` points a language at, plus `un`* - derived, so
+adding a language later brings its flag in on the next sync with nobody having
+to notice. Do not derive it from `Locale::ALL` or from the shipped `.ftl` files:
+both name exactly one locale today, and `Country::has_flag` is generated *from*
+the vendored directory, so a one-flag set would make every future locale resolve
+to nothing and never pull its own flag in.
+
+**`Locale::flag()` answers `UN` where a flag is not vendored**, rather than
+`None`. It reads as *not this one yet* and points at `download-icons`; it is not
+a glyph for "unknown country". `l10n::tests::an_unvendored_flag_falls_back_to_the_united_nations`
+holds it under `cargo test -p web`.
 
 **Installing does not restart what is running.** A server already up keeps its
 old image, so after an install the user is running the old binary against the
@@ -2520,14 +2554,8 @@ and saying both timestamps when reporting an install. "Installed" and
 
 ### A worktree is not the checkout the build expects
 
-Two of these bite in a worktree and nowhere else, and both fail in a way that
-looks like something other than what it is:
-
-- **A worktree has no submodules until it is told.** `trunk build` fails with
-  "3rdparty submodule is not initialized", which makes the frontend unbuildable
-  and so every e2e test unrunnable. The first item in a worktree that needs
-  either has to run `git submodule update --init --recursive` first. It leaves
-  no tracked changes.
+This one bites in a worktree and nowhere else, and it fails in a way that looks
+like something other than what it is:
 
 - **`./win-build.sh -c` needs pointing at the worktree.** Anything touching
   `mixer::` types needs it before it is called done: the WASAPI backend under
@@ -2546,11 +2574,10 @@ looks like something other than what it is:
   all now read the variable at runtime, falling back to a walk up from the
   working directory. Keep it that way.
 
-  Worth knowing because **every failure it caused named something else**: a
-  submodule reported uninitialized at a path nobody recognised, prescribing a
-  `git submodule update` that fixed nothing; and "is trunk installed?" while
-  trunk was installed and on PATH throughout, because the missing thing was the
-  working directory rather than the binary. If an error names a path under a
+  Worth knowing because **every failure it caused named something else** - at
+  the time, an asset directory reported missing at a path nobody recognised,
+  and "is trunk installed?" while trunk was installed and on PATH throughout,
+  because the missing thing was the working directory rather than the binary. If an error names a path under a
   directory that no longer exists, suspect a stale compiled-in path — and
   `env!("OUT_DIR")` inside `include!` is a different thing entirely and is
   correct.
@@ -2641,9 +2668,9 @@ that close over each other — `every_key_the_code_asks_for_exists` and
 `every_key_is_one_something_asks_for`. Because they check both directions, a
 half-finished rename fails one of them: a key the code still asks for and the
 catalogue no longer has, or a key left in the catalogue that nothing asks for.
-`cargo test -p web` runs them in about two seconds and needs no wasm target, no
-`trunk`, and so no submodules — which makes it the gate to reach for on
-renaming and relabelling work, ahead of anything that starts Firefox.
+`cargo test -p web` runs them in about two seconds and needs no wasm target and
+no `trunk` — which makes it the gate to reach for on renaming and relabelling
+work, ahead of anything that starts Firefox.
 
 ## The browser suite cannot see an ordering bug
 
@@ -2940,29 +2967,27 @@ Moved here from the team skill on 2026-09-02, when that file was cut back to
 role definitions. None of this is recoverable by reasoning; all of it cost time
 to find.
 
-**`git worktree move` cannot do it.** It refuses outright - "fatal: working
-trees containing submodules cannot be moved or removed" - and `git worktree
-repair` after a manual `mv` does not finish the job either: it leaves the admin
-directory under the old name and does not touch the submodules. What works is
-six steps, and all six are needed. The first four make `git worktree list`
-right while `git status` still fails inside the worktree, because the submodules
-point both ways:
+**Try `git worktree move` first, and re-establish what it does.** It used to
+refuse outright - "fatal: working trees containing submodules cannot be moved or
+removed" - and the six-step manual recipe that lived here existed only because
+of that refusal. **The submodules are gone as of 2026-09-06**, so the refusal
+should be gone with them and the plain command should work. Nobody has retested
+it; the recipe was removed rather than left standing as instructions that would
+now write bogus `.git` files into `3rdparty/`.
+
+If `git worktree move` still will not do it, what remains of the manual route is
+four steps rather than six - move both directories, then rewrite the two files
+that point them at each other:
 
     R=/home/me/repo/livemix; OLD=<old>; NEW=<new>
     mv $R/.claude/worktrees/$OLD $R/.claude/worktrees/$NEW
     mv $R/.git/worktrees/$OLD $R/.git/worktrees/$NEW
     printf 'gitdir: %s/.git/worktrees/%s\n' "$R" "$NEW" > $R/.claude/worktrees/$NEW/.git
     printf '%s/.claude/worktrees/%s/.git\n' "$R" "$NEW" > $R/.git/worktrees/$NEW/gitdir
-    for m in flag-icons heroicons; do
-      printf 'gitdir: ../../../../../.git/worktrees/%s/modules/3rdparty/%s\n' "$NEW" "$m" \
-        > $R/.claude/worktrees/$NEW/3rdparty/$m/.git
-      git config --file $R/.git/worktrees/$NEW/modules/3rdparty/$m/config \
-        core.worktree "../../../../../../.claude/worktrees/$NEW/3rdparty/$m"
-    done
 
-Then `git worktree prune` to clear the old entry. Verify with `git -C
-<new> status --porcelain --branch`, which exercises the submodules; `git worktree
-list` alone looks right while they are still broken.
+Then `git worktree prune` to clear the old entry, and verify with `git -C <new>
+status --porcelain --branch` rather than `git worktree list`, which looked right
+while the old recipe was still half-applied.
 
 **Never move one while anything is running in it.** A rename under a test run
 kills it and takes down any other session whose cwd is inside. A build in flight
@@ -3053,13 +3078,6 @@ was twenty minutes from silently reverting the test rig that was the day's only
 defence against a bug that had cost the day. The cheapest guard is five seconds
 - `git diff --stat main...HEAD` and read the *file list*; a file nobody meant to
 touch is the tell.
-
-## A fresh worktree needs its submodules
-
-`git submodule update --init --recursive` before the first `trunk build`, or the
-build fails on a missing `3rdparty`. A worktree does not inherit the checkout's
-submodules, so this bites once per worktree and looks like a broken build rather
-than a missing step.
 
 ## Comments, and why there are few of them
 
@@ -3908,7 +3926,7 @@ takes as a dev-dependency and `tools` calls as `check-classes` and `check-l10n`
 print. The guards went into the crate rather than staying in the tests, so both
 callers get them. It is a shared crate and not a shell-out to `tools` because
 what makes `cargo test -p web` the gate to reach for is that it needs no wasm
-target and no submodules, and `tools` would put `reqwest` and `image` in front
+target, and `tools` would put `reqwest` and `image` in front
 of it.
 
 ## Testing
