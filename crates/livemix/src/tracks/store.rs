@@ -336,7 +336,16 @@ impl Store {
                 || (formats.playback.notes && lane.playback_events.is_none());
 
             if unclaimed {
-                let ends = exchange.claim_disk(track_id);
+                let (claimed, ends) = exchange.claim_disk(track_id);
+
+                // The ends and the formats they were built for come from one
+                // guard, so a `provision` landing between the two questions
+                // cannot leave this lane holding one and stamped with the
+                // other. If it moved, the lane takes what was actually claimed.
+                if let Some(claimed) = claimed {
+                    lane.formats = claimed;
+                }
+
                 lane.capture = lane.capture.take().or(ends.capture);
                 lane.capture_events = lane.capture_events.take().or(ends.capture_events);
                 lane.playback = lane.playback.take().or(ends.playback);

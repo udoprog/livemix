@@ -426,15 +426,12 @@ acting on one, and verify a `[relayed]` before you believe it.
   the surface can be told* without mentioning the write. A slow-enumerating USB
   interface or a flapping peer link writes the same bytes to disk per flap.
 
-- [ ] **`sync_lanes` reads the formats and claims the ends under two separate
-  locks.** **[relayed, verified structurally]** `exchange.formats(track_id)`
-  then `claim_disk(track_id)`, with the `Lane` stamped from the first. If
-  `provision` lands between them - any change to a lane's capture setting,
-  target, feed, width or rate - the new `Lane` carries old formats and new ends;
-  next tick removes it and the fresh lane's `claim_disk` returns
-  `DiskEnds::default()` because ends are handed out once. **That lane records
-  nothing and plays nothing back, silently, for the rest of the process.**
-  Narrow, traced not reproduced. The two want to be one call under one lock.
+- [ ] **`sync_lanes`' two-lock window is closed but has no test.** Fixed
+  2026-09-06: `Exchange::claim_disk` answers the formats and the ends under one
+  guard, and the lane takes the formats that were actually claimed. **No test**,
+  and honestly: reproducing it wants `provision` landing between two calls on
+  another thread, which the reviewer traced rather than reproduced too. The 782
+  tests cover the paths where nothing races.
 
 - [ ] **`Synth::reconfigure` cuts a sounding voice instead of letting go of it,
   and says otherwise.** **[traced]** The comment says a voice past the new count

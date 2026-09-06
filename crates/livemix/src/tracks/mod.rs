@@ -187,21 +187,36 @@ impl Exchange {
         }
     }
 
-    /// Claim the disk side's ends: where it reads captures, and where it writes
-    /// playback.
-    pub(crate) fn claim_disk(&self, track_id: TrackId) -> DiskEnds {
+    /// **Claim the disk side's ends - where it reads captures and where it
+    /// writes playback - and the formats they were built for, under one lock.**
+    ///
+    /// `Store::sync_lanes` used to ask [`Exchange::formats`] and then
+    /// `claim_disk`, stamping the lane from the first. They run on the store
+    /// task while [`Exchange::provision`] runs on the backend thread, and
+    /// nothing serializes them - so a lane's capture setting, target, feed,
+    /// width or rate changing between the two left a lane carrying old formats
+    /// and new ends. The next tick removed it for disagreeing, and the fresh
+    /// lane's claim came back empty because ends are handed out once: that lane
+    /// recorded nothing and played nothing back, silently, for the rest of the
+    /// process. Asking both questions of one guard is the whole fix.
+    pub(crate) fn claim_disk(&self, track_id: TrackId) -> (Option<Formats>, DiskEnds) {
         let mut tracks = self.tracks.lock();
 
         let Some(ends) = tracks.get_mut(&track_id) else {
-            return DiskEnds::default();
+            return (None, DiskEnds::default());
         };
 
-        DiskEnds {
-            capture: ends.capture_rx.take(),
-            capture_events: ends.capture_events_rx.take(),
-            playback: ends.playback_tx.take(),
-            playback_events: ends.playback_events_tx.take(),
-        }
+        let formats = ends.formats;
+
+        (
+            formats,
+            DiskEnds {
+                capture: ends.capture_rx.take(),
+                capture_events: ends.capture_events_rx.take(),
+                playback: ends.playback_tx.take(),
+                playback_events: ends.playback_events_tx.take(),
+            },
+        )
     }
 
     /// Forget every track not in `keep`.
