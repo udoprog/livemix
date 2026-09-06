@@ -1132,6 +1132,10 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             }
         }
         Key::BusInput(bus_id, port) => {
+            if !state.ports().lock().contains_key(&port) {
+                return;
+            }
+
             let buses = state.shared_buses();
 
             if let Some(bi) = buses.get(&bus_id).and_then(|b| b.inputs.get(&port)) {
@@ -1139,6 +1143,10 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             }
         }
         Key::BusOutput(bus_id, port) => {
+            if !state.ports().lock().contains_key(&port) {
+                return;
+            }
+
             let buses = state.shared_buses();
 
             if let Some(bo) = buses.get(&bus_id).and_then(|b| b.outputs.get(&port)) {

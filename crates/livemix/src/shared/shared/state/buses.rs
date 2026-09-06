@@ -460,12 +460,21 @@ impl<'a> SharedState<'a> {
 
     /// Edit one source feeding a bus, creating it if this is the first thing
     /// said about it.
+    ///
+    /// **A port that is not there is refused**, for the reason written out on
+    /// [`SharedState::set_bus_output_channels`]: the row it would persist names
+    /// a port by foreign key, and the insert takes the daemon down rather than
+    /// failing quietly. `ports` is read and released before `buses` is taken.
     pub(crate) fn update_bus_input(
         &self,
         bus_id: BusId,
         port: PortId,
         f: impl FnOnce(&mut BusInput),
     ) {
+        if !self.inner.ports.lock().contains_key(&port) {
+            return;
+        }
+
         let mut buses = self.buses().lock();
 
         let Some(entry) = buses.get_mut(&bus_id) else {
@@ -538,12 +547,25 @@ impl<'a> SharedState<'a> {
     /// reason: the destination port carries one kind, and what it takes from the
     /// bus is the half of the bus that is that kind. Refusing here would let
     /// MIDI into a bus and never out of one, which is not anywhere.
+    ///
+    /// **A port that is not there is still refused.** `a12d8ec5` dropped the
+    /// signal test and the existence test together, because `signals_agree`
+    /// answered `None` for both; only the first was meant to go. A link naming a
+    /// port that has been removed reaches `bus_output_links.to_port`, which is
+    /// `REFERENCES ports (id)` under `PRAGMA foreign_keys = ON`, and the failed
+    /// insert rolls back a whole batch behind a `?` in the main loop - so a
+    /// stale browser could exit the daemon. `ports` is read and released before
+    /// `buses` is taken, which is the documented order.
     pub(crate) fn set_bus_output_channels(
         &self,
         bus_id: BusId,
         port: PortId,
         channels: ChannelMap,
     ) {
+        if !self.inner.ports.lock().contains_key(&port) {
+            return;
+        }
+
         {
             let mut buses = self.inner.buses.lock();
 

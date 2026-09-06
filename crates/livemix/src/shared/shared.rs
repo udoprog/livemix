@@ -3230,6 +3230,75 @@ mod plugin_levels_tests {
     /// all made as audio. A direct out has no bus in between: two ports, each
     /// carrying the one thing its format was negotiated for, and nothing to hold
     /// the other. So that one is still refused rather than stored.
+    /// **A bus link naming a port that is gone is refused, not stored.**
+    /// `a12d8ec5` dropped the signal test and the existence test in one go,
+    /// because `signals_agree` answered `None` for both and only the first was
+    /// meant to go. What made that costly rather than untidy is the disk:
+    /// `bus_output_links.to_port` is `REFERENCES ports (id)` under
+    /// `PRAGMA foreign_keys = ON`, the failed insert rolls back the whole batch,
+    /// and the flush is behind a `?` in the main loop - so a browser one flush
+    /// interval stale, clicking a cell for a port the desk has already dropped,
+    /// took the daemon down and live audio with it.
+    #[test]
+    fn a_bus_link_to_a_port_that_is_gone_is_refused() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let source = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let sink = state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Audio);
+        state.add_bus(api::Kind::Mono, api::Signal::Audio);
+
+        let bus = *state
+            .buses()
+            .lock()
+            .keys()
+            .next()
+            .expect("the bus this test made");
+
+        state.set_bus_input_channels(bus, source, api::ChannelMap::AUTO);
+        state.set_bus_output_channels(bus, sink, api::ChannelMap::AUTO);
+
+        let ends = || {
+            let buses = state.buses().lock();
+
+            buses
+                .get(&bus)
+                .map(|b| {
+                    (
+                        b.inputs.contains_key(&source),
+                        b.outputs.contains_key(&sink),
+                    )
+                })
+                .unwrap_or_default()
+        };
+
+        assert_eq!(
+            ends(),
+            (true, true),
+            "the links were not made in the first place"
+        );
+
+        state.remove_port(source);
+        state.remove_port(sink);
+
+        assert_eq!(
+            ends(),
+            (false, false),
+            "removing a port left its bus link behind"
+        );
+
+        state.set_bus_input_channels(bus, source, api::ChannelMap::AUTO);
+        state.set_bus_output_channels(bus, sink, api::ChannelMap::AUTO);
+
+        assert_eq!(
+            ends(),
+            (false, false),
+            "a bus link was stored against a port that no longer exists, which is \
+             the row that fails its foreign key and exits the daemon"
+        );
+    }
+
     #[test]
     fn a_bus_crosses_the_signals_where_a_direct_out_does_not() {
         let config = crate::config::Config::new();
