@@ -2557,6 +2557,34 @@ variants somebody remembered to list.** So when you add a `WindowKind` variant
 that carries anything, add it to that test in the same commit - the test is not
 exhaustive by construction and the compiler will not tell you.
 
+## A meter preference is not a capability
+
+**`MidiMeter` says how a strip's meter is drawn and nothing else.** `Auto | On |
+Off`, and `draws(signal)` answers whether the MIDI band appears. What a channel
+*can do* is a different question, asked of the signal — `signal.is_midi()`,
+which is what `Config::carries_notes` asks and what `Look::notes` asks. **Read
+the preference into a meter and never into a gate.**
+
+That distinction cost a defect. `Look` held one `midi` field fed by `draws()`,
+and it decided the plugin chain, the fader, the switches, the analyzer and
+`data-signal` as well as the band — so an ordinary audio channel set to *always*
+was drawn as a channel of notes and lost its ability to carry audio. `Look` now
+has three fields: `notes` for what the channel carries, `audio_meter` and
+`midi_meter` for what the meter draws, and `midi_meter` is the only reader of
+`draws()` in the tree.
+
+**A channel that carries notes keeps its mute and its solo.** It has no fader —
+there are no samples to scale — but silencing a channel and cueing one mean the
+same for notes, and a DCA riding it carries both halves. So `switches` follows
+`look.fader`, not the note question; gating the pair on the same flag as the
+fader threw them away with it.
+
+**The browser cannot yet see a channel that carries both.** `BusData::carries`
+is control-plane only and is never published, so `Look::notes` reads `signal` —
+what the bus was *made* as. A bus made as MIDI with a microphone routed into it
+is still drawn without a fader. Widening `notes` into an audio half and a notes
+half is the fix, and `Look` is shaped so that is mechanical.
+
 ## A reading you can type into
 
 **Clicking away takes the value; Escape puts it back.** Settled by the user

@@ -98,16 +98,24 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
-- [ ] **A MIDI strip loses its fader and keeps everything that acts** - *in
-  flight*. Decided by the user 2026-09-06: the fader goes, because there are no
-  samples to scale and a control that cannot act is a lie on the surface; **mute
-  and solo stay** and are the point of the strip's switches; **DCA membership
-  stays**, because a DCA also carries mute and solo and grouping those across
-  MIDI strips is worth having even though its fader half does not apply. Note
-  `let switches = look.fader.filter(|_| !look.midi)` throws the switches away
-  with the fader, which is now exactly wrong.
+- [ ] **Publish `Carries` to the browser and teach `Auto` to read it.** The
+  answer to whether `MidiMeter` is superfluous, and it is the opposite of what
+  was expected: **the setting is load-bearing right now, and today's bus work is
+  what made it so.** `MidiMeter::Auto` asks `signal.is_midi()`, and `signal` is
+  no longer a gate - it is what a bus was *made* as. So on an audio bus with a
+  keyboard routed into it, `Auto` draws no MIDI band while notes are flowing,
+  and `On` is the only way to see that band at all. Removing the setting would
+  remove the only mechanism rather than a redundant one.
 
-  The solo half is a build of its own and has a worker: see below.
+  `BusData::carries` is `pub(crate)` and never published, so the browser cannot
+  ask the question. Publish it, let `Auto` read it, and the same change fixes
+  `Look::notes` - a bus made as MIDI with a microphone routed in is drawn with no
+  fader and no chain today. `Look` was shaped to make that widening mechanical.
+
+  **Even then the setting stays.** `Off` suppresses a band where notes are
+  incidental and the strip is two units wide; `On` pins a band that would
+  otherwise appear and vanish as routing changes, and a meter that comes and goes
+  when you re-patch is worse than one you asked for.
 
 - [ ] **Solo works for MIDI** - *in flight*. Asked for outright by the user
   2026-09-06 - *"No investigation is necessary - I WANT soloing to work for
@@ -429,6 +437,21 @@ or opens a group for it. An entry sits here only until it has been read.
   (`strip-gain-unity`). Opening a field there would need a different door:
   double-click, a menu row, or Enter on the focused readout. **A design question
   rather than a copy of the slider's work.**
+
+- **A control surface does not honour `MidiMeter` at all.** `Control::look` in
+  `components/control.rs` computes `midi: port.signal.is_midi()` and never reads
+  the preference, so a channel told to always draw a MIDI band gets it on the
+  mixer strip and not on a surface. A missing feature rather than the conflation
+  fixed on 2026-09-06, and it wants the same three-way split `Look` now has.
+
+- **A port stored with `desktop = true` before the MIDI axis landed can never be
+  cleared.** `Config::desktop` returns `None` for a port carrying notes, so the
+  dialog draws no toggle - but `Shared::desktop_controls` filters only on
+  `p.desktop` with no signal check, so the port stays in the desktop menu with no
+  UI left to take it out. Migration-shaped and narrow. Found 2026-09-06.
+
+- **`Config::desktop`'s doc comment is `solo_safe`'s**, copy-pasted: "Whether
+  this strip is currently exempt from an in-place solo." One line.
 
 - **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
   next pass does not have to rediscover its own edges. The pass covered the MIDI
