@@ -8,8 +8,9 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** investigate delivery of note releases before
-  output removal.
+- **channel_backend — priority 1:** implement bounded PipeWire MIDI output
+  retirement: retain the old receivers while releasing notes and awaiting their
+  buffer acknowledgement; expire after two seconds or cancel if receivers change.
   Solo redesign is waiting for
   clarification: the user now wants a
   separate bus summing soloed signals, with normal internal processing retained
@@ -58,8 +59,10 @@ its partial-batch handling is not complete.
   cannot act until a synth precedes them.
 - [ ] **Release notes before deleting their output transport.** Ordinary pending
   release retry is fixed, but removal currently destroys the output before
-  another cycle can deliver its offs. This needs bridge lifetime/ordering work
-  on both platforms; never pay the debt to a replacement port.
+  another cycle can deliver its offs. PipeWire retirement is assigned above;
+  remote-peer delivery acknowledgement remains separate because its send queue
+  cannot prove consumption. Windows needs an event transport first. Never pay
+  old debt to a replacement port.
 
 ## Tracks, persistence and regression coverage
 
