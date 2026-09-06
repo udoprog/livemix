@@ -714,6 +714,16 @@ impl Rig {
         tx
     }
 
+    /// **Take a lane away**, which is what deleting a track does: the desk
+    /// restates the whole set without it, and nothing else says it has gone.
+    pub fn drop_lane(&mut self, lane: usize) {
+        if lane < self.playbacks.len() {
+            self.playbacks.remove(lane);
+        }
+
+        self.restate_tracks();
+    }
+
     /// **Point a lane that has been playing audio at a MIDI point instead**,
     /// keeping the id it has always had — which is what moving a lane's feed
     /// from an audio strip to a MIDI one does, and the surface's feed picker

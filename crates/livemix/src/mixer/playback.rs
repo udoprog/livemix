@@ -224,6 +224,18 @@ impl Playback {
 pub(crate) struct Playbacks {
     tracks: Vec<Playback>,
     starved: u64,
+    /// Note-offs a lane owes a destination it has stopped feeding, held until
+    /// the cycle can deliver them.
+    ///
+    /// A lane releases what it is holding inside [`Playback::poll_events`],
+    /// which only runs while the lane still carries notes and is still in the
+    /// set. Deleting it, pointing it at something that carries audio, or moving
+    /// it to another bus all take that path away with the notes still down, and
+    /// a note left on with nothing on screen holding it is the worst kind of
+    /// stuck. This is `Processor::midi_pending` for lanes, and the target is
+    /// carried with the notes for the same reason the port is there: they are
+    /// owed to the destination that was told about them.
+    owed: Vec<(TrackTarget, Events)>,
 }
 
 impl Playbacks {
@@ -273,6 +285,19 @@ impl Playbacks {
                 }
             };
 
+            // Where it was pointed and whether it carried notes are both about
+            // to be overwritten, and either one moving strands whatever it is
+            // holding: the release path is gone with the notes still down, and
+            // what it owes is owed to where it was, not to where it is going.
+            let walked_away = playback.target != want.target || (playback.notes && !want.notes);
+
+            if walked_away && !playback.sounding.is_empty() {
+                let mut out = Events::default();
+                out.begin();
+                playback.sounding.release(&mut out);
+                self.owed.push((playback.target, out));
+            }
+
             playback.target = want.target;
             playback.insertion = want.insertion;
             playback.channels = want.channels;
@@ -298,6 +323,17 @@ impl Playbacks {
             }
 
             kept.push(playback);
+        }
+
+        for mut gone in self.tracks.drain(..) {
+            if gone.sounding.is_empty() {
+                continue;
+            }
+
+            let mut out = Events::default();
+            out.begin();
+            gone.sounding.release(&mut out);
+            self.owed.push((gone.target, out));
         }
 
         self.tracks = kept;
@@ -461,7 +497,7 @@ impl Playbacks {
     /// injections apart because a fader stands between them; nothing stands
     /// between two points of a MIDI strip. See `Captures::capture_events`, which
     /// is the same argument on the way in.
-    pub(crate) fn play_events(&self, target: TrackTarget, out: &mut Events) {
+    pub(crate) fn play_events(&mut self, target: TrackTarget, out: &mut Events) {
         for playback in self
             .tracks
             .iter()
@@ -469,12 +505,30 @@ impl Playbacks {
         {
             playback.inject_events(out);
         }
+
+        // What a lane that walked away owes is paid once and forgotten, so a
+        // destination is never told twice to stop a note it is not holding.
+        let mut at = 0;
+
+        while at < self.owed.len() {
+            if self.owed[at].0 != target {
+                at += 1;
+                continue;
+            }
+
+            let (_, events) = self.owed.remove(at);
+
+            for event in events.iter() {
+                out.push(event);
+            }
+        }
     }
 
     /// Whether any MIDI lane has something to play into `target` this cycle.
     #[inline]
     pub(crate) fn plays_events_into(&self, target: TrackTarget) -> bool {
         self.tracks.iter().any(|p| p.sends() && p.target == target)
+            || self.owed.iter().any(|(owed, _)| *owed == target)
     }
 
     /// Sum every track playing into the bus at one point.

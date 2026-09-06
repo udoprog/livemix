@@ -126,7 +126,7 @@ impl BusData {
         keys: &Keys,
         taps: &mut Taps,
         captures: &mut Captures,
-        playbacks: &Playbacks,
+        playbacks: &mut Playbacks,
     ) {
         let host = ChainHost::Bus { id: self.id };
         let track = TrackTarget::Bus { id: self.id };
@@ -389,7 +389,7 @@ impl BusData {
         &mut self,
         inputs: &[InputPort],
         captures: &mut Captures,
-        playbacks: &Playbacks,
+        playbacks: &mut Playbacks,
         soloing: bool,
     ) {
         self.events.begin();

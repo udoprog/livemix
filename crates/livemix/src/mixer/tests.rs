@@ -5390,6 +5390,53 @@ fn a_stopped_transport_records_no_messages() {
     assert_eq!(taken.available(), 0);
 }
 
+/// **A lane that is taken away finishes what it left sounding.** A lane
+/// releases inside `Playback::poll_events`, which only runs while the lane is
+/// still in the set and still carries notes - so deleting it, or pointing it at
+/// something that carries audio, took the release path away with the notes
+/// still down. `remove_port` and `remove_bus` were given exactly this hand-off;
+/// a lane never had one. What it owes travels with the destination it owes it
+/// to, because the slot it sat in means nothing a cycle later.
+#[test]
+fn a_lane_that_is_taken_away_finishes_what_it_left() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    let mut into = rig.play_events(Target::Input(0), Insertion::PreFader);
+
+    assert!(into.write(0, MIDI_1_0, &[0x90, 60, 100]));
+
+    rig.set_transport(true, false);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x90, 60, 100])],
+        "the lane did not play its note in the first place"
+    );
+
+    rig.drop_lane(0);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x80, 60, 0])],
+        "the lane was taken away holding a note and nothing let go of it - there \
+         is no key on screen left to do it with"
+    );
+
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "the note was finished twice"
+    );
+}
+
 /// **A MIDI take plays back in where the lane feeds**, at the offset in the
 /// cycle its stamp falls on, and reaches everything downstream of that point.
 #[test]
