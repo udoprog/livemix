@@ -641,6 +641,16 @@ both sides of the wire. The two rings are built to two widths
 (`api::Fold`, default `Fold::Refuse`); `Fold::Natural` folds on the disk side
 (`file::fold_block`). No resampler.
 
+**Three ways a take comes into being, and only two of them are a history
+step.** Recording one and `tracks::import` place a take without remembering
+anything; `DrawTake`, which is the paint tool's, remembers `Undo::DropSnippet`,
+because a stretch dragged out on a lane is a gesture like every other edit to a
+take and has to come off with one press. All three go through
+`place_recording`, and in all three **the file goes down before any row names
+it**: a recording naming a `.lmid` that is not there reads as an empty take and
+refuses every edit, where a file nothing names is collected by the reaping
+pass.
+
 **Editing is non-destructive**: a move writes `at`, a cut leaves two rows over
 one file at different `offset`s, and a file is *set aside* once nothing names it
 (`tracks::store::reap`). Audio is `f32` WAV under `$XDG_DATA_HOME/livemix/tracks`
@@ -2063,6 +2073,19 @@ an icon" means no non-icon *element* child, which is the safe direction: an
 empty or hidden `<span>` keeps a control its natural width. But **a text node
 has no selector**, so `<button class="btn"><icon/>{"Text"}</button>` would be
 squared over its label. Wrap a label in a `<span>`.
+
+### The piano roll has no editing mode and should not grow one
+
+The roll is drawn live in the lane, a double-click on empty roll draws a note,
+and every other gesture is there the moment the take is on screen. "Double-click
+the take to edit it" was asked for on 2026-09-06 and **answered by supplying an
+empty take to double-click** - the paint tool - rather than by a state to enter.
+Verified rather than assumed: the 39 browser tests standing at the time already
+drove drawing, deleting, dragging pitch, both edge resizes, moving a selection
+as one, sweep selection and velocity two ways.
+
+What a modeless roll costs is discoverability, and that is what the velocity
+lane and the `tracks-notes-gesture-*` lines on the lane's own menu are for.
 
 ### Splitting a file that has grown too big
 

@@ -561,8 +561,9 @@ Naming these explicitly so they don't get "unified" by accident later.
   `routing`).
 - **The piano roll** (`components/piano_roll.rs`, `components/tracks/notes.rs`,
   added 2026-09-05) — absolutely positioned rows and notes inside a take,
-  velocity carried as a `--velocity` custom property the opacity is computed
-  from. It is the third dense interactive drawing beside the waveform and the
+  velocity carried as a `--velocity` custom property, which the note's opacity
+  is computed from and which the velocity lane beneath draws as a stem. It is
+  the third dense interactive drawing beside the waveform and the
   analyzer and it is bespoke for the same reason they are: its geometry is two
   zooms, one of which belongs to the timeline and one to the lane. Nothing
   generic helps, and `AGENTS.md`'s "A view is called far more often than it is

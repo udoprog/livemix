@@ -105,90 +105,20 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   filled with **a reading of the last event seen**, which needs the message
   itself published, not just the velocity the meter already carries.
 
-- [ ] **A paint tool for MIDI takes, and a velocity lane under the roll** -
-  *in flight*. Asked for by the user 2026-09-06: paint a MIDI take out on the
-  timeline, then double-click it and edit its notes by hand.
+- [x] **A paint tool for MIDI takes, and a velocity lane under the roll.**
+  Landed 2026-09-06 (`3217ff0c`, `1806b66c`, `84bf097e`). The design question -
+  what double-clicking a take opens - was answered by looking: **the roll is
+  already the editor and no mode was built.** Adding, removing, moving and
+  velocity were all genuinely there already, driven by 39 standing browser
+  tests; what was missing was a take to double-click, which `api::DrawTake` now
+  supplies.
 
-  **Most of the note editing already exists** and the task is to find the gaps
-  rather than to build it again - `notes.rs` has `draw_note` (double-click on
-  empty roll), `remove_notes`, `drag_notes` and `nudge_velocity`, and
-  `PianoRoll` already draws each note as an element with head, body and tail
-  grabs behind a `Nudge`. What is missing is **a velocity lane along the
-  bottom**, which is what the user means by setting velocity there, and **a way
-  to make a take that was never recorded**.
-
-  The take path today is recording or `Tracks::import`; there is no empty MIDI
-  snippet. The gesture the user wants is a tool in the tracks editor that paints
-  one out over a MIDI lane.
-
-  **The one thing to resolve by looking**: a MIDI take already draws its roll
-  inline, and double-click over empty roll already draws a note, so what
-  double-clicking a take opens has to be settled against what is there rather
-  than assumed. The drawn-note gesture keeps working once you are editing.
-
-  The gestures are documented in `en-US.ftl` under `tracks-notes-gesture-*`,
-  said on the lane's own menu because none of them are visible; anything new
-  joins them, and the manual page goes with it.
-
-### A synthesizer in the chain
-
-**Queued, not dispatched. It goes behind the virtual instrument work**, because
-that work changes what feeds a chain and where a strike lives, and a synth built
-against the old shape would be built twice. Asked for by the user 2026-09-06,
-who left the architecture to the implementing agent and said to pick the
-recommended options.
-
-**What it is**: a builtin plugin that takes notes in and puts samples out,
-in-chain - multiple voices, a choice of generator, and the usual controls a
-table synth has.
-
-**What is already here to build on, and it is more than it looks.**
-`PluginKind::Generator` already makes audio out of nothing in a chain, and its
-`waveform` parameter is already a `ParamDesc::choice` over
-`["Sine", "Triangle", "Saw", "Square", "White", "Pink"]` in
-`crates/dsp/src/descriptor.rs`. That is the generator picker the user asked for,
-already spelled, already tested. Parameters are declared in `descriptor.rs`; the
-plugin itself implements `reconfigure`, `process` and `reset` from the `Plugin`
-trait in `crates/livemix/src/plugins/mod.rs`.
-
-**The one thing that is missing from the trait**: `Plugin::process` is handed
-`audio`, `aux`, `outs`, `ctx` and `levels` - and **no events**. The messages
-themselves are not far away: they are already buffered per channel in
-`PortChannel::events` and the MIDI monitor's widening turns on the same fact. So
-this is a matter of letting a chain see what is already sitting there, not of
-carrying notes somewhere new.
-
-**The crux, and the thing to decide before writing any DSP.** Today **no port
-carries two kinds** - the settled rule is that the bus is the adapter, taking
-either signal from a source and handing each destination the half its wire is.
-A synth is **the first thing that converts a kind inside a strip**: notes go in
-one end and samples come out the other. So either the rule widens for a chain,
-or the synth's output lands somewhere the rule already allows. Whichever is
-chosen has to be written down, because the rule as stated retires a whole phase
-of planned work and must not be quietly undone.
-
-**The user's constraint stands over all of it**: a sampled audio sweep and a
-MIDI propagation are two distinct processing steps and neither is forced into
-the other's shape. Their own suggested shape honours it - an event-driven pass
-that renders a block once, which the audio pass then consumes - and it is the
-recommended one.
-
-**Realtime rules are not negotiable here.** No allocation, no locking and no
-panicking operations on the audio thread. Polyphony means a **fixed pool of
-voices** sized at reconfigure time, never a list that grows when a chord is
-played. Note that `BusData::merge` already breaks the allocation ban and is
-filed separately; do not copy it.
-
-**Recommended parameter set**, to be confirmed by whoever implements it: the
-generator choice above, a voice count, an ADSR envelope, a filter with cutoff
-and resonance, detune and octave, and glide. Anything past that is a second
-pass.
-
-**A name trap**: `PluginKind::Voice` already exists and is a voice *changer*
-(chipmunk and friends), so a synth cannot take that name and "voices" is an
-overloaded word in this tree. `PluginKind`'s variants carry
-`#[musli(Text, name = "builtin:...")]`, which makes each one **stored text** -
-so the name picked is a stored key and cannot be tidied later.
+  Two things the worker left and named. **A stem drag is coarse on a short
+  strip** - at 30px the whole 0..127 is 30px - which is inherent to the strip's
+  height and mitigated by the alt-drag and by Louder/Softer. And **painting is
+  not restricted to MIDI lanes**: a painted take on an audio lane draws and
+  edits, wearing the existing `mismatched` treatment where the widths disagree.
+  Refusing it instead is a decision nobody has needed yet.
 
 ### Surfaces, and typing an exact value
 
