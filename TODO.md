@@ -95,6 +95,31 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   filled with **a reading of the last event seen**, which needs the message
   itself published, not just the velocity the meter already carries.
 
+- [ ] **A paint tool for MIDI takes, and a velocity lane under the roll** -
+  *in flight*. Asked for by the user 2026-09-06: paint a MIDI take out on the
+  timeline, then double-click it and edit its notes by hand.
+
+  **Most of the note editing already exists** and the task is to find the gaps
+  rather than to build it again - `notes.rs` has `draw_note` (double-click on
+  empty roll), `remove_notes`, `drag_notes` and `nudge_velocity`, and
+  `PianoRoll` already draws each note as an element with head, body and tail
+  grabs behind a `Nudge`. What is missing is **a velocity lane along the
+  bottom**, which is what the user means by setting velocity there, and **a way
+  to make a take that was never recorded**.
+
+  The take path today is recording or `Tracks::import`; there is no empty MIDI
+  snippet. The gesture the user wants is a tool in the tracks editor that paints
+  one out over a MIDI lane.
+
+  **The one thing to resolve by looking**: a MIDI take already draws its roll
+  inline, and double-click over empty roll already draws a note, so what
+  double-clicking a take opens has to be settled against what is there rather
+  than assumed. The drawn-note gesture keeps working once you are editing.
+
+  The gestures are documented in `en-US.ftl` under `tracks-notes-gesture-*`,
+  said on the lane's own menu because none of them are visible; anything new
+  joins them, and the manual page goes with it.
+
 ### Surfaces, and typing an exact value
 
 Both reported by the user 2026-09-06 and dispatched as two workers, because the
