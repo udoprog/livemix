@@ -1074,6 +1074,14 @@ impl Processor {
             };
 
             if bus.carries != carries {
+                // Only on the fall, and only here: re-arming while it is
+                // already running would keep a bus with a reverb on it mixed
+                // for ever, which is the cost the gate in `mix_buses` exists
+                // to avoid.
+                if bus.carries.audio && !carries.audio {
+                    bus.tail = bus.inserts.tail();
+                }
+
                 bus.carries = carries;
                 carries_changed.retain(|&(id, _)| id != bus.id);
                 carries_changed.push((bus.id, carries));
@@ -1512,6 +1520,14 @@ impl Processor {
     /// routed in rather than about what kind the bus was made as; see
     /// [`Carries`]. A bus carrying only messages is merged in `merge_buses` and
     /// costs this pass nothing.
+    ///
+    /// **Except while its chain still owes a tail.** What a bus carries and
+    /// which buses this pass walks are the same value, and they part company
+    /// the moment the last source is unrouted from a bus with a reverb or a
+    /// delay on it: nothing reaches it any more, so its strip is right to grey,
+    /// but its chain has seconds of audio left to hand its destinations. So the
+    /// bus goes on being mixed for the length of that tail and then stops. See
+    /// `BusData::tail`.
     pub(crate) fn mix_buses(&mut self, spectrum: &SpectrumConfig) {
         let duration = self.duration;
 
@@ -1530,7 +1546,11 @@ impl Processor {
 
         for bus in buses.iter_mut() {
             if !bus.carries.audio {
-                continue;
+                if bus.tail == 0 {
+                    continue;
+                }
+
+                bus.tail = bus.tail.saturating_sub(duration);
             }
 
             bus.mix(

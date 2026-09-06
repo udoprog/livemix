@@ -10,7 +10,17 @@ use crate::audio_math as math;
 use super::delay_line::{Delay, delay_samples, memory_for, pole};
 use super::{
     Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, setting,
+    tail_frames,
 };
+
+/// How far a repeat has to fall before the echo counts as over, as an amplitude
+/// rather than the 60 dB it is.
+const SILENT: f32 = 0.001;
+
+/// The strongest feedback the repeat count may be worked out from. The
+/// parameter's own bound is below one already; this is what keeps a logarithm
+/// off a gain of one if it ever is not.
+const MAX_FEEDBACK: f32 = 0.999;
 
 /// Everything the per-sample loop needs, derived once per parameter change.
 #[derive(Debug, Clone, Copy, Default)]
@@ -51,6 +61,7 @@ pub(super) struct Echo {
     cut: [f32; MAX_CHANNELS],
     dry: [Vec<f32>; MAX_CHANNELS],
     wet: [Vec<f32>; MAX_CHANNELS],
+    tail: usize,
 }
 
 impl Default for Echo {
@@ -62,6 +73,7 @@ impl Default for Echo {
             cut: [0.0; MAX_CHANNELS],
             dry: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
             wet: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
+            tail: 0,
         }
     }
 }
@@ -97,6 +109,21 @@ impl Plugin for Echo {
 
             line.retarget(samples, rate);
         }
+
+        // Each pass round the loop multiplies by the feedback, so the repeats
+        // that are left is how many times that has to happen before one is
+        // inaudible. Damping only shortens it, so this is an upper bound. The
+        // clamp is the logarithm's alone: what the loop is driven with stays
+        // the parameter's own bounded value.
+        let held = (get(param::FEEDBACK) * 0.01).clamp(0.0, MAX_FEEDBACK);
+
+        let repeats = if held <= 0.0 {
+            1.0
+        } else {
+            1.0 + SILENT.ln() / held.ln()
+        };
+
+        self.tail = tail_frames(get(param::TIME) * 0.001 * repeats, rate);
 
         self.config.set(Config {
             feedback: get(param::FEEDBACK) * 0.01,
@@ -185,6 +212,10 @@ impl Plugin for Echo {
 
         self.damped = [0.0; MAX_CHANNELS];
         self.cut = [0.0; MAX_CHANNELS];
+    }
+
+    fn tail(&self) -> usize {
+        self.tail
     }
 }
 

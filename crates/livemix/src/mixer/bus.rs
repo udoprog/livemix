@@ -76,6 +76,14 @@ pub(crate) struct BusData {
     /// stops carrying events has to be visited once more to finish them, or the
     /// last thing a route ever did is leave a synth sounding.
     pub(crate) sounding: bool,
+    /// Frames of chain tail still owed, counted down by [`Processor::mix_buses`]
+    /// and armed by `refresh_feeds` where the bus stops carrying audio. A bus
+    /// with a reverb or a delay on it goes on being mixed for exactly as long
+    /// as that chain has something left to emit, because unrouting the last
+    /// source is asking for the tail to ring out and not for it to be cut.
+    ///
+    /// [`Processor::mix_buses`]: super::Processor::mix_buses
+    pub(crate) tail: usize,
 }
 
 impl BusData {

@@ -5456,3 +5456,246 @@ fn muting_the_channel_stops_what_the_instrument_plays() {
         "a strike on a muted channel reached the far end"
     );
 }
+
+/// The loudest sample in a block.
+fn peak(block: &[f32]) -> f32 {
+    block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()))
+}
+
+/// **A bus is walked for as long as its chain still has something to put out,
+/// which is not the same question as what it carries.** The two were one value
+/// until an idle audio bus stopped answering `true`, and the difference is
+/// audible: unrouting the last source from a bus with a reverb on it cut the
+/// tail dead in the middle of a cycle instead of letting it ring out.
+///
+/// The greying rule is the thing that must not move here. Nothing reaches the
+/// bus any more, so it carries nothing and its strip is right to grey; what
+/// changes is only which buses the audio pass visits, and it visits this one
+/// for exactly the length of the tail the chain declared.
+#[test]
+fn a_reverb_tail_outlives_the_route_that_fed_it() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .rate(48_000)
+        .duration(64)
+        .input(Kind::Stereo)
+        .bus(Kind::Stereo)
+        .output(Kind::Stereo)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.attach_builtin(
+        Target::Bus(0),
+        PluginKind::Reverb,
+        plugin_settings(&[("mix", 100.0), ("predelay", 0.0), ("decay", 100.0)]),
+        Vec::new(),
+    );
+
+    rig.feed(0, &[1.0; 64]);
+    settle(&mut rig);
+
+    assert!(
+        rig.mixer.buses[0].carries.audio,
+        "a bus with a source routed into it was read as empty"
+    );
+
+    rig.unroute(0, 0);
+
+    // A hundred milliseconds of RT60 at 48 kHz, and no predelay in front of it.
+    const TAIL: usize = 4_800;
+
+    assert!(
+        !rig.mixer.buses[0].carries.audio,
+        "unrouting the last source left the bus carrying audio, so the strip \
+         would no longer grey"
+    );
+
+    assert_eq!(
+        rig.mixer.buses[0].tail, TAIL,
+        "the reverb's decay was not what armed the pass"
+    );
+
+    rig.mark_bus(0);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.bus_walked(0),
+        "the audio pass left the bus the cycle its last route went"
+    );
+
+    let first = peak(rig.published(0, 0));
+
+    assert!(
+        first > 0.0,
+        "the tail was cut the moment the route went: nothing was published"
+    );
+
+    // One cycle is already spent, and the last one with anything left owed is
+    // the one that takes the count to zero.
+    let cycles = TAIL / 64;
+
+    for cycle in 1..cycles {
+        rig.mark_bus(0);
+        rig.cycle().expect("cycle");
+
+        assert!(
+            rig.bus_walked(0),
+            "the pass stopped visiting the bus at cycle {cycle}, with tail left"
+        );
+
+        assert!(
+            !rig.mixer.buses[0].carries.audio,
+            "a bus ringing out started carrying audio again, so its strip \
+             would un-grey while nothing reaches it"
+        );
+    }
+
+    assert_eq!(
+        rig.mixer.buses[0].tail, 0,
+        "the tail did not run out when the reverb's decay did"
+    );
+
+    rig.mark_bus(0);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        !rig.bus_walked(0),
+        "the bus went on being mixed after its tail had decayed"
+    );
+}
+
+/// **A chain with nothing to emit stops being walked at once**, which is the
+/// half of this the gate exists for. `Chain::is_active` is true for any enabled
+/// slot, so gating on that would keep every bus with an equalizer on it mixed
+/// for ever; an equalizer handed silence puts out silence, so it declares no
+/// tail and the pass leaves the moment the route does.
+#[test]
+fn a_bus_that_only_shapes_what_it_is_given_is_left_at_once() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .rate(48_000)
+        .duration(64)
+        .input(Kind::Stereo)
+        .bus(Kind::Stereo)
+        .output(Kind::Stereo)
+        .route(0, 0)
+        .send(0, 0)
+        .builtin(Target::Bus(0), Insertion::PreFader, PluginKind::Eq)
+        .build();
+
+    rig.feed(0, &[1.0; 64]);
+    settle(&mut rig);
+
+    rig.unroute(0, 0);
+
+    assert!(
+        !rig.mixer.buses[0].carries.audio,
+        "unrouting the last source left the bus carrying audio, so the strip \
+         would no longer grey"
+    );
+
+    assert_eq!(
+        rig.mixer.buses[0].tail, 0,
+        "an equalizer was given a tail to ring out"
+    );
+
+    rig.mark_bus(0);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        !rig.bus_walked(0),
+        "a bus with nothing left to emit was mixed anyway"
+    );
+}
+
+/// **Which plugins hold audio, and how long for.** A tail is what keeps a bus
+/// mixed after it has stopped carrying, so a plugin that claims one it does not
+/// have is a bus walked for nothing and a plugin that hides one is a tail cut
+/// short. Only the three built on delay lines have anything to hand back, and
+/// an aligner set to no offset holds nothing, which is why it is asked with one.
+///
+/// **The shifter is the one that is not answered.** `Pitch` holds a window of
+/// audio in its own delay line, so its honest tail is tens of milliseconds; its
+/// `reconfigure` is not handed the sample rate, so it cannot work that out
+/// where the others do. Recorded in `TODO.md` rather than guessed at.
+#[test]
+fn only_a_delay_line_holds_audio_worth_ringing_out() {
+    use api::PluginKind;
+
+    for &kind in PluginKind::ALL {
+        let (settings, holds) = match kind {
+            PluginKind::Reverb => (plugin_settings(&[("decay", 1_000.0)]), true),
+            PluginKind::Delay => (plugin_settings(&[("time", 500.0)]), true),
+            PluginKind::Align => (plugin_settings(&[("delay", 100.0)]), true),
+            PluginKind::Eq
+            | PluginKind::Compressor
+            | PluginKind::Expander
+            | PluginKind::Generator
+            | PluginKind::Limiter
+            | PluginKind::Voice
+            | PluginKind::Pitch => (Default::default(), false),
+        };
+
+        let mut rig = Rig::builder()
+            .rate(48_000)
+            .duration(64)
+            .bus(Kind::Stereo)
+            .build();
+
+        rig.attach_builtin(Target::Bus(0), kind, settings, Vec::new());
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.mixer.buses[0].inserts.tail() > 0,
+            holds,
+            "{kind:?} disagrees with what it can still put out"
+        );
+    }
+}
+
+/// **A tail is armed on the fall and nowhere else.** Re-arming it every time
+/// `refresh_feeds` runs would keep a bus with a reverb on it mixed for ever,
+/// which is the whole cost the gate exists to avoid.
+#[test]
+fn a_tail_is_not_re_armed_while_it_is_running() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .rate(48_000)
+        .duration(64)
+        .input(Kind::Stereo)
+        .bus(Kind::Stereo)
+        .output(Kind::Stereo)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.attach_builtin(
+        Target::Bus(0),
+        PluginKind::Reverb,
+        plugin_settings(&[("mix", 100.0), ("predelay", 0.0), ("decay", 100.0)]),
+        Vec::new(),
+    );
+
+    rig.feed(0, &[1.0; 64]);
+    settle(&mut rig);
+    rig.unroute(0, 0);
+
+    for _ in 0..10 {
+        rig.cycle().expect("cycle");
+    }
+
+    let left = rig.mixer.buses[0].tail;
+
+    assert!(left < 4_800, "the tail did not advance at all");
+
+    rig.mixer.refresh_feeds();
+
+    assert_eq!(
+        rig.mixer.buses[0].tail, left,
+        "a pass over an idle bus wound its tail back up"
+    );
+}

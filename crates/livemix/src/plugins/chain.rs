@@ -411,6 +411,20 @@ impl Chain {
             .any(|slot| slot.enabled && dsp::descriptor(slot.kind).produces_audio())
     }
 
+    /// How many frames this chain can still put out once nothing is reaching
+    /// it: the tails of its enabled plugins, summed because a reverb feeding a
+    /// delay is heard through both. Zero for a chain of things that only shape
+    /// what they are handed, which is what stops the audio pass walking an
+    /// equalizer for ever. `enabled` rather than `engaged` for the reason
+    /// [`Chain::produces_audio`] gives.
+    #[inline]
+    pub(crate) fn tail(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| slot.enabled)
+            .fold(0, |total, slot| total.saturating_add(slot.plugin.tail()))
+    }
+
     /// Every link this chain's plugins are keyed by.
     #[inline]
     pub(crate) fn key_sources(&self) -> impl Iterator<Item = KeySource> + '_ {
@@ -845,6 +859,13 @@ impl Inserts {
     #[inline]
     pub(crate) fn produces_audio(&self) -> bool {
         self.pre.produces_audio() || self.post.produces_audio()
+    }
+
+    /// How many frames either chain can still put out once nothing is reaching
+    /// the host. See [`Chain::tail`].
+    #[inline]
+    pub(crate) fn tail(&self) -> usize {
+        self.pre.tail().saturating_add(self.post.tail())
     }
 
     /// Every link either chain's plugins are keyed by.

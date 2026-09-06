@@ -2933,6 +2933,31 @@ the bus was *made* as and a hint for the surface.
 both is visited by both. A bus that carries neither costs each pass what an idle
 bus always cost.
 
+**But what a bus carries and which buses the audio pass walks are two questions,
+and they part company on a tail.** Unrouting the last source from a bus with a
+reverb on it leaves a bus nothing reaches - so it carries nothing and its strip
+is right to grey - and seconds of audio still to come out of its chain. Gating
+the pass on `carries.audio` alone cut that dead mid-cycle; gating it on
+`Chain::is_active` instead would have kept every bus with an equalizer on it
+walked for ever, which is the cost the gate exists to avoid. So a plugin
+declares a *tail*: how many frames it can still put out once its input goes
+silent, worked out in `reconfigure` from the parameters that set it and zero for
+anything that only shapes what it is handed. `Chain::tail` sums the enabled
+slots, `refresh_feeds` arms `BusData::tail` from it **on the fall of
+`carries.audio` and nowhere else** - re-arming it while it runs is the forever
+case by another road - and `mix_buses` counts it down by the cycle. The audio
+thread reads a `usize`; the question that needed the parameters was answered on
+the control plane. `merge_buses` has had the same shape for notes since before
+this, in `BusData::sounding`.
+
+**Only the three plugins built on delay lines answer.** A reverb its predelay
+plus its RT60, an echo its time times the repeats left before one is inaudible,
+an aligner its offset; an equalizer, a compressor, a limiter and the rest hand
+back silence when they are handed silence and declare nothing.
+`only_a_delay_line_holds_audio_worth_ringing_out` matches on the kind, so a new
+plugin has to say which it is. `Pitch` is the exception and it is deliberate -
+see *Carrying MIDI everywhere* in `TODO.md`.
+
 **And `Carries` is published.** It rides on `BusUpdatedEvent`. `refresh_feeds`
 writes down the buses whose answer *moved* and `audio::control::publish_carries`
 hands them over between cycles - from `settle`, and from the PipeWire loop,

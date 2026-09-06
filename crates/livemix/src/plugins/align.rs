@@ -10,12 +10,14 @@ use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
 
 pub(super) struct Align {
     lines: [Delay; MAX_CHANNELS],
+    tail: usize,
 }
 
 impl Default for Align {
     fn default() -> Self {
         Self {
             lines: std::array::from_fn(|_| Delay::new(memory_for(param::MAX_DELAY_MS))),
+            tail: 0,
         }
     }
 }
@@ -24,9 +26,12 @@ impl Plugin for Align {
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let ms = setting(PluginKind::Align, settings, param::DELAY);
 
+        self.tail = 0;
+
         for line in &mut self.lines {
             let samples = delay_samples(ms, ctx.rate, line.longest());
 
+            self.tail = self.tail.max(samples);
             line.retarget(samples, ctx.rate);
         }
     }
@@ -58,6 +63,10 @@ impl Plugin for Align {
         for line in &mut self.lines {
             line.clear();
         }
+    }
+
+    fn tail(&self) -> usize {
+        self.tail
     }
 }
 

@@ -139,29 +139,15 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   outside that brief. Whoever takes it answers for views stored under the old
   shape.
 
-- [ ] **Dropping the idle fallback also changed the audio pass, and that is a
-  reverb tail.** Left by `bb82db14`, named by the worker rather than guessed at.
-
-  `mix_buses` skips a bus when `!bus.carries.audio`. That gate is not new; what
-  is new is that an idle audio bus now answers `false` where the fallback used
-  to make it answer `true`, so **unrouting the last source from a bus with a
-  reverb or a delay in its chain cuts the tail instead of letting it ring out**.
-  Nothing tested this before and nothing tests it now.
-
-  **The one-line fix is wrong**: `Chain::is_active` is true for any enabled
-  slot, so gating on it would keep every bus with an EQ on it walked for ever,
-  which is the cost the gate exists to avoid. What is wanted is a chain saying
-  whether it still has something to *emit* - a tail that has not decayed - which
-  is a question the plugins do not currently answer.
-
-  **Dispatched 2026-09-06 on `a-tail-outlives-its-source`**, with the emit-aware
-  chain as the recommendation and a bounded settling window named as an
-  acceptable second best. **The greying rule does not change** - only the gate on
-  the audio pass does.
-
-  **Worth separating in your head**: the user asked for a rule about what a
-  strip *greys*. That the same value also decides which buses the audio pass
-  walks is livemix's own coupling, and this is where it bites.
+- [ ] **`Pitch` declares no tail, and it holds one.** Left by
+  `a-tail-outlives-its-source`, which gave every other plugin built on a delay
+  line an honest answer: a reverb its predelay plus its RT60, an echo its time
+  times the repeats left before one is inaudible, an aligner its offset. The
+  shifter holds a window of audio, so its honest tail is tens of milliseconds -
+  but its `reconfigure` is not handed the sample rate the others work theirs
+  out from, and widening that signature was outside the brief. **Worth doing if
+  a shifted bus is ever heard to click when its route goes**, which is the
+  symptom it would make.
 
 - [ ] **A DCA's carries is summed on the surface, not published by the desk.**
   `dca_carries` in `strip.rs` unions the published `carries` of a DCA's targets.

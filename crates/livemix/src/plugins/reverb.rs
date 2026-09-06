@@ -10,6 +10,7 @@ use crate::audio_math as math;
 use super::delay_line::{Delay, delay_samples, memory_for, pole};
 use super::{
     Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, setting,
+    tail_frames,
 };
 
 const _: () = assert!(
@@ -119,6 +120,7 @@ pub(super) struct Reverb {
     cut: [f32; LINES],
     dry: [Vec<f32>; MAX_CHANNELS],
     wet: [Vec<f32>; MAX_CHANNELS],
+    tail: usize,
 }
 
 impl Default for Reverb {
@@ -134,6 +136,7 @@ impl Default for Reverb {
             cut: [0.0; LINES],
             dry: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
             wet: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
+            tail: 0,
         }
     }
 }
@@ -222,6 +225,10 @@ impl Plugin for Reverb {
         let rate = ctx.rate;
         let size = MIN_SIZE + (1.0 - MIN_SIZE) * (get(param::SIZE) * 0.01);
         let decay = get(param::DECAY) * 0.001;
+
+        // Decay is an RT60, so it is the tail; predelay is how long the input
+        // takes to reach the network in the first place.
+        self.tail = tail_frames(get(param::PREDELAY) * 0.001 + decay, rate);
 
         let line: [usize; LINES] = std::array::from_fn(|index| {
             delay_samples(LINE_MS[index] * size, rate, self.lines[index].longest()).max(1)
@@ -367,6 +374,10 @@ impl Plugin for Reverb {
 
         self.damped = [0.0; LINES];
         self.cut = [0.0; LINES];
+    }
+
+    fn tail(&self) -> usize {
+        self.tail
     }
 }
 

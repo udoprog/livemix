@@ -90,6 +90,21 @@ pub(crate) fn setting_bool(
     }
 }
 
+/// How many frames a plugin's tail is, from a duration in seconds. Saturating
+/// rather than checked: both ends come off descriptors that bound them, and a
+/// rate or a duration that is not a number is worth no tail rather than a
+/// wrapped one.
+#[inline]
+pub(crate) fn tail_frames(seconds: f32, rate: f32) -> usize {
+    let frames = seconds * rate;
+
+    if !frames.is_finite() || frames <= 0.0 {
+        return 0;
+    }
+
+    frames as usize
+}
+
 /// `a` at nothing, `b` at everything.
 #[inline]
 pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -570,6 +585,16 @@ pub(crate) trait Plugin: Send {
     /// Forget history, filter memory, envelopes, so the plugin starts from
     /// silence.
     fn reset(&mut self);
+
+    /// How many frames this plugin can still put out after its input goes
+    /// silent, at the settings it was last reconfigured with. A reverb answers
+    /// its RT60, a delay line its length; everything that only shapes what it
+    /// is handed answers nothing, which is why this defaults to zero rather
+    /// than being asked of each one. What reads it is `Chain::tail`, which is
+    /// what keeps a bus mixed after it has stopped carrying.
+    fn tail(&self) -> usize {
+        0
+    }
 }
 
 /// Instantiate a builtin plugin.

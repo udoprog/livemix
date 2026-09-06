@@ -1446,7 +1446,60 @@ impl Rig {
     pub fn walked(&self, index: usize) -> bool {
         self.mixer.outputs[self.outputs[index].slot].ready
     }
+
+    /// **Take a source off a bus**, as clearing the cell in the routing window
+    /// does: the link is switched off and the bus's sparse route lists are
+    /// rebuilt, which is `audio::control::attach_bus_input` handed a route that
+    /// is no longer enabled, and then what everything carries is worked out
+    /// again as the pass after it does.
+    pub fn unroute(&mut self, input: usize, bus: usize) {
+        let slot = self.inputs[input].slot;
+
+        {
+            let d = &mut self.mixer.buses[bus];
+
+            if let Some(link) = d.inputs.get_mut(slot) {
+                link.enabled = false;
+            }
+
+            d.rebuild_routes();
+        }
+
+        self.mixer.refresh_feeds();
+    }
+
+    /// **Leave a mark in a bus's mix so the next cycle can be asked whether it
+    /// went there at all.** `BusData::mix` zeroes the scratch before it sums
+    /// anything, so a mark that survives a cycle is a bus the audio pass
+    /// skipped. Nothing a meter or an output port publishes can answer this:
+    /// a bus that was walked with nothing reaching it and a bus that was not
+    /// walked both put out silence.
+    pub fn mark_bus(&mut self, bus: usize) {
+        let duration = self.mixer.duration;
+        let d = &mut self.mixer.buses[bus];
+        let channels = d.kind.channels();
+
+        d.scratch.begin(channels, duration);
+
+        for c in d.scratch.channels.iter_mut().take(channels) {
+            c.fill(MARK);
+        }
+    }
+
+    /// Whether the last cycle mixed a bus, as [`Rig::mark_bus`] set it up to
+    /// answer.
+    pub fn bus_walked(&self, bus: usize) -> bool {
+        let d = &self.mixer.buses[bus];
+
+        (0..d.scratch.len)
+            .filter_map(|c| d.scratch.get(c))
+            .any(|block| block.iter().any(|&sample| sample != MARK))
+    }
 }
+
+/// What [`Rig::mark_bus`] writes: a level no mix arrives at, so finding it
+/// again is finding the cycle's own mark rather than a sample.
+const MARK: f32 = -7_777.0;
 
 /// Describes a topology to build a [`Rig`] from.
 pub struct Builder {
@@ -2020,6 +2073,7 @@ fn attach_bus(
             events: Events::default(),
             notes: Vec::new(),
             sounding: false,
+            tail: 0,
         });
     }
 
