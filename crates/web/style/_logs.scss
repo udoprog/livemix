@@ -37,8 +37,8 @@
 }
 
 .log-line {
-    display: grid;
-    grid-template-columns: auto auto auto minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: $padding-xs $padding;
     padding: $padding-xs $padding-sm;
@@ -84,10 +84,13 @@
 
 .log-target {
     color: $hint-color;
-    white-space: nowrap;
+
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .log-message {
+    flex: 1 1 14em;
     min-width: 0;
     overflow-wrap: anywhere;
 }

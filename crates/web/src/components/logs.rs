@@ -302,11 +302,6 @@ impl Component for Logs {
                     {self.folder(ctx)}
                 </div>
 
-                <Note
-                    test="logs-hint"
-                    text={self.l10n.text("logs-hint")}
-                    detail={self.l10n.text("logs-hint-detail")}
-                />
                 {cost}
                 {missed}
                 <span class="form-hint" data-test="logs-count">{count}</span>

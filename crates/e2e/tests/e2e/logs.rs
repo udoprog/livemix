@@ -20,6 +20,9 @@ const LOGS_SEARCH_RESET: &str = "[data-test='logs-search-reset']";
 const LOGS_LEVEL: &str = "[data-test='logs-level']";
 const LOGS_EMPTY: &str = "[data-test='logs-empty']";
 
+/// The list itself, for weighing what it can show against what it is holding.
+const LOGS_LIST: &str = "[data-test='logs-list']";
+
 /// The rows of the level menu these tests reach for, and the note that appears
 /// under it once the level is one the audio thread pays for.
 const LEVEL_INFO: &str = "[data-choice='info']";
@@ -203,6 +206,65 @@ pub async fn a_search_is_taken_back_by_the_button_beside_it(
             Ok(shown.iter().any(|line| line.contains(MARKER)))
         })
         .await?;
+
+    Ok(())
+}
+
+/// A message with nowhere near enough room left for it on the row, written by a
+/// part whose name is long enough to leave it none: the two together are what a
+/// narrow window actually gets, and either alone lets the row off lightly.
+const LONG_MESSAGE: &str = "a line long enough that no window this narrow can \
+     hold it on one row, ending in /a/single/unbroken/path/with/nowhere/\
+     obvious/to/break/it";
+const LONG_TARGET: &str = "livemix::e2e_log_wrap::a_part_with_a_long_name";
+
+/// **A line too long for the width it is given wraps onto the next row**, which
+/// is the only way a narrow window can show one whole: the timestamp, the level
+/// and the part that wrote it each have a width of their own to keep, and what
+/// is left over is the message's.
+#[tracing::instrument(skip_all)]
+pub async fn a_long_line_wraps_rather_than_running_off_the_side(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const MARKER: &str = "e2e-log-wrap";
+
+    const NARROW: (u32, u32) = (400, 700);
+
+    driver.set_window_size(NARROW.0, NARROW.1).await?;
+
+    open_logs(driver, MARKER).await?;
+    driver.wait_count(LOGS_EMPTY, 1).await?;
+
+    tracing::info!("{MARKER} short");
+    wait_lines(driver, &["short"]).await?;
+
+    let lines = driver.find_all(By::Css(INFO_LINE)).await?;
+    let short = lines[0].prop("offsetHeight").await?.parse::<f64>()?;
+
+    tracing::info!(target: LONG_TARGET, "{MARKER} {LONG_MESSAGE}");
+    wait_lines(driver, &["short", "unbroken"]).await?;
+
+    driver.snapshot("logs-long-line").await?;
+
+    let lines = driver.find_all(By::Css(INFO_LINE)).await?;
+    let long = lines[1].prop("offsetHeight").await?.parse::<f64>()?;
+
+    ensure!(
+        long > short,
+        "the long line is {long}px and the short one {short}px, so it is being \
+         cut off rather than wrapped"
+    );
+
+    let list = driver.find_one_by(LOGS_LIST).await?;
+    let drawn = list.prop("clientWidth").await?.parse::<f64>()?;
+    let whole = list.prop("scrollWidth").await?.parse::<f64>()?;
+
+    ensure!(
+        whole <= drawn + 1.0,
+        "the list is {drawn}px wide and holds {whole}px of line, so the long \
+         one is running off the side instead of wrapping"
+    );
 
     Ok(())
 }

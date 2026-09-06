@@ -404,6 +404,7 @@ e2e::harness! {
         a_line_logged_while_the_window_is_open_arrives_in_it,
         the_level_reaches_the_server_and_is_remembered,
         a_search_is_taken_back_by_the_button_beside_it,
+        a_long_line_wraps_rather_than_running_off_the_side,
     },
     meters::{
         a_midi_channel_is_metered_as_midi_and_an_audio_one_is_not,

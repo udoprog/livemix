@@ -1845,8 +1845,6 @@ expander-close = Put the detail away
 
 ## Server log (logs.rs)
 
-logs-hint = What the server has been saying about itself, as it says it.
-logs-hint-detail = The last few hundred lines of the run in progress; the whole of it, and the runs before it, are in the files.
 logs-empty = Nothing at this level, and nothing matching the search.
 logs-count = Showing { $shown } of { $kept } lines
 logs-missed = { $missed } earlier lines are no longer kept here. They are in the files.
