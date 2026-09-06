@@ -312,6 +312,14 @@ messages precede the burst and newer admitted strikes follow it. A stalled
 endpoint keeps its pending panic; a removed or recreated endpoint does not,
 even if it reuses the same strip or transport slot.
 
+Internal synths receive panic directly, including bypassed slots on idle buses.
+Putting emergency stop in the ordinary MIDI merge would let a full buffer delay
+it and would duplicate synthetic controllers in captures and external outputs.
+The synth stops immediately, without waiting for its release envelope; other
+effects keep their tails and transport keeps running. Clear the bus's old note
+tracking before the next merge, so a new strike in that cycle still owns its
+eventual release.
+
 ### DCAs
 
 A DCA is a fader carrying no signal, only the strips assigned to it: its gain

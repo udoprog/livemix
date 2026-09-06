@@ -8,7 +8,9 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** make panic reach internal synths.
+- **channel_backend — priority 1:** investigate oversized disk-playback frame
+  groups, add a deterministic regression, and propose bounded recovery before
+  changing overload behavior.
   Solo redesign is waiting for
   clarification: the user now wants a
   separate bus summing soloed signals, with normal internal processing retained
@@ -61,9 +63,6 @@ its partial-batch handling is not complete.
   release retry is fixed, but removal currently destroys the output before
   another cycle can deliver its offs. This needs bridge lifetime/ordering work
   on both platforms; never pay the debt to a replacement port.
-- [ ] **Make explicit MIDI panic reach internal synths.** The current panic
-  sends controllers to external MIDI outputs and clears trackers, but does not
-  inject those messages into bus synths. Keep this separate from output retry.
 - [ ] **Refresh carries after output format negotiation.**
   `Processor::set_format(Input, ...)` refreshes feeds; the output branch waits
   for a later settle. Windows rebind covers only one caller.
