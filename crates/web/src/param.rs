@@ -60,6 +60,20 @@ pub(crate) fn from_slider(param: &ParamDesc, position: f64) -> f32 {
     value as f32
 }
 
+/// A value rounded to the decimals the branch under a boundary prints it with.
+///
+/// **A scale boundary is decided on the number that will be printed, not on the
+/// one being held.** `999.6` is below 1000 and prints as `1000 Hz` at zero
+/// decimals; that reads back as 1000, which is not below 1000 and reprints as
+/// `1.00 kHz`. A drag that lands in the window flickers between two spellings of
+/// one value across a single edit. Rounding first puts a value on the side of
+/// the boundary its own text lands on, so the second printing agrees with the
+/// first. `a_scale_boundary_prints_what_it_reads_back_as` walks all four seams.
+fn rounded(value: f32, decimals: i32) -> f32 {
+    let scale = 10f32.powi(decimals);
+    (value * scale).round() / scale
+}
+
 /// A parameter's value, as it should read on screen.
 pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
     match param.unit {
@@ -70,19 +84,19 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
             .copied()
             .unwrap_or("-")
             .to_owned(),
-        Unit::Hz if value >= 1000.0 => format!("{:.2} kHz", value / 1000.0),
+        Unit::Hz if rounded(value, 0) >= 1000.0 => format!("{:.2} kHz", value / 1000.0),
         Unit::Hz => format!("{value:.0} Hz"),
-        Unit::Ratio if value >= dsp::INFINITE_RATIO => "∞:1".to_owned(),
+        Unit::Ratio if rounded(value, 1) >= dsp::INFINITE_RATIO => "∞:1".to_owned(),
         Unit::Ratio => format!("{value:.1}:1"),
-        Unit::Ms if value < 10.0 => format!("{value:.1} ms"),
+        Unit::Ms if rounded(value, 1) < 10.0 => format!("{value:.1} ms"),
         Unit::Ms => format!("{value:.0} ms"),
         Unit::Q => format!("Q {value:.2}"),
         Unit::Percent => format!("{value:.0} %"),
         // Signed, because which way the shift goes is the whole of what this
         // control says and a bare 0 reads as unset rather than as unshifted.
         Unit::Cents => format!("{value:+.0} cents"),
-        Unit::Db if value <= dsp::SILENCE_DB => "-∞ dB".to_owned(),
-        Unit::Db if value >= -dsp::SILENCE_DB => "∞ dB".to_owned(),
+        Unit::Db if rounded(value, 1) <= dsp::SILENCE_DB => "-∞ dB".to_owned(),
+        Unit::Db if rounded(value, 1) >= -dsp::SILENCE_DB => "∞ dB".to_owned(),
         Unit::Db => format!("{value:.1} dB"),
     }
 }
@@ -519,6 +533,63 @@ mod tests {
 
         assert_eq!(parse_setting(&choice, "rms"), None);
         assert_eq!(parse_setting(&choice, "1"), None);
+    }
+
+    /// **A reading has to print as what it reads back as**, at every value and
+    /// not only at the ones a shipped parameter samples. Where a unit changes
+    /// scale it prints one side of the boundary rounded, and a value close
+    /// enough underneath prints as the boundary itself: `999.6` printed
+    /// `1000 Hz`, which read back as 1000 and reprinted as `1.00 kHz`. Nothing
+    /// ships a parameter that lands there, so the sweep above stayed green
+    /// while a drag through the window made the readout flicker between two
+    /// spellings across one edit.
+    ///
+    /// Walked rather than sampled, because the fault is only ever in the last
+    /// fraction below a seam.
+    #[test]
+    fn a_scale_boundary_prints_what_it_reads_back_as() {
+        fn desc(unit: Unit) -> ParamDesc {
+            ParamDesc {
+                key: "seam",
+                range: dsp::Range::Real {
+                    min: f32::MIN,
+                    max: f32::MAX,
+                    default: 0.0,
+                },
+                unit,
+            }
+        }
+
+        // Every seam in `format_value`, walked from a little under to a little
+        // over in steps finer than the coarsest side prints.
+        let seams = [
+            (Unit::Hz, 1000.0f32, 0.01f32),
+            (Unit::Ms, 10.0, 0.001),
+            (Unit::Ratio, dsp::INFINITE_RATIO, 0.001),
+            (Unit::Db, dsp::SILENCE_DB, 0.001),
+            (Unit::Db, -dsp::SILENCE_DB, 0.001),
+        ];
+
+        for (unit, boundary, step) in seams {
+            let p = desc(unit);
+
+            for n in -200..=200 {
+                let value = boundary + n as f32 * step;
+
+                let printed = format_value(&p, value);
+
+                let back = super::parse_unit(unit, &printed).unwrap_or_else(|| {
+                    panic!("{unit:?} printed {printed:?}, which reads as nothing")
+                });
+
+                assert_eq!(
+                    format_value(&p, back),
+                    printed,
+                    "{unit:?} at {value} printed {printed:?}, which read back as \
+                     {back} and reprinted differently"
+                );
+            }
+        }
     }
 
     /// The punctuation a key is stored with is what makes the label, so a key
