@@ -405,10 +405,10 @@ mod tests {
     }
 
     /// **A locale livemix has no flag for draws the UN flag**, rather than an
-    /// `<flag>` with nothing behind it. livemix vendors the flags its defined
-    /// languages resolve to, so this is what a locale added since the last
-    /// `download-icons` looks like — and it is invisible when it regresses,
-    /// which is why it is pinned here.
+    /// `<flag>` with nothing behind it. Sync follows the language-to-country
+    /// mapping, so an unmapped regional country can remain unvendored even
+    /// after a refresh. Shipped locales must not silently rely on that fallback.
+    /// Missing flag backgrounds are otherwise silent, so both cases are pinned.
     #[test]
     fn an_unvendored_flag_falls_back_to_the_united_nations() {
         assert_eq!(Locale::EN_US.flag(), "US");

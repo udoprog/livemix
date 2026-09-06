@@ -166,8 +166,8 @@ struct FlagRow {
 /// fallback drawn for a language it points nowhere.
 ///
 /// **Derived rather than listed**, and that is the point of it. The mapping is what gives a
-/// `Language` its flag, so a language added to `Locale::ALL` later already has its row here and
-/// the next sync fetches its flag without anybody noticing it was needed.
+/// `Language` its default flag. A locale's explicit country may differ, and is included
+/// only if some row of this mapping names it; this does not scan the shipped locale set.
 pub fn flag_codes(csv: &str, fallback: &str) -> Result<BTreeSet<String>> {
     let mut codes = BTreeSet::from([fallback.to_ascii_lowercase()]);
 

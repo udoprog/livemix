@@ -88,10 +88,11 @@ impl Locale {
     /// United Nations flag, which reads as "not this one yet" where an empty box
     /// reads as a hole in the toolbar.
     ///
-    /// **It is a temporal answer, not a glyph for "unknown country".** livemix
-    /// ships the flags its defined languages resolve to and nothing else, so a
-    /// locale drawing this one is a locale added since the vendored set was last
-    /// refreshed; `cargo run -p tools -- download-icons` fetches it.
+    /// The vendored set follows the language-to-country mapping, not every
+    /// country a locale may name. Refreshing it with `cargo run -p tools --
+    /// download-icons` adds newly mapped countries, but a regional locale whose
+    /// country is absent from that mapping still uses this fallback. Check the
+    /// flag when adding a shipped locale rather than assuming sync supplies it.
     pub const UNKNOWN_FLAG: &'static str = "UN";
 
     /// The flag to render for this locale: an ISO 3166-1 alpha-2 code such as
