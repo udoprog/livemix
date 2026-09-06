@@ -129,6 +129,23 @@ pub async fn a_meter_publishes_its_reading_to_the_page(
         );
     }
 
+    let peak_selector = "strip[data-target-type='port'] [data-test='peak']";
+    driver.wait_count(peak_selector, 1).await?;
+    let peak = driver.find_one_by(peak_selector).await?;
+    assert_eq!(peak.text().await?.trim(), "-∞");
+    let position = driver.find_one_by(STRIP_POSITION).await?;
+    assert_eq!(
+        driver.computed(&peak, "", "background-color").await?,
+        driver.computed(&position, "", "background-color").await?,
+        "silence uses the neutral reading plate, not a signal color"
+    );
+    driver
+        .wait_count(
+            &format!("{peak_selector}.under, {peak_selector}.warn, {peak_selector}.over"),
+            0,
+        )
+        .await?;
+
     Ok(())
 }
 

@@ -712,13 +712,15 @@ pub(crate) fn meter_stops(headroom: Headroom, silence: Silence) -> AttrValue {
 
 /// Which band a reading of `db` decibels falls in, as the class the stylesheet
 /// grounds it with.
-fn peak_band(db: f32, headroom: Headroom) -> &'static str {
-    if db >= PEAK_OVER_DB {
-        "over"
+fn peak_band(db: f32, headroom: Headroom) -> Option<&'static str> {
+    if db == f32::NEG_INFINITY || db.is_nan() {
+        None
+    } else if db >= PEAK_OVER_DB {
+        Some("over")
     } else if db >= headroom.db() {
-        "warn"
+        Some("warn")
     } else {
-        "under"
+        Some("under")
     }
 }
 
@@ -1204,14 +1206,16 @@ mod tests {
         for headroom in Headroom::ALL {
             let warn = headroom.db();
 
-            assert_eq!(peak_band(f32::NEG_INFINITY, headroom), "under");
-            assert_eq!(peak_band(warn - 0.1, headroom), "under");
+            assert_eq!(peak_band(f32::NEG_INFINITY, headroom), None);
+            assert_eq!(peak_band(f32::NAN, headroom), None);
+            assert_eq!(peak_band(warn - 0.1, headroom), Some("under"));
 
-            assert_eq!(peak_band(warn, headroom), "warn");
-            assert_eq!(peak_band(PEAK_OVER_DB - 0.1, headroom), "warn");
+            assert_eq!(peak_band(warn, headroom), Some("warn"));
+            assert_eq!(peak_band(PEAK_OVER_DB - 0.1, headroom), Some("warn"));
 
-            assert_eq!(peak_band(PEAK_OVER_DB, headroom), "over");
-            assert_eq!(peak_band(6.0, headroom), "over");
+            assert_eq!(peak_band(PEAK_OVER_DB, headroom), Some("over"));
+            assert_eq!(peak_band(6.0, headroom), Some("over"));
+            assert_eq!(peak_band(f32::INFINITY, headroom), Some("over"));
         }
     }
 
