@@ -69,6 +69,9 @@ $block-lit-color: var(--block-lit-color);
 $fader-cap-color: var(--fader-cap-color);
 
 $meter-unlit-color: var(--meter-unlit-color);
+$meter-under-color: var(--meter-under-color);
+$meter-warn-color: var(--meter-warn-color);
+$meter-over-color: var(--meter-over-color);
 
 $scrim-color: var(--scrim-color);
 $shadow-color: var(--shadow-color);
@@ -146,9 +149,6 @@ $meter-marker-width: 2px;
 $meter-width: 4px;
 $meter-rung: 8px;
 $meter-pitch: 10px;
-$meter-under-color: #7aff61;
-$meter-warn-color: #ffbe74;
-$meter-over-color: #ff3030;
 $meter-midi-color: #ffe14a;
 
 $meter-midi-out-color: #f2603c;

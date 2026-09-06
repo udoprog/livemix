@@ -468,6 +468,7 @@ e2e::harness! {
         a_long_line_wraps_rather_than_running_off_the_side,
     },
     meters::{
+        fixed_meter_colors_survive_theme_changes,
         a_midi_channel_is_metered_as_midi_and_an_audio_one_is_not,
         a_midi_channel_is_metered_as_midi_in_the_matrix,
         a_meter_publishes_its_reading_to_the_page,

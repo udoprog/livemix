@@ -72,6 +72,73 @@ pub async fn a_midi_channel_is_metered_as_midi_and_an_audio_one_is_not(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn fixed_meter_colors_survive_theme_changes(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_both(driver).await?;
+    driver.wait_count(STRIP_AUDIO_BARS, 2).await?;
+    driver.wait_count(STRIP_MIDI_BARS, 1).await?;
+    driver.open_window("toolbar-settings").await?;
+    driver.choose("settings-tab", "layout").await?;
+    let mut previous = None;
+
+    for theme in ["light", "dark"] {
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+        let audio = driver.find_all(By::Css(STRIP_AUDIO_BARS)).await?;
+        for bar in audio {
+            for (name, hex) in [
+                ("under", "#7aff61"),
+                ("warn", "#ffbe74"),
+                ("over", "#ff3030"),
+            ] {
+                ensure!(
+                    driver
+                        .computed(&bar, "", &format!("--meter-{name}-color"))
+                        .await?
+                        .trim()
+                        == hex
+                );
+            }
+            let gradient = driver
+                .computed(&bar, "::before", "background-image")
+                .await?;
+            ensure!(gradient.contains("linear-gradient"));
+            for color in [
+                "rgb(122, 255, 97)",
+                "rgb(255, 190, 116)",
+                "rgb(255, 48, 48)",
+            ] {
+                ensure!(
+                    gradient.contains(color),
+                    "{theme}: missing {color} in {gradient}"
+                );
+            }
+            if let Some(previous) = previous.as_ref() {
+                ensure!(&gradient == previous, "theme changed the fixed meter ramp");
+            }
+            previous = Some(gradient);
+        }
+        let midi = driver.find_one_by(STRIP_MIDI_BARS).await?;
+        let gradient = driver
+            .computed(&midi, "::before", "background-image")
+            .await?;
+        ensure!(gradient.contains("rgb(255, 225, 74)"));
+        ensure!(
+            !gradient.contains("rgb(122, 255, 97)"),
+            "MIDI must keep its own band"
+        );
+    }
+    Ok(())
+}
+
 /// **The same channel is metered as MIDI in the routing matrix**, which is where
 /// it was not.
 #[tracing::instrument(skip_all)]
