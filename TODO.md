@@ -1017,138 +1017,39 @@ work under it means anything.
   it is real it costs every worktree agent the same discovery, and the fix is in
   the hook rather than in anybody's instructions.
 
-- **`crates/cli`'s server tests hang, and the loop is not ours.** Two of three,
-  intermittently, under load. Measured on the hung process: **400 CPU ticks in
-  four seconds, one core flat out** - a busy loop, not a deadlock, which is why
-  none of the timeouts tried ever fired. Every stack capture lands in
-  `musli_web::ws::Server::run`, in `Select::poll` or `handle_send`. livemix's own
-  half is clean: `result = server.run()` breaks, and every other arm waits on a
-  `Notify` or a one-second `Interval`.
+- **The `crates/cli` hang is closed: 0.4.9 fixes it and the harness agrees.**
+  Kept as a short record rather than pruned outright, because the *method* is
+  what cost the work and the next hang of this shape will want it.
 
-  Reproduce with `cargo test -p cli --test control -- --test-threads=3` in a loop
-  against a concurrent `cargo build --workspace --tests`; it hangs within about a
-  dozen iterations. Catch it with a watcher that dumps `eu-stack -p <pid>` once
-  the binary has been alive 35 seconds - `timeout` kills it first otherwise,
-  which is how the first two sightings were lost.
+  **What it was**: a peer disconnecting with a response still queued left
+  `Server::run` spinning - `poll_next` returned `Ready(None)` ahead of the send
+  arm, so `socket_send` was never set, `handle_send` could not drain `outbound`,
+  and the break wanted `outbound` empty. The close deadline could not end it
+  either, because the loop never yielded and so the timer driver never ran.
+  **The general lesson is worth more than the bug**: a wind-down that depends on
+  a timer cannot end a busy loop, because a non-yielding loop is exactly the
+  condition under which the runtime cannot deliver one.
 
-  **Four things tried and falsified**, which is most of the value: the shutdown
-  contract (fixed and kept at `8646fd83`; the hang survived it), `talk`'s
-  unbounded awaits (the timeouts never fired), starvation of the current-thread
-  runtime (multi-thread changed nothing), and the isolation change `d8686c5e` (a
-  full run with it in passed all three).
+  **Confirmed 2026-09-06, two ways.** The upstream source carries the fix - a
+  `socket_recv` flag that stops polling an ended stream, set false in the
+  `Recv(None)` arm before `begin_closing()`, with `ended_stream_drains_outbound`
+  as its regression test. And the harness was re-run against 0.4.9: **900
+  iterations at 12-way concurrency under sustained build load, zero hangs, the
+  slowest iteration 3 seconds.** On 0.4.8 the same harness found 4 hangs in 897,
+  so zero in 900 is about 1.8% likely if nothing had changed. `cargo test -p cli`
+  passes on its own.
 
-  **One defect of this shape is fixed upstream and livemix has that fix - and it
-  is not the one still biting.** Diagnosed from the
-  musli-web source 2026-09-06: `Select::poll` polls a `close_sleep`, and an
-  elapsed tokio `Sleep` is `Ready` on every later poll - so once the close
-  deadline passed, `Select` handed back `Output::Close` unconditionally and
-  `Server::run` spun queueing close frames it could never drain. That is exactly
-  the one-core signature above and exactly the two functions every stack capture
-  named. Upstream `9200731d5`, *Fix busy loop when the websocket close deadline
-  elapses*, routes wind-downs through `begin_closing` so the deadline is re-armed
-  and tears the connection down when one elapses while already closing. It is an
-  ancestor of the `Release musli-web 0.4.8` commit, and the vendored 0.4.8 in the
-  cargo registry carries it along with two regression tests,
-  `close_deadline_winds_down_once` and `close_deadline_while_closing_gives_up`.
-
-  **And it is still not our hang. Reproduced on 0.4.8 - the fixed version -
-  2026-09-06, so this is a *second* defect of the same class.** `664f3f0f` moved
-  the workspace from 0.4.6 to 0.4.8 on 2026-08-31, 51 minutes after the upstream
-  fix, and the 2026-09-02 sighting is therefore *after* the fix was already here.
-  The run settled which: **285 iterations at 12-way concurrency, 2 hangs**, both
-  on `the_desk_is_listed_and_a_strip_is_moved`, at 96.5% and 97.4% CPU, neither
-  recovering in 235s and 222s. All 16 `eu-stack` samples land in
-  `musli_web::ws::Server::run`, several directly in `handle_send`, and `strings`
-  on the hung binary returns `musli-web-0.4.8`.
-
-  **Sequential looping cannot find it, and a clean sequential run means nothing.**
-  `CLOSE_TIMEOUT` is 30 seconds and every iteration's process lives under one, so
-  30 sequential iterations exercise the deadline path zero times - the first round
-  was clean and was correctly thrown away. It needs real concurrency.
+  **The sweep is now `cargo test --workspace --exclude e2e`.** The `cli`
+  exclusion is retired. **`e2e` stays excluded and that is still a real gap** -
+  a green sweep says nothing about any browser test, which is how the knob's
+  fade regressed unnoticed on 2026-09-06. Run the named e2e tests for an area
+  after landing UI work, and say the sweep did not cover them.
 
   **Evidence, preserved outside `/tmp`**: `/home/me/livemix-cli-hang-2026-09-06/`
-  holds the three stack captures, both burst sample sets, both hung run logs, all
-  285 iterations, and the three harness scripts, so it is re-runnable. The
-  detector was validated against a planted spinner before any of it was trusted.
+  holds the 0.4.8 stack captures, sample sets, run logs and harness scripts. The
+  0.4.9 harness and its 900 iterations are alongside the session's own scratch
+  and are not preserved; the scripts in the evidence directory reproduce it.
 
-  **Root-caused by measurement, not by reading.** gdb on **four** hung
-  processes, all reading identically: `closing = true`, `socket_send = false`,
-  `socket_flush = true`, `out.len = 0`, **`outbound.len = 1`**. Four
-  reproductions in all - 2 in 285 iterations, 1 in 335, 1 in 277, every one at
-  12-way concurrency. Three things are true at once. The break
-  needs `out` *and* `outbound` empty, so it is unreachable. `handle_send` cannot
-  drain `outbound` because both its branches are gated on `socket_send`. And
-  `socket_send` is only ever set by `Output::Send`, which is unreachable because
-  `Select::poll` tests `socket.poll_next` first and an ended stream is
-  `Ready(None)` for ever - a breakpoint on the `begin_closing()` in that arm
-  (`ws.rs:1202`) hits back to back.
-
-  **Why `9200731d5`'s escape hatch never fires, which is the part worth keeping.**
-  That fix bounds a wind-down at `CLOSE_TIMEOUT` by tearing the connection down
-  when the deadline elapses. It relies on `close_sleep` firing, and it never
-  does, and that was read out of memory rather than argued: on the fourth
-  process `close_sleep` held a deadline of `80862.470482894` against a monotonic
-  clock of `80918.09` - **56 seconds in the past and still pending** - with
-  `driver: Handle::CurrentThread`, so no other thread could advance the wheel.
-  Because `Select` is `Ready` on every poll, `run`'s future never returns
-  `Pending`, the task poll never completes, and the timer driver never runs.
-  **The spin starves the timer that would end it**, so the fix's teardown is not
-  insufficient here - it is unreachable.
-
-  **The general lesson, and it is worth more than this bug**: a wind-down that
-  depends on a timer cannot end a busy loop, because a non-yielding loop is
-  exactly the condition under which the runtime cannot deliver one.
-
-  **The trigger is ordinary client behaviour**: the peer disconnects after its
-  request was handled but before the response reached the socket.
-
-  **The report is written** at `~/projects/repos/musli/musli-web-bug.md` and is
-  the user's to send. It is an **untracked** file in that checkout, as the
-  PipeWire one should be - so if it is ever lost, everything needed to write it
-  again is in this item and in the evidence directory. The item claimed twice
-  before that a report was drafted there when none had ever been written.
-
-  A duplicate was committed at `docs/musli-web-bug.md` on `cli-suite-comes-back`.
-  **It was merged anyway** on 2026-09-06 (`316be489`), against the decision here,
-  and was **removed as a forward edit** the same day once the two copies were
-  confirmed byte-identical - **which the user confirmed should stand**. The decision stands: livemix does not carry another
-  project's bug report, and two copies drift. If the branch is ever revived, the
-  file is what to leave behind.
-
-  **`0.4.9` is out and carries the fix; the workspace moved to it 2026-09-06 and
-  compiles.** The upstream source is unambiguous - `Select` gained a
-  `socket_recv` flag whose doc says *"a stream which has ended reports
-  `Ready(None)` on every poll and registers no waker, so it has to stop being
-  polled once it has ended or it masks every arm of `Select` behind it"*, the
-  `Output::Recv(None)` arm now sets `socket_recv = false` before
-  `begin_closing()` with the note *"or it masks the send and flush arms and
-  nothing can ever drain"*, and there is a regression test named
-  `ended_stream_drains_outbound`. That is this item's diagnosis, in their words.
-
-  **The workaround stays until the harness says otherwise**, and this is the
-  item's own rule rather than caution: `CLOSE_TIMEOUT` is 30 seconds and every
-  sequential iteration's process lives under one, so **a clean sequential run
-  proves nothing** - the first round was clean and was correctly thrown away.
-  What settles it is the 12-way concurrent harness in
-  `/home/me/livemix-cli-hang-2026-09-06/`, which found 4 hangs in 897 iterations
-  on 0.4.8. Run that against 0.4.9 when the machine is quiet, then drop
-  `--exclude cli` and prune this item. Until then it is unconfirmed, not fixed.
-
-  **Seen again 2026-09-02, and it has a cost the item did not name: the lead
-  cannot sweep while workers are working.** A `cargo test --workspace` run with
-  three workers building concurrently hung on
-  `cli::control::the_desk_is_listed_and_a_strip_is_moved`; `ps` showed the test
-  binary at **99.1% CPU for 15 minutes**, one core flat out, which is the same
-  busy loop measured before. It got six targets in and stopped. So the documented
-  "under load" condition is not an unlucky coincidence - **it is the normal state
-  of this team**, and the sweep that is supposed to verify a merge is the thing
-  that cannot run.
-
-  Until it is fixed upstream, the lead's sweep is
-  `cargo test --workspace --exclude cli --exclude e2e`, with `cli` run on its own
-  when the tree is quiet. Say so in the report rather than pretending the sweep
-  was clean: excluding a crate because it hangs is a gap in the verification, not
-  a tidy result.
 - **Report the PipeWire control-mixer defect upstream.** **Not drafted** - this
   item said it was written at
   `~/projects/repos/musli/pipewire-control-mixer-bug.md` and it never was;
