@@ -391,8 +391,8 @@ span.tracks-name {
     position: absolute;
     left: 0;
     right: 0;
-    bottom: -3px;
-    height: 7px;
+    bottom: -$padding * 0.5;
+    height: $padding;
     z-index: 4;
     cursor: ns-resize;
 }
@@ -412,7 +412,7 @@ span.tracks-name {
     top: 0;
     bottom: 0;
     right: 0;
-    width: 6px;
+    width: $padding;
     cursor: ew-resize;
 }
 
@@ -478,13 +478,13 @@ span.tracks-name {
     }
 }
 
-$take-band: 10px;
+$take-band: $padding-lg;
 
 .tracks-edge {
     position: absolute;
     top: $take-band;
     bottom: 0;
-    width: 6px;
+    width: $padding;
     z-index: 2;
     cursor: ew-resize;
 
@@ -574,7 +574,7 @@ $take-band: 10px;
     position: absolute;
     top: 0;
     bottom: 0;
-    width: 4px;
+    width: $padding-sm;
     cursor: ew-resize;
 }
 
@@ -735,7 +735,7 @@ $take-band: 10px;
     position: absolute;
     top: 0;
     bottom: 0;
-    min-width: 6px;
+    min-width: $padding;
     pointer-events: none;
     z-index: 2;
 
@@ -756,7 +756,7 @@ $take-band: 10px;
     .tracks-fade-grip {
         position: absolute;
         top: 0;
-        width: 8px;
+        width: $padding-lg;
         height: $take-band;
         background: $link-color;
         opacity: 0.5;
@@ -822,7 +822,7 @@ $take-band: 10px;
     top: 0;
     left: 50%;
     transform: translateX(-50%);
-    width: 8px;
+    width: $padding-lg;
     height: $take-band;
     background: $link-color;
     opacity: 0.5;
