@@ -4257,6 +4257,37 @@ Three rules that hold everywhere, not only where they were last applied:
   controller off its own in `controllers::add`, and the four channels a fresh
   desk ships with are seeds 0 to 3 (`config::CHANNELS`).
 
+## The routing bar's three runs, and the one that overlaps on purpose
+
+Each side of the bar carries three runs: **who made the end** (`RoutingOrigin` -
+internal or external), **what it carries** (`RoutingSignal`), and **what kind of
+thing it is** (`RoutingKind`). They are separate runs because they are separate
+questions, and a person reaches for them at different times.
+
+**`api::is_synthetic` is the whole of the first one's reading.** It lives beside
+`SYNTHETIC_BIT` and `REMOTE_BIT` in `api`, because the two constants partition
+one id space and the surface and the daemon must not spell that bit test twice;
+`network::remote` imports it rather than keeping its own.
+
+**Internal and external mean *livemix made this*, not *this is not hardware*.**
+Another program's softsynth is external alongside a USB keyboard. That line is a
+fact livemix sets when it publishes a node, where the other would be a guess off
+a port's properties - and a filter that guesses is a filter that is sometimes
+wrong about your own gear.
+
+**The overlap with the kind run is real, was left standing, and is drawn rather
+than hidden.** Every kind but *Devices* is livemix's own, so turning *external*
+off and turning *Devices* off narrow the same rows. Reconciling them would have
+meant narrowing only the device run, which contradicts the rule that the toggle
+narrows the whole side and would make *internal* mean one thing for a device and
+nothing at all for a bus. So the redundancy stays and the bar explains it: a kind
+switch that is lit with nothing left to draw greys and says
+`routing-origin-hidden`, the same treatment `routing-unreachable` already gives a
+column the rows can no longer reach. It keeps the answer the person set, so
+turning the origin back on brings back exactly what was there. **A control that
+is on and doing nothing has to say so; that is the rule, not this instance of
+it.**
+
 ## One drawing, two matrices
 
 The routing matrix and the patchbay are the same grid with different meanings in

@@ -52,18 +52,6 @@ only joins two ends carrying the same kind of signal.
 MIDI propagation are two distinct processing steps and stay that way. Neither is
 forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
 
-- [x] **The engine.** Landed 2026-09-06 (`aaaf4097`, `e7541977`): a bus is two
-  accumulators gated on what reaches it, not one kind chosen when it was made.
-- [x] **The permission surface.** Landed 2026-09-06 (`a12d8ec5`): a crossing is
-  relaxed where either end is a bus, and refused where neither is.
-- [x] **Output ports** - **not needed**, and the reason is the rule above. Under
-  it no port ever carries two kinds: the bus is the adapter, taking either
-  signal from a source and handing each destination the half that
-  destination's wire is. `what_a_bus_merges_is_not_what_it_sums` pins exactly
-  that - a bus fed a microphone and a keyboard publishes samples on the audio
-  output and messages on the MIDI one. A single physical output carrying both
-  would still want the `.first()` work in *New tasks*, but nothing the user
-  asked for needs it.
 - [ ] **The traffic view watches any channel.** Phase 2, dispatched 2026-09-06
   on `a-bus-carries-watchable-traffic`. Once
   `main` carries the keyboard, a person will open the traffic window on `main`.
@@ -71,23 +59,6 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   `PortId` - and it is a **stored** key, so widening it has to answer for
   watches saved under the old shape. The tap belongs in the event pass, not the
   audio one.
-
-- [x] **The virtual instrument's dead queue, and the MIDI strip's readouts.**
-  Landed 2026-09-06 (`e8d3f393`, `fcc8cb04`). The queue: `Sender::has_reader`
-  counts the `Arc`, and `virtual_note` re-mints on that as well as on the port
-  changing, so a strike is never written into a ring nobody holds. The strip:
-  `api::MeterMessage` packs a message's first three bytes into one more atomic
-  beside the velocity, read back through the decoder the traffic window already
-  uses.
-
-  **The alignment was diagnosed wrong and the measurement corrected it.** Mute
-  and solo are not pushed out of line by the missing readouts - they sit *above*
-  them, and `Chain` growing is what moves them. Putting the readouts back left
-  all 38px still there; drawing the `Analyze` row on a notes strip anyway makes
-  the two mutes line up exactly. **The user's rule of 2026-09-06 already answers
-  what to do** - what does not apply is disabled rather than absent - so the
-  analyze press is drawn and disabled, and that belongs with `Carries` rather
-  than here.
 
 - [ ] **The stale `virtual` port_config row is left on disk** by the device
   migration. Dispatched 2026-09-06 on `a-bus-carries-watchable-traffic`.
@@ -136,22 +107,6 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   worktree `WIN_MOUNT`.
 
 ### A tap that records audio, notes, or both
-
-- [x] **A track says what its tap captures, and both is one of the answers.**
-  Landed 2026-09-06 (`b3754a6d`, `6c4d7323`, `4b3e6c73`, `1fee15de`).
-  `api::TrackCapture` stored as `ConfigField::Capture`; a lane on a bus records
-  a take of each kind and plays both back in one cycle.
-
-  **The brief's premise was half wrong and the worker corrected it**: the
-  *sample* ring was built unconditionally, but the *event* rings only when
-  `signal.is_midi()`, so a lane asking for both would have found no event ring
-  at all. Each ring is now built when its own half is wanted, which also stops a
-  MIDI lane paying for a sample ring it never writes.
-
-  **A bug it exposed and fixed**: `export::render` walked every take on a lane,
-  so a lane holding only notes handed back a WAV of silence and called it the
-  take - a wrong answer rather than a refusal - and on a mixed lane the `.lmid`
-  decided the rate and width of the whole render.
 
 - [ ] **Playback is not gated by the capture setting**, and the cost is worth
   watching rather than paying blind. It follows what the *feed point* offers, so
@@ -267,11 +222,6 @@ so the name picked is a stored key and cannot be tidied later.
   **Quantize does not exist anywhere in the tree** and is the one genuinely new
   gesture in the request.
 
-### Two windows the user reported on 2026-09-06
-
-- [x] **The Rules window.** Landed 2026-09-06 (`0ff20815`, `bff0daa0`).
-- [x] **The Log window.** Landed 2026-09-06 (`6f2fab69`).
-
 ### The look
 
 **From the visual review of 2026-09-05**, which ran the suite with `E2E_SHOTS`,
@@ -284,18 +234,6 @@ picking any item up - each item below names the frame that shows it.
 feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
-
-- [x] **The type `4af3dbb3` shrank stays as it is.** Settled by the user
-  2026-09-06: *it looks fine right now.* That commit deleted `$font-size-detail`
-  and took the routing `.matrix` and the popover from 14px to 12px, the entity
-  table's name field from 1em to 0.7em, the context menu from 0.85em to 0.9em,
-  and `.matrix-filter-name` the other way, 0.85em to 1em.
-
-  **Kept here because the last one explains a padding**: those labels growing
-  17% inside 2px of side padding is what made the filter bar tight, and the
-  answer was to widen `.matrix-filter`'s padding rather than to put the size
-  back. So the padding is carrying a font size, and anybody who tightens it
-  again will reopen the report it closed.
 
 - [ ] **Two dead rules in the stylesheet, both harmless, both misleading.**
   Filed while landing the icon work.
@@ -310,17 +248,6 @@ where meaning lives; one idea is drawn one way in both places it appears.
   bar uses. The pills are 32px, not the 25px the rule claims. Either state the
   32px or say what the rule was trying to buy - **a rule that never matched is
   worse than none**, because the next reader takes it as fact.
-
-- [x] **Publish `Carries`, and grey what a strip cannot use.** Landed
-  2026-09-06 (`58834aef`, `9e9e2ccf`, `20ac0dd8`, `79cbd0eb`). `Carries` is a
-  wire type now, `MidiMeter::Auto` reads it instead of the signal, `Look::notes`
-  became `Look::carries`, and the analyze row is drawn and greyed rather than
-  dropped - measured, both mutes now at the same y. `MidiMeter` stays, and that
-  is settled twice over now.
-
-  A fourth reader of `signal` turned up outside the brief and was fixed with it:
-  `control.rs`'s `Reading` for a bus drew only audio bars on a control surface
-  for a bus whose own strip drew both.
 
 - [ ] **Three greyed things that do not say why.** `rotary.unavailable` and
   `fader[aria-disabled]` both keep `pointer-events: none`, and `Rotary`'s title
