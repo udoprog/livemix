@@ -51,6 +51,13 @@ this file current* in `AGENTS.md`.
   Isolating only the intrinsic-open contribution would require separate bus
   processing; do not choose that larger model without the user's answer.
 
+- [ ] **Output solo must also account for plugin-output taps.** The direct/bus
+  output-solo batch does not add reverse reachability or per-destination gates
+  to `Taps::deliver` / `deliver_bus`. A tap-only feed to the selected output
+  must open its upstream path; a tap feeding an unrelated output must respect
+  the output-solo dim without remaking a shared plugin for each destination.
+  Include tap-to-bus paths and real audio cycles.
+
 **The constraint over all of it, also the user's**: a sampled audio sweep and a
 MIDI propagation are two distinct processing steps and stay that way. Neither is
 forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
@@ -358,13 +365,12 @@ acting on one, and verify a `[relayed]` before you believe it.
   asked for; leaving it means a key that plays noise. The descriptor allows the
   range deliberately, which is why this is not a worker's to settle.
 
-- [ ] **The stranded editor is closed; what is left is that it has no browser
-  test.** Fixed 2026-09-06 (`011c3dea`): `Msg::Changed` reaps `editing` with the
-  other thirteen fields now, so the pane and the lanes go together. **No test**,
-  and the reason is the harness rather than the work: reaching it wants a MIDI
-  take on a lane, and `crates/e2e` builds livemix `without_audio` so it records
-  nothing and importing is the only way a take gets onto a lane. Whoever gives
-  the browser suite an import fixture closes this and several others with it.
+- [ ] **channel_surface, next after lane point gates**: guard removal of the
+  track whose piano editor is open. The implementation already reaps `editing`
+  on `Msg::Changed`; add the missing browser regression. The old fixture
+  blocker is obsolete: `import_midi` exists, and an empty editor can now draw
+  its first take without recording. Check other remaining tracks-browser
+  coverage claims against the existing fixture before declaring them blocked.
 
 - [ ] **The undo failure path is closed but has no test.** Fixed 2026-09-06
   (`e08481d8`): `run_all_note_work` answers whether all of it landed, and undo
