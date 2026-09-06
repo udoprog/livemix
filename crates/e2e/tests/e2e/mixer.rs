@@ -686,22 +686,33 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
         .await?;
 
     driver
-        .wait_count(&format!("{READOUTS} [data-test='peak'].under"), 1)
-        .await?;
-
-    driver
         .wait_count(&format!("{READOUTS} [data-test='peak'].clickable"), 1)
         .await?;
 
-    driver
-        .find_one_by(&format!("{READOUTS} [data-test='peak']"))
-        .await?
-        .click()
-        .await?;
+    for reset in [false, true] {
+        let peak = driver
+            .find_one_by(&format!("{READOUTS} [data-test='peak']"))
+            .await?;
+        if reset {
+            peak.click().await?;
+        }
 
-    driver
-        .wait_count(&format!("{READOUTS} [data-test='peak'].under"), 1)
-        .await?;
+        driver
+            .wait_texts(&format!("{READOUTS} > *"), ["0.0", "-∞"])
+            .await?;
+        for band in ["under", "warn", "over"] {
+            driver
+                .wait_count(&format!("{READOUTS} [data-test='peak'].{band}"), 0)
+                .await?;
+        }
+        let position = driver
+            .find_one_by(&format!("{READOUTS} [data-test='position']"))
+            .await?;
+        ensure!(
+            peak.css("background-color").await? == position.css("background-color").await?,
+            "a silent peak must use the neutral plate before and after reset"
+        );
+    }
 
     for selector in [
         format!("{READOUTS} > [data-test='position']"),
