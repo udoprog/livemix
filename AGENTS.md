@@ -2477,11 +2477,7 @@ check for if you are confirming an install landed.
 
 ## The icons and flags are in the tree
 
-**There are no submodules.** There were two - `3rdparty/heroicons` and
-`3rdparty/flag-icons` - and they were the single most reliable way to lose an
-afternoon here: a worktree never inherited them, so the first `trunk build` in
-one failed with "3rdparty submodule is not initialized" and looked like a broken
-build rather than a missing checkout. They were vendored on 2026-09-06.
+Everything livemix draws is in the tree and needs nothing fetched.
 
 - **The SVGs are committed**: `crates/web/icons/` (324 heroicons) and
   `crates/web/flags/` (113 flags), beside the `crates/web/taps/` and
@@ -2967,27 +2963,11 @@ Moved here from the team skill on 2026-09-02, when that file was cut back to
 role definitions. None of this is recoverable by reasoning; all of it cost time
 to find.
 
-**Try `git worktree move` first, and re-establish what it does.** It used to
-refuse outright - "fatal: working trees containing submodules cannot be moved or
-removed" - and the six-step manual recipe that lived here existed only because
-of that refusal. **The submodules are gone as of 2026-09-06**, so the refusal
-should be gone with them and the plain command should work. Nobody has retested
-it; the recipe was removed rather than left standing as instructions that would
-now write bogus `.git` files into `3rdparty/`.
-
-If `git worktree move` still will not do it, what remains of the manual route is
-four steps rather than six - move both directories, then rewrite the two files
-that point them at each other:
-
-    R=/home/me/repo/livemix; OLD=<old>; NEW=<new>
-    mv $R/.claude/worktrees/$OLD $R/.claude/worktrees/$NEW
-    mv $R/.git/worktrees/$OLD $R/.git/worktrees/$NEW
-    printf 'gitdir: %s/.git/worktrees/%s\n' "$R" "$NEW" > $R/.claude/worktrees/$NEW/.git
-    printf '%s/.claude/worktrees/%s/.git\n' "$R" "$NEW" > $R/.git/worktrees/$NEW/gitdir
-
-Then `git worktree prune` to clear the old entry, and verify with `git -C <new>
-status --porcelain --branch` rather than `git worktree list`, which looked right
-while the old recipe was still half-applied.
+**`git worktree move` and `git worktree remove` both work.** Use them. They
+refused for years on a tree with populated submodules, and a six-step manual
+recipe lived here because of that; there are no submodules any more, and both
+commands were retested on 2026-09-06 - move, `git status` inside the moved tree,
+then remove, all plain and all fine.
 
 **Never move one while anything is running in it.** A rename under a test run
 kills it and takes down any other session whose cwd is inside. A build in flight
