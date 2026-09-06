@@ -132,6 +132,7 @@ e2e::harness! {
         removing_a_strip_is_asked_about_from_its_menu,
         a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses,
         a_midi_channel_is_connected_to_a_dca_like_any_other,
+        a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings,
         a_strips_menu_opens_its_own_rules,
         a_tab_row_is_part_of_the_titlebar,
         a_fader_reads_out_its_position_and_its_peak,

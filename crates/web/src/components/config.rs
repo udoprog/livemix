@@ -926,13 +926,16 @@ impl Component for Config {
         });
 
         let dcas_field = ctx.props().target.dca_target().map(|target| {
-            form::setting(
-                &self.l10n,
-                "config-dcas",
-                "config-dcas-hint",
-                html! { <Dcas {target} /> },
-                None,
-            )
+            html! {
+                <>
+                    <h3 class="form-heading">
+                        {self.l10n.text("config-dcas")}
+                        <Help text={self.l10n.text("config-dcas-hint")} />
+                    </h3>
+
+                    <Dcas {target} />
+                </>
+            }
         });
 
         let connect_field = matches!(ctx.props().target, ConfigTarget::Dca(_)).then(|| {

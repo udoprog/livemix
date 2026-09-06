@@ -3,16 +3,22 @@
 use api::{DcaId, DcaTarget};
 use yew::prelude::*;
 
+use crate::components::EntityTable;
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
-use crate::state::{Change, Listener, use_changes};
-use crate::ui::MenuItem;
+use crate::state::{Change, Dca, Listener, use_changes};
+use crate::ui::{ContextMenu, MenuItem};
+
+/// The columns an assignment row is laid on: the DCA's name, and the press that
+/// takes this strip back out from under it.
+const COLUMNS: &str = "minmax(0, 1fr) auto";
 
 pub(crate) enum Msg {
     Changed,
     SetL10n(L10n),
     Assign(DcaId, bool),
+    AddMenu(Option<(f64, f64)>),
 }
 
 #[derive(Properties, PartialEq)]
@@ -20,13 +26,16 @@ pub(crate) struct Props {
     pub(crate) target: DcaTarget,
 }
 
-/// The assignment editor: every DCA there is, and which of them ride this strip.
+/// The DCAs this strip is under, one row each, with the press that takes it
+/// back out. Putting it under another one is the ghost at the foot, which opens
+/// what is left to choose from.
 pub(crate) struct Dcas {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
     _dcas: Listener<Change<DcaId>>,
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
+    add_at: Option<(f64, f64)>,
 }
 
 impl Component for Dcas {
@@ -48,6 +57,7 @@ impl Component for Dcas {
             _dcas,
             l10n,
             _l10n_handle,
+            add_at: None,
         }
     }
 
@@ -61,58 +71,127 @@ impl Component for Dcas {
             }
             Msg::Assign(dca_id, assigned) => {
                 self.global.assign_dca(dca_id, ctx.props().target, assigned);
-                false
+                self.add_at = None;
+                true
+            }
+            Msg::AddMenu(at) => {
+                self.add_at = at;
+                true
             }
         }
     }
 
-    #[inline]
     fn view(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
         let target = ctx.props().target;
         let dcas = self.global.dcas().borrow();
 
-        if dcas.values().next().is_none() {
-            return html! {
-                <p class="form-hint" data-test="dca-none">
-                    {self.l10n.text("dca-none")}
-                </p>
-            };
+        let mut rows = Vec::new();
+        let mut free = Vec::new();
+
+        for dca in dcas.values() {
+            if dca.targets.contains(&target) {
+                rows.push(self.row(ctx, dca));
+            } else {
+                free.push(self.offer(ctx, dca));
+            }
         }
 
-        let rows = dcas.values().map(|dca| {
-            let dca_id = dca.id;
-            let is_assigned = dca.targets.contains(&target);
+        let known = dcas.values().next().is_some();
 
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::Assign(dca_id, !is_assigned));
+        let (empty, empty_test) = match (rows.is_empty(), known) {
+            (false, _) => (None, None),
+            (true, true) => (
+                Some(self.l10n.text("dca-unassigned")),
+                Some(AttrValue::from("dca-unassigned")),
+            ),
+            (true, false) => (
+                Some(self.l10n.text("dca-none")),
+                Some(AttrValue::from("dca-none")),
+            ),
+        };
 
-            html! {
-                <MenuItem
-                    class="assign-row"
-                    active={is_assigned}
-                    pressed={is_assigned}
-                    test="dca-item"
-                    style={dca.style.port_style()}
-                    {onclick}
-                >
-                    <span class="member-tokens">
-                        <span class="member-token dca-token">{dca.name.clone()}</span>
-                    </span>
-
-                    if is_assigned {
-                        <icon name="link" />
-                    }
-                </MenuItem>
-            }
+        let onadd = (!free.is_empty()).then(|| {
+            link.callback(|e: MouseEvent| {
+                Msg::AddMenu(Some((f64::from(e.client_x()), f64::from(e.client_y()))))
+            })
         });
 
         html! {
-            <column class="assign-list" data-test="dca-menu">
-                <div class="assign-rows">
-                    { for rows }
-                </div>
-            </column>
+            <>
+                <EntityTable
+                    test="dca-table"
+                    columns={COLUMNS}
+                    {empty}
+                    {empty_test}
+                    {onadd}
+                    add_test="dca-add"
+                    add_title={self.l10n.text("dca-assign-hint")}
+                >
+                    {for rows}
+                </EntityTable>
+
+                if let Some((x, y)) = self.add_at {
+                    <ContextMenu
+                        icon="plus"
+                        prompt={self.l10n.text("dca-assign")}
+                        at={(x, y)}
+                        on_close={link.callback(|()| Msg::AddMenu(None))}
+                    >
+                        <menu-group>
+                            {for free}
+                        </menu-group>
+                    </ContextMenu>
+                }
+            </>
+        }
+    }
+}
+
+impl Dcas {
+    /// One DCA this strip already rides.
+    fn row(&self, ctx: &Context<Self>, dca: &Dca) -> Html {
+        let dca_id = dca.id;
+        let name = dca.name.clone();
+
+        let onclick = ctx
+            .link()
+            .callback(move |_: MouseEvent| Msg::Assign(dca_id, false));
+
+        html! {
+            <div class="entity-row" data-test="dca-assigned" key={dca_id.to_string()}>
+                <span class="entity-name">
+                    <span class="member-token dca-token">{name.clone()}</span>
+                </span>
+
+                <span class="actions entity-actions">
+                    <button
+                        type="button"
+                        class="entity-action"
+                        data-test="dca-unlink"
+                        title={self.l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
+                        {onclick}
+                    >
+                        <icon name="x-mark" />
+                    </button>
+                </span>
+            </div>
+        }
+    }
+
+    /// One DCA this strip could still be put under.
+    fn offer(&self, ctx: &Context<Self>, dca: &Dca) -> Html {
+        let dca_id = dca.id;
+
+        let onclick = ctx
+            .link()
+            .callback(move |_: MouseEvent| Msg::Assign(dca_id, true));
+
+        html! {
+            <MenuItem test="dca-item" {onclick}>
+                <icon name="plus" class="menu-glyph" aria-hidden="true" />
+                <span class="member-token dca-token">{dca.name.clone()}</span>
+            </MenuItem>
         }
     }
 }

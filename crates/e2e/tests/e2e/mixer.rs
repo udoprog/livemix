@@ -935,6 +935,81 @@ pub async fn a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses(
     Ok(())
 }
 
+/// **A strip is put under a DCA from its own settings, and taken back out
+/// there.** The section lists what the strip already rides, one row each; the
+/// ghost at its foot offers what is left, and the cross on a row takes the
+/// strip back out. What was taken out is gone from the DCA's own connect list
+/// as well, which is the same assignment read from the other end.
+#[tracing::instrument(skip_all)]
+pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const DCA_MENUS: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
+    const DCA_STRIPS: &str = "strip[data-target-type='dca']";
+    const WINDOW: &str = "[data-window='config']";
+
+    let scoped = |test: &str| format!("{WINDOW} [data-test='{test}']");
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.context_press_nth(PORT_TOOLS, 0).await?;
+    driver.press_nth("menu [data-test='config']", 0).await?;
+    driver.wait_count(WINDOW, 1).await?;
+
+    // A desk with no DCAs at all says so, and offers nothing to press.
+    driver.wait_count(&scoped("dca-none"), 1).await?;
+    driver.wait_count(&scoped("dca-assigned"), 0).await?;
+    driver.wait_count(&scoped("dca-add"), 0).await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-dca']", 0).await?;
+    driver.press_nth("[data-test='add-dca']", 0).await?;
+    driver.wait_count(DCA_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // There are DCAs now and this strip is under none of them, which is a
+    // different line and a ghost to press.
+    driver.wait_count(&scoped("dca-unassigned"), 1).await?;
+    driver.wait_count(&scoped("dca-none"), 0).await?;
+    driver.wait_count(&scoped("dca-assigned"), 0).await?;
+
+    driver.snapshot("config-dcas-none").await?;
+
+    for expected in [1, 2] {
+        driver.press_nth(&scoped("dca-add"), 0).await?;
+        driver.press_nth("menu [data-test='dca-item']", 0).await?;
+        driver.wait_count(&scoped("dca-assigned"), expected).await?;
+    }
+
+    // Both are ridden, so there is nothing left for the ghost to offer.
+    driver.wait_count(&scoped("dca-unassigned"), 0).await?;
+    driver.wait_count(&scoped("dca-add"), 0).await?;
+
+    driver.snapshot("config-dcas").await?;
+
+    driver.press_nth(&scoped("dca-unlink"), 0).await?;
+    driver.wait_count(&scoped("dca-assigned"), 1).await?;
+    driver.wait_count(&scoped("dca-add"), 1).await?;
+
+    // The first DCA has lost the strip and the second still has it, read from
+    // the DCAs' own settings rather than from the strip's.
+    driver.context_press_nth(DCA_MENUS, 0).await?;
+    driver.press_nth("menu [data-test='config']", 0).await?;
+    driver.wait_count(&scoped("dca-connect-none"), 1).await?;
+
+    driver.context_press_nth(DCA_MENUS, 1).await?;
+    driver.press_nth("menu [data-test='config']", 0).await?;
+    driver.wait_count(&scoped("dca-connect-item"), 1).await?;
+
+    Ok(())
+}
+
 /// **A channel of notes is connected to a DCA like any other.** A DCA is a
 /// shared fader, which is nothing to a channel with no fader, but it carries a
 /// shared mute and a shared solo as well and grouping those across MIDI

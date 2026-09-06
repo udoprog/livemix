@@ -626,8 +626,11 @@ strip-unlink-hint = Stop feeding this into the bus
 ## DCAs (dcas.rs)
 
 dca-none = No DCAs yet. Unlock the mixer to add one.
+dca-unassigned = Under no DCA. Press the plus to put this strip under one.
 dca-connect-none = Connected to nothing yet. Add this DCA from a port, an output or a bus.
 dca-unassign = Stop riding { $name }
+dca-assign = Put under a DCA
+dca-assign-hint = Put this strip under another DCA
 
 ## Rotary knobs (rotary.rs)
 
@@ -1175,7 +1178,7 @@ config-midi-on-hint = Draw one whatever the channel carries, for a strip you kno
 config-midi-off = Never
 config-midi-off-hint = Draw none, even on a MIDI channel. The strip keeps everything else it has; what goes is the band.
 config-dcas = DCAs
-config-dcas-hint = Click a DCA to put this strip under it or take it back out. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's.
+config-dcas-hint = The DCAs this strip is under. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's. Press the cross on a row to take this strip back out, and the plus to put it under another one.
 config-dca-connect = Connected
 config-dca-connect-hint = The strips this DCA is connected to. Click one to take it back out; adding one is done from that strip's own settings.
 # The pair the strip's own menu carries, asked of whatever the edit window is
