@@ -71,6 +71,21 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   watches saved under the old shape. The tap belongs in the event pass, not the
   audio one.
 
+### The virtual instrument is not a strip
+
+- [ ] **It draws no mixer strip and offers no port settings** - *in flight*.
+  Reported by the user 2026-09-06: *there is no reason for the virtual
+  instrument to be in the mixer, and since it's not actually an input node it
+  makes no sense for it to have settings.* Both are presentation faults rather
+  than a wrong decision underneath - it is a real port on purpose, and routing,
+  recording and the traffic window key off that. What is wrong is dressing it as
+  a channel: a strip offers a fader, trim, polarity and a tap point, all
+  arithmetic on samples and all meaningless for notes, and a settings dialog
+  describes a node that is not there. `ConfigField::PORT` even offers a control
+  for `Virtual` itself, which is the tell. **The open question the worker is to
+  answer**: whether the notion is *is the virtual instrument* or the wider and
+  more useful *has no node behind it*.
+
 ### Two windows the user reported on 2026-09-06
 
 - [x] **The Rules window.** Landed 2026-09-06 (`0ff20815`, `bff0daa0`).
