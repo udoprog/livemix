@@ -138,6 +138,21 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   makes no sound until the device is named on a channel. That is the hardware
   experience, which is the point.
 
+  **Added scope 2026-09-06: the injection step gets processor-level tests.**
+  Asked for by the user. Today the strike queue's reading end is drained inside
+  the PipeWire bridge - `Bridge::inject` in `bridge.rs` - so the hand-off from
+  the queue into a channel's events only happens where a real stream exists.
+  That is why coverage stops at `SharedState`: `virtual_instrument.rs` proves
+  bytes reach the *sender* and that the queue is re-minted, and nothing proves
+  they come out the other side into a cycle. Lift the drain off the stream so
+  the mixer rig can drive it, and pin it in `mixer/tests.rs`, which already has
+  `feed_events`, `cycle()` and `published_events()`.
+
+  **Not a new `crates/livemix/tests/` target**: `testing.rs` is `pub(crate)`, and
+  `mixer/tests.rs` against that rig already *is* the processor-level suite. A
+  second target would fragment the one place the audio path is provable, given
+  `crates/e2e` builds livemix `without_audio` and cannot see it at all.
+
 - [ ] **An *Internal* / *External* filter, beside *Audio* and *MIDI*.** Asked
   for by the user 2026-09-06. **Queued, not dispatched - it goes behind the
   device work above**, which is what mints the `is_synthetic` bit the filter
