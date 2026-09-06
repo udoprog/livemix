@@ -351,18 +351,6 @@ acting on one, and verify a `[relayed]` before you believe it.
   asked for; leaving it means a key that plays noise. The descriptor allows the
   range deliberately, which is why this is not a worker's to settle.
 
-- [ ] **A lane on a bus writes an empty take of the kind it did not record,
-  every pass.** **[relayed, verified]** `TrackTarget::Bus { .. } => (true,
-  true)` unconditionally, and `refresh_tracks` intersects it with the lane's
-  `TrackCapture` but **not with the bus's `Carries`, which `refresh_feeds`
-  computes right next door.** Arm a lane on an audio-only bus and roll: you get
-  the WAV plus a `.lmid`, a `Recording` row and a `Snippet` holding zero
-  messages; on a notes-only bus, a WAV of pure silence. Two takes stacked at the
-  same frame after every pass. `finish_take` does not drop an empty take and
-  `reap` will not collect it because a snippet names it. **The reviewer's own
-  recommendation**: intersect `offers` with the bus's `Carries` in
-  `refresh_tracks`, where the answer is already in hand.
-
 - [ ] **The bridge keeps a strike queue whose writing end has been replaced.**
   **[relayed, verified]** `Bridge::reconcile_feeds`'s
   `match (self.inject.take(), struck)` first arm carries the standing receiver
