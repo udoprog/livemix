@@ -648,6 +648,12 @@ twice.
 
 ### Buses, direct outs, sessions
 
+Mixer-view visibility stores only hidden exceptions: every strip starts visible,
+and showing one again removes its exception. The former positive `shown` set
+served only a test-only hidden default. Mixer-view envelope version 4 drops
+version 3 per-session view settings with a warning; it does not drop the desk's
+channels, routing, recordings or strip settings.
+
 A bus is a *mix*: sources summed at the bus's width, one master strip (pre-chain
 → fader+balance → post-chain), then handed to each destination. Both sides carry
 a `ChannelMap`.

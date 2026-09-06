@@ -17,8 +17,8 @@ backlog. Current batches (each agent works in its own worktree):
   and normal external playback suppressed. Path-gating implementation is paused;
   confirm mode replacement, monitor fallback and external MIDI behavior first.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 2:** simplify mixer visibility to a hidden-strip
-  set, then make take-drag previews agree between the timeline and piano pane.
+- **channel_contract — priority 2:** make take-drag previews agree between
+  the timeline and piano pane, including take-move cancellation.
   Keep these as separate commits with regression coverage.
   Note undo based on actual changes and deterministic
   failure coverage is drafted but awaiting the partial-batch policy below.
@@ -72,8 +72,6 @@ its partial-batch handling is not complete.
 
 ## Tracks, persistence and regression coverage
 
-- [ ] **Simplify `MixConfig::shown` and `by_default`.** Strips no longer default
-  to hidden. Remove the unused half of the stored visibility model coherently.
 - [ ] **Preview take dragging in the piano pane.** The list moves the take's
   preview while the pane keeps drawing its stored position.
 - [ ] **Test note-file failure during undo/redo.** The failure return/cursor
