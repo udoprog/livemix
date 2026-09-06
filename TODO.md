@@ -21,9 +21,8 @@ backlog. Current batches (each agent works in its own worktree):
   notes-only buses before implementation.
   Note undo remains drafted and awaits the
   partial-batch policy below.
-- **channel_surface — priority 2:** keep the plugin rail usable on short strips.
-  Then fix MIDI-learning visibility and attention timing. Inspect the existing
-  screenshot and add browser geometry regressions for the rail.
+- **channel_surface — priority 2:** fix MIDI-learning visibility and attention
+  timing, with steady indicators when reduced motion is requested.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
@@ -88,10 +87,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
   chain-drop and routing-matrix treatments use different alpha/wash strengths;
   red/green alone distinguishes signal flow. Keep the matrix's existing
   connected/off/impossible glyph distinctions.
-- [ ] **Give the plugin rail a minimum height and let short strips scroll.**
-  See `fader-short.png` at 700px. Retain the empty alignment rail on strip
-  kinds that cannot host plugins; do not repeat the reverted fader-flex change.
-  Check optional rows and mute/readout alignment across strip kinds.
 - [ ] **Clarify nested font-size containers.** `$text-base` resolves differently
   inside `.filter-bar`, `.plugin-editor` and `menu-item`;
   `.matrix-filter-name` is a no-op and `menu-hint` compounds `$text-row`.
