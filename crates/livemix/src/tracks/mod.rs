@@ -64,15 +64,19 @@ pub(crate) fn default_directory() -> Option<std::path::PathBuf> {
     Some(dirs.data_dir().join(api::TracksConfig::DEFAULT_DIRECTORY))
 }
 
-/// What a track's ring was made for.
+/// **What one direction of a track was made for**: the rate and width its
+/// samples are in, and which of the two kinds it carries at all. Both can be
+/// true at once, which is a lane on a bus taking a take of each; neither is a
+/// lane pointed at nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Format {
     pub(crate) rate: u32,
-    pub(crate) signal: api::Signal,
+    pub(crate) audio: bool,
+    pub(crate) notes: bool,
     pub(crate) channels: u8,
 }
 
-/// What a track's two rings are built for.
+/// What a track's rings are built for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Formats {
     pub(crate) capture: Format,
@@ -120,18 +124,19 @@ pub(crate) struct Exchange {
 impl Exchange {
     /// Make a pair of rings for one track, discarding whatever was there.
     pub(crate) fn provision(&self, track_id: TrackId, formats: Formats) {
-        let ring = |format: Format| {
-            Ring::with_seconds(
-                format.rate,
-                usize::from(format.channels.max(1)),
-                RING_SECONDS,
-            )
+        let ring = |format: Format| match format.audio {
+            true => {
+                let (tx, rx) = Ring::with_seconds(
+                    format.rate,
+                    usize::from(format.channels.max(1)),
+                    RING_SECONDS,
+                );
+                (Some(tx), Some(rx))
+            }
+            false => (None, None),
         };
 
-        let (capture_tx, capture_rx) = ring(formats.capture);
-        let (playback_tx, playback_rx) = ring(formats.playback);
-
-        let events = |signal: api::Signal| match signal.is_midi() {
+        let events = |format: Format| match format.notes {
             true => {
                 let (tx, rx) = EventRing::with_bytes(EVENT_RING_BYTES);
                 (Some(tx), Some(rx))
@@ -139,17 +144,19 @@ impl Exchange {
             false => (None, None),
         };
 
-        let (capture_events_tx, capture_events_rx) = events(formats.capture.signal);
-        let (playback_events_tx, playback_events_rx) = events(formats.playback.signal);
+        let (capture_tx, capture_rx) = ring(formats.capture);
+        let (playback_tx, playback_rx) = ring(formats.playback);
+        let (capture_events_tx, capture_events_rx) = events(formats.capture);
+        let (playback_events_tx, playback_events_rx) = events(formats.playback);
 
         self.tracks.lock().insert(
             track_id,
             Ends {
                 formats: Some(formats),
-                capture_tx: Some(capture_tx),
-                capture_rx: Some(capture_rx),
-                playback_tx: Some(playback_tx),
-                playback_rx: Some(playback_rx),
+                capture_tx,
+                capture_rx,
+                playback_tx,
+                playback_rx,
                 capture_events_tx,
                 capture_events_rx,
                 playback_events_tx,

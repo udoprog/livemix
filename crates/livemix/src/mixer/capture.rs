@@ -29,12 +29,19 @@
 //! separate cells they can be made to disagree, which would answer "no" while both
 //! surfaces say yes.
 //!
-//! ## A lane on a MIDI point
+//! ## What a lane takes, which is not one kind
 //!
-//! What it captures is messages rather than samples, into a ring of its own
+//! A lane says which kinds it takes off its point (`api::TrackCapture`,
+//! narrowed by what the point offers), and the two answers are `audio` and
+//! `notes` here. Messages go into a ring of their own
 //! ([`Capture::take_events`]), each stamped with the transport frame it fell on
 //! so the disk side has nothing to infer. Everything else is the same, the rule
-//! above included: capture reads before injection.
+//! above included: capture reads before injection, on both halves.
+//!
+//! **A lane can take both**, which is a lane tapping a bus: a bus is livemix's
+//! own summing point and holds samples and messages side by side, where a port
+//! carries the one kind its format was negotiated as. Such a lane fills two
+//! rings in one cycle and the disk side writes a take of each.
 //!
 //! ## A block that does not fit is lost, and counted
 //!
@@ -44,7 +51,7 @@
 
 use std::sync::Arc;
 
-use api::{ChannelMap, Insertion, MAX_CHANNELS, Signal, TrackId, TrackTarget};
+use api::{ChannelMap, Insertion, MAX_CHANNELS, TrackId, TrackTarget};
 
 use crate::audio_math as math;
 use crate::shared::AtomicTrack;
@@ -59,7 +66,8 @@ pub(crate) struct Capture {
     pub(crate) target: TrackTarget,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
-    pub(crate) signal: Signal,
+    pub(crate) audio: bool,
+    pub(crate) notes: bool,
     control: Arc<AtomicTrack>,
     ring: Option<Producer>,
     events: Option<EventProducer>,
@@ -70,7 +78,7 @@ pub(crate) struct Capture {
 impl Capture {
     /// Take one block of `channels` channels, at the ramp the tap implies.
     pub(crate) fn take(&mut self, blocks: &[&[f32]], frames: usize, start: f32, end: f32) -> bool {
-        if !self.armed || self.signal.is_midi() {
+        if !self.armed || !self.audio {
             return true;
         }
 
@@ -105,7 +113,7 @@ impl Capture {
     /// Answers how many were dropped, which is what a ring the disk side has not
     /// emptied does with them.
     pub(crate) fn take_events(&mut self, events: &Events, position: u64) -> u64 {
-        if !self.armed || !self.signal.is_midi() {
+        if !self.armed || !self.notes {
             return 0;
         }
 
@@ -154,7 +162,8 @@ impl Captures {
                     target: want.target,
                     insertion: want.insertion,
                     channels: want.channels,
-                    signal: want.signal,
+                    audio: want.audio,
+                    notes: want.notes,
                     control: want.control.clone(),
                     ring: None,
                     events: None,
@@ -166,7 +175,8 @@ impl Captures {
             capture.target = want.target;
             capture.insertion = want.insertion;
             capture.channels = want.channels;
-            capture.signal = want.signal;
+            capture.audio = want.audio;
+            capture.notes = want.notes;
             capture.control = want.control;
 
             if let Some(ring) = want.ring {
@@ -218,11 +228,9 @@ impl Captures {
     ) {
         let mut dropped = 0;
 
-        for capture in self
-            .tracks
-            .iter_mut()
-            .filter(|c| c.armed && c.target == target && c.insertion.tap_index() == at.tap_index())
-        {
+        for capture in self.tracks.iter_mut().filter(|c| {
+            c.armed && c.audio && c.target == target && c.insertion.tap_index() == at.tap_index()
+        }) {
             if !capture.take(blocks, frames, start, end) {
                 dropped += 1;
             }
@@ -238,15 +246,15 @@ impl Captures {
     pub(crate) fn records_audio(&self, target: TrackTarget) -> bool {
         self.tracks
             .iter()
-            .any(|c| c.armed && !c.signal.is_midi() && c.target == target)
+            .any(|c| c.armed && c.audio && c.target == target)
     }
 
-    /// Whether anything armed taps `target` at `at`.
+    /// Whether anything armed is recording samples off `target` at `at`.
     #[inline]
     pub(crate) fn taps(&self, target: TrackTarget, at: Insertion) -> bool {
-        self.tracks
-            .iter()
-            .any(|c| c.armed && c.target == target && c.insertion.tap_index() == at.tap_index())
+        self.tracks.iter().any(|c| {
+            c.armed && c.audio && c.target == target && c.insertion.tap_index() == at.tap_index()
+        })
     }
 
     /// **Hand one cycle's messages to every MIDI lane tapping `target`**,
@@ -269,7 +277,7 @@ impl Captures {
         for capture in self
             .tracks
             .iter_mut()
-            .filter(|c| c.armed && c.signal.is_midi() && c.target == target)
+            .filter(|c| c.armed && c.notes && c.target == target)
         {
             dropped += capture.take_events(events, position);
         }
@@ -339,7 +347,8 @@ pub(crate) struct WantedCapture {
     pub(crate) target: TrackTarget,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
-    pub(crate) signal: Signal,
+    pub(crate) audio: bool,
+    pub(crate) notes: bool,
     pub(crate) control: Arc<AtomicTrack>,
     pub(crate) ring: Option<Producer>,
     pub(crate) events: Option<EventProducer>,

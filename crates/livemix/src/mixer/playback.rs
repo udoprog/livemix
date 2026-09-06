@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use api::{ChannelMap, Insertion, Signal, TrackId, TrackTarget};
+use api::{ChannelMap, Insertion, TrackId, TrackTarget};
 
 use crate::audio_math as math;
 use crate::gain_smoother::GainSmoother;
@@ -20,7 +20,8 @@ pub(crate) struct Playback {
     pub(crate) target: TrackTarget,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
-    pub(crate) signal: Signal,
+    pub(crate) audio: bool,
+    pub(crate) notes: bool,
     control: Arc<AtomicTrack>,
     arrangement: Arc<AtomicU64>,
     ring: Option<Consumer>,
@@ -37,18 +38,26 @@ pub(crate) struct Playback {
     pending: Vec<u8>,
     taken: usize,
     out: Events,
-    notes: Notes,
+    sounding: Notes,
 }
 
 impl Playback {
-    /// **Whether this lane sums a block in this cycle.** `ready` alone says a
-    /// lane has *something*, and for a MIDI lane that something is messages —
-    /// but a lane keeps the block it last filled, and a lane re-fed from an
-    /// audio strip to a MIDI one is the same lane with the same id, so the
-    /// block outlives the signal it was read for.
+    /// **Whether this lane sums a block in this cycle.** `ready` alone is not
+    /// the whole question: a lane keeps the block it last filled, and a lane
+    /// re-fed from an audio strip to a MIDI one is the same lane with the same
+    /// id, so the block outlives the signal it was read for.
     #[inline]
     fn sums(&self) -> bool {
-        self.ready && !self.signal.is_midi()
+        self.ready && self.audio
+    }
+
+    /// **Whether this lane has messages to push in this cycle.** The other half
+    /// of [`Playback::sums`], and kept apart from `ready` because a lane doing
+    /// both fills a block and a run of messages in the same pass: one answer
+    /// for the two would let the sample half say the note half was empty.
+    #[inline]
+    fn sends(&self) -> bool {
+        self.notes && !self.out.is_empty()
     }
 
     /// The block this track contributes, if it has one.
@@ -106,19 +115,14 @@ impl Playback {
     fn poll_events(
         &mut self,
         playing: bool,
-        generation: u32,
+        moved: bool,
         duration: usize,
         position: u64,
         audible: bool,
     ) {
         self.out.begin();
 
-        let arrangement = self.arrangement.load(Ordering::Relaxed);
-        let moved = self.generation != generation || self.played != arrangement;
-
         if moved {
-            self.generation = generation;
-            self.played = arrangement;
             self.pending.clear();
             self.taken = 0;
 
@@ -127,15 +131,13 @@ impl Playback {
             }
         }
 
-        if !audible && !self.notes.is_empty() {
-            self.notes.release(&mut self.out);
-            self.ready = true;
+        if !audible && !self.sounding.is_empty() {
+            self.sounding.release(&mut self.out);
         }
 
         if moved || !playing {
-            if !self.notes.is_empty() {
-                self.notes.release(&mut self.out);
-                self.ready = true;
+            if !self.sounding.is_empty() {
+                self.sounding.release(&mut self.out);
             }
 
             return;
@@ -168,7 +170,7 @@ impl Playback {
                     .saturating_sub(position)
                     .min(u64::from(u32::MAX)) as u32;
 
-                self.notes.observe(message.kind, message.data);
+                self.sounding.observe(message.kind, message.data);
 
                 self.out.push(super::Event {
                     offset,
@@ -181,7 +183,6 @@ impl Playback {
         }
 
         self.taken = self.taken.saturating_add(consumed);
-        self.ready = !self.out.is_empty();
     }
 
     /// Push this lane's messages into a destination that carries them.
@@ -247,7 +248,8 @@ impl Playbacks {
                         target: want.target,
                         insertion: want.insertion,
                         channels: want.channels,
-                        signal: want.signal,
+                        audio: want.audio,
+                        notes: want.notes,
                         control: want.control.clone(),
                         played: want.arrangement.load(Ordering::Relaxed),
                         waiting: true,
@@ -266,7 +268,7 @@ impl Playbacks {
                         pending: Vec::new(),
                         taken: 0,
                         out: Events::default(),
-                        notes: Notes::default(),
+                        sounding: Notes::default(),
                     }
                 }
             };
@@ -274,10 +276,11 @@ impl Playbacks {
             playback.target = want.target;
             playback.insertion = want.insertion;
             playback.channels = want.channels;
-            playback.signal = want.signal;
+            playback.audio = want.audio;
+            playback.notes = want.notes;
             playback.control = want.control;
 
-            if want.signal.is_midi() && playback.pending.capacity() < EVENT_RING_BYTES {
+            if want.notes && playback.pending.capacity() < EVENT_RING_BYTES {
                 playback
                     .pending
                     .reserve_exact(EVENT_RING_BYTES - playback.pending.len());
@@ -328,8 +331,17 @@ impl Playbacks {
             track.playing = playing;
             track.ready = false;
 
-            if track.signal.is_midi() {
-                track.poll_events(playing, generation, duration, position, audible);
+            let arrangement = track.arrangement.load(Ordering::Relaxed);
+            let moved = track.generation != generation || track.played != arrangement;
+
+            track.generation = generation;
+            track.played = arrangement;
+
+            if track.notes {
+                track.poll_events(playing, moved, duration, position, audible);
+            }
+
+            if !track.audio {
                 continue;
             }
 
@@ -337,11 +349,7 @@ impl Playbacks {
                 continue;
             };
 
-            let arrangement = track.arrangement.load(Ordering::Relaxed);
-
-            if track.generation != generation || track.played != arrangement {
-                track.generation = generation;
-                track.played = arrangement;
+            if moved {
                 track.waiting = true;
                 ring.clear();
                 continue;
@@ -424,17 +432,15 @@ impl Playbacks {
     /// cycle to cycle.
     #[inline]
     pub(crate) fn points_audio_at(&self, target: TrackTarget) -> bool {
-        self.tracks
-            .iter()
-            .any(|p| !p.signal.is_midi() && p.target == target)
+        self.tracks.iter().any(|p| p.audio && p.target == target)
     }
 
-    /// The same for a lane carrying messages.
+    /// The same for a lane carrying messages. A lane carrying both answers
+    /// yes to this and to [`Playbacks::points_audio_at`], which is what puts
+    /// its bus in front of both passes.
     #[inline]
     pub(crate) fn points_events_at(&self, target: TrackTarget) -> bool {
-        self.tracks
-            .iter()
-            .any(|p| p.signal.is_midi() && p.target == target)
+        self.tracks.iter().any(|p| p.notes && p.target == target)
     }
 
     /// Sum every track playing into a port at one point.
@@ -459,7 +465,7 @@ impl Playbacks {
         for playback in self
             .tracks
             .iter()
-            .filter(|p| p.ready && p.signal.is_midi() && p.target == target)
+            .filter(|p| p.sends() && p.target == target)
         {
             playback.inject_events(out);
         }
@@ -468,9 +474,7 @@ impl Playbacks {
     /// Whether any MIDI lane has something to play into `target` this cycle.
     #[inline]
     pub(crate) fn plays_events_into(&self, target: TrackTarget) -> bool {
-        self.tracks
-            .iter()
-            .any(|p| p.ready && p.signal.is_midi() && p.target == target)
+        self.tracks.iter().any(|p| p.sends() && p.target == target)
     }
 
     /// Sum every track playing into the bus at one point.
@@ -487,7 +491,8 @@ pub(crate) struct WantedPlayback {
     pub(crate) target: TrackTarget,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
-    pub(crate) signal: Signal,
+    pub(crate) audio: bool,
+    pub(crate) notes: bool,
     pub(crate) control: Arc<AtomicTrack>,
     pub(crate) arrangement: Arc<AtomicU64>,
     pub(crate) width: usize,

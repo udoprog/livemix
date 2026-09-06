@@ -216,6 +216,7 @@ pub(crate) type TrackHandles = (
     api::Insertion,
     api::ChannelMap,
     (api::TrackTarget, api::Insertion),
+    api::TrackCapture,
     Arc<AtomicTrack>,
     Arc<std::sync::atomic::AtomicU64>,
 );
@@ -957,13 +958,16 @@ pub(crate) fn refresh_tracks(
                 t.insertion,
                 t.channels,
                 feeds,
+                t.capture,
                 t.control.clone(),
                 t.arrangement.clone(),
             ))
         }));
     }
 
-    for &(id, target, insertion, channels_map, feeds, ref control, ref arrangement) in read.iter() {
+    for &(id, target, insertion, channels_map, feeds, wants, ref control, ref arrangement) in
+        read.iter()
+    {
         live.insert(id);
 
         let (feed_target, feed_insertion) = feeds;
@@ -985,21 +989,33 @@ pub(crate) fn refresh_tracks(
             },
         };
 
-        let capture_signal = target
-            .and_then(|t| track_signal(&shared, t))
-            .unwrap_or_default();
+        // What a strip carries is read off its configuration rather than off a
+        // negotiated channel format, because a lane is provisioned before
+        // anything is linked to the port it names.
+        let offered =
+            |t: api::TrackTarget| t.offers(|id| shared.ports().lock().get(&id).map(|p| p.signal));
 
-        let playback_signal = track_signal(&shared, feed_target).unwrap_or_default();
+        let (capture_audio, capture_notes) = match target {
+            Some(t) => {
+                let (audio, notes) = offered(t);
+                wants.on(audio, notes)
+            }
+            None => (false, false),
+        };
+
+        let (playback_audio, playback_notes) = offered(feed_target);
 
         let formats = crate::tracks::Formats {
             capture: crate::tracks::Format {
                 rate,
-                signal: capture_signal,
+                audio: capture_audio,
+                notes: capture_notes,
                 channels: if capture == 0 { playback } else { capture },
             },
             playback: crate::tracks::Format {
                 rate,
-                signal: playback_signal,
+                audio: playback_audio,
+                notes: playback_notes,
                 channels: playback,
             },
         };
@@ -1016,7 +1032,8 @@ pub(crate) fn refresh_tracks(
                 target,
                 insertion,
                 channels: channels_map,
-                signal: capture_signal,
+                audio: capture_audio,
+                notes: capture_notes,
                 control: control.clone(),
                 ring: ends.capture,
                 events: ends.capture_events,
@@ -1028,7 +1045,8 @@ pub(crate) fn refresh_tracks(
             target: feed_target,
             insertion: feed_insertion,
             channels: channels_map,
-            signal: playback_signal,
+            audio: playback_audio,
+            notes: playback_notes,
             control: control.clone(),
             arrangement: arrangement.clone(),
             width: usize::from(formats.playback.channels),
@@ -1041,20 +1059,6 @@ pub(crate) fn refresh_tracks(
 
     mixer.captures.want(captures.drain(..));
     mixer.playbacks.want(playbacks.drain(..));
-}
-
-/// **What a track's rings carry**, which is what the strip it taps carries.
-/// Read off the configuration rather than off a negotiated channel format,
-/// because a lane is provisioned before anything is linked to the port it names
-/// and a MIDI take is a different file from an audio one.
-pub(crate) fn track_signal(
-    shared: &crate::shared::SharedState<'_>,
-    target: api::TrackTarget,
-) -> Option<api::Signal> {
-    match target {
-        api::TrackTarget::Port { id } => shared.ports().lock().get(&id).map(|p| p.signal),
-        api::TrackTarget::Bus { id } => shared.buses().lock().get(&id).map(|b| b.signal),
-    }
 }
 
 /// How wide a track's rings have to be, which is how wide the strip it taps is.

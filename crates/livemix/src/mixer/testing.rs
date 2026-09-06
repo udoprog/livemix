@@ -420,7 +420,8 @@ struct TestCapture {
     id: api::TrackId,
     target: api::TrackTarget,
     insertion: Insertion,
-    signal: api::Signal,
+    audio: bool,
+    notes: bool,
     control: Arc<crate::shared::AtomicTrack>,
     ring: Option<crate::tracks::Producer>,
     events: Option<crate::tracks::EventProducer>,
@@ -431,7 +432,8 @@ struct TestPlayback {
     id: api::TrackId,
     target: api::TrackTarget,
     insertion: Insertion,
-    signal: api::Signal,
+    audio: bool,
+    notes: bool,
     width: usize,
     control: Arc<crate::shared::AtomicTrack>,
     ring: Option<crate::tracks::Consumer>,
@@ -524,7 +526,8 @@ impl Rig {
             id,
             target: track,
             insertion: at,
-            signal: api::Signal::Audio,
+            audio: true,
+            notes: false,
             control,
             ring: Some(tx),
             events: None,
@@ -532,6 +535,90 @@ impl Rig {
 
         self.restate_tracks();
         rx
+    }
+
+    /// **Arm one recording track that takes both kinds off `target`**, tapping
+    /// at `at`. What comes back is the disk side's two ends: where its samples
+    /// arrive and where its messages do.
+    pub fn record_both(
+        &mut self,
+        target: Target,
+        at: Insertion,
+    ) -> (crate::tracks::Consumer, crate::tracks::EventConsumer) {
+        let track = self.track_target(target);
+        let channels = self.controls(target).channels;
+        let id = api::TrackId::new(self.tracks as u64 + 1);
+        self.tracks += 1;
+
+        let (tx, rx) =
+            crate::tracks::Ring::with_seconds(48_000, channels, crate::tracks::RING_SECONDS);
+
+        let (events_tx, events_rx) =
+            crate::tracks::EventRing::with_bytes(crate::tracks::EVENT_RING_BYTES);
+
+        let control = crate::shared::AtomicTrack::shared(crate::shared::TrackState {
+            armed: true,
+            gain: 1.0,
+            muted: false,
+            soloed: false,
+        });
+
+        self.captures.push(TestCapture {
+            id,
+            target: track,
+            insertion: at,
+            audio: true,
+            notes: true,
+            control,
+            ring: Some(tx),
+            events: Some(events_tx),
+        });
+
+        self.restate_tracks();
+        (rx, events_rx)
+    }
+
+    /// **Play one track back into `target` at `at` as both kinds at once.**
+    /// What comes back is the disk side's two ends: where its samples are
+    /// written and where its messages are.
+    pub fn play_both(
+        &mut self,
+        target: Target,
+        at: Insertion,
+    ) -> (crate::tracks::Producer, crate::tracks::EventProducer) {
+        let track = self.track_target(target);
+        let channels = self.controls(target).channels;
+        let id = api::TrackId::new(self.tracks as u64 + 1);
+        self.tracks += 1;
+
+        let (tx, rx) =
+            crate::tracks::Ring::with_seconds(48_000, channels, crate::tracks::RING_SECONDS);
+
+        let (events_tx, events_rx) =
+            crate::tracks::EventRing::with_bytes(crate::tracks::EVENT_RING_BYTES);
+
+        let control = crate::shared::AtomicTrack::shared(crate::shared::TrackState {
+            armed: false,
+            gain: 1.0,
+            muted: false,
+            soloed: false,
+        });
+
+        self.playbacks.push(TestPlayback {
+            id,
+            target: track,
+            insertion: at,
+            audio: true,
+            notes: true,
+            width: channels,
+            control,
+            ring: Some(rx),
+            events: Some(events_rx),
+            arrangement: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        });
+
+        self.restate_tracks();
+        (tx, events_tx)
     }
 
     /// Arm a recording track on a MIDI `target`, tapping at `at`. What comes
@@ -554,7 +641,8 @@ impl Rig {
             id,
             target: track,
             insertion: at,
-            signal: api::Signal::Midi,
+            audio: false,
+            notes: true,
             control,
             ring: None,
             events: Some(tx),
@@ -583,7 +671,8 @@ impl Rig {
             id,
             target: track,
             insertion: at,
-            signal: api::Signal::Midi,
+            audio: false,
+            notes: true,
             width: 1,
             control,
             ring: None,
@@ -612,7 +701,8 @@ impl Rig {
 
         playback.target = track;
         playback.insertion = at;
-        playback.signal = api::Signal::Midi;
+        playback.audio = false;
+        playback.notes = true;
         playback.width = 1;
         playback.events = Some(rx);
 
@@ -641,7 +731,8 @@ impl Rig {
             id,
             target: track,
             insertion: at,
-            signal: api::Signal::Audio,
+            audio: true,
+            notes: false,
             width: channels,
             control,
             ring: Some(rx),
@@ -673,7 +764,8 @@ impl Rig {
             target: c.target,
             insertion: c.insertion,
             channels: ChannelMap::AUTO,
-            signal: c.signal,
+            audio: c.audio,
+            notes: c.notes,
             control: c.control.clone(),
             ring: c.ring.take(),
             events: c.events.take(),
@@ -686,7 +778,8 @@ impl Rig {
             target: p.target,
             insertion: p.insertion,
             channels: ChannelMap::AUTO,
-            signal: p.signal,
+            audio: p.audio,
+            notes: p.notes,
             control: p.control.clone(),
             arrangement: p.arrangement.clone(),
             width: p.width,

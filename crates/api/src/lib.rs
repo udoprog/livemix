@@ -4343,9 +4343,55 @@ mod tests {
         DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId, GraphLinkUpdatedEvent, HealthEvent,
         Insertion, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET,
         PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, Rule, SessionId, SessionItem,
-        Signal, StateEvent, Style, SurfaceId, ValueExt, WindowId, peak_bucket, peak_level,
-        spectrum_band, value_from_json,
+        Signal, StateEvent, Style, SurfaceId, TrackCapture, TrackTarget, ValueExt, WindowId,
+        peak_bucket, peak_level, spectrum_band, value_from_json,
     };
+
+    /// **What a lane captures is its choice narrowed by what its tap offers**,
+    /// and a port offers one kind however the choice reads. This is why an
+    /// unwritten key defaulting to both changes nothing for a lane on a port.
+    #[test]
+    fn a_choice_of_kinds_is_narrowed_by_the_tap() {
+        let port = TrackTarget::Port { id: PortId::new(1) };
+        let bus = TrackTarget::Bus { id: BusId::new(1) };
+
+        let audio = |_| Some(Signal::Audio);
+        let midi = |_| Some(Signal::Midi);
+
+        assert_eq!(port.offers(audio), (true, false));
+        assert_eq!(port.offers(midi), (false, true));
+        assert_eq!(bus.offers(audio), (true, true));
+
+        for choice in TrackCapture::ALL {
+            let (a, n) = port.offers(audio);
+            assert_eq!(
+                choice.on(a, n),
+                (choice.audio(), false),
+                "an audio port offers samples and nothing else"
+            );
+        }
+
+        let (a, n) = bus.offers(audio);
+
+        assert_eq!(TrackCapture::Both.on(a, n), (true, true));
+        assert_eq!(TrackCapture::Audio.on(a, n), (true, false));
+        assert_eq!(TrackCapture::Notes.on(a, n), (false, true));
+    }
+
+    /// **A stored choice reads back as itself, and anything else reads as
+    /// both.** A key nothing wrote and a discriminant from another build are
+    /// the same case, and the answer to both is what a lane did before the
+    /// setting existed.
+    #[test]
+    fn a_stored_choice_of_kinds_reads_back() {
+        for choice in TrackCapture::ALL {
+            assert_eq!(TrackCapture::from_stored(choice.to_stored()), choice);
+        }
+
+        assert_eq!(TrackCapture::from_stored(7), TrackCapture::Both);
+        assert_eq!(TrackCapture::from_stored(-1), TrackCapture::Both);
+        assert_eq!(TrackCapture::default(), TrackCapture::Both);
+    }
 
     /// **A message packed for a meter frame reads back as the message it was.**
     /// The reading on a MIDI strip is drawn from this and nothing else, so a

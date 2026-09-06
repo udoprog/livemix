@@ -4871,3 +4871,122 @@ fn a_lane_re_fed_at_a_midi_point_does_not_go_on_playing_its_last_audio_block() {
         "the block the lane last filled as an audio lane reached the point it now feeds"
     );
 }
+
+/// **One lane plays an audio take and a note take at the same position, and
+/// each reaches its own output in the same cycle.** The test this whole feature
+/// turns on: the two are separate accumulators filled by separate passes, so a
+/// lane that carries both is visited by both and neither sees the other's data.
+#[test]
+fn a_lane_plays_a_take_of_each_kind_in_one_cycle() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .midi_output()
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    let (mut samples, mut messages) = rig.play_both(Target::Bus(0), Insertion::PreFader);
+
+    assert!(samples.write(&[&vec![0.5f32; 64][..]], 64));
+    assert!(messages.write(0, MIDI_1_0, &[0x90, 60, 100]));
+
+    rig.set_transport(true, false);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published(0, 0),
+        &vec![0.5f32; 64][..],
+        "the audio take did not reach the audio output"
+    );
+
+    assert_eq!(
+        rig.published_midi(1),
+        [(0, vec![0x90, 60, 100])],
+        "the note take did not reach the MIDI output"
+    );
+}
+
+/// **A lane's two halves do not read each other.** The same shape as
+/// `what_a_bus_merges_is_not_what_it_sums`, one layer up: a lane carrying both
+/// must not publish its samples as messages or its messages as samples.
+#[test]
+fn a_lane_carrying_both_keeps_the_two_apart() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .midi_output()
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    let (mut samples, mut messages) = rig.play_both(Target::Bus(0), Insertion::PreFader);
+
+    assert!(samples.write(&[&vec![1.0f32; 64][..]], 64));
+
+    rig.set_transport(true, false);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "samples were published as messages"
+    );
+
+    assert!(messages.write(0, MIDI_1_0, &[0x90, 60, 100]));
+    assert!(samples.write(&[&vec![0.0f32; 64][..]], 64));
+
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.published(0, 0).iter().all(|&s| s == 0.0),
+        "messages were published as samples"
+    );
+}
+
+/// **One lane armed on a bus that carries both takes a copy of each**, into two
+/// rings of its own, in one cycle. Capture reads before injection on both
+/// halves, which is the rule that keeps a lane from recording itself.
+#[test]
+fn a_lane_records_a_take_of_each_kind_in_one_cycle() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .midi_input()
+        .bus(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .build();
+
+    let (mut samples, mut messages) = rig.record_both(Target::Bus(0), Insertion::PreFader);
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    rig.feed_midi(1, &[(0, &[0x90, 60, 100])]);
+
+    rig.set_transport(true, true);
+    rig.cycle().expect("cycle");
+
+    let mut block = vec![0.0f32; 64];
+
+    assert!(
+        samples.read(&mut block),
+        "the sample ring had nothing in it"
+    );
+
+    assert!(
+        block.iter().all(|&s| s == 1.0),
+        "the microphone did not reach the lane's sample ring"
+    );
+
+    let mut taken = Vec::new();
+    messages.drain(&mut taken);
+
+    assert_eq!(
+        crate::tracks::midi::records(&taken)
+            .map(|m| (m.frame, m.data.to_vec()))
+            .collect::<Vec<_>>(),
+        [(0, vec![0x90, 60, 100])],
+        "the keyboard did not reach the lane's event ring"
+    );
+}

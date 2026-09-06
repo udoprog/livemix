@@ -47,17 +47,44 @@ enum Writing {
     },
 }
 
-/// One track's disk state.
+/// **Where one half of a lane's read-ahead has got to**, and what it read that
+/// against. The two halves keep their own, because a lane doing both reads its
+/// samples and its messages in separate passes that top up separate rings and
+/// so run out at different places.
+#[derive(Default)]
+struct Cursor {
+    generation: u32,
+    played: u64,
+    read_to: u64,
+}
+
+impl Cursor {
+    /// Whether a seek or an edit says what was read is no longer what the lane
+    /// plays, starting the read-ahead again from the playhead where it does.
+    fn restart(&mut self, transport: &api::TransportState, arrangement: u64) -> bool {
+        if self.generation == transport.generation && self.played == arrangement {
+            return false;
+        }
+
+        self.generation = transport.generation;
+        self.played = arrangement;
+        self.read_to = transport.position;
+        true
+    }
+}
+
+/// One track's disk state. A lane capturing both kinds writes **two** takes at
+/// once, one per kind, so each has a file, a snippet and a length of its own.
 struct Lane {
     formats: Formats,
     capture: Option<Consumer>,
     capture_events: Option<EventConsumer>,
     playback: Option<Producer>,
     playback_events: Option<EventProducer>,
-    recording: Option<Recording>,
-    generation: u32,
-    played: u64,
-    read_to: u64,
+    writing_audio: Option<Recording>,
+    writing_notes: Option<Recording>,
+    audio: Cursor,
+    notes: Cursor,
     readers: HashMap<String, file::Reader>,
     takes: HashMap<String, midi::Take>,
 }
@@ -204,7 +231,10 @@ impl Store {
             let state = shared.shared();
 
             for lane in lanes.values_mut() {
-                if let Some(recording) = lane.recording.take() {
+                for recording in [lane.writing_audio.take(), lane.writing_notes.take()]
+                    .into_iter()
+                    .flatten()
+                {
                     finish_take(&state, &files, recording);
                 }
             }
@@ -257,7 +287,10 @@ impl Store {
                 return true;
             }
 
-            if let Some(recording) = lane.recording.take() {
+            for recording in [lane.writing_audio.take(), lane.writing_notes.take()]
+                .into_iter()
+                .flatten()
+            {
                 finish_take(&state, &files, recording);
             }
 
@@ -274,9 +307,13 @@ impl Store {
                 .get(&track_id)
                 .is_some_and(|l| l.formats != formats)
                 && let Some(mut old) = self.lanes.remove(&track_id)
-                && let Some(recording) = old.recording.take()
             {
-                finish_take(&state, &files, recording);
+                for recording in [old.writing_audio.take(), old.writing_notes.take()]
+                    .into_iter()
+                    .flatten()
+                {
+                    finish_take(&state, &files, recording);
+                }
             }
 
             let lane = self.lanes.entry(track_id).or_insert_with(|| Lane {
@@ -285,18 +322,18 @@ impl Store {
                 capture_events: None,
                 playback: None,
                 playback_events: None,
-                recording: None,
-                generation: 0,
-                played: 0,
-                read_to: 0,
+                writing_audio: None,
+                writing_notes: None,
+                audio: Cursor::default(),
+                notes: Cursor::default(),
                 readers: HashMap::new(),
                 takes: HashMap::new(),
             });
 
-            let unclaimed = lane.capture.is_none()
-                || lane.playback.is_none()
-                || (formats.capture.signal.is_midi() && lane.capture_events.is_none())
-                || (formats.playback.signal.is_midi() && lane.playback_events.is_none());
+            let unclaimed = (formats.capture.audio && lane.capture.is_none())
+                || (formats.playback.audio && lane.playback.is_none())
+                || (formats.capture.notes && lane.capture_events.is_none())
+                || (formats.playback.notes && lane.playback_events.is_none());
 
             if unclaimed {
                 let ends = exchange.claim_disk(track_id);
@@ -336,167 +373,221 @@ fn capture(
     for (&track_id, lane) in lanes.iter_mut() {
         let capturing = rolling && armed.contains(&track_id);
 
-        let Lane {
-            capture,
-            capture_events,
-            recording,
-            formats,
-            ..
-        } = lane;
-
-        let width = usize::from(formats.capture.channels.max(1));
-        let available = capture.as_ref().map_or(0, |ring| ring.available());
-
-        let seeked = recording
-            .as_ref()
-            .is_some_and(|take| take.generation != transport.generation);
-
-        if capturing && recording.is_none() {
-            let at = transport
-                .position
-                .saturating_sub((available / width) as u64);
-
-            *recording = start_take(
-                &state,
-                files,
-                track_id,
-                at,
-                started,
-                formats.capture,
-                transport.generation,
-            );
+        if lane.formats.capture.audio {
+            capture_audio(
+                &state, files, track_id, lane, scratch, &transport, capturing, started,
+            )?;
         }
 
-        if formats.capture.signal.is_midi() {
-            scratch.events.clear();
+        if lane.formats.capture.notes {
+            capture_notes(
+                &state, files, track_id, lane, scratch, &transport, capturing, started,
+            )?;
+        }
+    }
 
-            if let Some(ring) = capture_events.as_mut() {
-                ring.drain(&mut scratch.events);
+    Ok(())
+}
+
+/// **Drain one lane's sample ring into the audio take it belongs to.** One half
+/// of [`capture`]; the other is [`capture_notes`], and a lane capturing both
+/// runs the two in turn against two takes that share nothing but a lane and a
+/// playhead.
+#[allow(clippy::too_many_arguments)]
+fn capture_audio(
+    state: &crate::shared::SharedState<'_>,
+    files: &Files,
+    track_id: TrackId,
+    lane: &mut Lane,
+    scratch: &mut Scratchpad,
+    transport: &api::TransportState,
+    capturing: bool,
+    started: u64,
+) -> Result<()> {
+    let width = usize::from(lane.formats.capture.channels.max(1));
+    let available = lane.capture.as_ref().map_or(0, |ring| ring.available());
+
+    let seeked = lane
+        .writing_audio
+        .as_ref()
+        .is_some_and(|take| take.generation != transport.generation);
+
+    if capturing && lane.writing_audio.is_none() {
+        let at = transport
+            .position
+            .saturating_sub((available / width) as u64);
+
+        lane.writing_audio = start_take(
+            state,
+            files,
+            track_id,
+            at,
+            started,
+            lane.formats.capture,
+            api::Signal::Audio,
+            transport.generation,
+        );
+    }
+
+    let Some(take) = lane.writing_audio.as_mut() else {
+        if available > 0
+            && let Some(ring) = lane.capture.as_mut()
+        {
+            scratch.samples.resize(available, 0.0);
+            ring.drain(&mut scratch.samples);
+        }
+
+        return Ok(());
+    };
+
+    let Writing::Audio {
+        writer,
+        peaks,
+        published,
+        published_bucket,
+    } = &mut take.writing
+    else {
+        return Ok(());
+    };
+
+    let arriving = if available > 0
+        && let Some(ring) = lane.capture.as_mut()
+    {
+        scratch.samples.resize(available, 0.0);
+        let taken = ring.drain(&mut scratch.samples);
+        (taken / width) as u64
+    } else {
+        scratch.samples.clear();
+        0
+    };
+
+    if capturing && !seeked {
+        let elapsed = transport.position.saturating_sub(take.at);
+        let want = elapsed.saturating_sub(arriving);
+
+        if want > take.frames {
+            let mut gap = want - take.frames;
+
+            const BLOCK: u64 = 4096;
+
+            let silence = vec![0.0f32; BLOCK as usize * width];
+            take.frames += gap;
+
+            while gap > 0 {
+                let frames = BLOCK.min(gap);
+                let len = frames as usize * width;
+
+                for &sample in &silence[..len] {
+                    writer.write_sample(sample)?;
+                }
+
+                peaks.push(&silence[..len]);
+                gap -= frames;
             }
+        }
+    }
 
-            let Some(take) = recording.as_mut() else {
+    let block = &scratch.samples[..(arriving as usize) * width];
+
+    for &sample in block {
+        writer.write_sample(sample)?;
+    }
+
+    peaks.push(block);
+    take.frames += arriving;
+
+    writer.flush()?;
+
+    let (bucket, channels) = peaks.shape();
+
+    if bucket != *published_bucket {
+        *published_bucket = bucket;
+        *published = 0;
+    }
+
+    let closed = peaks.closed();
+
+    if closed > *published {
+        let (min, max) = peaks.since(*published);
+
+        state.extend_peaks(take.snippet_id, bucket, channels, min, max);
+        *published = closed;
+    }
+
+    state.extend_take(take.recording_id, take.snippet_id, take.frames, true);
+
+    if (!capturing || seeked)
+        && let Some(recording) = lane.writing_audio.take()
+    {
+        finish_take(state, files, recording);
+    }
+
+    Ok(())
+}
+
+/// **Drain one lane's event ring into the note take it belongs to.** The other
+/// half of [`capture`]; see [`capture_audio`].
+#[allow(clippy::too_many_arguments)]
+fn capture_notes(
+    state: &crate::shared::SharedState<'_>,
+    files: &Files,
+    track_id: TrackId,
+    lane: &mut Lane,
+    scratch: &mut Scratchpad,
+    transport: &api::TransportState,
+    capturing: bool,
+    started: u64,
+) -> Result<()> {
+    let seeked = lane
+        .writing_notes
+        .as_ref()
+        .is_some_and(|take| take.generation != transport.generation);
+
+    if capturing && lane.writing_notes.is_none() {
+        lane.writing_notes = start_take(
+            state,
+            files,
+            track_id,
+            transport.position,
+            started,
+            lane.formats.capture,
+            api::Signal::Midi,
+            transport.generation,
+        );
+    }
+
+    scratch.events.clear();
+
+    if let Some(ring) = lane.capture_events.as_mut() {
+        ring.drain(&mut scratch.events);
+    }
+
+    let Some(take) = lane.writing_notes.as_mut() else {
+        return Ok(());
+    };
+
+    if let Writing::Midi { writer } = &mut take.writing {
+        for message in midi::records(&scratch.events) {
+            let Some(frame) = message.frame.checked_sub(take.at) else {
                 continue;
             };
 
-            if let Writing::Midi { writer } = &mut take.writing {
-                for message in midi::records(&scratch.events) {
-                    let Some(frame) = message.frame.checked_sub(take.at) else {
-                        continue;
-                    };
-
-                    writer.push(frame, message.kind, message.data)?;
-                }
-
-                writer.flush()?;
-            }
-
-            if capturing && !seeked {
-                take.frames = transport.position.saturating_sub(take.at);
-            }
-
-            state.extend_take(take.recording_id, take.snippet_id, take.frames, true);
-
-            if (!capturing || seeked)
-                && let Some(recording) = lane.recording.take()
-            {
-                finish_take(&state, files, recording);
-            }
-
-            continue;
+            writer.push(frame, message.kind, message.data)?;
         }
-
-        let Some(take) = recording.as_mut() else {
-            if available > 0
-                && let Some(ring) = capture.as_mut()
-            {
-                scratch.samples.resize(available, 0.0);
-                ring.drain(&mut scratch.samples);
-            }
-
-            continue;
-        };
-
-        let Writing::Audio {
-            writer,
-            peaks,
-            published,
-            published_bucket,
-        } = &mut take.writing
-        else {
-            continue;
-        };
-
-        let arriving = if available > 0
-            && let Some(ring) = capture.as_mut()
-        {
-            scratch.samples.resize(available, 0.0);
-            let taken = ring.drain(&mut scratch.samples);
-            (taken / width) as u64
-        } else {
-            scratch.samples.clear();
-            0
-        };
-
-        if capturing && !seeked {
-            let elapsed = transport.position.saturating_sub(take.at);
-            let want = elapsed.saturating_sub(arriving);
-
-            if want > take.frames {
-                let mut gap = want - take.frames;
-
-                const BLOCK: u64 = 4096;
-
-                let silence = vec![0.0f32; BLOCK as usize * width];
-                take.frames += gap;
-
-                while gap > 0 {
-                    let frames = BLOCK.min(gap);
-                    let len = frames as usize * width;
-
-                    for &sample in &silence[..len] {
-                        writer.write_sample(sample)?;
-                    }
-
-                    peaks.push(&silence[..len]);
-                    gap -= frames;
-                }
-            }
-        }
-
-        let block = &scratch.samples[..(arriving as usize) * width];
-
-        for &sample in block {
-            writer.write_sample(sample)?;
-        }
-
-        peaks.push(block);
-        take.frames += arriving;
 
         writer.flush()?;
+    }
 
-        let (bucket, channels) = peaks.shape();
+    if capturing && !seeked {
+        take.frames = transport.position.saturating_sub(take.at);
+    }
 
-        if bucket != *published_bucket {
-            *published_bucket = bucket;
-            *published = 0;
-        }
+    state.extend_take(take.recording_id, take.snippet_id, take.frames, true);
 
-        let closed = peaks.closed();
-
-        if closed > *published {
-            let (min, max) = peaks.since(*published);
-
-            state.extend_peaks(take.snippet_id, bucket, channels, min, max);
-            *published = closed;
-        }
-
-        state.extend_take(take.recording_id, take.snippet_id, take.frames, true);
-
-        if (!capturing || seeked)
-            && let Some(recording) = lane.recording.take()
-        {
-            finish_take(&state, files, recording);
-        }
+    if (!capturing || seeked)
+        && let Some(recording) = lane.writing_notes.take()
+    {
+        finish_take(state, files, recording);
     }
 
     Ok(())
@@ -564,25 +655,40 @@ fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> 
             continue;
         };
 
-        if lane.recording.is_some() {
-            continue;
+        if format.audio && lane.writing_audio.is_none() {
+            lane.writing_audio = start_take(
+                &state,
+                files,
+                track_id,
+                at,
+                started,
+                format,
+                api::Signal::Audio,
+                transport.generation,
+            );
         }
 
-        lane.recording = start_take(
-            &state,
-            files,
-            track_id,
-            at,
-            started,
-            format,
-            transport.generation,
-        );
+        if format.notes && lane.writing_notes.is_none() {
+            lane.writing_notes = start_take(
+                &state,
+                files,
+                track_id,
+                at,
+                started,
+                format,
+                api::Signal::Midi,
+                transport.generation,
+            );
+        }
     }
 
     Ok(())
 }
 
-/// Open a take on one lane, at `at` on the transport.
+/// Open a take of one kind on one lane, at `at` on the transport. A lane
+/// capturing both is called twice and gets two takes, because a take is one
+/// file and the two kinds are not one file.
+#[allow(clippy::too_many_arguments)]
 fn start_take(
     state: &crate::shared::SharedState<'_>,
     files: &Files,
@@ -590,13 +696,10 @@ fn start_take(
     at: u64,
     started: u64,
     format: super::Format,
+    signal: api::Signal,
     generation: u32,
 ) -> Option<Recording> {
-    let super::Format {
-        rate,
-        signal,
-        channels,
-    } = format;
+    let super::Format { rate, channels, .. } = format;
 
     let (recording_id, snippet_id) =
         state.begin_recording(track_id, at, rate, signal, channels, started)?;
@@ -825,8 +928,11 @@ fn play(
             continue;
         };
 
-        if lane.formats.playback.signal.is_midi() {
+        if lane.formats.playback.notes {
             play_events(files, lane, track, &transport, merge);
+        }
+
+        if !lane.formats.playback.audio {
             continue;
         }
 
@@ -836,15 +942,12 @@ fn play(
 
         let channels = usize::from(lane.formats.playback.channels.max(1));
 
-        if lane.generation != transport.generation || lane.played != track.arrangement {
-            lane.generation = transport.generation;
-            lane.played = track.arrangement;
-            lane.read_to = transport.position;
+        if lane.audio.restart(&transport, track.arrangement) {
             lane.readers.clear();
         }
 
         if !transport.playing {
-            lane.read_to = lane.read_to.max(transport.position);
+            lane.audio.read_to = lane.audio.read_to.max(transport.position);
         }
 
         let wanted =
@@ -872,14 +975,14 @@ fn play(
                 continue;
             }
 
-            let from = snippet.at.max(lane.read_to);
-            let to = (snippet.at + snippet.len).min(lane.read_to + frames as u64);
+            let from = snippet.at.max(lane.audio.read_to);
+            let to = (snippet.at + snippet.len).min(lane.audio.read_to + frames as u64);
 
             if from >= to {
                 continue;
             }
 
-            let into = ((from - lane.read_to) as usize) * channels;
+            let into = ((from - lane.audio.read_to) as usize) * channels;
             let len = ((to - from) as usize) * channels;
 
             let mut reader = match lane.readers.remove(&snippet.file) {
@@ -960,7 +1063,7 @@ fn play(
             std::array::from_fn(|c| planar.get(c).map(Vec::as_slice).unwrap_or_default());
 
         ring.write(&blocks[..channels], frames);
-        lane.read_to += frames as u64;
+        lane.audio.read_to += frames as u64;
     }
 
     Ok(())
@@ -993,9 +1096,7 @@ fn play_events(
         playback_events,
         takes,
         formats,
-        generation,
-        played,
-        read_to,
+        notes,
         ..
     } = lane;
 
@@ -1003,26 +1104,23 @@ fn play_events(
         return;
     };
 
-    if *generation != transport.generation || *played != track.arrangement {
-        *generation = transport.generation;
-        *played = track.arrangement;
-        *read_to = transport.position;
+    if notes.restart(transport, track.arrangement) {
         takes.clear();
     }
 
     if !transport.playing {
-        *read_to = (*read_to).max(transport.position);
+        notes.read_to = notes.read_to.max(transport.position);
         return;
     }
 
     let ahead = ((formats.playback.rate as f32 * READAHEAD) as u64).max(1);
     let horizon = transport.position.saturating_add(ahead);
 
-    if *read_to >= horizon {
+    if notes.read_to >= horizon {
         return;
     }
 
-    let from = *read_to;
+    let from = notes.read_to;
 
     merge.clear();
 
@@ -1092,7 +1190,7 @@ fn play_events(
         at = at.saturating_add(group);
     }
 
-    *read_to = reached;
+    notes.read_to = reached;
 }
 
 /// **Set aside recordings nothing names any more.**
@@ -1575,7 +1673,8 @@ mod tests {
     fn stereo() -> Formats {
         let format = Format {
             rate: 48_000,
-            signal: api::Signal::Audio,
+            audio: true,
+            notes: false,
             channels: 2,
         };
 
@@ -1583,6 +1682,14 @@ mod tests {
             capture: format,
             playback: format,
         }
+    }
+
+    /// The audio thread's four ends of a lane that carries both kinds.
+    struct Ends {
+        capture: super::Producer,
+        capture_events: super::EventProducer,
+        playback: super::Consumer,
+        playback_events: super::EventConsumer,
     }
 
     /// Everything a recording test needs: a mixer with a bus to tap, a place to
@@ -1735,7 +1842,8 @@ mod tests {
 
             let format = Format {
                 rate: 48_000,
-                signal: api::Signal::Midi,
+                audio: false,
+                notes: true,
                 channels: 1,
             };
 
@@ -1753,6 +1861,43 @@ mod tests {
                 track_id,
                 ends.capture_events.expect("the capture end"),
                 ends.playback_events.expect("the playback end"),
+            ))
+        }
+
+        /// **A lane that takes both kinds off its point and puts both back**,
+        /// with all four ends the audio thread would hold.
+        fn both_lane(&self) -> anyhow::Result<(TrackId, Ends)> {
+            let state = self.shared.shared();
+
+            let track_id = state
+                .add_track(Some(self.target), Insertion::PostFader)
+                .expect("a track on the default bus");
+
+            let format = Format {
+                rate: 48_000,
+                audio: true,
+                notes: true,
+                channels: 2,
+            };
+
+            self.shared.exchange().provision(
+                track_id,
+                Formats {
+                    capture: format,
+                    playback: format,
+                },
+            );
+
+            let ends = self.shared.exchange().claim_audio(track_id);
+
+            Ok((
+                track_id,
+                Ends {
+                    capture: ends.capture.expect("the sample capture end"),
+                    capture_events: ends.capture_events.expect("the event capture end"),
+                    playback: ends.playback.expect("the sample playback end"),
+                    playback_events: ends.playback_events.expect("the event playback end"),
+                },
             ))
         }
 
@@ -2255,12 +2400,14 @@ mod tests {
             Formats {
                 capture: Format {
                     rate: 48_000,
-                    signal: api::Signal::Audio,
+                    audio: true,
+                    notes: false,
                     channels: 2,
                 },
                 playback: Format {
                     rate: 48_000,
-                    signal: api::Signal::Audio,
+                    audio: true,
+                    notes: false,
                     channels: 1,
                 },
             },
@@ -2479,6 +2626,84 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(0, vec![0x90, 60, 100]), (2_400, vec![0x80, 60, 0])],
             "and back out stamped where the take sits on the tape"
+        );
+
+        Ok(())
+    }
+
+    /// **One armed lane taking both kinds writes two takes, and plays both of
+    /// them back at the same position.** They are two takes rather than one
+    /// take of two files: a take is one recording, and the two kinds are two
+    /// files, two lengths and two rows.
+    #[tokio::test]
+    async fn a_lane_taking_both_writes_a_take_of_each_and_plays_them() -> anyhow::Result<()> {
+        const MIDI: u32 = 2;
+
+        let mut rig = Rig::new()?;
+        let (track_id, mut ends) = rig.both_lane()?;
+
+        let state = rig.shared.shared();
+        state.set_track_arm(track_id, true);
+
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        Rig::feed(&mut ends.capture, 4_800);
+        assert!(ends.capture_events.write(0, MIDI, &[0x90, 60, 100]));
+        assert!(ends.capture_events.write(2_400, MIDI, &[0x80, 60, 0]));
+
+        rig.at(4_800);
+        rig.store.work().await?;
+
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        assert_eq!(rig.takes(track_id), 2, "one take of each kind");
+        assert_eq!(rig.wavs()?.len(), 1, "one WAV");
+        assert_eq!(rig.files_with(super::midi::MIDI)?.len(), 1, "one .lmid");
+
+        let signals = {
+            let recordings = state.recordings().lock();
+            let mut signals = recordings.values().map(|r| r.signal).collect::<Vec<_>>();
+            signals.sort();
+            signals
+        };
+
+        assert_eq!(signals, [api::Signal::Audio, api::Signal::Midi]);
+
+        let places = {
+            let tracks = state.tracks().lock();
+            let track = tracks.get(&track_id).expect("the lane");
+            let mut at = track.snippets.values().map(|s| s.at).collect::<Vec<_>>();
+            at.sort();
+            at
+        };
+
+        assert_eq!(
+            places,
+            [0, 0],
+            "both takes sit at the playhead they opened at"
+        );
+
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+
+        assert!(
+            Rig::heard(&mut ends.playback),
+            "the audio take was not played back"
+        );
+
+        let mut bytes = Vec::new();
+        ends.playback_events.drain(&mut bytes);
+
+        assert_eq!(
+            super::midi::records(&bytes)
+                .map(|m| (m.frame, m.data.to_vec()))
+                .collect::<Vec<_>>(),
+            [(0, vec![0x90, 60, 100]), (2_400, vec![0x80, 60, 0])],
+            "the note take was not played back beside it"
         );
 
         Ok(())
