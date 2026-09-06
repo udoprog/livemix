@@ -5666,10 +5666,16 @@ fn a_bus_that_only_shapes_what_it_is_given_is_left_at_once() {
 /// short. Only the three built on delay lines have anything to hand back, and
 /// an aligner set to no offset holds nothing, which is why it is asked with one.
 ///
-/// **The shifter is the one that is not answered.** `Pitch` holds a window of
-/// audio in its own delay line, so its honest tail is tens of milliseconds; its
-/// `reconfigure` is not handed the sample rate, so it cannot work that out
-/// where the others do. Recorded in `TODO.md` rather than guessed at.
+/// **The shifter answers with its mode and is the only one that does.** A
+/// harmonic shift holds a window of audio in its own delay line, so its honest
+/// tail is tens of milliseconds. A frequency shift is all-pass chains and holds
+/// nothing - but that half is **not pinned here**, because `Pitch` counts either
+/// side of a mode swap and a freshly configured shifter is still `playing` the
+/// default harmonic mode. Pinning it wants the swap settled first.
+///
+/// **`Voice` is built on the same shifter and still answers nothing**, because
+/// its `reconfigure` throws away the `Ctx` it is handed. That is a defect with
+/// an item of its own, not a property of the plugin.
 #[test]
 fn only_a_delay_line_holds_audio_worth_ringing_out() {
     use api::PluginKind;
@@ -5679,13 +5685,16 @@ fn only_a_delay_line_holds_audio_worth_ringing_out() {
             PluginKind::Reverb => (plugin_settings(&[("decay", 1_000.0)]), true),
             PluginKind::Delay => (plugin_settings(&[("time", 500.0)]), true),
             PluginKind::Align => (plugin_settings(&[("delay", 100.0)]), true),
+            PluginKind::Pitch => (
+                plugin_settings(&[("mode", dsp::descriptor::pitch::TWELVE_TET as f64)]),
+                true,
+            ),
             PluginKind::Eq
             | PluginKind::Compressor
             | PluginKind::Expander
             | PluginKind::Generator
             | PluginKind::Limiter
-            | PluginKind::Voice
-            | PluginKind::Pitch => (Default::default(), false),
+            | PluginKind::Voice => (Default::default(), false),
         };
 
         let mut rig = Rig::builder()
