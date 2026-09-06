@@ -1433,7 +1433,7 @@ pub async fn a_send_strip_keeps_the_controls_an_input_strip_has(
 /// only thing that can work once the workspace is empty, and two of them share
 /// the centre as tabs.
 #[tracing::instrument(skip_all)]
-pub async fn the_status_bar_opens_another_mixer(
+pub async fn the_toolbar_opens_another_mixer(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -1478,7 +1478,7 @@ pub async fn the_status_bar_opens_another_mixer(
 /// Every window the toolbar can open is a **named row of one menu**, grouped
 /// by what it is about, and a row says in words what its picture opens.
 #[tracing::instrument(skip_all)]
-pub async fn the_status_bar_opens_every_window_from_one_menu(
+pub async fn the_toolbar_opens_every_window_from_one_menu(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {

@@ -1030,23 +1030,23 @@ layout-reset = Reset the layout
 layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
 layout-reset-action = Reset
 
-status-title = Status bar
-status-hint = What the bar along the top of the screen shows.
-status-hint-detail = The bar is where the desk says how it is doing: whether it is connected, what its buffers are set to, whether the audio is keeping up, and what is being recorded. Anything you do not need is taken off it here, and the room goes to what is left. The windows button and the warning mark stay whatever you choose: a menu you cannot reach and a fault nobody is told about are worse than a crowded bar. Taking the transport off hides the buttons only, so the keys that play and stop still work.
-status-connection = Connection
-status-connection-hint = Whether this screen is talking to the server, and which format it asked for.
-status-clock = Buffer size
-status-clock-hint = What the graph's buffer is set to, and the sizes it can be moved to.
-status-dsp = Audio health
-status-dsp-hint = How much of each cycle the audio is taking, and how many it has dropped in the last minute.
-status-transport = Transport
-status-transport-hint = Play, stop, rewind and record, with the clock beside them. The keys keep working when the buttons are off.
-status-solo = Clear solo
-status-solo-hint = The button that appears while something is soloed, which takes everything back out of solo.
-status-session = Session
-status-session-hint = Which session this screen is looking through, and the ones it can be moved to.
-status-language = Language
-status-language-hint = Which language the desk is read in.
+toolbar-title = Toolbar
+toolbar-hint = What the bar along the top of the screen shows.
+toolbar-hint-detail = The toolbar is where the desk says how it is doing: whether it is connected, what its buffers are set to, whether the audio is keeping up, and what is being recorded. Anything you do not need is taken off it here, and the room goes to what is left. The windows button and the warning mark stay whatever you choose: a menu you cannot reach and a fault nobody is told about are worse than a crowded bar. Taking the transport off hides the buttons only, so the keys that play and stop still work.
+toolbar-item-connection = Connection
+toolbar-item-connection-hint = Whether this screen is talking to the server, and which format it asked for.
+toolbar-item-clock = Buffer size
+toolbar-item-clock-hint = What the graph's buffer is set to, and the sizes it can be moved to.
+toolbar-item-dsp = Audio health
+toolbar-item-dsp-hint = How much of each cycle the audio is taking, and how many it has dropped in the last minute.
+toolbar-item-transport = Transport
+toolbar-item-transport-hint = Play, stop, rewind and record, with the clock beside them. The keys keep working when the buttons are off.
+toolbar-item-solo = Clear solo
+toolbar-item-solo-hint = The button that appears while something is soloed, which takes everything back out of solo.
+toolbar-item-session = Session
+toolbar-item-session-hint = Which session this screen is looking through, and the ones it can be moved to.
+toolbar-item-language = Language
+toolbar-item-language-hint = Which language the desk is read in.
 
 # Which desk the workspace is read on. Beside the arrangement rather than on a page
 # of its own: both are what the workspace looks like and both are the session's.

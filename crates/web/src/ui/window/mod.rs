@@ -28,8 +28,8 @@ use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Global, Listener};
-use crate::status::StatusConfig;
 use crate::theme::ThemeConfig;
+use crate::toolbar::ToolbarConfig;
 use crate::ui::{ContextMenu, MenuItem};
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
@@ -851,7 +851,7 @@ pub(crate) struct Props {
     pub(crate) server: api::ServerConfig,
     pub(crate) tracks: api::TracksConfig,
     pub(crate) theme: ThemeConfig,
-    pub(crate) status: StatusConfig,
+    pub(crate) toolbar: ToolbarConfig,
     pub(crate) session: SessionId,
     pub(crate) ready: bool,
     #[prop_or_default]

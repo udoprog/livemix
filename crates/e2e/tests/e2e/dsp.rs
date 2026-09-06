@@ -5,7 +5,7 @@ use e2e::prelude::*;
 
 /// **The toolbar's own indicator**, which is one way into this window: it
 /// toggles rather than shows, standing for the window rather than naming
-/// something to look at. It is also an item the status bar can be told to stop
+/// something to look at. It is also an item the toolbar can be told to stop
 /// showing, which is why the windows menu names the panel as well.
 const DSP_INDICATOR: &str = "[data-test='toolbar-dsp']";
 const DSP_ENTRY: &str = "toolbar-dsp-window";

@@ -1,4 +1,4 @@
-//! What the status bar along the top of the desk is showing.
+//! What the toolbar along the top of the desk is showing.
 
 use std::collections::BTreeSet;
 
@@ -11,12 +11,12 @@ use crate::stored::is_default;
 /// incompletely.
 const VERSION: u32 = 1;
 
-/// One thing the status bar can be told to stop showing. The windows menu and
-/// the error mark are not on the list on purpose: a menu nothing can reach and
-/// a fault nobody is told about are both worse than a crowded bar.
+/// One thing the toolbar can be told to stop showing. The windows menu and the
+/// error mark are not on the list on purpose: a menu nothing can reach and a
+/// fault nobody is told about are both worse than a crowded bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
-pub(crate) enum StatusItem {
+pub(crate) enum ToolbarItem {
     Connection,
     Clock,
     Dsp,
@@ -26,7 +26,7 @@ pub(crate) enum StatusItem {
     Language,
 }
 
-impl StatusItem {
+impl ToolbarItem {
     /// In the order they stand in the bar, which is the order the page that
     /// switches them lists them in.
     pub(crate) const ALL: [Self; 7] = [
@@ -42,13 +42,13 @@ impl StatusItem {
     /// The message this item is named by where it is switched on and off.
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Connection => "status-connection",
-            Self::Clock => "status-clock",
-            Self::Dsp => "status-dsp",
-            Self::Transport => "status-transport",
-            Self::Solo => "status-solo",
-            Self::Session => "status-session",
-            Self::Language => "status-language",
+            Self::Connection => "toolbar-item-connection",
+            Self::Clock => "toolbar-item-clock",
+            Self::Dsp => "toolbar-item-dsp",
+            Self::Transport => "toolbar-item-transport",
+            Self::Solo => "toolbar-item-solo",
+            Self::Session => "toolbar-item-session",
+            Self::Language => "toolbar-item-language",
         }
     }
 
@@ -56,26 +56,26 @@ impl StatusItem {
     /// own title says in the bar, said to somebody deciding whether to keep it.
     pub(crate) fn hint(self) -> &'static str {
         match self {
-            Self::Connection => "status-connection-hint",
-            Self::Clock => "status-clock-hint",
-            Self::Dsp => "status-dsp-hint",
-            Self::Transport => "status-transport-hint",
-            Self::Solo => "status-solo-hint",
-            Self::Session => "status-session-hint",
-            Self::Language => "status-language-hint",
+            Self::Connection => "toolbar-item-connection-hint",
+            Self::Clock => "toolbar-item-clock-hint",
+            Self::Dsp => "toolbar-item-dsp-hint",
+            Self::Transport => "toolbar-item-transport-hint",
+            Self::Solo => "toolbar-item-solo-hint",
+            Self::Session => "toolbar-item-session-hint",
+            Self::Language => "toolbar-item-language-hint",
         }
     }
 
     /// What a browser test presses this item's switch by.
     pub(crate) fn test(self) -> &'static str {
         match self {
-            Self::Connection => "status-connection",
-            Self::Clock => "status-clock",
-            Self::Dsp => "status-dsp",
-            Self::Transport => "status-transport",
-            Self::Solo => "status-solo",
-            Self::Session => "status-session",
-            Self::Language => "status-language",
+            Self::Connection => "toolbar-item-connection",
+            Self::Clock => "toolbar-item-clock",
+            Self::Dsp => "toolbar-item-dsp",
+            Self::Transport => "toolbar-item-transport",
+            Self::Solo => "toolbar-item-solo",
+            Self::Session => "toolbar-item-session",
+            Self::Language => "toolbar-item-language",
         }
     }
 }
@@ -89,16 +89,20 @@ impl StatusItem {
 struct Stored {
     version: u32,
     #[musli(default, skip_encoding_if = is_default)]
-    hidden: Vec<StatusItem>,
+    hidden: Vec<ToolbarItem>,
 }
 
-/// Which of the status bar's items this screen is showing.
+/// Which of the toolbar's items this screen is showing.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct StatusConfig {
-    hidden: BTreeSet<StatusItem>,
+pub(crate) struct ToolbarConfig {
+    hidden: BTreeSet<ToolbarItem>,
 }
 
-impl StatusConfig {
+impl ToolbarConfig {
+    /// `status-bar` is what a screen wrote this under before the bar was called
+    /// a toolbar, and the name on disk is left alone: a renamed key is read as
+    /// a missing one, and a missing one means *show everything*, so the rename
+    /// would put every item back without a word.
     pub(crate) const KEY: api::ConfigKey = api::ConfigField::StatusBar.key();
 
     /// The session's, for the reason the theme beside it is: what one screen
@@ -106,13 +110,13 @@ impl StatusConfig {
     pub(crate) const SCOPE: api::ConfigScope = api::ConfigScope::Session;
 
     /// Whether the bar is showing `item`.
-    pub(crate) fn shows(&self, item: StatusItem) -> bool {
+    pub(crate) fn shows(&self, item: ToolbarItem) -> bool {
         !self.hidden.contains(&item)
     }
 
     /// The same bar with `item` shown or not, which is what the switch on the
     /// layout page stores.
-    pub(crate) fn showing(&self, item: StatusItem, shown: bool) -> Self {
+    pub(crate) fn showing(&self, item: ToolbarItem, shown: bool) -> Self {
         let mut hidden = self.hidden.clone();
 
         if shown {
@@ -148,16 +152,16 @@ impl StatusConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{StatusConfig, StatusItem};
+    use super::{ToolbarConfig, ToolbarItem};
 
     /// **A bar nobody has edited shows everything**, which is what makes the
     /// stored row optional rather than something every screen has to write
     /// before it can draw a toolbar.
     #[test]
     fn nothing_stored_shows_every_item() {
-        let config = StatusConfig::default();
+        let config = ToolbarConfig::default();
 
-        for item in StatusItem::ALL {
+        for item in ToolbarItem::ALL {
             assert!(config.shows(item));
         }
     }
@@ -165,13 +169,13 @@ mod tests {
     /// And an item put away survives the round trip, while the rest stay.
     #[test]
     fn what_is_put_away_is_what_comes_back() {
-        let config = StatusConfig::default().showing(StatusItem::Clock, false);
+        let config = ToolbarConfig::default().showing(ToolbarItem::Clock, false);
 
         let payload = config.encode().expect("a bar encodes");
-        let read = StatusConfig::decode(&payload).expect("and reads back");
+        let read = ToolbarConfig::decode(&payload).expect("and reads back");
 
-        assert!(!read.shows(StatusItem::Clock));
-        assert!(read.shows(StatusItem::Dsp));
+        assert!(!read.shows(ToolbarItem::Clock));
+        assert!(read.shows(ToolbarItem::Dsp));
         assert_eq!(read, config);
     }
 }

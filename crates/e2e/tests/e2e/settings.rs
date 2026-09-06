@@ -962,22 +962,22 @@ pub async fn a_reset_forgets_where_a_window_was_put(
     Ok(())
 }
 
-/// The switches on the layout page that take an item off the status bar, and
+/// The switches on the layout page that take an item off the toolbar, and
 /// the two items themselves as the bar draws them.
-const STATUS_CLOCK: &str = "[data-test='status-clock']";
-const STATUS_DSP: &str = "[data-test='status-dsp']";
+const ITEM_CLOCK: &str = "[data-test='toolbar-item-clock']";
+const ITEM_DSP: &str = "[data-test='toolbar-item-dsp']";
 const BAR_CLOCK: &str = "[data-test='toolbar-clock']";
 const BAR_DSP: &str = "[data-test='toolbar-dsp']";
 
 /// The windows button, which is never a setting: see `components::Toolbar`.
 const BAR_WINDOWS: &str = "[data-test='toolbar-windows']";
 
-/// **What the status bar shows is a setting, and the bar answers it at once.**
+/// **What the toolbar shows is a setting, and the bar answers it at once.**
 /// The bar is the one row every window is opened from, so an item switched off
 /// has to go and the windows button has to stay - a bar that emptied itself of
 /// the way back would be unusable rather than tidy.
 #[tracing::instrument(skip_all)]
-pub async fn the_status_bar_shows_what_the_layout_page_says(
+pub async fn the_toolbar_shows_what_the_layout_page_says(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -989,18 +989,18 @@ pub async fn the_status_bar_shows_what_the_layout_page_says(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
 
-    driver.press_nth(STATUS_CLOCK, 0).await?;
+    driver.press_nth(ITEM_CLOCK, 0).await?;
     driver.wait_count(BAR_CLOCK, 0).await?;
     driver.wait_count(BAR_DSP, 1).await?;
 
-    driver.press_nth(STATUS_DSP, 0).await?;
+    driver.press_nth(ITEM_DSP, 0).await?;
     driver.wait_count(BAR_DSP, 0).await?;
     driver.wait_count(BAR_WINDOWS, 1).await?;
 
-    driver.snapshot("status-bar-narrowed").await?;
+    driver.snapshot("toolbar-narrowed").await?;
 
-    driver.press_nth(STATUS_CLOCK, 0).await?;
-    driver.press_nth(STATUS_DSP, 0).await?;
+    driver.press_nth(ITEM_CLOCK, 0).await?;
+    driver.press_nth(ITEM_DSP, 0).await?;
 
     driver.wait_count(BAR_CLOCK, 1).await?;
     driver.wait_count(BAR_DSP, 1).await?;

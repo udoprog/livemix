@@ -15,12 +15,12 @@ use crate::ui::{
 };
 
 use super::{
-    Band, ClearSolo, ClockStatus, ColorInput, Confirm, FIRST_VIEW, InlineToggle, Load, MixView,
-    MixViewId, SurfaceId, SurfaceView, Swatch, Toggle, TransportBar,
+    Band, ClearSolo, ColorInput, Confirm, FIRST_VIEW, InlineToggle, Load, MixView, MixViewId,
+    SurfaceId, SurfaceView, Swatch, Toggle, ToolbarClock, TransportBar,
 };
 
 use crate::Global;
-use crate::status::{StatusConfig, StatusItem};
+use crate::toolbar::{ToolbarConfig, ToolbarItem};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct ToolbarProps {
@@ -35,7 +35,7 @@ pub(crate) struct ToolbarProps {
     pub(crate) session: SessionId,
     pub(crate) onsetsession: Callback<SessionId>,
     pub(crate) onshowtutorial: Callback<()>,
-    pub(crate) status: StatusConfig,
+    pub(crate) toolbar: ToolbarConfig,
 }
 
 /// Which face of the windows menu is showing.
@@ -139,7 +139,7 @@ struct Words {
 }
 
 /// **What the bar shows is a setting; what it can do is not.** Every item
-/// `StatusItem` names is drawn only where `props.status` says so, but the
+/// `ToolbarItem` names is drawn only where `props.toolbar` says so, but the
 /// windows menu and the error mark are never among them, and the transport is
 /// taken away with a class rather than left out: its keys are the desk's, and a
 /// row that is not rendered is not listening for them.
@@ -1104,7 +1104,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         ("signal-slash", "danger", l10n.text("toolbar-disconnected"))
     };
 
-    let dsp = (props.ready && props.status.shows(StatusItem::Dsp)).then(|| {
+    let dsp = (props.ready && props.toolbar.shows(ToolbarItem::Dsp)).then(|| {
         let t = global.timings().borrow();
 
         let total = t.health.total();
@@ -1157,11 +1157,11 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         }
     });
 
-    let status = &props.status;
+    let showing = &props.toolbar;
 
     html! {
         <toolbar>
-            if status.shows(StatusItem::Connection) {
+            if showing.shows(ToolbarItem::Connection) {
                 <icon name={icon} class={icon_color} {title} />
                 if props.format != musli_web::api::Format::Descriptive {
                     <span class="text">{"/"}</span>
@@ -1176,7 +1176,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
             }
 
             if let Some(error) = &props.error {
-                if status.shows(StatusItem::Connection) {
+                if showing.shows(ToolbarItem::Connection) {
                     <span class="text">{"/"}</span>
                 }
                 <InlineToggle
@@ -1200,8 +1200,8 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 }
             }
 
-            if status.shows(StatusItem::Clock) {
-                <ClockStatus config={props.graph} />
+            if showing.shows(ToolbarItem::Clock) {
+                <ToolbarClock config={props.graph} />
             }
             {dsp}
 
@@ -1209,7 +1209,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 ready={props.ready}
                 class={classes!(
                     "toolbar-transport",
-                    (!status.shows(StatusItem::Transport)).then_some("away"),
+                    (!showing.shows(ToolbarItem::Transport)).then_some("away"),
                 )}
                 shortcuts={true}
             />
@@ -1248,16 +1248,16 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
             }
 
             <span class="toolbar-end">
-                if status.shows(StatusItem::Solo) {
+                if showing.shows(ToolbarItem::Solo) {
                     <ClearSolo ready={props.ready} />
                 }
-                if status.shows(StatusItem::Session) {
+                if showing.shows(ToolbarItem::Session) {
                     <SessionSelector
                         current={props.session}
                         ready={props.ready}
                         onselect={props.onsetsession.clone()} />
                 }
-                if status.shows(StatusItem::Language) {
+                if showing.shows(ToolbarItem::Language) {
                     <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
                 }
             </span>

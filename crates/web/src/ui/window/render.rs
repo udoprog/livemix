@@ -225,7 +225,7 @@ impl WindowManager {
                     server={ctx.props().server.clone()}
                     tracks={ctx.props().tracks.clone()}
                     theme={ctx.props().theme}
-                    status={ctx.props().status.clone()}
+                    toolbar={ctx.props().toolbar.clone()}
                     ontab={self.on_settings_tab.clone()}
                     onresetlayout={self.on_reset_layout.clone()}
                 />

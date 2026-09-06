@@ -162,7 +162,7 @@ pub(crate) struct Props {
 }
 
 /// The buffer size, in the toolbar.
-pub(crate) struct ClockStatus {
+pub(crate) struct ToolbarClock {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
     _clock: Listener<()>,
@@ -172,7 +172,7 @@ pub(crate) struct ClockStatus {
     anchor: NodeRef,
 }
 
-impl Component for ClockStatus {
+impl Component for ToolbarClock {
     type Message = Msg;
     type Properties = Props;
 

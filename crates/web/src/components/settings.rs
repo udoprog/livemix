@@ -33,8 +33,8 @@ use wasm_bindgen::JsValue;
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
-use crate::status::{StatusConfig, StatusItem};
 use crate::theme::{Theme, ThemeConfig};
+use crate::toolbar::{ToolbarConfig, ToolbarItem};
 use crate::ui::{Help, SizeWatch};
 
 /// Which page of the settings window is showing.
@@ -150,7 +150,7 @@ pub(crate) enum Msg {
     SetTemplateLayout(api::StripTemplateId, StripLayout),
     ArmRemoveTemplate(Option<api::StripTemplateId>),
     RemoveTemplate(api::StripTemplateId),
-    SetStatus(StatusItem, bool),
+    SetToolbarItem(ToolbarItem, bool),
     SetWidth(f64),
     Pick(SettingsTab),
     SetDatagrams(bool),
@@ -226,7 +226,7 @@ pub(crate) struct Props {
     pub(crate) server: api::ServerConfig,
     pub(crate) tracks: api::TracksConfig,
     pub(crate) theme: ThemeConfig,
-    pub(crate) status: StatusConfig,
+    pub(crate) toolbar: ToolbarConfig,
     pub(crate) ontab: Callback<SettingsTab>,
     pub(crate) onresetlayout: Callback<()>,
 }
@@ -481,8 +481,8 @@ impl Component for Settings {
 
                 true
             }
-            Msg::SetStatus(item, shown) => {
-                self.store_status(ctx, props.status.showing(item, shown))
+            Msg::SetToolbarItem(item, shown) => {
+                self.store_toolbar(ctx, props.toolbar.showing(item, shown))
             }
             Msg::SetWidth(width) => {
                 let standing = width >= STANDING_ABOVE;
@@ -2626,14 +2626,14 @@ impl Settings {
                     </button>
                 })}
 
-                <div class="form-heading">{self.l10n.text("status-title")}</div>
+                <div class="form-heading">{self.l10n.text("toolbar-title")}</div>
 
                 <Note
-                    text={self.l10n.text("status-hint")}
-                    detail={self.l10n.text("status-hint-detail")}
+                    text={self.l10n.text("toolbar-hint")}
+                    detail={self.l10n.text("toolbar-hint-detail")}
                 />
 
-                {for StatusItem::ALL.into_iter().map(|item| self.status_row(ctx, item))}
+                {for ToolbarItem::ALL.into_iter().map(|item| self.toolbar_row(ctx, item))}
             </div>
         }
     }
@@ -2754,12 +2754,12 @@ impl Settings {
         }
     }
 
-    /// One item of the status bar, switched on or off. Everything the bar can
+    /// One item of the toolbar, switched on or off. Everything the bar can
     /// be told to stop showing is here; what is not on the list is not a
     /// setting, and [`Toolbar`](crate::components::Toolbar) says why.
-    fn status_row(&self, ctx: &Context<Self>, item: StatusItem) -> Html {
+    fn toolbar_row(&self, ctx: &Context<Self>, item: ToolbarItem) -> Html {
         let link = ctx.link();
-        let shown = ctx.props().status.shows(item);
+        let shown = ctx.props().toolbar.shows(item);
 
         self.setting(
             item.label(),
@@ -2767,9 +2767,9 @@ impl Settings {
             self.switch(
                 item.test(),
                 shown,
-                link.callback(move |shown| Msg::SetStatus(item, shown)),
+                link.callback(move |shown| Msg::SetToolbarItem(item, shown)),
             ),
-            Some(link.callback(move |()| Msg::SetStatus(item, true))),
+            Some(link.callback(move |()| Msg::SetToolbarItem(item, true))),
         )
     }
 
@@ -3055,9 +3055,9 @@ impl Settings {
     }
 
     /// Store which desk this browser reads. See [`Settings::store_meters`].
-    /// Store what the status bar shows. See [`Settings::store_theme`].
-    fn store_status(&mut self, ctx: &Context<Self>, next: StatusConfig) -> bool {
-        if next == ctx.props().status {
+    /// Store what the toolbar shows. See [`Settings::store_theme`].
+    fn store_toolbar(&mut self, ctx: &Context<Self>, next: ToolbarConfig) -> bool {
+        if next == ctx.props().toolbar {
             return false;
         }
 
@@ -3066,7 +3066,7 @@ impl Settings {
         };
 
         self.global
-            .set_config(StatusConfig::KEY, payload, StatusConfig::SCOPE);
+            .set_config(ToolbarConfig::KEY, payload, ToolbarConfig::SCOPE);
 
         false
     }

@@ -153,7 +153,7 @@ pub(crate) use self::config::{
 };
 
 mod clock;
-pub(crate) use self::clock::ClockStatus;
+pub(crate) use self::clock::ToolbarClock;
 
 mod settings;
 pub(crate) use self::settings::{Settings, SettingsTab};
