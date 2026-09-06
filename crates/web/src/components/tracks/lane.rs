@@ -155,7 +155,7 @@ impl Tracks {
 
     /// Every take that lands in one lane, where it lands, and which row it is
     /// drawn in — the gesture in force.
-    fn arranged<'a>(
+    pub(super) fn arranged<'a>(
         &self,
         tracks: &'a ById<TrackId, Track>,
         track: &'a Track,

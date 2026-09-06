@@ -117,7 +117,7 @@ impl Tracks {
         let link = ctx.link();
         let pitch = self.pitch_of(track);
         let lanes = self.lanes.clone();
-        let takes = self.editor_takes(ctx, track, pitch);
+        let takes = self.editor_takes(ctx, &tracks, track, pitch);
 
         let onpointerdown = link.batch_callback(move |e: PointerEvent| {
             if e.button() != 0 || !e.alt_key() {
@@ -292,7 +292,7 @@ impl Tracks {
             track
                 .snippets
                 .values()
-                .filter(|snippet| self.is_midi(snippet) && self.shows(snippet))
+                .filter(|snippet| self.is_midi(snippet) && self.shows(placed_at(snippet)))
                 .flat_map(|snippet| {
                     snippet
                         .parts
@@ -453,29 +453,42 @@ impl Tracks {
     /// *every note the pane is showing* may not reach past the edge of it: with
     /// three takes zoomed so one is visible, quantize moved all three and gave
     /// feedback for one.
-    fn shows(&self, snippet: &Snippet) -> bool {
-        let left = self.percent_of(snippet.at);
-        let width = (self.percent_of(snippet.at + snippet.len()) - left).max(0.2);
+    fn shows(&self, placed: Placed<'_>) -> bool {
+        let (from, to) = placed.span();
+        let left = self.percent_of(from);
+        let width = (self.percent_of(to) - left).max(0.2);
 
         left < 100.0 && left + width > 0.0
     }
 
-    /// **The track's MIDI takes, on the window the timeline is showing.** A take
-    /// is drawn where it is stored rather than where a drag has it: a take being
-    /// carried is the list's gesture, and the pane is not part of it.
-    fn editor_takes(&self, ctx: &Context<Self>, track: &Track, pitch: Pitch) -> Vec<Html> {
-        track
-            .snippets
+    /// Use the list's arrangement so a carried selection changes time and lane
+    /// ownership in both places, without changing the stored takes until drop.
+    fn editor_takes(
+        &self,
+        ctx: &Context<Self>,
+        tracks: &ById<TrackId, Track>,
+        track: &Track,
+        pitch: Pitch,
+    ) -> Vec<Html> {
+        let Some(lane) = tracks
             .values()
-            .filter(|snippet| self.is_midi(snippet))
-            .filter(|snippet| self.shows(snippet))
-            .filter_map(|snippet| {
-                let left = self.percent_of(snippet.at);
-                let width = (self.percent_of(snippet.at + snippet.len()) - left).max(0.2);
+            .position(|candidate| candidate.id == track.id)
+        else {
+            return Vec::new();
+        };
+        self.arranged(tracks, track, lane)
+            .0
+            .into_iter()
+            .filter(|(placed, _)| self.is_midi(placed.snippet) && self.shows(*placed))
+            .map(|(placed, _)| {
+                let snippet = placed.snippet;
+                let (from, to) = placed.span();
+                let left = self.percent_of(from);
+                let width = (self.percent_of(to) - left).max(0.2);
 
                 let take = snippet.len().max(1) as f64;
 
-                Some(html! {
+                html! {
                     <section
                         class="tracks-take tracks-editor-take"
                         data-test="editor-take"
@@ -502,7 +515,7 @@ impl Tracks {
                             </span>
                         })}
                     </section>
-                })
+                }
             })
             .collect()
     }

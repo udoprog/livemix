@@ -417,6 +417,8 @@ e2e::harness! {
         an_empty_track_opens_an_editor_that_can_draw_its_first_note,
         the_lane_menu_opens_the_note_editor_too,
         the_editors_roll_stands_under_the_timeline_to_the_pixel,
+        the_piano_pane_previews_a_take_move_and_cancellation_discards_it,
+        a_carried_selection_previews_and_lands_in_the_edited_lane,
         a_note_is_dragged_in_the_editor_and_the_step_comes_back,
         the_seam_divides_the_window_between_the_list_and_the_editor,
         the_note_editor_keeps_its_split_across_reload,

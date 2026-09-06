@@ -1001,6 +1001,18 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Cancel a captured pointer without releasing the test's held button, so
+    /// a later mouse-up can prove that cancelled work is not committed.
+    pub async fn cancel_pointer(&self, element: &TestElement) -> Result<()> {
+        self.inner
+            .execute(
+                "arguments[0].dispatchEvent(new PointerEvent('pointercancel', { bubbles: true }));",
+                vec![element.inner.to_json()?],
+            )
+            .await?;
+        Ok(())
+    }
+
     /// The same for a drag that was begun with `alt` held, which has to give
     /// the key back as well as the button.
     pub async fn drop_held_alt(&self) -> Result<()> {

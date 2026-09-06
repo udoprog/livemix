@@ -789,6 +789,7 @@ pub(crate) enum Msg {
     Pick(Option<Picking>),
     PointAt(Option<Aimed<(TrackId, Point)>>),
     ClearSelection,
+    PointerCancelled,
     Cut,
     SetTool(Tool),
     CutAt(f64),
@@ -1528,12 +1529,20 @@ impl Component for Tracks {
                 true
             }
             Msg::ClearSelection => {
+                let cancelled = cancel_take(&mut self.pressed, &mut self.drag);
                 if self.selected.is_empty() {
-                    return false;
+                    return cancelled;
                 }
 
                 self.selected.clear();
                 true
+            }
+            Msg::PointerCancelled => {
+                if cancel_take(&mut self.pressed, &mut self.drag) {
+                    true
+                } else {
+                    Component::update(self, ctx, Msg::Released)
+                }
             }
             Msg::Cut => {
                 let at = self.global.transport().borrow().transport.position;
@@ -2559,7 +2568,7 @@ impl Component for Tracks {
                     {onpointerdown}
                     {onpointermove}
                     {onpointerup}
-                    onpointercancel={link.callback(|_: PointerEvent| Msg::Released)}
+                    onpointercancel={link.callback(|_: PointerEvent| Msg::PointerCancelled)}
                     onpointerleave={link.callback(|_: PointerEvent| Msg::LeftTimeline)}
                     ondblclick={link.callback(Msg::DrawNote)}
                     {onkeydown}
@@ -3174,9 +3183,53 @@ fn fraction_of(track: &NodeRef, event: &MouseEvent) -> Option<f64> {
     Some(((f64::from(event.client_x()) - rect.left()) / rect.width()).clamp(0.0, 1.0))
 }
 
+/// A take move/restack is preview-only until released. Resize and fade
+/// gestures have their own live updates and keep their existing release path.
+fn cancel_take(pressed: &mut Option<Gesture>, drag: &mut Option<Drag>) -> bool {
+    if !matches!(pressed, Some(Gesture::Take { .. })) && drag.is_none() {
+        return false;
+    }
+    *pressed = None;
+    *drag = None;
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::timecode;
+
+    #[test]
+    fn cancelling_a_take_discards_move_and_restack_but_not_a_resize() {
+        use super::{Drag, Gesture, cancel_take};
+        let snippet = api::SnippetId::new(1);
+        let mut pressed = Some(Gesture::Take {
+            snippet,
+            grab: 10,
+            lane: 0,
+        });
+        let mut drag = Some(Drag {
+            snippet,
+            from: 10,
+            to: 30,
+            from_lane: 0,
+            to_lane: 1,
+            restack: 2,
+        });
+        assert!(cancel_take(&mut pressed, &mut drag));
+        assert!(pressed.is_none() && drag.is_none());
+        assert!(!cancel_take(&mut pressed, &mut drag));
+
+        pressed = Some(Gesture::Edge {
+            snippet,
+            right: true,
+            grab: 0,
+            at: 0,
+            offset: 0,
+            len: 100,
+        });
+        assert!(!cancel_take(&mut pressed, &mut drag));
+        assert!(matches!(pressed, Some(Gesture::Edge { .. })));
+    }
 
     /// **The hours are always there**, even at zero.
     #[test]

@@ -3248,6 +3248,197 @@ pub async fn the_editors_roll_stands_under_the_timeline_to_the_pixel(
     Ok(())
 }
 
+/// The top shaded pitch is outside the imported notes. Grabbing its coordinates
+/// reaches the take rather than one of the note-editing handles over it.
+async fn take_grab(driver: &TestDriver, snippet: &str) -> Result<e2e::TestElement> {
+    driver
+        .find_all(By::Css(&format!(
+            "{TAKE}[data-snippet='{snippet}'] .piano-row"
+        )))
+        .await?
+        .pop()
+        .context("the take has no pitch row to grab")
+}
+
+async fn aligned_take(driver: &TestDriver, snippet: &str) -> Result<f64> {
+    let list = driver
+        .find_one_by(&format!("{TAKE}[data-snippet='{snippet}']"))
+        .await?
+        .rect()
+        .await?;
+    let pane = driver
+        .find_one_by(&format!(
+            "[data-test='editor-take'][data-snippet='{snippet}']"
+        ))
+        .await?
+        .rect()
+        .await?;
+    ensure!(
+        (list.x - pane.x).abs() <= 1.0 && (list.width - pane.width).abs() <= 1.0,
+        "take {snippet} differs between timeline {list:?} and piano pane {pane:?}"
+    );
+    Ok(list.x)
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn the_piano_pane_previews_a_take_move_and_cancellation_discards_it(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+    snapping(driver, true).await?;
+    let snippet = driver.find_one_by(TAKE).await?.attr("data-snippet").await?;
+    let original = aligned_take(driver, &snippet).await?;
+
+    // Neither cancellation releases the held button. Its eventual mouse-up is
+    // deliberately delivered too: Escape used to leave a restack/move armed.
+    for escape in [true, false] {
+        take_grab(driver, &snippet).await?.drag_by(80, 0).await?;
+        driver
+            .wait_until("both views to preview the held move", async || {
+                Ok(aligned_take(driver, &snippet).await? > original + 20.0)
+            })
+            .await?;
+        if escape {
+            driver.press_key_on(".tracks-lanes", "Escape").await?;
+        } else {
+            driver
+                .cancel_pointer(&driver.find_one_by(".tracks-lanes").await?)
+                .await?;
+        }
+        driver
+            .wait_until("both views to discard the cancelled move", async || {
+                Ok((aligned_take(driver, &snippet).await? - original).abs() <= 1.0)
+            })
+            .await?;
+        driver.drop_held().await?;
+        ensure!((aligned_take(driver, &snippet).await? - original).abs() <= 1.0);
+    }
+
+    driver.reload().await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR_ROLL, 1).await?;
+    ensure!(
+        (aligned_take(driver, &snippet).await? - original).abs() <= 1.0,
+        "cancellation wrote a move to the server"
+    );
+
+    take_grab(driver, &snippet).await?.drag_by(80, 0).await?;
+    driver
+        .wait_until("the committed gesture to preview first", async || {
+            Ok(aligned_take(driver, &snippet).await? > original + 20.0)
+        })
+        .await?;
+    let moved = aligned_take(driver, &snippet).await?;
+    driver.drop_held().await?;
+    ensure!((aligned_take(driver, &snippet).await? - moved).abs() <= 1.0);
+    driver.reload().await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR_ROLL, 1).await?;
+    ensure!(
+        (aligned_take(driver, &snippet).await? - moved).abs() <= 1.0,
+        "drop did not preserve the previewed placement"
+    );
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+    let second = session.write_midi("second.lmid", SEEDED_NOTES as u8)?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&second.display().to_string())
+        .await?;
+    driver.wait_count(TAKE, 2).await?;
+    driver.wait_count(NOTE, SEEDED_NOTES * 2).await?;
+    let snippets = driver.find_all_attrs(TAKE, "data-snippet").await?;
+    driver
+        .find_one_by("[data-test='add-track']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='track-pick-none']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+
+    let source = By::XPath("(//*[@data-test='lane'])[1]//*[@data-test='take']");
+    let target = By::XPath("(//*[@data-test='lane'])[2]//*[@data-test='take']");
+    // First watch the source lose the whole selection, then the destination
+    // gain it. Cancelling either preview leaves both stored owners untouched.
+    for (edited, cancel) in [(0, true), (1, true), (1, false)] {
+        driver.find_all(By::Css(LANE_HEAD)).await?[edited]
+            .double_click()
+            .await?;
+        driver.wait_count(EDITOR, 1).await?;
+        driver
+            .wait_count("[data-test='editor-take']", if edited == 0 { 2 } else { 0 })
+            .await?;
+        take_grab(driver, &snippets[0]).await?.drag_by(0, 0).await?;
+        driver.drop_held().await?;
+        take_grab(driver, &snippets[1])
+            .await?
+            .extend_click()
+            .await?;
+        driver.wait_count(&format!("{TAKE}.selected"), 2).await?;
+        let grab = take_grab(driver, &snippets[0]).await?;
+        let from = grab.rect().await?;
+        let to = driver.find_all(By::Css(LANE_HEAD)).await?[1].rect().await?;
+        grab.drag_by(
+            48,
+            (to.y + to.height / 2.0 - from.y - from.height / 2.0) as i64,
+        )
+        .await?;
+        driver.wait_count(source.clone(), 0).await?;
+        driver.wait_count(target.clone(), 2).await?;
+        driver.wait_count(&format!("{TAKE}.selected"), 2).await?;
+        driver
+            .wait_count("[data-test='editor-take']", if edited == 0 { 0 } else { 2 })
+            .await?;
+        if edited == 1 {
+            for snippet in &snippets {
+                aligned_take(driver, snippet).await?;
+            }
+        }
+        if cancel {
+            driver.press_key_on(".tracks-lanes", "Escape").await?;
+            driver.wait_count(source.clone(), 2).await?;
+            driver.wait_count(target.clone(), 0).await?;
+        }
+        driver.drop_held().await?;
+        driver
+            .wait_count(source.clone(), if cancel { 2 } else { 0 })
+            .await?;
+        driver
+            .wait_count(target.clone(), if cancel { 0 } else { 2 })
+            .await?;
+        driver.find_one_by(EDITOR_CLOSE).await?.click().await?;
+        driver.wait_count(EDITOR, 0).await?;
+    }
+    driver.reload().await?;
+    driver.wait_count(source, 0).await?;
+    driver.wait_count(target, 2).await?;
+    driver.find_all(By::Css(LANE_HEAD)).await?[1]
+        .double_click()
+        .await?;
+    driver.wait_count("[data-test='editor-take']", 2).await?;
+    for snippet in &snippets {
+        aligned_take(driver, snippet).await?;
+    }
+    Ok(())
+}
+
 /// **The gestures the roll already had reach the pane.** A note dragged upward
 /// in the pane lands at another pitch, the lane's own roll says the same thing
 /// about it, and one step back puts it where it was played.
