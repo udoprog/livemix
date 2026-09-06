@@ -17,7 +17,7 @@
 use super::*;
 
 use crate::components::seam::{Seam as Split, Seamed};
-use crate::components::{is_black, pitch_name};
+use crate::components::{MIN_LEN, is_black, pitch_name};
 
 /// **Which track the editor is showing, and how much of the window the list
 /// above it keeps.** `at` is unset until somebody drags the seam, which is what
@@ -196,6 +196,7 @@ impl Tracks {
                     {self.lane_name(track)}
                 </span>
                 {block_row([
+                    self.quantize_button(ctx),
                     Block::new(
                         "source",
                         "note-editor-close",
@@ -209,6 +210,193 @@ impl Tracks {
                 </span>
             </column>
         }
+    }
+
+    /// **What quantize offers, said before it is pressed.** Which notes it will
+    /// move is the whole of the decision a person makes here - the picked ones,
+    /// or all of them where nothing is picked - so that is what the press says
+    /// rather than a word that means one of the two.
+    ///
+    /// Where there is no grid it is drawn and greyed rather than left out, and
+    /// its title is what says so; a press that vanished would leave nothing to
+    /// read the reason off. **Nothing on screen can reach that state today** -
+    /// the spacing field is bounded at [`api::TracksConfig::MIN_GRID`] and every
+    /// stop offered is positive - so it answers a stored config rather than a
+    /// gesture, and no browser test drives it.
+    fn quantize_button(&self, ctx: &Context<Self>) -> Block {
+        let grid = self.global.tracks_config().has_grid();
+        let picked = self.quantize_pick().is_some();
+
+        let title = match (grid, picked) {
+            (false, _) => "tracks-editor-quantize-no-grid",
+            (true, true) => "tracks-editor-quantize-picked",
+            (true, false) => "tracks-editor-quantize-all",
+        };
+
+        Block::new("source", "note-editor-quantize", self.l10n.text(title))
+            .extra("lane-item")
+            .fill()
+            .icon("table-cells")
+            .body(html! {
+                <span class="lane-item-label">
+                    {self.l10n.text("tracks-editor-quantize-label")}
+                </span>
+            })
+            .unavailable(!grid)
+            .onclick(ctx.link().callback(|_: MouseEvent| Msg::Quantize))
+    }
+
+    /// **Which notes quantize would move**, which is the picked ones where the
+    /// pick is on the track being edited and nothing otherwise. It is asked
+    /// twice - by the press, to say which of the two it will do, and by the
+    /// press's answer - and a press saying one and doing the other would be
+    /// worse than a press that said neither.
+    fn quantize_pick(&self) -> Option<Roll> {
+        let editing = self.editing?;
+        let roll = self.roll.clone().filter(|roll| !roll.picked.is_empty())?;
+
+        (self.global.track_of(roll.snippet)? == editing.track).then_some(roll)
+    }
+
+    /// **Where the grid would put a frame.** Deliberately not
+    /// [`Tracks::snap_point`]: snapping says what a *drag* lands on and is a
+    /// toggle somebody turns off to place a take by hand, and quantize is asked
+    /// for outright. Reading the toggle here would make this a press that
+    /// silently did nothing.
+    fn grid_point(&self, frame: u64) -> Option<u64> {
+        let config = self.global.tracks_config();
+
+        if !config.has_grid() {
+            return None;
+        }
+
+        let grid = config.grid() * self.rate();
+
+        (grid >= 1.0).then(|| ((frame as f64 / grid).round() * grid).max(0.0) as u64)
+    }
+
+    /// **Put the notes on the grid**: the ones that are picked, or every note
+    /// the pane is showing where nothing is picked.
+    ///
+    /// **A note already on a line does not move.** That is the whole of what
+    /// this promises and the reason it is safe to press twice: quantizing twice
+    /// is quantizing once, and a passage that was played to the grid comes back
+    /// exactly as it was played rather than nudged by rounding.
+    ///
+    /// **Only where a note starts is moved.** How long a note was held is
+    /// playing rather than timing, and squaring both would take that away
+    /// without having been asked for.
+    pub(crate) fn quantize(&mut self, ctx: &Context<Self>) -> bool {
+        let Some(editing) = self.editing else {
+            return false;
+        };
+
+        let parts = {
+            let tracks = self.global.tracks().borrow();
+
+            let Some(track) = tracks.get(&editing.track) else {
+                return false;
+            };
+
+            track
+                .snippets
+                .values()
+                .filter(|snippet| self.is_midi(snippet))
+                .flat_map(|snippet| (0..snippet.parts.len()).map(move |at| (snippet.id, at)))
+                .collect::<Vec<_>>()
+        };
+
+        let picked = self
+            .quantize_pick()
+            .filter(|roll| parts.contains(&(roll.snippet, roll.part)));
+
+        let mut moved = false;
+
+        for key in parts {
+            if picked
+                .as_ref()
+                .is_some_and(|roll| (roll.snippet, roll.part) != key)
+            {
+                continue;
+            }
+
+            let Some(notes) = self.notes.get(&key).cloned() else {
+                continue;
+            };
+
+            let Some((start, offset, span)) = self.part_place(key.0, key.1) else {
+                continue;
+            };
+
+            let last = offset.saturating_add(span);
+
+            let mut remove = Vec::new();
+            let mut add = HashMap::new();
+
+            for note in notes.iter() {
+                if picked
+                    .as_ref()
+                    .is_some_and(|roll| !roll.picked.contains(&note.key()))
+                {
+                    continue;
+                }
+
+                let at = start.saturating_add(note.at.saturating_sub(offset));
+
+                let Some(on) = self.grid_point(at) else {
+                    continue;
+                };
+
+                if on == at {
+                    continue;
+                }
+
+                let want = note
+                    .at
+                    .saturating_add_signed(on as i64 - at as i64)
+                    .clamp(offset, last.saturating_sub(MIN_LEN).max(offset));
+
+                if want == note.at {
+                    continue;
+                }
+
+                let placed = api::Note {
+                    at: want,
+                    len: note.len.min(last.saturating_sub(want)).max(MIN_LEN),
+                    ..*note
+                };
+
+                remove.push(*note);
+
+                add.entry(placed.key())
+                    .and_modify(|held: &mut api::Note| held.len = held.len.max(placed.len))
+                    .or_insert(placed);
+            }
+
+            if remove.is_empty() {
+                continue;
+            }
+
+            if let Some(roll) = &picked {
+                let mut still = (*roll.picked).clone();
+
+                for note in &remove {
+                    still.remove(&note.key());
+                }
+
+                still.extend(add.keys().copied());
+
+                self.roll = Some(Roll {
+                    picked: Rc::new(still),
+                    ..roll.clone()
+                });
+            }
+
+            self.send_edit(ctx, key.0, key.1, remove, add.into_values().collect());
+            moved = true;
+        }
+
+        moved
     }
 
     /// **The keyboard down the left of the pane**, one row per semitone the roll

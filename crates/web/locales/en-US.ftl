@@ -528,6 +528,15 @@ tracks-editor-close = Close the note editor
 tracks-editor-seam = Drag to divide the window between the list and the editor, or double-click to halve it
 tracks-editor-empty = Nothing on this track plays over what you are looking at. Move the view, or zoom out, to bring a take into the editor.
 
+# Quantize. What a person picks is which notes it moves, so that is what the
+# press says; and the promise that makes it safe to try is the second half of
+# each line - a note that was already on a line is left exactly where it was
+# played, so pressing twice is pressing once.
+tracks-editor-quantize-label = Quantize
+tracks-editor-quantize-all = Move every note on this track onto the grid. A note already on a line stays exactly where it was played, and how long each note is held is left alone
+tracks-editor-quantize-picked = Move the picked notes onto the grid. A note already on a line stays exactly where it was played, and how long each note is held is left alone
+tracks-editor-quantize-no-grid = There is no grid to move the notes onto. Set one from the transport bar above first
+
 # What a pointer can do over the notes, said on the lane's own menu because
 # almost none of it is visible: all but the strip of stems are held under Alt or
 # are a double-click, so a hand that tries neither finds only the one.

@@ -527,7 +527,7 @@ impl Tracks {
 
     /// **Send one edit and listen for the answer**, so that a refusal is not
     /// silence. See [`Self::edit_refused`] for what a refusal costs.
-    fn send_edit(
+    pub(crate) fn send_edit(
         &self,
         ctx: &Context<Self>,
         snippet_id: SnippetId,
@@ -737,7 +737,7 @@ impl Tracks {
     /// The same, and how much of the recording the part plays, which is what a
     /// drawn note has to stay inside: the roll only asks for the notes over
     /// that stretch, so one written past it would not be drawn again.
-    fn part_place(&self, snippet_id: SnippetId, part: usize) -> Option<(u64, u64, u64)> {
+    pub(crate) fn part_place(&self, snippet_id: SnippetId, part: usize) -> Option<(u64, u64, u64)> {
         let tracks = self.global.tracks().borrow();
         let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id))?;
         let held = snippet.parts.get(part)?;

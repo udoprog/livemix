@@ -851,6 +851,7 @@ pub(crate) enum Msg {
     FitPitch(TrackId),
     EditNotes(TrackId),
     EditorSeam(Seamed),
+    Quantize,
     RemoveNotes,
     PickAllNotes,
     NudgeVelocity(i32),
@@ -2246,6 +2247,7 @@ impl Component for Tracks {
             }
             Msg::EditNotes(track_id) => self.edit_notes(track_id),
             Msg::EditorSeam(seamed) => self.editor_seam(seamed),
+            Msg::Quantize => self.quantize(ctx),
             Msg::RemoveNotes => {
                 self.menu = None;
                 self.remove_notes(ctx)

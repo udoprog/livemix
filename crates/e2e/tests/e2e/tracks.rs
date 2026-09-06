@@ -2921,3 +2921,188 @@ pub async fn the_editor_fits_a_narrow_window_without_scrolling_sideways(
     driver.set_window_size(1600, 1000).await?;
     Ok(())
 }
+
+/// Quantize, which is the one gesture the pane adds rather than inherits.
+const EDITOR_QUANTIZE: &str = "[data-test='note-editor-quantize']";
+
+/// Where each note the pane is drawing begins, in frames of its recording.
+async fn editor_starts(driver: &TestDriver) -> Result<Vec<u64>> {
+    Ok(driver
+        .find_all_attrs(EDITOR_NOTE, "data-at")
+        .await?
+        .iter()
+        .filter_map(|at| at.parse::<u64>().ok())
+        .collect())
+}
+
+/// Take hold of one of the pane's notes and let it go a little further along,
+/// which with snapping off is how a test gets a note that is not on a line.
+async fn shove(driver: &TestDriver, index: usize, by: i64) -> Result<()> {
+    let was = editor_starts(driver).await?;
+
+    driver
+        .find_all(By::Css(EDITOR_NOTE))
+        .await?
+        .get(index)
+        .context("the pane is drawing too few notes to shove one")?
+        .drag_by(by, 0)
+        .await?;
+
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the note to have been moved off the grid", async || {
+            Ok(editor_starts(driver).await? != was)
+        })
+        .await
+}
+
+/// **Quantize puts the notes on the grid, and leaves alone the ones already on
+/// it.** The second half is the whole of what makes it safe to press: a passage
+/// played to the grid comes back exactly as it was played, so quantizing twice
+/// is quantizing once.
+///
+/// That is asserted through undo rather than by looking twice, which is what
+/// makes it an assertion at all: if the second press had written an edit, one
+/// step back would land on the quantized notes instead of on the shoved ones.
+#[tracing::instrument(skip_all)]
+pub async fn quantize_puts_the_notes_on_the_grid_and_leaves_the_ones_on_it(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let (across, grid) = scale(driver).await?;
+    ensure!(grid > 0, "a grid step of no frames");
+
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+
+    let played = editor_starts(driver).await?;
+
+    ensure!(
+        played.len() == SEEDED_NOTES && played.iter().all(|at| at % grid == 0),
+        "the fixture was not played to the grid, so this proves nothing: {played:?}"
+    );
+
+    shove(driver, 0, ((across * 0.3).round() as i64).max(6)).await?;
+
+    let shoved = editor_starts(driver).await?;
+
+    ensure!(
+        shoved.first().is_some_and(|at| at % grid != 0),
+        "the shove left the note on a line anyway: {shoved:?} against {grid}"
+    );
+
+    driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
+
+    driver
+        .wait_until("the shoved note to be put on a line", async || {
+            Ok(editor_starts(driver)
+                .await?
+                .first()
+                .is_some_and(|at| at % grid == 0))
+        })
+        .await?;
+
+    let put = editor_starts(driver).await?;
+
+    let nearest = shoved
+        .first()
+        .map(|at| ((*at as f64 / grid as f64).round() * grid as f64) as u64)
+        .context("nothing was shoved")?;
+
+    ensure!(
+        put.first() == Some(&nearest),
+        "quantize landed on {put:?} rather than on the nearest line to \
+         {shoved:?}, which is {nearest} (grid {grid})"
+    );
+
+    ensure!(
+        put.iter().skip(1).eq(played.iter().skip(1)),
+        "quantize moved the notes that were already on the grid: {put:?} \
+         against {played:?}"
+    );
+
+    driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
+    driver.find_one_by(UNDO).await?.click().await?;
+
+    driver
+        .wait_until(
+            "one step back to land on the shoved notes, which it only does if \
+             the second quantize wrote nothing",
+            async || Ok(editor_starts(driver).await? == shoved),
+        )
+        .await?;
+
+    driver.snapshot("tracks-note-editor-quantize").await?;
+
+    Ok(())
+}
+
+/// **Quantize moves the notes that are picked, and only those.** With nothing
+/// picked it takes the whole track, so which of the two it is doing is the
+/// decision a person makes here and the one worth driving both ways.
+#[tracing::instrument(skip_all)]
+pub async fn quantize_moves_the_picked_notes_and_leaves_the_rest(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let (across, grid) = scale(driver).await?;
+    ensure!(grid > 0, "a grid step of no frames");
+
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+
+    let by = ((across * 0.3).round() as i64).max(6);
+
+    shove(driver, 0, by).await?;
+    shove(driver, 1, by).await?;
+
+    let shoved = editor_starts(driver).await?;
+
+    ensure!(
+        shoved.iter().take(2).all(|at| at % grid != 0),
+        "both notes were meant to be off the grid: {shoved:?} against {grid}"
+    );
+
+    driver
+        .find_all(By::Css(EDITOR_NOTE))
+        .await?
+        .first()
+        .context("the pane is drawing no notes")?
+        .click()
+        .await?;
+
+    driver.drop_held().await?;
+    driver
+        .wait_count(&format!("{EDITOR} {PICKED_NOTE}"), 1)
+        .await?;
+
+    driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
+
+    driver
+        .wait_until("the picked note to be put on the grid", async || {
+            Ok(editor_starts(driver)
+                .await?
+                .first()
+                .is_some_and(|at| at % grid == 0))
+        })
+        .await?;
+
+    let now = editor_starts(driver).await?;
+
+    ensure!(
+        now.get(1) == shoved.get(1) && now.get(1).is_some_and(|at| at % grid != 0),
+        "quantize moved a note nobody picked: {now:?} against {shoved:?}"
+    );
+
+    ensure!(
+        now.iter().skip(2).eq(shoved.iter().skip(2)),
+        "quantize moved the notes further along: {now:?} against {shoved:?}"
+    );
+
+    Ok(())
+}
