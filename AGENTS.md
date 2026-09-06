@@ -2994,13 +2994,14 @@ thread reads a `usize`; the question that needed the parameters was answered on
 the control plane. `merge_buses` has had the same shape for notes since before
 this, in `BusData::sounding`.
 
-**Only the three plugins built on delay lines answer.** A reverb its predelay
-plus its RT60, an echo its time times the repeats left before one is inaudible,
-an aligner its offset; an equalizer, a compressor, a limiter and the rest hand
-back silence when they are handed silence and declare nothing.
-`only_a_delay_line_holds_audio_worth_ringing_out` matches on the kind, so a new
-plugin has to say which it is. `Pitch` is the exception and it is deliberate -
-see *Carrying MIDI everywhere* in `TODO.md`.
+Delay-based effects budget their stored audio: a reverb its predelay plus RT60,
+an echo its time times the audible repeats, an aligner its offset, and Pitch
+and the shifting Voice presets the widest `Shift` window at the current rate.
+Voice includes the path a pending swap will adopt as well as the current one;
+a second configuration can arrive before the first swap has finished.
+`only_a_delay_line_holds_audio_worth_ringing_out` forces a new plugin to make
+that choice. Ordinary sample shapers declare no audible tail. The nonshifting
+Voice presets with feedback still need a measured budget, tracked in `TODO.md`.
 
 **And `Carries` is published.** It rides on `BusUpdatedEvent`. `refresh_feeds`
 writes down the buses whose answer *moved* and `audio::control::publish_carries`
@@ -3049,6 +3050,11 @@ falling route generates come from `merge_sources` and only `mix_buses` hands
 them to the plugin, so a synth declaring no tail would never see them. Nothing
 would be audible, and the voices would stay held: the chord comes back the
 moment anything reaches that bus again.
+
+Reducing polyphony narrows where new strikes can land, not which sounding
+voices are rendered. Slots outside the new pool release normally and remain
+in the render and tail scans until silent; resetting them immediately splices
+the waveform, and forgetting them until the pool grows revives old notes.
 
 **A chain must be configurable before it produces audio.** The plugin picker
 is available on buses and on ports with an audio width. Gating it on active

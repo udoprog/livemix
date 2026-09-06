@@ -79,12 +79,19 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   event endpoint, but hardware MIDI and Virtual Instrument injection still need
   a Windows event transport; the PipeWire implementation does not supply one.
 
-- [ ] **channel_contract**: **`Voice` ignores the sample rate its `reconfigure` is handed**, exactly as
-  `Pitch` did. It is built on the same `Shift`, `Shift::tail(rate)` now exists,
-  and it is one line from being right. **The premise that made this hard was
-  false**: `Plugin::reconfigure` has always taken `&Ctx` with the rate on it -
-  both plugins simply wrote `_: &Ctx`. Do not repeat the belief that the
-  signature needs widening; it was in a brief and it was wrong.
+- [ ] **Measure finite tails for the Voice effect's Alien and Underwater
+  presets.** The shifting presets' budget does not cover Alien's 1–12 ms
+  flanger with 0.5 feedback or Underwater's all-pass histories with 0.6 feedback.
+  Both retain signal after input stops. Bound the audible tail across rates
+  and sweep positions before choosing a budget; do not equate every recursive
+  filter's mathematical decay with an audible delay tail.
+
+- [ ] **channel_contract**: a full note-release batch exceeds the event buffer.
+  `Notes::release` can push 16x128+16 messages into an `Events` capped at 1024,
+  then forgets even rejected releases. Preserve pending releases under pressure
+  all the way through route retirement/output delivery, without allocation in
+  the cycle or channel-wide panic that silences unrelated sources. Add real
+  cycle capacity regressions, including a partly full destination.
 
 - [ ] **`MixConfig::shown` and every `by_default` argument are dead weight now.**
   Nothing is hidden by default any more, so the departure-from-a-default
@@ -431,12 +438,6 @@ acting on one, and verify a `[relayed]` before you believe it.
   another thread, which the reviewer traced rather than reproduced too. The 782
   tests cover the paths where nothing races.
 
-- [ ] **channel_contract**: **`Synth::reconfigure` cuts a sounding voice instead of letting go of it,
-  and says otherwise.** **[traced]** The comment says a voice past the new count
-  *is let go of here*; the code is `*voice = Voice::default()` - idle, envelope
-  0, in one sample. Hold eight notes, lower the count to four: an audible click,
-  on a plugin whose `Voice::strike` goes to trouble to avoid exactly that.
-
 - [ ] **Unrouted virtual-instrument clicks accumulate in a parked receiver.**
   Confirmed during channel integration: `Shared::Inject.receiver` is taken only
   once a rule has a target. Before that, its ring can fill with note-ons and drop
@@ -483,9 +484,6 @@ or opens a group for it. An entry sits here only until it has been read.
     not, because `has_reader` is `Arc::strong_count > 1` and the receiver is
     stored under the same guard. Recorded so the next reader does not redo the
     proof.
-  - `Notes::release` pushes up to 16x128+16 note-offs into an `Events` that
-    refuses past 1024, then calls `forget()` unconditionally - past 1024
-    sounding notes the surplus is dropped *and* forgotten.
   - `play_events` ignores `EventProducer::write`'s return. Infallible today
     given the `free() < wanted` pre-check; a frame whose group exceeded the ring
     would stall the lane permanently with no counter and no log.
