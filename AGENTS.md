@@ -2501,6 +2501,25 @@ quietly is not. Two standing examples: `crates/e2e` builds livemix
 `Bridge::reconcile_feeds` needs a real PipeWire stream, so the seam between the
 shared state and the backend is read rather than tested.
 
+## Summarize. Do not explain at length
+
+**The user does not read long explanations, and asked for this outright on
+2026-09-06.** Report what changed, what it cost, and anything they have to
+decide. Stop there.
+
+- **Lead with the answer**, not the reasoning that reached it.
+- **A finding is one or two sentences.** The evidence, the traces and the
+  alternatives that were weighed go in `TODO.md`, `AGENTS.md` or the commit
+  message — all three are read on purpose, by somebody looking for them.
+- **A decision they have to make is stated as a decision**, not buried in prose.
+- **They will ask if they want more.** Volunteering it costs them the time the
+  summary was meant to save.
+
+This applies to what the lead writes back to the user. It does **not** loosen
+what a worker reports to the lead, or what goes into the files above: those are
+records, and a record that omits its reasoning is worth less than one that keeps
+it.
+
 ## The lead keeps this file and TODO.md current
 
 **Only the lead writes `TODO.md` and `AGENTS.md`**, and the obligation that
