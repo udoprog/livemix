@@ -468,9 +468,7 @@ strip-polarity-title = Polarity
 # one is balanced, a stereo bus is balanced and not trimmed. So not "Trim and
 # balance" — and not a restatement of the labels on the knobs themselves.
 strip-levels-title = Levels
-strip-shown-name = Shown
 strip-config = Configure metering & routing
-strip-config-name = Settings
 # Where this is wired, asked as the two questions the matrix answers on its two
 # axes. Worded the way the controllers page words its own pair, since it is the
 # same press: the thing is pinned on one axis and what it can meet stands on the
@@ -542,7 +540,6 @@ strip-watch-midi-name = Watch MIDI
 strip-rules = Show the rules behind this channel's links
 strip-rules-name = Rules
 strip-raw = Show what livemix has actually stored about this strip
-strip-raw-name = Stored
 strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the controller
@@ -1149,6 +1146,8 @@ config-solo-safe = Solo safe
 config-solo-safe-hint = Whether an in-place solo leaves this strip standing, and whether it is in the cue whenever anything is soloed. A reverb return or a talkback wants both: a channel auditioned without its return is not what that channel sounds like, and a talkback that went away the moment anything was soloed would go away exactly when it was wanted. On a DCA this exempts every strip under it.
 config-solo-safe-on = Survives a solo
 config-solo-safe-off = Drops with the rest
+config-synthesised = Livemix makes what arrives here, so there is no device to describe.
+config-synthesised-detail = An ordinary channel stands for something out in the machine - a microphone, an application, a piece of hardware - and most of what is set here describes that thing: which channel it stands on, how wide it is, whether the rest of the system may pick it by name. There is nothing behind this one. It carries notes rather than sound, and what plays it is on the screen, so the settings that are about a signal or a device are simply not offered. What is left is what belongs to the strip itself: what it is called, what colour it wears and how it stands in the mixer.
 config-strip-title = On the strip
 config-strip-hint = How wide this strip stands, and what it is built out of.
 config-strip-hint-detail = A strip is a stack of rows under its name, and each row can be split into columns. Every part of a strip goes in one of those cells - the fader, the meter, the mute and solo, the arm, the trim, the balance, the analyzer - and anything you leave out is still in the strip's own menu, which a right-click on the name reaches. A part this strip has nothing for is simply not drawn, so one layout suits a channel, a bus and a group alike. Width is counted in units: two is what a strip has always been, and a wider one gives the name and the meters more room without changing anything else about it.

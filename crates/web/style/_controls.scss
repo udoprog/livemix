@@ -26,7 +26,8 @@ block {
 }
 
 block.menu,
-block.plugins {
+block.plugins,
+block.strip-press {
     @include block-plain;
 }
 

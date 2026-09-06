@@ -1855,7 +1855,6 @@ pub async fn a_strips_settings_are_behind_its_menu(
             [
                 "Wiring",
                 "Mixers",
-                "Inspect",
                 "Record",
                 "Polarity",
                 "Levels",
@@ -1864,7 +1863,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
         )
         .await?;
 
-    driver.wait_count("menu separator", 1).await?;
+    driver.wait_count("menu separator", 0).await?;
 
     Ok(())
 }
@@ -3384,6 +3383,90 @@ pub async fn a_midi_channel_is_made_and_drawn_without_a_fader(
 
     driver
         .find_one_by("strip:not([data-signal]) [data-control$='/gain']")
+        .await?;
+
+    Ok(())
+}
+
+/// **The three presses a strip is edited with stand on the strip itself while
+/// the mixer is unlocked.** They are the same presses the menu carries - the
+/// settings cog, the eye and the bin - and they are what a hand reaches for
+/// while it is arranging a desk, which is the only time two of them mean
+/// anything. Glyphs rather than words, because a strip is two units wide by
+/// default and three words do not go in it.
+#[tracing::instrument(skip_all)]
+pub async fn the_edit_presses_stand_on_the_strip_while_unlocked(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PRESSES: [&str; 3] = ["strip-edit-config", "strip-edit-shown", "strip-edit-remove"];
+
+    driver.wait_page("page-mix").await?;
+
+    for press in PRESSES {
+        driver
+            .wait_count(&format!("strip [data-test='{press}']"), 0)
+            .await?;
+    }
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    driver.snapshot("strip-edit-presses").await?;
+
+    for press in PRESSES {
+        driver
+            .wait_count(&format!("{INPUT_PORTS} [data-test='{press}']"), 1)
+            .await?;
+    }
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for press in PRESSES {
+        driver
+            .wait_count(&format!("strip [data-test='{press}']"), 0)
+            .await?;
+    }
+
+    Ok(())
+}
+
+/// **The four presses every strip's menu offers are glyphs standing together.**
+/// Settings, the eye, the bin and the stored payload are one bar at the top of
+/// the menu rather than four labelled rows scattered down it; what each one is
+/// is said on hover. The rows below keep their words, which is what makes the
+/// bar read as a bar. A hidden strip's eye is not a warning either - being
+/// hidden is a state somebody chose.
+#[tracing::instrument(skip_all)]
+pub async fn the_menus_common_presses_are_a_bar_of_glyphs(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.context_press_nth(PORT_TOOLS, 0).await?;
+    driver.wait_count("menu [data-test='config']", 1).await?;
+
+    driver.snapshot("strip-menu-glyph-bar").await?;
+
+    for test in ["config", "strip-shown", "strip-remove", "raw"] {
+        driver
+            .wait_texts(&format!("menu [data-test='{test}']"), [""])
+            .await?;
+
+        driver
+            .wait_count(&format!("menu-group.segmented [data-test='{test}']"), 1)
+            .await?;
+    }
+
+    driver
+        .wait_count("menu [data-test='strip-shown'] .warning", 0)
         .await?;
 
     Ok(())

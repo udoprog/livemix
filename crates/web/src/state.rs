@@ -538,6 +538,18 @@ pub(crate) struct PortOutput {
 }
 
 impl Port {
+    /// **Whether the desk itself makes what arrives here.** A synthesised port
+    /// is a device with no device behind it - nothing out in the graph produces
+    /// its signal and there is no node for a setting to describe - so what its
+    /// dialog may honestly offer, and whether a mixer draws it unasked, are
+    /// both answered here rather than by naming the virtual instrument in every
+    /// place that has to know. It is a category and not an accident: a second
+    /// one would answer yes and nothing else would change.
+    #[inline]
+    pub(crate) fn synthesised(&self) -> bool {
+        self.virtual_instrument
+    }
+
     /// The assignments a direct out shows in the routing matrix: what it
     /// actually delivers, or nothing at all where there is no route.
     pub(crate) fn direct_delivery(&self, to: &Port) -> ChannelMap {

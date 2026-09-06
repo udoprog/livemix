@@ -239,3 +239,90 @@ pub async fn the_keyboard_says_so_when_the_instrument_is_off(
 
     Ok(())
 }
+
+/// **The instrument's strip is offered rather than imposed.** Switching the
+/// device on is not a request for a strip in every mixer on the desk, so a
+/// mixer that has never been told either way leaves it out - and the eye that
+/// every other strip is hidden with is the same eye that brings this one in.
+/// Once a view has been told, it stays told, which is the whole difference
+/// between a default and a rule.
+#[tracing::instrument(skip_all)]
+pub async fn the_instruments_strip_is_offered_rather_than_shown(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const EDIT: &str = "[data-test='mix-edit']";
+    const STRIP: &str = "strip[data-target-type='port'][data-signal='midi']";
+    const SHOWN: &str = "strip[data-signal='midi'] [data-test='strip-edit-shown']";
+
+    enable_instrument(driver).await?;
+
+    driver.snapshot("virtual-instrument-mixer").await?;
+
+    driver.wait_count(STRIP, 0).await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.wait_count(STRIP, 1).await?;
+    driver.find_one_by(SHOWN).await?.click().await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.wait_count(STRIP, 1).await?;
+
+    driver.snapshot("virtual-instrument-shown").await?;
+
+    Ok(())
+}
+
+/// **The instrument's settings are the ones it has.** A port carrying notes has
+/// no samples to trim, no point on it to meter at, no channel to stand on and
+/// no width to fold; and one the desk synthesises has no device to publish. So
+/// the dialog is a name, a colour and the strip's own shape, and every field
+/// that describes a signal or a node that is not there is simply not drawn.
+#[tracing::instrument(skip_all)]
+pub async fn the_instruments_settings_are_the_ones_it_has(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const EDIT: &str = "[data-test='mix-edit']";
+    const MENU: &str = "strip[data-signal='midi'] [data-test='strip-menu']";
+    const WINDOW: &str = "[data-window='config']";
+
+    enable_instrument(driver).await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.context_press_nth(MENU, 0).await?;
+    driver.press_nth("menu [data-test='config']", 0).await?;
+
+    driver.wait_count(WINDOW, 1).await?;
+
+    driver.snapshot("virtual-instrument-config").await?;
+
+    for present in [
+        "setting-config-name",
+        "setting-config-colour",
+        "setting-config-width",
+    ] {
+        driver
+            .wait_count(&format!("{WINDOW} [data-test='{present}']"), 1)
+            .await?;
+    }
+
+    for absent in [
+        "setting-config-trim",
+        "setting-config-meter",
+        "setting-config-channel",
+        "setting-config-desktop",
+        "setting-config-solo-safe",
+        "setting-config-device",
+        "setting-config-layout",
+    ] {
+        driver
+            .wait_count(&format!("{WINDOW} [data-test='{absent}']"), 0)
+            .await?;
+    }
+
+    Ok(())
+}

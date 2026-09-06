@@ -152,6 +152,8 @@ e2e::harness! {
         the_readout_opens_holding_what_it_read,
         a_block_is_pressed_by_the_keyboard,
         a_tabs_close_button_is_inset_alike_on_every_side,
+        the_edit_presses_stand_on_the_strip_while_unlocked,
+        the_menus_common_presses_are_a_bar_of_glyphs,
         the_playhead_reads_the_same_in_both_places,
         a_maximized_window_covers_the_workspace,
         a_window_opened_over_a_maximized_one_joins_it,
@@ -398,6 +400,8 @@ e2e::harness! {
         a_typed_letter_reaches_the_keys,
         the_instrument_crosses_a_midi_bus_and_a_midi_output,
         the_keyboard_says_so_when_the_instrument_is_off,
+        the_instruments_strip_is_offered_rather_than_shown,
+        the_instruments_settings_are_the_ones_it_has,
     },
     language::{
         the_language_picker_lists_the_locales_livemix_ships,

@@ -302,7 +302,9 @@ impl Component for Mix {
             let of_direction = ports
                 .values()
                 .filter(|p| p.direction == direction && !owned.contains(&p.id))
-                .filter(|p| editing || config.shows(StripKey::Port(direction, p.id)))
+                .filter(|p| {
+                    editing || config.shows(StripKey::Port(direction, p.id), !p.synthesised())
+                })
                 .collect::<Vec<_>>();
 
             if of_direction.is_empty() && !editing {
@@ -338,7 +340,7 @@ impl Component for Mix {
                 return None;
             }
 
-            if !editing && !config.shows(StripKey::Bus(bus_id)) {
+            if !editing && !config.shows(StripKey::Bus(bus_id), true) {
                 return None;
             }
 
@@ -384,7 +386,7 @@ impl Component for Mix {
         let dcas = self.global.dcas().borrow();
         let all_dcas = dcas
             .values()
-            .filter(|d| editing || config.shows(StripKey::Dca(d.id)))
+            .filter(|d| editing || config.shows(StripKey::Dca(d.id), true))
             .collect::<Vec<_>>();
 
         if config.show_dcas {

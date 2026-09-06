@@ -455,7 +455,7 @@ impl Component for Config {
 
             let channel_field = id
                 .port
-                .filter(|_| !id.kind.is_some_and(Kind::is_stereo))
+                .filter(|port| !port.midi && !id.kind.is_some_and(Kind::is_stereo))
                 .map(|port| {
                     let onchannel = ctx.link().callback(Msg::SetChannel);
 
@@ -474,7 +474,7 @@ impl Component for Config {
 
             let monitor_field = id
                 .port
-                .filter(|port| matches!(port.direction, Direction::Output))
+                .filter(|port| !port.midi && matches!(port.direction, Direction::Output))
                 .map(|port| {
                     let monitor = port.monitor;
                     let onclick = ctx
@@ -543,8 +543,19 @@ impl Component for Config {
                 </>
             };
 
+            let synthesised = id.port.is_some_and(|port| port.synthesised).then(|| {
+                html! {
+                    <Note
+                        text={self.l10n.text("config-synthesised")}
+                        detail={self.l10n.text("config-synthesised-detail")}
+                    />
+                }
+            });
+
             html! {
                 <>
+                    {synthesised}
+
                     {form::setting_with_mark(
                         &self.l10n,
                         "config-name",
@@ -983,6 +994,11 @@ struct PortIdentity {
     channel: api::Channel,
     direction: Direction,
     monitor: bool,
+    /// What this port carries and what stands behind it, which the dialog has
+    /// to ask separately because they leave off different things. See
+    /// [`Config::carries_notes`] and [`crate::state::Port::synthesised`].
+    midi: bool,
+    synthesised: bool,
 }
 
 impl Config {
@@ -1027,14 +1043,18 @@ impl Config {
                 let ports = self.global.ports().borrow();
                 let p = ports.get(&port_id)?;
 
+                let midi = p.signal.is_midi();
+
                 Some(Identity {
                     name: p.name.clone(),
-                    kind: Some(p.kind),
+                    kind: (!midi).then_some(p.kind),
                     style: p.style,
                     port: Some(PortIdentity {
                         channel: p.channel,
                         direction: p.direction,
                         monitor: p.monitor,
+                        midi,
+                        synthesised: p.synthesised(),
                     }),
                     noun: "config-noun-port",
                 })
@@ -1111,9 +1131,29 @@ impl Config {
         )
     }
 
+    /// **Whether the target carries notes rather than samples.** A trim, a
+    /// meter's tap point, a channel to stand on, a mono/stereo width and an
+    /// in-place dim are every one of them arithmetic on a signal, so on a MIDI
+    /// port there is nothing for any of them to work on and the dialog does not
+    /// offer them. This is a fact about MIDI rather than about any one port -
+    /// the virtual instrument is only where it was noticed. Asked of ports
+    /// alone; a MIDI bus is still offered the lot.
+    fn carries_notes(&self, ctx: &Context<Self>) -> bool {
+        let ConfigTarget::Port(id) = ctx.props().target else {
+            return false;
+        };
+
+        self.global
+            .ports()
+            .borrow()
+            .get(&id)
+            .is_some_and(|port| port.signal.is_midi())
+    }
+
     /// Whether this strip is currently exempt from an in-place solo.
     fn desktop(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
+            ConfigTarget::Port(_) if self.carries_notes(ctx) => None,
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.desktop),
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.desktop),
             ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.desktop),
@@ -1123,10 +1163,18 @@ impl Config {
         }
     }
 
-    /// Whether this port stands in the graph as a node of its own.
+    /// Whether this port stands in the graph as a node of its own. A media
+    /// class is an audio one, so a MIDI port is refused one by the server and
+    /// offered no switch for it here; and a synthesised port has no node behind
+    /// it to publish in the first place.
     fn device(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
-            ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.device),
+            ConfigTarget::Port(_) if self.carries_notes(ctx) => None,
+            ConfigTarget::Port(id) => {
+                let ports = self.global.ports().borrow();
+                let port = ports.get(&id).filter(|port| !port.synthesised())?;
+                Some(port.device)
+            }
             ConfigTarget::Bus(..)
             | ConfigTarget::Dca(..)
             | ConfigTarget::BusInput(..)
@@ -1175,8 +1223,10 @@ impl Config {
         }
     }
 
+    /// Whether this strip stays up under somebody else's solo.
     fn solo_safe(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
+            ConfigTarget::Port(_) if self.carries_notes(ctx) => None,
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.solo_safe),
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.solo_safe),
             ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.solo_safe),
@@ -1267,11 +1317,13 @@ impl Config {
                     };
                 };
 
+                let midi = p.signal.is_midi();
+
                 Current {
-                    meter: Some(p.meter),
+                    meter: (!midi).then_some(p.meter),
                     meter_effects: true,
                     insertion: None,
-                    trim: matches!(p.direction, Direction::Input).then_some(p.trim),
+                    trim: (!midi && matches!(p.direction, Direction::Input)).then_some(p.trim),
                 }
             }
             ConfigTarget::BusInput(bus_id, from_port) => {

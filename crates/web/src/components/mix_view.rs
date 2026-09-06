@@ -201,6 +201,22 @@ impl StripKey {
         }
     }
 
+    /// **Whether a view that has never been told either way draws this strip.**
+    /// Everything on the desk is shown until somebody hides it - the one
+    /// exception is a synthesised port, which is offered rather than imposed.
+    /// Switching such a device on is not a request for a strip in every mixer
+    /// on the desk, where adding a channel plainly is.
+    pub(crate) fn shown_by_default(self, global: &Global) -> bool {
+        match self {
+            StripKey::Port(_, port_id) => !global
+                .ports()
+                .borrow()
+                .get(&port_id)
+                .is_some_and(crate::state::Port::synthesised),
+            StripKey::Bus(_) | StripKey::Dca(_) => true,
+        }
+    }
+
     /// Where this strip stands within its own run, counting only the strips it
     /// is ordered against.
     pub(crate) fn index(self, global: &Global) -> Option<usize> {
@@ -323,6 +339,8 @@ struct StoredView {
     #[musli(default, skip_encoding_if = is_default)]
     hidden: Vec<String>,
     #[musli(default, skip_encoding_if = is_default)]
+    shown: Vec<String>,
+    #[musli(default, skip_encoding_if = is_default)]
     feeding: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     pages: BTreeMap<String, usize>,
@@ -343,7 +361,12 @@ pub(crate) struct MixConfig {
     pub(crate) show_buses: bool,
     pub(crate) show_dcas: bool,
     pub(crate) page_size: usize,
+    /// The strips this view was told to hide, and the ones it was told to
+    /// show. A view writes down only what departs from
+    /// [`StripKey::shown_by_default`], so between them these two say everything
+    /// somebody has decided and nothing they have not.
     pub(crate) hidden: BTreeSet<StripKey>,
+    pub(crate) shown: BTreeSet<StripKey>,
     pub(crate) feeding: Option<Feeding>,
     pub(crate) pages: BTreeMap<Group, usize>,
     /// Whether a mixer given over to routes shows every strip on the far side,
@@ -371,6 +394,7 @@ impl Default for MixConfig {
             show_dcas: true,
             page_size: PAGE_ALL,
             hidden: BTreeSet::new(),
+            shown: BTreeSet::new(),
             feeding: None,
             pages: BTreeMap::new(),
             show_all_routes: true,
@@ -381,19 +405,38 @@ impl Default for MixConfig {
 
 impl MixConfig {
     /// Whether this view draws `strip` at all when the surface is locked.
+    /// `by_default` is what a view that was never told answers with, which is
+    /// [`StripKey::shown_by_default`] everywhere but a test.
     #[inline]
-    pub(crate) fn shows(&self, strip: StripKey) -> bool {
-        !self.hidden.contains(&strip)
+    pub(crate) fn shows(&self, strip: StripKey, by_default: bool) -> bool {
+        if self.hidden.contains(&strip) {
+            return false;
+        }
+
+        if self.shown.contains(&strip) {
+            return true;
+        }
+
+        by_default
     }
 
-    /// The same view with one strip hidden, or shown again.
-    pub(crate) fn with_shown(&self, strip: StripKey, shown: bool) -> Self {
+    /// The same view with one strip hidden, or shown again. Only a departure
+    /// from the default is written down, so a view that agrees with every
+    /// default stores nothing at all.
+    pub(crate) fn with_shown(&self, strip: StripKey, shown: bool, by_default: bool) -> Self {
         let mut next = self.clone();
 
-        if shown {
-            next.hidden.remove(&strip);
-        } else {
-            next.hidden.insert(strip);
+        next.hidden.remove(&strip);
+        next.shown.remove(&strip);
+
+        if shown != by_default {
+            let departed = if shown {
+                &mut next.shown
+            } else {
+                &mut next.hidden
+            };
+
+            departed.insert(strip);
         }
 
         next
@@ -522,6 +565,7 @@ impl MixConfig {
             show_dcas: self.show_dcas,
             page_size: self.page_size,
             hidden: self.hidden.iter().map(|k| k.to_token()).collect(),
+            shown: self.shown.iter().map(|k| k.to_token()).collect(),
             feeding: self.feeding.map(|feeding| feeding.to_token()),
             pages: self
                 .pages
@@ -544,6 +588,11 @@ impl MixConfig {
             page_size: stored.page_size,
             hidden: stored
                 .hidden
+                .iter()
+                .filter_map(|t| StripKey::from_token(t))
+                .collect(),
+            shown: stored
+                .shown
                 .iter()
                 .filter_map(|t| StripKey::from_token(t))
                 .collect(),
@@ -788,8 +837,11 @@ impl MixView {
     /// back, said where it is made: it is the only one a *strip* makes about the
     /// view it is drawn in.
     #[inline]
-    pub(crate) fn set_shown(&self, id: MixViewId, strip: StripKey, shown: bool) {
-        self.set_config(id, self.configs.get(id).with_shown(strip, shown));
+    pub(crate) fn set_shown(&self, id: MixViewId, strip: StripKey, shown: bool, by_default: bool) {
+        self.set_config(
+            id,
+            self.configs.get(id).with_shown(strip, shown, by_default),
+        );
     }
 
     /// What one mixer's inputs section is showing in place of its inputs.
@@ -1031,6 +1083,8 @@ mod tests {
             StripKey::Bus(api::BusId::new(3)),
         ]);
 
+        let shown = BTreeSet::from([StripKey::Port(Direction::Input, PortId::new(9))]);
+
         let configs = MixConfigs::default()
             .with(
                 FIRST_VIEW,
@@ -1039,6 +1093,7 @@ mod tests {
                     show_inputs: false,
                     page_size: 8,
                     hidden: hidden.clone(),
+                    shown: shown.clone(),
                     ..MixConfig::default()
                 },
             )
@@ -1057,6 +1112,7 @@ mod tests {
 
         assert_eq!(read, configs);
         assert_eq!(read.get(FIRST_VIEW).hidden, hidden);
+        assert_eq!(read.get(FIRST_VIEW).shown, shown);
         assert_eq!(read.ids(), vec![FIRST_VIEW, MixId::new(4)]);
         assert_eq!(MixConfigs::decode(&stored("{\"version\":999}")), None);
         assert!(
@@ -1224,11 +1280,37 @@ mod tests {
     #[test]
     fn hiding_a_strip_is_a_property_of_one_view() {
         let strip = StripKey::Dca(api::DcaId::new(2));
-        let hidden = MixConfig::default().with_shown(strip, false);
+        let hidden = MixConfig::default().with_shown(strip, false, true);
 
-        assert!(!hidden.shows(strip));
-        assert!(MixConfig::default().shows(strip));
-        assert!(hidden.with_shown(strip, true).shows(strip));
+        assert!(!hidden.shows(strip, true));
+        assert!(MixConfig::default().shows(strip, true));
+        assert!(hidden.with_shown(strip, true, true).shows(strip, true));
+    }
+
+    /// **A strip that defaults to hidden is shown by being told, and a view
+    /// writes down only what departs from the default.** Both halves are the
+    /// claim: a mixer that had to write "not shown" for every strip nobody has
+    /// ever thought about would store an arrangement it was never given, and a
+    /// strip told to show has to stay shown across a reload, which only a
+    /// written departure does.
+    #[test]
+    fn a_default_hidden_strip_is_shown_by_being_told() {
+        let strip = StripKey::Port(Direction::Input, PortId::new(7));
+        let fresh = MixConfig::default();
+
+        assert!(!fresh.shows(strip, false));
+        assert!(fresh.hidden.is_empty() && fresh.shown.is_empty());
+
+        let told = fresh.with_shown(strip, true, false);
+
+        assert!(told.shows(strip, false));
+        assert_eq!(told.shown.iter().copied().collect::<Vec<_>>(), [strip]);
+        assert!(told.hidden.is_empty());
+
+        let back = told.with_shown(strip, false, false);
+
+        assert!(!back.shows(strip, false));
+        assert!(back.hidden.is_empty() && back.shown.is_empty());
     }
 
     /// Nothing is invented to fill a set out: not the first view, not a view

@@ -802,7 +802,7 @@ impl Look {
 
         let route = target.is_route() || flow == Flow::Sends;
 
-        look.shown = (!route).then(|| view.config(id).shows(key));
+        look.shown = (!route).then(|| view.config(id).shows(key, key.shown_by_default(global)));
         look.removable = !route;
 
         look.reorder = (!route).then(|| {
@@ -877,6 +877,7 @@ pub(crate) struct Strip {
     add_anchor: NodeRef,
     confirm_remove: bool,
     remove_anchor: NodeRef,
+    strip_remove_anchor: NodeRef,
     menu_open: bool,
     menu_anchor: NodeRef,
     grip: NodeRef,
@@ -1207,6 +1208,7 @@ impl Component for Strip {
             add_anchor: NodeRef::default(),
             confirm_remove: false,
             remove_anchor: NodeRef::default(),
+            strip_remove_anchor: NodeRef::default(),
             menu_open: false,
             menu_anchor: NodeRef::default(),
             grip: NodeRef::default(),
@@ -1458,7 +1460,10 @@ impl Component for Strip {
                     return false;
                 };
 
-                self.view.set_shown(view_id, target.key(), !shown);
+                let key = target.key();
+
+                self.view
+                    .set_shown(view_id, key, !shown, key.shown_by_default(&self.global));
                 false
             }
             Msg::ToggleLinked if matches!(target, StripTarget::Send(..)) => {
@@ -1776,46 +1781,45 @@ impl Component for Strip {
             .onclick(presses.link.clone())
         });
 
-        let visibility = look.shown.map(|shown| {
-            MenuRow::new(
-                "strip-shown",
-                if shown { "eye" } else { "eye-slash" },
-                self.l10n.text(if shown {
-                    "strip-hide-hint"
-                } else {
-                    "strip-show-hint"
-                }),
-                self.l10n.text("strip-shown-name"),
-                presses.shown.clone(),
-            )
-            .active(shown)
-            .warn(!shown)
-            .render()
+        let shown_press = look.shown.map(|shown| StripPress {
+            purpose: "strip-press",
+            test: "strip-shown",
+            on_strip: "strip-edit-shown",
+            icon: if shown { "eye" } else { "eye-slash" },
+            hint: self.l10n.text(if shown {
+                "strip-hide-hint"
+            } else {
+                "strip-show-hint"
+            }),
+            onclick: presses.shown.clone(),
+            active: shown,
+            danger: false,
         });
 
-        let remove = look.removable.then(|| {
-            MenuRow::new(
-                "strip-remove",
-                "trash",
+        let remove_press = look.removable.then(|| StripPress {
+            purpose: "remove",
+            test: "strip-remove",
+            on_strip: "strip-edit-remove",
+            icon: "trash",
+            hint: AttrValue::from(
                 self.l10n
                     .msg("strip-remove-hint", &args([("name", look.name.as_str())])),
-                self.l10n.text("strip-remove"),
-                presses.arm_remove.clone(),
-            )
-            .active(self.confirm_remove)
-            .danger()
-            .anchor(self.remove_anchor.clone())
-            .render()
+            ),
+            onclick: presses.arm_remove.clone(),
+            active: self.confirm_remove,
+            danger: true,
         });
 
-        let config = MenuRow::new(
-            "config",
-            "cog-6-tooth",
-            self.l10n.text("strip-config"),
-            self.l10n.text("strip-config-name"),
-            presses.config.clone(),
-        )
-        .render();
+        let config_press = StripPress {
+            purpose: "strip-press",
+            test: "config",
+            on_strip: "strip-edit-config",
+            icon: "cog-6-tooth",
+            hint: self.l10n.text("strip-config"),
+            onclick: presses.config.clone(),
+            active: false,
+            danger: false,
+        };
 
         let wiring = |axis: RoutingAxis| {
             let (test, icon, hint, name) = match axis {
@@ -1882,15 +1886,39 @@ impl Component for Strip {
         let raw = {
             let window = WindowKind::Raw(target.raw());
 
-            MenuRow::new(
+            MenuRow::glyph(
                 "raw",
                 window.icon(),
                 self.l10n.text("strip-raw"),
-                self.l10n.text("strip-raw-name"),
                 presses.raw.clone(),
             )
             .render()
         };
+
+        let glyph_bar = html! {
+            <menu-group class="segmented">
+                {config_press.row().render()}
+                {raw}
+                {for shown_press.as_ref().map(|press| press.row().render())}
+                {for remove_press.as_ref().map(|press| {
+                    press.row().anchor(self.remove_anchor.clone()).render()
+                })}
+            </menu-group>
+        };
+
+        let strip_presses = look.editing.then(|| {
+            let mut blocks = vec![config_press.block()];
+
+            blocks.extend(shown_press.as_ref().map(StripPress::block));
+
+            blocks.extend(
+                remove_press
+                    .as_ref()
+                    .map(|press| press.block().anchor(self.strip_remove_anchor.clone())),
+            );
+
+            block_row(blocks)
+        });
 
         let receives = look.receives.map(|enabled| {
             let title = self.l10n.text(match (target, enabled) {
@@ -2491,7 +2519,10 @@ impl Component for Strip {
                         &args([("name", look.name.as_str())]),
                     )}
                     action={self.l10n.text("strip-remove")}
-                    anchor={self.remove_anchor.clone()}
+                    anchor={match self.menu_open {
+                        true => self.remove_anchor.clone(),
+                        false => self.strip_remove_anchor.clone(),
+                    }}
                     onconfirm={presses.confirm_remove.clone()}
                     oncancel={presses.dismiss_remove.clone()}
                     test="strip-remove-confirm"
@@ -2681,9 +2712,7 @@ impl Component for Strip {
                     anchor={self.menu_anchor.clone()}
                     on_close={presses.close_menu.clone()}
                 >
-                    <menu-group>
-                        {config}
-                    </menu-group>
+                    {glyph_bar}
 
                     if wired {
                         <menu-label>{self.l10n.text("strip-wiring-title")}</menu-label>
@@ -2704,12 +2733,13 @@ impl Component for Strip {
                         </menu-group>
                     }
 
-                    <menu-label>{self.l10n.text("strip-inspect-title")}</menu-label>
+                    if watch.is_some() {
+                        <menu-label>{self.l10n.text("strip-inspect-title")}</menu-label>
 
-                    <menu-group>
-                        {for watch}
-                        {raw}
-                    </menu-group>
+                        <menu-group>
+                            {for watch}
+                        </menu-group>
+                    }
 
                     if menu_record.is_some() {
                         <menu-label>{self.l10n.text("strip-record-title")}</menu-label>
@@ -2741,14 +2771,6 @@ impl Component for Strip {
                         </menu-label>
                         {source}
                     }
-
-                    if visibility.is_some() || remove.is_some() {
-                        <separator />
-
-                        <menu-group class="segmented">
-                            {for visibility.into_iter().chain(remove)}
-                        </menu-group>
-                    }
                 </ContextMenu>
             }
         });
@@ -2766,6 +2788,8 @@ impl Component for Strip {
                 {ondrop}
             >
                 {name_band}
+
+                {strip_presses}
 
                 { for rows }
 
@@ -2795,17 +2819,54 @@ impl Component for Strip {
     }
 }
 
+/// **One press a strip offers in two places**: a glyph row in its menu, and,
+/// while the mixer is unlocked, a block on the strip itself. Which glyph, what
+/// the hover says and what the press does are settled once here, because these
+/// are one press drawn twice rather than two presses that happen to agree - and
+/// two of them are only meaningful while a desk is being arranged, which is
+/// exactly when the strip is the nearer of the two places to reach.
+struct StripPress {
+    purpose: &'static str,
+    test: &'static str,
+    on_strip: &'static str,
+    icon: &'static str,
+    hint: AttrValue,
+    onclick: Callback<MouseEvent>,
+    active: bool,
+    danger: bool,
+}
+
+impl StripPress {
+    fn row(&self) -> MenuRow {
+        let row = MenuRow::glyph(
+            self.test,
+            self.icon,
+            self.hint.clone(),
+            self.onclick.clone(),
+        )
+        .active(self.active);
+
+        if self.danger { row.danger() } else { row }
+    }
+
+    fn block(&self) -> Block {
+        Block::new(self.purpose, self.on_strip, self.hint.clone())
+            .icon(self.icon)
+            .active(self.active)
+            .onclick(self.onclick.clone())
+    }
+}
+
 /// **One row of a strip's menu.**
 struct MenuRow {
     test: &'static str,
     icon: &'static str,
     title: AttrValue,
-    label: AttrValue,
+    label: Option<AttrValue>,
     onclick: Callback<MouseEvent>,
     disabled: bool,
     active: bool,
     danger: bool,
-    warn: bool,
     anchor: Option<NodeRef>,
 }
 
@@ -2817,18 +2878,37 @@ impl MenuRow {
         label: impl Into<AttrValue>,
         onclick: Callback<MouseEvent>,
     ) -> Self {
+        Self::glyph(test, icon, title, onclick).label(label)
+    }
+
+    /// **A row that is its glyph and its hint alone.** The presses a hand
+    /// reaches for most - settings, the stored payload, whether the strip is
+    /// shown, and taking it off the desk - stand together as a bar over the
+    /// menu, where a word beside each would be four labels saying what four
+    /// familiar glyphs already say.
+    fn glyph(
+        test: &'static str,
+        icon: &'static str,
+        title: impl Into<AttrValue>,
+        onclick: Callback<MouseEvent>,
+    ) -> Self {
         Self {
             test,
             icon,
             title: title.into(),
-            label: label.into(),
+            label: None,
             onclick,
             disabled: false,
             active: false,
             danger: false,
-            warn: false,
             anchor: None,
         }
+    }
+
+    /// The word beside the glyph, for a row that is not in the bar.
+    fn label(mut self, label: impl Into<AttrValue>) -> Self {
+        self.label = Some(label.into());
+        self
     }
 
     /// A side with no answer is drawn and dimmed rather than left out, so the
@@ -2852,13 +2932,6 @@ impl MenuRow {
         self
     }
 
-    /// The glyph carries the warning colour, the row's own text staying
-    /// ordinary: a hidden strip is still a strip, not a mistake.
-    fn warn(mut self, warn: bool) -> Self {
-        self.warn = warn;
-        self
-    }
-
     /// Where a prompt opened by this row stands.
     fn anchor(mut self, anchor: NodeRef) -> Self {
         self.anchor = Some(anchor);
@@ -2875,7 +2948,6 @@ impl MenuRow {
             disabled,
             active,
             danger,
-            warn,
             anchor,
         } = self;
 
@@ -2890,10 +2962,12 @@ impl MenuRow {
                 {onclick}
             >
                 <icon
-                    name={icon} class={classes!("menu-glyph", warn.then_some("warning"), danger.then_some("danger"))}
+                    name={icon} class={classes!("menu-glyph", danger.then_some("danger"))}
                     aria-hidden="true"
                 />
-                <span>{label}</span>
+                if let Some(label) = label {
+                    <span>{label}</span>
+                }
             </MenuItem>
         }
     }
