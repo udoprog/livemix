@@ -71,48 +71,34 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   watches saved under the old shape. The tap belongs in the event pass, not the
   audio one.
 
-### The virtual instrument is not a channel
+### Surfaces, and typing an exact value
 
-- [ ] **Hidden by default, and a settings view of its own** - *in flight*.
-  Reported by the user 2026-09-06, then narrowed by them the same day: the first
-  reading was *no strip and no settings*, and the second is **the strip is fine
-  because it can be hidden - so hide it by default - and it should have a
-  dedicated settings view rather than none.** It is a real port on purpose and
-  that does not change: routing, recording and the traffic window key off its
-  identity. What is wrong is dressing it as an ordinary channel. A real input's
-  dialog offers a name, a channel, a colour, a device and a strip layout, most
-  of which describe a node that does not exist here - `ConfigField::PORT` even
-  offers a control for `Virtual` itself, which is the tell. **The open question
-  the worker is to answer**: whether the notion is *is the virtual instrument*
-  or the wider and more useful *has no node behind it*, because the second gives
-  "which settings apply" a principled answer rather than a hand-picked list.
+Both reported by the user 2026-09-06 and dispatched as two workers, because the
+first is about what a surface owns and the second is about one control's
+behaviour.
 
-### The mixer's strip menu
+- [ ] **A surface is never a "controller", and decides for itself how a control
+  is drawn** - *in flight*. The vocabulary first: a *controller* is a physical
+  MIDI device and a *surface* is what livemix draws, and `control-add-to-new =
+  Add to a new controller` is one instance of the confusion rather than the
+  list. Then the fault, **found before dispatch**: `Msg::SetWidget` in
+  `control_menu.rs` does `for id in self.view.holding(address)` and writes the
+  chosen widget into **every** surface holding that control, reading the current
+  one back from `holders.first()` arbitrarily. The per-cell storage is already
+  right - a widget lives on a `Cell` of a `SurfaceView` - so **the model does not
+  change**; what is wrong is the fan-out, and the open question is what a
+  right-click even means when it is made away from a surface, which is the case
+  the user says makes no sense. Also: a range should be drawable as a slider, and
+  `Widget` has no slider today.
 
-- [ ] **Four rows become one group of glyphs, and hidden stops being yellow** -
-  *in flight, with the item above*. Reported by the user 2026-09-06 and widened
-  by them twice in the same conversation: first *show and delete*, then *the
-  settings cog next to them, and Stored too*. So `shown`, `remove`, `config` and
-  `raw` all lose the fourth argument to `MenuRow::new(test, icon, hint, name,
-  onclick)` and keep their hints, and `config` **moves** up beside the first two
-  so the four read as an action bar over the labelled rows below. **For any kind
-  of strip** - what decides whether a row appears at all is unchanged. The four
-  label keys - `strip-shown-name`, `strip-remove`, `strip-config-name`,
-  `strip-raw-name` - go from `en-US.ftl` with them, or the l10n pair fails.
-
-  The yellow is `.warn(!shown)` on the visibility row. **Being hidden is a state
-  somebody chose, not a warning**, and the `eye` / `eye-slash` pair already
-  carries it in a way that survives a red-green eye. The rows below - rules,
-  sends, watch MIDI - keep their labels.
-
-- [ ] **Three of those four go on the strip itself while editing** - *in flight,
-  with the item above*. The cog, the eye and the trash, because they are what a
-  person reaches for while arranging a mixer; `raw` is not among them. They stay
-  in the menu as well - the menu is how they are reached when not editing. One
-  press drawn in two places, not two presses. **The open question**: a strip is
-  `$strip-unit * 2` = 64px by default and three glyphs may not fit, so what
-  happens at width 2 as well as at width 4 is to be reported rather than
-  squeezed.
+- [ ] **A slider's readout takes a typed value** - *in flight*. Click the
+  number, get a field, set an exact value; an invalid one shows an indicator;
+  abandoning restores what was there. The parsing has to be the inverse of
+  `param::format_value`, since a person types back what they just read, units and
+  all. `NumberField` is the house pattern and is to be reused or explicitly found
+  wanting. **The trap**: an open `<input>` has to hold the keyboard, or typing a
+  number drives the transport - `ui/keys.rs`'s `holds_keyboard` already answers
+  for `INPUT`, so it is to be checked rather than assumed.
 
 ### Two windows the user reported on 2026-09-06
 
@@ -348,6 +334,33 @@ or opens a group for it. An entry sits here only until it has been read.
   `crates/web/assets/help/` was not read when the rule changed on 2026-09-06, so
   if it describes the knee that sentence is now stale. Cheap to check and nobody
   has.
+
+- **`ConfigField::PORT`'s doc comment is wrong, and it misled the lead.** It
+  says "the configuration a port carries, in the order a dialog lays it out" and
+  is nothing of the kind: every caller - `add_port`, `add_port_with_id`,
+  `web.rs`'s per-event broadcast and `take_state_dirty` - uses it as **the set of
+  config values the server broadcasts for a port**, so taking a field out of it
+  stops the browser ever learning that value. Found 2026-09-06 when a brief of
+  mine read it as the dialog's field list and told a worker so; the worker
+  checked instead of believing it. Fix the comment.
+
+- **A MIDI bus is still offered settings a bus carrying notes has no use for** -
+  the meter tap, solo safe and the desktop switch. `Config::carries_notes`
+  answers only for ports, deliberately, because extending it to buses changes
+  `buses::` behaviour nobody asked about. The same shape as the port fault fixed
+  2026-09-06, and the obvious next one.
+
+- **`MidiMeter` on a MIDI port can still be set to `Off`**, asking a port with no
+  audio to draw an audio meter. Left alone 2026-09-06 as the one meter setting
+  that plausibly applies; recorded so it is a decision rather than an oversight.
+
+- **DCAs are still offered on the virtual instrument's dialog.** A DCA is a
+  fader, meaningless for notes - but a DCA also carries mute, and a MIDI strip
+  does draw a mute. Flagged 2026-09-06 rather than decided.
+
+- **Whether a lane can record from a MIDI port at all was never verified**, and
+  arming the instrument from its strip now needs the strip shown first. Cheap to
+  check and nobody has.
 
 - **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
   next pass does not have to rediscover its own edges. The pass covered the MIDI
