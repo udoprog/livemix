@@ -404,6 +404,7 @@ e2e::harness! {
         the_editor_fits_a_narrow_window_without_scrolling_sideways,
         quantize_puts_the_notes_on_the_grid_and_leaves_the_ones_on_it,
         quantize_moves_the_picked_notes_and_leaves_the_rest,
+        a_note_is_removed_from_the_editor_by_the_delete_key,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

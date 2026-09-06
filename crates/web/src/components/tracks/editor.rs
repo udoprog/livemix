@@ -158,8 +158,10 @@ impl Tracks {
                 <section class="tracks-editor" data-test="note-editor">
                     <section
                         class="tracks-editor-body"
+                        tabindex="0"
                         onwheel={notes::pitch_wheel(link, track.id)}
                         ondblclick={link.callback(Msg::DrawNote)}
+                        onkeydown={self.surface_keys(ctx)}
                         {onpointerdown}
                     >
                         {self.editor_head(ctx, track, pitch)}

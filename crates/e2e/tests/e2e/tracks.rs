@@ -3106,3 +3106,44 @@ pub async fn quantize_moves_the_picked_notes_and_leaves_the_rest(
 
     Ok(())
 }
+
+/// **A note picked in the pane is removed by the same key as one picked in the
+/// list**, and one step back brings it home. The keys were the list's own -
+/// they hang off the element the pointer capture lands on - so a pane that did
+/// not answer them would leave Delete working only where the focus happened to
+/// be, which is the kind of gap nothing on screen would report.
+#[tracing::instrument(skip_all)]
+pub async fn a_note_is_removed_from_the_editor_by_the_delete_key(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    driver
+        .find_all(By::Css(EDITOR_NOTE))
+        .await?
+        .first()
+        .context("the pane is drawing no notes")?
+        .click()
+        .await?;
+
+    driver.drop_held().await?;
+    driver
+        .wait_count(&format!("{EDITOR} {PICKED_NOTE}"), 1)
+        .await?;
+
+    driver
+        .find_one_by(".tracks-editor-body")
+        .await?
+        .focus()
+        .await?;
+
+    driver.press_key(Key::Delete).await?;
+
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES - 1).await?;
+
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+
+    Ok(())
+}

@@ -2508,56 +2508,7 @@ impl Component for Tracks {
 
         let onpointerup = link.callback(|_: PointerEvent| Msg::Released);
 
-        let onkeydown = link.batch_callback(|e: KeyboardEvent| {
-            if is_typing(e.target()) {
-                return None;
-            }
-
-            match e.key().as_str() {
-                "Delete" | "Backspace" => {
-                    e.prevent_default();
-                    Some(Msg::DeletePressed)
-                }
-                "a" | "A" if e.ctrl_key() || e.meta_key() => {
-                    e.prevent_default();
-                    Some(Msg::PickAllNotes)
-                }
-                "z" | "Z" if e.ctrl_key() || e.meta_key() => {
-                    e.prevent_default();
-                    Some(Msg::Undo(e.shift_key()))
-                }
-                "y" | "Y" if e.ctrl_key() || e.meta_key() => {
-                    e.prevent_default();
-                    Some(Msg::Undo(true))
-                }
-                "Home" => {
-                    e.prevent_default();
-                    Some(Msg::Seek(0.0))
-                }
-                "End" => {
-                    e.prevent_default();
-                    Some(Msg::SeekEnd)
-                }
-                "ArrowUp" => {
-                    e.prevent_default();
-                    Some(Msg::Restack(1))
-                }
-                "ArrowDown" => {
-                    e.prevent_default();
-                    Some(Msg::Restack(-1))
-                }
-                "c" | "C" if e.ctrl_key() || e.meta_key() => {
-                    e.prevent_default();
-                    Some(Msg::Copy)
-                }
-                "v" | "V" if e.ctrl_key() || e.meta_key() => {
-                    e.prevent_default();
-                    Some(Msg::Paste)
-                }
-                "Escape" => Some(Msg::ClearSelection),
-                _ => None,
-            }
-        });
+        let onkeydown = self.surface_keys(ctx);
 
         html! {
             <column class="tracks gap-none" data-test="tracks">
@@ -2617,6 +2568,64 @@ impl Component for Tracks {
 }
 
 impl Tracks {
+    /// **The presses the window answers, wherever they land in it.** They are
+    /// the same in the list and in the editor pane, and Delete is why that
+    /// matters: a note picked in the pane is removed by the same key as one
+    /// picked in the list, and a pane that did not answer it would leave the
+    /// gesture working only where the focus happened to be.
+    fn surface_keys(&self, ctx: &Context<Self>) -> Callback<KeyboardEvent> {
+        ctx.link().batch_callback(|e: KeyboardEvent| {
+            if is_typing(e.target()) {
+                return None;
+            }
+
+            match e.key().as_str() {
+                "Delete" | "Backspace" => {
+                    e.prevent_default();
+                    Some(Msg::DeletePressed)
+                }
+                "a" | "A" if e.ctrl_key() || e.meta_key() => {
+                    e.prevent_default();
+                    Some(Msg::PickAllNotes)
+                }
+                "z" | "Z" if e.ctrl_key() || e.meta_key() => {
+                    e.prevent_default();
+                    Some(Msg::Undo(e.shift_key()))
+                }
+                "y" | "Y" if e.ctrl_key() || e.meta_key() => {
+                    e.prevent_default();
+                    Some(Msg::Undo(true))
+                }
+                "Home" => {
+                    e.prevent_default();
+                    Some(Msg::Seek(0.0))
+                }
+                "End" => {
+                    e.prevent_default();
+                    Some(Msg::SeekEnd)
+                }
+                "ArrowUp" => {
+                    e.prevent_default();
+                    Some(Msg::Restack(1))
+                }
+                "ArrowDown" => {
+                    e.prevent_default();
+                    Some(Msg::Restack(-1))
+                }
+                "c" | "C" if e.ctrl_key() || e.meta_key() => {
+                    e.prevent_default();
+                    Some(Msg::Copy)
+                }
+                "v" | "V" if e.ctrl_key() || e.meta_key() => {
+                    e.prevent_default();
+                    Some(Msg::Paste)
+                }
+                "Escape" => Some(Msg::ClearSelection),
+                _ => None,
+            }
+        })
+    }
+
     /// The graph's sample rate, or a fallback.
     fn rate(&self) -> f64 {
         let rate = self.samples.samples().borrow().sample_rate();
