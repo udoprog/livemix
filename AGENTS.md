@@ -2731,6 +2731,36 @@ The arithmetic is not obvious from the markup, and a diagnosis that reasons from
 it costs a round: this one was first blamed on the readouts alone, and putting
 them back left 38px of the 38px still there.
 
+**Fixed 2026-09-06 by drawing the row.** The analyzer is greyed on a strip
+nothing audio reaches rather than dropped, and the two mutes line up.
+`a_channel_of_notes_stands_its_rows_where_its_neighbours_do` measures it.
+
+## What a strip offers follows what reaches it
+
+**A control that cannot mean anything is drawn and greyed, not taken away. A
+meter band for a signal that is not there is not drawn at all.** Settled by the
+user 2026-09-06, asked about a tap-point picker on a lane of notes: *keep all
+the options - in case audio is routed through it, but show the ones which do not
+apply as disabled and do not display audio meters; vice-versa for midi-only
+widgets.*
+
+Two reasons, and the second is the one that is easy to miss. A bus takes
+whichever half a source gives it, so what does not apply now applies the moment
+a microphone is routed in, and **a control that comes and goes as you re-patch
+is harder to find again than one that is pale**. And a strip that drops a row
+drops it out of the middle, which stands its mute and its solo out of line with
+its neighbours' - see *A missing row on a strip* above.
+
+The house treatment is the routing matrix's: greyed, with a title saying why.
+`strip-no-audio` is that reason on a strip. **`Block` drops its `onclick` when
+it is unavailable** rather than leaving the stylesheet to swallow the press,
+which is what lets `block.unavailable` keep pointer events and be hovered at
+all.
+
+`Look::carries` is the axis, and it is `BusData::carries` for a bus and
+`Carries::of(signal)` for a port - a port has one negotiated format and is the
+idle case for ever.
+
 ## A meter preference is not a capability
 
 **`MidiMeter` says how a strip's meter is drawn and nothing else.** `Auto | On |
@@ -2743,21 +2773,30 @@ That distinction cost a defect. `Look` held one `midi` field fed by `draws()`,
 and it decided the plugin chain, the fader, the switches, the analyzer and
 `data-signal` as well as the band — so an ordinary audio channel set to *always*
 was drawn as a channel of notes and lost its ability to carry audio. `Look` now
-has three fields: `notes` for what the channel carries, `audio_meter` and
-`midi_meter` for what the meter draws, and `midi_meter` is the only reader of
-`draws()` in the tree.
+has three fields: **`carries`** for what the channel actually carries - renamed
+from `notes` on 2026-09-06, when it stopped being a question about the signal -
+and `audio_meter` and `midi_meter` for what the meter draws, `midi_meter` being
+the only reader of `draws()` in the tree.
 
-**A channel that carries notes keeps its mute and its solo.** It has no fader —
-there are no samples to scale — but silencing a channel and cueing one mean the
-same for notes, and a DCA riding it carries both halves. So `switches` follows
+`audio_meter` currently always equals `carries.audio` and so carries no
+independent information. **Keep it anyway**: the three-field split is what fixed
+the defect above, and collapsing two of them back into one is how it would come
+back.
+
+**A channel that carries notes keeps its mute and its solo.** It keeps its
+fader too, greyed, since 2026-09-06 - silencing a channel and cueing one mean
+the same for notes, and a DCA riding it carries both halves. So `switches` follows
 `look.fader`, not the note question; gating the pair on the same flag as the
 fader threw them away with it.
 
-**The browser cannot yet see a channel that carries both.** `BusData::carries`
-is control-plane only and is never published, so `Look::notes` reads `signal` —
-what the bus was *made* as. A bus made as MIDI with a microphone routed into it
-is still drawn without a fader. Widening `notes` into an audio half and a notes
-half is the fix, and `Look` is shaped so that is mechanical.
+**`Auto` reads `Carries`, not the signal.** Landed 2026-09-06. So a band
+appears wherever notes reach and not where they only might; before it, *always*
+was the only way to see a keyboard plainly playing into an audio bus.
+
+**The setting is not thereby redundant, and this is settled**: *never*
+suppresses a band where notes are incidental and the strip is two units wide,
+and *always* pins one that would otherwise appear and vanish as routing changes,
+which is worse to watch than one somebody asked for.
 
 ## A reading you can type into
 
@@ -2874,6 +2913,17 @@ the bus was *made* as and a hint for the surface.
 `carries.audio` and `merge_buses` asks `carries.events`, and a bus that carries
 both is visited by both. A bus that carries neither costs each pass what an idle
 bus always cost.
+
+**And `Carries` is published.** It rides on `BusUpdatedEvent`. `refresh_feeds`
+writes down the buses whose answer *moved* and `audio::control::publish_carries`
+hands them over between cycles - from `settle`, and from the PipeWire loop,
+because a format negotiated outside a reconcile pass moves the answer too.
+**The backend is not told back**: `notify_observers` is `notify` minus the audio
+client, or the surface's answer would buy a reconcile pass that could only
+arrive at the same one. Nothing recomputes it in a `without_audio` build, so a
+bus there stays at `Carries::of(signal)` - which is why the browser suite can
+pin a MIDI bus drawing its greyed fader but not a keyboard routed into an audio
+bus.
 
 **The two passes stay separate, and that is the user's instruction rather than
 an implementation detail**: a sampled audio sweep and a MIDI propagation are two
