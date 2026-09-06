@@ -2834,6 +2834,69 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn exporting_a_take_refuses_midi_but_preserves_audio_results() -> anyhow::Result<()> {
+        use super::super::export::{MidiTakeUnsupported, take};
+
+        let mut rig = Rig::new()?;
+        let (track, mut ends) = rig.both_lane()?;
+        let state = rig.shared.shared();
+        state.set_track_arm(track, true);
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+        Rig::feed_with(&mut ends.capture, 4_800, 0.25);
+        assert!(ends.capture_events.write(0, 2, &[0x90, 60, 100]));
+        assert!(ends.capture_events.write(2_400, 2, &[0x80, 60, 0]));
+        rig.at(4_800);
+        rig.store.work().await?;
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        let snippets: Vec<_> = state.tracks().lock()[&track]
+            .snippets
+            .keys()
+            .copied()
+            .collect();
+        assert_eq!(snippets.len(), 2);
+        let files = state.track_files();
+        for snippet in snippets {
+            let (_, name, _, _, _, _, _, signal) =
+                state.snippet_export(snippet).expect("finished take");
+            let path = files.directory().join(name);
+            let original = files.storage().read(&path)?;
+            if signal.is_midi() {
+                let error = take(&rig.shared, snippet)
+                    .err()
+                    .expect("explicit MIDI refusal");
+                assert!(error.is::<MidiTakeUnsupported>());
+                assert_eq!(error.to_string(), "MIDI takes cannot be exported as WAV");
+                assert_eq!(files.storage().read(&path)?, original);
+            } else {
+                let rendered = take(&rig.shared, snippet)?.expect("audio WAV");
+                assert!(rendered.name.ends_with(".wav"));
+                let mut reader = hound::WavReader::new(std::io::Cursor::new(rendered.bytes))?;
+                assert_eq!(reader.spec().sample_rate, 48_000);
+                assert_eq!(reader.spec().channels, 2);
+                let samples = reader.samples::<f32>().collect::<Result<Vec<_>, _>>()?;
+                assert_eq!(samples, vec![0.25; 9_600]);
+
+                // The WAV header remains valid, but its declared last sample
+                // is truncated. An audio read failure must remain an error,
+                // not be mistaken for unsupported MIDI or an absent take.
+                files
+                    .storage()
+                    .write(&path, &original[..original.len() - 1])?;
+                let error = take(&rig.shared, snippet)
+                    .err()
+                    .expect("audio read failure");
+                assert!(!error.is::<MidiTakeUnsupported>());
+                assert!(format!("{error:#}").contains("Reading a sample"));
+            }
+        }
+        Ok(())
+    }
+
     /// **A MIDI take that has been moved plays from where it now sits.** Its
     /// edits are the same arithmetic an audio take's are, which is the whole
     /// reason a MIDI take is measured in frames.

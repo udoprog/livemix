@@ -217,8 +217,7 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
     {
         Ok(Ok(rendered)) => rendered,
         Ok(Err(error)) => {
-            tracing::error!("Export failed: {error}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
+            return export_failure(error);
         }
         Err(error) => {
             tracing::error!("Export failed: {error}");
@@ -267,6 +266,17 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
             (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response()
         }
     }
+}
+
+fn export_failure(error: anyhow::Error) -> Response {
+    use axum::http::StatusCode;
+
+    if let Some(reason) = error.downcast_ref::<crate::tracks::export::MidiTakeUnsupported>() {
+        return (StatusCode::BAD_REQUEST, reason.to_string()).into_response();
+    }
+
+    tracing::error!("Export failed: {error}");
+    (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response()
 }
 
 /// Where this process is listening, and what it was told to listen on.
@@ -2956,6 +2966,33 @@ async fn snippet_notes(
 #[cfg(test)]
 mod tests {
     use super::Export;
+
+    #[tokio::test]
+    async fn unsupported_midi_exports_are_bad_requests_not_audio_failures() {
+        use axum::http::StatusCode;
+
+        let unsupported = anyhow::Error::new(crate::tracks::export::MidiTakeUnsupported)
+            .context("Rendering a selection");
+        for (error, status, text) in [
+            (
+                unsupported,
+                StatusCode::BAD_REQUEST,
+                "MIDI takes cannot be exported as WAV",
+            ),
+            (
+                anyhow::anyhow!("Reading a private take path"),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "export failed",
+            ),
+        ] {
+            let response = super::export_failure(error);
+            assert_eq!(response.status(), status);
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .expect("response body");
+            assert_eq!(body.as_ref(), text.as_bytes());
+        }
+    }
 
     /// **A MIDI take answers with its notes, an edit changes them on the disk,
     /// and one step of the history puts them back.**

@@ -2590,7 +2590,16 @@ impl<'a> SharedState<'a> {
     pub(crate) fn snippet_export(
         &self,
         snippet_id: SnippetId,
-    ) -> Option<(String, String, u64, u64, u32, u8, api::SampleFormat)> {
+    ) -> Option<(
+        String,
+        String,
+        u64,
+        u64,
+        u32,
+        u8,
+        api::SampleFormat,
+        api::Signal,
+    )> {
         let (track_id, index, recording_id, offset, len) = {
             let tracks = self.inner.tracks.lock();
 
@@ -2621,7 +2630,7 @@ impl<'a> SharedState<'a> {
 
         let name = self.track_name(track_id)?;
 
-        let (file, rate, channels, format) = {
+        let (file, rate, channels, format, signal) = {
             let recordings = self.inner.recordings.lock();
             let recording = recordings.get(&recording_id)?;
 
@@ -2630,6 +2639,7 @@ impl<'a> SharedState<'a> {
                 recording.rate,
                 recording.channels,
                 recording.format,
+                recording.signal,
             )
         };
 
@@ -2641,6 +2651,7 @@ impl<'a> SharedState<'a> {
             rate,
             channels,
             format,
+            signal,
         ))
     }
 

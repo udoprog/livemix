@@ -16,6 +16,17 @@ pub(crate) struct Rendered {
     pub(crate) bytes: Vec<u8>,
 }
 
+#[derive(Debug)]
+pub(crate) struct MidiTakeUnsupported;
+
+impl std::fmt::Display for MidiTakeUnsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MIDI takes cannot be exported as WAV")
+    }
+}
+
+impl std::error::Error for MidiTakeUnsupported {}
+
 /// Render one track's whole timeline into a WAV.
 pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Rendered>> {
     let state = shared.shared();
@@ -156,10 +167,15 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
     let state = shared.shared();
     let files = state.track_files();
 
-    let Some((name, file, offset, len, rate, channels, format)) = state.snippet_export(snippet_id)
+    let Some((name, file, offset, len, rate, channels, format, signal)) =
+        state.snippet_export(snippet_id)
     else {
         return Ok(None);
     };
+
+    if signal.is_midi() {
+        return Err(MidiTakeUnsupported.into());
+    }
 
     let name = sanitize(&name);
 
