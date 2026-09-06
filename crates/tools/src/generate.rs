@@ -695,3 +695,48 @@ fn write_string_literal(out: &mut String, value: &str) -> Result<()> {
     write!(out, "{value:?}")?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::{LanguageRow, Scope, Type, write_entries};
+
+    fn row(id: &str) -> LanguageRow {
+        LanguageRow {
+            id: id.to_owned(),
+            part2b: None,
+            part2t: None,
+            part1: None,
+            scope: Scope::Individual,
+            ty: Type::Living,
+            name: "Test".to_owned(),
+            comment: None,
+        }
+    }
+
+    /// **A language mapped to `UN` is given no flag at all.** No row in
+    /// `to-3166.csv` maps to it today, so nothing in the committed data reaches
+    /// the guard and deleting it would leave every test green — which is what
+    /// makes it worth a test rather than a comment alone.
+    ///
+    /// The filter it sits behind is `flag_map`'s, which drops a mapping only
+    /// where the country has no vendored SVG, and `un.svg` is vendored: a UN row
+    /// would pass that and come out as somebody's flag. `UN` is reserved for the
+    /// United Nations, which speaks no language.
+    #[test]
+    fn a_language_is_never_given_the_un_flag() {
+        let entries = [row("qaa"), row("qab")];
+
+        let flags3 = BTreeMap::from([
+            ("qaa".to_owned(), "UN".to_owned()),
+            ("qab".to_owned(), "SE".to_owned()),
+        ]);
+
+        let mut out = String::new();
+        let mapping = write_entries(&mut out, &entries, &BTreeMap::new(), &flags3).unwrap();
+
+        assert_eq!(mapping[0].flag, None, "a UN row must yield no flag");
+        assert_eq!(mapping[1].flag.as_deref(), Some("SE"));
+    }
+}
