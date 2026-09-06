@@ -43,16 +43,19 @@ this file current* in `AGENTS.md`.
 
 ### Carrying MIDI everywhere
 
-- [ ] **channel_backend, parked pending answer**: in-place output
-  solo opens the paths feeding that output. User settled this on 2026-09-06;
-  cover audio and MIDI paths with cycle tests, including unrelated outputs.
-  Follow-up asked: when an independently soloed/solo-safe input shares a bus
-  with output-opened inputs, may that whole shared mix reach unrelated outputs?
-  Isolating only the intrinsic-open contribution would require separate bus
-  processing; do not choose that larger model without the user's answer.
-  WIP `codex/output-solo` at `b275ddab` compiles, but is not merged. It assumes
-  the recommended shared mix policy; add the chosen behavior's regression
-  before landing it.
+- [ ] **channel_surface**: remove solo-safe completely. Final user decision
+  2026-09-06 overrides the earlier keep discussion. Remove its UI, API/control
+  contract, keyed settings, shared/atomic state and engine behaviour; update
+  fixtures and tests across the workspace. Preserve ordinary Solo/Mute, cue,
+  exclusive solo and DCA behaviour; no dormant compatibility flag remains.
+
+- [ ] **channel_backend, after injection lifecycle and solo-safe removal**:
+  in-place output solo opens the paths feeding that output. Cover audio and
+  MIDI paths with cycle tests, including unrelated outputs. User clarified
+  graph-based semantics: keep the processing needed by the selected path,
+  without creating private versions of a shared bus. WIP `codex/output-solo`
+  at `b275ddab` is not merged; its solo-safe-specific paths/tests must be
+  removed and its shared-bus rules reviewed against this decision.
 
 - [ ] **Output solo must also account for plugin-output taps.** The direct/bus
   output-solo batch does not add reverse reachability or per-destination gates
@@ -161,13 +164,6 @@ ruler lives in the *list*. So the pane's roll column has to equal the list's
 timeline column to the pixel, or every drag is scaled wrong and a drawn note
 lands away from the pointer. Both boxes reserve a scrollbar gutter and a test
 measures it.
-
-- [ ] **channel_surface**: grey the lane's tap/feed
-  point buttons when no audio can use them, keeping the choices visible. The
-  user already settled this in `AGENTS.md` under *What a strip offers follows
-  what reaches it*; it is no longer an open design question. `point_button`
-  currently installs its click unconditionally. Cover MIDI-only, mixed and
-  subsequently re-routed lanes.
 
 - [ ] **Quantize moves note starts only, never lengths.** Deliberate and worth a
   second look: a note dragged onto the grid at its head and left ragged at its
@@ -367,13 +363,6 @@ acting on one, and verify a `[relayed]` before you believe it.
   been. Clamping to just under Nyquist would silently mistune a note somebody
   asked for; leaving it means a key that plays noise. The descriptor allows the
   range deliberately, which is why this is not a worker's to settle.
-
-- [ ] **channel_surface, next after lane point gates**: guard removal of the
-  track whose piano editor is open. The implementation already reaps `editing`
-  on `Msg::Changed`; add the missing browser regression. The old fixture
-  blocker is obsolete: `import_midi` exists, and an empty editor can now draw
-  its first take without recording. Check other remaining tracks-browser
-  coverage claims against the existing fixture before declaring them blocked.
 
 - [ ] **The undo failure path is closed but has no test.** Fixed 2026-09-06
   (`e08481d8`): `run_all_note_work` answers whether all of it landed, and undo
@@ -822,6 +811,10 @@ edges rather than from the top:
   therefore stand as written.
 
 ### An adversarial review of what has landed and not been pushed
+
+Next review should include the independent-channel batch and the reliability
+fixes landing after it. The planned channel-surface assignment was superseded
+before dispatch by the user's solo-safe removal request; no review was run.
 
 One agent, in a worktree of its own, **read-only**: it reports and does not fix,
 so that what it finds is triaged here rather than folded into `main` by whoever

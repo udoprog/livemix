@@ -303,6 +303,12 @@ for both route changes and assignments without adding information.
 
 ### Solo
 
+**The user decided to remove solo-safe on 2026-09-06.** Its cross-layer removal
+is in progress under `TODO.md`; the descriptions below of that flag explain
+the current code, not a feature to preserve. Keep ordinary Solo, Mute, cue and
+DCA behaviour. Solo selects paths through the existing processing graph; it
+does not create separate versions of a shared bus for different destinations.
+
 `api::SoloMode` picks one of two answers, never both. Everything except solo safe
 is the one global `api::SoloConfig` (`solo` config row: `dim_db`, `exclusive`,
 `level_db`).
