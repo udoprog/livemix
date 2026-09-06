@@ -2222,7 +2222,21 @@ impl Component for Strip {
             let carried = self.carry.get();
             let lifted = carried.filter(|c| c.from == host).map(|c| c.plugin_id);
 
-            let adding = (look.editing || look.plugins_open) && audio;
+            // **A bus that only carries notes can still be given a chain**, and
+            // it is the one host where that is true: a bus holds a sum of
+            // samples of its own beside its merge of messages, so a synthesizer
+            // put there has somewhere to play. A port has one kind and no such
+            // place, so a chain on one is still offered only where audio
+            // reaches it -- otherwise the picker would offer a synthesizer that
+            // could never be heard.
+            //
+            // This is what keeps the feature reachable at all: a bus fed by
+            // nothing but a keyboard carries no audio *until* the synthesizer is
+            // in its chain, so gating the picker on audio alone would mean it
+            // could never be put there.
+            let hosts_notes = look.carries.events && matches!(host, ChainHost::Bus { .. });
+
+            let adding = (look.editing || look.plugins_open) && (audio || hosts_notes);
 
             let slot = |plugin: &ChainSlot| {
                 let id = plugin.id;
