@@ -8,18 +8,18 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** investigate oversized disk-playback frame
-  groups, add a deterministic regression, and propose bounded recovery before
-  changing overload behavior.
+- **channel_backend — priority 1:** let oversized disk-playback frame groups
+  progress over successive disk passes without duplicate records. Preserve
+  all-or-none delivery for groups that fit the ring; test cursor resets.
   Solo redesign is waiting for
   clarification: the user now wants a
   separate bus summing soloed signals, with normal internal processing retained
   and normal external playback suppressed. Path-gating implementation is paused;
   confirm mode replacement, monitor fallback and external MIDI behavior first.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 1:** refresh carries after output format
-  negotiation, remove unused playback state, and explicitly reject MIDI-take
-  audio export. Keep these as separate commits with regression coverage.
+- **channel_contract — priority 2:** show both media kinds in mixed-lane
+  metadata and add browser coverage for bus-lane capture selection.
+  Keep these as separate commits with regression coverage.
   Note undo based on actual changes and deterministic
   failure coverage is drafted but awaiting the partial-batch policy below.
 - **channel_surface — priority 2:** close the class-audit prose loophole,
@@ -63,9 +63,6 @@ its partial-batch handling is not complete.
   release retry is fixed, but removal currently destroys the output before
   another cycle can deliver its offs. This needs bridge lifetime/ordering work
   on both platforms; never pay the debt to a replacement port.
-- [ ] **Refresh carries after output format negotiation.**
-  `Processor::set_format(Input, ...)` refreshes feeds; the output branch waits
-  for a later settle. Windows rebind covers only one caller.
 - [ ] **Separate watched-bus MIDI traffic from port traffic.** `note_bus_midi`
   shares the bounded monitor ring using `PortId::EMPTY`; a busy bus evicts port
   lines, and port-source retirement cannot address that bus identity.
@@ -76,14 +73,11 @@ its partial-batch handling is not complete.
 - [ ] **Remove the stale expander fast-path boundary formula.**
   `PreparedCurve::new` still adds half the knee in gate mode. It is conservative,
   not incorrect output, but duplicates a rule now resolved elsewhere.
-- [ ] **Remove the unused `Playback::playing` field.** It is assigned but not read.
 
 ## Tracks, persistence and regression coverage
 
 - [ ] **Simplify `MixConfig::shown` and `by_default`.** Strips no longer default
   to hidden. Remove the unused half of the stored visibility model coherently.
-- [ ] **Make single-MIDI-take export refuse explicitly.** `export::take` currently
-  fails through audio `file::open` rather than checking the take's kind.
 - [ ] **Show both media kinds in mixed-lane metadata.** Rate/Channels/Samples in
   the lane menu describe only audio.
 - [ ] **Add browser coverage for the capture picker on a bus lane.** The existing
