@@ -2717,14 +2717,7 @@ impl Component for Strip {
         let menu_polarity = polarity.clone();
         let menu_knobs = knobs;
 
-        // **A strip reads out what reaches it, and a strip nothing reaches
-        // reads out nothing.** The voice message is the reading a channel of
-        // *notes* shows, so it follows `notes_only` rather than the absence of
-        // audio - a bus with nothing routed in and a DCA with nothing assigned
-        // both carry no audio and have no notes to name either, and greying
-        // the level they already had says "not yet" where a MIDI reading on a
-        // strip that has never seen a note says "broken".
-        let readouts = if notes_only {
+        let readouts = if notes_only && signal {
             Some(html! {
                 <column class="gap-none" data-test="readouts">
                     <MidiReadout

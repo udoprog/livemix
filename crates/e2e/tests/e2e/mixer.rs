@@ -1091,6 +1091,66 @@ pub async fn a_midi_channel_is_connected_to_a_dca_like_any_other(
 
     driver.snapshot("dca-connect-midi").await?;
 
+    const CONNECT_DCA: &str =
+        "//*[@data-window][.//*[@data-test='mix-showing-chip']]//strip[@data-target-type='dca']";
+    let dca_readouts = format!("{CONNECT_DCA}//*[@data-test='readouts']");
+    let midi_readouts = format!("{CONNECT_MIDI}//*[@data-test='readouts']");
+    driver.wait_count(By::XPath(&dca_readouts), 1).await?;
+    driver
+        .wait_count(
+            By::XPath(&format!(
+                "{CONNECT_DCA}//*[@data-test='position'][contains(@class, 'unavailable')]"
+            )),
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            By::XPath(&format!(
+                "{CONNECT_DCA}//*[@data-test='peak'][contains(@class, 'unavailable')]"
+            )),
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            By::XPath(&format!(
+                "{CONNECT_DCA}//*[@data-test='midi-event' or @data-test='midi-amount']"
+            )),
+            0,
+        )
+        .await?;
+    driver
+        .wait_count(
+            By::XPath(&format!("{CONNECT_MIDI}//*[@data-test='midi-event']")),
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            By::XPath(&format!("{CONNECT_MIDI}//*[@data-test='midi-amount']")),
+            1,
+        )
+        .await?;
+    let group = driver
+        .find_one_by_xpath(&dca_readouts)
+        .await?
+        .rect()
+        .await?;
+    let notes = driver
+        .find_one_by_xpath(&midi_readouts)
+        .await?
+        .rect()
+        .await?;
+    ensure!(
+        (group.height - notes.height).abs() < 1.0,
+        "DCA neutral rows preserve MIDI strip alignment"
+    );
+    ensure!(
+        (group.y - notes.y).abs() < 1.0,
+        "the two readout columns start together"
+    );
+
     Ok(())
 }
 
