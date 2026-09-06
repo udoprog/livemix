@@ -45,6 +45,15 @@ for this on 2026-09-06, after six branches landed in a day and the list
 mentioned almost none of them. `AGENTS.md` states it at length under *The lead
 keeps this file and TODO.md current*.
 
+**Every assignment says that every behaviour gets a test, and that the
+processing stage gets the most.** In `crates/livemix/src/mixer/` a helper-level
+test proves nothing that matters — nothing on screen shows a wrong buffer or a
+hung note, and `crates/e2e` builds livemix `without_audio` so the browser suite
+cannot see the audio path at all. Ask for the test the helper cannot prove, and
+for anything genuinely unreachable to be named rather than left quiet. Asked for
+by the user 2026-09-06; `AGENTS.md` states it under *Everything gets a test, and
+the processing stage most of all*.
+
 **By default the workers are sub-agents the lead spawns, not separate
 sessions.** Spawn them with the Agent tool and `isolation: "worktree"`, one per
 piece of work, and they report back to the lead when they finish. Everything
