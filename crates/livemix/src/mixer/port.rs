@@ -70,7 +70,7 @@ impl InputPort {
     #[inline]
     pub(crate) fn read_carries(&self) -> Carries {
         Carries {
-            audio: self.carries_audio() || self.inserts.produces_audio(),
+            audio: self.carries_audio() || self.inserts.produces_audio(false),
             events: self.carries_events(),
         }
     }
@@ -195,7 +195,7 @@ impl OutputPort {
     pub(crate) fn read_carries(&self) -> Carries {
         Carries {
             audio: self.channels.iter().any(|c| !carries_events(c.format))
-                || self.inserts.produces_audio(),
+                || self.inserts.produces_audio(false),
             events: self
                 .channels
                 .first()

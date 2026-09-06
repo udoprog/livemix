@@ -53,6 +53,24 @@ that other strip it listens, in the same terms as any other meter tap.
 A detector is a destination on the routing matrix, so a key can be made there
 too. See [The mixer](mixer).
 
+## An effect that plays notes
+
+Most effects change a sound that is already there. The **synthesizer** makes
+one: notes go in, and sound comes out. It has a waveform, a number of voices -
+how many keys it can hold down at once - controls for how each note starts and
+stops, a filter, tuning, and a glide from one note to the next.
+
+It needs notes to reach it, and the place notes and sound meet is a **bus**.
+Send a keyboard to a bus, put a synthesizer in that bus's chain, and the bus
+plays what is played on the keyboard. A synthesizer on a channel has nothing to
+play from and stays quiet.
+
+What it plays is added to whatever else the bus is carrying, so one bus can have
+a microphone and a synthesizer on it at the same time.
+
+Playing more notes at once than there are voices takes the oldest note away to
+make room for the newest, so nothing that is played is ever simply dropped.
+
 ## Outputs
 
 Some effects produce one signal, and some produce several. Where there are

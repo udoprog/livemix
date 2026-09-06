@@ -19,6 +19,7 @@ pub(crate) fn plugin_icon(kind: PluginKind) -> &'static str {
         PluginKind::Delay => "arrow-uturn-left",
         PluginKind::Voice => "microphone",
         PluginKind::Pitch => "arrows-up-down",
+        PluginKind::Synth => "musical-note",
     }
 }
 

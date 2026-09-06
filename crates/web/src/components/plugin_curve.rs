@@ -422,7 +422,8 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
         | PluginKind::Align
         | PluginKind::Delay
         | PluginKind::Voice
-        | PluginKind::Pitch => return html! {},
+        | PluginKind::Pitch
+        | PluginKind::Synth => return html! {},
         PluginKind::Expander => {
             let (threshold, ratio, knee, range) = (
                 plugin.at(exp::THRESHOLD),

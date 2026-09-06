@@ -42,15 +42,18 @@ pub enum SignalRole {
 /// followed a knob would move as the knob was turned. What is honoured instead
 /// is whether the slot is enabled, which is a stored choice somebody made.
 ///
-/// A synthesizer takes notes in and puts samples out, so its answer is
-/// conditional on the channel carrying events rather than unconditional. That
-/// is a further variant here when there is one to declare.
+/// **A synthesizer is the conditional case.** It takes notes in and puts
+/// samples out, so it is a source exactly where notes reach it and silent
+/// everywhere else - which is a fact about the host and not about the plugin,
+/// and is why the answer is asked with a question rather than read off a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     /// Nothing of its own: what leaves is what arrived, shaped.
     Nothing,
     /// Audio, out of nothing at all.
     Audio,
+    /// Audio, but only out of notes: silence where none reach it.
+    Notes,
 }
 
 /// One of a plugin's inputs.
@@ -461,11 +464,16 @@ impl PluginDescriptor {
         self.inputs.len() > INPUT_KEY
     }
 
-    /// Whether this plugin puts out audio nothing upstream gave it. See
-    /// [`Source`], and `Inserts::produces_audio` in livemix, which is what asks.
+    /// Whether this plugin puts out audio nothing upstream gave it, given
+    /// whether notes reach the chain it stands in. See [`Source`], and
+    /// `Inserts::produces_audio` in livemix, which is what asks.
     #[inline]
-    pub fn produces_audio(&self) -> bool {
-        matches!(self.source, Source::Audio)
+    pub fn produces_audio(&self, notes: bool) -> bool {
+        match self.source {
+            Source::Nothing => false,
+            Source::Audio => true,
+            Source::Notes => notes,
+        }
     }
 }
 
@@ -483,6 +491,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Delay => &DELAY,
         PluginKind::Voice => &VOICE,
         PluginKind::Pitch => &PITCH,
+        PluginKind::Synth => &SYNTH,
     }
 }
 
@@ -1043,6 +1052,116 @@ static PITCH: PluginDescriptor = PluginDescriptor {
     params: PITCH_PARAMS,
 };
 
+/// Parameter indices and layout for the synthesizer.
+pub mod synth {
+    /// What a voice is made of. The generator's table, so a waveform is named
+    /// the same wherever it is picked and a person who has met one has met
+    /// both.
+    pub use super::generator::WAVEFORMS;
+
+    /// **How many voices the pool is ever sized to.** It is a hard ceiling and
+    /// not a preference: the pool is a fixed array so that a chord cannot make
+    /// the audio thread allocate, and this is the length of that array.
+    pub const MAX_VOICES: usize = 32;
+
+    /// How many voices a new synthesizer starts with, which is enough for two
+    /// hands and a sustain pedal.
+    pub const DEFAULT_VOICES: usize = 8;
+
+    /// The furthest the octave control moves a note in either direction.
+    pub const MAX_OCTAVES: i64 = 4;
+
+    /// The furthest the detune control moves a note in either direction, which
+    /// is a whole semitone each way.
+    pub const MAX_CENTS: f32 = 100.0;
+
+    /// The longest a note takes to slide to the one after it.
+    pub const MAX_GLIDE_MS: f32 = 2000.0;
+
+    /// The longest an envelope stage may be asked to take.
+    pub const MAX_STAGE_MS: f32 = 10_000.0;
+
+    /// The MIDI note the tuning reference sits on, which is A440.
+    pub const REFERENCE_NOTE: f32 = 69.0;
+
+    /// What [`REFERENCE_NOTE`] sounds at.
+    pub const REFERENCE_HZ: f32 = 440.0;
+
+    pub const WAVEFORM: usize = 0;
+    pub const VOICES: usize = 1;
+    pub const ATTACK: usize = 2;
+    pub const DECAY: usize = 3;
+    pub const SUSTAIN: usize = 4;
+    pub const RELEASE: usize = 5;
+    pub const CUTOFF: usize = 6;
+    pub const RESONANCE: usize = 7;
+    pub const OCTAVE: usize = 8;
+    pub const DETUNE: usize = 9;
+    pub const GLIDE: usize = 10;
+    pub const LEVEL: usize = 11;
+
+    pub const PARAMS: usize = 12;
+
+    /// How many voices a stored [`VOICES`] means. Never zero: a synthesizer
+    /// with no voices at all is a plugin that can only ever be silent, and a
+    /// stored count that says so is a value somebody has to be able to get back
+    /// out of.
+    #[inline]
+    pub fn voices(count: i64) -> usize {
+        (count.max(1) as usize).min(MAX_VOICES)
+    }
+
+    /// What a MIDI note number sounds at, in hertz. Fractional notes are
+    /// allowed, because a glide and a detune both land between two keys.
+    #[inline]
+    pub fn note_hz(note: f32) -> f32 {
+        REFERENCE_HZ * ((note - REFERENCE_NOTE) / 12.0).exp2()
+    }
+}
+
+// **A synthesizer adds rather than mixes, so it has a level and no wet/dry.**
+// A generator is inserted to replace what a strip is carrying, which is what
+// its `mix` is for; a synthesizer is inserted to play alongside it, so what it
+// makes is summed with the strip exactly as a second source routed in would be.
+//
+// `cutoff` starts wide open and `resonance` at the Butterworth Q, so a
+// synthesizer straight out of the picker sounds like the waveform that was
+// picked and nothing else.
+static SYNTH_PARAMS: &[ParamDesc] = &[
+    ParamDesc::choice("waveform", synth::WAVEFORMS, generator::SAW),
+    ParamDesc::count("voices", synth::MAX_VOICES, synth::DEFAULT_VOICES),
+    ParamDesc::ms("attack", 0.0, synth::MAX_STAGE_MS, 5.0),
+    ParamDesc::ms("decay", 0.0, synth::MAX_STAGE_MS, 200.0),
+    ParamDesc::percent("sustain", 70.0),
+    ParamDesc::ms("release", 0.0, synth::MAX_STAGE_MS, 120.0),
+    ParamDesc::hz("cutoff", MAX_HZ),
+    ParamDesc::q("resonance", core::f32::consts::FRAC_1_SQRT_2),
+    ParamDesc::whole(
+        "octave",
+        -synth::MAX_OCTAVES,
+        synth::MAX_OCTAVES,
+        0,
+        Unit::Count,
+    ),
+    ParamDesc::new(
+        "detune",
+        -synth::MAX_CENTS,
+        synth::MAX_CENTS,
+        0.0,
+        Unit::Cents,
+    ),
+    ParamDesc::ms("glide", 0.0, synth::MAX_GLIDE_MS, 0.0),
+    ParamDesc::db("level", MIN_LEVEL_DB, 0.0, -12.0),
+];
+
+static SYNTH: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Synth,
+    source: Source::Notes,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
+    params: SYNTH_PARAMS,
+};
+
 /// Parameter indices and layout for the peak limiter.
 pub mod limiter {
     /// The longest the limiter may be asked to look ahead.
@@ -1147,7 +1266,7 @@ mod tests {
 
     use super::{
         MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Range, Unit, align, compressor, delay, descriptor, eq,
-        expander, generator, limiter, pitch, reverb, voice,
+        expander, generator, limiter, pitch, reverb, synth, voice,
     };
 
     /// **The generator is the only builtin that makes audio out of nothing**,
@@ -1158,11 +1277,54 @@ mod tests {
     fn a_generator_is_the_only_plugin_that_is_a_source() {
         for &kind in PluginKind::ALL {
             assert_eq!(
-                descriptor(kind).produces_audio(),
+                descriptor(kind).produces_audio(false),
                 kind == PluginKind::Generator,
                 "{kind:?} disagrees with what it declares as a source"
             );
         }
+    }
+
+    /// **The synthesizer is the only builtin whose answer moves**, and it moves
+    /// with the host and never with a knob. A plugin that answered `true` here
+    /// unconditionally would keep a bus with nothing but a microphone on it
+    /// claiming to be a source it cannot be.
+    #[test]
+    fn only_a_synthesizer_is_a_source_conditional_on_notes() {
+        for &kind in PluginKind::ALL {
+            let moved =
+                descriptor(kind).produces_audio(true) != descriptor(kind).produces_audio(false);
+
+            assert_eq!(
+                moved,
+                kind == PluginKind::Synth,
+                "{kind:?} disagrees about whether notes decide it"
+            );
+        }
+
+        assert!(descriptor(PluginKind::Synth).produces_audio(true));
+        assert!(!descriptor(PluginKind::Synth).produces_audio(false));
+    }
+
+    /// A tuning table has one entry anybody can check by ear, and every other
+    /// entry follows from it.
+    #[test]
+    fn the_tuning_reference_is_a440_and_an_octave_is_a_doubling() {
+        assert_eq!(synth::note_hz(69.0), 440.0);
+        assert_eq!(synth::note_hz(81.0), 880.0);
+        assert_eq!(synth::note_hz(57.0), 220.0);
+
+        assert!((synth::note_hz(60.0) - 261.6256).abs() < 1e-3, "middle C");
+    }
+
+    /// **A stored voice count never means no voices.** Zero is what an empty
+    /// column decodes to, and a pool of nothing is a synthesizer that can only
+    /// be silent with no control that says why.
+    #[test]
+    fn a_voice_count_is_at_least_one_and_never_past_the_pool() {
+        assert_eq!(synth::voices(0), 1);
+        assert_eq!(synth::voices(-4), 1);
+        assert_eq!(synth::voices(8), 8);
+        assert_eq!(synth::voices(1_000), synth::MAX_VOICES);
     }
 
     #[test]
@@ -1189,6 +1351,7 @@ mod tests {
         assert_eq!(descriptor(PluginKind::Delay).params.len(), delay::PARAMS);
         assert_eq!(descriptor(PluginKind::Voice).params.len(), voice::PARAMS);
         assert_eq!(descriptor(PluginKind::Pitch).params.len(), pitch::PARAMS);
+        assert_eq!(descriptor(PluginKind::Synth).params.len(), synth::PARAMS);
     }
 
     /// **The shift is dialled on the pitch shifter and nowhere else.** It used

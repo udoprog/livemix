@@ -13,6 +13,7 @@ mod limiter;
 mod pitch;
 mod reverb;
 mod shift;
+mod synth;
 mod voice;
 
 use std::collections::BTreeMap;
@@ -397,10 +398,43 @@ pub(crate) enum Control<'a> {
     External(Signal<'a>),
 }
 
-/// The auxiliary inputs of a plugin, indexed by its descriptor's input list.
+/// **The messages reaching a chain this cycle, already placed in the block.**
+/// Borrowed from whatever the host merged them into and never copied: this is a
+/// window onto an accumulator that was filled before the audio pass ran, which
+/// is what lets a synthesizer render a block from notes without a queue of its
+/// own.
+///
+/// **A bus is the only host that hands over anything.** See
+/// `Processor::mix_buses`, and *A synthesizer converts a kind, and a bus is
+/// still the adapter* in `AGENTS.md` for why.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Messages<'a> {
+    events: Option<&'a crate::mixer::Events>,
+}
+
+impl<'a> Messages<'a> {
+    #[inline]
+    pub(crate) fn new(events: &'a crate::mixer::Events) -> Self {
+        Self {
+            events: Some(events),
+        }
+    }
+
+    /// Every message, in the order the host published them.
+    #[inline]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = crate::mixer::Event<'a>> {
+        self.events.into_iter().flat_map(|events| events.iter())
+    }
+}
+
+/// **Everything feeding a plugin that is not the block it is working.** The
+/// signals are indexed by its descriptor's input list; the messages are not an
+/// input in that sense and are not indexed, because no descriptor declares them
+/// and the plugin that reads them reads all of them.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Aux<'a> {
     inputs: [Control<'a>; dsp::MAX_INPUTS],
+    notes: Messages<'a>,
 }
 
 impl<'a> Aux<'a> {
@@ -409,7 +443,10 @@ impl<'a> Aux<'a> {
     pub(crate) fn keyed(signal: Signal<'a>) -> Self {
         let mut inputs = [const { Control::Internal }; dsp::MAX_INPUTS];
         inputs[dsp::INPUT_KEY] = Control::External(signal);
-        Self { inputs }
+        Self {
+            inputs,
+            notes: Messages::default(),
+        }
     }
 
     /// A plugin's inputs with nothing at all reaching its detector, which is a
@@ -419,6 +456,19 @@ impl<'a> Aux<'a> {
     #[inline]
     pub(crate) fn silent() -> Self {
         Self::keyed(Signal::default())
+    }
+
+    /// The same inputs, with the host's messages reaching them too.
+    #[inline]
+    pub(crate) fn with_notes(mut self, notes: Messages<'a>) -> Self {
+        self.notes = notes;
+        self
+    }
+
+    /// The messages reaching the plugin this cycle.
+    #[inline]
+    pub(crate) fn notes(&self) -> Messages<'a> {
+        self.notes
     }
 
     /// What is feeding one of the plugin's inputs.
@@ -610,5 +660,6 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Delay => Box::new(delay::Echo::default()),
         PluginKind::Voice => Box::new(voice::Voice::default()),
         PluginKind::Pitch => Box::new(pitch::Pitch::default()),
+        PluginKind::Synth => Box::new(synth::Synth::default()),
     }
 }

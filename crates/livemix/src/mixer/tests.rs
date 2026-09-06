@@ -3909,6 +3909,50 @@ fn a_midi_bus_merges_its_sources_into_every_destination() {
     }
 }
 
+/// **Unrouting a bus source mid-chord finishes what it was holding.** The mute
+/// and the solo cases were covered and this one was not, and it is the one that
+/// could not work: a link is put in `input_slots` by `enabled`, so unticking it
+/// takes it out of the list *before* the event pass can walk it and reach the
+/// release branch written for it. What was down stayed down on every
+/// destination, with no key anywhere to let go of.
+///
+/// Found while giving a synthesizer a tail, because that is the case where it
+/// bites in this process rather than on somebody else's synth: the note-offs
+/// were never generated at all, so no tail could have delivered them.
+#[test]
+fn unrouting_a_bus_source_mid_chord_finishes_what_it_was_holding() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.transport
+        .feed_events(0, 0, &[(0, &[0x90, 60, 100]), (8, &[0x90, 64, 100])]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.transport.published_events(0).len(), 2);
+
+    rig.unroute(0, 0);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x80, 60, 0]), (0, vec![0x80, 64, 0])],
+        "unticking the route left the chord sounding on every destination"
+    );
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 67, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "an unrouted source went on playing"
+    );
+}
+
 /// **Muting a MIDI bus finishes what each destination was sent**, which is not
 /// the same as what the bus merged: a bus with two synths on it has told each of
 /// them the same notes, and each is holding its own.
@@ -5474,6 +5518,322 @@ fn a_strike_after_the_reader_went_reaches_a_cycle() {
     assert_eq!(rig.published_midi(0), [(0, vec![0x90, 62, 80])]);
 }
 
+/// Settings for a builtin, holding only what a test moved off the default, and
+/// encoded through the descriptor rather than written as a number.
+///
+/// **That is what `plugin_settings` cannot do**: it stores every value as an
+/// `f64`, and a parameter whose range counts rather than measures reads an
+/// `f64` back as no answer at all and falls to its default. A voice count set
+/// that way would look set and behave unset.
+fn encoded_settings(
+    kind: api::PluginKind,
+    overrides: &[(usize, f32)],
+) -> std::collections::BTreeMap<api::ConfigKey, api::Value> {
+    let descriptor = dsp::descriptor(kind);
+    let mut settings = std::collections::BTreeMap::new();
+
+    for &(index, value) in overrides {
+        let param = descriptor.param(index).expect("a descriptor index");
+
+        settings.insert(
+            param
+                .key
+                .parse::<api::ConfigKey>()
+                .expect("a descriptor key"),
+            param.encode(value),
+        );
+    }
+
+    settings
+}
+
+/// **A desk shaped the one way a synthesizer sounds**: a keyboard on one MIDI
+/// channel, routed into a bus, with `kind` standing in that bus's chain and the
+/// bus sent to one audio output.
+///
+/// A bus is the only host that holds a merge of messages and a sum of samples
+/// side by side, which is what a plugin converting one into the other needs and
+/// what no port has. See *A synthesizer converts a kind, and a bus is still the
+/// adapter* in `AGENTS.md`.
+fn instrument_bus(kind: api::PluginKind, overrides: &[(usize, f32)]) -> Rig {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.attach_builtin(
+        Target::Bus(0),
+        kind,
+        encoded_settings(kind, overrides),
+        Vec::new(),
+    );
+
+    rig
+}
+
+/// **A note played on a keyboard leaves the desk as sound.** The whole of the
+/// item, at the only end that can be measured: real MIDI bytes into a real
+/// cycle, samples out of the port the bus was sent to. Nothing on the way is
+/// told this is a test.
+#[test]
+fn a_synthesizer_on_a_bus_turns_a_keyboard_into_audio() {
+    let mut rig = instrument_bus(api::PluginKind::Synth, &[]);
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        peak(rig.published(0, 0)) > 0.0,
+        "a note reached the bus and nothing came out of it"
+    );
+}
+
+/// **Silence when no note is held**, which is the other half of the same claim
+/// and the one a mixer notices: a synthesizer sitting in a chain playing
+/// nothing must cost the bus nothing.
+#[test]
+fn a_synthesizer_with_nothing_played_leaves_the_bus_silent() {
+    let mut rig = instrument_bus(api::PluginKind::Synth, &[]);
+
+    for _ in 0..8 {
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            peak(rig.published(0, 0)),
+            0.0,
+            "a synthesizer nobody played made a sound"
+        );
+    }
+}
+
+/// **A bus with a synthesizer on it carries audio exactly where notes reach
+/// it.** This is `dsp::Source::Notes` at the one place that reads it: get it
+/// wrong and a strip with a synthesizer on it greys its own fader, or a bus
+/// with nothing at all reaching it claims to be a source.
+#[test]
+fn a_synthesizer_carries_audio_only_where_notes_reach_it() {
+    let rig = instrument_bus(api::PluginKind::Synth, &[]);
+
+    assert!(
+        rig.mixer.buses[0].carries.audio,
+        "a keyboard routed into a bus with a synthesizer on it is a source"
+    );
+
+    let rig = instrument_bus(api::PluginKind::Reverb, &[]);
+
+    assert!(
+        !rig.mixer.buses[0].carries.audio,
+        "a plugin that shapes what it is given became a source"
+    );
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .send(0, 0)
+        .build();
+
+    rig.attach_builtin(
+        Target::Bus(0),
+        api::PluginKind::Synth,
+        Default::default(),
+        Vec::new(),
+    );
+
+    assert!(
+        !rig.mixer.buses[0].carries.audio,
+        "a synthesizer with no keyboard anywhere near it claimed to be a source"
+    );
+}
+
+/// **A chord inside the voice pool is every note of it.** One voice a note,
+/// summed - which is what a pool is for, and what a monophonic answer dressed
+/// up as a polyphonic one would fail here.
+#[test]
+fn a_chord_within_the_pool_sounds_louder_than_one_note_of_it() {
+    let mut one = instrument_bus(api::PluginKind::Synth, &[]);
+    one.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    one.cycle().expect("cycle");
+
+    let mut chord = instrument_bus(api::PluginKind::Synth, &[]);
+    chord.feed_midi(
+        0,
+        &[
+            (0, &[0x90, 60, 100]),
+            (0, &[0x90, 64, 100]),
+            (0, &[0x90, 67, 100]),
+        ],
+    );
+    chord.cycle().expect("cycle");
+
+    assert!(
+        peak(chord.published(0, 0)) > peak(one.published(0, 0)),
+        "a chord of three was no louder than one note of it"
+    );
+}
+
+/// **A note arriving after the pool is full is played, and the oldest one makes
+/// way for it.** The defined answer rather than the incidental one: refusing
+/// the strike would drop the note somebody is listening for, and growing the
+/// pool would allocate inside a cycle.
+#[test]
+fn a_note_past_a_full_voice_pool_is_played_and_takes_the_oldest() {
+    let mut rig = instrument_bus(
+        api::PluginKind::Synth,
+        &[(dsp::synth::VOICES, 1.0), (dsp::synth::ATTACK, 0.0)],
+    );
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        peak(rig.published(0, 0)) > 0.0,
+        "the first note did not sound"
+    );
+
+    rig.feed_midi(0, &[(0, &[0x90, 72, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        peak(rig.published(0, 0)) > 0.0,
+        "the note past the pool was refused"
+    );
+
+    // The voice the second note took is the one the first was using, so letting
+    // go of the first key finds nothing to let go of and the second goes on
+    // sounding.
+    rig.feed_midi(0, &[(0, &[0x80, 60, 0])]);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        peak(rig.published(0, 0)) > 0.0,
+        "letting go of the key that was stolen from stopped the note that took it"
+    );
+}
+
+/// **A synthesizer rings out when the keyboard that fed it goes.** A tail is
+/// what a chain still owes once nothing reaches it, and what a synthesizer owes
+/// is not a setting but whatever it is holding: unrouting the keyboard mid-note
+/// releases the note, and the release has to be heard rather than cut.
+///
+/// **The audio pass has to be visited at least once more for that to happen at
+/// all.** The releases the falling route generates are pushed into the bus
+/// merge by `merge_sources`, and only `mix_buses` hands them to the plugin - so
+/// a synthesizer that declared no tail would never see them, and its voices
+/// would stay held. Nothing would be heard while the bus was idle, and the
+/// chord would come back the moment anything reached the bus again: a stuck
+/// note with no key anywhere to let go of.
+#[test]
+fn a_synthesizer_rings_out_when_the_keyboard_that_fed_it_goes() {
+    let mut rig = instrument_bus(api::PluginKind::Synth, &[(dsp::synth::RELEASE, 200.0)]);
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+    assert!(peak(rig.published(0, 0)) > 0.0, "the note did not sound");
+
+    rig.unroute(0, 0);
+
+    assert!(
+        !rig.mixer.buses[0].carries.audio,
+        "unrouting the keyboard left the bus carrying audio, so the strip \
+         would no longer grey"
+    );
+
+    assert!(
+        rig.mixer.buses[0].tail > 0,
+        "a synthesizer with a note still down owed no tail, so the release \
+         would never reach it"
+    );
+
+    rig.mark_bus(0);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.bus_walked(0),
+        "the audio pass left the bus the cycle the keyboard went, with a note \
+         still down"
+    );
+
+    assert!(
+        peak(rig.published(0, 0)) > 0.0,
+        "the note was cut dead rather than released"
+    );
+
+    for _ in 0..200 {
+        rig.cycle().expect("cycle");
+    }
+
+    assert_eq!(
+        rig.mixer.buses[0].tail, 0,
+        "the tail outlasted the release it was armed from"
+    );
+
+    assert_eq!(
+        rig.mixer.buses[0].inserts.tail(),
+        0,
+        "a voice was left holding a note after the keyboard that played it went"
+    );
+
+    rig.mark_bus(0);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        !rig.bus_walked(0),
+        "the bus went on being mixed after the synthesizer had let go"
+    );
+}
+
+/// **A release falls all the way back to silence.** A synthesizer that let a
+/// note ring on is the stuck note with no key to let go of, and it is the one
+/// failure on this path that no meter shows until somebody hears it.
+#[test]
+fn a_release_takes_the_bus_back_to_silence() {
+    let mut rig = instrument_bus(api::PluginKind::Synth, &[(dsp::synth::RELEASE, 1.0)]);
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+    assert!(peak(rig.published(0, 0)) > 0.0);
+
+    rig.feed_midi(0, &[(0, &[0x80, 60, 0])]);
+
+    for _ in 0..8 {
+        rig.cycle().expect("cycle");
+    }
+
+    assert!(
+        peak(rig.published(0, 0)) < 1e-6,
+        "the note was left sounding after the key was let go of"
+    );
+}
+
+/// **Muting the keyboard's strip stops what it is playing.** A synthesizer is
+/// fed from the bus's merge, so everything the merge already answers - a mute,
+/// a solo that took the path away - it answers too, and the note it was holding
+/// is finished rather than cut off.
+#[test]
+fn muting_the_keyboard_stops_what_the_synthesizer_is_playing() {
+    let mut rig = instrument_bus(api::PluginKind::Synth, &[(dsp::synth::RELEASE, 1.0)]);
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+    assert!(peak(rig.published(0, 0)) > 0.0);
+
+    rig.set_mute(Target::Input(0), 1.0, true);
+
+    for _ in 0..8 {
+        rig.cycle().expect("cycle");
+    }
+
+    assert!(
+        peak(rig.published(0, 0)) < 1e-6,
+        "muting the channel the keyboard is on left the synthesizer sounding"
+    );
+}
+
 /// **A strike takes the strip it lands on with it.** Naming the device on a
 /// channel is naming it on a *strip*, so muting that strip stops what the
 /// keyboard plays exactly as it stops a keyboard somebody plugged in - and
@@ -5676,6 +6036,13 @@ fn a_bus_that_only_shapes_what_it_is_given_is_left_at_once() {
 /// **`Voice` is built on the same shifter and still answers nothing**, because
 /// its `reconfigure` throws away the `Ctx` it is handed. That is a defect with
 /// an item of its own, not a property of the plugin.
+///
+/// **This asks every plugin at rest, and the synthesizer is the one whose
+/// answer moves with what it is doing rather than with how it is set.** What it
+/// owes is the release of whatever it is holding, so with nothing played it
+/// owes nothing and belongs below with the plugins that shape rather than hold
+/// - see `a_synthesizer_rings_out_when_the_keyboard_that_fed_it_goes` for the
+/// other half.
 #[test]
 fn only_a_delay_line_holds_audio_worth_ringing_out() {
     use api::PluginKind;
@@ -5694,7 +6061,8 @@ fn only_a_delay_line_holds_audio_worth_ringing_out() {
             | PluginKind::Expander
             | PluginKind::Generator
             | PluginKind::Limiter
-            | PluginKind::Voice => (Default::default(), false),
+            | PluginKind::Voice
+            | PluginKind::Synth => (Default::default(), false),
         };
 
         let mut rig = Rig::builder()

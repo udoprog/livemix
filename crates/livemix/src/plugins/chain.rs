@@ -16,7 +16,7 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use crate::gain_smoother::GainSmoother;
 
-use super::{Aux, Blocks, Bypass, ConfigKey, Ctx, Levels, MAX_CHANNELS, Outs, Plugin};
+use super::{Aux, Blocks, Bypass, ConfigKey, Ctx, Levels, MAX_CHANNELS, Messages, Outs, Plugin};
 
 /// One plugin in a chain, plus everything needed to keep it current.
 struct Slot {
@@ -401,14 +401,15 @@ impl Chain {
         self.active
     }
 
-    /// Whether an enabled slot in this chain makes audio out of nothing. See
-    /// [`dsp::Source`]: `enabled` rather than `engaged` because what is asked
-    /// is a stored choice and not where a ramp has got to.
+    /// Whether an enabled slot in this chain makes audio out of nothing, given
+    /// whether `notes` reach the host this chain stands on. See [`dsp::Source`]:
+    /// `enabled` rather than `engaged` because what is asked is a stored choice
+    /// and not where a ramp has got to.
     #[inline]
-    pub(crate) fn produces_audio(&self) -> bool {
+    pub(crate) fn produces_audio(&self, notes: bool) -> bool {
         self.slots
             .iter()
-            .any(|slot| slot.enabled && dsp::descriptor(slot.kind).produces_audio())
+            .any(|slot| slot.enabled && dsp::descriptor(slot.kind).produces_audio(notes))
     }
 
     /// How many frames this chain can still put out once nothing is reaching
@@ -498,6 +499,7 @@ impl Chain {
         &mut self,
         host: ChainHost,
         audio: &mut Blocks<'_>,
+        notes: Messages<'_>,
         keys: &Keys,
         taps: &mut Taps,
         ctx: &Ctx,
@@ -558,7 +560,8 @@ impl Chain {
                     Some(signal) => Aux::keyed(signal),
                     None => Aux::silent(),
                 }
-            };
+            }
+            .with_notes(notes);
 
             let mut levels = Levels::default();
             let ports = slot.ports;
@@ -856,9 +859,14 @@ impl Inserts {
     /// Whether either chain makes audio out of nothing, which is what lets a
     /// channel with nothing routed into it still carry audio. See
     /// [`Chain::produces_audio`].
+    ///
+    /// **`notes` is a fact about the host and never about the chain.** A port
+    /// is handed no messages at all - see `Messages` - so a port asks this with
+    /// `false` however its own channels are negotiated, and a synthesizer
+    /// standing in a port's chain is honestly no source.
     #[inline]
-    pub(crate) fn produces_audio(&self) -> bool {
-        self.pre.produces_audio() || self.post.produces_audio()
+    pub(crate) fn produces_audio(&self, notes: bool) -> bool {
+        self.pre.produces_audio(notes) || self.post.produces_audio(notes)
     }
 
     /// How many frames either chain can still put out once nothing is reaching
@@ -988,7 +996,7 @@ mod tests {
 
     use crate::shared::{AtomicPluginLevels, AtomicPluginMeters, AtomicSpectrum};
 
-    use super::{Blocks, Bypass, Chain, Ctx, Keys, Slot, Taps};
+    use super::{Blocks, Bypass, Chain, Ctx, Keys, Messages, Slot, Taps};
     use crate::plugins::ConfigKey;
 
     fn slot(id: PluginId) -> Slot {
@@ -1047,6 +1055,7 @@ mod tests {
                 id: api::PortId::new(1),
             },
             &mut audio,
+            Messages::default(),
             &Keys::default(),
             &mut Taps::default(),
             &ctx,

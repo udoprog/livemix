@@ -2074,6 +2074,7 @@ fn attach_bus(
             notes: Vec::new(),
             sounding: false,
             tail: 0,
+            holding: false,
         });
     }
 

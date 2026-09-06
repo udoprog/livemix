@@ -1466,6 +1466,8 @@ pub enum PluginKind {
     Voice,
     #[musli(Text, name = "builtin:pitch")]
     Pitch,
+    #[musli(Text, name = "builtin:synth")]
+    Synth,
 }
 
 impl PluginKind {
@@ -1481,6 +1483,7 @@ impl PluginKind {
         PluginKind::Generator,
         PluginKind::Voice,
         PluginKind::Pitch,
+        PluginKind::Synth,
     ];
 
     /// The stable string this plugin is stored and displayed as.
@@ -1497,6 +1500,7 @@ impl PluginKind {
             PluginKind::Delay => "builtin:delay",
             PluginKind::Voice => "builtin:voice",
             PluginKind::Pitch => "builtin:pitch",
+            PluginKind::Synth => "builtin:synth",
         }
     }
 
@@ -1514,6 +1518,7 @@ impl PluginKind {
             PluginKind::Delay => "Delay",
             PluginKind::Voice => "Voice",
             PluginKind::Pitch => "Pitch Shift",
+            PluginKind::Synth => "Synthesizer",
         }
     }
 
@@ -1532,6 +1537,7 @@ impl PluginKind {
             PluginKind::Delay => "DLY",
             PluginKind::Voice => "VOX",
             PluginKind::Pitch => "PIT",
+            PluginKind::Synth => "SYN",
         }
     }
 }
@@ -1559,6 +1565,7 @@ impl FromStr for PluginKind {
             "builtin:delay" => Ok(PluginKind::Delay),
             "builtin:voice" => Ok(PluginKind::Voice),
             "builtin:pitch" => Ok(PluginKind::Pitch),
+            "builtin:synth" => Ok(PluginKind::Synth),
             _ => Err(()),
         }
     }

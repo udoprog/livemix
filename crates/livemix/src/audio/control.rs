@@ -325,6 +325,7 @@ pub(crate) fn attach_bus(
                 notes: Vec::new(),
                 sounding: false,
                 tail: 0,
+                holding: false,
             });
 
             mixer.to_bus.insert(bus_id, BusId(at));

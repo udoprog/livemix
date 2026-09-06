@@ -2,7 +2,7 @@
 //! itself. The chain rail that puts a plugin here lives on the strip itself.
 
 use api::{ChainHost, Direction, Insertion, PluginId, PluginKey, PluginKind, SampleTarget, Style};
-use dsp::{ParamDesc, Setting, Unit, eq, expander, generator, pitch, voice};
+use dsp::{ParamDesc, Setting, Unit, eq, expander, generator, pitch, synth, voice};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, Element};
@@ -581,6 +581,26 @@ impl Plugins {
                     .filter(move |(index, _)| match *index {
                         pitch::NOTES | pitch::CENTS => interval,
                         pitch::SHIFT => !interval,
+                        _ => true,
+                    })
+                    .map(|(_, param)| self.control(ctx, plugin, param, label_of(param.key)));
+
+                html! {
+                    <>{ for controls }</>
+                }
+            }
+            PluginKind::Synth => {
+                // A voice made of noise has no pitch, so nothing that moves a
+                // pitch is offered for one -- the same question the generator
+                // next door asks of the same table of waveforms.
+                let tonal = generator::is_tonal(plugin.count_at(synth::WAVEFORM).max(0) as usize);
+
+                let controls = plugin
+                    .params()
+                    .iter()
+                    .enumerate()
+                    .filter(move |(index, _)| match *index {
+                        synth::OCTAVE | synth::DETUNE | synth::GLIDE => tonal,
                         _ => true,
                     })
                     .map(|(_, param)| self.control(ctx, plugin, param, label_of(param.key)));

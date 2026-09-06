@@ -12,7 +12,7 @@ use api::{
 use crate::audio_math::{self as math, FlushDenormals};
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
-use crate::plugins::{Blocks, Bypass, Ctx};
+use crate::plugins::{Blocks, Bypass, Ctx, Messages};
 use crate::shared::{Health, Running, Transport as SharedTransport};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
@@ -192,9 +192,16 @@ fn finish_output(
 
     if inserts.pre.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-        inserts
-            .pre
-            .process(host, &mut blocks, keys, taps, ctx, bypass, spectrum);
+        inserts.pre.process(
+            host,
+            &mut blocks,
+            Messages::default(),
+            keys,
+            taps,
+            ctx,
+            bypass,
+            spectrum,
+        );
     }
 
     tap(analysis, channels, Insertion::PreFaderEffects);
@@ -219,9 +226,16 @@ fn finish_output(
 
     if inserts.post.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-        inserts
-            .post
-            .process(host, &mut blocks, keys, taps, ctx, bypass, spectrum);
+        inserts.post.process(
+            host,
+            &mut blocks,
+            Messages::default(),
+            keys,
+            taps,
+            ctx,
+            bypass,
+            spectrum,
+        );
     }
 
     tap(analysis, channels, Insertion::PostFaderEffects);
@@ -766,9 +780,16 @@ impl Processor {
                 *dry_ready = true;
 
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-                inserts
-                    .pre
-                    .process(host, &mut blocks, keys, taps, &ctx, bypass, spectrum);
+                inserts.pre.process(
+                    host,
+                    &mut blocks,
+                    Messages::default(),
+                    keys,
+                    taps,
+                    &ctx,
+                    bypass,
+                    spectrum,
+                );
             }
 
             captures.capture_channels(track, channels, duration, Insertion::PreFaderEffects);
@@ -818,6 +839,7 @@ impl Processor {
                     inserts.post.process(
                         host,
                         &mut post.blocks(),
+                        Messages::default(),
                         keys,
                         taps,
                         &ctx,
@@ -1074,9 +1096,11 @@ impl Processor {
 
             let fed_events = playbacks.points_events_at(track);
 
+            let events = events || fed_events;
+
             let carries = Carries {
-                audio: audio || fed_audio || bus.inserts.produces_audio(),
-                events: events || fed_events,
+                audio: audio || fed_audio || bus.inserts.produces_audio(events),
+                events,
             };
 
             if bus.carries != carries {
@@ -1609,8 +1633,7 @@ impl Processor {
         }
     }
 
-    /// Every bus anything event reaches: its sources merged into it, and it
-    /// merged into its destinations.
+    /// Every bus anything event reaches: its sources merged into it.
     ///
     /// **Separate from `mix_buses` and separately timed.** A bus is walked here
     /// because messages are routed into it, not because of what kind it was
@@ -1618,10 +1641,15 @@ impl Processor {
     /// walked by both passes over accumulators that never meet; see `Carries`.
     /// A bus nothing event reaches costs this pass nothing, unless it is still
     /// holding a note somebody has to be told to stop.
-    pub(crate) fn merge_buses(&mut self) {
+    ///
+    /// **It runs before `mix_buses`, and that ordering is what a synthesizer
+    /// stands on.** The merge is the block a note-driven plugin renders from,
+    /// so it has to be settled before the audio pass consumes it - the event
+    /// pass first and the audio pass second, each still doing its own work in
+    /// its own shape.
+    pub(crate) fn merge_bus_sources(&mut self) {
         let Processor {
             inputs,
-            outputs,
             buses,
             captures,
             playbacks,
@@ -1633,10 +1661,27 @@ impl Processor {
 
         for bus in buses.iter_mut() {
             if !bus.carries.events && !bus.sounding {
+                bus.holding = false;
                 continue;
             }
 
-            bus.merge(inputs, outputs, captures, playbacks, soloing);
+            bus.merge_sources(inputs, captures, playbacks, soloing);
+        }
+    }
+
+    /// The other half of `merge_bus_sources`: this cycle's merge handed to
+    /// every destination that carries messages. It keeps its place after the
+    /// direct-out deliveries so that what an output port publishes is in the
+    /// order it always was, whatever the audio pass did in between.
+    pub(crate) fn deliver_bus_events(&mut self) {
+        let Processor { outputs, buses, .. } = self;
+
+        for bus in buses.iter_mut() {
+            if !bus.carries.events && !bus.sounding {
+                continue;
+            }
+
+            bus.deliver_events(outputs);
         }
     }
 
@@ -1880,10 +1925,11 @@ impl Processor {
             acquire_outputs,
             self.acquire_outputs(alloc, transport, &mut acquired)
         )?;
+        time_it!(merge_bus_sources, self.merge_bus_sources());
         time_it!(mix_buses, self.mix_buses(&spectrum_config));
         time_it!(deliver_direct, self.deliver_direct());
         time_it!(deliver_direct_events, self.deliver_direct_events());
-        time_it!(merge_buses, self.merge_buses());
+        time_it!(deliver_bus_events, self.deliver_bus_events());
         time_it!(deliver_taps, self.deliver_taps());
         time_it!(
             write_outputs,

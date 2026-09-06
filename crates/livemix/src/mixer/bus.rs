@@ -6,7 +6,7 @@ use api::{
 };
 
 use crate::audio_math as math;
-use crate::plugins::{Bypass, Ctx, Inserts};
+use crate::plugins::{Bypass, Ctx, Inserts, Messages};
 use crate::spectrum::SpectrumConfig;
 
 use super::{
@@ -84,6 +84,10 @@ pub(crate) struct BusData {
     ///
     /// [`Processor::mix_buses`]: super::Processor::mix_buses
     pub(crate) tail: usize,
+    /// The same answer for the source side, carried between the two halves of
+    /// the event pass because they no longer run back to back: see
+    /// [`BusData::merge_sources`].
+    pub(crate) holding: bool,
 }
 
 impl BusData {
@@ -138,8 +142,14 @@ impl BusData {
             balance,
             analysis,
             kind,
+            events,
             ..
         } = self;
+
+        // **What a synthesizer in this chain plays.** The merge was settled
+        // before this pass ran, so a note struck this cycle is a sample this
+        // cycle; see `BusData::merge_sources`.
+        let notes = Messages::new(events);
 
         let bus_channels = kind.channels();
 
@@ -269,6 +279,7 @@ impl BusData {
             inserts.pre.process(
                 host,
                 &mut scratch.blocks(),
+                notes,
                 keys,
                 taps,
                 &ctx,
@@ -299,6 +310,7 @@ impl BusData {
             inserts.post.process(
                 host,
                 &mut scratch.blocks(),
+                notes,
                 keys,
                 taps,
                 &ctx,
@@ -353,8 +365,8 @@ impl BusData {
         }
     }
 
-    /// Merge every event source routed into the bus, and hand the result to
-    /// every destination that carries messages.
+    /// Merge every event source routed into the bus, and publish the result as
+    /// the bus's messages for this cycle.
     ///
     /// **This is the other half of [`BusData::mix`] and shares nothing with
     /// it.** Merging is an interleave by offset and never an addition, so the
@@ -366,10 +378,16 @@ impl BusData {
     /// cue and no dim, so the event pass answers a solo the only way a stream
     /// of messages can be answered: a path that is not open carries nothing,
     /// and what it was holding is finished rather than cut off.
-    pub(crate) fn merge(
+    ///
+    /// **It runs before [`BusData::mix`] so a synthesizer can read it.** A
+    /// plugin that turns notes into samples is fed from this accumulator, so
+    /// the merge has to be settled before the audio pass consumes it - which is
+    /// why the event pass is split here and finished in
+    /// [`BusData::deliver_events`], and why the halves keep their answers apart
+    /// rather than sharing one flag.
+    pub(crate) fn merge_sources(
         &mut self,
         inputs: &[InputPort],
-        outputs: &mut [OutputPort],
         captures: &mut Captures,
         playbacks: &Playbacks,
         soloing: bool,
@@ -378,6 +396,7 @@ impl BusData {
 
         let muted = self.dynamics.mute;
         let mut sounding = false;
+        let was_holding = self.holding;
 
         {
             let BusData {
@@ -418,6 +437,27 @@ impl BusData {
 
                 sounding |= !link.notes.is_empty();
             }
+
+            // **A link that has just been unrouted is already gone from
+            // `input_slots`**, because that list is rebuilt from `enabled` on
+            // the control plane and the loop above can only walk what is still
+            // in it. So what it was holding is found here instead and
+            // released, rather than left sounding on whatever is downstream --
+            // a far synthesizer, or one in this bus's own chain.
+            //
+            // Only while something was held last cycle, so a desk with nothing
+            // down never walks this. `enabled` is what puts a link in
+            // `input_slots`, so skipping the enabled ones is exactly skipping
+            // the ones already dealt with.
+            if was_holding && !muted {
+                for link in links.iter_mut() {
+                    if link.enabled || link.notes.is_empty() {
+                        continue;
+                    }
+
+                    link.notes.release(events);
+                }
+            }
         }
 
         let track = TrackTarget::Bus { id: self.id };
@@ -438,6 +478,18 @@ impl BusData {
             self.analysis
                 .mark_message(event_message(event.kind, event.data));
         }
+
+        self.holding = sounding;
+    }
+
+    /// Hand this cycle's merge to every destination that carries messages, and
+    /// settle whether anything downstream is still holding a note. The second
+    /// half of [`BusData::merge_sources`], run after the audio pass so that a
+    /// destination's own messages keep the order they had before a synthesizer
+    /// stood between the two.
+    pub(crate) fn deliver_events(&mut self, outputs: &mut [OutputPort]) {
+        let muted = self.dynamics.mute;
+        let mut sounding = self.holding;
 
         for &slot in self.output_slots.iter() {
             let Some(output) = outputs.get_mut(slot) else {

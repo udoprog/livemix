@@ -160,6 +160,13 @@ fields! {
     FadeIn = "fade-in",
     FadeOut = "fade-out",
     Recording = "recording",
+    Voices = "voices",
+    Sustain = "sustain",
+    Cutoff = "cutoff",
+    Resonance = "resonance",
+    Octave = "octave",
+    Detune = "detune",
+    Glide = "glide",
 }
 
 /// A field name no [`ConfigField`] answers to.
