@@ -435,6 +435,7 @@ e2e::harness! {
         a_midi_channel_is_metered_as_midi_in_the_matrix,
         a_meter_publishes_its_reading_to_the_page,
         a_channel_can_be_told_to_draw_a_midi_meter,
+        a_channel_of_notes_reads_what_was_played_where_a_fader_reads_its_level,
     },
     midi::{
         the_mapping_window_says_when_nothing_is_mapped,

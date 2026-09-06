@@ -14,6 +14,7 @@ use crate::components::ballistics::{
     Attack, Ballistics, FrameClock, PeakHold, PeakMarker, Release,
 };
 use crate::ctx::link_ctx;
+use crate::l10n::L10n;
 use crate::stored::is_default;
 use crate::ui::said;
 use crate::{GlobalSamples, gain};
@@ -792,13 +793,310 @@ impl Component for PeakReadout {
     }
 }
 
+/// What a strip's MIDI reading says, decided apart from the words so the
+/// mapping from a message can be tested without a catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Said {
+    Nothing,
+    Note { note: u8, velocity: u8 },
+    Released { note: u8 },
+    Touch { note: u8, pressure: i32 },
+    Control { number: u8, value: i32 },
+    Bend { value: i32 },
+    Program { number: i32 },
+    Pressure { value: i32 },
+}
+
+impl Said {
+    /// Read one message the way a person mixing would say it. Anything the
+    /// desk does not put on a strip's reading is [`Said::Nothing`], which is
+    /// also what a channel nobody has played says.
+    fn of(message: api::MeterMessage) -> Self {
+        let api::MidiMessage::Voice {
+            control,
+            value,
+            held,
+        } = message.read()
+        else {
+            return Self::Nothing;
+        };
+
+        match control.kind {
+            api::MidiControlKind::Note if held => Self::Note {
+                note: control.number,
+                velocity: value.clamp(0, i32::from(u8::MAX)) as u8,
+            },
+            api::MidiControlKind::Note => Self::Released {
+                note: control.number,
+            },
+            api::MidiControlKind::Aftertouch => Self::Touch {
+                note: control.number,
+                pressure: value,
+            },
+            api::MidiControlKind::Controller => Self::Control {
+                number: control.number,
+                value,
+            },
+            api::MidiControlKind::Bend => Self::Bend {
+                value: value - api::BEND_CENTRE,
+            },
+            api::MidiControlKind::Program => Self::Program { number: value },
+            api::MidiControlKind::Pressure => Self::Pressure { value },
+        }
+    }
+}
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct MidiReadoutProps {
+    pub(crate) sample_source: SampleSource,
+    #[prop_or_default]
+    pub(crate) class: Classes,
+}
+
+/// [`MidiReadout`]'s own messages: the core's, and the words it is drawn in.
+pub(crate) enum MidiReadoutMsg {
+    Core(Msg),
+    SetL10n(L10n),
+}
+
+impl From<Msg> for MidiReadoutMsg {
+    #[inline]
+    fn from(msg: Msg) -> Self {
+        Self::Core(msg)
+    }
+}
+
+/// The fourth shape of a meter: what was last played, for a strip that carries
+/// notes and so has no fader and no peak to read.
+///
+/// It stands in the two rows an audio strip's gain and peak readouts stand in,
+/// which is what keeps everything below it in line across the desk. The words
+/// are built when the message changes rather than in `view`, because the
+/// samples context bumps sixty times a second and a `msg` formats and
+/// allocates on every call.
+pub(crate) struct MidiReadout {
+    core: MeterCore,
+    l10n: L10n,
+    _l10n_handle: Option<ContextHandle<L10n>>,
+    said: api::MeterMessage,
+    subject: AttrValue,
+    amount: AttrValue,
+}
+
+impl MidiReadout {
+    /// The two rows, as the current message reads.
+    fn rows(&self, message: api::MeterMessage) -> (AttrValue, AttrValue) {
+        let idle = || self.l10n.text("strip-midi-idle");
+        let number = |value: i32| AttrValue::from(value.to_string());
+
+        match Said::of(message) {
+            Said::Nothing => (idle(), idle()),
+            Said::Note { note, velocity } => (
+                AttrValue::from(api::note_name(note)),
+                number(i32::from(velocity)),
+            ),
+            Said::Released { note } => (
+                AttrValue::from(api::note_name(note)),
+                self.l10n.text("strip-midi-off"),
+            ),
+            Said::Touch { note, pressure } => (
+                AttrValue::from(self.l10n.msg(
+                    "strip-midi-touch",
+                    &crate::l10n::args([("note", api::note_name(note))]),
+                )),
+                number(pressure),
+            ),
+            Said::Control {
+                number: which,
+                value,
+            } => (
+                AttrValue::from(self.l10n.msg(
+                    "strip-midi-control",
+                    &crate::l10n::args([("number", which.to_string())]),
+                )),
+                number(value),
+            ),
+            Said::Bend { value } => (self.l10n.text("strip-midi-bend"), number(value)),
+            Said::Program { number: which } => {
+                (self.l10n.text("strip-midi-program"), number(which))
+            }
+            Said::Pressure { value } => (self.l10n.text("strip-midi-pressure"), number(value)),
+        }
+    }
+
+    /// Take up whatever is published now, answering whether the words moved.
+    fn reread(&mut self, ctx: &Context<Self>) -> bool {
+        let message = self.core.levels(ctx.props().sample_source.target()).message;
+
+        if message == self.said {
+            return false;
+        }
+
+        self.said = message;
+        (self.subject, self.amount) = self.rows(message);
+        true
+    }
+
+    /// The words again, in a language that has just changed.
+    fn retranslate(&mut self) {
+        (self.subject, self.amount) = self.rows(self.said);
+    }
+}
+
+impl Component for MidiReadout {
+    type Message = MidiReadoutMsg;
+    type Properties = MidiReadoutProps;
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let (l10n, _l10n_handle) =
+            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(MidiReadoutMsg::SetL10n));
+
+        let mut this = Self {
+            core: MeterCore::create(ctx),
+            l10n,
+            _l10n_handle,
+            said: api::MeterMessage::default(),
+            subject: AttrValue::default(),
+            amount: AttrValue::default(),
+        };
+
+        this.retranslate();
+        this.reread(ctx);
+        this
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+        match msg {
+            MidiReadoutMsg::Core(msg) => {
+                self.core.update(msg);
+                self.reread(ctx)
+            }
+            MidiReadoutMsg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                self.retranslate();
+                true
+            }
+        }
+    }
+
+    fn changed(&mut self, ctx: &Context<Self>, _: &Self::Properties) -> bool {
+        self.reread(ctx);
+        true
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        html! {
+            <>
+                <readout
+                    class={ctx.props().class.clone()}
+                    data-test="midi-event"
+                    title={self.l10n.text("strip-midi-last")}
+                >
+                    {self.subject.clone()}
+                </readout>
+
+                <readout
+                    class={ctx.props().class.clone()}
+                    data-test="midi-amount"
+                    title={self.l10n.text("strip-midi-amount")}
+                >
+                    {self.amount.clone()}
+                </readout>
+            </>
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Headroom, MIDI_FLOOR, PEAK_OVER_DB, SPAN, Silence, above, meter_stops, midi_position,
+        Headroom, MIDI_FLOOR, PEAK_OVER_DB, SPAN, Said, Silence, above, meter_stops, midi_position,
         peak_band, reading_position,
     };
     use crate::gain;
+
+    fn said(data: &[u8]) -> Said {
+        Said::of(api::MeterMessage::of(data))
+    }
+
+    /// **A reading names what was played, not a status byte.** The strip is
+    /// read by somebody mixing, so a key is a pitch and a velocity and a knob
+    /// is the number it is written on the panel with.
+    #[test]
+    fn a_message_reads_as_what_a_player_would_call_it() {
+        assert_eq!(
+            said(&[0x92, 60, 96]),
+            Said::Note {
+                note: 60,
+                velocity: 96
+            }
+        );
+
+        assert_eq!(
+            said(&[0xb0, 7, 100]),
+            Said::Control {
+                number: 7,
+                value: 100
+            }
+        );
+
+        assert_eq!(
+            said(&[0xa0, 64, 30]),
+            Said::Touch {
+                note: 64,
+                pressure: 30
+            }
+        );
+
+        assert_eq!(said(&[0xc0, 5]), Said::Program { number: 5 });
+        assert_eq!(said(&[0xd0, 40]), Said::Pressure { value: 40 });
+    }
+
+    /// **A key let go is read as let go, both ways of saying it.** A note-on at
+    /// velocity zero is how a great many controllers release a key, and a strip
+    /// that read it as a strike would name a key nobody is holding.
+    #[test]
+    fn a_key_let_go_is_read_as_let_go() {
+        assert_eq!(said(&[0x80, 60, 0]), Said::Released { note: 60 });
+        assert_eq!(said(&[0x80, 60, 64]), Said::Released { note: 60 });
+        assert_eq!(said(&[0x90, 60, 0]), Said::Released { note: 60 });
+
+        assert_eq!(
+            said(&[0x90, 60, 1]),
+            Said::Note {
+                note: 60,
+                velocity: 1
+            }
+        );
+    }
+
+    /// **A bend reads from the middle**, which is where a wheel sits at rest -
+    /// a wheel nobody is touching reading fourteen bits of eight thousand is a
+    /// reading about the encoding rather than about the playing.
+    #[test]
+    fn a_bend_reads_from_where_the_wheel_rests() {
+        assert_eq!(said(&[0xe0, 0x00, 0x40]), Said::Bend { value: 0 });
+
+        let Said::Bend { value: up } = said(&[0xe0, 0x7f, 0x7f]) else {
+            panic!("a bend to the top read as something else");
+        };
+
+        let Said::Bend { value: down } = said(&[0xe0, 0x00, 0x00]) else {
+            panic!("a bend to the bottom read as something else");
+        };
+
+        assert!(up > 0 && down < 0, "up {up}, down {down}");
+    }
+
+    /// **A channel nobody has played says nothing**, and so does anything with
+    /// no reading on a strip.
+    #[test]
+    fn a_reading_with_nothing_behind_it_says_nothing() {
+        assert_eq!(Said::of(api::MeterMessage::default()), Said::Nothing);
+        assert_eq!(said(&[]), Said::Nothing);
+        assert_eq!(said(&[0xf8]), Said::Nothing);
+        assert_eq!(said(&[0x40, 0x40]), Said::Nothing);
+    }
 
     /// **The audio arm of the MIDI branch, held to the taper it always was.**
     #[test]

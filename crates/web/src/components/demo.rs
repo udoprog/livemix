@@ -37,7 +37,7 @@
 //! for a reader who happened to have unlocked their own mixer and another for
 //! everybody else, which is the one thing a manual cannot afford.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -389,6 +389,15 @@ fn note(frame: u64, seed: u64) -> f32 {
     0.45 + nth as f32 * 0.11
 }
 
+/// Which key the demo just struck, so the strip's reading names something a
+/// hand could have played rather than one note for ever.
+fn played(frame: u64, seed: u64, velocity: f32) -> api::MeterMessage {
+    let pitch = 48 + ((frame / 7 + seed) % 24) as u8;
+    let velocity = ((velocity * 127.0) as u8).clamp(1, 127);
+
+    api::MeterMessage::of(&[0x90, pitch, velocity])
+}
+
 /// Which desk a demo is played on.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Desk {
@@ -435,25 +444,40 @@ fn Bench(props: &BenchProps) -> Html {
                 .collect::<Vec<_>>();
 
             let frame = Cell::new(0u64);
+            let struck = RefCell::new(vec![api::MeterMessage::default(); targets.len()]);
 
             let tick = Closure::<dyn FnMut()>::new(move || {
                 let at = frame.get();
                 frame.set(at.wrapping_add(1));
+
+                let mut struck = struck.borrow_mut();
 
                 let levels = targets
                     .iter()
                     .enumerate()
                     .map(|(n, (id, signal))| {
                         let levels = match signal {
-                            Signal::Midi => MeterLevels {
-                                left: 0.0,
-                                right: 0.0,
-                                midi: note(at, n as u64),
-                            },
+                            Signal::Midi => {
+                                let midi = note(at, n as u64);
+
+                                if midi > 0.0
+                                    && let Some(held) = struck.get_mut(n)
+                                {
+                                    *held = played(at, n as u64, midi);
+                                }
+
+                                MeterLevels {
+                                    left: 0.0,
+                                    right: 0.0,
+                                    midi,
+                                    message: struck.get(n).copied().unwrap_or_default(),
+                                }
+                            }
                             Signal::Audio => MeterLevels {
                                 left: programme(at, n as f32),
                                 right: programme(at.wrapping_add(4), n as f32),
                                 midi: 0.0,
+                                message: api::MeterMessage::default(),
                             },
                         };
 

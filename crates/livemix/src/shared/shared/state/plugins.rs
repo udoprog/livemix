@@ -259,14 +259,9 @@ impl AtomicPluginMeters {
     /// A fresh set, all silent.
     #[inline]
     pub(crate) fn shared() -> Arc<Self> {
-        let silent = || AtomicMeter {
-            bits: AtomicU64::new(AtomicMeter::pack(MeterLevels::default())),
-            midi: AtomicU32::new(0f32.to_bits()),
-        };
-
         Arc::new(Self {
-            inputs: std::array::from_fn(|_| silent()),
-            outputs: std::array::from_fn(|_| silent()),
+            inputs: std::array::from_fn(|_| AtomicMeter::silent()),
+            outputs: std::array::from_fn(|_| AtomicMeter::silent()),
         })
     }
 

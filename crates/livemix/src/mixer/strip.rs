@@ -34,6 +34,26 @@ pub(crate) fn event_velocity(kind: u32, data: &[u8]) -> f32 {
     }
 }
 
+/// The same message, packed for the reading a strip that carries notes shows.
+///
+/// Only a voice message is kept. A clock tick, active sensing and a system
+/// exclusive are not things anybody played, and a desk taking a clock is sent
+/// one several times a block - so latching them would wipe the note that was
+/// played and leave the reading saying nothing while somebody is playing.
+/// Reading it here uses the decoder the browser draws the words with, so the
+/// two ends cannot disagree about what is a note.
+#[inline]
+pub(crate) fn event_message(kind: u32, data: &[u8]) -> api::MeterMessage {
+    if kind != super::notes::MIDI_1_0 {
+        return api::MeterMessage::default();
+    }
+
+    match api::MidiMessage::read(data) {
+        api::MidiMessage::Voice { .. } => api::MeterMessage::of(data),
+        api::MidiMessage::System { .. } | api::MidiMessage::Unknown => api::MeterMessage::default(),
+    }
+}
+
 /// Gain, mute and solo for a single target, mirrored from shared state.
 #[derive(Default, Clone)]
 pub(crate) struct Dynamics {
@@ -347,10 +367,15 @@ pub(crate) struct SpectrumTap {
 }
 
 /// Peak metering and optional frequency-domain analysis of a single signal.
+///
+/// `midi_message` holds rather than decays: a level says how loud something is
+/// now, where a message says what was last played, and that stays true until
+/// something else is played.
 #[derive(Default, Clone)]
 pub(crate) struct Analysis {
     pub(crate) meters: [PeakMeter; MAX_CHANNELS],
     pub(crate) midi: PeakMeter,
+    pub(crate) midi_message: api::MeterMessage,
     pub(crate) meter_cell: Option<Arc<AtomicMeter>>,
     pub(crate) insertion: Insertion,
     pub(crate) configured: bool,
@@ -490,6 +515,17 @@ impl Analysis {
         self.midi.attack(velocity);
     }
 
+    /// Say what the cycle's last message was, which is what the reading on a
+    /// strip that carries notes shows. Kept apart from [`Analysis::mark_event`]
+    /// because a note-off has no velocity to mark and is still the last thing
+    /// that was played.
+    #[inline]
+    pub(crate) fn mark_message(&mut self, message: api::MeterMessage) {
+        if !message.is_empty() {
+            self.midi_message = message;
+        }
+    }
+
     #[inline]
     pub(crate) fn decay(&mut self, multiplier: f32) {
         let idle = self.taps.iter().flatten().any(|tap| tap.idle_channels != 0);
@@ -587,6 +623,7 @@ impl Analysis {
                 left: self.meters[0].level(),
                 right: self.meters[1].level(),
                 midi: self.midi.level(),
+                message: self.midi_message,
             });
         }
     }

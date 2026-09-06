@@ -3680,6 +3680,154 @@ fn a_midi_meter_reads_how_hard_a_note_was_played_and_then_falls() {
     );
 }
 
+/// **A strip that carries notes reads what was played, not only how hard.** A
+/// velocity is enough to drive a bar and cannot name an event, so the message
+/// itself rides the same 60fps sample path - packed on the audio thread, read
+/// as words in the browser.
+#[test]
+fn a_midi_meter_carries_the_message_that_moved_it() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.meter(Target::Input(0)).message.is_empty(),
+        "a channel nobody has played said something"
+    );
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x92, 60, 96])]);
+    rig.cycle().expect("cycle");
+
+    let played = api::MidiMessage::Voice {
+        control: api::MidiControl {
+            channel: 2,
+            kind: api::MidiControlKind::Note,
+            number: 60,
+        },
+        value: 96,
+        held: true,
+    };
+
+    assert_eq!(rig.meter(Target::Input(0)).message.read(), played);
+    assert_eq!(
+        rig.meter(Target::Output(0)).message.read(),
+        played,
+        "the far end of the direct out read a different message"
+    );
+}
+
+/// **The reading holds where the bar falls.** A level says how loud something
+/// is now and decays to nothing; a message says what was last played, and that
+/// goes on being true through every cycle that carries nothing - so a hand off
+/// the keys leaves the last note named rather than the reading emptying.
+#[test]
+fn the_message_holds_while_the_bar_falls() {
+    let mut rig = Rig::builder().duration(64).midi_input().build();
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 64, 40])]);
+    rig.cycle().expect("cycle");
+
+    let struck = rig.meter(Target::Input(0));
+
+    rig.transport.feed_events(0, 0, &[]);
+    rig.cycle().expect("cycle");
+    rig.cycle().expect("cycle");
+
+    let after = rig.meter(Target::Input(0));
+
+    assert!(after.midi < struck.midi, "the bar should have fallen");
+    assert_eq!(
+        after.message, struck.message,
+        "the reading forgot what was played"
+    );
+}
+
+/// **A note-off is the last thing that was played and is read as one.** It
+/// carries no velocity to mark, so the pass that folds the loudest message of a
+/// cycle into the bar skips it entirely - and a strip whose reading stopped at
+/// the note-on would go on naming a key nobody is holding.
+#[test]
+fn a_released_key_is_the_last_thing_the_reading_says() {
+    let mut rig = Rig::builder().duration(64).midi_input().build();
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 96])]);
+    rig.cycle().expect("cycle");
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x80, 60, 0])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.meter(Target::Input(0)).message.read(),
+        api::MidiMessage::Voice {
+            control: api::MidiControl {
+                channel: 0,
+                kind: api::MidiControlKind::Note,
+                number: 60,
+            },
+            value: 0,
+            held: false,
+        }
+    );
+}
+
+/// **A clock does not wipe the note that was played.** A desk taking MIDI clock
+/// is sent one several times a block and nobody played any of them, so a
+/// reading that latched whatever arrived last would stand empty through a
+/// performance.
+#[test]
+fn a_clock_is_not_something_somebody_played() {
+    let mut rig = Rig::builder().duration(64).midi_input().build();
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 96])]);
+    rig.cycle().expect("cycle");
+
+    let played = rig.meter(Target::Input(0)).message;
+    assert!(!played.is_empty());
+
+    rig.transport
+        .feed_events(0, 0, &[(0, &[0xf8]), (16, &[0xf8]), (32, &[0xfe])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.meter(Target::Input(0)).message,
+        played,
+        "a clock took the reading away from the note"
+    );
+}
+
+/// **A bus reads what crossed it too**, which is what makes the reading a
+/// property of a strip rather than of an input port.
+#[test]
+fn a_midi_bus_reads_the_message_it_merged() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_bus()
+        .route(0, 0)
+        .build();
+
+    rig.transport.feed_events(0, 0, &[(0, &[0xb3, 7, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.meter(Target::Bus(0)).message.read(),
+        api::MidiMessage::Voice {
+            control: api::MidiControl {
+                channel: 3,
+                kind: api::MidiControlKind::Controller,
+                number: 7,
+            },
+            value: 100,
+            held: false,
+        }
+    );
+}
+
 /// **A quiet note and no note at all have to look different**, and on a scale
 /// where velocity `0` is a real message that is not free.
 #[test]

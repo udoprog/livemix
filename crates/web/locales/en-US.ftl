@@ -616,6 +616,19 @@ strip-source-tap-hint = Which of the source strip's four points travels down thi
 strip-gain-unity = Fader position in dB. Click to return it to unity, or right-click to type a level instead.
 strip-gain-type = Type a level
 strip-peak = The loudest this has been in dB, which is where the marker floating in the meter is. Press to clear it
+# What a channel of notes shows where a channel of samples shows its fader
+# position and its peak: the last thing that was played on it, and how much of
+# it there was. It stands in the same two rows so that everything below lines up
+# across the desk.
+strip-midi-last = The last thing played on this channel
+strip-midi-amount = How hard it was played, or the value it carried
+strip-midi-idle = -
+strip-midi-off = off
+strip-midi-touch = Touch { $note }
+strip-midi-control = CC { $number }
+strip-midi-bend = Bend
+strip-midi-program = Program
+strip-midi-pressure = Pressure
 strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the mixer is unlocked.
 strip-show-hint = Show this strip in this mixer again
 # Wiring one of the routes in a run, said in the run's own words: this is the

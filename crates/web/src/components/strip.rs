@@ -11,9 +11,10 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Fader, Feeding, InlineToggle, Landing,
-    Meter, MixView, MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale,
-    StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates, StripWidget, TapSelect,
-    TemplateView, ValueField, block_row, channel_name, col_with, menu_row_middle, name_length,
+    Meter, MidiReadout, MixView, MixViewId, PeakReadout, PluginPicker, Readout, Rotary,
+    SampleSource, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
+    StripWidget, TapSelect, TemplateView, ValueField, block_row, channel_name, col_with,
+    menu_row_middle, name_length,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -2577,8 +2578,16 @@ impl Component for Strip {
         let menu_polarity = polarity.clone();
         let menu_knobs = knobs;
 
-        let readouts = (look.fader.is_some() && !look.notes).then(|| {
-            html! {
+        let readouts = if look.notes {
+            Some(html! {
+                <column class="gap-none" data-test="readouts">
+                    <MidiReadout
+                        sample_source={target.sample()}
+                        class={classes!((!signal).then_some("unavailable"))} />
+                </column>
+            })
+        } else if look.fader.is_some() {
+            Some(html! {
                 <column class="gap-none" data-test="readouts">
                     <ValueField<u32>
                         test="position"
@@ -2596,8 +2605,10 @@ impl Component for Strip {
                         class={classes!((!signal).then_some("unavailable"))}
                         title={self.l10n.text("strip-peak")} />
                 </column>
-            }
-        });
+            })
+        } else {
+            None
+        };
 
         let controls = html! {
             <controls>

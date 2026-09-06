@@ -3267,8 +3267,80 @@ impl ::sqll::BindValue for ChannelMap {
     }
 }
 
-/// Everything one target's meters read: a level per channel, and how hard it
-/// was last played.
+/// The last MIDI 1.0 message a meter saw, packed small enough to ride the
+/// meter frame beside the levels: how many bytes it had in the low byte, and
+/// the first three of them above it. Zero is nothing played yet, and no real
+/// message packs to zero because every one of them has a length.
+///
+/// Three bytes is the whole of MIDI 1.0's voice messages; a system exclusive
+/// is longer and there is no short reading for one anyway, so only the head is
+/// kept and [`MeterMessage::read`] answers `Unknown` for it.
+#[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq)]
+#[musli(transparent)]
+pub struct MeterMessage(u32);
+
+/// How many bytes of a message ride a meter frame.
+const METER_MESSAGE_BYTES: usize = 3;
+
+impl MeterMessage {
+    /// Pack the head of one message.
+    pub fn of(data: &[u8]) -> Self {
+        let mut packed = data.len().min(METER_MESSAGE_BYTES) as u32;
+
+        for (index, &byte) in data.iter().take(METER_MESSAGE_BYTES).enumerate() {
+            packed |= u32::from(byte) << (8 * (index + 1));
+        }
+
+        Self(packed)
+    }
+
+    /// Whether anything has been played at all.
+    #[inline]
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The later of two messages: `next` wherever it says anything, and this
+    /// one wherever it does not.
+    #[inline]
+    pub fn followed_by(self, next: Self) -> Self {
+        match next.is_empty() {
+            true => self,
+            false => next,
+        }
+    }
+
+    /// The packed word, for a lock-free cell to hold it in.
+    #[inline]
+    pub fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// And the way back.
+    #[inline]
+    pub fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    /// What it says.
+    pub fn read(self) -> MidiMessage {
+        let len = (self.0 & 0xff) as usize;
+
+        let bytes = [
+            (self.0 >> 8) as u8,
+            (self.0 >> 16) as u8,
+            (self.0 >> 24) as u8,
+        ];
+
+        match bytes.get(..len.min(METER_MESSAGE_BYTES)) {
+            Some(data) => MidiMessage::read(data),
+            None => MidiMessage::Unknown,
+        }
+    }
+}
+
+/// Everything one target's meters read: a level per channel, how hard it was
+/// last played, and the message that was played.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq)]
 #[musli(Binary, packed)]
 pub struct MeterLevels {
@@ -3276,6 +3348,8 @@ pub struct MeterLevels {
     pub right: f32,
     #[musli(default)]
     pub midi: f32,
+    #[musli(default)]
+    pub message: MeterMessage,
 }
 
 impl MeterLevels {
@@ -3286,6 +3360,7 @@ impl MeterLevels {
             left: level,
             right: 0.0,
             midi: 0.0,
+            message: MeterMessage(0),
         }
     }
 
@@ -4148,10 +4223,80 @@ mod tests {
     use super::{
         AddGraphLinkRequest, BusId, Channel, ChannelMap, Color, ConfigField,
         DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId, GraphLinkUpdatedEvent, HealthEvent,
-        Insertion, MAX_CHANNELS, MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId,
-        PortId, RawId, Rule, SessionId, SessionItem, Signal, StateEvent, Style, SurfaceId,
-        ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
+        Insertion, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET,
+        PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, Rule, SessionId, SessionItem,
+        Signal, StateEvent, Style, SurfaceId, ValueExt, WindowId, peak_bucket, peak_level,
+        spectrum_band, value_from_json,
     };
+
+    /// **A message packed for a meter frame reads back as the message it was.**
+    /// The reading on a MIDI strip is drawn from this and nothing else, so a
+    /// packing that lost a byte would name a note nobody played.
+    #[test]
+    fn a_message_riding_the_meter_frame_reads_back() {
+        let note = MeterMessage::of(&[0x92, 60, 96]);
+
+        assert!(!note.is_empty());
+
+        assert_eq!(
+            note.read(),
+            MidiMessage::Voice {
+                control: super::MidiControl {
+                    channel: 2,
+                    kind: MidiControlKind::Note,
+                    number: 60,
+                },
+                value: 96,
+                held: true,
+            }
+        );
+
+        let program = MeterMessage::of(&[0xc0, 5]);
+
+        assert_eq!(
+            program.read(),
+            MidiMessage::Voice {
+                control: super::MidiControl {
+                    channel: 0,
+                    kind: MidiControlKind::Program,
+                    number: 0,
+                },
+                value: 5,
+                held: false,
+            }
+        );
+
+        assert_eq!(
+            MeterMessage::of(&[0xf8]).read(),
+            MidiMessage::System { status: 0xf8 }
+        );
+    }
+
+    /// **Nothing played is nothing said**, and a message never packs to the
+    /// same word: a length of zero is what says the target has been silent, and
+    /// every real message has a length.
+    #[test]
+    fn a_target_that_has_heard_nothing_says_so() {
+        assert!(MeterMessage::default().is_empty());
+        assert_eq!(MeterMessage::default().read(), MidiMessage::Unknown);
+
+        assert!(MeterMessage::of(&[]).is_empty());
+
+        for status in [0x80u8, 0x90, 0xb0, 0xc0, 0xd0, 0xe0, 0xf0, 0xff] {
+            assert!(!MeterMessage::of(&[status]).is_empty());
+            assert!(!MeterMessage::of(&[status, 0, 0]).is_empty());
+        }
+    }
+
+    /// **Only the head of a long message is kept**, and what is kept still says
+    /// how long it was rather than pretending the tail was there.
+    #[test]
+    fn a_message_too_long_to_carry_keeps_its_head() {
+        let sysex = MeterMessage::of(&[0xf0, 0x7e, 0x00, 0x06, 0x01, 0xf7]);
+
+        assert!(!sysex.is_empty());
+        assert_eq!(sysex.read(), MidiMessage::System { status: 0xf0 });
+    }
 
     /// **The colour rule, which is one rule.**
     #[test]

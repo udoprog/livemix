@@ -14,6 +14,9 @@ const ADD_MIDI: &str = "[data-test='add-signal-midi']";
 /// Every port strip, which is what a press of Add is waited for.
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
 
+/// The column of readings above the meters, which every strip has one of.
+const READOUTS: &str = "strip[data-target-type='port'] [data-test='readouts']";
+
 /// The bars on those strips, by the mapping each reads its level through.
 /// `.meter` rather than a hook of its own: it already selects these, and a
 /// second way to name one thing is how two selectors come to disagree.
@@ -199,5 +202,60 @@ async fn carries_audio(driver: &mut TestDriver) -> Result<()> {
     driver.wait_count(STRIP_SOLO, 1).await?;
     driver.wait_count(STRIP_FX, 1).await?;
     driver.wait_count(NOTE_STRIPS, 0).await?;
+    Ok(())
+}
+
+/// The two rows a channel of notes reads in place of a gain and a peak.
+const MIDI_EVENT: &str = "strip[data-target-type='port'] [data-test='midi-event']";
+const MIDI_AMOUNT: &str = "strip[data-target-type='port'] [data-test='midi-amount']";
+
+/// **A channel of notes has a readouts column like every other strip**, and
+/// what fills it is a reading of the last thing played rather than a spacer.
+/// The column is what the rows under it stand on, so a strip without one drew
+/// its meter and everything after it out of line with its neighbours.
+///
+/// A meter cannot be driven from a browser - it is written by the audio thread
+/// and `crates/e2e` builds the desk with none - so what is checked here is the
+/// shape: the column is there, it holds both rows, and it stands as tall as the
+/// gain and the peak it takes the place of.
+#[tracing::instrument(skip_all)]
+pub async fn a_channel_of_notes_reads_what_was_played_where_a_fader_reads_its_level(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_both(driver).await?;
+
+    driver.wait_count(READOUTS, 2).await?;
+    driver.wait_count(STRIP_POSITION, 1).await?;
+    driver.wait_count(MIDI_EVENT, 1).await?;
+    driver.wait_count(MIDI_AMOUNT, 1).await?;
+
+    driver.snapshot("midi-strip-readouts").await?;
+
+    let columns = driver.find_all(By::Css(READOUTS)).await?;
+
+    assert_eq!(columns.len(), 2, "one readouts column per strip");
+
+    let audio = columns[0].rect().await?;
+    let notes = columns[1].rect().await?;
+
+    assert!(
+        (audio.height - notes.height).abs() < 1.0,
+        "the readings stand {} tall on an audio strip and {} on one of notes",
+        audio.height,
+        notes.height
+    );
+
+    for row in [MIDI_EVENT, MIDI_AMOUNT] {
+        let read = driver.find_one_by(row).await?.text().await?;
+
+        assert_eq!(
+            read.trim(),
+            "-",
+            "a channel nobody has played read {read:?} on {row}"
+        );
+    }
+
     Ok(())
 }

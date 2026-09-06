@@ -1486,6 +1486,7 @@ impl AtomicSpectrum {
 pub struct AtomicMeter {
     bits: AtomicU64,
     midi: AtomicU32,
+    message: AtomicU32,
 }
 
 impl AtomicMeter {
@@ -1494,12 +1495,23 @@ impl AtomicMeter {
         u64::from(levels.left.to_bits()) | (u64::from(levels.right.to_bits()) << 32)
     }
 
+    /// One cell reading nothing at all.
+    #[inline]
+    pub(crate) fn silent() -> Self {
+        Self {
+            bits: AtomicU64::new(Self::pack(MeterLevels::default())),
+            midi: AtomicU32::new(0f32.to_bits()),
+            message: AtomicU32::new(0),
+        }
+    }
+
     /// Create a new shared meter cell seeded with `levels`.
     #[inline]
     pub(crate) fn shared(levels: MeterLevels) -> Arc<Self> {
         Arc::new(Self {
             bits: AtomicU64::new(Self::pack(levels)),
             midi: AtomicU32::new(levels.midi.to_bits()),
+            message: AtomicU32::new(levels.message.bits()),
         })
     }
 
@@ -1508,6 +1520,7 @@ impl AtomicMeter {
     pub(crate) fn store(&self, levels: MeterLevels) {
         self.bits.store(Self::pack(levels), Ordering::Relaxed);
         self.midi.store(levels.midi.to_bits(), Ordering::Relaxed);
+        self.message.store(levels.message.bits(), Ordering::Relaxed);
     }
 
     /// Load the latest meter levels.
@@ -1519,6 +1532,7 @@ impl AtomicMeter {
             left: f32::from_bits(bits as u32),
             right: f32::from_bits((bits >> 32) as u32),
             midi: f32::from_bits(self.midi.load(Ordering::Relaxed)),
+            message: api::MeterMessage::from_bits(self.message.load(Ordering::Relaxed)),
         }
     }
 }
@@ -1538,14 +1552,8 @@ impl AtomicChainMeters {
     #[inline]
     pub(crate) fn shared() -> Arc<Self> {
         Arc::new(Self {
-            input: AtomicMeter {
-                bits: AtomicU64::new(AtomicMeter::pack(MeterLevels::default())),
-                midi: AtomicU32::new(0f32.to_bits()),
-            },
-            output: AtomicMeter {
-                bits: AtomicU64::new(AtomicMeter::pack(MeterLevels::default())),
-                midi: AtomicU32::new(0f32.to_bits()),
-            },
+            input: AtomicMeter::silent(),
+            output: AtomicMeter::silent(),
         })
     }
 
@@ -2969,18 +2977,29 @@ mod tests {
         for &left in LEVELS {
             for &right in LEVELS {
                 let midi = right;
-                let levels = MeterLevels { left, right, midi };
+                let message = api::MeterMessage::of(&[0x92, 60, 96]);
+
+                let levels = MeterLevels {
+                    left,
+                    right,
+                    midi,
+                    message,
+                };
 
                 let cell = AtomicMeter::shared(levels);
                 assert_eq!(cell.load().left.to_bits(), left.to_bits());
                 assert_eq!(cell.load().right.to_bits(), right.to_bits());
                 assert_eq!(cell.load().midi.to_bits(), midi.to_bits());
+                assert_eq!(cell.load().message, message);
 
                 let cell = AtomicMeter::shared(MeterLevels::default());
+                assert!(cell.load().message.is_empty());
+
                 cell.store(levels);
                 assert_eq!(cell.load().left.to_bits(), left.to_bits());
                 assert_eq!(cell.load().right.to_bits(), right.to_bits());
                 assert_eq!(cell.load().midi.to_bits(), midi.to_bits());
+                assert_eq!(cell.load().message, message);
             }
         }
     }

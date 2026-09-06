@@ -208,6 +208,7 @@ impl Meters {
             left: port[0].level(),
             right: port[1].level(),
             midi: 0.0,
+            message: api::MeterMessage::default(),
         }
     }
 
@@ -312,6 +313,7 @@ impl ChainMeters {
             left: end[0].level(),
             right: end[1].level(),
             midi: 0.0,
+            message: api::MeterMessage::default(),
         }
     }
 }
@@ -821,6 +823,7 @@ impl Inserts {
                     left: pre.left.max(post.left),
                     right: pre.right.max(post.right),
                     midi: 0.0,
+                    message: api::MeterMessage::default(),
                 },
             );
         }

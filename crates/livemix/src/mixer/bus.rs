@@ -11,7 +11,7 @@ use crate::spectrum::SpectrumConfig;
 
 use super::{
     Analysis, Balance, Captures, Dynamics, Events, InputPort, Keys, Notes, OutputPort, Playbacks,
-    Scratch, SoloBus, Taps, carries_events, entry, event_velocity,
+    Scratch, SoloBus, Taps, carries_events, entry, event_message, event_velocity,
 };
 
 /// The processing state of one source feeding a bus.
@@ -446,6 +446,11 @@ impl BusData {
             self.analysis.mark_event(velocity);
         }
 
+        for event in self.events.iter() {
+            self.analysis
+                .mark_message(event_message(event.kind, event.data));
+        }
+
         for &slot in self.output_slots.iter() {
             let Some(output) = outputs.get_mut(slot) else {
                 continue;
@@ -477,6 +482,9 @@ impl BusData {
             for event in self.events.iter() {
                 notes.observe(event.kind, event.data);
                 out.event_peak = out.event_peak.max(event_velocity(event.kind, event.data));
+                out.event_last = out
+                    .event_last
+                    .followed_by(event_message(event.kind, event.data));
                 out.events.push(event);
             }
 

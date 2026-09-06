@@ -19,7 +19,7 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, Captures, Carries, ChannelIndex, Delivery, Ear,
     Events, Format, InputPort, Keys, Notes, OutputPort, Playbacks, PortChannel, PortIndex, SoloBus,
-    Taps, Transport, carries_events, event_velocity, panic_into,
+    Taps, Transport, carries_events, event_message, event_velocity, panic_into,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -133,6 +133,8 @@ fn finish_output(
             analysis.mark_event(velocity);
         }
 
+        analysis.mark_message(last_message(channels));
+
         return;
     }
 
@@ -217,6 +219,17 @@ fn finish_output(
             c.buffer.fill(0.0);
         }
     }
+}
+
+/// The last message any of a port's channels carried this cycle, which is what
+/// the reading on a strip that carries notes shows.
+#[inline]
+fn last_message(channels: &[PortChannel]) -> api::MeterMessage {
+    channels
+        .iter()
+        .fold(api::MeterMessage::default(), |last, c| {
+            last.followed_by(c.event_last)
+        })
 }
 
 /// Whether the negotiated `format` on a channel is one we can process this
@@ -539,6 +552,7 @@ impl Processor {
             let mut mixes = 0usize;
             let mut delivered = 0usize;
             let mut event_peak = 0.0f32;
+            let mut event_last = api::MeterMessage::default();
 
             while let Some(delivery) = deliveries.next() {
                 let input = match delivery {
@@ -546,6 +560,8 @@ impl Processor {
                     Delivery::Events(source) => {
                         source.drain(&mut |event| {
                             event_peak = event_peak.max(event_velocity(event.kind, event.data));
+                            event_last =
+                                event_last.followed_by(event_message(event.kind, event.data));
 
                             if let Some(ear) = ear.as_mut() {
                                 ear.hear(event);
@@ -596,6 +612,8 @@ impl Processor {
                 d.event_peak = d.event_peak.max(event_peak);
             }
 
+            d.event_last = d.event_last.followed_by(event_last);
+
             if report_diag && mixes > 0 {
                 tracing::debug!(
                     port = port.index(),
@@ -641,6 +659,8 @@ impl Processor {
             if velocity > 0.0 {
                 analysis.mark_event(velocity);
             }
+
+            analysis.mark_message(last_message(channels));
 
             let delivered = channels.iter().any(|c| c.active);
 
@@ -1292,6 +1312,9 @@ impl Processor {
                 for event in src.events.iter() {
                     direct.notes.observe(event.kind, event.data);
                     out.event_peak = out.event_peak.max(event_velocity(event.kind, event.data));
+                    out.event_last = out
+                        .event_last
+                        .followed_by(event_message(event.kind, event.data));
                     out.events.push(event);
                 }
             }

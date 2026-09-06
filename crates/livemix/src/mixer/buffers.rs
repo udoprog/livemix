@@ -12,6 +12,7 @@ pub(crate) struct PortChannel {
     pub(crate) buffer: Vec<f32>,
     pub(crate) events: Events,
     pub(crate) event_peak: f32,
+    pub(crate) event_last: api::MeterMessage,
     pub(crate) active: bool,
 }
 
@@ -22,6 +23,7 @@ impl Default for PortChannel {
             buffer: Vec::with_capacity(crate::MAX_BLOCK_FRAMES),
             events: Events::default(),
             event_peak: 0.0,
+            event_last: api::MeterMessage::default(),
             active: false,
         }
     }
@@ -36,6 +38,7 @@ impl PortChannel {
         self.buffer.fill(0.0);
         self.events.begin();
         self.event_peak = 0.0;
+        self.event_last = api::MeterMessage::default();
         self.active = false;
     }
 
@@ -44,6 +47,7 @@ impl PortChannel {
     pub(crate) fn begin_overwrite(&mut self, duration: usize) {
         self.events.begin();
         self.event_peak = 0.0;
+        self.event_last = api::MeterMessage::default();
         self.buffer.resize(duration, 0.0);
         self.active = false;
     }

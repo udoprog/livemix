@@ -101,8 +101,8 @@ pub(crate) use self::ballistics::{Attack, Release};
 
 mod meter;
 pub(crate) use self::meter::{
-    Headroom, LineMeter, Meter, MeterConfig, PeakReadout, PluginOutsWatch, SampleSource,
-    meter_stops,
+    Headroom, LineMeter, Meter, MeterConfig, MidiReadout, PeakReadout, PluginOutsWatch,
+    SampleSource, meter_stops,
 };
 
 mod waveform;
