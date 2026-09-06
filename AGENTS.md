@@ -383,6 +383,12 @@ the coalesced re-broadcast is attributed and dropped by whoever asked.
 
 ### A plugin's parameters
 
+The picker restricts simple MIDI-preset bus chains to sound sources until the
+chosen gap follows an enabled synth or generator that feeds the chain. The
+bus-wide audio capability includes later plugins, so it cannot answer what an
+earlier gap receives. Keys, taps, playback and unusual mappings retain every
+choice: this conservative hint must not become a second signal-flow model.
+
 `crates/dsp/src/descriptor.rs` is the one table: the server validates and decodes
 against it, the audio thread addresses by the index constants beside it, the
 browser builds its controls from it, and a surface addresses one by *key*
@@ -3265,6 +3271,13 @@ And one that looks like a stale number and is not:
   there is a deliberate edit to it and not a number to bump.
 
 ## Browser tests
+
+The attention regressions accept `E2E_MOTION=normal` or `E2E_MOTION=reduce`
+with Firefox. This sets the browser's actual media preference; tests pause its
+native animations at known phases to measure visibility without timing sleeps.
+Learning outlines remain visible throughout their pulse, focused faders retain
+their outline, and the toolbar solo label stays opaque. Reduced motion keeps
+these state indicators steady.
 
 `crates/e2e` drives a real Firefox through geckodriver; everything about
 running it is written down in this section.

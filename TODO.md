@@ -16,8 +16,8 @@ backlog. Current batches (each agent works in its own worktree):
   Normal internal processing continues; other external audio stays quiet.
   External MIDI behavior still awaits an answer. Path-gating work is retired.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 2:** investigate plugin-picker choices for
-  notes-only buses before implementation.
+- **channel_contract — priority 2:** review the remaining controller/surface/mixer
+  terminology and locale-flag generation, in separate commits if changes are needed.
   Note undo remains drafted and awaits the
   partial-batch policy below.
 - **channel_surface — priority 2:** inspect and fix the remaining long-name
@@ -54,8 +54,6 @@ its partial-batch handling is not complete.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
-- [ ] **Filter the plugin picker for notes-only buses.** Most offered effects
-  cannot act until a synth precedes them.
 - [ ] **Release notes before deleting their output transport.** Ordinary pending
   release retry is fixed, but removal currently destroys the output before
   another cycle can deliver its offs. PipeWire retirement is assigned above;
