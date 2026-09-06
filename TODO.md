@@ -973,7 +973,8 @@ work under it means anything.
   runtime (multi-thread changed nothing), and the isolation change `d8686c5e` (a
   full run with it in passed all three).
 
-  **FIXED UPSTREAM, and livemix already has the fix.** Diagnosed from the
+  **One defect of this shape is fixed upstream and livemix has that fix - and it
+  is not the one still biting.** Diagnosed from the
   musli-web source 2026-09-06: `Select::poll` polls a `close_sleep`, and an
   elapsed tokio `Sleep` is `Ready` on every later poll - so once the close
   deadline passed, `Select` handed back `Output::Close` unconditionally and
@@ -986,23 +987,42 @@ work under it means anything.
   cargo registry carries it along with two regression tests,
   `close_deadline_winds_down_once` and `close_deadline_while_closing_gives_up`.
 
-  **But the dates do not close the case, and that is the whole of what is left.**
-  `664f3f0f` moved the workspace from musli-web 0.4.6 to 0.4.8 on **2026-08-31**,
-  and the last sighting above is **2026-09-02** - so the hang was seen *two days
-  after* the fix was already in the tree. Either that sighting was a stale build
-  or a branch cut before the bump, or **it is a second defect that survives this
-  fix**, in which case the diagnosis above is right about the old hang and
-  irrelevant to the one that matters. Nothing on paper can tell those apart.
+  **And it is still not our hang. Reproduced on 0.4.8 - the fixed version -
+  2026-09-06, so this is a *second* defect of the same class.** `664f3f0f` moved
+  the workspace from 0.4.6 to 0.4.8 on 2026-08-31, 51 minutes after the upstream
+  fix, and the 2026-09-02 sighting is therefore *after* the fix was already here.
+  The run settled which: **285 iterations at 12-way concurrency, 2 hangs**, both
+  on `the_desk_is_listed_and_a_strip_is_moved`, at 96.5% and 97.4% CPU, neither
+  recovering in 235s and 222s. All 16 `eu-stack` samples land in
+  `musli_web::ws::Server::run`, several directly in `handle_send`, and `strings`
+  on the hung binary returns `musli-web-0.4.8`.
 
-  **No upstream report is owed for the defect above.** The item said one was
-  drafted at `~/projects/repos/musli/musli-web-bug.md`; **no such file was ever
-  written** - nothing in that repository's history creates it and the checkout is
-  clean. Nothing was lost, since what a report would have said is this item.
+  **Sequential looping cannot find it, and a clean sequential run means nothing.**
+  `CLOSE_TIMEOUT` is 30 seconds and every iteration's process lives under one, so
+  30 sequential iterations exercise the deadline path zero times - the first round
+  was clean and was correctly thrown away. It needs real concurrency.
 
-  **Dispatched 2026-09-06 on `cli-suite-comes-back`** to settle it by running it.
-  Prune this whole item only if the suite comes back clean. If it hangs again the
-  item stays and is rewritten around the new capture, because a hang that
-  survives `9200731d5` is a new finding and worth more than the cleanup.
+  **Evidence, preserved outside `/tmp`**: `/home/me/livemix-cli-hang-2026-09-06/`
+  holds the three stack captures, both burst sample sets, both hung run logs, all
+  285 iterations, and the three harness scripts, so it is re-runnable. The
+  detector was validated against a planted spinner before any of it was trusted.
+
+  **The suspected source, not yet confirmed**: `Select::poll` tests
+  `socket.poll_next` *before* the send and flush arms, and an ended stream is
+  `Ready(None)` on every later poll, so `Output::Recv(None)` does
+  `begin_closing(); continue;` for ever. The loop breaks only when `out` and
+  `outbound` are both empty, `handle_send` can only drain them when `socket_send`
+  is set, and `socket_send` is only ever set by `Output::Send` - which that
+  short-circuit makes unreachable. Same shape as `9200731d5`, different source.
+
+  **The upstream report is owed and is being written** to
+  `~/projects/repos/musli/musli-web-bug.md`, this time actually on disk; it is the
+  user's to send. The item said twice before that a report was drafted there and
+  **no such file was ever written** - nothing in that repository's history creates
+  it and the checkout is clean.
+
+  **The `--exclude cli` workaround stays** until this is fixed upstream. Do not
+  prune this item; it is a live defect with a capture, not a stale note.
 
   **Seen again 2026-09-02, and it has a cost the item did not name: the lead
   cannot sweep while workers are working.** A `cargo test --workspace` run with
