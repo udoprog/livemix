@@ -886,16 +886,21 @@ const BUS_STRIPS: &str = "strip[data-target-type='bus']";
 /// squares elsewhere in the matrix.
 const VOID_SIGNAL: &str = "[data-test='routing-void'][data-why='routing-void-signal']";
 
-/// **Samples and messages do not join**, and the matrix says so on every square
-/// where they would have to.
+/// **A bus takes either signal; two wires still do not join.** The two halves of
+/// the rule pull opposite ways and both are asserted here. A bus is livemix's
+/// own summing point rather than a wire with a negotiated format, so the MIDI
+/// row crosses every bus on the desk although every one of them was made as
+/// audio. A direct out has no bus in between — two ports, each carrying the one
+/// thing its format was negotiated for — so the same row against the audio
+/// output port is still drawn and greyed, and says the signal is why.
 #[tracing::instrument(skip_all)]
-pub async fn a_midi_source_and_an_audio_bus_do_not_join(
+pub async fn a_midi_source_crosses_a_bus_but_not_an_audio_port(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    add_ports(driver, 1, 0).await?;
+    add_ports(driver, 0, 1).await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
     driver.find_one_by(ADD_INPUT).await?.context_click().await?;
@@ -907,8 +912,8 @@ pub async fn a_midi_source_and_an_audio_bus_do_not_join(
     let buses = driver.find_all(By::Css(BUS_STRIPS)).await?.len();
     ensure!(
         buses > 0,
-        "the desk drew no buses, so neither row has anything to cross and this \
-         test cannot tell a missing route from a refused one"
+        "the desk drew no buses, so the MIDI row has nothing to cross and this \
+         test cannot tell an offered route from a refused one"
     );
 
     driver.open_window("toolbar-routing").await?;
@@ -916,12 +921,60 @@ pub async fn a_midi_source_and_an_audio_bus_do_not_join(
 
     driver.wait_count(SEND_CELL, buses).await?;
 
-    let voided = driver.find_all(By::Css(VOID_SIGNAL)).await?.len();
-    ensure!(
-        voided >= buses,
-        "the MIDI row crossed {buses} buses and only {voided} squares were \
-         voided for the signal"
-    );
+    driver.wait_count(VOID_SIGNAL, 1).await?;
+    driver.wait_count(DIRECT_CELL, 0).await?;
+
+    Ok(())
+}
+
+/// The settings window, the page the instrument's switch is on, and the switch.
+const SETTINGS_ENTRY: &str = "toolbar-settings";
+const SETTINGS_TAB: &str = "settings-tab";
+const AUDIO_PAGE: &str = "audio";
+const INSTRUMENT: &str = "[data-test='virtual-instrument-enabled']";
+
+/// A send that has been made, told from one that is only offered.
+const SEND_ON: &str = "[data-test='routing-send-cell'] .link-toggle.on";
+const SEND_OFF: &str = "[data-test='routing-send-cell'] .link-toggle.off";
+
+/// **The instrument reaches `main`, which is the whole of what was asked for.**
+/// The complaint this reproduces is a desk as it comes: one stereo audio bus
+/// called `main` and nothing else, and a virtual instrument that could be turned
+/// on and then attached to nothing, because every destination the desk had was
+/// made as audio and the matrix greyed the row.
+///
+/// The press and the reload are the other half. A cell that is no longer grey
+/// says the route can be made, so it has to be one the server takes and gives
+/// back: an offer nothing stores would be a worse answer than the grey was.
+#[tracing::instrument(skip_all)]
+pub async fn the_instrument_crosses_the_audio_main_bus(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, AUDIO_PAGE).await?;
+    driver.wait_count(INSTRUMENT, 1).await?;
+
+    if !driver.find_one_by(INSTRUMENT).await?.pressed().await? {
+        driver.press_nth(INSTRUMENT, 0).await?;
+    }
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver.wait_count(SEND_CELL, 1).await?;
+    driver.wait_count(SEND_OFF, 1).await?;
+    driver.snapshot("routing-instrument-offered").await?;
+
+    driver.press_nth(SEND_CELL, 0).await?;
+    driver.wait_count(SEND_ON, 1).await?;
+    driver.snapshot("routing-instrument-sent").await?;
+
+    driver.reload().await?;
+    driver.wait_count(MATRIX, 1).await?;
+    driver.wait_count(SEND_ON, 1).await?;
 
     Ok(())
 }
@@ -937,6 +990,10 @@ const VOID_CONTROL: &str = "[data-test='routing-void'][data-why='routing-void-co
 
 /// **A control port is on the matrix and carries no routes**, which is both
 /// halves of what was asked for and they pull opposite ways.
+///
+/// The audio output port is what leaves a square for the signal rule to void
+/// now that a bus takes either signal: the MIDI channel crosses `main` like
+/// anything else, and it is the direct out into the audio port that is refused.
 #[tracing::instrument(skip_all)]
 pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
     driver: &mut TestDriver,
@@ -948,10 +1005,12 @@ pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
     driver.find_one_by(ADD_INPUT).await?.context_click().await?;
     driver.wait_count(ADD_MIDI, 1).await?;
     driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.find_one_by(ADD_OUTPUT).await?.click().await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
     driver.open_window("toolbar-routing").await?;
     driver.wait_count(MATRIX, 1).await?;
+    driver.wait_count(DELIVER_CELL, 1).await?;
 
     let signal_voids = driver.find_all(By::Css(VOID_SIGNAL)).await?.len();
     let control_voids = driver.find_all(By::Css(VOID_CONTROL)).await?.len();

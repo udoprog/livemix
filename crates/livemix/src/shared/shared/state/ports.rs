@@ -678,13 +678,18 @@ impl<'a> SharedState<'a> {
 
     /// Set which source channels feed which channels of an output port
     /// directly, with no bus in between.
+    ///
+    /// **"With no bus in between" is why this one still refuses a crossed
+    /// signal.** A send and a bus output may cross, because a bus holds both
+    /// kinds at once; here both ends are ports and each carries the one thing
+    /// its format was negotiated for.
     pub(crate) fn set_port_output_channels(
         &self,
         from_port: PortId,
         to_port: PortId,
         channels: ChannelMap,
     ) {
-        if !self.signals_agree(self.port_signal(from_port), self.port_signal(to_port)) {
+        if !self.wires_agree(from_port, to_port) {
             return;
         }
 

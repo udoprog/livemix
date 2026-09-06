@@ -859,14 +859,17 @@ impl<'a> SharedState<'a> {
         self.inner.ports.lock().get(&port).map(|p| p.signal)
     }
 
-    /// What one bus carries, or `None` where there is no such bus.
-    fn bus_signal(&self, bus: BusId) -> Option<Signal> {
-        self.inner.buses.lock().get(&bus).map(|b| b.signal)
-    }
-
-    /// Whether a route may join these two ends.
-    fn signals_agree(&self, from: Option<Signal>, to: Option<Signal>) -> bool {
-        matches!((from, to), (Some(from), Some(to)) if from == to)
+    /// **Whether two ports may be joined straight to each other.** A port's
+    /// format is negotiated once and it carries that and nothing else, so a
+    /// direct out between an audio one and a MIDI one is a route that could
+    /// never carry anything — there is no bus in between to hold both kinds at
+    /// once. Both ends must exist; a route to a port that is gone is refused
+    /// rather than stored against nothing.
+    fn wires_agree(&self, from: PortId, to: PortId) -> bool {
+        matches!(
+            (self.port_signal(from), self.port_signal(to)),
+            (Some(from), Some(to)) if from == to
+        )
     }
 
     /// Set the volume for a port.
@@ -3099,54 +3102,97 @@ mod plugin_levels_tests {
         );
     }
 
-    /// **A route between a MIDI end and an audio one is refused, not stored.**
+    /// **A bus crosses the signals; a direct out does not.** Which is the whole
+    /// of the rule and both halves matter. A bus is livemix's own summing point
+    /// rather than a wire with a negotiated format, so it holds samples and
+    /// events side by side and a send into one or a delivery out of one may
+    /// cross - that is what lets a MIDI channel reach a desk whose buses were
+    /// all made as audio. A direct out has no bus in between: two ports, each
+    /// carrying the one thing its format was negotiated for, and nothing to hold
+    /// the other. So that one is still refused rather than stored.
     #[test]
-    fn a_route_between_the_two_signals_is_refused() {
+    fn a_bus_crosses_the_signals_where_a_direct_out_does_not() {
         let config = crate::config::Config::new();
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
+        state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Audio);
         state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Midi);
         state.add_bus(api::Kind::Mono, api::Signal::Midi);
 
-        let (audio_in, midi_out) = {
-            let ports = state.ports().lock();
-
-            let audio_in = ports
+        let port = |direction, signal: api::Signal| {
+            state
+                .ports()
+                .lock()
                 .values()
-                .find(|p| p.direction == api::Direction::Input && !p.signal.is_midi())
+                .find(|p| p.direction == direction && p.signal == signal)
                 .map(|p| p.id)
-                .unwrap();
-
-            let midi_out = ports
-                .values()
-                .find(|p| p.signal.is_midi())
-                .map(|p| p.id)
-                .unwrap();
-
-            (audio_in, midi_out)
+                .unwrap()
         };
 
-        let midi_bus = *state
-            .buses()
-            .lock()
-            .iter()
-            .find(|(_, b)| b.signal.is_midi())
-            .map(|(id, _)| id)
-            .unwrap();
+        let bus = |signal: api::Signal| {
+            *state
+                .buses()
+                .lock()
+                .iter()
+                .find(|(_, b)| b.signal == signal)
+                .map(|(id, _)| id)
+                .unwrap()
+        };
+
+        let audio_in = port(api::Direction::Input, api::Signal::Audio);
+        let midi_in = port(api::Direction::Input, api::Signal::Midi);
+        let audio_out = port(api::Direction::Output, api::Signal::Audio);
+        let midi_out = port(api::Direction::Output, api::Signal::Midi);
+
+        let audio_bus = bus(api::Signal::Audio);
+        let midi_bus = bus(api::Signal::Midi);
 
         state.set_bus_input_channels(midi_bus, audio_in, api::ChannelMap::AUTO);
-        state.set_port_output_channels(audio_in, midi_out, api::ChannelMap::AUTO);
+        state.set_bus_input_channels(audio_bus, midi_in, api::ChannelMap::AUTO);
+        state.set_bus_output_channels(midi_bus, audio_out, api::ChannelMap::AUTO);
+        state.set_bus_output_channels(audio_bus, midi_out, api::ChannelMap::AUTO);
 
         assert!(
             state
                 .buses()
                 .lock()
                 .get(&midi_bus)
-                .is_none_or(|b| b.inputs.is_empty()),
-            "an audio source was stored as a send into a MIDI bus"
+                .is_some_and(|b| b.inputs.contains_key(&audio_in)),
+            "an audio source could not be sent into a MIDI bus"
         );
+
+        assert!(
+            state
+                .buses()
+                .lock()
+                .get(&audio_bus)
+                .is_some_and(|b| b.inputs.contains_key(&midi_in)),
+            "a MIDI source could not be sent into an audio bus"
+        );
+
+        assert!(
+            state
+                .buses()
+                .lock()
+                .get(&midi_bus)
+                .is_some_and(|b| b.outputs.contains_key(&audio_out)),
+            "a MIDI bus could not reach an audio port"
+        );
+
+        assert!(
+            state
+                .buses()
+                .lock()
+                .get(&audio_bus)
+                .is_some_and(|b| b.outputs.contains_key(&midi_out)),
+            "an audio bus could not reach a MIDI port"
+        );
+
+        state.set_port_output_channels(audio_in, midi_out, api::ChannelMap::AUTO);
+        state.set_port_output_channels(midi_in, audio_out, api::ChannelMap::AUTO);
 
         assert!(
             state
@@ -3157,15 +3203,24 @@ mod plugin_levels_tests {
             "an audio source was stored as a direct out into a MIDI port"
         );
 
-        state.set_bus_output_channels(midi_bus, midi_out, api::ChannelMap::AUTO);
+        assert!(
+            state
+                .ports()
+                .lock()
+                .get(&midi_in)
+                .is_none_or(|p| p.outputs.is_empty()),
+            "a MIDI source was stored as a direct out into an audio port"
+        );
+
+        state.set_port_output_channels(midi_in, midi_out, api::ChannelMap::AUTO);
 
         assert!(
             state
-                .buses()
+                .ports()
                 .lock()
-                .get(&midi_bus)
-                .is_some_and(|b| b.outputs.contains_key(&midi_out)),
-            "a MIDI bus could not reach a MIDI port"
+                .get(&midi_in)
+                .is_some_and(|p| p.outputs.contains_key(&midi_out)),
+            "a MIDI source could not reach a MIDI port directly"
         );
     }
 }

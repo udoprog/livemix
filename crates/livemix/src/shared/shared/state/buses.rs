@@ -470,11 +470,13 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set which source channels feed which channels of the bus.
+    ///
+    /// **A send crosses the signals**, and that is deliberate: a bus is
+    /// livemix's own summing point rather than a wire with a negotiated format,
+    /// so it holds samples and events side by side and takes whichever a source
+    /// gives it. The bus's own `signal` says what it was made as and what its
+    /// strip is drawn as; it does not say what it will refuse.
     pub(crate) fn set_bus_input_channels(&self, bus_id: BusId, port: PortId, channels: ChannelMap) {
-        if !self.signals_agree(self.port_signal(port), self.bus_signal(bus_id)) {
-            return;
-        }
-
         let from = self
             .inner
             .ports
@@ -496,16 +498,17 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set which bus channels feed which channels of a destination port.
+    ///
+    /// **A bus output crosses the signals too**, for the other half of the same
+    /// reason: the destination port carries one kind, and what it takes from the
+    /// bus is the half of the bus that is that kind. Refusing here would let
+    /// MIDI into a bus and never out of one, which is not anywhere.
     pub(crate) fn set_bus_output_channels(
         &self,
         bus_id: BusId,
         port: PortId,
         channels: ChannelMap,
     ) {
-        if !self.signals_agree(self.bus_signal(bus_id), self.port_signal(port)) {
-            return;
-        }
-
         {
             let mut buses = self.inner.buses.lock();
 

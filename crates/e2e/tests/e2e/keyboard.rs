@@ -172,9 +172,11 @@ pub async fn a_typed_letter_reaches_the_keys(
 /// drew the instrument and offered it nothing would be a device the desk could
 /// not use.
 ///
-/// The two destinations are made here rather than assumed, because a desk with
-/// no MIDI anything on it voids every crossing on the signal rule, which reads
-/// exactly like an instrument that attaches to nothing.
+/// The two destinations are made here rather than assumed, because a MIDI output
+/// port is the one crossing the signal rule still has an answer for: a direct
+/// out joins two wires and there is no bus in between to hold both kinds. The
+/// desk's own `main` is already crossed before either is made, which is
+/// `routing::the_instrument_crosses_the_audio_main_bus`.
 #[tracing::instrument(skip_all)]
 pub async fn the_instrument_crosses_a_midi_bus_and_a_midi_output(
     driver: &mut TestDriver,
@@ -190,7 +192,7 @@ pub async fn the_instrument_crosses_a_midi_bus_and_a_midi_output(
         .await?;
 
     driver.wait_count(DIRECT_CELL, 0).await?;
-    driver.wait_count(SEND_CELL, 0).await?;
+    driver.wait_count(SEND_CELL, 1).await?;
 
     driver.find_one_by(ADD_TO).await?.click().await?;
     driver.wait_count(ADD_MENU_MIDI, 1).await?;
@@ -204,13 +206,16 @@ pub async fn the_instrument_crosses_a_midi_bus_and_a_midi_output(
     driver.find_one_by(ADD_MENU_MIDI_BUS).await?.click().await?;
     driver.wait_count(ADD_MENU_MIDI_BUS, 0).await?;
 
-    driver.wait_count(SEND_CELL, 1).await?;
+    driver.wait_count(SEND_CELL, 2).await?;
 
     driver.press_nth(DIRECT_CELL, 0).await?;
     driver.wait_count(DIRECT_ON, 1).await?;
 
     driver.press_nth(SEND_CELL, 0).await?;
     driver.wait_count(SEND_ON, 1).await?;
+
+    driver.press_nth(SEND_CELL, 1).await?;
+    driver.wait_count(SEND_ON, 2).await?;
 
     Ok(())
 }

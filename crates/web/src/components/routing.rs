@@ -230,6 +230,16 @@ enum Crossing {
 
 impl Crossing {
     /// What the model allows between two ends.
+    ///
+    /// **A bus is the one end that is not a wire**, and that is what the signal
+    /// rule turns on. Everything else here — a port of this desk, a port of the
+    /// machine, a port of a plugin — has a format negotiated once and carries
+    /// that and nothing else, so joining an audio one to a MIDI one is a route
+    /// that could never carry anything and stays void. A bus is livemix's own
+    /// summing point: it holds samples and events side by side, takes whichever
+    /// half a source gives it and hands a destination the half that
+    /// destination's wire is. So a send and a bus output cross the signals and
+    /// a direct out does not.
     fn of(from: &Line, to: &Line) -> Self {
         let (a, b) = (from.channel, to.channel);
 
@@ -239,7 +249,9 @@ impl Crossing {
             return Self::Void("routing-void-control");
         }
 
-        if from.signal != to.signal {
+        let bus = matches!(from.end, End::Bus(_)) || matches!(to.end, End::Bus(_));
+
+        if !bus && from.signal != to.signal {
             return Self::Void("routing-void-signal");
         }
 
@@ -3461,6 +3473,13 @@ mod tests {
         line(End::Bus(BusId::new(1)), None)
     }
 
+    /// The same line carrying the other signal, which is the only field the
+    /// signal rule reads.
+    fn midi(mut line: Line) -> Line {
+        line.signal = Signal::Midi;
+        line
+    }
+
     /// What `Crossing::of` answered, as the reason alone: a route is told from a
     /// void by which of the two it is, and two voids by what they say.
     fn why(from: &Line, to: &Line) -> Result<Cell, &'static str> {
@@ -3548,6 +3567,66 @@ mod tests {
             why(&port(1, Direction::Input), &port(2, Direction::Output)),
             Ok(Cell::Direct { .. })
         ));
+    }
+
+    /// **A bus takes either signal and gives back either**, which is what makes
+    /// a MIDI channel reachable on a desk whose buses were all made as audio.
+    /// Both directions, because MIDI that can be sent into a bus and never
+    /// delivered out of one has not gone anywhere.
+    #[test]
+    fn a_bus_crosses_both_signals() {
+        assert!(matches!(
+            why(&midi(port(1, Direction::Input)), &bus()),
+            Ok(Cell::Input { .. })
+        ));
+
+        assert!(matches!(
+            why(&port(1, Direction::Input), &midi(bus())),
+            Ok(Cell::Input { .. })
+        ));
+
+        assert!(matches!(
+            why(&midi(bus()), &port(2, Direction::Output)),
+            Ok(Cell::Output { .. })
+        ));
+
+        assert!(matches!(
+            why(&bus(), &midi(port(2, Direction::Output))),
+            Ok(Cell::Output { .. })
+        ));
+    }
+
+    /// **And nothing else does**, because every other end of this matrix is a
+    /// port with one negotiated format. A direct out is the pairing the user
+    /// meets: two wires and nothing in between to hold both, so it stays void
+    /// and keeps the reason worth reading.
+    #[test]
+    fn two_wires_carrying_different_signals_still_do_not_join() {
+        assert_eq!(
+            why(
+                &midi(port(1, Direction::Input)),
+                &port(2, Direction::Output)
+            ),
+            Err("routing-void-signal")
+        );
+
+        assert_eq!(
+            why(
+                &port(1, Direction::Input),
+                &midi(port(2, Direction::Output))
+            ),
+            Err("routing-void-signal")
+        );
+
+        assert_eq!(
+            why(&midi(device()), &port(1, Direction::Input)),
+            Err("routing-void-signal")
+        );
+
+        assert_eq!(
+            why(&port(2, Direction::Output), &midi(device())),
+            Err("routing-void-signal")
+        );
     }
 
     /// **The rows narrowed to the machine leave one column standing**, which is
