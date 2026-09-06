@@ -384,7 +384,7 @@ impl Bridge {
                         );
                     }
                 }
-                ClientEvent::PortConfigChanged(..) => {}
+                ClientEvent::PortConfigChanged(..) | ClientEvent::PortConfigRemoved(..) => {}
                 ClientEvent::BusConfigChanged(..) => {}
                 ClientEvent::DcaConfigChanged(..) => {}
                 ClientEvent::DcasReordered => {}

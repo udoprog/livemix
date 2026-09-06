@@ -547,6 +547,11 @@ async fn handler(
                         }
                     }
                 }
+                // Nothing to tell a browser. The only field a port knows how
+                // to forget is the one the virtual instrument's migration
+                // reads, and no browser has ever drawn it; see
+                // `Port::remove_config` for what may be in here at all.
+                ClientEvent::PortConfigRemoved(..) => {}
                 ClientEvent::PortConfigChanged(port_id, key) => {
                     let ports = shared.shared_ports();
 

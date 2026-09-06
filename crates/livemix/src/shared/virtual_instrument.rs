@@ -175,6 +175,11 @@ impl SharedState<'_> {
 
         for port in carried {
             self.add_graph_link(port, 0, rule());
+
+            // The flag is what this desk was recognised by, and it has just
+            // stopped being read. Left behind it would be a row saying the port
+            // is an instrument on a desk where the instrument is a device.
+            self.remove_port_config(port, api::ConfigField::Virtual.key());
         }
     }
 
@@ -477,6 +482,41 @@ mod tests {
         assert_eq!(named[0].direction, api::Direction::Input);
         assert!(named[0].enabled);
         assert!(named[0].rule.is_match(&port.matched(&node)));
+    }
+
+    /// **The flag the migration read is taken off the row it read it from.**
+    /// What the desk is now is the device and the rule naming it, and a port
+    /// still marked `virtual` beside them is a row that means nothing - it
+    /// cannot be what makes the pass one-shot, because the setting already is,
+    /// and it cannot be read as an instrument any more.
+    #[test]
+    fn the_flag_the_migration_read_is_cleared() {
+        let (config, id) = desk_that_stored_a_port();
+
+        let shared = Shared::from_config(&config).unwrap();
+        let client = shared.notify_client();
+        let state = shared.shared();
+
+        assert!(
+            state.ports().lock()[&id].virtual_instrument,
+            "the desk did not load the old flag"
+        );
+
+        state.migrate_virtual_instrument();
+
+        assert!(!state.ports().lock()[&id].virtual_instrument);
+
+        let key = api::ConfigField::Virtual.key();
+        let mut told = false;
+
+        while let Some((_, event)) = client.next() {
+            told |= matches!(
+                event,
+                ClientEvent::PortConfigRemoved(port, removed) if port == id && removed == key
+            );
+        }
+
+        assert!(told, "nothing was told to take the row off disk");
     }
 
     /// **The migration is one-shot, and the setting is what makes it one.** It

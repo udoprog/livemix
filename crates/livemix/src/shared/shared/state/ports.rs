@@ -220,6 +220,22 @@ impl Port {
         }
     }
 
+    /// **Forget one stored value, leaving the port as though the row had never
+    /// been written.** Only a field that knows how to be forgotten answers
+    /// `true`, and only that answer takes the row off disk: a field that is
+    /// mirrored here but not listed would otherwise lose its row and keep its
+    /// value, which is the two disagreeing until the next restart decides.
+    pub(crate) fn remove_config(&mut self, key: ConfigKey) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Virtual => core::mem::take(&mut self.virtual_instrument),
+            _ => false,
+        }
+    }
+
     /// This port's configuration, as it would be stored.
     pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
         let value = match field {
@@ -410,6 +426,27 @@ impl<'a> SharedState<'a> {
 
         self.inner
             .notify(origin, ClientEvent::PortConfigChanged(port_id, key));
+    }
+
+    /// **Take one of a port's configuration values off the desk and off disk.**
+    /// Not the same as storing a default over it: a row that means nothing any
+    /// more should not still be there saying it, and a reader of a later
+    /// vintage should find nothing rather than find a settled `false`.
+    pub(crate) fn remove_port_config(&self, port_id: PortId, key: ConfigKey) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if !port.remove_config(key) {
+                return;
+            }
+        }
+
+        self.inner
+            .notify(self.origin, ClientEvent::PortConfigRemoved(port_id, key));
     }
 
     /// Set a port's channel layout.

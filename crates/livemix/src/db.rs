@@ -591,6 +591,9 @@ impl Pending {
                 ClientEvent::PortConfigChanged(id, key) => {
                     (Key::PortConfig(id, key), Tense::Present)
                 }
+                ClientEvent::PortConfigRemoved(id, key) => {
+                    (Key::PortConfig(id, key), Tense::Removed)
+                }
                 ClientEvent::PortsReordered => (Key::PortOrder, Tense::Present),
                 ClientEvent::BusUpdated(id) => (Key::Bus(id), Tense::Present),
                 ClientEvent::BusRemoved(id) => (Key::Bus(id), Tense::Removed),
@@ -1304,8 +1307,8 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
         }
         Key::Snippet(id) => ops.push(Op::RemoveSnippet(id)),
         Key::Recording(id) => ops.push(Op::RemoveRecording(id)),
+        Key::PortConfig(id, key) => ops.push(Op::RemovePortConfig { id, key }),
         Key::SessionConfig(..)
-        | Key::PortConfig(..)
         | Key::PortOrder
         | Key::BusConfig(..)
         | Key::BusOrder

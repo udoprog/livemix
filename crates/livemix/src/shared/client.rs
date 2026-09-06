@@ -62,6 +62,7 @@ pub enum ClientEvent {
     },
     PortUpdated(PortId),
     PortConfigChanged(PortId, ConfigKey),
+    PortConfigRemoved(PortId, ConfigKey),
     PortRemoved(PortId),
     PortsReordered,
     BusUpdated(BusId),
