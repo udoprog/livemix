@@ -532,7 +532,7 @@ async fn handler(
                 ClientEvent::JoinSession(session_id) => {
                     join_session(server.socket(), client, session_id)?;
                 }
-                ClientEvent::PortUpdated(port_id) => {
+                ClientEvent::PortUpdated(port_id) | ClientEvent::PortCarriesChanged(port_id) => {
                     let ports = shared.shared_ports();
 
                     let Some(p) = ports.get(port_id) else {
@@ -540,6 +540,10 @@ async fn handler(
                     };
 
                     server.broadcast(port_event(port_id, p))?;
+
+                    if matches!(ev, ClientEvent::PortCarriesChanged(_)) {
+                        continue;
+                    }
 
                     for field in api::ConfigField::PORT {
                         if let Some(value) = p.config(field) {
@@ -589,7 +593,7 @@ async fn handler(
                         port_id,
                     }))?;
                 }
-                ClientEvent::BusUpdated(bus_id) => {
+                ClientEvent::BusUpdated(bus_id) | ClientEvent::BusCarriesChanged(bus_id) => {
                     let buses = shared.shared_buses();
 
                     let Some(bus) = buses.get(&bus_id) else {
@@ -597,6 +601,10 @@ async fn handler(
                     };
 
                     server.broadcast(bus_event(bus_id, bus))?;
+
+                    if matches!(ev, ClientEvent::BusCarriesChanged(_)) {
+                        continue;
+                    }
 
                     for field in api::ConfigField::BUS {
                         if let Some(value) = bus.config(field) {

@@ -595,23 +595,6 @@ impl<'a> SharedState<'a> {
         }
     }
 
-    /// Edit a port, reporting it if the edit changed anything.
-    pub(crate) fn update_port(&self, port_id: PortId, edit: impl FnOnce(&mut Port) -> bool) {
-        {
-            let mut ports = self.inner.ports.lock();
-
-            let Some(port) = ports.get_mut(&port_id) else {
-                return;
-            };
-
-            if !edit(port) {
-                return;
-            }
-        }
-
-        self.notify(ClientEvent::PortUpdated(port_id));
-    }
-
     /// Write down what the mixer says reaches these ports, and tell every
     /// surface whose answer moved.
     ///
@@ -638,7 +621,7 @@ impl<'a> SharedState<'a> {
         }
 
         for port_id in moved {
-            self.notify_observers(ClientEvent::PortUpdated(port_id));
+            self.notify_observers(ClientEvent::PortCarriesChanged(port_id));
         }
     }
 

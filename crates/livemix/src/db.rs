@@ -645,7 +645,9 @@ impl Pending {
                 ClientEvent::HistoryChanged => (Key::History, Tense::Present),
                 ClientEvent::RecordingUpdated(id) => (Key::Recording(id), Tense::Present),
                 ClientEvent::RecordingRemoved(id) => (Key::Recording(id), Tense::Removed),
-                ClientEvent::GraphNodeUpdated(_)
+                ClientEvent::PortCarriesChanged(_)
+                | ClientEvent::BusCarriesChanged(_)
+                | ClientEvent::GraphNodeUpdated(_)
                 | ClientEvent::GraphNodeRemoved(_)
                 | ClientEvent::GraphPortUpdated(_)
                 | ClientEvent::GraphPortRemoved(_)
@@ -3444,6 +3446,77 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn carries_updates_reach_observers_without_owing_database_writes() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let shared = Shared::from_config(&db.load().await?)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        let port = state.add_port(Direction::Input, Kind::Stereo, true);
+        let bus = *state.buses().lock().keys().next().unwrap();
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+        let observer = shared.notify_client();
+
+        for carries in [
+            api::Carries {
+                audio: false,
+                events: false,
+            },
+            api::Carries {
+                audio: false,
+                events: true,
+            },
+            api::Carries {
+                audio: true,
+                events: true,
+            },
+        ] {
+            state.set_port_carries(&[(port, carries)]);
+            state.set_bus_carries(&[(bus, carries)]);
+            let mut port_told = false;
+            let mut bus_told = false;
+            while let Some((_, event)) = observer.next() {
+                match event {
+                    ClientEvent::PortCarriesChanged(id) => {
+                        assert_eq!(id, port);
+                        port_told = true;
+                    }
+                    ClientEvent::BusCarriesChanged(id) => {
+                        assert_eq!(id, bus);
+                        bus_told = true;
+                    }
+                    other => panic!("a transient finding emitted {other:?}"),
+                }
+            }
+            assert!(
+                port_told && bus_told,
+                "both websocket snapshots must be refreshed"
+            );
+            assert_eq!(state.ports().lock()[&port].carries, carries);
+            assert_eq!(state.buses().lock()[&bus].carries, carries);
+            assert!(
+                !db.drain(&client),
+                "a transient finding armed the database flush"
+            );
+            db.flush(&client).await?;
+            assert!(db.pending.lock().is_empty());
+        }
+
+        state.set_port_kind(port, Kind::Mono);
+        assert!(
+            db.drain(&client),
+            "a real configuration edit must still persist"
+        );
+        db.flush(&client).await?;
+        let loaded = db.load().await?;
+        assert_eq!(
+            loaded.ports.iter().find(|p| p.id == port).unwrap().kind,
+            Kind::Mono
+        );
         Ok(())
     }
 

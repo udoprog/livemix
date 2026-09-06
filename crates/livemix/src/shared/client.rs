@@ -61,11 +61,13 @@ pub enum ClientEvent {
         rate: Option<u32>,
     },
     PortUpdated(PortId),
+    PortCarriesChanged(PortId),
     PortConfigChanged(PortId, ConfigKey),
     PortConfigRemoved(PortId, ConfigKey),
     PortRemoved(PortId),
     PortsReordered,
     BusUpdated(BusId),
+    BusCarriesChanged(BusId),
     BusConfigChanged(BusId, ConfigKey),
     BusRemoved(BusId),
     BusesReordered,
@@ -635,8 +637,9 @@ mod tests {
         );
 
         assert!(
-            std::iter::from_fn(|| surface.next())
-                .any(|(_, event)| matches!(event, ClientEvent::BusUpdated(id) if id == bus_id)),
+            std::iter::from_fn(|| surface.next()).any(
+                |(_, event)| matches!(event, ClientEvent::BusCarriesChanged(id) if id == bus_id)
+            ),
             "the surface was not told what the bus carries"
         );
 

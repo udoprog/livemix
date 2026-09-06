@@ -253,7 +253,7 @@ impl<'a> SharedState<'a> {
         }
 
         for bus_id in moved {
-            self.notify_observers(ClientEvent::BusUpdated(bus_id));
+            self.notify_observers(ClientEvent::BusCarriesChanged(bus_id));
         }
     }
 
