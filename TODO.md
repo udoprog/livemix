@@ -221,11 +221,17 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
 
 ### A synthesizer in the chain
 
-**Queued, not dispatched. It goes behind the virtual instrument work**, because
-that work changes what feeds a chain and where a strike lives, and a synth built
-against the old shape would be built twice. Asked for by the user 2026-09-06,
-who left the architecture to the implementing agent and said to pick the
-recommended options.
+**Dispatched 2026-09-06 on `a-synth-in-the-chain`**, once the virtual instrument
+work landed (`1bcaa690`) - it goes behind that because that work changed what
+feeds a chain and where a strike lives, and a synth built against the old shape
+would have been built twice. Asked for by the user 2026-09-06, who left the
+architecture to the implementing agent and said to pick the recommended options.
+
+**`dsp::Source` is the hook it needs and it is already there.** `bb82db14` added
+it as `Nothing` or `Audio`, static per kind, and left the synth's shape as a
+variant to add: a synth puts out audio only where notes reach it, so its answer
+is conditional on the channel carrying events. Get that wrong and a strip with a
+synth on it greys its own fader.
 
 **What it is**: a builtin plugin that takes notes in and puts samples out,
 in-chain - multiple voices, a choice of generator, and the usual controls a
