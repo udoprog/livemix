@@ -2475,6 +2475,30 @@ written, from a worktree as from the checkout.
 The cli crate's binary is **`livemixctl`**, not `livemix-cli` — the name to
 check for if you are confirming an install landed.
 
+## A bus is not a signal kind
+
+**`BusData::signal` is a default, not a gate.** Settled 2026-09-06, when a bus
+was taught to carry audio and MIDI at once. What a bus *may* carry is
+`BusData::carries` - a `Carries { audio, events }` recomputed on the control
+plane by `Processor::refresh_feeds` from what actually reaches the bus: the
+enabled input links' source formats, a lane, an armed recording, a plugin tap.
+`signal` answers only for a bus nothing reaches at all, and is otherwise what
+the bus was *made* as and a hint for the surface.
+
+**So do not read `signal` to decide what a pass should do.** `mix_buses` asks
+`carries.audio` and `merge_buses` asks `carries.events`, and a bus that carries
+both is visited by both. A bus that carries neither costs each pass what an idle
+bus always cost.
+
+**The two passes stay separate, and that is the user's instruction rather than
+an implementation detail**: a sampled audio sweep and a MIDI propagation are two
+distinct processing steps, and neither is to be forced into the other's shape.
+`BusData::mix` touches `scratch` and never `events`; `BusData::merge` touches
+`events` and never `scratch`; neither is reachable from the other. They are
+timed under their own names, which they were not until the same day - all three
+event phases had been logging under `deliver_direct`, so `timings` published
+their sum.
+
 ## The icons and flags are in the tree
 
 Everything livemix draws is in the tree and needs nothing fetched.

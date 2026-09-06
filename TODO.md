@@ -49,6 +49,25 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
+- [ ] **A bus merge allocates on the audio thread.** `entry(&mut bus.notes,
+  slot)` in `BusData::merge` grows the per-destination `Notes` list with
+  `Vec::resize_with` inside the cycle. **`AGENTS.md` bans this outright** and the
+  ban is not a style rule: a realtime thread that allocates can be made to wait
+  on a lock it never took. It is pre-existing and amortised - once per slot - but
+  **the bus change of 2026-09-06 makes many more buses reach it**, because a bus
+  now merges whenever a keyboard reaches it rather than only when it was made
+  MIDI. The fix is to provision in `attach_bus_output`, where the destination is
+  already known and the control plane is already doing the work. Found by the
+  worker that wrote the gate, reported rather than folded in.
+
+- [ ] **Removing an output port a bus was driving leaves the synth sounding.**
+  `remove_port` resets `BusOutputMix` and drops whatever notes that bus was
+  holding without releasing them. The input side does this properly - it defers
+  the releases through `midi_pending` - so the asymmetry is the tell, the same
+  shape as the input-port routing fault that `ca26d57d` closed. Pre-existing,
+  found 2026-09-06. A note left on with nothing on screen holding it is the
+  worst kind of stuck: there is no key to let go of.
+
 - [ ] **The plugin chain needs a floor.** Answered by the user 2026-09-06: a
   short panel should keep the rail and let the strip scroll, rather than the
   chain giving up its space until there is no drop target left. `fader-short.png`
@@ -223,6 +242,28 @@ or opens a group for it. An entry sits here only until it has been read.
 - **`SampleTarget` has chain variants now**, `ChainIn { host }` and
   `ChainOut { host }`, so a new exhaustive match over it has two more arms to
   answer for than it did before 2026-09-06.
+
+- **A mixed output port is n+1 PipeWire ports, not one port carrying both.**
+  Established 2026-09-06 while the bus was taught to carry both, and it is what
+  unblocks the output half. A single PipeWire port negotiates one `ENUM_FORMAT` -
+  `AUDIO`/`DSP` or `APPLICATION`/`CONTROL` in `format.rs::add_port_params` - so
+  one port genuinely cannot do both. **But a livemix port is already a list of
+  PipeWire ports** (`PortMapping::channels`), each with its own format, so
+  nothing in the format code has to bend. What is in the way instead is a
+  convention: **four sites decide a port is MIDI from channel 0 alone** -
+  `finish_output`, `Processor::tell`, `deliver_direct_events` and
+  `BusData::merge`. A mixed output wants them asking for *the* event channel
+  rather than *the first* channel, which suggests an
+  `OutputPort::event_channel() -> Option<usize>` and an audio-channels-then-MIDI
+  layout.
+
+- **A held note whose channel stops carrying events is dropped rather than
+  finished.** `BusData::sounding` brings a bus back for one more merge so a
+  destination that stops being fed still gets its note-offs - but it is not
+  raised where the channel stopped carrying events or stopped being ready. There
+  is nowhere to send a release in that state, which is the argument for leaving
+  it; it is recorded because "dropped" and "finished" are different and only one
+  of them leaves a quiet synth.
 
 - **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
   next pass does not have to rediscover its own edges. The pass covered the MIDI
