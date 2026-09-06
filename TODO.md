@@ -8,8 +8,9 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** explicit MIDI panic delivery under output
-  backpressure. Solo redesign is waiting for clarification: the user now wants a
+- **channel_backend — priority 1:** make panic reach internal synths.
+  Solo redesign is waiting for
+  clarification: the user now wants a
   separate bus summing soloed signals, with normal internal processing retained
   and normal external playback suppressed. Path-gating implementation is paused;
   confirm mode replacement, monitor fallback and external MIDI behavior first.
@@ -17,7 +18,7 @@ backlog. Current batches (each agent works in its own worktree):
 - **channel_contract — priority 1:** atomic disk-lane claim regression.
   Note undo based on actual changes and deterministic
   failure coverage is drafted but awaiting the partial-batch policy below.
-- **channel_surface — priority 2:** fix DCA readout/color/narrow assignment rows
+- **channel_surface — priority 2:** fix DCA color/narrow assignment rows
   and add control-surface help.
   Use separate commits and browser regressions for behavior changes.
 
@@ -57,10 +58,6 @@ its partial-batch handling is not complete.
   release retry is fixed, but removal currently destroys the output before
   another cycle can deliver its offs. This needs bridge lifetime/ordering work
   on both platforms; never pay the debt to a replacement port.
-- [ ] **Explicit MIDI panic can still lose messages to backpressure.**
-  `panic_into` pushes 64 messages once and ignores rejection; the trigger is
-  consumed even if an output is full. Ordinary route-release retries do not
-  cover this separate path. Require a partly full output regression.
 - [ ] **Make explicit MIDI panic reach internal synths.** The current panic
   sends controllers to external MIDI outputs and clears trackers, but does not
   inject those messages into bus synths. Keep this separate from output retry.
@@ -138,8 +135,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
   word as a class use; tooltip “click to cycle” keeps unwritten `.cycle` alive.
   Check `.midi-filter` and `.card` too. Require class context, not a token
   appearing in arbitrary user-facing text.
-- [ ] **Replace the idle MIDI readout on MIDI-only DCAs.** Such a DCA renders
-  `MidiReadout`, but its `SampleSource::None` can only report idle.
 - [ ] **Keep a narrow DCA assignment row on one line where it fits.**
   `EntityTable` stacks a short token and unlink icon; a scoped opt-out needs
   a class prop.

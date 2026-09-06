@@ -305,6 +305,13 @@ events after its last advertised MIDI source and audio tail disappear, so pendin
 releases keep that merge reachable and rearm the tail when a fresh batch arrives.
 An unmerged bus must clear its events each cycle or stale offs rearm it forever.
 
+Explicit MIDI panic is different from route cleanup: it deliberately stops all
+channels. Each existing output retains its place in the 64-message burst until
+admitted, and repeated presses coalesce while that burst is pending. Carried
+messages precede the burst and newer admitted strikes follow it. A stalled
+endpoint keeps its pending panic; a removed or recreated endpoint does not,
+even if it reuses the same strip or transport slot.
+
 ### DCAs
 
 A DCA is a fader carrying no signal, only the strips assigned to it: its gain
