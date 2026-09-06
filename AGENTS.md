@@ -2531,6 +2531,27 @@ variants somebody remembered to list.** So when you add a `WindowKind` variant
 that carries anything, add it to that test in the same commit - the test is not
 exhaustive by construction and the compiler will not tell you.
 
+## A reading you can type into
+
+**Clicking away takes the value; Escape puts it back.** Settled by the user
+2026-09-06. A field that can be read commits on blur, and only text the
+parameter cannot read at all is restored — because setting three parameters in a
+row is an ordinary gesture and silently dropping a number you typed correctly,
+because you moved on to the next control, is losing your work with nothing on
+screen to say so. Escape is the explicit no, and it always discards.
+
+**Out of range clamps rather than refuses.** A drag past the travel, `End`, a
+wheel into the stop and a typed number all land on the end. Making the one
+gesture that can express `99` the only one that refuses would be the odd thing
+out. *Invalid* is reserved for text the parameter does not read as at all.
+
+**`ValueField` is the house component for this**, and a reading owns its own
+presses: since the field opens on the number, a double-click there no longer
+resets a plugin parameter — the slider and the parameter's name still do, and
+tests hold them. On a mixer strip the gain readout is the exception: a single
+press there already snaps to unity, so typing opens on a **double**-click
+instead, which the user chose knowingly.
+
 ## What a port's dialog may honestly offer
 
 **A port is a strip, a signal and a place in the graph, and the dialog has to

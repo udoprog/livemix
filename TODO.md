@@ -98,6 +98,35 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
+- [ ] **A MIDI strip loses its fader and keeps everything that acts** - *in
+  flight*. Decided by the user 2026-09-06: the fader goes, because there are no
+  samples to scale and a control that cannot act is a lie on the surface; **mute
+  and solo stay** and are the point of the strip's switches; **DCA membership
+  stays**, because a DCA also carries mute and solo and grouping those across
+  MIDI strips is worth having even though its fader half does not apply. Note
+  `let switches = look.fader.filter(|_| !look.midi)` throws the switches away
+  with the fader, which is now exactly wrong.
+
+  **The user's expectation, to be verified rather than assumed**: soloing a MIDI
+  strip carries the cue through to external MIDI outputs, silencing the others
+  the way it does for audio. Solo is applied in the audio pass; whether the event
+  pass honours it is unestablished, and if it does not that is server-side work
+  of its own rather than part of this.
+
+- [ ] **A fader's gain readout takes a typed value on a double-click** - *in
+  flight*. Decided 2026-09-06 with the wrinkle accepted knowingly: a single press
+  already snaps to unity, so typing gets the double-click, even though
+  double-click means *reset* elsewhere on a slider - the fader has no reset
+  gesture of its own to clash with. The likely fault is the click that fires
+  before the double: snapping to unity and *then* opening a field would leave
+  `0.0 dB` over a fader nobody meant to move.
+
+- [ ] **Pin the reset gestures that survived** - *in flight, with the item
+  above*. Double-clicking a plugin's value number stopped resetting it on
+  2026-09-06 because the field opens there; the slider and the parameter's name
+  still reset and **nothing tests either**. The user confirmed the loss is fine;
+  the guard is what stops the next change to that row taking the last one away.
+
 - [ ] **A bus merge allocates on the audio thread.** `entry(&mut bus.notes,
   slot)` in `BusData::merge` grows the per-destination `Notes` list with
   `Vec::resize_with` inside the cycle. **`AGENTS.md` bans this outright** and the
@@ -559,12 +588,6 @@ work under it means anything.
   serve every lane on the target. Both say so in their own doc comments, but the
   surface still offers a tap-point picker on a MIDI lane. **Hide it there, or
   leave a setting that means nothing?**
-
-- **A MIDI lane's fader means nothing** for the same reason; only its mute and
-  its solo act. Scaling velocity would be the way to make it mean something, but
-  that changes what was played rather than how loudly it is heard, so it was not
-  done. **Leave the fader inert, scale velocity, or take the fader off a MIDI
-  lane?**
 
 - **A MIDI lane still provisions its audio rings**, about 384 KB apiece and never
   written. Harmless, and it keeps `Formats` uniform so flipping a lane's signal
