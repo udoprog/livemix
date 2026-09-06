@@ -98,6 +98,21 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
+- [ ] **The unity snap is immediate again, and typing moves to a right-click** -
+  *in flight*. Decided by the user 2026-09-06 after the double-click door landed:
+  *reset to unity being snappy is critical.* A double-click always fires a single
+  click first and nothing says whether a second is coming, so the door cost a
+  400 ms hold on the snap - which is the wrong trade on a desk. The field, its
+  parsing, its clamping and its Escape all stay; only the door changes, to a
+  context menu on a right-click of the readout. **The plugin panel is untouched**:
+  a single click opens the field there because nothing competes for that press.
+
+  Two things to watch. The readout sits inside the strip's own context menu, so
+  the press has to stop propagating or both menus open. And the tests written for
+  the double-click are testing a gesture that is gone - **re-pointed, not
+  deleted**, keeping every claim they made, plus the two new ones: the snap is
+  immediate, and a right-click opens the readout's menu rather than the strip's.
+
 - [ ] **Publish `Carries` to the browser and teach `Auto` to read it.** The
   answer to whether `MidiMeter` is superfluous, and it is the opposite of what
   was expected: **the setting is load-bearing right now, and today's bus work is

@@ -2633,9 +2633,17 @@ out. *Invalid* is reserved for text the parameter does not read as at all.
 **`ValueField` is the house component for this**, and a reading owns its own
 presses: since the field opens on the number, a double-click there no longer
 resets a plugin parameter — the slider and the parameter's name still do, and
-tests hold them. On a mixer strip the gain readout is the exception: a single
-press there already snaps to unity, so typing opens on a **double**-click
-instead, which the user chose knowingly.
+tests hold them.
+
+**On a mixer strip the door is a right-click, and the reason is worth keeping.**
+A single press on the gain readout snaps the fader to unity, so typing cannot
+have it. A double-click was tried and withdrawn on 2026-09-06: a double-click
+always fires a single click first and nothing at that moment says whether a
+second is coming, so the only way to keep the fader still was to hold the snap
+back by 400 ms — and **the user's judgement is that snapping to unity has to be
+immediate**, which it now is. Typing opens from a context menu on the readout
+instead. The plugin panel keeps its single click, because nothing there competes
+for the press.
 
 ## What a port's dialog may honestly offer
 
