@@ -1051,7 +1051,8 @@ impl<'a> SharedState<'a> {
 
     /// Add a persistent link between a livemix port and an external port.
     pub(crate) fn add_graph_link(&self, port: PortId, channel: u32, rule: Rule) {
-        let direction = {
+        let id = GraphLinkId::random();
+        {
             let ports = self.inner.ports.lock();
 
             let Some(p) = ports.get(&port) else {
@@ -1062,46 +1063,59 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
-            p.direction
-        };
-
-        let id = GraphLinkId::random();
-
-        self.inner.graph_links.lock().insert(
-            id,
-            GraphLink {
-                port,
-                channel,
-                direction,
-                rule,
-                enabled: true,
-            },
-        );
+            self.inner.graph_links.lock().insert(
+                id,
+                GraphLink {
+                    port,
+                    channel,
+                    direction: p.direction,
+                    rule,
+                    enabled: true,
+                },
+            );
+        }
 
         self.notify_created(ClientEvent::GraphLinkUpdated(port, id));
     }
 
     /// Remove a persistent graph link.
     pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
-        let Some(gl) = self.inner.graph_links.lock().remove(&id) else {
-            return;
-        };
+        self.remove_graph_link_with(id, || {});
+    }
 
+    // The callback lets the concurrency guard pause at the actual mutation,
+    // before retiring its source, without a global test hook or timed race.
+    pub(super) fn remove_graph_link_with(&self, id: GraphLinkId, changed: impl FnOnce()) {
+        let gl = {
+            let ports = self.inner.ports.lock();
+            let mut links = self.inner.graph_links.lock();
+            let Some(gl) = links.remove(&id) else {
+                return;
+            };
+            changed();
+            self.discard_unrouted_virtual_inject(&ports, &links);
+            gl
+        };
         self.notify(ClientEvent::GraphLinkRemoved(gl.port, id));
     }
 
     /// Change what a persistent graph link is looking for.
     pub(crate) fn set_graph_link_rule(&self, id: GraphLinkId, rule: Rule) {
         let moved = {
+            let ports = self.inner.ports.lock();
             let mut graph_links = self.inner.graph_links.lock();
 
-            if let Some(gl) = graph_links.get_mut(&id) {
+            let moved = if let Some(gl) = graph_links.get_mut(&id) {
                 let changed = gl.rule != rule;
                 gl.rule = rule;
                 changed.then_some(gl.port)
             } else {
                 None
+            };
+            if moved.is_some() {
+                self.discard_unrouted_virtual_inject(&ports, &graph_links);
             }
+            moved
         };
 
         if let Some(port) = moved {
@@ -1121,15 +1135,20 @@ impl<'a> SharedState<'a> {
     /// Enable or disable a persistent graph link.
     pub(crate) fn set_graph_link_enabled(&self, id: GraphLinkId, enabled: bool) {
         let moved = {
+            let ports = self.inner.ports.lock();
             let mut graph_links = self.inner.graph_links.lock();
 
-            if let Some(gl) = graph_links.get_mut(&id) {
+            let moved = if let Some(gl) = graph_links.get_mut(&id) {
                 let changed = gl.enabled != enabled;
                 gl.enabled = enabled;
                 changed.then_some(gl.port)
             } else {
                 None
+            };
+            if moved.is_some() {
+                self.discard_unrouted_virtual_inject(&ports, &graph_links);
             }
+            moved
         };
 
         if let Some(port) = moved {

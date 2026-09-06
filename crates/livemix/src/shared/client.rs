@@ -94,6 +94,7 @@ pub enum ClientEvent {
     GraphNodeRemoved(GlobalId),
     GraphPortUpdated(api::GraphPort),
     GraphPortRemoved(GlobalId),
+    VirtualInstrumentReady,
     ForeignLinksChanged,
     SharedDevicesChanged,
     PluginsChanged(ChainHost),

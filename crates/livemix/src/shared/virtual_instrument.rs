@@ -22,11 +22,13 @@
 //! reading end can go without the device going with it. See
 //! [`SharedState::virtual_note`].
 
+use std::collections::HashMap;
+
 use api::{ConfigField, ConfigKey, Direction, GraphNode, GraphPort, Props, Value, ValueExt};
 
 use crate::network::{Messages, Receiver, Sender};
 
-use super::{ClientEvent, SharedState};
+use super::{ClientEvent, GraphLink, Port, SharedState};
 
 /// How many struck notes may be waiting for a cycle before one is dropped. A
 /// cycle at a normal quantum is long past any chord a hand can play.
@@ -49,6 +51,36 @@ pub(crate) const NAME: &str = "Virtual Instrument";
 pub(crate) struct Inject {
     sender: Option<Sender>,
     receiver: Option<Receiver>,
+    generation: u64,
+}
+
+impl Inject {
+    fn retire(&mut self) {
+        self.sender = None;
+        self.receiver = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+}
+
+fn has_destination(
+    ports: &HashMap<api::PortId, Port>,
+    links: &HashMap<api::GraphLinkId, GraphLink>,
+) -> bool {
+    if ports.is_empty() || links.is_empty() {
+        return false;
+    }
+    let (node, source) = published();
+    let matched = source.matched(&node);
+    links.values().any(|link| {
+        link.enabled
+            && link.direction == Direction::Input
+            && ports.get(&link.port).is_some_and(|port| {
+                port.direction == Direction::Input
+                    && port.midi_enabled
+                    && link.channel as usize == port.kind.channels()
+            })
+            && link.rule.is_match(&matched)
+    })
 }
 
 /// The node and the port the instrument is published as.
@@ -107,8 +139,7 @@ impl SharedState<'_> {
             return;
         }
 
-        *self.inner_virtual_inject().lock() = Inject::default();
-
+        self.inner_virtual_inject().lock().retire();
         desk.remove_graph_port(api::VIRTUAL_INSTRUMENT_PORT);
         desk.remove_graph_node(api::VIRTUAL_INSTRUMENT_NODE);
     }
@@ -186,15 +217,28 @@ impl SharedState<'_> {
     /// One strike, as the keyboard said it: a note on at `velocity`, or a note
     /// off where the velocity is zero, as MIDI 1.0 bytes.
     ///
-    /// The queue is made here rather than with the device, and made again
-    /// whenever the standing one cannot be reached - a reading end the backend
-    /// has taken and since dropped. Either way the event that follows is what
-    /// asks the backend to come back for it, so a queue is never written into
-    /// with nobody holding the other end.
+    /// An unrouted device has nowhere to put a strike, even if no graph cycle
+    /// will run to discard it. Availability comes from the authoritative rules,
+    /// not the backend's later reconciliation: the first click immediately after
+    /// routing is already legitimate. Hold the model before the queue so an
+    /// unrouting cannot invalidate it between the decision and the write.
     pub(crate) fn virtual_note(&self, note: u8, velocity: u8) {
+        self.virtual_note_with(note, velocity, || {}, || {});
+    }
+
+    // Controlled interleavings for the lifecycle guards, without global hooks.
+    fn virtual_note_with(
+        &self,
+        note: u8,
+        velocity: u8,
+        admitted: impl FnOnce(),
+        queued: impl FnOnce(),
+    ) {
+        let generation = self.inner_virtual_inject().lock().generation;
         if !self.virtual_instrument_enabled() {
             return;
         }
+        admitted();
 
         let note = note.min(127);
         let velocity = velocity.min(127);
@@ -205,32 +249,57 @@ impl SharedState<'_> {
         };
 
         let created = {
+            let ports = self.ports().lock();
+            let links = self.graph_links().lock();
             let mut inject = self.inner_virtual_inject().lock();
 
-            if inject.sender.as_ref().is_some_and(Sender::has_reader) {
+            // Reusing the graph ID after off/on does not readmit a strike
+            // which entered under the previous source lifecycle.
+            if inject.generation != generation {
+                return;
+            }
+            if !has_destination(&ports, &links) {
+                inject.retire();
+                return;
+            }
+
+            let created = if inject.sender.as_ref().is_some_and(Sender::has_reader) {
                 false
             } else {
                 let (sender, receiver) = Messages::with_bytes(INJECT_BYTES);
                 inject.sender = Some(sender);
                 inject.receiver = Some(receiver);
                 true
+            };
+
+            if let Some(sender) = inject.sender.as_mut() {
+                sender.send(&bytes);
             }
+            created
         };
 
-        if let Some(sender) = self.inner_virtual_inject().lock().sender.as_mut() {
-            sender.send(&bytes);
-        }
-
+        queued();
         if created {
-            // The audio backend wires the queue when it looks at the device again.
-            self.as_desk()
-                .notify(ClientEvent::GraphPortUpdated(published().1));
+            self.as_desk().notify(ClientEvent::VirtualInstrumentReady);
         }
     }
 
     /// Take the reading end of the strike queue, for the cycle to drain.
     pub(crate) fn take_virtual_inject(&self) -> Option<Receiver> {
         self.inner_virtual_inject().lock().receiver.take()
+    }
+
+    /// Unrouting and rerouting can happen before any click or cycle. Finish the
+    /// old queue at the mutation boundary, otherwise its parked notes become
+    /// the new route's first delivery. Another valid destination keeps it alive.
+    pub(crate) fn discard_unrouted_virtual_inject(
+        &self,
+        ports: &parking_lot::MutexGuard<'_, HashMap<api::PortId, Port>>,
+        links: &parking_lot::MutexGuard<'_, HashMap<api::GraphLinkId, GraphLink>>,
+    ) {
+        if !has_destination(ports, links) {
+            self.inner_virtual_inject().lock().retire();
+        }
     }
 }
 
@@ -246,16 +315,165 @@ mod tests {
         Shared::from_config(&config).unwrap()
     }
 
+    fn routed_desk() -> Shared {
+        let shared = desk();
+        let state = shared.shared();
+        let port = api::PortId::new(1);
+        state.add_port_with_id(port, api::Direction::Input, true);
+        state.add_graph_link(port, 0, super::rule());
+        shared
+    }
+
+    #[test]
+    fn a_concurrent_new_route_cannot_hide_the_last_routes_removal() {
+        let shared = routed_desk();
+        let state = shared.shared();
+        state.set_virtual_instrument(true);
+        state.virtual_note(60, 96);
+        let old = state.take_virtual_inject().expect("claimed source");
+        let link = *state.graph_links().lock().keys().next().expect("route");
+        let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let (adding_tx, adding_rx) = std::sync::mpsc::channel();
+
+        std::thread::scope(|scope| {
+            let removing = scope.spawn(|| {
+                shared.shared().remove_graph_link_with(link, move || {
+                    paused_tx.send(()).expect("announce actual removal");
+                    resume_rx.recv().expect("resume retirement");
+                });
+            });
+            paused_rx
+                .recv()
+                .expect("removal reached its mutation boundary");
+            let ports_held = state.ports().try_lock().is_none();
+            let links_held = state.graph_links().try_lock().is_none();
+            let writer_before_retirement = old.has_writer();
+            let adding = scope.spawn(|| {
+                adding_tx.send(()).expect("announce concurrent add");
+                shared
+                    .shared()
+                    .add_graph_link(api::PortId::new(1), 0, super::rule());
+            });
+            adding_rx.recv().expect("concurrent add started");
+            resume_tx
+                .send(())
+                .expect("retire before releasing model locks");
+            removing.join().expect("removing client");
+            adding.join().expect("adding client");
+            assert!(
+                ports_held && links_held,
+                "the empty-route transition was observable"
+            );
+            assert!(writer_before_retirement);
+        });
+
+        assert!(!old.has_writer(), "a new route rescued the retired source");
+        assert_eq!(state.graph_links().lock().len(), 1);
+        state.virtual_note(64, 80);
+        let mut fresh = state.take_virtual_inject().expect("new route's source");
+        let mut heard = Vec::new();
+        fresh.drain(&mut |bytes| heard.push(bytes.to_vec()));
+        assert_eq!(heard, [vec![0x90, 64, 80]]);
+    }
+
+    #[test]
+    fn disabling_between_admission_and_publication_cannot_revive_the_instrument() {
+        for after_queue in [false, true] {
+            let shared = routed_desk();
+            let state = shared.shared();
+            state.set_virtual_instrument(true);
+            let client = shared.notify_client();
+            let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+            let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+
+            std::thread::scope(|scope| {
+                let playing = scope.spawn(|| {
+                    let pause = move || {
+                        paused_tx.send(()).expect("pause admitted strike");
+                        resume_rx.recv().expect("resume after disabling");
+                    };
+                    if after_queue {
+                        shared.shared().virtual_note_with(60, 96, || {}, pause);
+                    } else {
+                        shared.shared().virtual_note_with(60, 96, pause, || {});
+                    }
+                });
+                paused_rx.recv().expect("strike reached controlled seam");
+                state.set_virtual_instrument(false);
+                resume_tx.send(()).expect("release admitted strike");
+                playing.join().expect("playing client");
+            });
+
+            assert!(!state.virtual_instrument_enabled());
+            assert!(state.graph_ports().lock().is_empty());
+            assert!(
+                state.take_virtual_inject().is_none(),
+                "disabled device minted a queue"
+            );
+            let mut ready = false;
+            while let Some((_, event)) = client.next() {
+                assert!(
+                    !matches!(event, ClientEvent::GraphPortUpdated(_)),
+                    "a delayed strike republished a disabled graph port"
+                );
+                ready |= matches!(event, ClientEvent::VirtualInstrumentReady);
+            }
+            assert_eq!(ready, after_queue, "only a completed enqueue needs a wake");
+        }
+    }
+
+    #[test]
+    fn restoring_a_retired_source_does_not_readmit_an_earlier_strike() {
+        for device in [false, true] {
+            let shared = routed_desk();
+            let state = shared.shared();
+            state.set_virtual_instrument(true);
+            let link = *state.graph_links().lock().keys().next().expect("route");
+            let client = shared.notify_client();
+            let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+            let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+            std::thread::scope(|scope| {
+                let playing = scope.spawn(|| {
+                    shared.shared().virtual_note_with(
+                        60,
+                        96,
+                        move || {
+                            paused_tx.send(()).expect("admitted old strike");
+                            resume_rx.recv().expect("resume into restored source");
+                        },
+                        || {},
+                    );
+                });
+                paused_rx.recv().expect("old admission");
+                if device {
+                    state.set_virtual_instrument(false);
+                    state.set_virtual_instrument(true);
+                } else {
+                    state.remove_graph_link(link);
+                    state.add_graph_link(api::PortId::new(1), 0, super::rule());
+                }
+                while client.next().is_some() {}
+                resume_tx.send(()).expect("restore complete");
+                playing.join().expect("playing client");
+            });
+            assert!(state.take_virtual_inject().is_none());
+            assert!(!told_about_the_device(&client));
+            state.virtual_note(64, 80);
+            let mut fresh = state.take_virtual_inject().expect("fresh source");
+            let mut heard = Vec::new();
+            fresh.drain(&mut |bytes| heard.push(bytes.to_vec()));
+            assert_eq!(heard, [vec![0x90, 64, 80]]);
+        }
+    }
+
     /// Whether a client was told to look at the instrument's graph port again,
     /// draining whatever else it was told at the same time.
     fn told_about_the_device(client: &SharedClient) -> bool {
         let mut told = false;
 
         while let Some((_, event)) = client.next() {
-            told |= matches!(
-                event,
-                ClientEvent::GraphPortUpdated(port) if port.id == api::VIRTUAL_INSTRUMENT_PORT
-            );
+            told |= matches!(event, ClientEvent::VirtualInstrumentReady);
         }
 
         told
@@ -356,7 +574,7 @@ mod tests {
     /// **Disabling takes the device off the graph and drops the queue.**
     #[test]
     fn disabling_retires_the_device_and_the_queue() {
-        let shared = desk();
+        let shared = routed_desk();
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
@@ -566,7 +784,7 @@ mod tests {
     /// nobody reads.
     #[test]
     fn the_strike_that_makes_the_queue_says_so() {
-        let shared = desk();
+        let shared = routed_desk();
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
@@ -605,7 +823,7 @@ mod tests {
     /// handed out the only reading end there was.
     #[test]
     fn a_strike_makes_the_queue_again_once_its_reader_has_gone() {
-        let shared = desk();
+        let shared = routed_desk();
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
@@ -638,7 +856,7 @@ mod tests {
     /// strike would say so.
     #[test]
     fn a_queue_does_not_outlive_the_device() {
-        let shared = desk();
+        let shared = routed_desk();
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
@@ -664,7 +882,7 @@ mod tests {
 
     #[test]
     fn a_strike_becomes_midi_1_0_bytes() {
-        let shared = desk();
+        let shared = routed_desk();
         let state = shared.shared();
 
         state.set_virtual_instrument(true);

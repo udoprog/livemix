@@ -119,9 +119,13 @@ impl Bridge {
         } else {
             client.shared().take_virtual_inject()
         };
+        let retired = self
+            .inject
+            .as_ref()
+            .is_some_and(|inject| !inject.source.has_writer());
 
         if let Some(inject) = self.inject.as_mut() {
-            let keep = if replacement.is_some() {
+            let keep = if replacement.is_some() || retired {
                 Vec::new()
             } else {
                 struck.clone()
@@ -138,9 +142,12 @@ impl Bridge {
             }
         }
 
-        if struck.is_empty() {
+        if struck.is_empty() || retired {
             self.inject = None;
-        } else if let Some(rx) = replacement {
+        }
+        if !struck.is_empty()
+            && let Some(rx) = replacement
+        {
             self.inject = Some(crate::mixer::Injection::new(struck, rx));
         }
     }
@@ -295,6 +302,297 @@ mod tests {
     use super::super::graph::DesiredLink;
     use super::{take_instrument_wire, wanted_wires};
 
+    struct InstrumentRig {
+        shared: crate::shared::Shared,
+        client: crate::shared::SharedClient,
+        bridge: super::super::bridge::Bridge,
+        rig: crate::mixer::testing::Rig,
+        ports: Vec<ApiPortId>,
+    }
+
+    impl InstrumentRig {
+        fn new() -> Self {
+            let shared =
+                crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+            let client = shared.notify_client();
+            shared.shared().set_virtual_instrument(true);
+            let rig = crate::mixer::testing::Rig::builder()
+                .duration(64)
+                .mixed_input(api::Kind::Stereo)
+                .mixed_input(api::Kind::Stereo)
+                .midi_output()
+                .midi_output()
+                .direct(0, 0)
+                .direct(1, 1)
+                .build();
+            let ports = rig
+                .mixer
+                .inputs
+                .iter()
+                .filter(|input| input.id != ApiPortId::EMPTY)
+                .map(|input| input.id)
+                .collect();
+            Self {
+                shared,
+                client,
+                rig,
+                ports,
+                bridge: super::super::bridge::Bridge::new(
+                    std::sync::Arc::new(crate::network::Engine::default()),
+                    None,
+                ),
+            }
+        }
+
+        fn add_ports(&self) {
+            let state = self.shared.shared();
+            for &port in &self.ports {
+                state.add_port_with_id(port, Direction::Input, true);
+                state.set_port_kind(port, api::Kind::Stereo);
+            }
+        }
+
+        fn route(&self, index: usize) -> api::GraphLinkId {
+            let state = self.shared.shared();
+            let port = self.ports[index];
+            let width = state.ports().lock()[&port].kind.channels() as u32;
+            state.add_graph_link(port, width, crate::shared::virtual_instrument::rule());
+            *state
+                .graph_links()
+                .lock()
+                .iter()
+                .find(|(_, link)| link.port == port)
+                .expect("route")
+                .0
+        }
+
+        fn reconcile(&mut self) {
+            let state = self.shared.shared();
+            self.bridge.to_port.clear();
+            for (slot, input) in self.rig.mixer.inputs.iter().enumerate() {
+                if !state.ports().lock().contains_key(&input.id) {
+                    continue;
+                }
+                self.bridge.to_port.insert(
+                    input.id,
+                    super::super::bridge::PortMapping {
+                        direction: client::Direction::Input,
+                        channels: (slot..slot + input.channels.len())
+                            .map(|channel| client::PortId::new(channel as u32))
+                            .collect(),
+                        audio_channels: input.audio_channels(),
+                        device: None,
+                        slot,
+                    },
+                );
+            }
+            self.bridge.graph.desired = state
+                .graph_links()
+                .lock()
+                .iter()
+                .map(|(&id, link)| {
+                    (
+                        id,
+                        DesiredLink {
+                            port: link.port,
+                            channel: link.channel,
+                            direction: link.direction,
+                            rule: link.rule.clone(),
+                            enabled: link.enabled,
+                        },
+                    )
+                })
+                .collect();
+            self.bridge.feeds_dirty = true;
+            self.bridge
+                .reconcile_feeds(&self.client, &mut self.rig.mixer);
+        }
+
+        fn cycle(&mut self) {
+            self.rig.exchange_injection(&mut self.bridge.inject);
+            self.rig.cycle().expect("instrument cycle");
+            self.rig.exchange_injection(&mut self.bridge.inject);
+        }
+    }
+
+    #[test]
+    fn unrouted_clicks_need_no_cycles_and_cannot_poison_the_first_routed_strike() {
+        let mut desk = InstrumentRig::new();
+        // No shared ports, peer, bridge reconciliation or graph cycles exist.
+        for _ in 0..4096 {
+            desk.shared.shared().virtual_note(60, 96);
+        }
+        desk.shared.shared().virtual_note(60, 0);
+        assert!(desk.shared.shared().take_virtual_inject().is_none());
+        desk.add_ports();
+        desk.route(0);
+        // A click immediately after routing precedes the backend's first look.
+        desk.shared.shared().virtual_note(64, 80);
+        desk.reconcile();
+        desk.cycle();
+        assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 64, 80])]);
+        desk.cycle();
+        assert!(desk.rig.published_midi(0).is_empty());
+        desk.shared.shared().virtual_note(64, 0);
+        desk.cycle();
+        assert_eq!(desk.rig.published_midi(0), [(0, vec![0x80, 64, 0])]);
+    }
+
+    #[test]
+    fn removing_and_readding_the_last_rule_retires_pending_and_claimed_queues() {
+        for claimed in [false, true] {
+            let mut desk = InstrumentRig::new();
+            desk.add_ports();
+            let link = desk.route(0);
+            desk.shared.shared().virtual_note(60, 96);
+            if claimed {
+                desk.reconcile();
+                desk.cycle();
+                assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
+                desk.shared.shared().virtual_note(62, 96);
+            }
+            desk.shared.shared().remove_graph_link(link);
+            desk.route(0);
+            // Neither a click nor a cycle separates the two mutations.
+            desk.reconcile();
+            desk.cycle();
+            if claimed {
+                assert_eq!(desk.rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
+            } else {
+                assert!(desk.rig.published_midi(0).is_empty());
+            }
+            desk.shared.shared().virtual_note(64, 80);
+            desk.reconcile();
+            desk.cycle();
+            assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 64, 80])]);
+        }
+    }
+
+    #[test]
+    fn another_instrument_destination_keeps_the_queue_alive() {
+        let mut desk = InstrumentRig::new();
+        desk.add_ports();
+        let first = desk.route(0);
+        desk.route(1);
+        desk.shared.shared().virtual_note(60, 96);
+        desk.reconcile();
+        desk.cycle();
+        for output in 0..2 {
+            assert_eq!(desk.rig.published_midi(output), [(0, vec![0x90, 60, 96])]);
+        }
+        desk.shared.shared().virtual_note(62, 80);
+        desk.shared.shared().remove_graph_link(first);
+        desk.reconcile();
+        desk.cycle();
+        assert_eq!(desk.rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
+        assert_eq!(desk.rig.published_midi(1), [(0, vec![0x90, 62, 80])]);
+        desk.shared.shared().virtual_note(60, 0);
+        desk.shared.shared().virtual_note(62, 0);
+        desk.cycle();
+        assert!(desk.rig.published_midi(0).is_empty());
+        assert_eq!(
+            desk.rig.published_midi(1),
+            [(0, vec![0x80, 60, 0]), (0, vec![0x80, 62, 0]),]
+        );
+    }
+
+    #[test]
+    fn capability_and_rule_mutations_retire_an_unrouted_instrument_source() {
+        for mutation in 0..4 {
+            let mut desk = InstrumentRig::new();
+            desk.add_ports();
+            let link = desk.route(0);
+            let port = desk.ports[0];
+            desk.shared.shared().virtual_note(60, 96);
+            desk.reconcile();
+            desk.cycle();
+            desk.shared.shared().virtual_note(62, 80);
+            let state = desk.shared.shared();
+            match mutation {
+                0 => {
+                    state.set_graph_link_enabled(link, false);
+                    state.set_graph_link_enabled(link, true);
+                }
+                1 => {
+                    state.set_graph_link_rule(link, Rule::never());
+                    state.set_graph_link_rule(link, crate::shared::virtual_instrument::rule());
+                }
+                2 => {
+                    state.set_port_config(port, api::ConfigField::MidiEnabled.key(), false.into());
+                    state.set_port_config(port, api::ConfigField::MidiEnabled.key(), true.into());
+                }
+                _ => {
+                    state.remove_port(port);
+                    state.add_port_with_id(port, Direction::Input, true);
+                    state.set_port_kind(port, api::Kind::Stereo);
+                    desk.route(0);
+                }
+            }
+            desk.reconcile();
+            desk.cycle();
+            assert_eq!(desk.rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
+            desk.shared.shared().virtual_note(64, 96);
+            desk.reconcile();
+            desk.cycle();
+            assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 64, 96])]);
+        }
+    }
+
+    #[test]
+    fn moving_the_midi_suffix_keeps_a_legitimate_pending_strike() {
+        let mut desk = InstrumentRig::new();
+        desk.add_ports();
+        desk.route(0);
+        desk.shared.shared().virtual_note(60, 96);
+        desk.shared
+            .shared()
+            .set_port_kind(desk.ports[0], api::Kind::None);
+        desk.rig.resize_audio(0, api::Kind::None);
+        desk.reconcile();
+        desk.cycle();
+        assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
+        desk.shared.shared().virtual_note(60, 0);
+        desk.cycle();
+        assert_eq!(desk.rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
+    }
+
+    #[test]
+    fn a_virtual_rule_on_audio_or_a_disabled_midi_suffix_cannot_park_strikes() {
+        for midi_disabled in [false, true] {
+            let mut desk = InstrumentRig::new();
+            desk.add_ports();
+            let state = desk.shared.shared();
+            if midi_disabled {
+                desk.route(0);
+                state.set_port_config(
+                    desk.ports[0],
+                    api::ConfigField::MidiEnabled.key(),
+                    false.into(),
+                );
+            } else {
+                state.add_graph_link(desk.ports[0], 0, crate::shared::virtual_instrument::rule());
+            }
+            for _ in 0..4096 {
+                state.virtual_note(60, 96);
+            }
+            state.virtual_note(60, 0);
+            assert!(state.take_virtual_inject().is_none());
+            if midi_disabled {
+                state.set_port_config(
+                    desk.ports[0],
+                    api::ConfigField::MidiEnabled.key(),
+                    true.into(),
+                );
+            } else {
+                desk.route(0);
+            }
+            state.virtual_note(64, 80);
+            desk.reconcile();
+            desk.cycle();
+            assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 64, 80])]);
+        }
+    }
+
     #[test]
     fn a_virtual_connection_exists_before_a_queue_and_recovers_from_a_replaced_queue() {
         use super::super::bridge::{Bridge, PortMapping};
@@ -315,6 +613,9 @@ mod tests {
             .direct(0, 0)
             .build();
         let port = rig.mixer.inputs[0].id;
+        state.add_port_with_id(port, Direction::Input, true);
+        state.set_port_kind(port, Kind::Stereo);
+        state.add_graph_link(port, 2, crate::shared::virtual_instrument::rule());
         let mut bridge = Bridge::new(Arc::new(crate::network::Engine::default()), None);
         bridge.to_port.insert(
             port,

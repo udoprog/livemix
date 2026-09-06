@@ -431,6 +431,11 @@ impl<'a> SharedState<'a> {
             if !port.set_config(key, &value) {
                 return;
             }
+
+            if ConfigField::from_key(&key) == Some(ConfigField::MidiEnabled) {
+                let links = self.inner.graph_links.lock();
+                self.discard_unrouted_virtual_inject(&ports, &links);
+            }
         }
 
         self.inner
@@ -464,7 +469,7 @@ impl<'a> SharedState<'a> {
 
     /// Set a port's channel layout.
     pub(crate) fn set_port_kind(&self, port_id: PortId, kind: Kind) {
-        let old_width = {
+        let (moved, removed) = {
             let mut ports = self.inner.ports.lock();
             let Some(port) = ports.get_mut(&port_id) else {
                 return;
@@ -476,11 +481,7 @@ impl<'a> SharedState<'a> {
 
             let old_width = port.kind.channels();
             port.kind = kind;
-            old_width
-        };
-
-        let width = kind.channels();
-        let (moved, removed) = {
+            let width = kind.channels();
             let mut links = self.inner.graph_links.lock();
             let mut moved = Vec::new();
             let mut removed = Vec::new();
@@ -504,6 +505,7 @@ impl<'a> SharedState<'a> {
                 true
             });
 
+            self.discard_unrouted_virtual_inject(&ports, &links);
             (moved, removed)
         };
 
@@ -540,17 +542,6 @@ impl<'a> SharedState<'a> {
                 port.outputs.remove(&port_id);
             }
 
-            drop(ports);
-
-            self.forget_midi_source(port_id);
-            self.as_desk()
-                .remove_config(api::MidiWatch::key(api::MidiWatchTarget::Port {
-                    id: port_id,
-                }));
-
-            self.restate_arrangement(&ClientEvent::PortRemoved(port_id));
-            self.inner.notify(origin, ClientEvent::PortRemoved(port_id));
-
             let removed = {
                 let mut graph_links = self.inner.graph_links.lock();
                 let removed = graph_links
@@ -562,9 +553,19 @@ impl<'a> SharedState<'a> {
                 for id in &removed {
                     graph_links.remove(id);
                 }
-
+                self.discard_unrouted_virtual_inject(&ports, &graph_links);
                 removed
             };
+            drop(ports);
+
+            self.forget_midi_source(port_id);
+            self.as_desk()
+                .remove_config(api::MidiWatch::key(api::MidiWatchTarget::Port {
+                    id: port_id,
+                }));
+
+            self.restate_arrangement(&ClientEvent::PortRemoved(port_id));
+            self.inner.notify(origin, ClientEvent::PortRemoved(port_id));
 
             for id in removed {
                 self.notify_created(ClientEvent::GraphLinkRemoved(port_id, id));

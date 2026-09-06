@@ -809,7 +809,7 @@ async fn handler(
                         api::GraphLinkRemovedEvent { id },
                     ))?;
                 }
-                ClientEvent::GraphLinkReapplied(_) => {}
+                ClientEvent::GraphLinkReapplied(_) | ClientEvent::VirtualInstrumentReady => {}
                 ClientEvent::GraphNodeUpdated(node) => {
                     server.broadcast(api::StateEvent::GraphNodeUpdated(node))?;
                 }

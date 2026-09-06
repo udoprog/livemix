@@ -5987,6 +5987,9 @@ fn struck(notes: &[(u8, u8)]) -> (crate::shared::Shared, crate::network::Receive
     {
         let state = shared.shared();
         state.set_virtual_instrument(true);
+        let port = api::PortId::new(1);
+        state.add_port_with_id(port, Direction::Input, true);
+        state.add_graph_link(port, 0, crate::shared::virtual_instrument::rule());
 
         for &(note, velocity) in notes {
             state.virtual_note(note, velocity);

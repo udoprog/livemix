@@ -484,6 +484,9 @@ impl Bridge {
                 ClientEvent::GraphPortUpdated(port) => {
                     self.feeds_dirty |= carried(port.id);
                 }
+                ClientEvent::VirtualInstrumentReady => {
+                    self.feeds_dirty = true;
+                }
                 ClientEvent::GraphNodeRemoved(id) | ClientEvent::GraphPortRemoved(id) => {
                     if id == api::VIRTUAL_INSTRUMENT_NODE || id == api::VIRTUAL_INSTRUMENT_PORT {
                         self.drop_instrument(mixer);

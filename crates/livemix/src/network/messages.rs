@@ -169,6 +169,11 @@ pub(crate) struct Receiver {
 }
 
 impl Receiver {
+    /// Whether the producer still owns this source, independent of queued bytes.
+    pub(crate) fn has_writer(&self) -> bool {
+        Arc::strong_count(&self.inner) > 1
+    }
+
     /// Hand every message waiting to `sink`, oldest first.
     pub(crate) fn drain(&mut self, sink: &mut dyn FnMut(&[u8])) {
         loop {
