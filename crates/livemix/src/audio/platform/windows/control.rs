@@ -250,6 +250,14 @@ impl Control {
 
     /// Point each bound channel at the transport index now carrying it, and tell
     /// the mixer where every strip's channels are.
+    ///
+    /// **It settles what the formats it just wrote mean**, because this is the
+    /// one place a format moves outside a reconcile pass and nothing else would
+    /// ask until the next one. Only an *input* `set_format` refreshes on its
+    /// own, so a desk of nothing but output strips would otherwise leave the
+    /// answer unrecorded entirely. The caller hands it to the surface with
+    /// `audio::control::publish_carries`, which is the between-passes call
+    /// PipeWire makes after draining its stream.
     pub(super) fn rebind(
         &mut self,
         mixer: &mut Processor,
@@ -294,6 +302,8 @@ impl Control {
                 mixer.set_format(mapping.direction, index, Some(Format::Audio { rate }));
             }
         }
+
+        mixer.refresh_feeds();
     }
 }
 
@@ -563,6 +573,63 @@ pub(super) mod binding_tests {
             mixer.input_channels.get(PortIndex::new(3)),
             None,
             "an unpatched channel went on being fed"
+        );
+    }
+
+    /// **A rebind settles what the formats it just wrote mean.** It is the one
+    /// place a format moves outside a reconcile pass, and only an *input*
+    /// `set_format` works the answer out on its own, so a desk of nothing but
+    /// speakers had nothing written down for the surface to be told and the
+    /// answer waited for whatever came next.
+    #[test]
+    fn a_rebind_settles_what_an_output_strip_carries() {
+        use crate::mixer::{PortIndex, Processor};
+
+        use super::Binding;
+
+        let mut control = Control::default();
+        let port = ApiPortId::new(7);
+
+        control.to_port.insert(
+            port,
+            Mapping {
+                direction: Direction::Output,
+                slot: 0,
+                channels: vec![Vec::new()],
+            },
+        );
+
+        let mut mixer = Processor::new();
+
+        {
+            let data = crate::mixer::entry(&mut mixer.outputs, 0);
+            data.id = port;
+            data.channels.push(crate::mixer::PortChannel::default());
+        }
+
+        let bound = [(
+            Binding {
+                endpoint: "speakers".to_owned(),
+                endpoint_channel: 0,
+                port,
+                port_channel: 0,
+                direction: Direction::Output,
+            },
+            PortIndex::new(3),
+        )];
+
+        control.rebind(&mut mixer, 48_000, &bound);
+
+        assert_eq!(
+            mixer.port_carries_changed,
+            [(
+                port,
+                api::Carries {
+                    audio: true,
+                    events: false,
+                },
+            )],
+            "a rebind left what the strip carries for some later pass to notice"
         );
     }
 }

@@ -114,6 +114,8 @@ impl<'a> AudioBackend<'a> {
 
             control.rebind(&mut self.inner, endpoints.rate(), &bound);
 
+            shared_control::publish_carries(&mut self.inner, self.client);
+
             let mut handles = vec![self.shutdown.handle(), self.notify.handle()];
             handles.extend(endpoints.events());
 
