@@ -807,6 +807,13 @@ pub(crate) struct Inserts {
 }
 
 impl Inserts {
+    pub(crate) fn panic(&mut self) {
+        // A bypassed instrument can still hold voices and resume them later.
+        for slot in self.pre.slots.iter_mut().chain(&mut self.post.slots) {
+            slot.plugin.panic();
+        }
+    }
+
     /// Advance both chains.
     #[inline]
     pub(crate) fn advance(&mut self, ctx: &Ctx, cycle_nanos: u64, alpha: f32) {

@@ -630,6 +630,13 @@ impl Plugin for Synth {
         self.config.release_frames.max(1)
     }
 
+    fn panic(&mut self) {
+        // Unlike ordinary note-offs, emergency stop does not wait for the
+        // release envelope. Clearing the instrument's filter prevents its
+        // residual samples from sounding after every voice has stopped.
+        self.reset();
+    }
+
     fn reset(&mut self) {
         self.voices = [Voice::default(); param::MAX_VOICES];
         self.noise = Noise::new();

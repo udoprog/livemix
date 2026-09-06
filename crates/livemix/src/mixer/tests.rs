@@ -6696,6 +6696,248 @@ fn a_synthesizer_on_a_bus_turns_a_keyboard_into_audio() {
     );
 }
 
+#[test]
+fn a_panic_stops_internal_voices_even_when_the_bus_event_buffer_is_full() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .bus(Kind::Mono)
+        .mixed_output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+    rig.attach_builtin(
+        Target::Bus(0),
+        api::PluginKind::Synth,
+        encoded_settings(
+            api::PluginKind::Synth,
+            &[(dsp::synth::ATTACK, 0.0), (dsp::synth::RELEASE, 5000.0)],
+        ),
+        Vec::new(),
+    );
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("hold a voice");
+    assert!(peak(rig.published(0, 0)) > 0.0);
+    let clock: &[u8] = &[0xf8];
+    rig.feed_midi(0, &vec![(0, clock); super::events::EVENT_COUNT]);
+    rig.cycle()
+        .expect("full merge alongside the sustained voice");
+    assert_eq!(
+        rig.mixer.buses[0].events.iter().count(),
+        super::events::EVENT_COUNT
+    );
+    assert!(rig.mixer.buses[0].inserts.tail() > 0);
+    rig.mixer.arm_midi_panic();
+    rig.cycle().expect("stop without borrowing event capacity");
+    assert_eq!(peak(rig.published(0, 0)), 0.0);
+    assert_eq!(rig.mixer.buses[0].inserts.tail(), 0);
+    assert_eq!(
+        rig.mixer.buses[0].events.iter().count(),
+        super::events::EVENT_COUNT
+    );
+    assert!(
+        rig.mixer.buses[0]
+            .events
+            .iter()
+            .all(|event| event.data == clock)
+    );
+    let external = rig
+        .published_midi(0)
+        .iter()
+        .filter(|(_, bytes)| bytes.len() == 3)
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        external,
+        panic_messages(),
+        "internal panic duplicated external CCs"
+    );
+    rig.feed_midi(0, &[(0, &[0x90, 64, 100])]);
+    rig.cycle().expect("panic was a momentary command");
+    assert!(peak(rig.published(0, 0)) > 0.0);
+    assert_eq!(rig.published_midi(0), [(0, vec![0x90, 64, 100])]);
+}
+
+#[test]
+fn panic_stops_bypassed_voices_without_waiting_for_a_bus_cycle() {
+    let mut rig = instrument_bus(api::PluginKind::Synth, &[(dsp::synth::RELEASE, 100.0)]);
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("held voice");
+    assert!(peak(rig.published(0, 0)) > 0.0);
+    rig.feed_midi(0, &[]);
+    rig.set_attached_builtin_enabled(false);
+    for _ in 0..100 {
+        rig.cycle().expect("bypass settles while the voice is held");
+    }
+    rig.connected(0, false, false);
+    for _ in 0..4 {
+        rig.cycle()
+            .expect("source retires while the synth is bypassed");
+    }
+    assert!(!rig.mixer.buses[0].carries.events);
+    assert!(!rig.mixer.buses[0].carries.audio);
+    assert_eq!(rig.mixer.buses[0].tail, 0);
+    rig.mark_bus(0);
+    rig.cycle().expect("idle bus");
+    assert!(!rig.bus_walked(0));
+    rig.transport.set_triggered(false);
+    rig.mixer.arm_midi_panic();
+    rig.cycle().expect("no graph cycle is available");
+    rig.mixer.arm_midi_panic();
+    rig.set_attached_builtin_enabled(true);
+    rig.connected(0, false, true);
+    rig.transport.set_triggered(true);
+    for _ in 0..100 {
+        rig.cycle().expect("reenabled synth has no old voices");
+        assert_eq!(peak(rig.published(0, 0)), 0.0);
+    }
+    rig.feed_midi(0, &[(0, &[0x90, 67, 100])]);
+    rig.cycle().expect("new voice after reenable");
+    assert!(peak(rig.published(0, 0)) > 0.0);
+}
+
+#[test]
+fn a_strike_in_the_panic_cycle_keeps_its_bus_release_bookkeeping() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .bus(Kind::Mono)
+        .mixed_output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+    rig.attach_builtin(
+        Target::Bus(0),
+        api::PluginKind::Synth,
+        encoded_settings(api::PluginKind::Synth, &[(dsp::synth::RELEASE, 0.0)]),
+        Vec::new(),
+    );
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("old voice");
+    rig.transport.set_event_capacity(1, 0);
+    rig.mixer.arm_midi_panic();
+    rig.feed_midi(0, &[(0, &[0x90, 67, 100])]);
+    rig.cycle()
+        .expect("new strike in the first cycle after panic");
+    assert!(peak(rig.published(0, 0)) > 0.0);
+    rig.feed_midi(0, &[]);
+    rig.unroute(0, 0);
+    rig.cycle()
+        .expect("new strike is released on source retirement");
+    assert_eq!(rig.mixer.buses[0].inserts.tail(), 0);
+    for _ in 0..4 {
+        rig.cycle().expect("no newly stranded voice");
+        assert_eq!(peak(rig.published(0, 0)), 0.0);
+    }
+    rig.transport.set_event_capacity(1, 1);
+    let mut delivered = Vec::new();
+    for _ in 0..70 {
+        rig.cycle()
+            .expect("external panic and subsequent notes drain in order");
+        delivered.extend_from_slice(rig.published_midi(0));
+    }
+    let mut expected = panic_messages();
+    expected.extend([(0, vec![0x90, 67, 100]), (0, vec![0x80, 67, 0])]);
+    assert_eq!(delivered, expected);
+}
+
+#[test]
+fn panic_does_not_stop_or_rewind_bus_note_playback() {
+    let mut rig = instrument_bus(api::PluginKind::Synth, &[(dsp::synth::RELEASE, 5000.0)]);
+    let mut captured = rig.record_events(Target::Bus(0), Insertion::PreFader);
+    let mut source = rig.play_events(Target::Bus(0), Insertion::PreFader);
+    rig.set_transport(true, true);
+    assert!(source.write(0, MIDI_1_0, &[0x90, 60, 100]));
+    assert!(source.write(192, MIDI_1_0, &[0x90, 67, 100]));
+    rig.cycle().expect("first recorded note");
+    assert!(peak(rig.published(0, 0)) > 0.0);
+    let generation = rig.mixer.generation;
+    rig.mixer.arm_midi_panic();
+    for _ in 0..2 {
+        rig.cycle().expect("silence between notes after panic");
+        assert_eq!(peak(rig.published(0, 0)), 0.0);
+        assert!(
+            rig.mixer.buses[0].events.is_empty(),
+            "synthetic panic reached capture data"
+        );
+        assert!(rig.mixer.transport.playing);
+        assert!(rig.mixer.transport.recording);
+        assert_eq!(rig.mixer.generation, generation);
+    }
+    rig.cycle()
+        .expect("later note is still due at its original time");
+    assert!(peak(rig.published(0, 0)) > 0.0);
+    let mut recorded = Vec::new();
+    captured.drain(&mut recorded);
+    assert!(
+        recorded.is_empty(),
+        "panic entered the bus's pre-playback recording"
+    );
+}
+
+#[test]
+fn panic_reaches_synths_at_both_bus_insertions() {
+    for insertion in [Insertion::PreFader, Insertion::PostFader] {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .midi_input()
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .builtin(Target::Bus(0), insertion, api::PluginKind::Synth)
+            .build();
+        rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+        rig.cycle().expect("held voice");
+        assert!(peak(rig.published(0, 0)) > 0.0);
+        rig.feed_midi(0, &[]);
+        rig.mixer.arm_midi_panic();
+        rig.cycle().expect("both insertions receive emergency stop");
+        assert_eq!(peak(rig.published(0, 0)), 0.0, "{insertion:?}");
+    }
+}
+
+#[test]
+fn midi_panic_preserves_an_unrelated_audio_effects_tail() {
+    fn desk() -> Rig {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .input(Kind::Stereo)
+            .bus(Kind::Stereo)
+            .output(Kind::Stereo)
+            .route(0, 0)
+            .send(0, 0)
+            .build();
+        rig.attach_builtin(
+            Target::Bus(0),
+            api::PluginKind::Reverb,
+            plugin_settings(&[("mix", 100.0), ("predelay", 0.0), ("decay", 100.0)]),
+            Vec::new(),
+        );
+        rig.feed(0, &[1.0; 64]);
+        settle(&mut rig);
+        rig.unroute(0, 0);
+        rig
+    }
+    let mut panicked = desk();
+    let mut ordinary = desk();
+    panicked.mixer.arm_midi_panic();
+    let mut heard = 0.0f32;
+    for _ in 0..80 {
+        panicked.cycle().expect("panic left reverb history alone");
+        ordinary.cycle().expect("reference tail");
+        for channel in 0..2 {
+            assert_eq!(
+                panicked.published(0, channel),
+                ordinary.published(0, channel)
+            );
+            heard = heard.max(peak(panicked.published(0, channel)));
+        }
+        assert_eq!(panicked.mixer.buses[0].tail, ordinary.mixer.buses[0].tail);
+    }
+    assert!(heard > 0.0, "the fixture had no tail to preserve");
+}
+
 /// **Silence when no note is held**, which is the other half of the same claim
 /// and the one a mixer notices: a synthesizer sitting in a chain playing
 /// nothing must cost the bus nothing.

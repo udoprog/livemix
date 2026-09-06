@@ -618,6 +618,10 @@ impl Bypass {
 }
 
 pub(crate) trait Plugin: Send {
+    /// Emergency note stop, independent of MIDI buffer capacity or engagement.
+    /// Audio effects keep their history; only instruments have voices to stop.
+    fn panic(&mut self) {}
+
     /// Recompute derived state, filter coefficients, time constants, from the
     /// plugin's canonical settings.
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx);

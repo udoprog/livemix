@@ -1291,6 +1291,22 @@ impl Processor {
     #[inline]
     pub(crate) fn arm_midi_panic(&mut self) {
         self.midi_panic = true;
+        // Deliver outside the ordinary event merge: a full buffer, an idle
+        // bus, or a bypassed instrument must not postpone emergency stop.
+        // Captures and external destinations still see only their own events.
+        for bus in &mut self.buses {
+            bus.inserts.panic();
+            // Clear before the next merge so a newly struck note keeps the
+            // release bookkeeping it acquires in that cycle.
+            for link in &mut bus.inputs {
+                link.notes.forget();
+            }
+            for notes in &mut bus.notes {
+                notes.forget();
+            }
+            bus.sounding = false;
+            bus.holding = false;
+        }
         for output in &mut self.outputs {
             if output.id != ApiPortId::EMPTY && output.capabilities().events {
                 output.panic.arm(output.id);
@@ -1413,7 +1429,6 @@ impl Processor {
         let Processor {
             inputs,
             outputs,
-            buses,
             midi_panic,
             midi_pending,
             solo,
@@ -1449,19 +1464,6 @@ impl Processor {
                 for direct in input.outputs.iter_mut() {
                     direct.notes.forget();
                 }
-            }
-
-            for bus in buses.iter_mut() {
-                for link in bus.inputs.iter_mut() {
-                    link.notes.forget();
-                }
-
-                for notes in bus.notes.iter_mut() {
-                    notes.forget();
-                }
-
-                bus.sounding = false;
-                bus.holding = false;
             }
         }
 
