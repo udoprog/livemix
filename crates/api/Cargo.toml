@@ -12,7 +12,6 @@ yew = ["dep:yew", "dep:implicit-clone"]
 iso639 = { path = "../iso639" }
 midi = { path = "../midi" }
 iso3166 = { path = "../iso3166" }
-locales = { path = "../locales" }
 # `storage` for the cache: the timing history is written to the database as one
 # blob, and storage is the format to do that in: compact, and positional rather
 # than self-describing, which is right for something only this build reads back.
