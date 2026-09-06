@@ -217,20 +217,17 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
-- [ ] **What else `4af3dbb3` changed without saying so: the type got smaller in
-  four places.** Landing the padding and icon work turned this up and left it
-  alone, because it is a typographic decision rather than a defect. That commit
-  deleted `$font-size-detail` (14px) and remapped its two users to
-  `$font-size-sm` (12px) - the whole routing `.matrix` and the popover; took the
-  entity table's name field from `$text-base` to `$text-sm` (1em to 0.7em); took
-  the context menu from `$text-note` to `$text-row` (0.85em to 0.9em); and took
-  `.matrix-filter-name` the other way, `$text-note` to `$text-base`, 0.85em to
-  1em.
+- [x] **The type `4af3dbb3` shrank stays as it is.** Settled by the user
+  2026-09-06: *it looks fine right now.* That commit deleted `$font-size-detail`
+  and took the routing `.matrix` and the popover from 14px to 12px, the entity
+  table's name field from 1em to 0.7em, the context menu from 0.85em to 0.9em,
+  and `.matrix-filter-name` the other way, 0.85em to 1em.
 
-  **That last one is what made the filter bar tight** - the labels grew 17%
-  inside 2px of side padding. It was answered by widening the padding rather than
-  by putting the size back, so that reverting one line of a deliberate pass stays
-  the user's call. Ask before touching any of the four.
+  **Kept here because the last one explains a padding**: those labels growing
+  17% inside 2px of side padding is what made the filter bar tight, and the
+  answer was to widen `.matrix-filter`'s padding rather than to put the size
+  back. So the padding is carrying a font size, and anybody who tightens it
+  again will reopen the report it closed.
 
 - [ ] **Two dead rules in the stylesheet, both harmless, both misleading.**
   Filed while landing the icon work.
