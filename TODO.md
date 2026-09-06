@@ -22,9 +22,8 @@ backlog. Current batches (each agent works in its own worktree):
   Keep these as separate commits with regression coverage.
   Note undo based on actual changes and deterministic
   failure coverage is drafted but awaiting the partial-batch policy below.
-- **channel_surface — priority 2:** fix horizontal overflow in narrow plugin
-  panels, then keep the plugin rail usable on short strips. Inspect the named
-  existing screenshots and add browser geometry regressions for each change.
+- **channel_surface — priority 2:** keep the plugin rail usable on short strips.
+  Inspect the existing screenshot and add browser geometry regressions.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
@@ -36,14 +35,13 @@ its partial-batch handling is not complete.
 
 ## Routing, MIDI and DSP
 
-- [ ] **In-place output solo must open its feeding paths**, for audio and MIDI,
-  while unrelated paths remain subject to solo. Preserve a single processing
-  graph: do not create private versions of a shared bus per destination.
-  Parked draft `codex/output-solo` / `b275ddab` is not merged and predates
-  solo-safe removal; rework before reuse.
-- [ ] **Include plugin-output taps in output solo.** Add reverse reachability
-  and destination gating for `Taps::deliver` / `deliver_bus`, including
-  tap-only output feeds and tap-to-bus paths. Require real audio-cycle coverage.
+- [ ] **Replace path-gating solo with the requested separate solo mix.** Keep
+  normal internal processing running, sum the selected signals for monitoring,
+  and suppress normal external playback while solo is active. Confirm mode
+  replacement, the listening destination when no monitor is configured, and
+  external MIDI behavior before implementation. Cover shared buses, plugin-only
+  feeds, tap-to-bus paths, recording, and MIDI-to-audio instruments with real
+  processing-cycle tests. The older path-gating drafts are not the new design.
 - [ ] **Windows MIDI transport is missing.** Independent endpoints exist, but
   hardware MIDI and Virtual Instrument injection need a Windows event transport.
 - [ ] **Compile and verify the Windows backend after the endpoint changes.**
@@ -109,9 +107,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
 - [ ] **Bound long-name columns.** The raw data table's auto key column starves
   values (`raw-page.png`); a one-strip group's `.group-title` truncates
   “Buses” despite adjacent space.
-- [ ] **Fix horizontal scrolling in a 320px plugin panel.** This subsumes the
-  duplicate clipped expander `∞:1` reports; inspect `expander-gate.png` and
-  `expander-ratio.png`.
 - [ ] **Trace remaining visual observations before treating them as defects:**
 
   - Resting/default magenta toggles may dominate the desk; inspect `lit()`

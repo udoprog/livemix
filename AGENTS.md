@@ -338,8 +338,12 @@ for both route changes and assignments without adding information.
 
 ### Solo
 
-**Solo selects paths through the existing processing graph**, not separate
-versions of a shared bus for different destinations. Solo-safe was removed by
+**The requested solo redesign keeps the normal processing graph running and
+sums selected signals into a separate listening mix.** Normal external playback
+is suppressed while solo is active. Mode replacement, the listening destination
+without a configured monitor, and external MIDI behavior still need answers;
+the implementation below is the current code, not that completed redesign.
+Do not resume the parked path-gating drafts. Solo-safe was removed by
 the user's decision on 2026-09-06: no strip exempts itself from this selection.
 Its removal drops old MIDI mappings and saved control surfaces as whole setups
 (versions 5 and 2), because their control definitions could name the removed
@@ -367,12 +371,10 @@ complete before a monitor is handed it. A monitor never feeds the cue.
 anything on its path is soloed, propagating both ways (a soloed send
 opens its port; a soloed bus opens every send into it). The dim is applied once
 per path at its source — input port, or a send staying up for another bus's sake.
-**Buses and output ports are never dimmed. In-place output solo must open the
-paths feeding that output.** Settled by the user 2026-09-06. The implementation
-is tracked in TODO.md until landed: the old implementation activates global
-solo without opening any source path, silencing the desk at the default dim.
-Tests should require the chosen output's feeding paths to stay open for both
-audio and MIDI, with unrelated paths still subject to solo.
+**Buses and output ports are never dimmed.** Current in-place output solo has
+a known fault: it activates global solo without opening a source path, silencing
+the desk at the default dim. The user subsequently requested the separate solo
+mix above; TODO.md tracks that redesign rather than extending path gating.
 
 **Exclusive** is enforced both server-side
 (`SharedState::update_state`) and client-side (`Global::update_state`), because
