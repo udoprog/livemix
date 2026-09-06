@@ -2832,6 +2832,86 @@ pub async fn a_lane_offers_every_kind_and_disables_what_its_tap_cannot_give(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn a_bus_lane_capture_picker_changes_and_restores_every_kind(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver
+        .wait_count("strip[data-target-type='bus']", 1)
+        .await?;
+    driver
+        .context_press_nth("strip[data-target-type='bus'] [data-test='strip-menu']", 0)
+        .await?;
+    driver
+        .press_nth("menu block[data-test='record']", 0)
+        .await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count("menu", 0).await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(CAPTURE, 3).await?;
+    driver.wait_count(CAPTURE_OFF, 0).await?;
+    driver.wait_texts(CAPTURE_ON, ["Both"]).await?;
+
+    // Arming the bus itself made this lane. Unlike an audio-only port, its
+    // offer includes MIDI without any device connected or process callback.
+    for (choice, text, audio, midi) in [
+        (1, "Audio", true, false),
+        (2, "MIDI", false, true),
+        (0, "Both", true, true),
+    ] {
+        driver.press_nth(CAPTURE, choice).await?;
+        driver.wait_texts(CAPTURE_ON, [text]).await?;
+        lane_formats(driver, audio, midi).await?;
+
+        // A fresh surface reads the server's answer, not the optimistic
+        // selection which was set locally by the button press.
+        driver.reload().await?;
+        driver.open_window(TRACKS_ENTRY).await?;
+        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+        driver.wait_texts(CAPTURE_ON, [text]).await?;
+        driver.wait_count(CAPTURE_OFF, 0).await?;
+        lane_formats(driver, audio, midi).await?;
+    }
+
+    // Save a nondefault selection, and prove the bus target and its capture
+    // choice survive a server restart as well as a browser reload.
+    driver.press_nth(CAPTURE, 2).await?;
+    driver.wait_texts(CAPTURE_ON, ["MIDI"]).await?;
+    driver.reload().await?;
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_texts(CAPTURE_ON, ["MIDI"]).await?;
+    driver.wait_count(CAPTURE_OFF, 0).await?;
+    lane_formats(driver, false, true).await?;
+
+    // A genuine notes-only port has no audio width at all. Retapping this
+    // lane must keep the MIDI facts while withdrawing the bus's audio offer.
+    driver.press_key(Key::Escape).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.press_nth("[data-test='add-signal-midi']", 0).await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(MENU_SOURCE).await?.click().await?;
+    driver.press_nth("[data-test='track-pick']", 0).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_texts(CAPTURE_ON, ["MIDI"]).await?;
+    driver.wait_count(CAPTURE_OFF, 2).await?;
+    lane_formats(driver, false, true).await?;
+    Ok(())
+}
+
 /// **One lane draws an audio take and a note take at once**, each in its own
 /// shape: a waveform for the one and a roll for the other. The suite records
 /// nothing, so both are brought in.

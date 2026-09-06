@@ -406,6 +406,7 @@ e2e::harness! {
         note_edits_land_on_the_grid_when_snapping_is_on,
         the_lane_menu_says_what_can_be_done_with_the_notes,
         a_lane_offers_every_kind_and_disables_what_its_tap_cannot_give,
+        a_bus_lane_capture_picker_changes_and_restores_every_kind,
         a_lane_draws_a_take_of_each_kind,
         a_double_click_on_a_midi_track_opens_the_note_editor,
         removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_usable,
