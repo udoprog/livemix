@@ -52,20 +52,22 @@ only joins two ends carrying the same kind of signal.
 MIDI propagation are two distinct processing steps and stay that way. Neither is
 forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
 
-- [ ] **The traffic view watches any channel.** Phase 2, dispatched 2026-09-06
-  on `a-bus-carries-watchable-traffic`. Once `main` carries the keyboard, a
-  person will open the traffic window on `main`.
-  `MidiSubject` has only `Controller` and `Port`, and `MidiWatch::key` takes a
-  `PortId` - and it is a **stored** key, so widening it has to answer for
-  watches saved under the old shape. The tap belongs in the event pass, not the
-  audio one.
+- [ ] **`Voice` ignores the sample rate its `reconfigure` is handed**, exactly as
+  `Pitch` did. It is built on the same `Shift`, `Shift::tail(rate)` now exists,
+  and it is one line from being right. **The premise that made this hard was
+  false**: `Plugin::reconfigure` has always taken `&Ctx` with the rate on it -
+  both plugins simply wrote `_: &Ctx`. Do not repeat the belief that the
+  signature needs widening; it was in a brief and it was wrong.
 
-- [ ] **The stale `virtual` port_config row is left on disk** by the device
-  migration. Dispatched 2026-09-06 on `a-bus-carries-watchable-traffic`.
-  Harmless - the one-shot is guaranteed by the desk setting rather than by the
-  row's absence - but it is a row that no longer means anything.
-  Clearing it wants a `ClientEvent::PortConfigRemoved`; the `Op::RemovePortConfig`
-  it would drive already exists.
+- [ ] **A removed channel leaves its `midi-watch` row behind.** Not new with
+  buses - retiring a port has always forgotten the monitor source and left the
+  stored key, so the watch list can name something that is gone. Harmless and
+  pre-existing; found 2026-09-06 while widening the key.
+
+- [ ] **The traffic window's two new surfaces have not been seen in a browser.**
+  The *Watch MIDI* row on a bus strip, and the watched-bus rows in the traffic
+  window's own device list. The worker did not touch `crates/e2e` because two
+  others were on browser work at the time. Folds into the greying check below.
 
 - [ ] **`MixConfig::shown` and every `by_default` argument are dead weight now.**
   Nothing is hidden by default any more, so the departure-from-a-default
@@ -74,17 +76,6 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   device work because `MixConfig` is a **stored** shape and narrowing it was
   outside that brief. Whoever takes it answers for views stored under the old
   shape.
-
-- [ ] **`Pitch` declares no tail, and it holds one.** Dispatched 2026-09-06 on
-  `a-bus-carries-watchable-traffic`. Left by `a-tail-outlives-its-source`, which
-  gave every other plugin built on a delay
-  line an honest answer: a reverb its predelay plus its RT60, an echo its time
-  times the repeats left before one is inaudible, an aligner its offset. The
-  shifter holds a window of audio, so its honest tail is tens of milliseconds -
-  but its `reconfigure` is not handed the sample rate the others work theirs
-  out from, and widening that signature was outside the brief. **Worth doing if
-  a shifted bus is ever heard to click when its route goes**, which is the
-  symptom it would make.
 
 - [ ] **A DCA's carries is summed on the surface, not published by the desk.**
   `dca_carries` in `strip.rs` unions the published `carries` of a DCA's targets.
