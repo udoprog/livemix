@@ -8,7 +8,7 @@ use musli::{Decode, Encode};
 
 use std::collections::BTreeMap;
 
-use crate::{Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule};
+use crate::{Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, Kind, PortId, Rule};
 
 /// **What one end out in the graph stands for**, which is one of two things
 /// because a node is drawn as a single line until it is opened: the whole
@@ -160,6 +160,35 @@ pub fn span(channel: Option<u32>, channels: usize) -> core::ops::Range<u32> {
     }
 }
 
+/// MIDI occupies the channel after the audio channels. A grouped MIDI device
+/// must reach that slot, while a grouped audio device folds over audio alone.
+pub fn scope(
+    endpoints: &mut Vec<Endpoint<'_>>,
+    kind: Kind,
+    midi_enabled: bool,
+    channel: Option<u32>,
+) -> Option<(Option<u32>, usize)> {
+    let width = kind.channels();
+    let midi = match channel {
+        Some(channel) if (channel as usize) < width => false,
+        Some(channel) if channel as usize == width && midi_enabled => true,
+        Some(_) => return None,
+        None => endpoints.iter().all(|endpoint| endpoint.port.is_midi()),
+    };
+
+    if (midi && !midi_enabled) || (!midi && width == 0) {
+        return None;
+    }
+
+    endpoints.retain(|endpoint| endpoint.port.is_midi() == midi);
+
+    if endpoints.is_empty() {
+        return None;
+    }
+
+    Some((if midi { Some(width as u32) } else { channel }, width))
+}
+
 /// Whether the natural fold joins the `from`th of `n` ports to the `to`th of
 /// `m` channels.
 pub fn folds(from: usize, n: usize, to: usize, m: usize) -> bool {
@@ -178,6 +207,10 @@ pub fn endpoints<'a>(
             let Some(port) = graph_ports.get(&id) else {
                 return Vec::new();
             };
+
+            if port.direction != direction.opposite() {
+                return Vec::new();
+            }
 
             let Some(node) = graph_nodes.get(&port.node) else {
                 return Vec::new();
@@ -267,6 +300,113 @@ pub fn cell_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crossing_selects_compatible_audio_or_midi_channels() {
+        let node = GraphNode {
+            id: GlobalId::new(1),
+            props: [("node.name", "device")].into_iter().collect(),
+        };
+        let audio = GraphPort {
+            id: GlobalId::new(2),
+            node: node.id,
+            direction: Direction::Output,
+            props: [
+                ("port.name", "audio"),
+                ("format.dsp", "32 bit float mono audio"),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let midi = GraphPort {
+            id: GlobalId::new(3),
+            node: node.id,
+            direction: Direction::Output,
+            props: [("port.name", "notes"), ("format.dsp", "8 bit raw midi")]
+                .into_iter()
+                .collect(),
+        };
+
+        for kind in [Kind::None, Kind::Mono, Kind::Stereo] {
+            let mut endpoints = vec![Endpoint {
+                port: &midi,
+                node: &node,
+            }];
+            assert_eq!(
+                scope(&mut endpoints, kind, true, None),
+                Some((Some(kind.channels() as u32), kind.channels()))
+            );
+            assert_eq!(endpoints.len(), 1);
+            assert!(scope(&mut endpoints, kind, false, None).is_none());
+
+            let mut endpoints = vec![
+                Endpoint {
+                    port: &audio,
+                    node: &node,
+                },
+                Endpoint {
+                    port: &midi,
+                    node: &node,
+                },
+            ];
+            assert_eq!(
+                scope(&mut endpoints, kind, true, Some(kind.channels() as u32)),
+                Some((Some(kind.channels() as u32), kind.channels()))
+            );
+            assert_eq!(endpoints.len(), 1);
+            assert!(endpoints[0].port.is_midi());
+            assert!(scope(&mut endpoints, kind, true, Some(kind.channels() as u32 + 1)).is_none());
+        }
+
+        let mut endpoints = vec![
+            Endpoint {
+                port: &audio,
+                node: &node,
+            },
+            Endpoint {
+                port: &midi,
+                node: &node,
+            },
+        ];
+        assert_eq!(
+            scope(&mut endpoints, Kind::Stereo, true, None),
+            Some((None, 2))
+        );
+        assert_eq!(endpoints.len(), 1);
+        assert!(!endpoints[0].port.is_midi());
+
+        let mut endpoints = vec![Endpoint {
+            port: &midi,
+            node: &node,
+        }];
+        assert!(scope(&mut endpoints, Kind::Stereo, true, Some(0)).is_none());
+
+        let nodes = BTreeMap::from([(node.id, node)]);
+        let ports = BTreeMap::from([(audio.id, audio), (midi.id, midi)]);
+        assert_eq!(
+            super::endpoints(
+                &ports,
+                &nodes,
+                Endpoints::Port {
+                    id: GlobalId::new(3)
+                },
+                Direction::Input
+            )
+            .len(),
+            1
+        );
+        assert!(
+            super::endpoints(
+                &ports,
+                &nodes,
+                Endpoints::Port {
+                    id: GlobalId::new(3)
+                },
+                Direction::Output
+            )
+            .is_empty()
+        );
+    }
 
     /// **An end round-trips through its text**, which is what a stored mapping
     /// naming a crossing with the machine holds.

@@ -2470,9 +2470,8 @@ mod tests {
         );
     }
 
-    /// **Narrowing a port keeps the rules on the channel it loses.**
     #[test]
-    fn a_narrowed_port_keeps_the_rules_on_the_channel_it_lost() {
+    fn a_narrowed_port_drops_audio_rules_that_would_become_midi() {
         let config = crate::config::Config::new();
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -2497,10 +2496,18 @@ mod tests {
         assert_eq!(channels(&state), [0, 1]);
 
         state.set_port_kind(port_id, api::Kind::Mono);
-        assert_eq!(channels(&state), [0, 1], "the rule survives the narrowing");
+        assert_eq!(
+            channels(&state),
+            [0],
+            "the removed audio channel cannot become MIDI"
+        );
 
         state.set_port_kind(port_id, api::Kind::Stereo);
-        assert_eq!(channels(&state), [0, 1], "and is there when it comes back");
+        assert_eq!(
+            channels(&state),
+            [0],
+            "a removed rule is not restored by widening"
+        );
     }
 
     /// **A strip going away detaches its lanes rather than taking them with

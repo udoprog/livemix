@@ -235,7 +235,15 @@ impl SharedState<'_> {
             return;
         }
 
-        let channels = map.toggled(from, to, widths);
+        let channels = if from.is_none() && to.is_none() {
+            if on {
+                ChannelMap::AUTO
+            } else {
+                ChannelMap::NONE
+            }
+        } else {
+            map.toggled(from, to, widths)
+        };
 
         match route {
             RouteAddress::Send { bus, port, .. } => {
@@ -314,7 +322,7 @@ impl SharedState<'_> {
                 let buses = self.buses().lock();
 
                 let (port, bus) = (ports.get(&port)?, buses.get(&bus)?);
-                let widths = (port.kind.channels(), bus.kind.channels());
+                let widths = (port.kind.channels().max(1), bus.kind.channels().max(1));
 
                 let map = match bus.inputs.get(&port.id) {
                     Some(input) if input.enabled => input.channels.resolve(widths.0, widths.1),
@@ -328,7 +336,7 @@ impl SharedState<'_> {
                 let buses = self.buses().lock();
 
                 let (bus, port) = (buses.get(&bus)?, ports.get(&port)?);
-                let widths = (bus.kind.channels(), port.kind.channels());
+                let widths = (bus.kind.channels().max(1), port.kind.channels().max(1));
 
                 let map = match bus.outputs.get(&port.id) {
                     Some(output) => output.channels.resolve(widths.0, widths.1),
@@ -341,7 +349,7 @@ impl SharedState<'_> {
                 let ports = self.ports().lock();
 
                 let (source, port) = (ports.get(&source)?, ports.get(&port)?);
-                let widths = (source.kind.channels(), port.kind.channels());
+                let widths = (source.kind.channels().max(1), port.kind.channels().max(1));
 
                 let map = match source.outputs.get(&port.id) {
                     Some(output) => output.channels.resolve(widths.0, widths.1),
@@ -466,16 +474,16 @@ impl SharedState<'_> {
         port: PortId,
         channel: Option<u32>,
     ) -> Option<crossing::Linked> {
-        let direction = self.ports().lock().get(&port)?.direction;
-        let channels = self.ports().lock().get(&port)?.kind.channels();
+        let (direction, kind, midi_enabled) = {
+            let ports = self.ports().lock();
+            let port = ports.get(&port)?;
+            (port.direction, port.kind, port.midi_enabled)
+        };
 
         let graph_ports = self.graph_ports().lock();
         let graph_nodes = self.graph_nodes().lock();
-        let endpoints = crossing::endpoints(&graph_ports, &graph_nodes, row, direction);
-
-        if endpoints.is_empty() {
-            return None;
-        }
+        let mut endpoints = crossing::endpoints(&graph_ports, &graph_nodes, row, direction);
+        let (channel, channels) = crossing::scope(&mut endpoints, kind, midi_enabled, channel)?;
 
         let links = self.graph_links().lock();
         let links = ordered_links(&links);
@@ -498,20 +506,23 @@ impl SharedState<'_> {
     /// Press one crossing with the machine, whichever of the three things that
     /// turns out to mean.
     fn flip_crossing(&self, row: api::Endpoints, port: PortId, channel: Option<u32>) {
-        let Some(direction) = self.ports().lock().get(&port).map(|p| p.direction) else {
-            return;
+        let (direction, kind, midi_enabled) = {
+            let ports = self.ports().lock();
+            let Some(port) = ports.get(&port) else {
+                return;
+            };
+            (port.direction, port.kind, port.midi_enabled)
         };
-
-        let channels = self
-            .ports()
-            .lock()
-            .get(&port)
-            .map_or(1, |p| p.kind.channels());
 
         let acted = {
             let graph_ports = self.graph_ports().lock();
             let graph_nodes = self.graph_nodes().lock();
-            let endpoints = crossing::endpoints(&graph_ports, &graph_nodes, row, direction);
+            let mut endpoints = crossing::endpoints(&graph_ports, &graph_nodes, row, direction);
+            let Some((channel, channels)) =
+                crossing::scope(&mut endpoints, kind, midi_enabled, channel)
+            else {
+                return;
+            };
 
             let links = self.graph_links().lock();
             let links = ordered_links(&links);
@@ -1267,6 +1278,103 @@ mod tests {
 
         state.apply_control(at, 0);
         assert_eq!(state.control_position(at), Some((0, (0, 1))));
+    }
+
+    #[test]
+    fn mapped_midi_routes_survive_audio_layout_changes() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+        let input = state.add_port(api::Direction::Input, api::Kind::None, true);
+        let output = state.add_port(api::Direction::Output, api::Kind::None, true);
+        let bus = *state.buses().lock().keys().next().unwrap();
+
+        for route in [
+            api::RouteAddress::Send {
+                bus,
+                port: input,
+                from: None,
+                to: None,
+            },
+            api::RouteAddress::Deliver {
+                bus,
+                port: output,
+                from: None,
+                to: None,
+            },
+            api::RouteAddress::Direct {
+                source: input,
+                port: output,
+                from: None,
+                to: None,
+            },
+        ] {
+            let at = ControlAddress::Route { route };
+            state.apply_control(at, 1);
+            assert_eq!(state.control_position(at), Some((1, (0, 1))));
+
+            let map = match route {
+                api::RouteAddress::Send { .. } => {
+                    state.buses().lock()[&bus].inputs[&input].channels
+                }
+                api::RouteAddress::Deliver { .. } => {
+                    state.buses().lock()[&bus].outputs[&output].channels
+                }
+                _ => state.ports().lock()[&input].outputs[&output].channels,
+            };
+            assert_eq!(map, api::ChannelMap::AUTO);
+
+            for kind in [api::Kind::Stereo, api::Kind::Mono, api::Kind::None] {
+                state.set_port_kind(input, kind);
+                state.set_port_kind(output, kind);
+                assert_eq!(state.control_position(at), Some((1, (0, 1))));
+            }
+
+            state.apply_control(at, 0);
+            assert_eq!(state.control_position(at), Some((0, (0, 1))));
+        }
+    }
+
+    #[test]
+    fn a_grouped_instrument_address_reaches_the_midi_suffix_only() {
+        for kind in [api::Kind::None, api::Kind::Mono, api::Kind::Stereo] {
+            let shared = Shared::from_config(&Config::new()).unwrap();
+            let state = shared.shared();
+            state.set_virtual_instrument(true);
+            let port = state.add_port(api::Direction::Input, kind, true);
+            let at = ControlAddress::Route {
+                route: api::RouteAddress::Link {
+                    row: api::Endpoints::Port {
+                        id: api::VIRTUAL_INSTRUMENT_PORT,
+                    },
+                    port,
+                    channel: None,
+                },
+            };
+
+            state.apply_control(at, 1);
+            assert_eq!(state.control_position(at), Some((1, (0, 1))));
+            let links = state.graph_links().lock();
+            assert_eq!(links.len(), 1);
+            assert_eq!(
+                links.values().next().unwrap().channel,
+                kind.channels() as u32
+            );
+            drop(links);
+
+            state.apply_control(at, 0);
+            assert_eq!(state.control_position(at), Some((0, (0, 1))));
+            assert!(state.graph_links().lock().is_empty());
+
+            state.set_port_config(
+                port,
+                api::ConfigField::MidiEnabled.key(),
+                api::Value::from(false),
+            );
+            state.apply_control(at, 1);
+            assert!(state.graph_links().lock().is_empty());
+            assert_eq!(state.control_position(at), None);
+        }
     }
 
     /// **A mapping narrowed to part of a control's travel reaches only that
