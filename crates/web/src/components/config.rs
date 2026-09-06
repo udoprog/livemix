@@ -15,6 +15,7 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
+use crate::travel::Travel;
 use crate::ui::{
     Help, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
     SizeWatch,
@@ -1309,12 +1310,15 @@ fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
 
     let onreset = on_change.reform(|_: MouseEvent| 0);
     let knob = gain::trim_from_gain(trim);
+    let travel = Travel::new(knob, gain::TRIM_MIN, gain::TRIM_MAX, 0);
 
     html! {
         <row class="center gap-lg">
             <input
-                class="form-range-input"
+                class="form-range-input bipolar"
                 type="range"
+                data-test="config-trim-range"
+                style={format!("--range-from:{:.2}%;--range-to:{:.2}%", travel.from * 100.0, travel.to * 100.0)}
                 min={gain::TRIM_MIN.to_string()}
                 max={gain::TRIM_MAX.to_string()}
                 value={knob.to_string()}

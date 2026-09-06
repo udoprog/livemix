@@ -67,6 +67,29 @@ input[type='range']::-moz-range-progress {
     background-color: $primary-color;
 }
 
+@mixin bipolar-range-track {
+    background-image: linear-gradient(to right,
+        transparent var(--range-from),
+        $primary-color var(--range-from),
+        $primary-color var(--range-to),
+        transparent var(--range-to));
+    background-size: calc(100% - #{$range-thumb}) 100%;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+input[type='range'].bipolar::-webkit-slider-runnable-track {
+    @include bipolar-range-track;
+}
+
+input[type='range'].bipolar::-moz-range-track {
+    @include bipolar-range-track;
+}
+
+input[type='range'].bipolar::-moz-range-progress {
+    background-color: transparent;
+}
+
 input[type='range']::-webkit-slider-thumb {
     @include range-thumb;
 

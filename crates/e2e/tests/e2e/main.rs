@@ -105,6 +105,7 @@ e2e::harness! {
         a_band_is_sharpened_by_scrolling_its_handle,
     },
     faders::{
+        input_trim_fills_from_unity_without_changing_unipolar_settings(desk),
         solo_does_not_move_the_fader,
         the_gain_reading_snaps_to_unity_under_the_finger,
         the_gain_readings_menu_is_not_the_strips,

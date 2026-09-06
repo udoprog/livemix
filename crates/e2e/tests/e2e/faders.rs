@@ -22,6 +22,123 @@ const BUS_SOLO_ACTIVE: &str = "strip[data-target-type='bus'] [data-test='solo'].
 const SETTLE: Duration = Duration::from_millis(500);
 
 #[tracing::instrument(skip_all)]
+pub async fn input_trim_fills_from_unity_without_changing_unipolar_settings(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const TRIM: &str = "[data-test='config-trim-range']";
+    driver.wait_page("page-mix").await?;
+    driver
+        .strip_menu(
+            "strip[data-target-type='port'] [data-test='strip-menu']",
+            0,
+            "config",
+        )
+        .await?;
+    driver.wait_count(TRIM, 1).await?;
+    let trim = driver.find_one_by(TRIM).await?;
+    ensure!(trim.attr("value").await? == "0", "trim starts at unity");
+    ensure!(
+        range_band(driver, &trim).await? == (50.0, 50.0),
+        "unity must not paint half a track"
+    );
+
+    trim.send_keys("\u{e011}").await?;
+    driver
+        .wait_until("negative trim to fill left of unity", async || {
+            Ok(range_band(driver, &trim).await? == (0.0, 50.0))
+        })
+        .await?;
+    let below = trim.attr("value").await?.parse::<i32>()?;
+    ensure!(below < 0, "the left fill accompanies a negative trim");
+
+    trim.send_keys("\u{e010}").await?;
+    driver
+        .wait_until("positive trim to fill right of unity", async || {
+            Ok(range_band(driver, &trim).await? == (50.0, 100.0))
+        })
+        .await?;
+    ensure!(
+        trim.attr("value").await?.parse::<i32>()? > 0,
+        "the right fill accompanies a positive trim"
+    );
+    let mut gradient = driver
+        .computed(&trim, "::-moz-range-track", "background-image")
+        .await?;
+    let native_progress = gradient.contains("linear-gradient");
+    if !native_progress {
+        gradient = driver
+            .computed(&trim, "::-webkit-slider-runnable-track", "background-image")
+            .await?;
+    }
+    ensure!(
+        gradient.contains("linear-gradient"),
+        "the native track must draw the bipolar fill: {gradient}"
+    );
+    if native_progress {
+        ensure!(
+            driver
+                .computed(&trim, "::-moz-range-progress", "background-color")
+                .await?
+                == "rgba(0, 0, 0, 0)",
+            "native minimum-anchored progress must not cover the bipolar band"
+        );
+    }
+    driver
+        .find_one_by(&format!("{TRIM} + button"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("reset to clear the trim fill", async || {
+            Ok(range_band(driver, &trim).await? == (50.0, 50.0))
+        })
+        .await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver.choose("settings-tab", "solo").await?;
+    let dim = driver.find_one_by("[data-test='solo-dim']").await?;
+    ensure!(
+        !dim.attr("class")
+            .await?
+            .split_whitespace()
+            .any(|class| class == "bipolar")
+    );
+    ensure!(driver.computed(&dim, "", "--range-from").await?.is_empty());
+    if native_progress {
+        let progress = driver
+            .computed(&dim, "::-moz-range-progress", "background-color")
+            .await?;
+        ensure!(
+            !progress.is_empty() && progress != "rgba(0, 0, 0, 0)",
+            "settings retain their native unipolar progress"
+        );
+    }
+    dim.send_keys("\u{e011}").await?;
+    driver
+        .wait_until("unipolar dim to reach its minimum", async || {
+            Ok(dim.attr("value").await? == dim.attr("min").await?)
+        })
+        .await?;
+    dim.send_keys("\u{e010}").await?;
+    driver
+        .wait_until("unipolar dim to reach its maximum", async || {
+            Ok(dim.attr("value").await? == dim.attr("max").await?)
+        })
+        .await?;
+    Ok(())
+}
+
+async fn range_band(driver: &TestDriver, range: &e2e::TestElement) -> Result<(f64, f64)> {
+    let from = driver.computed(range, "", "--range-from").await?;
+    let to = driver.computed(range, "", "--range-to").await?;
+    Ok((
+        from.trim_end_matches('%').parse()?,
+        to.trim_end_matches('%').parse()?,
+    ))
+}
+
+#[tracing::instrument(skip_all)]
 pub async fn solo_does_not_move_the_fader(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
