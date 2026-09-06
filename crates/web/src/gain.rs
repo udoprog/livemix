@@ -101,10 +101,13 @@ struct Db(f32);
 
 impl fmt::Display for Db {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.is_infinite() {
-            write!(f, "-∞")
-        } else {
-            write!(f, "{:.1}", self.0)
+        // Both infinities, spelled the way `parse_position` reads them back. A
+        // bare `is_infinite()` used to print `-∞` for either, which threw the
+        // sign away on a value the travel now carries on purpose.
+        match self.0 {
+            db if db == f32::NEG_INFINITY => write!(f, "-∞"),
+            db if db == f32::INFINITY => write!(f, "∞"),
+            db => write!(f, "{db:.1}"),
         }
     }
 }
@@ -193,6 +196,23 @@ fn a_printed_reading_is_read_back_as_the_position_that_printed_it() {
             "{knob} printed {printed:?} and read back as {back:?}"
         );
     }
+}
+
+/// **An infinite reading keeps its sign.** A single `is_infinite()` printed
+/// `-∞` for both ends, so a positive infinity read back as silence — the one
+/// direction a fader must never invent. No fader position reaches it, which is
+/// why nothing caught it; `to_db` is reached by other things and the parse side
+/// has named `∞` all along.
+#[test]
+fn an_infinite_reading_keeps_its_sign() {
+    assert_eq!(to_db(0.0).to_string(), "-∞");
+    assert_eq!(to_db(f32::INFINITY).to_string(), "∞");
+
+    assert_eq!(parse_position(&to_db(0.0).to_string()), Some(0));
+    assert_eq!(
+        parse_position(&to_db(f32::INFINITY).to_string()),
+        Some(FADER_MAX)
+    );
 }
 
 /// **The unit is optional and either end is reachable by name.** A hand types
