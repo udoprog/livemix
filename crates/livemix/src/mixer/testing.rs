@@ -14,8 +14,7 @@ use api::{
 use crate::plugins::ConfigKey;
 use crate::shared::{
     AtomicChainMeters, AtomicMeter, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicValue,
-    Plugin, State,
-    StoredPlugin,
+    Plugin, State, StoredPlugin,
 };
 
 use super::{

@@ -160,16 +160,6 @@ or opens a group for it. An entry sits here only until it has been read.
   rather than a page of its own. `60-midi.md` is where an instrument that feeds
   the desk belongs.
 
-- **The `In chain` line carries no meter, and there is nothing to give it.**
-  Found 2026-09-06 while metering the plugin ports: every other line of a run
-  now draws one, because the server already pushed `SampleTarget::PluginIn` and
-  `PluginOut` for every declared port and only the drawing was missing. `In
-  chain` (`End::Chain`) is the exception — it keeps `SampleSource::None`
-  because **there is no `SampleTarget` for a chain point at all**, so this is a
-  server-side addition rather than the drawing gap the rest of it was. It shows
-  as the one band in a run without a bar. Whether a chain point is even a thing
-  a meter can be put on is the first question.
-
 - **Three orphaned doc comments in `routing.rs`** — above `struct Effect`,
   `fn head_icon` and `fn filters` — each a truncated paragraph stranded above
   the next item's real doc, and each warning under
@@ -219,6 +209,20 @@ or opens a group for it. An entry sits here only until it has been read.
   `tools` runs on Trunk's pre-build hook, where `api` is far too much to build.
   Recorded rather than chased: the fallback is visible and correct, so this
   costs a flag rather than a failure.
+
+- **Opening a plugin editor turns the chain scan on for a host nothing is
+  drawing.** `refresh_taps` gates the chain ends on `plugin_out_views`, which is
+  exactly right for the matrix - the routing window mounts a `PluginOutsWatch`
+  per effect it shows, so a chain end is never drawn unwatched. But a *plugin
+  editor* mounts the same watch, and that turns the two chain peak scans on for
+  a host whose chain ends nobody is looking at. Two peak scans per block,
+  measured and reported 2026-09-06 rather than fixed: a precise gate wants a
+  second view kind and its own protocol message, which is more machinery than
+  the over-read costs. Recorded so the next reader knows it was weighed.
+
+- **`SampleTarget` has chain variants now**, `ChainIn { host }` and
+  `ChainOut { host }`, so a new exhaustive match over it has two more arms to
+  answer for than it did before 2026-09-06.
 
 - **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
   next pass does not have to rediscover its own edges. The pass covered the MIDI

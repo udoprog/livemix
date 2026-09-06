@@ -140,7 +140,11 @@ fn run(at: &Path, args: &[&str]) -> Result<()> {
         .with_context(|| anyhow!("Running git {}", args.join(" ")))?;
 
     if !status.success() {
-        bail!("git {} failed in {} ({status})", args.join(" "), at.display());
+        bail!(
+            "git {} failed in {} ({status})",
+            args.join(" "),
+            at.display()
+        );
     }
 
     Ok(())
@@ -167,8 +171,8 @@ fn copy_svgs(source: &Path, target: &Path, taken: Option<&BTreeSet<String>>) -> 
             continue;
         }
 
-        let body =
-            fs::read(entry.path()).with_context(|| anyhow!("Reading {}", entry.path().display()))?;
+        let body = fs::read(entry.path())
+            .with_context(|| anyhow!("Reading {}", entry.path().display()))?;
 
         crate::write_bytes(&target.join(&name), &body)?;
         vendored.insert(stem.to_owned());
