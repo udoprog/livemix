@@ -356,6 +356,10 @@ is suppressed while solo is active. This replaces the old modes: configured
 monitor outputs carry the solo mix, or ordinary outputs do when no monitor is
 configured (user decision 2026-09-07). MIDI continues normally during solo,
 including external hardware synth feeds; solo changes audio listening only.
+Solo only routes and sums the selected source taps. The tap chooses whether
+fader and effects are included; the receiving output's chain is not applied
+again to that sum. Normal output signals, including monitor outputs, remain
+available as solo sources without feeding the listening mix back into itself.
 The implementation below is the current code, not that completed redesign.
 Do not resume the parked path-gating drafts. Solo-safe was removed by
 the user's decision on 2026-09-06: no strip exempts itself from this selection.
