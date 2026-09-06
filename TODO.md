@@ -8,8 +8,8 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** remove the stale gate fast-path boundary
-  formula, then investigate delivery of note releases before output removal.
+- **channel_backend — priority 1:** investigate delivery of note releases before
+  output removal.
   Solo redesign is waiting for
   clarification: the user now wants a
   separate bus summing soloed signals, with normal internal processing retained
@@ -62,9 +62,6 @@ its partial-batch handling is not complete.
   release retry is fixed, but removal currently destroys the output before
   another cycle can deliver its offs. This needs bridge lifetime/ordering work
   on both platforms; never pay the debt to a replacement port.
-- [ ] **Remove the stale expander fast-path boundary formula.**
-  `PreparedCurve::new` still adds half the knee in gate mode. It is conservative,
-  not incorrect output, but duplicates a rule now resolved elsewhere.
 
 ## Tracks, persistence and regression coverage
 
