@@ -48,7 +48,7 @@ pub(super) struct Bridge {
 /// carries is what does not come down a PipeWire link at all.
 #[inline]
 fn carried(id: api::GlobalId) -> bool {
-    crate::network::is_remote(id) || crate::network::is_synthetic(id)
+    crate::network::is_remote(id) || api::is_synthetic(id)
 }
 
 /// The local PipeWire ports backing one livemix port.

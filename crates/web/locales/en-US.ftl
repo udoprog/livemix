@@ -1803,6 +1803,20 @@ routing-show-devices-short = Dev
 # since a bar that changes shape under the hand is harder to read than one with a
 # dead control on it.
 routing-unreachable = Nothing the rows are showing can reach these
+# Who made the thing, which is a third question after what kind of thing it is
+# and what it carries. Everything livemix provides is one side of this: the desk
+# itself, and the instruments the program supplies. Anything the machine offers
+# from outside -- a keyboard on a cable, another program's ports, another
+# machine's -- is the other.
+routing-show-internal = This desk and the instruments livemix supplies
+routing-show-external = Devices that come from outside livemix
+routing-show-internal-short = Int
+routing-show-external-short = Ext
+# What stands on a kind switch that is on but has nothing left to show, because
+# everything of that kind is livemix's own and the side is set to hide it. The
+# switch keeps its setting so that turning the origin back on brings back exactly
+# what was there.
+routing-origin-hidden = Hidden while this side is not showing what livemix supplies
 # What one effect is called where it is named away from the channel it runs on,
 # which is the menu alone: on an axis the head above it already says the strip.
 routing-effect = { $kind } on { $host }
@@ -1918,6 +1932,11 @@ logs-folder-hint = Show the log files in a file browser, on the machine the serv
 midi-add-device = Add device
 midi-add-device-hint = Name a device this machine is offering, and the rule that reaches it is written here.
 midi-add-device-none = Everything this machine offers is already named here. A device that is not listed can still be reached by writing the rule yourself.
+# The two headings the list is separated under, drawn only when there is
+# something on both sides of the line: a machine with nothing but hardware to
+# offer reads better as one list than as one list under a heading.
+midi-add-device-own = Provided by livemix
+midi-add-device-hardware = Hardware
 
 # What this window is listening to, which is now two things: the ports
 # controllers own, and the channels somebody attached from a strip.

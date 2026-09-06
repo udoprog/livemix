@@ -206,6 +206,7 @@ e2e::harness! {
         a_bridges_endpoints_fold_away_and_come_back(graph),
         each_filter_narrows_its_own_axis_and_stands_the_way_back(graph),
         each_kind_survives_the_others_being_on(graph),
+        the_instrument_livemix_supplies_is_told_from_the_hardware(graph),
         every_combination_of_the_row_switches(graph),
     },
     routing::{
@@ -422,6 +423,7 @@ e2e::harness! {
         raising_the_octave_moves_the_keys_and_drops_what_was_held,
         a_typed_letter_reaches_the_keys,
         the_instrument_is_named_on_a_channel_like_hardware,
+        the_picker_separates_what_livemix_supplies_from_the_hardware(graph),
         enabling_the_instrument_adds_no_strip,
         the_keyboard_says_so_when_the_instrument_is_off,
     },

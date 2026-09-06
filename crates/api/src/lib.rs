@@ -71,8 +71,8 @@ pub use self::audio_backend_kind::{
 
 pub mod graph;
 pub use self::graph::{
-    GlobalId, GraphNode, GraphPort, Periods, Props, Role, SYNTHETIC_BIT, VIRTUAL_INSTRUMENT_NAME,
-    VIRTUAL_INSTRUMENT_NODE, VIRTUAL_INSTRUMENT_PORT,
+    GlobalId, GraphNode, GraphPort, Periods, Props, REMOTE_BIT, Role, SYNTHETIC_BIT,
+    VIRTUAL_INSTRUMENT_NAME, VIRTUAL_INSTRUMENT_NODE, VIRTUAL_INSTRUMENT_PORT, is_synthetic,
 };
 
 pub mod fader;

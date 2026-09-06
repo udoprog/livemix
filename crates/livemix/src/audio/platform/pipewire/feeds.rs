@@ -221,7 +221,7 @@ pub(super) fn wanted_wires<'a>(
         };
 
         for (_, id) in control::matching_ports(nodes, ports, &want.rule, want.direction) {
-            if !crate::network::is_remote(id) && !crate::network::is_synthetic(id) {
+            if !crate::network::is_remote(id) && !api::is_synthetic(id) {
                 continue;
             }
 

@@ -57,6 +57,19 @@ const FROM_AUDIO: &str = "[data-test='routing-from-audio']";
 const TO_MIDI: &str = "[data-test='routing-to-midi']";
 const TO_AUDIO: &str = "[data-test='routing-to-audio']";
 
+/// And the third: who made the thing an end stands for.
+const FROM_INTERNAL: &str = "[data-test='routing-from-internal']";
+const FROM_EXTERNAL: &str = "[data-test='routing-from-external']";
+
+/// What the device livemix supplies is called on the graph, which is what its
+/// head on the matrix reads.
+const INSTRUMENT: &str = "Virtual Instrument";
+
+/// A kind switch left on with nothing to draw, which is how the bar says that
+/// the origin run above it has emptied the kinds below.
+const FROM_HIDDEN: &str =
+    "[data-test='routing-filters'][data-axis='from'] .matrix-filter[data-unreachable='true']";
+
 /// One MIDI input and one MIDI output on this desk, which is the least that
 /// puts a MIDI device on both sides of a real crossing. The signal is chosen
 /// from the add button's own menu, which is where the other kind lives.
@@ -82,6 +95,91 @@ const IN_LINES: &str =
     "[data-test='routing-line'][data-axis='from'][data-kind='port'][data-side='input']";
 const BUS_LINES: &str = "[data-test='routing-line'][data-axis='from'][data-kind='bus']";
 const DEVICE_LINES: &str = "[data-test='routing-line'][data-axis='from'][data-kind='device']";
+
+/// **The one thing that tells the instrument livemix supplies from the keyboard
+/// beside it.** The device run holds both and nothing else on the bar separates
+/// them: they are the same kind of thing and this one carries the same signal a
+/// hardware keyboard does.
+///
+/// And what the run does to the rest of the side is the half worth pinning.
+/// Every end that is not a device is livemix's own, so hiding what livemix
+/// supplies empties the desk as well - which is a state the kind switches could
+/// have reached on their own, and is left overlapping rather than reconciled.
+/// The kind switches keep their answers and say they have nothing to draw; see
+/// `routing-origin-hidden`.
+#[tracing::instrument(skip_all)]
+pub async fn the_instrument_livemix_supplies_is_told_from_the_hardware(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_audio_ports(driver).await?;
+    super::keyboard::enable_instrument(driver).await?;
+
+    driver.open_window("toolbar-routing").await?;
+
+    let heads = driver.find_all_texts(FROM_HEAD).await?;
+
+    ensure!(
+        heads.iter().any(|head| head.contains(INSTRUMENT)),
+        "the device livemix supplies is not on the rows: {heads:?}"
+    );
+
+    ensure!(
+        heads.len() > 1,
+        "only {} device on the rows, so telling one from another proves nothing",
+        heads.len()
+    );
+
+    let ins = driver.find_all(By::Css(IN_LINES)).await?.len();
+    let buses = driver.find_all(By::Css(BUS_LINES)).await?.len();
+
+    ensure!(
+        ins > 0 && buses > 0,
+        "the desk drew {ins} inputs and {buses} buses, so hiding them proves nothing"
+    );
+
+    driver.press_nth(FROM_EXTERNAL, 0).await?;
+    driver.wait_count(FROM_HEAD, 1).await?;
+
+    let left = driver.find_all_texts(FROM_HEAD).await?;
+
+    ensure!(
+        left.iter().all(|head| head.contains(INSTRUMENT)),
+        "hiding the hardware left {left:?} standing"
+    );
+
+    driver.wait_count(IN_LINES, ins).await?;
+    driver.wait_count(BUS_LINES, buses).await?;
+    driver.wait_count(FROM_HIDDEN, 0).await?;
+
+    driver.press_nth(FROM_EXTERNAL, 0).await?;
+    driver.wait_count(FROM_HEAD, heads.len()).await?;
+
+    driver.press_nth(FROM_INTERNAL, 0).await?;
+    driver.wait_count(FROM_HEAD, heads.len() - 1).await?;
+
+    let left = driver.find_all_texts(FROM_HEAD).await?;
+
+    ensure!(
+        !left.iter().any(|head| head.contains(INSTRUMENT)),
+        "the device livemix supplies stayed on the rows: {left:?}"
+    );
+
+    driver.wait_count(IN_LINES, 0).await?;
+    driver.wait_count(BUS_LINES, 0).await?;
+    driver.wait_count(FROM_HIDDEN, 4).await?;
+
+    driver.press_nth(FROM_INTERNAL, 0).await?;
+    driver.wait_count(FROM_HEAD, heads.len()).await?;
+    driver.wait_count(IN_LINES, ins).await?;
+    driver.wait_count(BUS_LINES, buses).await?;
+    driver.wait_count(FROM_HIDDEN, 0).await?;
+
+    driver.snapshot("routing-origin-filter").await?;
+
+    Ok(())
+}
 
 /// **Each switch answers for its own kind, with the others left on.**
 #[tracing::instrument(skip_all)]

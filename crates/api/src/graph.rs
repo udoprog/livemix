@@ -193,11 +193,29 @@ impl Periods {
     }
 }
 
+/// The bit that says a global id names something a peer offered rather than
+/// something this machine's daemon published.
+pub const REMOTE_BIT: u32 = 1 << 31;
+
 /// The bit that says a global id names something livemix synthesised rather
 /// than something a daemon or a peer published. The daemon counts up from
-/// nothing and a peer's identifiers carry the bit above this one, so a
-/// synthetic device can be given a number once and never collide with one.
+/// nothing and a peer's identifiers carry [`REMOTE_BIT`], so a synthetic device
+/// can be given a number once and never collide with one.
 pub const SYNTHETIC_BIT: u32 = 1 << 30;
+
+/// Whether a global id names something livemix synthesised - the virtual
+/// instrument being the one such device today.
+///
+/// **A peer's identifier can carry [`SYNTHETIC_BIT`] as well**, because whose
+/// ports they are is fifteen bits shifted up under [`REMOTE_BIT`] and the top of
+/// it lands exactly there. So this is a mask and a compare rather than a bit
+/// test, and the two spaces are disjoint because a synthetic id has the peer bit
+/// clear. `a_synthetic_identifier_is_neither_a_peers_nor_the_daemons` is the
+/// guard.
+#[inline]
+pub const fn is_synthetic(id: GlobalId) -> bool {
+    id.get() & (REMOTE_BIT | SYNTHETIC_BIT) == SYNTHETIC_BIT
+}
 
 /// The node the virtual instrument is published as, and the MIDI output port on
 /// it. Reserved rather than minted, because a rule naming this device has to go

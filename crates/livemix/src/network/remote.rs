@@ -1,11 +1,8 @@
 //! What a peer offers, as something the patchbay can see.
 
-use api::{Direction, GlobalId, GraphNode, GraphPort, Props};
+use api::{Direction, GlobalId, GraphNode, GraphPort, Props, REMOTE_BIT};
 
 use super::stream::LinkId;
-
-/// The bit that says a global id is a peer's rather than the daemon's.
-pub(crate) const REMOTE_BIT: u32 = 1 << 31;
 
 /// How many bits of an identifier the stream takes, leaving the rest for the
 /// link.
@@ -15,20 +12,6 @@ const STREAM_BITS: u32 = 16;
 #[inline]
 pub(crate) fn is_remote(id: GlobalId) -> bool {
     id.get() & REMOTE_BIT != 0
-}
-
-/// Whether a global id names something livemix synthesised - the virtual
-/// instrument being the one such device today.
-///
-/// **A peer's identifier can carry [`api::SYNTHETIC_BIT`] as well**, because
-/// [`Whose`] is fifteen bits shifted up under [`REMOTE_BIT`] and the top of it
-/// lands exactly there. So this is a mask and a compare rather than a bit test,
-/// and the two spaces are disjoint because a synthetic id has the peer bit
-/// clear. `a_synthetic_identifier_is_neither_a_peers_nor_the_daemons` is the
-/// guard.
-#[inline]
-pub(crate) fn is_synthetic(id: GlobalId) -> bool {
-    id.get() & (REMOTE_BIT | api::SYNTHETIC_BIT) == api::SYNTHETIC_BIT
 }
 
 /// Whose ports these are.
@@ -128,10 +111,10 @@ pub(crate) fn publish(
 
 #[cfg(test)]
 mod tests {
-    use api::GlobalId;
+    use api::{GlobalId, is_synthetic};
     use peer::StreamId;
 
-    use super::{Shown, Whose, belongs_to, is_remote, is_synthetic, node_of, port_of, publish};
+    use super::{Shown, Whose, belongs_to, is_remote, node_of, port_of, publish};
     use crate::network::stream::LinkId;
 
     /// **A synthetic device is neither a peer's nor the daemon's**, which is

@@ -22,7 +22,7 @@ use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
 use crate::ui::{
     ContextMenu, MenuItem, OpenWindows, Opened, RoutingAxis, RoutingEnd, RoutingFilter,
-    RoutingKind, RoutingKinds, RoutingSignal, RulesFilter, WindowKind,
+    RoutingKind, RoutingKinds, RoutingOrigin, RoutingSignal, RulesFilter, WindowKind,
 };
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
@@ -434,7 +434,7 @@ fn reaches(from: RoutingKind, to: RoutingKind) -> bool {
 fn reachable(kinds: RoutingKinds, to: RoutingKind) -> bool {
     RoutingKind::ALL
         .into_iter()
-        .any(|from| kinds.shows(RoutingAxis::From, from) && reaches(from, to))
+        .any(|from| showing(kinds, RoutingAxis::From, from) && reaches(from, to))
 }
 
 /// **Whether any selection of rows could reach this kind at all**, which is a
@@ -453,10 +453,14 @@ fn offered(axis: RoutingAxis, kind: RoutingKind) -> bool {
     matches!(axis, RoutingAxis::From) || ever_reachable(kind)
 }
 
-/// **Whether this axis is drawing this kind**, which is the switch and the
-/// offering together.
+/// **Whether this axis is drawing this kind**, which is the switch, the offering
+/// and the origin run together. A device is asked its origin a node at a time
+/// and so answers `None` here; everything else is livemix's own and goes with
+/// the Internal switch.
 fn showing(kinds: RoutingKinds, axis: RoutingAxis, kind: RoutingKind) -> bool {
-    offered(axis, kind) && kinds.shows(axis, kind)
+    offered(axis, kind)
+        && kinds.shows(axis, kind)
+        && kind.origin().is_none_or(|origin| kinds.made(axis, origin))
 }
 
 /// What one of the machine's ports carries. A graph port says only whether it
@@ -1117,6 +1121,7 @@ pub(crate) enum Msg {
     ShowEffect(ChainHost, PluginId),
     ToggleKind(RoutingAxis, RoutingKind),
     ToggleSignal(RoutingAxis, RoutingSignal),
+    ToggleOrigin(RoutingAxis, RoutingOrigin),
     LineMenu(Option<(f64, f64, End)>),
     RemoveEnd(End),
     ArmRemove(bool),
@@ -1390,6 +1395,13 @@ impl Component for Routing {
 
                 false
             }
+            Msg::ToggleOrigin(axis, which) => {
+                ctx.props()
+                    .onkinds
+                    .emit(ctx.props().kinds.toggled_origin(axis, which));
+
+                false
+            }
             Msg::ToggleKind(axis, kind) => {
                 ctx.props()
                     .onkinds
@@ -1600,7 +1612,9 @@ impl Routing {
         };
 
         let mut devices = match end {
-            RoutingEnd::All | RoutingEnd::Device(_) => self.device_runs(end, graphs, axis),
+            RoutingEnd::All | RoutingEnd::Device(_) => {
+                self.device_runs(end, graphs, axis, props.kinds)
+            }
             RoutingEnd::Port(_) | RoutingEnd::Bus(_) => Vec::new(),
         };
 
@@ -1710,7 +1724,13 @@ impl Routing {
 
     /// **What the machine publishes into this axis**, a run per device, which is
     /// the patchbay's rows and columns arriving as runs of the one matrix.
-    fn device_runs(&self, end: RoutingEnd, graphs: &Graphs<'_>, axis: RoutingAxis) -> Vec<Run> {
+    fn device_runs(
+        &self,
+        end: RoutingEnd,
+        graphs: &Graphs<'_>,
+        axis: RoutingAxis,
+        kinds: RoutingKinds,
+    ) -> Vec<Run> {
         let wanted = axis.machine();
 
         let mut by_node: BTreeMap<GlobalId, Vec<&GraphPort>> = BTreeMap::new();
@@ -1732,6 +1752,10 @@ impl Routing {
 
         for (id, mut node_ports) in nodes {
             if !end.allows(RoutingEnd::Device(id)) {
+                continue;
+            }
+
+            if !kinds.made(axis, RoutingOrigin::of(id)) {
                 continue;
             }
 
@@ -2935,11 +2959,16 @@ impl Routing {
         let kind = |which: RoutingKind| {
             let shown = kinds.shows(axis, which);
 
-            let empty = matches!(axis, RoutingAxis::To) && !reachable(kinds, which);
+            let hidden = which
+                .origin()
+                .is_some_and(|origin| !kinds.made(axis, origin));
 
-            let title = match empty {
-                true => self.l10n.text("routing-unreachable"),
-                false => self.l10n.text(which.key(axis)),
+            let empty = hidden || (matches!(axis, RoutingAxis::To) && !reachable(kinds, which));
+
+            let title = match (hidden, empty) {
+                (true, _) => self.l10n.text("routing-origin-hidden"),
+                (_, true) => self.l10n.text("routing-unreachable"),
+                _ => self.l10n.text(which.key(axis)),
             };
 
             let onclick = link.callback(move |_: MouseEvent| Msg::ToggleKind(axis, which));
@@ -2995,6 +3024,27 @@ impl Routing {
         };
 
         let signals = || html! { <>{for RoutingSignal::ALL.into_iter().map(&signal)}</> };
+
+        let origin = |which: RoutingOrigin| {
+            let shown = kinds.made(axis, which);
+            let onclick = link.callback(move |_: MouseEvent| Msg::ToggleOrigin(axis, which));
+
+            html! {
+                <Toggle
+                    class={classes!("matrix-filter", shown.then_some("active"))}
+                    test={which.test(axis)}
+                    pressed={shown}
+                    title={self.l10n.text(which.key())}
+                    {onclick}
+                >
+                    <icon
+                        name={which.icon()} class="matrix-filter-icon"
+                        aria-hidden="true"
+                    />
+                    <span class="matrix-filter-name">{self.l10n.text(which.short_key())}</span>
+                </Toggle>
+            }
+        };
 
         let chip = |name: String, style: Style, glyph: Option<&'static str>, test: &'static str| {
             html! {
@@ -3058,6 +3108,9 @@ impl Routing {
                 data-axis={axis.test()}
             >
                 <span class="matrix-filter-group-name">{self.l10n.text(name)}</span>
+                <div class="matrix-filter-set">
+                    {for RoutingOrigin::ALL.into_iter().map(&origin)}
+                </div>
                 <div class="matrix-filter-set matrix-filter-set-external">
                     <span class="matrix-filter-set-name">
                         {self.l10n.text("routing-show-devices-short")}
@@ -3303,7 +3356,7 @@ mod tests {
     };
     use crate::components::graph::Endpoints;
     use crate::state::{Fader, GraphLink, Port};
-    use crate::ui::{RoutingAxis, RoutingKind, RoutingKinds};
+    use crate::ui::{RoutingAxis, RoutingKind, RoutingKinds, RoutingOrigin};
 
     /// One of this desk's ports, as the browser holds it.
     fn desk_port(id: u64, direction: Direction, signal: Signal) -> Port {
@@ -3777,6 +3830,49 @@ mod tests {
 
         assert!(!showing(kinds, RoutingAxis::To, mouth));
         assert!(showing(kinds, RoutingAxis::From, mouth));
+    }
+
+    /// **Turning off what livemix supplies takes this desk with it**, which is
+    /// the whole of what the origin run means: every end but a device is
+    /// livemix's own, so nothing but the device run is left standing. The device
+    /// run answers a node at a time and so is not decided here at all.
+    #[test]
+    fn hiding_what_livemix_supplies_takes_the_desk_with_it() {
+        let kinds =
+            RoutingKinds::default().toggled_origin(RoutingAxis::From, RoutingOrigin::Internal);
+
+        for kind in RoutingKind::ALL {
+            assert_eq!(
+                showing(kinds, RoutingAxis::From, kind),
+                kind == RoutingKind::Devices,
+                "{kind:?} with what livemix supplies hidden"
+            );
+
+            assert!(
+                kinds.shows(RoutingAxis::From, kind),
+                "{kind:?} lost the answer the user set"
+            );
+        }
+
+        assert!(
+            showing(kinds, RoutingAxis::To, RoutingKind::Buses),
+            "the other side went with it"
+        );
+    }
+
+    /// **Hiding what came from outside leaves the desk alone**, which is the
+    /// direction a person presses far more often.
+    #[test]
+    fn hiding_what_came_from_outside_leaves_the_desk_alone() {
+        let kinds =
+            RoutingKinds::default().toggled_origin(RoutingAxis::From, RoutingOrigin::External);
+
+        for kind in RoutingKind::ALL {
+            assert!(
+                showing(kinds, RoutingAxis::From, kind),
+                "{kind:?} went with the hardware"
+            );
+        }
     }
 
     /// `Ctrl` names both of a controller's ports, so pressing it takes the one

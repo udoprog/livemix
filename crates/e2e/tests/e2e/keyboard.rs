@@ -39,8 +39,12 @@ const RULE_INPUT: &str = "[data-test='rule-input']";
 const ADD_DEVICE: &str = "[data-test='rule-hardware']";
 const OFFERED: &str = "[data-test='rule-hardware-row']";
 
+/// The headings the picker separates its entries under, which stand only where
+/// there is something on both sides of the line.
+const HEADING: &str = "[data-test='rule-hardware-menu'] menu-label";
+
 /// Turn the instrument on, from the settings page that owns the switch.
-async fn enable_instrument(driver: &TestDriver) -> Result<()> {
+pub(crate) async fn enable_instrument(driver: &TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
     driver.open_window(SETTINGS_ENTRY).await?;
@@ -202,6 +206,58 @@ pub async fn the_instrument_is_named_on_a_channel_like_hardware(
     driver.reload().await?;
     driver.wait_count(RULES_WINDOW, 1).await?;
     driver.wait_count(RULE_INPUT, 1).await?;
+
+    Ok(())
+}
+
+/// **The picker separates rather than filters**, which is the difference between
+/// choosing a device and narrowing a list: there is no switch on this menu, and
+/// what livemix supplies stands under its own heading above the hardware. With
+/// nothing but hardware to offer there is no line to draw and no heading is
+/// written, which `the_instrument_is_named_on_a_channel_like_hardware` covers
+/// from the other side.
+#[tracing::instrument(skip_all)]
+pub async fn the_picker_separates_what_livemix_supplies_from_the_hardware(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    enable_instrument(driver).await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(MIDI_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(STRIP_MENU, 0, "rules").await?;
+    driver.wait_count(RULES_WINDOW, 1).await?;
+
+    driver.press_nth(ADD_DEVICE, 0).await?;
+    driver.wait_count(HEADING, 2).await?;
+
+    let headings = driver.find_all_texts(HEADING).await?;
+
+    ensure!(
+        headings == ["Provided by livemix", "Hardware"],
+        "the picker read {headings:?}"
+    );
+
+    let offered = driver.find_all_texts(OFFERED).await?;
+
+    ensure!(
+        offered
+            .first()
+            .is_some_and(|first| first == "Virtual Instrument"),
+        "what livemix supplies is not what the picker leads with: {offered:?}"
+    );
+
+    ensure!(
+        offered.len() > 1,
+        "the picker offered only {offered:?}, so there was no hardware to separate it from"
+    );
+
+    driver.snapshot("virtual-instrument-grouped").await?;
 
     Ok(())
 }

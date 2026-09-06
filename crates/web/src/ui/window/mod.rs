@@ -61,8 +61,8 @@ pub(crate) enum WindowKind {
 
 mod routing;
 pub(crate) use routing::{
-    Opened, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingKinds, RoutingSignal,
-    RulesFilter, direction_icon,
+    Opened, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingKinds, RoutingOrigin,
+    RoutingSignal, RulesFilter, direction_icon,
 };
 use routing::{raw_subject, raw_token};
 
@@ -2949,8 +2949,8 @@ mod tests {
     use super::{
         Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, MIN_DOCK_WIDTH, Opened,
         Release, ResizeEdges, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingKinds,
-        RoutingSignal, RulesFilter, Section, SettingsTab, SurfaceId, WINDOW_VERSION, WinUi, Window,
-        WindowKind, bring_to_front, decode_dock, decode_layout, decode_window,
+        RoutingOrigin, RoutingSignal, RulesFilter, Section, SettingsTab, SurfaceId, WINDOW_VERSION,
+        WinUi, Window, WindowKind, bring_to_front, decode_dock, decode_layout, decode_window,
         dock_insertion_index, dock_window_at, encode_dock, encode_layout, order_in_stack,
         resized_dock, resized_stack, sort_for_render, stack_shares,
     };
@@ -3247,6 +3247,52 @@ mod tests {
             "the columns' own side was turned off with it"
         );
         assert!(!kinds.to.facing, "the columns' far side is their inputs");
+    }
+
+    /// **Whose a device is comes off the identifier livemix minted it with**,
+    /// never off a property a hardware maker could also write. The daemon counts
+    /// up from nothing, so an ordinary number is somebody else's device.
+    #[test]
+    fn who_made_a_device_is_read_off_its_identifier() {
+        for id in [api::VIRTUAL_INSTRUMENT_NODE, api::VIRTUAL_INSTRUMENT_PORT] {
+            assert_eq!(RoutingOrigin::of(id), RoutingOrigin::Internal, "{id}");
+        }
+
+        for id in [0u32, 1, 33, 1_000] {
+            assert_eq!(
+                RoutingOrigin::of(api::GlobalId::new(id)),
+                RoutingOrigin::External,
+                "{id} read as livemix's own"
+            );
+        }
+    }
+
+    /// **Only the device run holds both.** Every other end of the matrix is
+    /// livemix's own doing, which is what makes the run redundant with the kind
+    /// switches on a desk with no device of livemix's own on it.
+    #[test]
+    fn every_end_but_a_device_is_livemixs_own() {
+        for kind in RoutingKind::ALL {
+            assert_eq!(
+                kind.origin(),
+                (kind != RoutingKind::Devices).then_some(RoutingOrigin::Internal),
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// **A seed asks for both origins.** It names the kinds it wants drawn, and
+    /// who made a thing is no part of that sentence - a seed left with neither
+    /// would open a window drawing nothing at all.
+    #[test]
+    fn a_seed_asks_for_both_origins() {
+        let seed = RoutingKinds::none();
+
+        for axis in [RoutingAxis::From, RoutingAxis::To] {
+            for origin in RoutingOrigin::ALL {
+                assert!(seed.made(axis, origin), "{axis:?} {origin:?}");
+            }
+        }
     }
 
     /// **A wiring press asks for a different thing on each axis.**

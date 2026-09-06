@@ -219,6 +219,16 @@ impl RoutingKind {
         }
     }
 
+    /// **Whose the ends of this kind are**, where the kind settles it. Every
+    /// part of the desk is livemix's own, so only the device run holds both and
+    /// has to be asked a node at a time; see [`RoutingOrigin::of`].
+    pub(crate) fn origin(self) -> Option<RoutingOrigin> {
+        match self {
+            RoutingKind::Devices => None,
+            _ => Some(RoutingOrigin::Internal),
+        }
+    }
+
     /// What a browser test finds it by. Named after the side and the kind rather
     /// than after the word on it, since a bus wears the same word on both sides.
     pub(crate) fn test(self, axis: RoutingAxis) -> &'static str {
@@ -306,6 +316,67 @@ impl RoutingSignal {
     }
 }
 
+/// **Who made the thing one end stands for**, which is neither what kind of
+/// thing it is nor what it carries, and so a run of its own. Internal is
+/// livemix's own doing — this desk and the devices it invents — where a
+/// keyboard, a peer's port and another program's softsynth are External alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum RoutingOrigin {
+    Internal,
+    External,
+}
+
+impl RoutingOrigin {
+    /// Both, in the order the run draws them.
+    pub(crate) const ALL: [Self; 2] = [Self::Internal, Self::External];
+
+    /// **Whose a device is, read off the identifier livemix gave it** rather
+    /// than guessed at from a port's properties: a synthetic id is one this
+    /// program minted for a device of its own, and nothing else wears one.
+    pub(crate) fn of(id: GlobalId) -> Self {
+        match api::is_synthetic(id) {
+            true => Self::Internal,
+            false => Self::External,
+        }
+    }
+
+    /// The word on the `title`.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            RoutingOrigin::Internal => "routing-show-internal",
+            RoutingOrigin::External => "routing-show-external",
+        }
+    }
+
+    /// The word beside the glyph, cut to what fits a column of names.
+    pub(crate) fn short_key(self) -> &'static str {
+        match self {
+            RoutingOrigin::Internal => "routing-show-internal-short",
+            RoutingOrigin::External => "routing-show-external-short",
+        }
+    }
+
+    /// The glyph it is drawn as: what livemix keeps indoors against what it
+    /// finds outside.
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            RoutingOrigin::Internal => "home",
+            RoutingOrigin::External => "globe-alt",
+        }
+    }
+
+    /// What a browser test finds this toggle by. Scoped by axis, since each side
+    /// is narrowed on its own.
+    pub(crate) fn test(self, axis: RoutingAxis) -> &'static str {
+        match (axis, self) {
+            (RoutingAxis::From, RoutingOrigin::Internal) => "routing-from-internal",
+            (RoutingAxis::From, RoutingOrigin::External) => "routing-from-external",
+            (RoutingAxis::To, RoutingOrigin::Internal) => "routing-to-internal",
+            (RoutingAxis::To, RoutingOrigin::External) => "routing-to-external",
+        }
+    }
+}
+
 /// What one side of a routing window is drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
@@ -324,6 +395,10 @@ pub(crate) struct RoutingSide {
     pub(crate) audio: bool,
     #[musli(default = shown)]
     pub(crate) midi: bool,
+    #[musli(default = shown)]
+    pub(crate) internal: bool,
+    #[musli(default = shown)]
+    pub(crate) external: bool,
 }
 
 /// See [`RoutingSide`]: what a kind nobody has stored an answer for is.
@@ -352,7 +427,19 @@ impl RoutingSide {
         }
     }
 
+    fn origin(&mut self, origin: RoutingOrigin) -> &mut bool {
+        match origin {
+            RoutingOrigin::Internal => &mut self.internal,
+            RoutingOrigin::External => &mut self.external,
+        }
+    }
+
     /// A side drawing nothing at all, which is what a seed is built up from.
+    ///
+    /// **Both origins stay on.** A seed names the kinds it wants drawn, and who
+    /// made a thing is not part of that sentence — a seed left with neither
+    /// origin would draw nothing whatever kinds it asked for, which is not what
+    /// any press asking where an end is wired means.
     fn none() -> Self {
         Self {
             ports: false,
@@ -362,6 +449,8 @@ impl RoutingSide {
             devices: false,
             audio: false,
             midi: false,
+            internal: true,
+            external: true,
         }
     }
 }
@@ -376,6 +465,8 @@ impl Default for RoutingSide {
             devices: true,
             audio: true,
             midi: true,
+            internal: true,
+            external: true,
         }
     }
 }
@@ -434,6 +525,26 @@ impl RoutingKinds {
     pub(crate) fn carries(self, axis: RoutingAxis, signal: Signal) -> bool {
         let mut side = self.side(axis);
         *side.signal(RoutingSignal::of(signal))
+    }
+
+    /// The same set with one origin on one side turned the other way.
+    pub(crate) fn toggled_origin(mut self, axis: RoutingAxis, origin: RoutingOrigin) -> Self {
+        let side = match axis {
+            RoutingAxis::From => &mut self.from,
+            RoutingAxis::To => &mut self.to,
+        };
+
+        let shown = side.origin(origin);
+        *shown = !*shown;
+        self
+    }
+
+    /// **Whether what this origin made is drawn on this side**, which is asked
+    /// of the whole side and not of the device run alone: the desk's own ends
+    /// are livemix's doing too, so turning Internal off takes them with it.
+    pub(crate) fn made(self, axis: RoutingAxis, origin: RoutingOrigin) -> bool {
+        let mut side = self.side(axis);
+        *side.origin(origin)
     }
 
     /// **Nothing drawn on either axis**, which is what a seed is built up from:

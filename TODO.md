@@ -89,43 +89,6 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   analyze press is drawn and disabled, and that belongs with `Carries` rather
   than here.
 
-- [ ] **An *Internal* / *External* filter, beside *Audio* and *MIDI*.** Asked
-  for by the user 2026-09-06. **Dispatched the same day on
-  `internal-external-filter`**, once the device work landed (`1bcaa690`) and
-  `is_synthetic` gave it both the bit to read and the first internal device
-  there has ever been to filter.
-
-  The routing window already carries two runs of filters per side: what kind of
-  *thing* an end is (`RoutingKind` - devices, inputs, buses, outputs, control,
-  feedback) and what kind of *signal* a line carries (`RoutingSignal`), the
-  second being its own run because it is a different question. This is a third
-  by the same reasoning.
-
-  Four decisions, all the user's, taken 2026-09-06:
-
-  - **Internal means livemix made it** - the virtual instrument and its future
-    siblings. Another program's softsynth is External alongside a USB keyboard.
-    This rides on the bit livemix sets when it publishes the node, so it is a
-    fact rather than a guess off a port's properties.
-  - **The toggle narrows the whole side**, not only the device run: livemix's
-    own inputs, buses, outputs and control ends are Internal, so switching
-    External off leaves the desk alone.
-  - **The device picker groups rather than filters.** The drop-down in the rules
-    window keeps no toggle; it separates its entries under two headings, your
-    own devices and hardware.
-  - **Both sides show by default**, so enabling the instrument is visible at
-    once.
-
-  **One interaction to resolve before building.** Every kind in the window
-  except *Devices* is already livemix's own, so on today's desk *External off*
-  and *Devices off* mean the same thing and the new run is redundant with a
-  control that exists. What earns its place is the case the work above creates:
-  once the device run holds both a USB keyboard and the virtual instrument,
-  Internal/External is the only thing that separates them. So the toggle's real
-  work is *inside* the device run, and its effect on ports and buses is the part
-  that overlaps. Decide whether that overlap is an acceptable convenience or
-  whether the two runs should be reconciled.
-
 - [ ] **The stale `virtual` port_config row is left on disk** by the device
   migration. Dispatched 2026-09-06 on `a-bus-carries-watchable-traffic`.
   Harmless - the one-shot is guaranteed by the desk setting rather than by the

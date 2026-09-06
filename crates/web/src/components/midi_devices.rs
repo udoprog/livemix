@@ -26,11 +26,16 @@ pub(crate) fn offers_of(global: &Global) -> Vec<MidiOffer> {
 }
 
 /// One MIDI device the graph is offering, as a window lists it.
+///
+/// `internal` is whether livemix made the device rather than found it, read off
+/// the node's identifier where the program minted it; see
+/// [`api::is_synthetic`].
 pub(crate) struct MidiOffer {
     pub(crate) label: String,
     pub(crate) rule: Option<api::Rule>,
     ports: Vec<api::Props>,
     pub(crate) device: Option<String>,
+    pub(crate) internal: bool,
 }
 
 impl MidiOffer {
@@ -70,6 +75,7 @@ pub(crate) fn offers<'a>(
         }
 
         let name = node.name();
+        let internal = api::is_synthetic(node.id);
 
         if groups.len() < 2 {
             out.push(MidiOffer {
@@ -77,6 +83,7 @@ pub(crate) fn offers<'a>(
                 rule: name.map(|name| api::Rule::equals("node.name", name)),
                 ports: mine.iter().map(|port| merged(node, port)).collect(),
                 device: None,
+                internal,
             });
 
             continue;
@@ -120,6 +127,7 @@ pub(crate) fn offers<'a>(
                 rule,
                 ports: members.iter().map(|port| merged(node, port)).collect(),
                 device: None,
+                internal,
             });
 
             if aliases.len() > 1 {
@@ -143,6 +151,7 @@ pub(crate) fn offers<'a>(
                         ])),
                         ports,
                         device: Some(label.clone()),
+                        internal,
                     });
                 }
             }
@@ -245,6 +254,58 @@ mod tests {
             id: api::GlobalId::new(at),
             props: [("node.name", name)].into_iter().collect(),
         }
+    }
+
+    /// **What livemix supplies is told from what it found by the identifier it
+    /// minted**, which is what lets the picker separate the two under headings.
+    /// Nothing in a node's properties is asked: a hardware maker can write any
+    /// of them, and the reserved identifier is the one thing that cannot be
+    /// claimed by accident.
+    #[test]
+    fn the_picker_knows_which_devices_livemix_supplies() {
+        let instrument = api::GraphNode {
+            id: api::VIRTUAL_INSTRUMENT_NODE,
+            props: [
+                ("node.name", api::VIRTUAL_INSTRUMENT_NAME),
+                ("node.description", "Virtual Instrument"),
+            ]
+            .into_iter()
+            .collect(),
+        };
+
+        let nodes = [instrument, named(51, "Minilab3")];
+
+        let ports = [
+            midi_port(
+                api::VIRTUAL_INSTRUMENT_PORT.get(),
+                api::VIRTUAL_INSTRUMENT_NODE.get(),
+                api::Direction::Output,
+                "own",
+                "playback",
+                "livemix:playback",
+            ),
+            midi_port(
+                154,
+                51,
+                api::Direction::Output,
+                "client_28",
+                "Minilab3: MIDI (capture)",
+                "Minilab3:Minilab3 MIDI",
+            ),
+        ];
+
+        let offers = offers(nodes.iter(), ports.iter());
+
+        let split = |internal: bool| {
+            offers
+                .iter()
+                .filter(|offer| offer.internal == internal)
+                .map(|offer| offer.label.as_str())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(split(true), ["Virtual Instrument"]);
+        assert_eq!(split(false), ["Minilab3"]);
     }
 
     /// **Every ALSA MIDI device on a Linux machine arrives on one node.**
@@ -456,7 +517,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
     };
 
     let menu = open.then(|| {
-        let choices = rows.iter().map(|offer| {
+        let choice = |offer: &&MidiOffer| {
             let onclick = offer.rule.clone().map(|rule| {
                 let global = global.clone();
                 let open = open.clone();
@@ -489,7 +550,26 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                     }
                 </MenuItem>
             }
-        });
+        };
+
+        let (own, hardware): (Vec<_>, Vec<_>) =
+            rows.iter().copied().partition(|offer| offer.internal);
+
+        let split = !own.is_empty() && !hardware.is_empty();
+
+        let group = |offers: &[&MidiOffer], heading: &'static str, rule: bool| {
+            html! {
+                <>
+                    if split {
+                        if rule {
+                            <separator />
+                        }
+                        <menu-label>{l10n.text(heading)}</menu-label>
+                    }
+                    <menu-group class="columns">{for offers.iter().map(&choice)}</menu-group>
+                </>
+            }
+        };
 
         let body = if rows.is_empty() {
             html! {
@@ -498,7 +578,16 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                 </p>
             }
         } else {
-            html! { { for choices } }
+            html! {
+                <>
+                    if !own.is_empty() {
+                        {group(&own, "midi-add-device-own", false)}
+                    }
+                    if !hardware.is_empty() {
+                        {group(&hardware, "midi-add-device-hardware", true)}
+                    }
+                </>
+            }
         };
 
         html! {
@@ -509,10 +598,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                 anchor={anchor.clone()}
                 on_close={on_close.clone()}
             >
-                <menu-group
-                    class="columns"
-                    data-test={format!("{}-menu", props.test)}
-                >
+                <menu-group data-test={format!("{}-menu", props.test)}>
                     {body}
                 </menu-group>
             </ContextMenu>
