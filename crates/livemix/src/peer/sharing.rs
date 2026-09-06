@@ -388,7 +388,7 @@ mod tests {
 
         state.set_config(Subscription::key(machine, there), payload);
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
         state.arm_midi_learn(
@@ -467,7 +467,7 @@ mod tests {
         let wanted = mine.restate_wanted(&here).expect("an ask");
         theirs_sharing.asked(&there, &super::wanted_wire(wanted));
 
-        here.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        here.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *here.ports().lock().keys().next().unwrap();
 
         let control = api::ControlAddress::Strip {
@@ -594,7 +594,7 @@ mod tests {
         let (shared, machine) = linked();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
         state.arm_midi_learn(
@@ -645,7 +645,7 @@ mod tests {
 
         state.set_config(Subscription::key(machine, there), payload);
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
         let control = api::ControlAddress::Strip {
@@ -718,8 +718,8 @@ mod tests {
 
         state.set_config(Subscription::key(machine, same), payload);
 
-        let ear = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
-        let mouth = state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Midi);
+        let ear = state.add_port(api::Direction::Input, api::Kind::None, true);
+        let mouth = state.add_port(api::Direction::Output, api::Kind::None, true);
 
         let held = api::Controller {
             advertise: true,

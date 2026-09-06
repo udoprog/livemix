@@ -55,7 +55,7 @@ pub struct Port {
     pub(crate) name: String,
     pub(crate) channel: Channel,
     pub(crate) kind: Kind,
-    pub(crate) signal: Signal,
+    pub(crate) midi_enabled: bool,
     /// What actually reaches this port, as the mixer last worked it out. Held
     /// here so the surface can be told; nothing on this side decides it.
     pub(crate) carries: Carries,
@@ -102,7 +102,7 @@ impl Port {
         name: String,
         channel: Channel,
         kind: Kind,
-        signal: Signal,
+        midi_enabled: bool,
         style: Style,
     ) -> Self {
         Self::from_state(
@@ -112,7 +112,7 @@ impl Port {
             name,
             channel,
             kind,
-            signal,
+            midi_enabled,
             style,
             State::default(),
             1.0,
@@ -135,7 +135,7 @@ impl Port {
         name: String,
         channel: Channel,
         kind: Kind,
-        signal: Signal,
+        midi_enabled: bool,
         style: Style,
         state: State,
         trim: f32,
@@ -152,8 +152,8 @@ impl Port {
             name,
             channel,
             kind,
-            signal,
-            carries: Carries::of(signal),
+            midi_enabled,
+            carries: Carries::configured(kind, midi_enabled),
             style,
             controllers: Vec::new(),
             analyze,
@@ -204,8 +204,8 @@ impl Port {
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
-            ConfigField::Device if self.signal.is_midi() => false,
             ConfigField::Device => set_flag(&mut self.device, value),
+            ConfigField::MidiEnabled => set_flag(&mut self.midi_enabled, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
             ConfigField::Width => set_units(&mut self.width, value),
             ConfigField::StripLayout => set_layout(&mut self.layout, value),
@@ -244,6 +244,7 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             ConfigField::Desktop => return flag_config(self.desktop),
             ConfigField::Device => return flag_config(self.device),
+            ConfigField::MidiEnabled => return flag_config(self.midi_enabled),
             ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
             ConfigField::Width => return units_config(self.width),
             ConfigField::StripLayout => return self.layout.clone(),
@@ -295,7 +296,12 @@ impl<'a> SharedState<'a> {
     }
 
     /// Add a port, named after the side it is on.
-    pub(crate) fn add_port(&self, direction: api::Direction, kind: Kind, signal: Signal) -> PortId {
+    pub(crate) fn add_port(
+        &self,
+        direction: api::Direction,
+        kind: Kind,
+        midi_enabled: bool,
+    ) -> PortId {
         let mut ports = self.inner.ports.lock();
 
         let taken = ports
@@ -316,8 +322,8 @@ impl<'a> SharedState<'a> {
                 order,
                 name,
                 Channel::Mono,
-                if signal.is_midi() { Kind::Mono } else { kind },
-                signal,
+                kind,
+                midi_enabled,
                 Style::seeded(port_id.get()),
             ),
         );
@@ -343,7 +349,7 @@ impl<'a> SharedState<'a> {
         direction: api::Direction,
         controller: api::ControllerId,
     ) {
-        self.add_port_with_id(id, direction, Signal::Midi);
+        self.add_port_with_id(id, direction, true);
 
         if let Some(value) = controllers_config(&[controller]) {
             self.set_port_config(id, ConfigField::Controller.key(), value);
@@ -355,7 +361,7 @@ impl<'a> SharedState<'a> {
         &self,
         id: PortId,
         direction: api::Direction,
-        signal: Signal,
+        midi_enabled: bool,
     ) -> PortId {
         let mut ports = self.inner.ports.lock();
 
@@ -376,8 +382,8 @@ impl<'a> SharedState<'a> {
                 order,
                 name,
                 Channel::Mono,
-                Kind::Mono,
-                signal,
+                if midi_enabled { Kind::None } else { Kind::Mono },
+                midi_enabled,
                 Style::seeded(id.get()),
             ),
         );
@@ -426,6 +432,10 @@ impl<'a> SharedState<'a> {
 
         self.inner
             .notify(origin, ClientEvent::PortConfigChanged(port_id, key));
+
+        if ConfigField::from_key(&key) == Some(ConfigField::MidiEnabled) {
+            self.as_desk().notify(ClientEvent::PortUpdated(port_id));
+        }
     }
 
     /// **Take one of a port's configuration values off the desk and off disk.**
@@ -451,14 +461,58 @@ impl<'a> SharedState<'a> {
 
     /// Set a port's channel layout.
     pub(crate) fn set_port_kind(&self, port_id: PortId, kind: Kind) {
-        self.update_port(port_id, |port| {
+        let old_width = {
+            let mut ports = self.inner.ports.lock();
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
             if port.kind == kind {
-                return false;
+                return;
             }
 
+            let old_width = port.kind.channels();
             port.kind = kind;
-            true
-        });
+            old_width
+        };
+
+        let width = kind.channels();
+        let (moved, removed) = {
+            let mut links = self.inner.graph_links.lock();
+            let mut moved = Vec::new();
+            let mut removed = Vec::new();
+
+            links.retain(|&id, link| {
+                if link.port != port_id {
+                    return true;
+                }
+
+                if link.channel as usize == old_width {
+                    link.channel = width as u32;
+                    moved.push(id);
+                    return true;
+                }
+
+                if link.channel as usize >= width {
+                    removed.push(id);
+                    return false;
+                }
+
+                true
+            });
+
+            (moved, removed)
+        };
+
+        for id in moved {
+            self.notify_created(ClientEvent::GraphLinkUpdated(port_id, id));
+        }
+
+        for id in removed {
+            self.notify_created(ClientEvent::GraphLinkRemoved(port_id, id));
+        }
+
+        self.notify(ClientEvent::PortUpdated(port_id));
     }
 
     /// Remove the given port, on behalf of the client that asked.
@@ -750,13 +804,7 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::PortUpdated(port_id));
     }
 
-    /// Set which source channels feed which channels of an output port
-    /// directly, with no bus in between.
-    ///
-    /// **"With no bus in between" is why this one still refuses a crossed
-    /// signal.** A send and a bus output may cross, because a bus holds both
-    /// kinds at once; here both ends are ports and each carries the one thing
-    /// its format was negotiated for.
+    /// Set the audio map of a direct route, which also passes supported MIDI.
     pub(crate) fn set_port_output_channels(
         &self,
         from_port: PortId,
@@ -821,5 +869,118 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::PortOutputUpdated(from_port, to_port));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::Shared;
+
+    #[test]
+    fn midi_support_does_not_change_the_audio_layout() {
+        let shared = Shared::from_config(&crate::config::Config::new()).unwrap();
+        let client = shared.notify_client();
+        let state = client.shared();
+        let id = state.add_port(Direction::Input, Kind::Stereo, false);
+        while client.next().is_some() {}
+
+        state.set_port_config(id, ConfigField::MidiEnabled.key(), Value::from(true));
+        {
+            let ports = state.ports().lock();
+            assert!(ports[&id].midi_enabled);
+            assert_eq!(ports[&id].kind, Kind::Stereo);
+            assert_eq!(ports[&id].midi, MidiMeter::Auto);
+        }
+
+        let mut told = false;
+        while let Some((_, event)) = client.next() {
+            told |= matches!(event, ClientEvent::PortUpdated(port) if port == id);
+        }
+        assert!(told, "the backend must provision the added MIDI endpoint");
+
+        state.set_port_config(id, ConfigField::MidiEnabled.key(), Value::from(false));
+        let ports = state.ports().lock();
+        assert!(!ports[&id].midi_enabled);
+        assert_eq!(ports[&id].kind, Kind::Stereo);
+        assert_eq!(
+            ports[&id]
+                .config(ConfigField::MidiEnabled)
+                .unwrap()
+                .as_i64(),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn a_midi_rule_follows_width_changes_even_while_midi_is_disabled() {
+        let shared = Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let id = state.add_port(Direction::Input, Kind::Stereo, true);
+        state.add_graph_link(id, 1, api::Rule::equals("node.name", "audio"));
+        state.add_graph_link(id, 2, crate::shared::virtual_instrument::rule());
+        let midi = *state
+            .graph_links()
+            .lock()
+            .iter()
+            .find(|(_, link)| link.channel == 2)
+            .unwrap()
+            .0;
+
+        state.set_port_config(id, ConfigField::MidiEnabled.key(), Value::from(false));
+        state.set_port_kind(id, Kind::Mono);
+        assert_eq!(
+            state.graph_links().lock().len(),
+            1,
+            "the removed audio channel cannot become MIDI"
+        );
+        assert_eq!(state.graph_links().lock()[&midi].channel, 1);
+
+        state.set_port_kind(id, Kind::None);
+        assert_eq!(state.graph_links().lock()[&midi].channel, 0);
+        state.set_port_config(id, ConfigField::MidiEnabled.key(), Value::from(true));
+        state.set_port_kind(id, Kind::Stereo);
+        assert_eq!(state.graph_links().lock()[&midi].channel, 2);
+        assert!(state.ports().lock()[&id].midi_enabled);
+    }
+
+    #[test]
+    fn a_midi_endpoint_is_offered_only_when_enabled() {
+        let shared = Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let id = state.add_port(Direction::Input, Kind::Stereo, false);
+        state.add_graph_link(id, 2, api::Rule::always());
+        assert!(state.graph_links().lock().is_empty());
+        state.set_port_config(id, ConfigField::MidiEnabled.key(), Value::from(true));
+        state.add_graph_link(id, 2, api::Rule::always());
+        assert_eq!(state.graph_links().lock().len(), 1);
+        state.add_graph_link(id, 3, api::Rule::always());
+        assert_eq!(state.graph_links().lock().len(), 1);
+    }
+
+    #[test]
+    fn a_channel_without_audio_can_send_notes_to_a_bus() {
+        let config = crate::config::Config::new();
+        let bus = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+        let id = state.add_port(Direction::Input, Kind::None, true);
+        state.set_bus_input_channels(bus, id, ChannelMap::AUTO);
+        assert!(state.buses().lock()[&bus].inputs[&id].enabled);
+        state.set_bus_input_channels(bus, id, ChannelMap::NONE);
+        assert!(!state.buses().lock()[&bus].inputs[&id].enabled);
+    }
+
+    #[test]
+    fn direct_routes_accept_either_half_of_a_mixed_channel() {
+        let shared = Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let source = state.add_port(Direction::Input, Kind::Stereo, true);
+        let audio = state.add_port(Direction::Output, Kind::Stereo, false);
+        let midi = state.add_port(Direction::Output, Kind::None, true);
+        state.set_port_output_channels(source, audio, ChannelMap::AUTO);
+        state.set_port_output_channels(source, midi, ChannelMap::AUTO);
+        let ports = state.ports().lock();
+        assert_eq!(ports[&source].outputs.len(), 2);
     }
 }

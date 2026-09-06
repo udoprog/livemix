@@ -255,7 +255,7 @@ mod tests {
         assert!(offering.restate(&state, &engine).is_none());
         assert!(offering.restate(&state, &engine).is_none());
 
-        state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Midi);
+        state.add_port(Direction::Input, api::Kind::None, true);
 
         let made = offering
             .restate(&state, &engine)
@@ -266,7 +266,7 @@ mod tests {
 
         assert!(offering.restate(&state, &engine).is_none());
 
-        state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Midi);
+        state.add_port(Direction::Input, api::Kind::None, true);
         assert_eq!(
             offering
                 .restate(&state, &engine)

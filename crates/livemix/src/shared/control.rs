@@ -764,7 +764,7 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
         let gain = ControlAddress::Strip {
@@ -828,7 +828,7 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
         let target = ControlStrip::Port {
             direction: api::Direction::Input,
@@ -889,7 +889,7 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
         let target = ControlStrip::Port {
             direction: api::Direction::Input,
@@ -994,10 +994,10 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let input = *state.ports().lock().keys().next().unwrap();
 
-        state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Output, api::Kind::Mono, false);
         let output = *state
             .ports()
             .lock()
@@ -1047,7 +1047,7 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
         let strip = ControlStrip::Port {
             direction: api::Direction::Input,
@@ -1079,7 +1079,7 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
         let strip = ControlStrip::Port {
             direction: api::Direction::Input,
@@ -1172,7 +1172,7 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
         let track = state
@@ -1216,7 +1216,7 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
         let host = api::ChainHost::Port { id: port };
 
@@ -1247,7 +1247,7 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Stereo, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Stereo, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
         state.add_bus(api::Kind::Stereo, api::Signal::Audio);

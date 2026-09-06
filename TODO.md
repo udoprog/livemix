@@ -31,6 +31,22 @@ the lead writes this file and `AGENTS.md`, and only the lead merges to main.
 
 ## Work items
 
+### Independent audio channels and MIDI support
+
+Requested 2026-09-06: any input can receive the internal Virtual Instrument or
+hardware MIDI when its MIDI switch is on. Audio width is independently None,
+Mono or Stereo; meters and audio controls follow connected sources. Audio and
+event processing remain separate.
+
+- [ ] **lead**: shared model, persistence, integration, documentation and
+  compile checks. Builds and tests are left to the user.
+- [ ] **channel_contract**: wire types, audio layout, capability helpers and
+  command-line callers.
+- [ ] **channel_backend**: provision audio plus an optional MIDI endpoint,
+  virtual-device delivery, processing and cycle regression tests.
+- [ ] **channel_surface**: independent channel controls, routing endpoints,
+  frontend state and browser regressions.
+
 **Checklists, so an unfinished one is visible at a glance.** Tick a box as it
 lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on

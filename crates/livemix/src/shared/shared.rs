@@ -877,21 +877,20 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::MidiPanic);
     }
 
-    /// What one port carries, or `None` where there is no such port.
-    fn port_signal(&self, port: PortId) -> Option<Signal> {
-        self.inner.ports.lock().get(&port).map(|p| p.signal)
+    /// Which signals a port can accept, independent of its current sources.
+    fn port_offers(&self, port: PortId) -> Option<Carries> {
+        self.inner
+            .ports
+            .lock()
+            .get(&port)
+            .map(|p| Carries::configured(p.kind, p.midi_enabled))
     }
 
-    /// **Whether two ports may be joined straight to each other.** A port's
-    /// format is negotiated once and it carries that and nothing else, so a
-    /// direct out between an audio one and a MIDI one is a route that could
-    /// never carry anything — there is no bus in between to hold both kinds at
-    /// once. Both ends must exist; a route to a port that is gone is refused
-    /// rather than stored against nothing.
+    /// A direct route needs at least one signal both existing ends support.
     fn wires_agree(&self, from: PortId, to: PortId) -> bool {
         matches!(
-            (self.port_signal(from), self.port_signal(to)),
-            (Some(from), Some(to)) if from == to
+            (self.port_offers(from), self.port_offers(to)),
+            (Some(from), Some(to)) if from.audio && to.audio || from.events && to.events
         )
     }
 
@@ -1012,7 +1011,7 @@ impl<'a> SharedState<'a> {
             .ports
             .lock()
             .values()
-            .filter(|p| p.desktop && !p.signal.is_midi())
+            .filter(|p| p.desktop && p.kind.channels() != 0)
         {
             out.push(DesktopControl {
                 target: DesktopTarget::Port { id: port.id },
@@ -1059,7 +1058,7 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            if channel as usize >= p.kind.channels() {
+            if channel as usize >= p.kind.channels() + usize::from(p.midi_enabled) {
                 return;
             }
 
@@ -2279,8 +2278,8 @@ mod tests {
 
         let key = api::ConfigField::Desktop.key();
 
-        let audio = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
-        let notes = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
+        let audio = state.add_port(api::Direction::Input, api::Kind::Mono, false);
+        let notes = state.add_port(api::Direction::Input, api::Kind::None, true);
 
         let offered = || {
             state
@@ -2427,7 +2426,7 @@ mod tests {
         let bus_id = *config.buses.keys().next().unwrap();
         let bus = api::TrackTarget::Bus { id: bus_id };
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port_id = *state.ports().lock().keys().next().unwrap();
         let port = api::TrackTarget::Port { id: port_id };
 
@@ -2478,7 +2477,7 @@ mod tests {
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Stereo, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Stereo, false);
         let port_id = *state.ports().lock().keys().next().unwrap();
 
         state.add_graph_link(port_id, 0, api::Rule::All { rules: Vec::new() });
@@ -2512,7 +2511,7 @@ mod tests {
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port_id = *state.ports().lock().keys().next().unwrap();
         let target = api::TrackTarget::Port { id: port_id };
 
@@ -2537,12 +2536,8 @@ mod tests {
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
-        state.add_port(
-            api::Direction::Output,
-            api::Kind::Stereo,
-            api::Signal::Audio,
-        );
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
+        state.add_port(api::Direction::Output, api::Kind::Stereo, false);
 
         let mut ports = state.ports().lock().keys().copied().collect::<Vec<_>>();
         ports.sort();
@@ -3245,8 +3240,8 @@ mod plugin_levels_tests {
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let source = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
-        let sink = state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Audio);
+        let source = state.add_port(api::Direction::Input, api::Kind::Mono, false);
+        let sink = state.add_port(api::Direction::Output, api::Kind::Mono, false);
         state.add_bus(api::Kind::Mono, api::Signal::Audio);
 
         let bus = *state
@@ -3305,10 +3300,10 @@ mod plugin_levels_tests {
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
-        state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Audio);
-        state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Midi);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
+        state.add_port(api::Direction::Input, api::Kind::None, true);
+        state.add_port(api::Direction::Output, api::Kind::Mono, false);
+        state.add_port(api::Direction::Output, api::Kind::None, true);
         state.add_bus(api::Kind::Mono, api::Signal::Midi);
 
         let port = |direction, signal: api::Signal| {
@@ -3316,7 +3311,7 @@ mod plugin_levels_tests {
                 .ports()
                 .lock()
                 .values()
-                .find(|p| p.direction == direction && p.signal == signal)
+                .find(|p| p.direction == direction && p.midi_enabled == signal.is_midi())
                 .map(|p| p.id)
                 .unwrap()
         };

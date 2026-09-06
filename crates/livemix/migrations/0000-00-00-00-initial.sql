@@ -75,22 +75,13 @@ VALUES (0, 'name', '"default"');
 -- `direction` is the one value with no safe default: a keyed row that failed to
 -- load would leave a port an *input* by accident, and an input is on the other
 -- side of the machine rather than differently configured.
---
--- `signal` is a column beside it for a related reason and a different one. It
--- decides what format the port negotiates and how much of the graph it occupies,
--- which is not a fact about what the strip *is* — and unlike everything keyed, it
--- cannot be changed after the port exists, so there is no write for it to
--- coalesce. It does have a safe default: `0` is audio, which is what every port
--- written before this column existed was.
 CREATE TABLE ports (
     id INTEGER PRIMARY KEY,
-    direction INTEGER NOT NULL,
-    signal INTEGER NOT NULL DEFAULT 0
+    direction INTEGER NOT NULL
 ) STRICT;
 
 -- A bus is a mix rather than a place in the graph, so it has no side to be on:
--- its row is an identifier and what it carries. See `ports` for why `signal` is
--- a column rather than a keyed setting, and why everything else is keyed.
+-- its signal is only the initial display preference, not a transport format.
 CREATE TABLE buses (
     id INTEGER PRIMARY KEY,
     signal INTEGER NOT NULL DEFAULT 0

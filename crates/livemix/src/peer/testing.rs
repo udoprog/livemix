@@ -154,7 +154,7 @@ impl Machine {
     /// Put a MIDI port on this desk, and answer what it is called.
     pub(crate) fn add_midi_port(&self, direction: api::Direction) -> String {
         let state = self.shared.shared();
-        state.add_port(direction, api::Kind::Mono, api::Signal::Midi);
+        state.add_port(direction, api::Kind::None, true);
 
         let ports = state.ports().lock();
 
@@ -210,7 +210,7 @@ impl Machine {
     /// Put an audio port on this desk, and answer what it is called.
     pub(crate) fn add_audio_port(&self, direction: api::Direction) -> String {
         let state = self.shared.shared();
-        state.add_port(direction, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(direction, api::Kind::Mono, false);
 
         let ports = state.ports().lock();
 
@@ -928,7 +928,7 @@ mod tests {
         let local = joined.dialling.take_up(&shared);
 
         let state = joined.dialling.shared.shared();
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().expect("a port");
 
         let control = api::ControlAddress::Strip {

@@ -99,8 +99,8 @@ impl Config {
             order: 0,
             channel: Channel::Mono,
             kind: Kind::Stereo,
-            signal: Signal::Audio,
             style: Style::seeded(main_out_id.get()),
+            midi_enabled: false,
             controllers: Vec::new(),
             name: String::from("main"),
             gain: 1.0,
@@ -132,7 +132,7 @@ impl Config {
                 order: i as u32,
                 channel: Channel::Mono,
                 kind: Kind::Stereo,
-                signal: Signal::Audio,
+                midi_enabled: false,
                 style,
                 controllers: Vec::new(),
                 name: format!("Ch {}", i + 1),
@@ -238,7 +238,7 @@ pub(crate) struct Port {
     pub(crate) order: u32,
     pub(crate) channel: Channel,
     pub(crate) kind: Kind,
-    pub(crate) signal: Signal,
+    pub(crate) midi_enabled: bool,
     pub(crate) style: Style,
     pub(crate) controllers: Vec<api::ControllerId>,
     pub(crate) name: String,
@@ -297,6 +297,11 @@ impl Port {
                     self.midi = MidiMeter::from_stored(midi);
                 }
             }
+            ConfigField::MidiEnabled => {
+                if let Some(enabled) = value.as_bool() {
+                    self.midi_enabled = enabled;
+                }
+            }
             ConfigField::Controller => {
                 self.controllers = value
                     .decode::<Vec<String>>()
@@ -306,9 +311,7 @@ impl Port {
                     .collect();
             }
             ConfigField::Device => {
-                if let Some(device) = value.as_bool()
-                    && !self.signal.is_midi()
-                {
+                if let Some(device) = value.as_bool() {
                     self.device = device;
                 }
             }
@@ -401,7 +404,7 @@ impl Port {
             self.name.clone(),
             self.channel,
             self.kind,
-            self.signal,
+            self.midi_enabled,
             self.style,
             shared::State {
                 gain: self.gain,

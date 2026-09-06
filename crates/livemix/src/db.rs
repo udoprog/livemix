@@ -85,8 +85,8 @@ struct Read {
     select_session_config: TypedStatement<(), (SessionId, ConfigKey, String)>,
     #[sql = "SELECT key, value FROM session_config WHERE session_id = ?1 ORDER BY 1"]
     select_session_settings: TypedStatement<(SessionId,), (ConfigKey, String)>,
-    #[sql = "SELECT id, direction, signal FROM ports"]
-    select_ports: TypedStatement<(), (PortId, Direction, Signal)>,
+    #[sql = "SELECT id, direction FROM ports"]
+    select_ports: TypedStatement<(), (PortId, Direction)>,
     #[sql = "SELECT port_id, key, value FROM port_config"]
     select_port_config: TypedStatement<(), (PortId, ConfigKey, String)>,
     #[sql = "SELECT id, signal FROM buses"]
@@ -207,10 +207,9 @@ struct Write {
     #[sql = "DELETE FROM session_config WHERE session_id = ? AND key = ?"]
     delete_session_setting: TypedStatement<(SessionId, ConfigKey), ()>,
 
-    #[sql = "INSERT INTO ports (id, direction, signal) VALUES (?, ?, ?)"]
-    #[sql = "ON CONFLICT(id) DO UPDATE SET direction = excluded.direction,"]
-    #[sql = "signal = excluded.signal"]
-    upsert_port: TypedStatement<(PortId, Direction, Signal), ()>,
+    #[sql = "INSERT INTO ports (id, direction) VALUES (?, ?)"]
+    #[sql = "ON CONFLICT(id) DO UPDATE SET direction = excluded.direction"]
+    upsert_port: TypedStatement<(PortId, Direction), ()>,
     #[sql = "DELETE FROM ports WHERE id = ?"]
     delete_port: TypedStatement<(PortId,), ()>,
 
@@ -391,7 +390,6 @@ enum Op {
     UpsertPort {
         id: PortId,
         direction: Direction,
-        signal: Signal,
     },
     UpsertPortConfig {
         id: PortId,
@@ -1562,12 +1560,8 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             Op::RemoveSession(id) => {
                 w.delete_session.execute((id,))?;
             }
-            Op::UpsertPort {
-                id,
-                direction,
-                signal,
-            } => {
-                w.upsert_port.execute((id, direction, signal))?;
+            Op::UpsertPort { id, direction } => {
+                w.upsert_port.execute((id, direction))?;
             }
             Op::UpsertPortConfig { id, key, value } => {
                 w.upsert_port_config
@@ -1926,7 +1920,6 @@ fn port_ops(p: &crate::shared::Port, ops: &mut Vec<Op>) {
     ops.push(Op::UpsertPort {
         id: p.id,
         direction: p.direction,
-        signal: p.signal,
     });
 
     for field in ConfigField::PORT_ROW {
@@ -2292,11 +2285,11 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    while let Some((id, direction, signal)) = q.next()? {
+    while let Some((id, direction)) = q.next()? {
         ports.push(Port {
             direction,
             id,
-            signal,
+            midi_enabled: false,
             order: 0,
             channel: Channel::default(),
             kind: Kind::Unknown,
@@ -3084,7 +3077,7 @@ mod tests {
 
         client
             .shared()
-            .add_port(Direction::Input, Kind::Mono, Signal::Audio);
+            .add_port(Direction::Input, Kind::Mono, false);
         let port_id = *client.shared().ports().lock().keys().next().unwrap();
         client.shared().set_port_config(
             port_id,
@@ -3234,7 +3227,7 @@ mod tests {
 
         client
             .shared()
-            .add_port(Direction::Input, Kind::Mono, Signal::Audio);
+            .add_port(Direction::Input, Kind::Mono, false);
         let port_id = *client.shared().ports().lock().keys().next().unwrap();
         client
             .shared()
@@ -3268,7 +3261,7 @@ mod tests {
         let client = shared.notify_client();
         let state = client.shared();
 
-        state.add_port(Direction::Input, Kind::Mono, Signal::Audio);
+        state.add_port(Direction::Input, Kind::Mono, false);
         let port_id = *state.ports().lock().keys().next().unwrap();
 
         let tap = api::TrackTarget::Port { id: port_id };
@@ -3352,7 +3345,7 @@ mod tests {
         Ok(())
     }
 
-    /// **What a port carries survives a restart, and is not a keyed row.**
+    /// Audio layout and MIDI support are independent persisted choices.
     #[tokio::test]
     async fn a_port_keeps_what_it_carries_across_a_restart() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -3361,15 +3354,9 @@ mod tests {
         let client = shared.notify_client();
         let state = client.shared();
 
-        state.add_port(Direction::Input, Kind::Mono, Signal::Audio);
-        state.add_port(Direction::Input, Kind::Stereo, Signal::Midi);
-
-        let (audio_id, midi_id) = {
-            let ports = state.ports().lock();
-            let mut by_signal = ports.values().map(|p| (p.signal, p.id)).collect::<Vec<_>>();
-            by_signal.sort();
-            (by_signal[0].1, by_signal[1].1)
-        };
+        let audio_id = state.add_port(Direction::Input, Kind::Mono, false);
+        let midi_id = state.add_port(Direction::Input, Kind::None, true);
+        let both_id = state.add_port(Direction::Input, Kind::Stereo, true);
 
         assert!(db.drain(&client));
         db.flush(&client).await?;
@@ -3377,18 +3364,36 @@ mod tests {
         let loaded = db.load().await?;
         let port = |id| loaded.ports.iter().find(|p| p.id == id).unwrap();
 
-        assert_eq!(port(audio_id).signal, Signal::Audio);
+        assert!(!port(audio_id).midi_enabled);
         assert_eq!(port(audio_id).kind, Kind::Mono);
+        assert!(port(midi_id).midi_enabled);
+        assert_eq!(port(midi_id).kind, Kind::None);
+        assert!(port(both_id).midi_enabled);
+        assert_eq!(port(both_id).kind, Kind::Stereo);
 
-        assert_eq!(
-            port(midi_id).signal,
-            Signal::Midi,
-            "a MIDI port comes back carrying MIDI"
+        state.set_port_config(both_id, ConfigField::MidiEnabled.key(), Value::from(false));
+        state.set_port_kind(midi_id, Kind::Stereo);
+        state.add_graph_link(midi_id, 2, crate::shared::virtual_instrument::rule());
+        state.set_port_kind(midi_id, Kind::None);
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+        let loaded = db.load().await?;
+        assert!(
+            !loaded
+                .ports
+                .iter()
+                .find(|p| p.id == both_id)
+                .unwrap()
+                .midi_enabled
         );
+        let link = loaded
+            .graph_links
+            .iter()
+            .find(|link| link.port == midi_id)
+            .unwrap();
         assert_eq!(
-            port(midi_id).kind,
-            Kind::Mono,
-            "and mono, whatever layout was asked for"
+            link.channel, 0,
+            "the moved MIDI endpoint survives a restart"
         );
 
         Ok(())
@@ -4195,7 +4200,6 @@ mod tests {
                     Op::UpsertPort {
                         id: PortId::new(42),
                         direction: Direction::Input,
-                        signal: Signal::Audio,
                     },
                     port_config(42, ConfigField::Name, Value::from("Test".to_owned())),
                     port_config(42, ConfigField::Channel, Value::from("FL".to_owned())),
@@ -4277,7 +4281,6 @@ mod tests {
         Op::UpsertPort {
             id: PortId::new(id),
             direction: Direction::Input,
-            signal: Signal::Audio,
         }
     }
 

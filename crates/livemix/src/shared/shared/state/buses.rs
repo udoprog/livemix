@@ -526,7 +526,7 @@ impl<'a> SharedState<'a> {
             .ports
             .lock()
             .get(&port)
-            .map_or(1, |p| p.kind.channels());
+            .map_or(1, |p| p.kind.channels().max(usize::from(p.midi_enabled)));
 
         let to = self
             .inner

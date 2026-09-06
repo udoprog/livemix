@@ -5,8 +5,7 @@ use std::time::{Duration, Instant};
 
 use api::{
     ConfigField, ControlAddress, Controller, ControllerId, Direction, MachineId, McuControl,
-    MidiBindingId, MidiMapping, MidiMode, MidiProtocol, PortId, Signal, Subscription, Takeover,
-    Trigger,
+    MidiBindingId, MidiMapping, MidiMode, MidiProtocol, PortId, Subscription, Takeover, Trigger,
 };
 
 use super::{ClientEvent, SharedState};
@@ -247,13 +246,13 @@ impl SharedState<'_> {
             }
 
             if ears.is_empty() {
-                let ear = self.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
+                let ear = self.add_port(Direction::Input, api::Kind::None, true);
                 self.join_port_to(ear, id);
             }
 
             match held.feedback {
                 true if mouths.is_empty() => {
-                    let mouth = self.add_port(Direction::Output, api::Kind::Mono, Signal::Midi);
+                    let mouth = self.add_port(Direction::Output, api::Kind::None, true);
                     self.join_port_to(mouth, id);
                 }
                 false => {
@@ -615,7 +614,7 @@ fn learnable(protocol: MidiProtocol, data: &[u8]) -> Option<Trigger> {
 
 #[cfg(test)]
 pub(crate) mod testing {
-    use api::{Controller, ControllerId, Direction, MidiProtocol, PortId, Signal};
+    use api::{Controller, ControllerId, Direction, MidiProtocol, PortId};
 
     use crate::shared::SharedState;
 
@@ -625,8 +624,8 @@ pub(crate) mod testing {
         state: &SharedState<'_>,
         protocol: MidiProtocol,
     ) -> (ControllerId, PortId, PortId) {
-        let ear = state.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
-        let mouth = state.add_port(Direction::Output, api::Kind::Mono, Signal::Midi);
+        let ear = state.add_port(Direction::Input, api::Kind::None, true);
+        let mouth = state.add_port(Direction::Output, api::Kind::None, true);
         let id = own(state, protocol, Some(ear), Some(mouth));
         (id, ear, mouth)
     }
@@ -637,7 +636,7 @@ pub(crate) mod testing {
         state: &SharedState<'_>,
         protocol: MidiProtocol,
     ) -> (ControllerId, PortId) {
-        let ear = state.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
+        let ear = state.add_port(Direction::Input, api::Kind::None, true);
         let id = own(state, protocol, Some(ear), None);
         (id, ear)
     }
@@ -798,7 +797,7 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
         let control = ControlAddress::Strip {
@@ -844,7 +843,7 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
         let control = ControlAddress::Strip {
@@ -917,7 +916,7 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
         let control = ControlAddress::Strip {
@@ -1060,7 +1059,8 @@ mod tests {
         let mut stored = config.ports[0].clone();
         stored.id = port;
         stored.direction = Direction::Input;
-        stored.signal = Signal::Midi;
+        stored.kind = api::Kind::None;
+        stored.midi_enabled = true;
         stored.order = 17;
         stored.name = String::from("Ear");
 
@@ -1254,7 +1254,7 @@ mod tests {
         );
         assert_eq!(state.feedback_ports(), [mouth], "a press took its mouth");
 
-        let plain = state.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
+        let plain = state.add_port(Direction::Input, api::Kind::None, true);
         state.remove_port(plain);
         assert!(!state.ports().lock().contains_key(&plain));
 
@@ -1397,7 +1397,7 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
         let before = state.ports().lock()[&port].state.gain;
@@ -1434,7 +1434,7 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let port = *state.ports().lock().keys().next().unwrap();
         let device = deaf_controller(&state, api::MidiProtocol::Raw).0;
 
@@ -1482,8 +1482,8 @@ mod tests {
 
         let (_, control) = deaf_controller(&state, api::MidiProtocol::Raw);
 
-        let channel = state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Midi);
-        state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let channel = state.add_port(Direction::Input, api::Kind::None, true);
+        state.add_port(Direction::Input, api::Kind::Mono, false);
 
         let ports = state.control_ports();
         assert_eq!(ports, vec![control]);
@@ -1551,7 +1551,7 @@ mod tests {
             let client = shared.notify_client();
             let state = client.shared();
 
-            let port = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+            let port = state.add_port(api::Direction::Input, api::Kind::Mono, false);
 
             let control = ControlAddress::Strip {
                 strip: api::ControlStrip::Port {

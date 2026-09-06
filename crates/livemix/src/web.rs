@@ -964,7 +964,7 @@ async fn handler(
             port_id,
             order: p.order,
             kind: p.kind,
-            signal: p.signal,
+            midi_enabled: p.midi_enabled,
             carries: p.carries,
             controllers: p.controllers.clone(),
             gain: p.state.gain,
@@ -1566,7 +1566,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.add_port(request.direction, request.kind, request.signal);
+                shared.add_port(request.direction, request.kind, request.midi_enabled);
                 outgoing.write(api::Empty);
             }
             api::Request::SetPortConfig => {
