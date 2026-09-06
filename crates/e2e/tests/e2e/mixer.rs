@@ -1,4 +1,4 @@
-//! What one mixer shows is the mixer's own, and it is said while the controller is
+//! What one mixer shows is the mixer's own, and it is said while the mixer is
 //! unlocked.
 
 use e2e::prelude::*;
@@ -109,10 +109,10 @@ const PORT_TOOLS: &str = "strip[data-target-type='port'] [data-test='strip-menu'
 const SEND_TOOLS: &str = "strip[data-target-type='bus-input'] [data-test='strip-menu']";
 
 /// The row that says what this view shows — its name, the group toggles, the
-/// page size — stands by default whether the controller is locked or not.
+/// page size — stands by default whether the mixer is locked or not.
 /// Hiding it is offered from inside itself, so it has to stay reachable while
 /// unlocked regardless of the setting it is about to change; only once the
-/// controller is locked again does hiding it take visible effect, which is the
+/// mixer is locked again does hiding it take visible effect, which is the
 /// fallback to the bar's old editing-only behaviour.
 #[tracing::instrument(skip_all)]
 pub async fn hiding_the_bar_falls_back_to_showing_it_only_while_unlocked(
@@ -174,7 +174,7 @@ pub async fn hiding_the_bar_falls_back_to_showing_it_only_while_unlocked(
 }
 
 /// **Putting two channels the right way round is not a decision that wants a
-/// mode.** A strip is dragged into place on a locked controller, like every other
+/// mode.** A strip is dragged into place on a locked mixer, like every other
 /// mixer there is.
 #[tracing::instrument(skip_all)]
 pub async fn a_strip_is_dragged_into_place_without_unlocking(
@@ -450,7 +450,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     Ok(())
 }
 
-/// **A route that is wired survives the controller being locked, read from either
+/// **A route that is wired survives the mixer being locked, read from either
 /// end.** The bus's own side of that is asserted above; this is the same link
 /// seen from the input port feeding it, which is the reading with no test until
 /// now.
@@ -635,12 +635,12 @@ pub async fn a_route_says_where_it_is_taken_from(
     Ok(())
 }
 
-/// Hiding a strip has to show on the controller that asked for it, immediately.
+/// Hiding a strip has to show on the mixer that asked for it, immediately.
 /// This is the local-update rule: a change this client made is never reported
 /// back to it, so a mutator that does not apply it here is a button that does
 /// nothing.
 #[tracing::instrument(skip_all)]
-pub async fn hiding_a_strip_shows_on_the_controller_that_asked(
+pub async fn hiding_a_strip_shows_on_the_mixer_that_asked(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -1465,7 +1465,7 @@ pub async fn removing_a_strip_is_asked_about_from_its_menu(
 /// A paged group says which strips are on each page and is turned by pressing
 /// one, beside the strips rather than in the heading above them. The buttons are
 /// a way *between* pages rather than part of the arrangement, so they always
-/// stay once the controller is locked again - unlike the edit bar, which only
+/// stay once the mixer is locked again - unlike the edit bar, which only
 /// defaults to staying and can be hidden.
 #[tracing::instrument(skip_all)]
 pub async fn a_paged_group_names_its_pages_beside_the_strips(
@@ -1561,8 +1561,8 @@ pub async fn a_turned_page_is_remembered_across_a_reload(
 /// What a mixer's inputs section has been given over to is part of what that
 /// view *shows*, so it is stored with the rest of it rather than held as
 /// interaction state beside the lock: a mixer given over to a bus's sends is
-/// being used that way for as long as that bus is being worked on, and a controller
-/// that came back showing its inputs is a controller that forgot what it was set
+/// being used that way for as long as that bus is being worked on, and a mixer
+/// that came back showing its inputs is a mixer that forgot what it was set
 /// to.
 #[tracing::instrument(skip_all)]
 pub async fn send_to_fader_is_remembered_across_a_reload(
@@ -1727,9 +1727,9 @@ pub async fn a_channel_added_to_the_desk_is_stereo(
 }
 
 /// A send strip is the input port's own strip, so it is still an input strip: it
-/// can be hidden from the view and taken off the controller, just as it can in the
+/// can be hidden from the view and taken off the desk, just as it can in the
 /// inputs column. Losing those made the same port removable in one mixer and not
-/// in the other, which is a controller lying about what it is showing.
+/// in the other, which is a mixer lying about what it is showing.
 #[tracing::instrument(skip_all)]
 pub async fn a_send_strip_keeps_the_controls_an_input_strip_has(
     driver: &mut TestDriver,
@@ -1902,11 +1902,11 @@ pub async fn strips_fill_the_height_of_the_window_they_are_in(
         .await?
         .parse::<f64>()?;
 
-    ensure!(inner > 0.0, "the controller has no height at all");
+    ensure!(inner > 0.0, "the workspace has no height at all");
 
     ensure!(
         groups / inner > 0.9,
-        "the strips come to {groups}px in a {inner}px controller, so they are \
+        "the strips come to {groups}px in a {inner}px workspace, so they are \
              sized by their own controls rather than by the window"
     );
 
@@ -2696,7 +2696,7 @@ async fn fader_row(driver: &TestDriver) -> Result<usize> {
 /// **A row of a layout is put in order by dragging its handle**, not only by the
 /// two arrows behind that handle. What is carried and where it would land are
 /// both drawn while the pointer is still down, and nothing moves until it is let
-/// go: the same bargain the surface makes when a strip is dragged. The fader is
+/// go: the same bargain the mixer makes when a strip is dragged. The fader is
 /// carried to the top, so the strip itself is the proof it landed.
 #[tracing::instrument(skip_all)]
 pub async fn a_layout_row_is_dragged_into_place(

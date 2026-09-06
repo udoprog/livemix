@@ -734,7 +734,7 @@ pub(crate) fn deliver_feedback(
     readout(feedback, mixer, &mouths);
 }
 
-/// Write what each strip is, and what it is reading, on the surfaces that can
+/// Write what each strip is, and what it is reading, on the controllers that can
 /// show it.
 fn displays(
     feedback: &mut Feedback,
@@ -860,7 +860,7 @@ fn readout(
     }
 }
 
-/// Say one thing on every MCU connection a surface is told through, answering
+/// Say one thing on every MCU connection a controller is told through, answering
 /// whether any of them took it.
 fn tell_all(
     mixer: &mut Processor,
@@ -960,7 +960,7 @@ pub(crate) fn settle(mixer: &mut Processor, client: &SharedClient) {
     publish_carries(mixer, client);
 }
 
-/// Hand the surface what the mixer worked out about which channels carry what.
+/// Tell clients what the mixer worked out about which channels carry what.
 ///
 /// **Between cycles, like everything else here that reads the model.** A format
 /// negotiated while nothing is being reconciled moves the answer too, so a
@@ -1985,7 +1985,7 @@ mod tests {
 
     /// Whether a message is one of the displays rather than one of the
     /// controls: sysex is a scribble row, channel pressure is a meter, and the
-    /// readout is a controller in its own run.
+    /// readout uses Control Change messages in its own range.
     fn is_display(message: &[u8]) -> bool {
         match message {
             [0xf0, ..] | [0xd0, ..] => true,
@@ -1994,10 +1994,10 @@ mod tests {
         }
     }
 
-    /// **A surface is told what its strips are called**, which is the half of
+    /// **A controller is told what its strips are called**, which is the half of
     /// MCU support that drove the faders and left the screen blank.
     #[test]
-    fn a_surface_is_told_what_its_strips_are_called() {
+    fn a_controller_is_told_what_its_strips_are_called() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -2083,7 +2083,7 @@ mod tests {
 
         assert!(
             scribbles(&mut rig).is_empty(),
-            "the surface was told its strip names again with nothing changed"
+            "the controller was told its strip names again with nothing changed"
         );
     }
 

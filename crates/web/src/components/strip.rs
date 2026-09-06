@@ -1,4 +1,4 @@
-//! One strip of the mixing surface, and the whole of what one is.
+//! One strip of the mixer, and the whole of what one is.
 
 use core::fmt;
 
@@ -63,7 +63,7 @@ impl fmt::Display for Flow {
 }
 
 impl StripTarget {
-    /// The one name this strip has on the surface: what a view stores to hide
+    /// The one name this strip has on the mixer: what a view stores to hide
     /// it, what a drag carries, and what the bin removes.
     #[inline]
     pub(crate) fn key(self) -> StripKey {
@@ -317,7 +317,7 @@ impl StripTarget {
 }
 
 impl From<ControlStrip> for StripTarget {
-    /// The surface's name for a strip an address names.
+    /// The mixer's name for a strip an address names.
     fn from(strip: ControlStrip) -> Self {
         match strip {
             ControlStrip::Port {

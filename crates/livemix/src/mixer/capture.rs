@@ -27,7 +27,7 @@
 //! button on a strip is a proxy for the lanes tapping it, derived from exactly what
 //! is read here, so anding the two asks one question twice — and since they are
 //! separate cells they can be made to disagree, which would answer "no" while both
-//! surfaces say yes.
+//! controls say yes.
 //!
 //! ## What a lane takes, which is not one kind
 //!

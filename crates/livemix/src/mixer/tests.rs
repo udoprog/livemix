@@ -3933,7 +3933,7 @@ fn every_midi_message_reads_above_the_silence_reserved_for_none() {
     assert_eq!(
         rig.meter(Target::Input(0)).midi,
         1.0,
-        "a controller has no velocity, so it maxes the bar"
+        "a Control Change message has no velocity, so it maxes the bar"
     );
 }
 
@@ -4931,10 +4931,10 @@ fn a_ports_own_chain_decides_what_it_carries() {
 /// knows.** A strip offers what reaches it and hides nothing it merely cannot
 /// use, so a browser has to be told - and this is the one place where routes,
 /// chains and negotiated formats are all in view. Only a departure is written
-/// down: a surface redrawing every strip on every cycle would be worse than one
+/// down: a mixer redrawing every strip on every cycle would be worse than one
 /// that is a moment late.
 #[test]
-fn what_a_bus_started_carrying_is_written_down_for_the_surface() {
+fn what_a_bus_started_carrying_is_written_down_for_the_mixer() {
     let idle = Rig::builder().duration(64).bus(Kind::Mono).build();
 
     assert_eq!(
@@ -5002,12 +5002,12 @@ fn what_a_bus_started_carrying_is_written_down_for_the_surface() {
     );
 }
 
-/// **A port's answer travels the same way a bus's does.** The surface used to
+/// **A port's answer travels the same way a bus's does.** The mixer view used to
 /// fabricate one out of the port's kind, which was right for exactly as long as
 /// a port's chain could not make audio; now the desk says. Only a departure is
 /// written down, and an empty slot is not a channel and says nothing at all.
 #[test]
-fn what_a_port_started_carrying_is_written_down_for_the_surface() {
+fn what_a_port_started_carrying_is_written_down_for_the_mixer() {
     use api::PluginKind;
 
     let plain = Rig::builder().duration(64).input(Kind::Mono).build();
@@ -5050,9 +5050,9 @@ fn what_a_port_started_carrying_is_written_down_for_the_surface() {
     );
 }
 
-/// **What a control surface sends is heard and mixed nowhere.**
+/// **What a controller sends is heard and mixed nowhere.**
 #[test]
-fn what_a_control_surface_sends_reaches_the_control_plane() {
+fn what_a_controller_sends_reaches_the_control_plane() {
     let mut rig = Rig::builder()
         .duration(64)
         .midi_output()
@@ -5067,7 +5067,7 @@ fn what_a_control_surface_sends_reaches_the_control_plane() {
     assert_eq!(
         rig.heard(),
         [(device, vec![0xb0, 7, 64]), (device, vec![0x90, 60, 100])],
-        "the desk did not hear its own control surface"
+        "the desk did not hear its own controller"
     );
 
     assert!(rig.heard().is_empty());

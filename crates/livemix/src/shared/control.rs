@@ -556,7 +556,7 @@ impl SharedState<'_> {
         }
     }
 
-    /// What one target is called, for a surface that has somewhere to write it.
+    /// What one target is called, for a controller that has somewhere to write it.
     pub(crate) fn control_name(&self, target: ControlTarget) -> Option<String> {
         Some(match target {
             ControlTarget::Port { id } => self.ports().lock().get(&id)?.name.clone(),
@@ -566,7 +566,7 @@ impl SharedState<'_> {
         })
     }
 
-    /// What one target is reading, for a surface with a meter to show it on.
+    /// What one target is reading, for a controller with a meter to show it on.
     pub(crate) fn control_meter(&self, target: ControlTarget) -> Option<api::MeterLevels> {
         Some(match target {
             ControlTarget::Port { id } => self.ports().lock().get(&id)?.meter.load(),

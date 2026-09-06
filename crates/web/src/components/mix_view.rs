@@ -20,7 +20,7 @@ use crate::stored::is_default;
 const MIX_VERSION: u32 = 4;
 
 /// The page sizes offered, in the order they are offered. [`PAGE_ALL`] first,
-/// because a surface small enough not to need paging is the normal case.
+/// because a mixer small enough not to need paging is the normal case.
 pub(crate) const PAGE_SIZES: &[usize] = &[PAGE_ALL, 4, 8, 12, 16, 24];
 
 /// A page size meaning "however many there are".
@@ -173,7 +173,7 @@ impl Landing {
     }
 }
 
-/// A strip being dragged across the surface, and where it would land.
+/// A strip being dragged across the mixer, and where it would land.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Drag {
     pub(crate) source: StripKey,
@@ -351,7 +351,7 @@ pub(crate) struct MixConfig {
     /// down is the ask; hiding by default was never it. See
     /// [`MixConfig::with_feeding`].
     pub(crate) show_all_routes: bool,
-    /// Whether this mixer's bar is hidden while the surface is locked. Shown
+    /// Whether this mixer's bar is hidden while the mixer is locked. Shown
     /// by default; hiding it falls back to the bar's old behaviour, offered
     /// only while unlocked - except while the inputs section has been given
     /// over to something else, which the bar is the only way back from, so
@@ -380,7 +380,7 @@ impl Default for MixConfig {
 }
 
 impl MixConfig {
-    /// Whether this view draws `strip` at all when the surface is locked.
+    /// Whether this view draws `strip` at all when the mixer is locked.
     #[inline]
     pub(crate) fn shows(&self, strip: StripKey) -> bool {
         !self.hidden.contains(&strip)
@@ -447,7 +447,7 @@ impl MixConfig {
         }
     }
 
-    /// The same view with its bar hidden while the surface is locked, or
+    /// The same view with its bar hidden while the mixer is locked, or
     /// shown.
     pub(crate) fn with_bar_hidden(&self, bar_hidden: bool) -> Self {
         Self {
@@ -498,7 +498,7 @@ impl MixConfig {
         (start, end)
     }
 
-    /// The strips one page holds, as they are numbered on the surface: 1-based,
+    /// The strips one page holds, as they are numbered on the mixer: 1-based,
     /// and the end is what the page actually holds rather than what it has room
     /// for: a page is named after the strips on it, and a last page reading
     /// `9-12` when there are ten of them names two that are not there.
@@ -1117,8 +1117,8 @@ mod tests {
     }
 
     /// What a mixer's inputs section has been given over to is part of what that
-    /// view *shows*, so it is stored with the rest of it: a surface that came
-    /// back showing its inputs is a surface that forgot what it was set to.
+    /// view *shows*, so it is stored with the rest of it: a mixer that came
+    /// back showing its inputs is a mixer that forgot what it was set to.
     #[test]
     fn send_to_fader_survives_the_round_trip() {
         for feeding in [

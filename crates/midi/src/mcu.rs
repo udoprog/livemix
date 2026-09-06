@@ -15,7 +15,7 @@
 //!
 //! This began as the eight controls a strip has, which is what a mapping needs
 //! and all a mapping needs: a desk is driven by faders and buttons over strips.
-//! It is not what a *monitor* needs. A surface's transport row, its modifiers and
+//! It is not what a *monitor* needs. A controller's transport row, its modifiers and
 //! its jog wheel are the messages somebody is most likely to be staring at when
 //! they open the traffic window, because they are the ones that did not do what
 //! was expected — and a vocabulary that had only the strips answered "note 94"
@@ -29,12 +29,12 @@
 //! # What is not here
 //!
 //! **The lamps.** Notes `0x71..=0x76` are the SMPTE and beats LEDs, the rude
-//! solo light and the relay click: a surface is *told* those and never sends
+//! solo light and the relay click: a controller is *told* those and never sends
 //! them, so decoding one would name a control nobody can press.
 //!
 //! **The displays.** The timecode readout, the scribble strips and the meters
 //! are sysex and are a different conversation, one about what the desk says
-//! rather than what the surface did.
+//! rather than what the controller did.
 
 use musli::{Decode, Encode};
 
@@ -76,7 +76,7 @@ impl McuControl {
         // past what its message can carry from bytes any wire holds, which
         // `tests::arbitrary_bytes_decode_into_the_vocabulary_or_into_nothing`
         // is the guard for. Note that is `carries` and not `span`: a bend holds
-        // more than a surface's fader ever sends, and the mixer clamps the
+        // more than a controller's fader ever sends, and the mixer clamps the
         // difference. See `McuControl::span`.
         if *a >= 0x80 || *b >= 0x80 {
             return None;
@@ -148,7 +148,7 @@ impl McuControl {
     /// Where the value a message carries sits, as a span the mixer's own
     /// arithmetic is measured against.
     ///
-    /// **A fader's top is `127 << 7`, not the top of a pitch bend.** A surface
+    /// **A fader's top is `127 << 7`, not the top of a pitch bend.** A controller
     /// sweeps the coarse byte and leaves the fine one at zero, so the highest
     /// value one actually sends is `0x3F80` and not `0x3FFF` -- and dividing by
     /// the wider number left the last 0.78% of every mapped travel unreachable.
@@ -156,7 +156,7 @@ impl McuControl {
     /// whose top is +10, which is `16256 * 1000 / 16383 = 992` of a thousand-step
     /// travel, exactly.
     ///
-    /// A surface that does send both halves is not harmed: `apply_wide` clamps
+    /// A controller that does send both halves is not harmed: `apply_wide` clamps
     /// the value to this, so its last fraction of an inch lands on the top
     /// instead of past it.
     pub fn span(&self) -> i32 {
@@ -171,7 +171,7 @@ impl McuControl {
     ///
     /// Only feedback asks it. A motorised fader is told where to stand in the
     /// full fourteen bits a pitch bend has, so clamping what livemix *sends* to
-    /// what a surface *sends* would park it a fraction below the top of its own
+    /// what a controller *sends* would park it a fraction below the top of its own
     /// travel.
     pub fn carries(&self) -> i32 {
         match self.kind {
@@ -280,10 +280,10 @@ impl core::fmt::Display for McuControl {
 }
 
 /// Which kind of MCU control, which is either a run of them across the strips
-/// or one key of the surface's own.
+/// or one key of the controller's own.
 ///
 /// **The names are the manual's**, not a tidier set: somebody reading this
-/// window has the surface in front of them, and a key called something livemix
+/// window has the controller in front of them, and a key called something livemix
 /// invented is one they cannot find.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
@@ -305,12 +305,12 @@ pub enum McuKind {
     AssignPlugin,
     AssignEq,
     AssignInstrument,
-    // Which eight strips the surface is looking at.
+    // Which eight strips the controller is looking at.
     BankLeft,
     BankRight,
     ChannelLeft,
     ChannelRight,
-    // What the surface is showing.
+    // What the controller is showing.
     Flip,
     GlobalView,
     NameValue,
@@ -443,7 +443,7 @@ impl McuKind {
         McuKind::FaderTouch,
     ];
 
-    /// How many of this control the surface has: nine for the faders, because
+    /// How many of this control the controller has: nine for the faders, because
     /// the ninth is the master; eight for a run across the strips; and one for
     /// a key that is simply a key.
     pub fn count(self) -> u8 {
@@ -561,7 +561,7 @@ impl McuKind {
         None
     }
 
-    /// Which encoder one controller number is. Only two of them: a surface's
+    /// Which encoder one controller number is. Only two of them: a controller's
     /// LED rings are the same numbers going the other way and are not
     /// something anybody presses.
     fn of_controller(number: u8) -> Option<McuControl> {
@@ -578,7 +578,7 @@ impl McuKind {
         })
     }
 
-    /// Which part of the surface this control is on, which is how a list of
+    /// Which part of the controller this control is on, which is how a list of
     /// sixty-six is offered as a list somebody can read. See [`McuGroup`].
     pub fn group(self) -> McuGroup {
         match self {
@@ -716,12 +716,12 @@ impl McuKind {
     }
 }
 
-/// Which part of the surface a control is on.
+/// Which part of the controller a control is on.
 ///
 /// **A list of sixty-six answers is not a list**, which is what
 /// `web`'s `Select` says of itself: what is behind the button is something
 /// somebody reads, so a handful is a menu and a hundred is a search field. The
-/// surface is already divided into blocks and the manual already names them, so
+/// controller is already divided into blocks and the manual already names them, so
 /// this is the division the hardware has rather than one invented to shorten a
 /// menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -740,7 +740,7 @@ pub enum McuGroup {
 }
 
 impl McuGroup {
-    /// Every group, in the order the surface reads top to bottom.
+    /// Every group, in the order the controller reads top to bottom.
     pub const ALL: [McuGroup; 11] = [
         McuGroup::Strip,
         McuGroup::Assign,
@@ -916,7 +916,7 @@ mod tests {
             assert_eq!(control, McuControl { kind, strip: 0 });
             assert_eq!(value, 0x7f);
 
-            // A key of the surface's own is one key, so it is named rather than
+            // A key of the controller's own is one key, so it is named rather than
             // numbered: "Play 1" is a strip somebody would go looking for.
             assert!(!control.numbered());
             assert_eq!(control.to_string(), kind.key());
@@ -955,7 +955,7 @@ mod tests {
         // the two encoders an MCU has.
         assert_eq!(McuControl::decode(&[0xb0, 0x07, 0x40]), None);
         // **The lamps, which are the reason the table stops at `0x70`.** A
-        // surface is told its SMPTE LED and never sends it, so a note here is
+        // controller is told its SMPTE LED and never sends it, so a note here is
         // a control nobody can press.
         for lamp in [0x71, 0x72, 0x73, 0x76, 0x7f] {
             assert_eq!(
@@ -1107,10 +1107,10 @@ mod tests {
         assert_eq!(vpot.feedback(64), None, "a V-pot was told a position");
     }
 
-    /// Every message a surface can be told is one it could have sent, which is
+    /// Every message a controller can be told is one it could have sent, which is
     /// what stops a motorised fader and the desk disagreeing about where it is.
     #[test]
-    fn what_a_surface_is_told_is_what_it_would_have_sent() {
+    fn what_a_controller_is_told_is_what_it_would_have_sent() {
         for kind in McuKind::ALL {
             for strip in 0..kind.count() {
                 let control = McuControl { kind, strip };
@@ -1186,7 +1186,7 @@ mod tests {
 
             assert!(
                 control.strip < control.kind.count(),
-                "{buffer:02x?} read as {control}, which is a strip the surface has not got"
+                "{buffer:02x?} read as {control}, which is a strip the controller has not got"
             );
 
             // And what was decoded is what the same bytes match, which is the
@@ -1198,7 +1198,7 @@ mod tests {
     /// **A fader pushed to its stop reaches the top of the travel it drives.**
     ///
     /// Reported: a mapped gain stopped at +9.7 dBFS where its top is +10. A
-    /// surface sweeps the coarse byte and leaves the fine one at zero, so the
+    /// controller sweeps the coarse byte and leaves the fine one at zero, so the
     /// highest it sends is `0x3F80`; measured against the whole of a pitch bend
     /// that is `16256 * 1000 / 16383 = 992` of a thousand-step travel, and 992
     /// on a fader's top segment is 9.67 dB.
@@ -1215,7 +1215,7 @@ mod tests {
             strip: 0,
         };
 
-        // The most a surface actually sends: coarse 127, fine 0.
+        // The most a controller actually sends: coarse 127, fine 0.
         let value = fader.matches(&[0xe0, 0x00, 0x7f]).expect("not a fader");
         assert_eq!(value, 127 << 7);
 
@@ -1238,7 +1238,7 @@ mod tests {
             "the fader fell short of the top"
         );
 
-        // And a surface that does send both halves lands on the top rather than
+        // And a controller that does send both halves lands on the top rather than
         // past it, since the value is clamped to the span.
         let full = fader.matches(&[0xe0, 0x7f, 0x7f]).expect("not a fader");
 

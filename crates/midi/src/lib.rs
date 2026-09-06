@@ -3,7 +3,7 @@
 //! Split out of `api` rather than living beside the wire types, because none of
 //! this is a wire type: a decoder is an argument about bytes, and the four
 //! things that read one — the server's fold, the mapping that answers to a
-//! message, the window that draws the traffic, and the surface being told where
+//! message, the window that draws the traffic, and the controller being told where
 //! its motors should be — must agree to the byte or the desk lies about its own
 //! hardware. One decoder, in one crate, with the tests beside it.
 //!

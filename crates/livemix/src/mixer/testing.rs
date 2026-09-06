@@ -732,7 +732,7 @@ impl Rig {
 
     /// **Point a lane that has been playing audio at a MIDI point instead**,
     /// keeping the id it has always had — which is what moving a lane's feed
-    /// from an audio strip to a MIDI one does, and the surface's feed picker
+    /// from an audio strip to a MIDI one does, and the track's feed picker
     /// offers every strip whatever it carries.
     pub fn refeed_events(
         &mut self,
@@ -1698,7 +1698,7 @@ impl Builder {
         self
     }
 
-    /// A MIDI input that is a **control port**: what a surface is patched into.
+    /// A MIDI input that is a **control port**: what a controller is patched into.
     pub fn control_input(mut self) -> Self {
         self.control_ports.insert(self.inputs.len());
         self.midi_inputs.insert(self.inputs.len());
@@ -1718,7 +1718,7 @@ impl Builder {
         self
     }
 
-    /// A MIDI output that is a **feedback port**: where a motorised surface is
+    /// A MIDI output that is a **feedback port**: where a motorised controller is
     /// told where its controls are.
     pub fn feedback_output(self) -> Self {
         self.midi_output()

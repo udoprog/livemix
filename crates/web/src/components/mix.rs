@@ -461,7 +461,7 @@ impl Mix {
         }
     }
 
-    /// One strip of the surface.
+    /// One strip of the mixer.
     fn strip(&self, ctx: &Context<Self>, target: StripTarget) -> Html {
         let key = match target {
             StripTarget::Port(_, id) => format!("port-{id}"),
@@ -765,7 +765,7 @@ impl Mix {
         }
     }
 
-    /// The ports of one side, in surface order, filtered to those that are
+    /// The ports of one side, in mixer order, filtered to those that are
     /// wired unless the routes filter is showing everything.
     fn port_strips(
         &self,
@@ -833,7 +833,7 @@ impl Mix {
 
     /// The mixer's bar: what its inputs section has been given over to, if
     /// anything, and what this view shows. Shown by default; hideable while
-    /// the surface is unlocked, in which case hiding it falls back to
+    /// the mixer is unlocked, in which case hiding it falls back to
     /// offering it only while unlocked. The given-over row draws regardless
     /// of either, since while it stands it is the only way to give the
     /// section back.
