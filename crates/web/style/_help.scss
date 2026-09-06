@@ -60,12 +60,12 @@ help-overlay {
 
 .help-hit {
     border-radius: $border-radius-sm;
-    background: theme.alpha($warning-color, 28%);
+    background: theme.alpha($primary-color, 28%);
     color: inherit;
 }
 
 .help-hit-current {
-    background: $warning-color;
+    background: $primary-color;
     color: $dark-text-color;
 }
 

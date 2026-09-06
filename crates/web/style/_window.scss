@@ -53,10 +53,9 @@
         flex: 1 1 0;
         min-height: 0;
         border-radius: $border-radius-lg;
-        background: theme.alpha($primary-color, 22%);
         pointer-events: none;
 
-        @include dashed-ring($primary-color, 2px);
+        @include drop-ghost;
     }
 }
 
@@ -111,9 +110,7 @@
 }
 
 .window-joining {
-    background: theme.alpha($primary-color, 25%);
-
-    @include dashed-ring(theme.alpha($primary-color, 75%));
+    @include drop-ghost;
 }
 
 .window-ghost {

@@ -627,9 +627,8 @@ toggle.toolbar-item {
 }
 
 .tab.tab-ghost {
-    @include dashed-ring(theme.alpha($primary-color, 75%));
+    @include drop-ghost;
 
-    background: theme.alpha($primary-color, 25%);
     color: theme.alpha($light-text-color, 75%);
     pointer-events: none;
 }

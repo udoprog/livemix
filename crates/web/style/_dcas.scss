@@ -62,7 +62,7 @@
 }
 
 .bus-token {
-    @include lit($warning-color);
+    @include lit($bus-color);
 }
 
 .dca-token {

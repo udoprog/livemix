@@ -237,6 +237,12 @@
     border-radius: $radius;
 }
 
+@mixin drop-ghost {
+    background: theme.alpha($primary-color, 25%);
+
+    @include dashed-ring(theme.alpha($primary-color, 75%));
+}
+
 @mixin ghost-add($icon-size: 1em) {
     display: flex;
     align-items: center;
