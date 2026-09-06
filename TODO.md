@@ -107,11 +107,28 @@ where meaning lives; one idea is drawn one way in both places it appears.
   `let switches = look.fader.filter(|_| !look.midi)` throws the switches away
   with the fader, which is now exactly wrong.
 
-  **The user's expectation, to be verified rather than assumed**: soloing a MIDI
-  strip carries the cue through to external MIDI outputs, silencing the others
-  the way it does for audio. Solo is applied in the audio pass; whether the event
-  pass honours it is unestablished, and if it does not that is server-side work
-  of its own rather than part of this.
+  The solo half is a build of its own and has a worker: see below.
+
+- [ ] **Solo works for MIDI** - *in flight*. Asked for outright by the user
+  2026-09-06 - *"No investigation is necessary - I WANT soloing to work for
+  MIDI"* - so it is not a question. **Solo lives entirely in the audio passes**:
+  `SoloBus`, `solo.cues()`, `solo.taps(at)` and `dynamics.cued()` run through
+  the port mixing and `BusData::mix`, and neither `BusData::merge` nor
+  `deliver_direct_events` has any notion of it. The event pass has to honour the
+  same *decision* by its own means; **the two passes stay separate**, which is
+  the user's standing instruction and not an implementation detail.
+
+  **The hazard that governs the job**: silencing a MIDI stream mid-note leaves
+  the note sounding for ever, because a note has no decay - it is on until it is
+  told otherwise. `BusData::sounding` exists for exactly this, and
+  `muting_a_midi_channel_finishes_the_notes_it_started` is the near-exact
+  precedent. The test that matters is soloing a strip while another holds notes
+  and proving the other's notes are **released rather than truncated**.
+
+  Two things the worker is to settle and record: what solo even means for notes,
+  given that a cue bus you monitor has no obvious meaning when you cannot sum
+  notes the way you sum samples; and what soloing does to a strip carrying both
+  audio and notes at once.
 
 - [ ] **A fader's gain readout takes a typed value on a double-click** - *in
   flight*. Decided 2026-09-06 with the wrinkle accepted knowingly: a single press
