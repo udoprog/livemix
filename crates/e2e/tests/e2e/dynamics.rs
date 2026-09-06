@@ -284,6 +284,30 @@ pub async fn a_narrow_plugin_keeps_its_controls_inside_the_panel(
 
 async fn assert_plugin_bounds(driver: &TestDriver) -> Result<()> {
     let editor = driver.find_one_by("[data-test='plugin-editor']").await?;
+    let editor_font = editor.css("font-size").await?;
+    let body_font = driver.find_one_by("body").await?.css("font-size").await?;
+    let editor_px = editor_font.trim_end_matches("px").parse::<f64>()?;
+    let body_px = body_font.trim_end_matches("px").parse::<f64>()?;
+    ensure!(
+        (editor_px - body_px * 0.8).abs() < 0.01,
+        "the editor must remain scaled against the page: {editor_font}, {body_font}"
+    );
+    let gate = driver.find_one_by(GATE).await?;
+    let name = driver.find_one_by(RATIO_NAME).await?;
+    for control in [&gate, &name] {
+        let font = control.css("font-size").await?;
+        ensure!(
+            font == editor_font,
+            "a parameter control scales the editor's text again: {font}, editor {editor_font}"
+        );
+    }
+    let gate_box = gate.rect().await?;
+    ensure!(
+        gate_box.height >= editor_px
+            && gate.prop("scrollWidth").await?.parse::<f64>()?
+                <= gate.prop("clientWidth").await?.parse::<f64>()? + 1.0,
+        "the editor-sized gate label is clipped: {gate_box:?}"
+    );
     let rect = editor.rect().await?;
     let client = editor.prop("clientWidth").await?.parse::<f64>()?;
     let scroll = editor.prop("scrollWidth").await?.parse::<f64>()?;

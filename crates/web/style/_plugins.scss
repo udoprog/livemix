@@ -170,9 +170,14 @@
 .plugin-param-gate {
     flex: 0 0 auto;
     padding: 0 $padding-xs;
-    font-size: $text-base;
     font-variant-numeric: tabular-nums;
     line-height: 1;
+}
+
+// The editor already scales the row. Beat the later generic chip rule so this
+// control reads at the same size as the parameter beside it, not .7 of it.
+.chip.plugin-param-gate {
+    font-size: $text-base;
 }
 
 .eq-section-head {
