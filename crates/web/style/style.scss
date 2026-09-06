@@ -442,8 +442,8 @@ toggle.toolbar-item {
     flex: 0 0 auto;
     min-height: 0;
     padding: 0;
-    border: 0;
     background: none;
+    box-shadow: none;
 
     &:not(.disabled):hover {
         background: none;

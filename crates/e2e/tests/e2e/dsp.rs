@@ -69,6 +69,40 @@ pub async fn the_windows_menu_names_the_health_panel(
     Ok(())
 }
 
+/// **An item on the toolbar is a glyph on the bar's own ground, not a control
+/// in a box.** The form skin every `<toggle>` wears is a filled press with an
+/// edge, and the bar undoes it so its items read as one row rather than as a
+/// run of buttons. The undoing is the part that rots: the edge stopped being a
+/// border and became an inset ring, and a `border` reset takes a ring off
+/// nothing. Reading the two properties the browser settled on is what says the
+/// undoing still reaches whatever the edge is drawn with today.
+#[tracing::instrument(skip_all)]
+pub async fn a_toolbar_item_wears_no_box_of_its_own(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let item = driver.find_one_by(DSP_INDICATOR).await?;
+
+    driver.snapshot("toolbar-dsp-item").await?;
+
+    let edge = driver.computed(&item, "", "box-shadow").await?;
+    let ground = driver.computed(&item, "", "background-color").await?;
+
+    ensure!(
+        edge == "none",
+        "the DSP item is edged with {edge:?} where nothing else on the bar is"
+    );
+
+    ensure!(
+        ground == "rgba(0, 0, 0, 0)",
+        "the DSP item is filled with {ground:?} where the bar's own ground should show through"
+    );
+
+    Ok(())
+}
+
 async fn open_dsp(driver: &TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.press_nth(DSP_INDICATOR, 0).await?;

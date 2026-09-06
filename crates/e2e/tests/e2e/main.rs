@@ -98,6 +98,7 @@ e2e::harness! {
         a_narrow_panels_values_stay_inside_it,
         a_charts_corner_readings_stay_inside_it(timings),
         the_windows_menu_names_the_health_panel,
+        a_toolbar_item_wears_no_box_of_its_own,
     },
     eq::{
         a_band_is_sharpened_by_scrolling_its_handle,
