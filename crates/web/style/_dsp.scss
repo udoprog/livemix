@@ -112,19 +112,19 @@
 }
 
 .dsp-chart-column {
-    --dsp-band-color: #{$plot-success-color};
+    --dsp-band-color: #{$success-color};
 
     &.tight {
-        --dsp-band-color: #{$plot-warning-color};
+        --dsp-band-color: #{$warning-color};
     }
 
     &.over {
-        --dsp-band-color: #{$plot-danger-color};
+        --dsp-band-color: #{$danger-color};
     }
 }
 
 .dsp-chart-fault {
-    fill: $plot-danger-color;
+    fill: $danger-color;
     opacity: 0.35;
     pointer-events: none;
 }
@@ -171,13 +171,13 @@
 }
 
 .dsp-family-mix {
-    fill: $plot-danger-color;
-    background: $plot-danger-color;
+    fill: $danger-color;
+    background: $danger-color;
 }
 
 .dsp-family-clock {
-    fill: $plot-warning-color;
-    background: $plot-warning-color;
+    fill: $warning-color;
+    background: $warning-color;
 }
 
 .dsp-family-disk {

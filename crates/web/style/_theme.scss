@@ -61,7 +61,8 @@
     $press-wash,
     $meter-unlit,
     $fader-cap,
-    $block-lit
+    $block-lit,
+    $plot-accent
 ) {
     --toward-fore: #{$fore};
     --toward-back: #{$back};
@@ -108,6 +109,11 @@
 
     --block-lit-color: #{$block-lit};
 
+    --plot-grid-color: #{rgba($fore, 0.12)};
+    --plot-rule-color: #{rgba($fore, 0.45)};
+    --plot-cursor-color: #{rgba($fore, 0.55)};
+    --plot-accent-color: #{$plot-accent};
+
     --scrim-color: #{rgba(#000000, 0.8)};
     --shadow-color: #{rgba(#000000, $shadow)};
     --shadow-contact-color: #{rgba(#000000, $shadow-contact)};
@@ -148,7 +154,8 @@
         $press-wash: 0.22,
         $meter-unlit: #111317,
         $fader-cap: #4c4c4c,
-        $block-lit: #e0e1e5
+        $block-lit: #e0e1e5,
+        $plot-accent: #91cacf
     );
 }
 
@@ -186,6 +193,7 @@
         $press-wash: 0.11,
         $meter-unlit: #9aa2b1,
         $fader-cap: #b9c1cd,
-        $block-lit: #565f6d
+        $block-lit: #565f6d,
+        $plot-accent: #2d707a
     );
 }

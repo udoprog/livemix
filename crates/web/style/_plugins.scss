@@ -196,7 +196,7 @@
     &.on {
         border: 2px solid rgba($dark-color, 0.55);
         background: $plot-accent-color;
-        color: $plot-background-color;
+        color: $dark-text-color;
     }
 
     &.off {

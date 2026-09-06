@@ -24,6 +24,8 @@ $focus-ring-width: 2px;
 $light-color: #ffffff;
 $dark-color: #000000;
 
+$contrast-color: var(--toward-fore);
+
 $background-color: var(--background-color);
 $input-background-color: var(--input-background-color);
 
@@ -74,16 +76,12 @@ $shadow-contact-color: var(--shadow-contact-color);
 
 $lit-edge-color: var(--lit-edge-color);
 
-$plot-background-color: #14161a;
+$plot-background-color: var(--sunken-deep-color);
+$plot-grid-color: var(--plot-grid-color);
+$plot-rule-color: var(--plot-rule-color);
+$plot-cursor-color: var(--plot-cursor-color);
 
-$plot-grid-color: rgba($light-color, 0.12);
-$plot-rule-color: rgba($light-color, 0.45);
-$plot-cursor-color: rgba($light-color, 0.55);
-
-$plot-accent-color: #91cacf;
-$plot-success-color: #87e475;
-$plot-warning-color: #d9a300;
-$plot-danger-color: #f55b56;
+$plot-accent-color: var(--plot-accent-color);
 
 $layer-carried-maximized: 400;
 $layer-dock: 500;
