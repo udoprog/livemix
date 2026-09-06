@@ -77,28 +77,8 @@ Both reported by the user 2026-09-06 and dispatched as two workers, because the
 first is about what a surface owns and the second is about one control's
 behaviour.
 
-- [ ] **A surface is never a "controller", and decides for itself how a control
-  is drawn** - *in flight*. The vocabulary first: a *controller* is a physical
-  MIDI device and a *surface* is what livemix draws, and `control-add-to-new =
-  Add to a new controller` is one instance of the confusion rather than the
-  list. Then the fault, **found before dispatch**: `Msg::SetWidget` in
-  `control_menu.rs` does `for id in self.view.holding(address)` and writes the
-  chosen widget into **every** surface holding that control, reading the current
-  one back from `holders.first()` arbitrarily. The per-cell storage is already
-  right - a widget lives on a `Cell` of a `SurfaceView` - so **the model does not
-  change**; what is wrong is the fan-out, and the open question is what a
-  right-click even means when it is made away from a surface, which is the case
-  the user says makes no sense. Also: a range should be drawable as a slider, and
-  `Widget` has no slider today.
-
-- [ ] **A slider's readout takes a typed value** - *in flight*. Click the
-  number, get a field, set an exact value; an invalid one shows an indicator;
-  abandoning restores what was there. The parsing has to be the inverse of
-  `param::format_value`, since a person types back what they just read, units and
-  all. `NumberField` is the house pattern and is to be reused or explicitly found
-  wanting. **The trap**: an open `<input>` has to hold the keyboard, or typing a
-  number drives the transport - `ui/keys.rs`'s `holds_keyboard` already answers
-  for `INPUT`, so it is to be checked rather than assumed.
+- [x] **Both landed 2026-09-06** - the surface work in `df2f8317`, `ecbdd0f7`
+  and `0280f57c`, the typed value in `593faaab`.
 
 ### Two windows the user reported on 2026-09-06
 
@@ -361,6 +341,48 @@ or opens a group for it. An entry sits here only until it has been read.
 - **Whether a lane can record from a MIDI port at all was never verified**, and
   arming the instrument from its strip now needs the strip shown first. Cheap to
   check and nobody has.
+
+- **The controller/surface confusion still stands in three places**, all left
+  2026-09-06 because another worker held the file and a comment-only sweep of it
+  would have been a pure merge hazard. `crates/e2e/tests/e2e/mixer.rs` calls the
+  *mixer* a controller in a dozen doc comments and in the test name
+  `hiding_a_strip_shows_on_the_controller_that_asked`. `mix.rs`, `mix_view.rs`
+  and `strip.rs` call the *mixer* a surface. And `crates/livemix` carries the
+  mirror error - `audio::control`, `mixer/testing.rs`, `mixer/tests.rs`,
+  `shared/control.rs`, `mixer/capture.rs`. The `crates/midi` half of it and the
+  `AGENTS.md` line quoting it were fixed the same day. **Renaming a test is not
+  free** - it moves in `main.rs` too.
+
+- **There is no help page about the on-screen surface at all.** `05-concepts.md`
+  mentions it in one parenthesis and `60-midi.md` is entirely about hardware, so
+  the one place a person reads before finding a thing does not have it. Noticed
+  2026-09-06 during the vocabulary sweep; the same shape as the piano roll's gap
+  that `49d60709` closed.
+
+- **`format_value`'s scale boundaries are not round-trip stable.** `Unit::Hz`
+  switches to kHz at `>= 1000.0` but prints the sub-1000 branch with `{:.0}`, so
+  `999.6` prints `1000 Hz`, which reads back as 1000 and reprints as `1.00 kHz`.
+  `Unit::Ms` has the same seam at `10.0`. No shipped parameter's sampled values
+  land in those windows, so the sweep test passes - but a drag can land there and
+  the readout then flickers between spellings across an edit. Pre-existing;
+  typing into a reading (`593faaab`) only made it visible.
+
+- **Double-clicking a plugin reading no longer resets the parameter**, because
+  the first click opens the field and the field swallows the second. Double-click
+  on the slider or the row's name still resets. Deliberate as of 2026-09-06 - the
+  reading owns its own presses - but it is a behaviour change and **it has no
+  test**.
+
+- **`TransportBar::clock` hand-rolls what `ValueField` now is.** The clock was
+  the precedent the new component was built from, and could move onto it.
+  Reported 2026-09-06 rather than done, since the transport is not where that
+  work was.
+
+- **A fader's readout cannot get the typed-value treatment as it stands.** On a
+  strip, a press on the gain readout already means something - it sets unity gain
+  (`strip-gain-unity`). Opening a field there would need a different door:
+  double-click, a menu row, or Enter on the focused readout. **A design question
+  rather than a copy of the slider's work.**
 
 - **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
   next pass does not have to rediscover its own edges. The pass covered the MIDI

@@ -84,7 +84,7 @@ text that appears once*.
 | Crate | What it is |
 | --- | --- |
 | `api` | The wire contract: endpoints via `musli_web::api::define!`, plus shared value types (`PortId`, `BusId`, `Kind`, `Insertion`, `ChannelMap`, `Channel`, `Direction`, `Color`) and their `sqll` column impls. |
-| `midi` | What a MIDI message says, and what a control surface means by it: the MIDI 1.0 reader, the Mackie Control note table, and what a mixer does with the number. `api` restates all of it, so `api::McuControl` and the rest still resolve. |
+| `midi` | What a MIDI message says, and what a controller means by it: the MIDI 1.0 reader, the Mackie Control note table, and what a mixer does with the number. `api` restates all of it, so `api::McuControl` and the rest still resolve. |
 | `livemix` | The server: audio backend, shared state, persistence, websocket handler. |
 | `web` | The Yew SPA. |
 | `client`, `protocol`, `pod`, `pod-macros`, `system`, `zerocopy` | PipeWire protocol, POD encoding, polling. Foundational; rarely touched. |
@@ -3747,10 +3747,23 @@ There are two links, not three:
 - The backend still has `Bridge::reconcile_ears`, restating
   `Processor::set_ears` from `SharedState::control_ports` every pass.
 
-**"Surface" is a different thing and is not a controller.** A `Surface` is a
+**"Surface" is a different thing and is not a controller** — and the converse
+holds just as hard: **a controller is never called a surface.** A `Surface` is a
 grid of borrowed controls (`WindowKind::Surface`, `SurfaceId`,
-`components/surface.rs`). A controller is a controller, in prose, in
-identifiers, in l10n keys and in `data-test` attributes.
+`components/surface.rs`); a controller is a physical MIDI device. Each is
+itself, in prose, in identifiers, in l10n keys and in `data-test` attributes.
+
+**Both directions are stated because both were being got wrong**, and a sweep on
+2026-09-06 found the second more often than the first: a MIDI device called "one
+control surface" in `ControllerId`'s own doc, in `state.rs`, in `mcu.rs`, in the
+manual's MIDI chapter. Everybody who wrote one had read the rule above and taken
+it to permit the reverse. A third error rides with them - **the mixer is neither
+one**, and was being called both; it is the mixer, the desk, or a workspace.
+
+The mirror error still stands server-side in `crates/livemix` (`audio::control`,
+`mixer/testing.rs`, `mixer/tests.rs`, `shared/control.rs`, `mixer/capture.rs`)
+and in `crates/midi/src/lib.rs`, whose first line **this file quotes verbatim in
+the crate table above** — so that one is a single change touching both.
 
 **One protocol per controller. Settled by the user, repeatedly, and closed.**
 A controller speaks one protocol and every device on it speaks that protocol;

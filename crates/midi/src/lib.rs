@@ -1,4 +1,4 @@
-//! What a MIDI message says, and what a control surface means by it.
+//! What a MIDI message says, and what a controller means by it.
 //!
 //! Split out of `api` rather than living beside the wire types, because none of
 //! this is a wire type: a decoder is an argument about bytes, and the four
