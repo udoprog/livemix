@@ -15,6 +15,43 @@
     @include control-height($property: width);
 }
 
+@mixin page-selector {
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
+    padding: $padding-xs $padding;
+    height: $title-height;
+    background: transparent;
+    color: $text-color;
+    font: inherit;
+    font-weight: bold;
+    text-align: left;
+    cursor: pointer;
+    user-select: none;
+    border-width: 0;
+    border-style: solid;
+    border-color: transparent;
+    border-radius: $border-radius;
+
+    @include ring($border-color);
+    @include pressable;
+
+    icon {
+        flex: 0 0 auto;
+        height: 1em;
+    }
+
+    &:hover {
+        background: $raised-color;
+    }
+
+    &.active {
+        background: theme.wash($primary-color, 14%, $raised-color);
+        color: $light-text-color;
+        @include ring($primary-color);
+    }
+}
+
 @mixin row-fitted {
     > block {
         flex: 0 0 auto;

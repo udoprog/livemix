@@ -840,6 +840,28 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
     driver.wait_count(TAB_FOLDED, 1).await?;
     driver.wait_count(TAB_MENU, 0).await?;
 
+    driver.wait_count("button.settings-page-select", 1).await?;
+    driver
+        .wait_count("button.tab[data-test='settings-tab']", 0)
+        .await?;
+    let chooser = driver.find_one_by(TAB_FOLDED).await?;
+    ensure!(chooser.css("display").await? == "flex");
+    ensure!(chooser.css("height").await? == "32px");
+    ensure!(chooser.css("font-weight").await? == "700");
+    ensure!(chooser.attr("aria-haspopup").await? == "menu");
+    chooser.send_keys("\u{e007}").await?;
+    driver
+        .wait_count(
+            "button.settings-page-select.active[aria-expanded='true']",
+            1,
+        )
+        .await?;
+    driver.wait_count(TAB_MENU, 1).await?;
+    driver.close_menu().await?;
+    driver
+        .wait_count("button.settings-page-select[aria-expanded='false']", 1)
+        .await?;
+
     driver.press_nth(MAXIMIZE, 0).await?;
 
     driver.wait_count(TAB_MENU, 1).await?;

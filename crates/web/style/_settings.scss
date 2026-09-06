@@ -1,4 +1,5 @@
 @use 'variables' as *;
+@use 'mixins' as *;
 
 .settings-window {
     display: grid;
@@ -32,9 +33,16 @@
     overflow: visible;
     list-style: none;
 
-    .tab {
-        width: auto;
-    }
+}
+
+.settings-page-select {
+    @include page-selector;
+    width: auto;
+}
+
+.settings-page-label {
+    min-width: 0;
+    @include truncate;
 }
 
 .settings-page {
@@ -86,4 +94,3 @@
         color: $warning-color;
     }
 }
-

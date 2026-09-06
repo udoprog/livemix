@@ -976,7 +976,7 @@ impl Component for Settings {
                     <button
                         ref={face.anchor}
                         type="button"
-                        class={classes!("tab", face.open.then_some("active"))}
+                        class={classes!("settings-page-select", face.open.then_some("active"))}
                         aria-haspopup="menu"
                         aria-expanded={face.open.to_string()}
                         data-test="settings-tab"
@@ -984,7 +984,7 @@ impl Component for Settings {
                         onclick={face.onclick}
                     >
                         <icon name={glyph} aria-hidden="true" />
-                        <span class="tab-text fill">{label.clone()}</span>
+                        <span class="settings-page-label fill">{label.clone()}</span>
                         <icon name="chevron-down" class="value-select-glyph" />
                     </button>
                 }
