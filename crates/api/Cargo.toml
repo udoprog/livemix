@@ -16,7 +16,7 @@ iso3166 = { path = "../iso3166" }
 # blob, and storage is the format to do that in: compact, and positional rather
 # than self-describing, which is right for something only this build reads back.
 musli = { version = "0.1.5", features = ["storage", "value", "json"] }
-musli-web = { version = "0.4.8", features = ["api", "format-descriptive"] }
+musli-web = { version = "0.4.9", features = ["api", "format-descriptive"] }
 base64 = "0.23.0"
 # `regex` rather than `regex-lite` would put its Unicode tables in the wasm
 # bundle for the sake of matching PipeWire property values, which are ASCII

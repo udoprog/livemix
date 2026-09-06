@@ -887,8 +887,24 @@ work under it means anything.
   project's bug report, and two copies drift. If the branch is ever revived, the
   file is what to leave behind.
 
-  **The `--exclude cli` workaround stays** until this is fixed upstream. Do not
-  prune this item; it is a live defect with a capture, not a stale note.
+  **`0.4.9` is out and carries the fix; the workspace moved to it 2026-09-06 and
+  compiles.** The upstream source is unambiguous - `Select` gained a
+  `socket_recv` flag whose doc says *"a stream which has ended reports
+  `Ready(None)` on every poll and registers no waker, so it has to stop being
+  polled once it has ended or it masks every arm of `Select` behind it"*, the
+  `Output::Recv(None)` arm now sets `socket_recv = false` before
+  `begin_closing()` with the note *"or it masks the send and flush arms and
+  nothing can ever drain"*, and there is a regression test named
+  `ended_stream_drains_outbound`. That is this item's diagnosis, in their words.
+
+  **The workaround stays until the harness says otherwise**, and this is the
+  item's own rule rather than caution: `CLOSE_TIMEOUT` is 30 seconds and every
+  sequential iteration's process lives under one, so **a clean sequential run
+  proves nothing** - the first round was clean and was correctly thrown away.
+  What settles it is the 12-way concurrent harness in
+  `/home/me/livemix-cli-hang-2026-09-06/`, which found 4 hangs in 897 iterations
+  on 0.4.8. Run that against 0.4.9 when the machine is quiet, then drop
+  `--exclude cli` and prune this item. Until then it is unconfirmed, not fixed.
 
   **Seen again 2026-09-02, and it has a cost the item did not name: the lead
   cannot sweep while workers are working.** A `cargo test --workspace` run with
