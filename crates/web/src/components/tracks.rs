@@ -1431,13 +1431,16 @@ impl Component for Tracks {
                 true
             }
             Msg::FeedPoint(track_id, insertion) => {
+                if !self.point_has_audio(track_id, Point::Feed) {
+                    return false;
+                }
                 let target = self
                     .global
                     .tracks()
                     .borrow()
                     .get(&track_id)
-                    .and_then(|t| t.feed)
-                    .map(|f| f.target);
+                    .and_then(|t| t.feeds())
+                    .map(|(target, _)| target);
 
                 let Some(target) = target else {
                     return false;
@@ -1446,6 +1449,7 @@ impl Component for Tracks {
                 self.global
                     .set_track_feed(track_id, Some(api::TrackFeed { target, insertion }));
 
+                self.pointing = None;
                 true
             }
             Msg::Import(track_id) => {
@@ -1488,6 +1492,9 @@ impl Component for Tracks {
                 true
             }
             Msg::RetapPoint(track_id, insertion) => {
+                if !self.point_has_audio(track_id, Point::Tap) {
+                    return false;
+                }
                 let Some((target, channels)) = self
                     .global
                     .tracks()
@@ -2920,6 +2927,36 @@ impl Tracks {
         }
     }
 
+    /// Insertion points describe the resolved target path, not the lane's
+    /// capture preference. A patch gaining audio makes the same buttons useful.
+    fn point_has_audio(&self, track_id: TrackId, point: Point) -> bool {
+        let target = {
+            let tracks = self.global.tracks().borrow();
+            let Some(track) = tracks.get(&track_id) else {
+                return false;
+            };
+            match point {
+                Point::Tap => track.target,
+                Point::Feed => track.feeds().map(|(target, _)| target),
+            }
+        };
+        match target {
+            Some(TrackTarget::Port { id }) => self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .is_some_and(|port| port.carries.audio),
+            Some(TrackTarget::Bus { id }) => self
+                .global
+                .buses()
+                .borrow()
+                .get(&id)
+                .is_some_and(|bus| bus.carries.audio),
+            None => false,
+        }
+    }
+
     /// Where on the strip a lane taps.
     fn point_button(
         &self,
@@ -2928,17 +2965,25 @@ impl Tracks {
         point: Point,
         insertion: Insertion,
     ) -> Block {
+        let audio = self.point_has_audio(track_id, point);
         let title = match point {
             Point::Tap => "tracks-tap",
             Point::Feed => "tracks-feed-at",
         };
 
-        Block::new("meter-tap", "lane-menu-point", self.l10n.text(title))
-            .body(tap_glyph(insertion))
-            .active(self.pointing.is_some_and(|p| p.at == (track_id, point)))
-            .onclick(ctx.link().callback(move |e: MouseEvent| {
+        Block::new(
+            "meter-tap",
+            "lane-menu-point",
+            self.l10n.text(if audio { title } else { "strip-no-audio" }),
+        )
+        .body(tap_glyph(insertion))
+        .unavailable(!audio)
+        .active(self.pointing.is_some_and(|p| p.at == (track_id, point)))
+        .onclick(
+            ctx.link().callback(move |e: MouseEvent| {
                 Msg::PointAt(Some(Aimed::of((track_id, point), &e)))
-            }))
+            }),
+        )
     }
 
     fn point_picker(&self, ctx: &Context<Self>) -> Html {
@@ -2947,6 +2992,9 @@ impl Tracks {
         };
 
         let (track_id, point) = aimed.at;
+        if !self.point_has_audio(track_id, point) {
+            return Html::default();
+        }
         let link = ctx.link();
 
         let current = self

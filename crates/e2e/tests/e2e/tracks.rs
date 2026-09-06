@@ -229,6 +229,129 @@ async fn one_lane(driver: &mut e2e::TestDriver) -> Result<()> {
     Ok(())
 }
 
+async fn lane_points(driver: &TestDriver, disabled: [bool; 2]) -> Result<()> {
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(MENU_POINT, 2).await?;
+    for (point, disabled) in driver
+        .find_all(By::Css(MENU_POINT))
+        .await?
+        .iter()
+        .zip(disabled)
+    {
+        ensure!(
+            point.disabled().await? == disabled,
+            "lane point availability did not follow its target"
+        );
+        if disabled {
+            ensure!(
+                !point.attr("title").await?.is_empty(),
+                "a disabled point needs a reason"
+            );
+            point.click().await?;
+            driver
+                .wait_count("menu [data-test='select-option']", 0)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.press_nth("[data-test='add-signal-midi']", 0).await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver
+        .press_nth("[data-test='config-midi-enabled']", 0)
+        .await?;
+    driver.reload().await?;
+    driver
+        .wait_count("[data-test='config-midi-enabled'][aria-pressed='true']", 1)
+        .await?;
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    lane_points(driver, [false, false]).await?;
+
+    // The default playback target is the tap, but choosing its point must
+    // still work: it becomes an explicit feed with a different insertion.
+    let before = driver
+        .find_all(By::Css(format!("{MENU_POINT} .tap")))
+        .await?[1]
+        .attr("class")
+        .await?;
+    driver.press_nth(MENU_POINT, 1).await?;
+    driver
+        .wait_count("menu [data-test='select-option']", 4)
+        .await?;
+    driver
+        .press_nth("menu [data-test='select-option']", 0)
+        .await?;
+    lane_points(driver, [false, false]).await?;
+    let after = driver
+        .find_all(By::Css(format!("{MENU_POINT} .tap")))
+        .await?[1]
+        .attr("class")
+        .await?;
+    ensure!(
+        after != before,
+        "the fallback playback point ignored the choice"
+    );
+    driver.find_one_by(MENU_SOURCE).await?.click().await?;
+    driver.press_nth("[data-test='track-pick']", 1).await?;
+    lane_points(driver, [true, false]).await?;
+    driver
+        .find_one_by("[data-test='lane-menu-feed']")
+        .await?
+        .click()
+        .await?;
+    driver.press_nth("[data-test='track-pick']", 1).await?;
+    lane_points(driver, [true, true]).await?;
+    driver.find_one_by(MENU_SOURCE).await?.click().await?;
+    driver.press_nth("[data-test='track-pick']", 0).await?;
+    lane_points(driver, [false, true]).await?;
+    driver
+        .find_one_by("[data-test='lane-menu-feed']")
+        .await?
+        .click()
+        .await?;
+    driver.press_nth("[data-test='track-feed-tap']", 0).await?;
+    lane_points(driver, [false, false]).await?;
+
+    // without_audio publishes a nominal seed only at server load. Restart after
+    // each width change rather than pretending a browser reload ran a backend.
+    for (kind, disabled) in [("none", true), ("stereo", false)] {
+        driver.press_key(Key::Escape).await?;
+        driver.windows_run("toolbar-mixers", "mixers-open").await?;
+        driver.strip_menu(STRIP_MENU, 0, "config").await?;
+        driver.choose("kind", kind).await?;
+        driver.reload().await?;
+        driver
+            .wait_texts(
+                "[data-test='kind']",
+                [if disabled { "None" } else { "Stereo" }],
+            )
+            .await?;
+        session.stop_server().await?;
+        session.start_server().await?;
+        driver.reload().await?;
+        driver.open_window(TRACKS_ENTRY).await?;
+        driver.wait_count(LANE_HEAD, 1).await?;
+        lane_points(driver, [disabled, disabled]).await?;
+    }
+    Ok(())
+}
+
 /// **A WAV livemix did not record can be brought onto a lane**, and what comes
 /// back is what the header said rather than what livemix would have written.
 #[tracing::instrument(skip_all)]
