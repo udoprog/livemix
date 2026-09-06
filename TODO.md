@@ -71,6 +71,30 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   watches saved under the old shape. The tap belongs in the event pass, not the
   audio one.
 
+- [ ] **The virtual instrument's queue can die and never come back, and a MIDI
+  strip has a hole where the readouts go** - *in flight*. Reported by the user
+  2026-09-06: playing the instrument moves no MIDI meter.
+
+  **The metering path is not the fault** and was walked end to end - `read_inputs`
+  folds each channel's `event_peak` into `Analysis::mark_event`, `publish_meters`
+  stores it, `AtomicMeter` carries `midi` in its own `AtomicU32`, `GainSampler`
+  reads every port unconditionally, and `a_midi_meter_reads_how_hard_a_note_was_
+  played_and_then_falls` pins the whole of it.
+
+  **The strikes stop arriving.** `take_virtual_inject()` hands out the queue's
+  reading end once; `reconcile_feeds` drops that receiver whenever the wanted
+  port index is `None` or has moved; and `virtual_note` re-mints only when the
+  *port* changed, so the sender goes on working and every strike lands in a ring
+  nobody holds. `Bridge::new` starting at `inject: None` reaches the same dead
+  end. `a_queue_does_not_outlive_its_port` covers the port going away and not
+  this.
+
+  **And the strip has no readouts column at all** when it carries notes -
+  `readouts` is gated on `look.fader.is_some() && !look.notes` - so mute and solo
+  stand out of line with every neighbouring strip. The user wants that space
+  filled with **a reading of the last event seen**, which needs the message
+  itself published, not just the velocity the meter already carries.
+
 ### Surfaces, and typing an exact value
 
 Both reported by the user 2026-09-06 and dispatched as two workers, because the
