@@ -3383,9 +3383,10 @@ mod tests {
         assert_eq!(removed.len(), 2);
         for key in [port_watch, bus_watch] {
             assert!(
-                removed
-                    .iter()
-                    .any(|&(origin, removed)| origin == api::ChannelId::NONE && removed == key),
+                removed.iter().any(
+                    |&(origin, removed)| origin == musli_web::api::ChannelId::NONE
+                        && removed == key
+                ),
                 "the requesting browser must see the derived watch removal"
             );
         }
