@@ -47,7 +47,7 @@ pub struct PortUpdatedEvent {
     pub order: u32,
     pub kind: Kind,
     #[musli(default)]
-    pub signal: Signal,
+    pub midi_enabled: bool,
     #[musli(default)]
     pub carries: Carries,
     /// The controllers that read this port, where it is one a MIDI surface is
@@ -524,7 +524,7 @@ pub struct AddPortRequest {
     pub direction: Direction,
     pub kind: Kind,
     #[musli(default)]
-    pub signal: Signal,
+    pub midi_enabled: bool,
 }
 
 /// One of a port's configuration values, as the server now holds it.

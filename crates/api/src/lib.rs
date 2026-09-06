@@ -1356,16 +1356,14 @@ impl TrackTarget {
         }
     }
 
-    /// **What a lane tapping or feeding this strip can carry**, as the pair
-    /// `(audio, notes)`. A port carries the one kind its format was negotiated
-    /// as; a bus is livemix's own summing point and holds samples and messages
-    /// side by side, so it offers both whatever it was made as.
+    /// A lane can be armed before anything reaches its tap, so this reads the
+    /// port's configured capabilities rather than its current activity.
     #[inline]
-    pub fn offers(self, signal: impl FnOnce(PortId) -> Option<Signal>) -> (bool, bool) {
+    pub fn offers(self, capabilities: impl FnOnce(PortId) -> Option<Carries>) -> (bool, bool) {
         match self {
-            TrackTarget::Port { id } => match signal(id) {
-                Some(Signal::Midi) => (false, true),
-                _ => (true, false),
+            TrackTarget::Port { id } => match capabilities(id) {
+                Some(carries) => (carries.audio, carries.events),
+                None => (false, false),
             },
             TrackTarget::Bus { .. } => (true, true),
         }
@@ -2702,11 +2700,8 @@ impl ::sqll::BindValue for SampleFormat {
 
 /// **What a lane takes off the point it taps**: samples, messages, or both.
 ///
-/// A stored choice, and one that can only ever narrow what the tap actually
-/// offers: a port carries the one kind its format was negotiated as, where a
-/// bus holds samples and messages side by side and so offers both. See
-/// [`TrackCapture::on`], which is the one place the two are put together so
-/// that the desk and a browser reach the same answer.
+/// A stored choice narrowed by the tap's configured capabilities through
+/// [`TrackCapture::on`], so the desk and browser reach the same answer.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TrackCapture {
     #[musli(Text, name = "both")]
@@ -2804,7 +2799,7 @@ pub struct TrackFeed {
     pub insertion: Insertion,
 }
 
-/// The channel layout of a port or a bus: mono (one channel) or stereo (two).
+/// The audio channel layout, independent of whether a strip supports MIDI.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     #[musli(Text, name = "unknown")]
@@ -2814,13 +2809,16 @@ pub enum Kind {
     Mono,
     #[musli(Text, name = "stereo")]
     Stereo,
+    #[musli(Text, name = "none")]
+    None,
 }
 
 impl Kind {
     /// The number of channels in this layout.
     #[inline]
-    pub fn channels(self) -> usize {
+    pub const fn channels(self) -> usize {
         match self {
+            Kind::None => 0,
             Kind::Stereo => 2,
             _ => 1,
         }
@@ -2839,6 +2837,7 @@ impl Kind {
             Kind::Unknown => "unknown",
             Kind::Mono => "mono",
             Kind::Stereo => "stereo",
+            Kind::None => "none",
         }
     }
 
@@ -2850,6 +2849,7 @@ impl Kind {
             Kind::Unknown => 0,
             Kind::Mono => 1,
             Kind::Stereo => 2,
+            Kind::None => 3,
         }
     }
 
@@ -2860,6 +2860,7 @@ impl Kind {
         match value {
             1 => Kind::Mono,
             2 => Kind::Stereo,
+            3 => Kind::None,
             _ => Kind::Unknown,
         }
     }
@@ -2881,6 +2882,7 @@ impl FromStr for Kind {
             "mono" => Ok(Kind::Mono),
             "stereo" => Ok(Kind::Stereo),
             "unknown" => Ok(Kind::Unknown),
+            "none" => Ok(Kind::None),
             _ => Err(()),
         }
     }
@@ -2904,7 +2906,7 @@ impl ::sqll::BindValue for Kind {
     }
 }
 
-/// What a port carries: blocks of samples, or a sequence of MIDI events.
+/// The format of a transport endpoint or a recording.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Signal {
     #[default]
@@ -3014,10 +3016,16 @@ pub struct Carries {
 }
 
 impl Carries {
-    /// **The nominal reading a strip starts at, before the desk has said
-    /// anything.** It is what the strip was *made* as and not a finding, so it
-    /// is only ever a seed: the mixer replaces it the first time it works the
-    /// answer out, and a build with no audio backend keeps it for ever.
+    /// What a port permits, before routing determines what actually reaches it.
+    #[inline]
+    pub const fn configured(kind: Kind, midi_enabled: bool) -> Self {
+        Self {
+            audio: kind.channels() != 0,
+            events: midi_enabled,
+        }
+    }
+
+    /// The capabilities of a single transport endpoint.
     #[inline]
     pub const fn of(signal: Signal) -> Self {
         match signal {
@@ -4410,27 +4418,34 @@ mod tests {
     use core::str::FromStr;
 
     use super::{
-        AddGraphLinkRequest, BusId, Carries, Channel, ChannelMap, Color, ConfigField,
-        DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId, GraphLinkUpdatedEvent, HealthEvent,
-        Insertion, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MidiMeter, MixId,
-        PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, RawId, Rule, SessionId,
-        SessionItem, Signal, StateEvent, Style, SurfaceId, TrackCapture, TrackTarget, ValueExt,
-        WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
+        AddGraphLinkRequest, AddPortRequest, BusId, Carries, Channel, ChannelMap, Color,
+        ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId, GraphLinkUpdatedEvent,
+        HealthEvent, Insertion, Kind, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage,
+        MidiMeter, MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId,
+        PortUpdatedEvent, RawId, Rule, SessionId, SessionItem, Signal, StateEvent, Style,
+        SurfaceId, TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket, peak_level,
+        spectrum_band, value_from_json,
     };
 
-    /// **What a lane captures is its choice narrowed by what its tap offers**,
-    /// and a port offers one kind however the choice reads. This is why an
-    /// unwritten key defaulting to both changes nothing for a lane on a port.
     #[test]
     fn a_choice_of_kinds_is_narrowed_by_the_tap() {
         let port = TrackTarget::Port { id: PortId::new(1) };
         let bus = TrackTarget::Bus { id: BusId::new(1) };
 
-        let audio = |_| Some(Signal::Audio);
-        let midi = |_| Some(Signal::Midi);
+        let audio = |_| Some(Carries::configured(Kind::Mono, false));
+        let midi = |_| Some(Carries::configured(Kind::None, true));
 
         assert_eq!(port.offers(audio), (true, false));
         assert_eq!(port.offers(midi), (false, true));
+        assert_eq!(
+            port.offers(|_| Some(Carries::configured(Kind::Stereo, true))),
+            (true, true)
+        );
+        assert_eq!(
+            port.offers(|_| Some(Carries::configured(Kind::None, false))),
+            (false, false)
+        );
+        assert_eq!(port.offers(|_| None), (false, false));
         assert_eq!(bus.offers(audio), (true, true));
 
         for choice in TrackCapture::ALL {
@@ -4440,6 +4455,20 @@ mod tests {
                 (choice.audio(), false),
                 "an audio port offers samples and nothing else"
             );
+
+            for kind in [Kind::None, Kind::Mono, Kind::Stereo] {
+                for midi_enabled in [false, true] {
+                    let (audio, notes) =
+                        port.offers(|_| Some(Carries::configured(kind, midi_enabled)));
+                    assert_eq!(
+                        choice.on(audio, notes),
+                        (
+                            choice.audio() && kind != Kind::None,
+                            choice.notes() && midi_enabled
+                        )
+                    );
+                }
+            }
         }
 
         let (a, n) = bus.offers(audio);
@@ -5301,8 +5330,105 @@ mod tests {
         }
     }
 
-    /// **A port written before ports had a signal is an audio port**, and so is
-    /// one written by a build that knows a signal this one does not.
+    #[test]
+    fn no_audio_is_a_layout_distinct_from_an_unwritten_one() {
+        for (kind, stored, channels) in [
+            (Kind::Unknown, 0, 1),
+            (Kind::Mono, 1, 1),
+            (Kind::Stereo, 2, 2),
+            (Kind::None, 3, 0),
+        ] {
+            assert_eq!(kind.to_stored(), stored);
+            assert_eq!(Kind::from_stored(stored), kind);
+            assert_eq!(kind.channels(), channels);
+            assert_eq!(kind.short().parse::<Kind>(), Ok(kind));
+            assert_eq!(kind.to_string(), kind.short());
+
+            let text = musli::json::to_string(&kind).expect("layout encodes as text");
+            assert_eq!(text, format!("\"{}\"", kind.short()));
+            assert_eq!(
+                musli::json::from_str::<Kind>(&text).expect("layout decodes"),
+                kind
+            );
+            let bytes = musli::descriptive::to_vec(&kind).expect("layout encodes on the wire");
+            assert_eq!(
+                musli::descriptive::from_slice::<Kind>(&bytes).expect("layout decodes"),
+                kind
+            );
+        }
+
+        assert_eq!(Kind::default(), Kind::Mono);
+        for unknown in [-1, 4, i64::MAX] {
+            assert_eq!(Kind::from_stored(unknown), Kind::Unknown);
+            assert_eq!(Kind::from_stored(unknown).channels(), 1);
+        }
+    }
+
+    #[test]
+    fn audio_layout_and_midi_support_are_independent_on_the_wire() {
+        for kind in [Kind::Unknown, Kind::None, Kind::Mono, Kind::Stereo] {
+            for midi_enabled in [false, true] {
+                let capabilities = Carries::configured(kind, midi_enabled);
+                assert_eq!(capabilities.audio, kind != Kind::None);
+                assert_eq!(capabilities.events, midi_enabled);
+                let request = AddPortRequest {
+                    direction: Direction::Input,
+                    kind,
+                    midi_enabled,
+                };
+                let text = musli::json::to_string(&request).expect("port request encodes as text");
+                let back: AddPortRequest = musli::json::from_str(&text).expect("request decodes");
+                assert_eq!((back.kind, back.midi_enabled), (kind, midi_enabled));
+                let bytes = musli::descriptive::to_vec(&request).expect("port request encodes");
+                let back: AddPortRequest =
+                    musli::descriptive::from_slice(&bytes).expect("request decodes");
+                assert_eq!((back.kind, back.midi_enabled), (kind, midi_enabled));
+
+                let event = PortUpdatedEvent {
+                    direction: Direction::Input,
+                    port_id: PortId::new(1),
+                    order: 0,
+                    kind,
+                    midi_enabled,
+                    carries: Carries {
+                        audio: false,
+                        events: false,
+                    },
+                    controllers: Vec::new(),
+                    gain: 1.0,
+                    trim: 1.0,
+                    polarity: Default::default(),
+                    balance: 0.0,
+                    mute: false,
+                    solo: false,
+                    solo_safe: false,
+                    analyze: false,
+                    meter: Insertion::default(),
+                    monitor: false,
+                    record: false,
+                };
+                let text = musli::json::to_string(&event).expect("port event encodes as text");
+                let back: PortUpdatedEvent = musli::json::from_str(&text).expect("event decodes");
+                assert_eq!((back.kind, back.midi_enabled), (kind, midi_enabled));
+                assert!(
+                    back.carries.is_empty(),
+                    "capability is independent of activity"
+                );
+                let bytes = musli::descriptive::to_vec(&event).expect("port event encodes");
+                let back: PortUpdatedEvent =
+                    musli::descriptive::from_slice(&bytes).expect("event decodes");
+                assert_eq!((back.kind, back.midi_enabled), (kind, midi_enabled));
+                assert!(back.carries.is_empty());
+            }
+        }
+
+        let request: AddPortRequest =
+            musli::json::from_str(r#"{"direction":"in","kind":"stereo"}"#)
+                .expect("an omitted MIDI setting defaults");
+        assert!(!request.midi_enabled);
+        assert_eq!(request.kind, Kind::Stereo);
+    }
+
     #[test]
     fn an_unwritten_or_unreadable_signal_is_audio() {
         assert_eq!(Signal::from_stored(0), Signal::Audio);
@@ -5318,10 +5444,6 @@ mod tests {
         }
     }
 
-    /// Both spellings of a signal say the same thing, and both survive the round
-    /// trip: the integer is what a `ports` row holds, the word is what the text
-    /// encoding puts on the wire, and a build that disagreed with itself about
-    /// which is which would store a port as one thing and send it as another.
     #[test]
     fn a_signal_round_trips_through_both_of_its_spellings() {
         for signal in [Signal::Audio, Signal::Midi] {
@@ -5367,13 +5489,8 @@ mod tests {
         }
     }
 
-    /// **A strip's nominal reading is what it was made as, and it is only ever
-    /// a seed.** It is what `signal` still answers and all it answers: the desk
-    /// replaces it the first time it works out what actually reaches the strip,
-    /// and a strip nothing reaches carries nothing. So the empty answer is a
-    /// real one here rather than a state the code has to avoid.
     #[test]
-    fn a_strips_nominal_reading_is_what_it_was_made_as() {
+    fn a_transport_endpoint_carries_its_format() {
         assert_eq!(Carries::default(), Carries::of(Signal::Audio));
 
         assert_eq!(

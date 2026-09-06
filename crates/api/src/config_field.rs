@@ -48,6 +48,7 @@ fields! {
     StripTemplate = "strip-template",
     Device = "device",
     Midi = "midi",
+    MidiEnabled = "midi-enabled",
     Controller = "controller",
     Node = "node",
     Ord = "ord",
@@ -213,10 +214,11 @@ impl ConfigField {
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 22] = [
+    pub const PORT_ROW: [ConfigField; 23] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Controller,
+        ConfigField::MidiEnabled,
         ConfigField::Ord,
         ConfigField::Kind,
         ConfigField::Name,
@@ -554,6 +556,17 @@ impl fmt::Display for ConfigField {
 mod tests {
     use super::{ConfigField, UnknownConfigField, surface_key, surface_of, window_key, window_of};
     use crate::{ConfigKey, SurfaceId, WindowId};
+
+    #[test]
+    fn midi_support_is_a_port_setting_independent_of_its_meter() {
+        assert_eq!("midi-enabled".parse(), Ok(ConfigField::MidiEnabled));
+        assert_eq!(ConfigField::MidiEnabled.as_str(), "midi-enabled");
+        assert_ne!(ConfigField::MidiEnabled, ConfigField::Midi);
+        assert!(ConfigField::PORT_ROW.contains(&ConfigField::MidiEnabled));
+        assert!(ConfigField::PORT_ROW.contains(&ConfigField::Midi));
+        assert!(!ConfigField::BUS_ROW.contains(&ConfigField::MidiEnabled));
+        assert!(!ConfigField::DCA_ROW.contains(&ConfigField::MidiEnabled));
+    }
 
     /// One window's key, and the only way it is read back. A second spelling
     /// anywhere is two rows for one window the first time the two drift.
