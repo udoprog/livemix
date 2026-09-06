@@ -80,8 +80,7 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   the wired toggle is far too wide with a huge icon - "Add device" and "Add rule"
   lose their text, and *Add rule* becomes a ghost `+` below the rules like every
   other ghost add. The inline inspector tree stops being expanded by default.
-- [ ] **The Log window** - *in flight*. A long entry should wrap onto the next
-  row when the window is narrow rather than overflow. `logs-hint` goes.
+- [x] **The Log window.** Landed 2026-09-06 (`6f2fab69`).
 
 ### The look
 
@@ -573,6 +572,22 @@ work under it means anything.
   repository can take it - it wants two machines and an hour.
 
 ## Not a work item
+
+- **`set_window_size` cannot narrow a centre pane below about 464px.** The page
+  has a minimum width and scrolls itself rather than reflowing, so shrinking the
+  browser to 320 changes nothing a rule can respond to. **The only way to reach
+  a genuinely narrow pane is to dock a window**, which is a drag onto
+  `.window-dock-drop-region`. Measured 2026-09-06 while pinning the log's
+  wrapping: the list was 464px at both 400 and 320. Worth knowing before writing
+  a test that believes it narrowed something - and it is the reason the
+  harness's own ~320px dock is the narrow case rather than a resized window.
+
+- **Log columns have never lined up across rows, and that is not a defect
+  waiting to be found.** Each `.log-line` is its own layout container, so a row
+  with a long target starts its message further right than a row with a short
+  one. It was a grid per row before 2026-09-06 and is a wrapping flex row after.
+  Anybody making them align would need a subgrid or a shared template, and
+  should know they are adding behaviour rather than restoring it.
 
 - **A single output port carrying both signals is possible and is not needed.**
   Worked out 2026-09-06 while teaching a bus to carry both, then made moot the
