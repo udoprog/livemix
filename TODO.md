@@ -15,20 +15,18 @@ backlog. Current batches (each agent works in its own worktree):
   Normal internal processing continues; other external audio stays quiet.
   MIDI keeps flowing normally during solo. Path-gating work is retired.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 2:** trace nested font-size containers in filters,
-  plugin editors and menu hints; remove ineffective or accidentally compounded
-  rules without changing the chosen text scale. Note undo remains drafted and
-  awaits the partial-batch policy below.
+- **channel_contract — priority 1:** finish note undo/redo integrity and failing-I/O
+  regressions. Keep successful file changes and make only failed parts retryable;
+  build inverse history from actual changes, including concurrent edits.
 - **channel_surface — priority 1:** update solo settings, explanations and browser
   regressions for the single listening-mix behavior; remove mode/dim controls.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
 test targets with `cargo check` and must report that tests were not executed.
-Partial undo policy is also awaiting the user's answer: retain successful parts
-and keep failed parts retryable, or attempt rollback of the complete gesture.
-The unmerged note-history draft is `codex/note-undo-integrity` / `743650ee`;
-its partial-batch handling is not complete.
+The user chose partial undo recovery on 2026-09-07: retain successful parts and
+keep failed parts retryable. The unmerged note-history draft is
+`codex/note-undo-integrity` / `743650ee`; its partial-batch handling is not complete.
 
 ## Routing, MIDI and DSP
 
@@ -89,9 +87,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
   chain-drop and routing-matrix treatments use different alpha/wash strengths;
   red/green alone distinguishes signal flow. Keep the matrix's existing
   connected/off/impossible glyph distinctions.
-- [ ] **Clarify nested font-size containers.** `$text-base` resolves differently
-  inside `.filter-bar`, `.plugin-editor` and `menu-item`;
-  `.matrix-filter-name` is a no-op and `menu-hint` compounds `$text-row`.
 - [ ] **Trace remaining visual observations before treating them as defects:**
 
   - Resting/default magenta toggles may dominate the desk; inspect `lit()`

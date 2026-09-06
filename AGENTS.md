@@ -1980,20 +1980,12 @@ Two things to get right when adding one:
   the 0.7".
 - **A leaf whose container is not the base picks the step that lands nearest
   against that container**, so it keeps its size rather than compounding down.
-  **The worked example that used to sit here was stale on all three of its
-  counts and was removed 2026-09-06**: it said `.matrix-filter-name` is `.85`
-  of `.matrix`'s 14px, and in fact the rule writes `$text-base`, `.matrix` is
-  `$font-size-sm` at 12px, and `.matrix-filter-name` is not inside `.matrix` at
-  all - it is inside `.filter-bar`, whose `$text-detail` is where the 14.4px it
-  actually resolves to comes from. Measure the container before picking the
-  step; do not take a number off this page.
-
-  **The trap the rule does not name**: a container that sets a size and holds
-  further sized rules is itself a base, and there are more of those than the
-  seven elements this section opens with - `.filter-bar`, `.plugin-editor` and
-  `menu-item` among them. So `$text-base`, whose name asserts it is *the* base,
-  resolves to four different sizes depending on where it is written. Writing it
-  inside such a container is a no-op, which is what `.matrix-filter-name` now is.
+  `.filter-bar`, `.plugin-editor` and `menu-item` each establish a relative
+  text base. Matrix filter names inherit the bar, not the matrix. The Gate chip
+  explicitly overrides the later generic `.chip` reduction so its text matches
+  the parameter beside it; `1em` is not redundant when it overrides another rule.
+  Menu hints deliberately use a further `.9` of their row as subordinate text.
+  Trace the parent and cascade before changing a ratio.
 
 ### Sends and Feeds, and the word that changed direction
 
@@ -2277,6 +2269,11 @@ the tail must not delete an unseen head across a razor cut. Selection, previews,
 quantize and server validation all use that boundary. Quantize visits a recording
 note once; a stale removal refuses the gesture, and collisions preserve the
 displaced notes in history so undo restores what was actually there.
+
+**A partially failed undo keeps its successful file changes.** Settled by the
+user on 2026-09-07: only the failed parts remain retryable, and the inverse must
+describe what actually changed. Do not attempt more file writes to roll back
+successful parts after an I/O failure. The same rule applies to redo.
 
 What a modeless roll costs is discoverability, and that is what the velocity
 lane and the `tracks-notes-gesture-*` lines on the lane's own menu are for.
