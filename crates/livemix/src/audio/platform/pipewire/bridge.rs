@@ -37,7 +37,8 @@ pub(super) struct Bridge {
     pub(super) taps: Vec<(PortIndex, crate::network::Tap)>,
     /// The virtual instrument's strike queue, and the port a rule currently
     /// names the device on. See [`Bridge::reconcile_feeds`].
-    pub(super) inject: Option<(PortIndex, crate::network::Receiver)>,
+    pub(super) inject: Option<crate::mixer::Injection>,
+    pub(super) instrument_ports: Vec<PortIndex>,
     pub(super) engine: Arc<crate::network::Engine>,
     pub(super) feeds_dirty: bool,
     pub(super) feedback: control::Feedback,
@@ -56,6 +57,7 @@ fn carried(id: api::GlobalId) -> bool {
 pub(super) struct PortMapping {
     pub(super) direction: Direction,
     pub(super) channels: Vec<PortId>,
+    pub(super) audio_channels: usize,
     pub(super) device: Option<usize>,
     pub(super) slot: usize,
 }
@@ -113,6 +115,7 @@ impl Bridge {
             feeds: Vec::new(),
             taps: Vec::new(),
             inject: None,
+            instrument_ports: Vec::new(),
             engine,
             feeds_dirty: true,
             feedback: control::Feedback::default(),
@@ -208,28 +211,27 @@ impl Bridge {
                     let is_new = !self.to_port.contains_key(&id);
 
                     let direction = api_direction(p.direction);
-                    let wanted = if p.signal.is_midi() {
-                        1
-                    } else {
-                        p.kind.channels()
-                    };
+                    let audio_channels = p.kind.channels();
+                    let wanted = audio_channels + usize::from(p.midi_enabled);
 
                     let mut mapping = match self.to_port.remove(&id) {
                         Some(mapping) => mapping,
                         None => PortMapping {
                             direction,
                             channels: Vec::new(),
+                            audio_channels,
                             device: None,
                             slot: self.slots(direction).alloc(),
                         },
                     };
 
-                    if mapping.device.is_some() != p.device {
+                    let device = p.device && audio_channels != 0;
+                    if mapping.device.is_some() != device {
                         if let Some(device) = mapping.device.take() {
                             self.drop_device(device, stream)?;
                         }
 
-                        if p.device {
+                        if device {
                             mapping.device = Some(self.open_device(id, direction, p, stream)?);
                         }
                     }
@@ -237,7 +239,13 @@ impl Bridge {
                     let mut host_changed = false;
                     let node = stream.node_mut(node_id)?;
 
-                    while mapping.channels.len() > wanted {
+                    let keep = if mapping.audio_channels != audio_channels {
+                        mapping.audio_channels.min(audio_channels)
+                    } else {
+                        wanted
+                    };
+
+                    while mapping.channels.len() > keep {
                         let channel = mapping.channels.len() - 1;
 
                         let index = mapping.index(channel);
@@ -251,6 +259,14 @@ impl Bridge {
                         }
 
                         if let Some(index) = index {
+                            if direction == Direction::Input
+                                && let Some(notes) = self
+                                    .inject
+                                    .as_mut()
+                                    .and_then(|inject| inject.take_notes(index))
+                            {
+                                mixer.release_input_notes(id, &notes);
+                            }
                             match direction {
                                 Direction::Input => mixer.input_channels.remove(index),
                                 Direction::Output => mixer.output_channels.remove(index),
@@ -261,16 +277,26 @@ impl Bridge {
                     while mapping.channels.len() < wanted {
                         host_changed = true;
 
+                        let signal = if mapping.channels.len() < audio_channels {
+                            api::Signal::Audio
+                        } else {
+                            api::Signal::Midi
+                        };
                         let port = node.ports.insert(direction)?;
-                        port.props.insert(prop::FORMAT_DSP, format_dsp(p.signal));
-                        add_port_params(port, rate, p.signal)?;
+                        port.props.insert(prop::FORMAT_DSP, format_dsp(signal));
+                        add_port_params(port, rate, signal)?;
 
                         mapping.channels.push(port.id);
                     }
 
                     for (channel, &local) in mapping.channels.iter().enumerate() {
+                        let signal = if channel < audio_channels {
+                            api::Signal::Audio
+                        } else {
+                            api::Signal::Midi
+                        };
                         let (name, audio_channel) =
-                            channel_props(&p.name, p.channel, p.kind, p.signal, channel);
+                            channel_props(&p.name, p.channel, p.kind, signal, channel);
                         let port = node.ports.get_mut(direction, local)?;
 
                         if port.props.insert(prop::PORT_NAME, &name) {
@@ -289,6 +315,8 @@ impl Bridge {
                     }
 
                     node_changed |= host_changed;
+                    mapping.audio_channels = audio_channels;
+                    self.feeds_dirty = true;
 
                     self.graph.dirty = true;
 
@@ -297,9 +325,9 @@ impl Bridge {
                             device.control = Some(p.control.clone());
                         }
 
-                        self.sync_device_ports(index, p, rate, wanted, stream)?;
+                        self.sync_device_ports(index, p, rate, audio_channels, stream)?;
 
-                        self.publish_device_format(index, stream, rate, wanted)?;
+                        self.publish_device_format(index, stream, rate, audio_channels)?;
                         self.publish_device_props(index, stream, p.state)?;
                     }
 
@@ -340,6 +368,15 @@ impl Bridge {
                         let Some(index) = mapping.index(channel) else {
                             continue;
                         };
+
+                        if direction == Direction::Input
+                            && let Some(notes) = self
+                                .inject
+                                .as_mut()
+                                .and_then(|inject| inject.take_notes(index))
+                        {
+                            mixer.release_input_notes(port_id, &notes);
+                        }
 
                         match direction {
                             Direction::Input => mixer.input_channels.remove(index),
@@ -448,6 +485,9 @@ impl Bridge {
                     self.feeds_dirty |= carried(port.id);
                 }
                 ClientEvent::GraphNodeRemoved(id) | ClientEvent::GraphPortRemoved(id) => {
+                    if id == api::VIRTUAL_INSTRUMENT_NODE || id == api::VIRTUAL_INSTRUMENT_PORT {
+                        self.drop_instrument(mixer);
+                    }
                     self.feeds_dirty |= carried(id);
                 }
                 ClientEvent::ForeignLinksChanged => {}
@@ -480,7 +520,8 @@ impl Bridge {
 
         self.reconcile_graph(client, node_id, stream)?;
 
-        self.reconcile_feeds(client);
+        self.reconcile_feeds(client, mixer);
+        self.refresh_connections(mixer, node_id, stream);
 
         Ok(())
     }
@@ -524,6 +565,7 @@ mod tests {
         let mut mapping = PortMapping {
             direction: Direction::Input,
             channels: vec![PortId::new(3), PortId::new(9)],
+            audio_channels: 2,
             device: None,
             slot: 0,
         };

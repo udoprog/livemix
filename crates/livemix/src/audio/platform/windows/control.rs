@@ -40,6 +40,7 @@ struct Mapping {
     direction: Direction,
     slot: usize,
     channels: Vec<Vec<PortIndex>>,
+    audio_channels: usize,
 }
 
 /// The desk, as this backend has to run it.
@@ -81,7 +82,7 @@ impl Control {
 
                     let is_new = !self.to_port.contains_key(&id);
                     let direction = p.direction;
-                    let wanted = p.kind.channels();
+                    let wanted = p.kind.channels() + usize::from(p.midi_enabled);
 
                     let mut mapping = match self.to_port.remove(&id) {
                         Some(mapping) => mapping,
@@ -89,10 +90,12 @@ impl Control {
                             direction,
                             slot: self.slots(direction).alloc(),
                             channels: Vec::new(),
+                            audio_channels: p.kind.channels(),
                         },
                     };
 
                     mapping.channels.resize_with(wanted, Vec::new);
+                    mapping.audio_channels = p.kind.channels();
 
                     control::attach_port(
                         mixer,
@@ -198,6 +201,13 @@ impl Control {
         }
 
         for want in links.values() {
+            if self
+                .to_port
+                .get(&want.port)
+                .is_some_and(|m| (want.channel as usize) >= m.audio_channels)
+            {
+                continue;
+            }
             if !want.enabled {
                 tracing::trace!(port = ?want.port, channel = want.channel, "Rule is disabled");
                 continue;
@@ -298,7 +308,25 @@ impl Control {
         for mapping in self.to_port.values() {
             register(mixer, mapping);
 
-            for &index in mapping.channels.iter().flatten() {
+            if mapping.direction == Direction::Input
+                && let Some(input) = mixer.inputs.get_mut(mapping.slot)
+            {
+                input.connected = api::Carries {
+                    audio: mapping
+                        .channels
+                        .iter()
+                        .take(mapping.audio_channels)
+                        .any(|c| !c.is_empty()),
+                    events: false,
+                };
+            }
+
+            for &index in mapping
+                .channels
+                .iter()
+                .take(mapping.audio_channels)
+                .flatten()
+            {
                 mixer.set_format(mapping.direction, index, Some(Format::Audio { rate }));
             }
         }
@@ -532,6 +560,7 @@ pub(super) mod binding_tests {
                 direction: Direction::Input,
                 slot: 0,
                 channels: vec![Vec::new(), Vec::new()],
+                audio_channels: 2,
             },
         );
 
@@ -596,6 +625,7 @@ pub(super) mod binding_tests {
                 direction: Direction::Output,
                 slot: 0,
                 channels: vec![Vec::new()],
+                audio_channels: 1,
             },
         );
 
@@ -625,7 +655,7 @@ pub(super) mod binding_tests {
             [(
                 port,
                 api::Carries {
-                    audio: true,
+                    audio: false,
                     events: false,
                 },
             )],
@@ -905,6 +935,7 @@ mod direction_tests {
                     direction,
                     slot: 0,
                     channels: vec![Vec::new()],
+                    audio_channels: 1,
                 },
             );
         }
@@ -973,6 +1004,7 @@ mod fan_out_tests {
                 direction: Direction::Output,
                 slot: 0,
                 channels: vec![Vec::new()],
+                audio_channels: 1,
             },
         );
 
@@ -1029,6 +1061,7 @@ mod fan_out_tests {
                 direction: Direction::Input,
                 slot: 0,
                 channels: vec![Vec::new()],
+                audio_channels: 1,
             },
         );
 

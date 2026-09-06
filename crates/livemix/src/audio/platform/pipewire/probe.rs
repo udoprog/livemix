@@ -77,7 +77,7 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
     let shared = crate::shared::Shared::from_config(&config)?;
     let state = shared.shared();
 
-    let device = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
+    let device = state.add_port(api::Direction::Input, api::Kind::None, true);
 
     crate::shared::midi_testing::own(&state, api::MidiProtocol::Raw, Some(device), None);
 

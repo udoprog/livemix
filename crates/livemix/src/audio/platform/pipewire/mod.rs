@@ -433,6 +433,8 @@ impl<'a> AudioBackend<'a> {
         if let Some(node_id) = self.current_node {
             self.bridge
                 .reconcile_graph(self.client, node_id, &mut self.stream)?;
+            self.bridge
+                .refresh_connections(&mut self.inner, node_id, &self.stream);
         }
 
         Ok(())

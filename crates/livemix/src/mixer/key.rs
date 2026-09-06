@@ -52,7 +52,7 @@ impl Keys {
                 continue;
             };
 
-            let count = source.channels.len().min(MAX_CHANNELS);
+            let count = source.audio_channels().min(MAX_CHANNELS);
             let delivery = link.channels.resolve(count, count);
 
             let (start, end) = source.source_ramp(link.insertion);

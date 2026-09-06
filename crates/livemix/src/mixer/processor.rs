@@ -125,7 +125,7 @@ fn finish_output(
     spectrum: &SpectrumConfig,
     solo: &mut SoloBus,
     captures: &mut Captures,
-    playbacks: &Playbacks,
+    playbacks: &mut Playbacks,
     duration: usize,
 ) {
     let OutputPort {
@@ -145,7 +145,14 @@ fn finish_output(
         return;
     }
 
-    if channels.first().is_some_and(|c| carries_events(c.format)) {
+    let track = TrackTarget::Port { id: *id };
+
+    if let Some(c) = channels.iter_mut().find(|c| carries_events(c.format)) {
+        captures.capture_events(track, &c.events);
+        playbacks.play_events(track, &mut c.events);
+    }
+
+    if channels.iter().any(|c| carries_events(c.format)) {
         let velocity = channels
             .iter()
             .fold(0.0f32, |peak, c| peak.max(c.event_peak));
@@ -155,13 +162,18 @@ fn finish_output(
         }
 
         analysis.mark_message(last_message(channels));
+    }
 
+    let count = super::audio_channels(channels);
+    let Some(channels) = channels.get_mut(..count) else {
+        return;
+    };
+
+    if channels.is_empty() {
         return;
     }
 
     let host = ChainHost::Port { id: *id };
-    let track = TrackTarget::Port { id: *id };
-    let count = channels.len();
 
     let dim = if *monitor && solo.cues() {
         solo.in_place_dim()
@@ -356,7 +368,7 @@ impl Processor {
                     .get_mut(slot)
                     .and_then(|d| d.channels.get_mut(channel))
                 {
-                    c.format = format;
+                    c.format = format.or(c.format.filter(|f| matches!(f, Format::Midi)));
                 }
 
                 // What a source carries is half of what says which passes a bus
@@ -373,7 +385,7 @@ impl Processor {
                     .get_mut(slot)
                     .and_then(|d| d.channels.get_mut(channel))
                 {
-                    c.format = format;
+                    c.format = format.or(c.format.filter(|f| matches!(f, Format::Midi)));
                 }
             }
         }
@@ -582,7 +594,9 @@ impl Processor {
 
             let first = !d.active;
 
-            d.begin_overwrite(duration);
+            if first {
+                d.begin_overwrite(duration);
+            }
             d.active = true;
 
             deliveries.carries_events(carries_events(d.format));
@@ -684,6 +698,7 @@ impl Processor {
                 dry_ready,
                 post_ready,
                 analysis,
+                inserts,
                 ..
             } = d;
 
@@ -707,7 +722,9 @@ impl Processor {
             let played =
                 !delivered && (playbacks.plays_into(track) || playbacks.plays_events_into(track));
 
-            *active = delivered || played;
+            *active = delivered
+                || played
+                || (super::audio_channels(channels) != 0 && inserts.produces_audio(false));
 
             if !*active {
                 continue;
@@ -720,9 +737,9 @@ impl Processor {
             }
 
             let (trim_start, trim_end) = trim.ramp();
-            let count = channels.len();
+            let count = super::audio_channels(channels);
 
-            for (channel, c) in channels.iter_mut().enumerate() {
+            for (channel, c) in channels.iter_mut().take(count).enumerate() {
                 let (balance_start, balance_end) = balance.ramp(channel, count);
                 let (sign_start, sign_end) = polarity.ramp(channel);
 
@@ -736,16 +753,18 @@ impl Processor {
                 math::scale_ramp(&mut c.buffer, start, end);
             }
 
-            if let Some(c) = channels.first() {
+            if let Some(c) = channels.iter().find(|c| carries_events(c.format)) {
                 captures.capture_events(track, &c.events);
             }
 
-            if let Some(c) = channels.first_mut() {
+            if let Some(c) = channels.iter_mut().find(|c| carries_events(c.format)) {
                 playbacks.play_events(track, &mut c.events);
             }
 
-            captures.capture_channels(track, channels, duration, Insertion::PreFader);
-            playbacks.play_channels(track, channels, Insertion::PreFader, 1.0);
+            if let Some(channels) = channels.get_mut(..count) {
+                captures.capture_channels(track, channels, duration, Insertion::PreFader);
+                playbacks.play_channels(track, channels, Insertion::PreFader, 1.0);
+            }
         }
 
         for d in inputs.iter_mut() {
@@ -770,7 +789,14 @@ impl Processor {
 
             let host = ChainHost::Port { id: *id };
             let track = TrackTarget::Port { id: *id };
-            let count = channels.len();
+            let count = super::audio_channels(channels);
+            let Some(channels) = channels.get_mut(..count) else {
+                continue;
+            };
+
+            if channels.is_empty() {
+                continue;
+            }
 
             if inserts.pre.is_active() {
                 dry.begin_overwrite(count, duration);
@@ -910,7 +936,7 @@ impl Processor {
             let insertion = solo.insertion;
 
             for d in inputs.iter().filter(|d| d.active && d.dynamics.cued()) {
-                let count = d.channels.len();
+                let count = d.audio_channels();
 
                 for channel in 0..count {
                     let Some((block, start, end)) =
@@ -1077,6 +1103,19 @@ impl Processor {
             ..
         } = self;
 
+        for input in inputs.iter_mut().filter(|d| d.id != ApiPortId::EMPTY) {
+            let track = TrackTarget::Port { id: input.id };
+            let mut carries = input.read_carries();
+            carries.audio |= input.carries_audio() && playbacks.points_audio_at(track);
+            carries.events |= input.carries_events() && playbacks.points_events_at(track);
+
+            if input.carries != carries {
+                input.carries = carries;
+                port_carries_changed.retain(|&(id, _)| id != input.id);
+                port_carries_changed.push((input.id, carries));
+            }
+        }
+
         for bus in buses.iter_mut() {
             let track = TrackTarget::Bus { id: bus.id };
 
@@ -1088,8 +1127,8 @@ impl Processor {
                     continue;
                 };
 
-                audio |= input.carries_audio();
-                events |= input.carries_events();
+                audio |= input.carries.audio;
+                events |= input.carries.events;
             }
 
             // A lane, a plugin tap or an armed recording reaches the mix
@@ -1124,26 +1163,37 @@ impl Processor {
             }
         }
 
-        // A slot between ports, or one a removed port left behind, is not a
-        // channel and has nothing to report about.
-        for input in inputs.iter_mut().filter(|d| d.id != ApiPortId::EMPTY) {
-            let carries = input.read_carries();
-
-            if input.carries != carries {
-                input.carries = carries;
-                port_carries_changed.retain(|&(id, _)| id != input.id);
-                port_carries_changed.push((input.id, carries));
-            }
-        }
-
-        for d in outputs.iter_mut() {
-            d.fed = playbacks.points_at(TrackTarget::Port { id: d.id });
+        for (slot, d) in outputs.iter_mut().enumerate() {
+            let track = TrackTarget::Port { id: d.id };
+            d.fed = playbacks.points_at(track)
+                || (d.audio_channels() != 0 && d.inserts.produces_audio(false));
 
             if d.id == ApiPortId::EMPTY {
                 continue;
             }
 
-            let carries = d.read_carries();
+            let capability = d.capabilities();
+            let mut carries = Carries {
+                audio: playbacks.points_audio_at(track) || d.inserts.produces_audio(false),
+                events: playbacks.points_events_at(track),
+            };
+
+            for bus in buses.iter().filter(|bus| bus.output_slots.contains(&slot)) {
+                carries.audio |= bus.carries.audio;
+                carries.events |= bus.carries.events;
+            }
+
+            for input in inputs
+                .iter()
+                .filter(|input| input.output_slots.contains(&slot))
+            {
+                carries.audio |= input.carries.audio;
+                carries.events |= input.carries.events;
+            }
+
+            carries.audio |= taps.destinations().any(|port| port == d.id);
+            carries.audio &= capability.audio;
+            carries.events &= capability.events;
 
             if d.carries != carries {
                 d.carries = carries;
@@ -1190,7 +1240,7 @@ impl Processor {
                 continue;
             }
 
-            let source_channels = input.channels.len();
+            let source_channels = input.audio_channels();
 
             for &slot in input.output_slots.iter() {
                 let (Some(output), Some(direct)) = (outputs.get_mut(slot), input.outputs.get(slot))
@@ -1204,7 +1254,7 @@ impl Processor {
 
                 let at = direct.insertion;
                 let (start, end) = input.source_ramp(at);
-                let output_channels = output.channels.len();
+                let output_channels = output.audio_channels();
                 let delivery = direct.channels.resolve(source_channels, output_channels);
 
                 for d in 0..output_channels {
@@ -1314,7 +1364,7 @@ impl Processor {
             .outputs
             .iter()
             .find(|d| d.id == port)
-            .and_then(|d| d.channels.first())
+            .and_then(|d| d.channels.iter().find(|c| carries_events(c.format)))
             .is_some_and(|c| carries_events(c.format));
 
         if !carries {
@@ -1370,7 +1420,7 @@ impl Processor {
             let Some(out) = outputs
                 .get_mut(slot)
                 .filter(|o| o.ready && o.id == port)
-                .and_then(|o| o.channels.first_mut())
+                .and_then(|o| o.channels.iter_mut().find(|c| carries_events(c.format)))
             else {
                 continue;
             };
@@ -1382,7 +1432,11 @@ impl Processor {
 
         if core::mem::take(midi_panic) {
             for output in outputs.iter_mut() {
-                let Some(out) = output.channels.first_mut() else {
+                let Some(out) = output
+                    .channels
+                    .iter_mut()
+                    .find(|c| carries_events(c.format))
+                else {
                     continue;
                 };
 
@@ -1422,10 +1476,16 @@ impl Processor {
                 dynamics,
                 active,
                 solo_open,
+                carries,
                 ..
             } = input;
 
-            let carrying = *active && !dynamics.mute && (!soloing || *solo_open);
+            let src = channels.iter().find(|c| carries_events(c.format));
+            let carrying = *active
+                && carries.events
+                && src.is_some()
+                && !dynamics.mute
+                && (!soloing || *solo_open);
 
             for (slot, direct) in directs.iter_mut().enumerate() {
                 if !direct.routed {
@@ -1436,7 +1496,11 @@ impl Processor {
                     continue;
                 };
 
-                let Some(out) = output.channels.first_mut() else {
+                let Some(out) = output
+                    .channels
+                    .iter_mut()
+                    .find(|c| carries_events(c.format))
+                else {
                     continue;
                 };
 
@@ -1458,7 +1522,7 @@ impl Processor {
                     continue;
                 }
 
-                let Some(src) = channels.first() else {
+                let Some(src) = src else {
                     continue;
                 };
 
@@ -1470,6 +1534,37 @@ impl Processor {
                         .followed_by(event_message(event.kind, event.data));
                     out.events.push(event);
                 }
+            }
+        }
+    }
+
+    /// A removed internal source finishes only notes that source contributed;
+    /// other keyboards feeding the same strip keep their own held notes.
+    pub(crate) fn release_input_notes(&mut self, id: ApiPortId, source: &Notes) {
+        let Some((slot, input)) = self
+            .inputs
+            .iter_mut()
+            .enumerate()
+            .find(|(_, input)| input.id == id)
+        else {
+            return;
+        };
+
+        for (output, direct) in input.outputs.iter_mut().enumerate() {
+            let notes = direct.notes.take(source);
+            if !notes.is_empty() {
+                self.midi_pending.push((output, direct.port, notes));
+            }
+        }
+
+        for bus in &mut self.buses {
+            let Some(link) = bus.inputs.get_mut(slot) else {
+                continue;
+            };
+            let notes = link.notes.take(source);
+            if !notes.is_empty() {
+                bus.released.extend(notes);
+                bus.sounding = true;
             }
         }
     }
@@ -1580,7 +1675,7 @@ impl Processor {
 
             if let Some((_, queued)) = told.iter_mut().find(|(port, _)| *port == d.id) {
                 if d.ready
-                    && let Some(c) = d.channels.first_mut()
+                    && let Some(c) = d.channels.iter_mut().find(|c| carries_events(c.format))
                     && carries_events(c.format)
                 {
                     for event in queued.iter() {

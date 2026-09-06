@@ -4558,11 +4558,7 @@ fn what_a_generator_carries_does_not_follow_its_knobs() {
     );
 }
 
-/// **A port's answer is its own too, and for the same reason.** A MIDI input
-/// with a generator on it carries both: the notes it was negotiated for, and
-/// the samples the chain makes out of nothing. That is what a surface cannot
-/// work out from the port's kind, and why `PortUpdatedEvent` carries the answer
-/// rather than the surface fabricating one.
+/// A generator needs an audio width; MIDI capability alone supplies no samples.
 #[test]
 fn a_ports_own_chain_decides_what_it_carries() {
     use api::PluginKind;
@@ -4578,9 +4574,11 @@ fn a_ports_own_chain_decides_what_it_carries() {
         "a keyboard with nothing on it was read as audio"
     );
 
-    let generated = Rig::builder()
+    let mut generated = Rig::builder()
         .duration(64)
-        .midi_input()
+        .mixed_input(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
         .builtin(Target::Input(0), Insertion::PreFader, PluginKind::Generator)
         .build();
 
@@ -4593,9 +4591,18 @@ fn a_ports_own_chain_decides_what_it_carries() {
         "a keyboard whose chain generates audio did not carry it"
     );
 
+    generated.connected(0, false, true);
+    generated.cycle().expect("generated cycle");
+    assert!(
+        generated
+            .published(0, 0)
+            .iter()
+            .any(|&sample| sample != 0.0)
+    );
+
     let output = Rig::builder()
         .duration(64)
-        .midi_output()
+        .mixed_output(Kind::Mono)
         .builtin(
             Target::Output(0),
             Insertion::PostFader,
@@ -4608,9 +4615,20 @@ fn a_ports_own_chain_decides_what_it_carries() {
             output.mixer.outputs[0].carries.audio,
             output.mixer.outputs[0].carries.events
         ),
-        (true, true),
+        (true, false),
         "an output port's chain was not read the way an input port's is"
     );
+
+    let mut no_audio = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .builtin(Target::Input(0), Insertion::PreFader, PluginKind::Generator)
+        .build();
+    no_audio.cycle().expect("no audio cycle");
+    assert!(!no_audio.mixer.inputs[0].carries.audio);
+    assert!(no_audio.published(0, 0).iter().all(|&sample| sample == 0.0));
 }
 
 /// **The mixer writes down what moved, because it is the only thing that
@@ -5792,6 +5810,347 @@ fn a_strike_leaves_the_desk_as_midi() {
     rig.cycle().expect("cycle");
 
     assert_eq!(rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
+}
+
+#[test]
+fn a_mixed_channel_delivers_its_audio_width_and_its_midi_endpoint() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Stereo)
+        .mixed_output(Kind::Mono)
+        .direct(0, 0)
+        .build();
+
+    rig.transport.feed(rig.input_port(0, 0), 0, &[0.25; 64]);
+    rig.transport.feed(rig.input_port(0, 1), 0, &[0.75; 64]);
+    rig.feed_midi(0, &[(7, &[0x90, 60, 96])]);
+    rig.cycle().expect("mixed cycle");
+
+    assert!(
+        rig.published(0, 0)
+            .iter()
+            .all(|&sample| (sample - 1.0).abs() < 1e-6)
+    );
+    assert_eq!(rig.published_midi(0), [(7, vec![0x90, 60, 96])]);
+    assert_eq!(rig.meter(Target::Input(0)).midi, 96.0 / 128.0);
+    assert!(rig.meter(Target::Input(0)).left > 0.0);
+    assert!(rig.meter(Target::Input(0)).right > 0.0);
+    assert!(rig.meter(Target::Output(0)).left > 0.0);
+    assert_eq!(rig.meter(Target::Output(0)).midi, 96.0 / 128.0);
+}
+
+#[test]
+fn a_bus_takes_both_kinds_from_one_mixed_channel() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Stereo)
+        .bus(Kind::Mono)
+        .mixed_output(Kind::Stereo)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed(0, &[0.5; 64]);
+    rig.feed_midi(0, &[(3, &[0x90, 64, 80])]);
+    rig.cycle().expect("mixed bus cycle");
+
+    for channel in 0..2 {
+        assert!(
+            rig.published(0, channel)
+                .iter()
+                .all(|&sample| (sample - 1.0).abs() < 1e-6)
+        );
+    }
+    assert_eq!(rig.published_midi(0), [(3, vec![0x90, 64, 80])]);
+    assert_eq!(
+        rig.mixer.buses[0].carries,
+        api::Carries {
+            audio: true,
+            events: true
+        }
+    );
+}
+
+#[test]
+fn a_mixed_monitor_folds_only_its_audio_channels() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Stereo)
+        .mixed_output(Kind::Mono)
+        .direct(0, 0)
+        .build();
+    rig.set_monitor(0, true);
+    rig.set_solo(Target::Input(0), 1.0, true);
+    rig.transport.feed(rig.input_port(0, 0), 0, &[0.25; 64]);
+    rig.transport.feed(rig.input_port(0, 1), 0, &[0.75; 64]);
+    rig.feed_midi(0, &[(3, &[0x90, 60, 96])]);
+    rig.cycle().expect("mono mixed cue");
+    assert_eq!(rig.published(0, 0), &[0.5; 64]);
+    assert_eq!(rig.published_midi(0), [(3, vec![0x90, 60, 96])]);
+}
+
+#[test]
+fn an_instrument_strike_reaches_every_selected_audio_width_once() {
+    let (shared, rx) = struck(&[(60, 96)]);
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Mono)
+        .mixed_input(Kind::Stereo)
+        .midi_input()
+        .midi_output()
+        .midi_output()
+        .midi_output()
+        .direct(0, 0)
+        .direct(1, 1)
+        .direct(2, 2)
+        .build();
+
+    rig.inject_many(&[0, 1, 2], rx);
+    rig.cycle().expect("strike cycle");
+    for output in 0..3 {
+        assert_eq!(rig.published_midi(output), [(0, vec![0x90, 60, 96])]);
+        assert_eq!(rig.meter(Target::Input(output)).midi, 96.0 / 128.0);
+    }
+
+    rig.cycle().expect("quiet cycle");
+    for output in 0..3 {
+        assert!(rig.published_midi(output).is_empty());
+    }
+
+    shared.shared().virtual_note(60, 0);
+    rig.cycle().expect("release cycle");
+    for output in 0..3 {
+        assert_eq!(rig.published_midi(output), [(0, vec![0x80, 60, 0])]);
+    }
+}
+
+#[test]
+fn virtual_and_external_notes_merge_on_the_same_mixed_input() {
+    let (_shared, rx) = struck(&[(60, 96)]);
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Stereo)
+        .mixed_output(Kind::Stereo)
+        .direct(0, 0)
+        .build();
+    rig.feed(0, &[0.25; 64]);
+    rig.feed_midi(0, &[(3, &[0x90, 64, 80])]);
+    rig.inject(0, rx);
+    rig.cycle().expect("two sources");
+
+    assert_eq!(
+        rig.published_midi(0),
+        [(0, vec![0x90, 60, 96]), (3, vec![0x90, 64, 80])]
+    );
+    for channel in 0..2 {
+        assert_eq!(rig.published(0, channel), &[0.25; 64]);
+    }
+}
+
+#[test]
+fn removing_one_instrument_destination_releases_only_that_channel() {
+    let (shared, rx) = struck(&[(60, 96)]);
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Stereo)
+        .mixed_input(Kind::Mono)
+        .midi_output()
+        .midi_output()
+        .direct(0, 0)
+        .direct(1, 1)
+        .build();
+    rig.inject_many(&[0, 1], rx);
+    rig.cycle().expect("held at both destinations");
+    rig.retarget_inject(&[1]);
+    rig.connected(0, true, false);
+    rig.cycle().expect("first destination removed");
+    assert_eq!(rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
+    assert!(rig.published_midi(1).is_empty());
+
+    shared.shared().virtual_note(60, 0);
+    rig.cycle().expect("remaining destination released");
+    assert!(rig.published_midi(0).is_empty());
+    assert_eq!(rig.published_midi(1), [(0, vec![0x80, 60, 0])]);
+}
+
+#[test]
+fn removing_the_instrument_keeps_another_keyboard_on_the_same_channel_held() {
+    let (_shared, rx) = struck(&[(60, 96)]);
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Stereo)
+        .bus(Kind::Mono)
+        .midi_output()
+        .midi_output()
+        .direct(0, 0)
+        .route(0, 0)
+        .send(0, 1)
+        .build();
+    rig.feed_midi(0, &[(3, &[0x90, 64, 80])]);
+    rig.inject(0, rx);
+    rig.cycle().expect("both keyboards held");
+    for output in 0..2 {
+        assert_eq!(
+            rig.published_midi(output),
+            [(0, vec![0x90, 60, 96]), (3, vec![0x90, 64, 80])]
+        );
+    }
+
+    rig.feed_midi(0, &[]);
+    rig.retarget_inject(&[]);
+    rig.cycle().expect("virtual source removed");
+    for output in 0..2 {
+        assert_eq!(rig.published_midi(output), [(0, vec![0x80, 60, 0])]);
+    }
+
+    rig.cycle().expect("external keyboard still held");
+    for output in 0..2 {
+        assert!(rig.published_midi(output).is_empty());
+    }
+    rig.feed_midi(0, &[(3, &[0x80, 64, 0])]);
+    rig.cycle().expect("external keyboard released");
+    for output in 0..2 {
+        assert_eq!(rig.published_midi(output), [(3, vec![0x80, 64, 0])]);
+    }
+}
+
+#[test]
+fn changing_audio_width_releases_the_old_virtual_endpoint_and_uses_the_new_one() {
+    for kind in [Kind::Mono, Kind::None] {
+        let (shared, rx) = struck(&[(60, 96)]);
+        let mut rig = Rig::builder()
+            .duration(64)
+            .mixed_input(Kind::Stereo)
+            .bus(Kind::Mono)
+            .midi_output()
+            .midi_output()
+            .direct(0, 0)
+            .route(0, 0)
+            .send(0, 1)
+            .build();
+        rig.inject(0, rx);
+        rig.cycle().expect("old endpoint held");
+        rig.resize_audio(0, kind);
+        rig.cycle().expect("width changed");
+        for output in 0..2 {
+            assert_eq!(rig.published_midi(output), [(0, vec![0x80, 60, 0])]);
+        }
+
+        shared.shared().virtual_note(62, 80);
+        rig.cycle().expect("new endpoint played");
+        for output in 0..2 {
+            assert_eq!(rig.published_midi(output), [(0, vec![0x90, 62, 80])]);
+        }
+    }
+}
+
+#[test]
+fn a_mixed_port_records_and_plays_audio_and_notes_without_an_extra_audio_channel() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Stereo)
+        .mixed_output(Kind::Stereo)
+        .direct(0, 0)
+        .build();
+    let (mut recorded, mut recorded_notes) = rig.record_both(Target::Input(0), Insertion::PreFader);
+    rig.feed(0, &[0.25; 64]);
+    rig.feed_midi(0, &[(3, &[0x90, 64, 80])]);
+    rig.set_transport(true, true);
+    rig.cycle().expect("mixed recording");
+    let mut samples = vec![0.0; 128];
+    assert!(recorded.read(&mut samples));
+    assert_eq!(samples, vec![0.25; 128]);
+    let mut bytes = Vec::new();
+    recorded_notes.drain(&mut bytes);
+    assert_eq!(
+        crate::tracks::midi::records(&bytes)
+            .map(|e| (e.frame, e.data.to_vec()))
+            .collect::<Vec<_>>(),
+        [(3, vec![0x90, 64, 80])]
+    );
+
+    for target in [Target::Input(0), Target::Output(0)] {
+        let mut playback = Rig::builder()
+            .duration(64)
+            .mixed_input(Kind::Stereo)
+            .mixed_output(Kind::Stereo)
+            .direct(0, 0)
+            .build();
+        let (mut samples, mut notes) = playback.play_both(target, Insertion::PreFader);
+        assert!(samples.write(&[&[0.25; 64], &[0.75; 64]], 64));
+        assert!(notes.write(3, MIDI_1_0, &[0x90, 60, 96]));
+        playback.set_transport(true, false);
+        playback.cycle().expect("mixed playback");
+        assert_eq!(playback.published(0, 0), &[0.25; 64]);
+        assert_eq!(playback.published(0, 1), &[0.75; 64]);
+        assert_eq!(playback.published_midi(0), [(3, vec![0x90, 60, 96])]);
+    }
+}
+
+#[test]
+fn disabling_midi_releases_direct_and_bus_notes_while_audio_continues() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Stereo)
+        .bus(Kind::Mono)
+        .mixed_output(Kind::Mono)
+        .mixed_output(Kind::Mono)
+        .direct(0, 0)
+        .route(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.feed(0, &[0.5; 64]);
+    rig.feed_midi(0, &[(0, &[0x90, 60, 96])]);
+    rig.cycle().expect("held cycle");
+    for output in 0..2 {
+        assert_eq!(rig.published_midi(output), [(0, vec![0x90, 60, 96])]);
+    }
+
+    rig.disable_midi(0);
+    rig.cycle().expect("disabled cycle");
+    for output in 0..2 {
+        assert_eq!(rig.published_midi(output), [(0, vec![0x80, 60, 0])]);
+        assert!(
+            rig.published(output, 0)
+                .iter()
+                .all(|&sample| (sample - 1.0).abs() < 1e-6)
+        );
+    }
+
+    rig.cycle().expect("settled cycle");
+    for output in 0..2 {
+        assert!(rig.published_midi(output).is_empty());
+    }
+}
+
+#[test]
+fn mixed_channel_carries_follows_connections_and_releases_a_disconnected_keyboard() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Stereo)
+        .bus(Kind::Mono)
+        .mixed_output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    for (audio, events) in [(false, false), (true, false), (false, true), (true, true)] {
+        rig.connected(0, audio, events);
+        rig.cycle().expect("connection cycle");
+        let wanted = api::Carries { audio, events };
+        assert_eq!(rig.mixer.inputs[0].carries, wanted);
+        assert_eq!(rig.mixer.buses[0].carries, wanted);
+        assert_eq!(rig.mixer.outputs[0].carries, wanted);
+    }
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 96])]);
+    rig.cycle().expect("held cycle");
+    assert_eq!(rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
+    rig.feed_midi(0, &[]);
+    rig.connected(0, true, false);
+    rig.cycle().expect("unwired cycle");
+    assert_eq!(rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
 }
 
 /// **A release crosses too, and in the order it was played.** A note-off that

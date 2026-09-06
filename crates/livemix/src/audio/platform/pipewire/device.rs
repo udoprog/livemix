@@ -664,7 +664,11 @@ impl Bridge {
             return Endpoint::Pending;
         };
 
-        let (node, local) = match mapping.device.and_then(|index| self.device(index)) {
+        let (node, local) = match mapping
+            .device
+            .filter(|_| channel < mapping.audio_channels)
+            .and_then(|index| self.device(index))
+        {
             Some(device) => {
                 let Some(node) = device.node else {
                     return Endpoint::Pending;

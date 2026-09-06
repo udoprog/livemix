@@ -71,6 +71,7 @@ pub(crate) struct BusData {
     pub(crate) signal: Signal,
     pub(crate) carries: Carries,
     pub(crate) events: Events,
+    pub(crate) released: Notes,
     pub(crate) notes: Vec<Notes>,
     /// Whether any destination is holding a note this bus started. A bus that
     /// stops carrying events has to be visited once more to finish them, or the
@@ -164,7 +165,7 @@ impl BusData {
                 continue;
             }
 
-            let source_channels = input.channels.len();
+            let source_channels = input.audio_channels();
 
             if link.dynamics.cued() && solo.cues() {
                 let (link_start, link_end) = if solo.ignores_mute {
@@ -342,7 +343,7 @@ impl BusData {
                 continue;
             }
 
-            let output_channels = output.channels.len();
+            let output_channels = output.audio_channels();
             let delivery = dest.channels.resolve(bus_channels, output_channels);
 
             for d in 0..output_channels {
@@ -393,6 +394,7 @@ impl BusData {
         soloing: bool,
     ) {
         self.events.begin();
+        self.released.release(&mut self.events);
 
         let muted = self.dynamics.mute;
         let mut sounding = false;
@@ -411,7 +413,9 @@ impl BusData {
                     continue;
                 };
 
-                let source = inputs.get(slot).filter(|i| i.active && !i.dynamics.mute);
+                let source = inputs
+                    .get(slot)
+                    .filter(|i| i.active && i.carries.events && !i.dynamics.mute);
 
                 let carrying =
                     !muted && link.enabled && (!soloing || link.solo_open) && source.is_some();
@@ -427,7 +431,7 @@ impl BusData {
                 }
 
                 let src = source
-                    .and_then(|i| i.channels.first())
+                    .and_then(|i| i.channels.iter().find(|c| carries_events(c.format)))
                     .filter(|c| carries_events(c.format));
 
                 let Some(src) = src else {
@@ -509,7 +513,11 @@ impl BusData {
                 continue;
             };
 
-            let Some(out) = output.channels.first_mut() else {
+            let Some(out) = output
+                .channels
+                .iter_mut()
+                .find(|c| carries_events(c.format))
+            else {
                 continue;
             };
 

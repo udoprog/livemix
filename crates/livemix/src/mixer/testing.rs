@@ -19,8 +19,8 @@ use crate::shared::{
 
 use super::{
     Acquire, Acquired, Analysis, Balance, BusData, BusId, Clock, Deliveries, Delivery, Dynamics,
-    Event, EventSource, Events, Format, InjectedDeliveries, PortChannel, PortIndex, Processor,
-    Published, Scratch, Transport, entry,
+    Event, EventSource, Events, Format, Injection, PortChannel, PortIndex, Processor, Published,
+    Scratch, Transport, entry,
 };
 
 /// `SPA_CONTROL_Midi`, which is what a rig feeds unless a test is specifically
@@ -70,7 +70,7 @@ pub struct Fake {
     outputs: Vec<FakeOutput>,
     acquired: Vec<usize>,
     timed: bool,
-    inject: Option<(PortIndex, crate::network::Receiver)>,
+    inject: Option<Injection>,
 }
 
 impl Fake {
@@ -186,7 +186,7 @@ impl Fake {
     /// is: a standing queue read until its writer stops or its reader is
     /// dropped, not a hand-over arranged per cycle.
     pub fn inject(&mut self, port: usize, rx: crate::network::Receiver) {
-        self.inject = Some((PortIndex::new(port as u32), rx));
+        self.inject = Some(Injection::new(vec![PortIndex::new(port as u32)], rx));
     }
 
     /// Let go of the strike queue's reading end, which is what a bridge rebuilt
@@ -243,11 +243,8 @@ impl Transport for Fake {
         // The same block `PipeWire::inputs` ends with, and for the same reason:
         // the strike queue is nobody's port, so it is offered as a source in
         // its own right at the index a rule put it on.
-        if let Some((index, source)) = self.inject.as_mut()
-            && !source.is_empty()
-        {
-            let mut deliveries = InjectedDeliveries::new(source);
-            visit(*index, &mut deliveries);
+        if let Some(inject) = self.inject.as_mut() {
+            inject.visit(visit);
         }
 
         Ok(())
@@ -535,10 +532,19 @@ impl Rig {
         }
     }
 
+    fn audio_width(&self, target: Target) -> usize {
+        match target {
+            Target::Input(i) => self.mixer.inputs[self.inputs[i].slot].audio_channels(),
+            Target::Output(i) => self.mixer.outputs[self.outputs[i].slot].audio_channels(),
+            Target::Bus(i) => self.mixer.buses[self.buses[i].slot].kind.channels(),
+        }
+        .max(1)
+    }
+
     /// Arm a recording track on `target`, tapping at `at`.
     pub fn record(&mut self, target: Target, at: Insertion) -> crate::tracks::Consumer {
         let track = self.track_target(target);
-        let channels = self.controls(target).channels;
+        let channels = self.audio_width(target);
         let id = api::TrackId::new(self.tracks as u64 + 1);
         self.tracks += 1;
 
@@ -576,7 +582,7 @@ impl Rig {
         at: Insertion,
     ) -> (crate::tracks::Consumer, crate::tracks::EventConsumer) {
         let track = self.track_target(target);
-        let channels = self.controls(target).channels;
+        let channels = self.audio_width(target);
         let id = api::TrackId::new(self.tracks as u64 + 1);
         self.tracks += 1;
 
@@ -617,7 +623,7 @@ impl Rig {
         at: Insertion,
     ) -> (crate::tracks::Producer, crate::tracks::EventProducer) {
         let track = self.track_target(target);
-        let channels = self.controls(target).channels;
+        let channels = self.audio_width(target);
         let id = api::TrackId::new(self.tracks as u64 + 1);
         self.tracks += 1;
 
@@ -753,7 +759,7 @@ impl Rig {
     /// Play a recording track back into `target` at `at`.
     pub fn play(&mut self, target: Target, at: Insertion) -> crate::tracks::Producer {
         let track = self.track_target(target);
-        let channels = self.controls(target).channels;
+        let channels = self.audio_width(target);
         let id = api::TrackId::new(self.tracks as u64 + 1);
         self.tracks += 1;
 
@@ -1431,7 +1437,7 @@ impl Rig {
     }
 
     pub fn feed(&mut self, index: usize, samples: &[f32]) {
-        for channel in 0..self.inputs[index].channels {
+        for channel in 0..self.mixer.inputs[self.inputs[index].slot].audio_channels() {
             let port = self.input_port(index, channel);
             self.transport.feed(port, 0, samples);
         }
@@ -1439,7 +1445,8 @@ impl Rig {
 
     /// Feed one input port's first channel a run of MIDI messages.
     pub fn feed_midi(&mut self, index: usize, events: &[(u32, &[u8])]) {
-        let port = self.input_port(index, 0);
+        let channel = self.mixer.inputs[self.inputs[index].slot].audio_channels();
+        let port = self.input_port(index, channel);
         self.transport.feed_events(port, 0, events);
     }
 
@@ -1447,8 +1454,105 @@ impl Rig {
     /// strike queue there the way `Bridge::reconcile_feeds` does once a rule
     /// matches the device.
     pub fn inject(&mut self, index: usize, rx: crate::network::Receiver) {
-        let port = self.input_port(index, 0);
+        let channel = self.mixer.inputs[self.inputs[index].slot].audio_channels();
+        let port = self.input_port(index, channel);
         self.transport.inject(port, rx);
+    }
+
+    pub fn inject_many(&mut self, inputs: &[usize], rx: crate::network::Receiver) {
+        let ports = inputs
+            .iter()
+            .map(|&index| {
+                let channel = self.mixer.inputs[self.inputs[index].slot].audio_channels();
+                PortIndex::new(self.input_port(index, channel) as u32)
+            })
+            .collect();
+        self.transport.inject = Some(Injection::new(ports, rx));
+    }
+
+    pub fn retarget_inject(&mut self, inputs: &[usize]) {
+        let ports = inputs
+            .iter()
+            .map(|&index| {
+                let channel = self.mixer.inputs[self.inputs[index].slot].audio_channels();
+                PortIndex::new(self.input_port(index, channel) as u32)
+            })
+            .collect();
+        if let Some(inject) = &mut self.transport.inject {
+            for (port, notes) in inject.retarget(ports) {
+                let id = self
+                    .mixer
+                    .input_channels
+                    .get(port)
+                    .and_then(|(slot, _)| self.mixer.inputs.get(slot))
+                    .map(|input| input.id);
+                if let Some(id) = id {
+                    self.mixer.release_input_notes(id, &notes);
+                }
+            }
+        }
+    }
+
+    pub fn exchange_injection(&mut self, injection: &mut Option<Injection>) {
+        core::mem::swap(&mut self.transport.inject, injection);
+    }
+
+    pub fn resize_audio(&mut self, index: usize, kind: Kind) {
+        let slot = self.inputs[index].slot;
+        let old_count = self.mixer.inputs[slot].audio_channels();
+        let old = PortIndex::new(self.input_port(index, old_count) as u32);
+        if let Some(notes) = self
+            .transport
+            .inject
+            .as_mut()
+            .and_then(|inject| inject.take_notes(old))
+        {
+            let id = self.mixer.inputs[slot].id;
+            self.mixer.release_input_notes(id, &notes);
+        }
+        for channel in 0..self.inputs[index].channels {
+            self.mixer
+                .input_channels
+                .remove(PortIndex::new((slot + channel) as u32));
+        }
+        let count = kind.channels();
+        self.inputs[index].channels = count + 1;
+        let input = &mut self.mixer.inputs[slot];
+        input.channels.truncate(count);
+        input.channels.resize_with(count, PortChannel::default);
+        for channel in &mut input.channels {
+            channel.format = Some(Format::Audio {
+                rate: self.transport.rate,
+            });
+        }
+        input.channels.push(PortChannel {
+            format: Some(Format::Midi),
+            ..PortChannel::default()
+        });
+        input.connected.audio = count != 0;
+        for channel in 0..=count {
+            self.mixer.input_channels.insert(
+                PortIndex::new((slot + channel) as u32),
+                slot,
+                channel,
+            );
+        }
+        self.retarget_inject(&[index]);
+        self.mixer.refresh_feeds();
+    }
+
+    pub fn connected(&mut self, index: usize, audio: bool, events: bool) {
+        self.mixer.inputs[self.inputs[index].slot].connected = api::Carries { audio, events };
+        self.mixer.refresh_feeds();
+    }
+
+    pub fn disable_midi(&mut self, index: usize) {
+        let slot = self.inputs[index].slot;
+        let input = &mut self.mixer.inputs[slot];
+        let channels = input.audio_channels();
+        input.channels.truncate(channels);
+        input.connected.events = false;
+        self.mixer.refresh_feeds();
     }
 
     /// Let the strike queue's reading end go, as a bridge rebuilt under a
@@ -1459,7 +1563,9 @@ impl Rig {
 
     /// What was last published on one output port's first channel, as messages.
     pub fn published_midi(&self, index: usize) -> &[(u32, Vec<u8>)] {
-        self.transport.published_events(self.output_port(index, 0))
+        let channel = self.mixer.outputs[self.outputs[index].slot].audio_channels();
+        self.transport
+            .published_events(self.output_port(index, channel))
     }
 
     /// How many times one output port has been published to, which is what
@@ -1592,14 +1698,14 @@ impl Builder {
     /// An input port carrying MIDI rather than samples.
     pub fn midi_input(mut self) -> Self {
         self.midi_inputs.insert(self.inputs.len());
-        self.inputs.push(Kind::Mono);
+        self.inputs.push(Kind::None);
         self
     }
 
     /// An output port carrying MIDI rather than samples.
     pub fn midi_output(mut self) -> Self {
         self.midi_outputs.insert(self.outputs.len());
-        self.outputs.push(Kind::Mono);
+        self.outputs.push(Kind::None);
         self
     }
 
@@ -1607,7 +1713,19 @@ impl Builder {
     pub fn control_input(mut self) -> Self {
         self.control_ports.insert(self.inputs.len());
         self.midi_inputs.insert(self.inputs.len());
-        self.inputs.push(Kind::Mono);
+        self.inputs.push(Kind::None);
+        self
+    }
+
+    pub fn mixed_input(mut self, kind: Kind) -> Self {
+        self.midi_inputs.insert(self.inputs.len());
+        self.inputs.push(kind);
+        self
+    }
+
+    pub fn mixed_output(mut self, kind: Kind) -> Self {
+        self.midi_outputs.insert(self.outputs.len());
+        self.outputs.push(kind);
         self
     }
 
@@ -1735,19 +1853,17 @@ impl Builder {
         let mut next = 0usize;
 
         for (index, &kind) in self.inputs.iter().enumerate() {
-            let channels = kind.channels();
+            let channels = kind.channels() + usize::from(self.midi_inputs.contains(&index));
             let slot = next;
-            let controls = attach_input(
-                &mut mixer,
-                slot,
-                channels,
-                index,
-                if self.midi_inputs.contains(&index) {
-                    Some(Format::Midi)
-                } else {
-                    format
-                },
-            );
+            let controls = attach_input(&mut mixer, slot, channels, index, format);
+
+            if self.midi_inputs.contains(&index) {
+                if let Some(c) = mixer.inputs[slot].channels.get_mut(kind.channels()) {
+                    c.format = Some(Format::Midi);
+                }
+                mixer.inputs[slot].connected.events = true;
+            }
+            mixer.inputs[slot].connected.audio = kind.channels() != 0;
 
             for channel in 0..channels {
                 mixer
@@ -1758,26 +1874,28 @@ impl Builder {
             }
 
             inputs.push(controls);
-            next += channels;
+            next += channels.max(1);
         }
 
         let mut outputs = Vec::new();
         let mut next = 0usize;
 
         for (index, &kind) in self.outputs.iter().enumerate() {
-            let channels = kind.channels();
+            let channels = kind.channels() + usize::from(self.midi_outputs.contains(&index));
             let slot = next;
             let controls = attach_output(
                 &mut mixer,
                 slot,
                 channels,
                 ApiPortId::new(OUTPUT_ID_BASE + index as u64 + 1),
-                if self.midi_outputs.contains(&index) {
-                    Some(Format::Midi)
-                } else {
-                    format
-                },
+                format,
             );
+
+            if self.midi_outputs.contains(&index) {
+                if let Some(c) = mixer.outputs[slot].channels.get_mut(kind.channels()) {
+                    c.format = Some(Format::Midi);
+                }
+            }
 
             for channel in 0..channels {
                 mixer.output_channels.insert(
@@ -2118,6 +2236,7 @@ fn attach_bus(
             signal,
             carries: api::Carries::of(signal),
             events: Events::default(),
+            released: Default::default(),
             notes: Vec::new(),
             sounding: false,
             tail: 0,

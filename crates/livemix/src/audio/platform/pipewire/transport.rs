@@ -10,7 +10,7 @@ use protocol::ffi;
 use protocol::flags::ChunkFlags;
 
 use crate::mixer::{
-    Acquire, Acquired, Clock, Deliveries, Delivery, Event, EventSource, Events, InjectedDeliveries,
+    Acquire, Acquired, Clock, Deliveries, Delivery, Event, EventSource, Events, Injection,
     PortIndex, Published, Transport,
 };
 
@@ -23,7 +23,7 @@ pub(super) struct PipeWire<'a, 'arena> {
     pub(super) sequence_events: &'a mut SequenceEvents,
     pub(super) feeds: &'a mut [(PortIndex, crate::network::Feed)],
     pub(super) taps: &'a mut [(PortIndex, crate::network::Tap)],
-    pub(super) inject: &'a mut Option<(PortIndex, crate::network::Receiver)>,
+    pub(super) inject: &'a mut Option<Injection>,
 }
 
 /// The buffer a published sequence is assembled in.
@@ -43,7 +43,7 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
         sequence_events: &'a mut SequenceEvents,
         feeds: &'a mut [(PortIndex, crate::network::Feed)],
         taps: &'a mut [(PortIndex, crate::network::Tap)],
-        inject: &'a mut Option<(PortIndex, crate::network::Receiver)>,
+        inject: &'a mut Option<Injection>,
         alloc: &'arena bumpalo::Bump,
     ) -> Self {
         Self {
@@ -125,11 +125,8 @@ impl Transport for PipeWire<'_, '_> {
             visit(*port, &mut deliveries);
         }
 
-        if let Some((index, source)) = self.inject.as_mut()
-            && !source.is_empty()
-        {
-            let mut deliveries = InjectedDeliveries::new(source);
-            visit(*index, &mut deliveries);
+        if let Some(inject) = self.inject.as_mut() {
+            inject.visit(visit);
         }
 
         Ok(())

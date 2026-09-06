@@ -96,17 +96,81 @@ pub(crate) trait Deliveries {
     fn next(&mut self) -> Option<Delivery<'_>>;
 }
 
-/// **The virtual instrument's strikes, as the cycle sees them.** What the port
-/// carries was decided when the person named a MIDI device on it - so this
-/// answers no question about the format, and it is the port's one source for
-/// this cycle and is offered once.
-///
-/// It lives here rather than with the PipeWire transport because nothing about
-/// it is PipeWire's: it is a byte ring this process wrote and a `Delivery` the
-/// mixer reads. That is what lets the rig hand a real strike queue to a real
-/// cycle - see `mixer::tests`' `a_strike_...` tests, which are the only place
-/// the whole injection path is driven, since wiring the queue to a port index
-/// needs a stream nothing here can stand up.
+/// Drains the virtual instrument once and replays it to each destination,
+/// retaining held notes so removing one destination can release just its notes.
+/// This crossing is platform-neutral: the cycle rig uses the same byte queue
+/// and delivery path as the backend, without needing a live PipeWire stream.
+pub(crate) struct Injection {
+    pub(crate) ports: Vec<PortIndex>,
+    pub(crate) source: crate::network::Receiver,
+    events: super::Events,
+    held: Vec<(PortIndex, super::Notes)>,
+}
+
+impl Injection {
+    pub(crate) fn new(ports: Vec<PortIndex>, source: crate::network::Receiver) -> Self {
+        let held = ports
+            .iter()
+            .map(|&port| (port, super::Notes::default()))
+            .collect();
+        Self {
+            ports,
+            source,
+            events: super::Events::default(),
+            held,
+        }
+    }
+
+    pub(crate) fn retarget(&mut self, ports: Vec<PortIndex>) -> Vec<(PortIndex, super::Notes)> {
+        let mut old = core::mem::take(&mut self.held);
+        self.held = ports
+            .iter()
+            .map(
+                |&port| match old.iter().position(|(held, _)| *held == port) {
+                    Some(at) => old.swap_remove(at),
+                    None => (port, super::Notes::default()),
+                },
+            )
+            .collect();
+        self.ports = ports;
+        old
+    }
+
+    pub(crate) fn take_notes(&mut self, port: PortIndex) -> Option<super::Notes> {
+        let (_, notes) = self.held.iter_mut().find(|(held, _)| *held == port)?;
+        Some(core::mem::take(notes))
+    }
+
+    pub(crate) fn visit(&mut self, visit: &mut dyn FnMut(PortIndex, &mut dyn Deliveries)) {
+        self.events.begin();
+        EventSource::drain(&mut self.source, &mut |event| {
+            self.events.push(event);
+        });
+
+        if self.events.is_empty() {
+            return;
+        }
+
+        for (port, notes) in &mut self.held {
+            for event in self.events.iter() {
+                notes.observe(event.kind, event.data);
+            }
+            let mut source = Replayed(&self.events);
+            visit(*port, &mut InjectedDeliveries::new(&mut source));
+        }
+    }
+}
+
+struct Replayed<'a>(&'a super::Events);
+
+impl EventSource for Replayed<'_> {
+    fn drain(&mut self, sink: &mut dyn FnMut(super::Event<'_>)) {
+        for event in self.0.iter() {
+            sink(event);
+        }
+    }
+}
+
 pub(crate) struct InjectedDeliveries<'a> {
     source: Option<&'a mut dyn EventSource>,
 }

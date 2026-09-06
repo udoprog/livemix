@@ -132,10 +132,10 @@ impl SoloBus {
     /// Deliver the cue into one monitor's channels, over whatever was mixed into
     /// them.
     pub(crate) fn deliver(&self, channels: &mut [super::PortChannel]) {
-        let count = channels.len();
+        let count = super::audio_channels(channels);
         let delivery = ChannelMap::fold(self.scratch.len, count);
 
-        for (d, c) in channels.iter_mut().enumerate() {
+        for (d, c) in channels.iter_mut().take(count).enumerate() {
             if !c.active {
                 c.buffer.fill(0.0);
                 continue;

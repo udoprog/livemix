@@ -210,7 +210,7 @@ impl Taps {
             };
 
             let from = scratch.len;
-            let to = output.channels.len();
+            let to = output.audio_channels();
             let delivery = route.channels.resolve(from, to);
 
             for d in 0..to {

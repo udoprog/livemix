@@ -79,6 +79,29 @@ impl Notes {
         self.sustained = 0;
     }
 
+    pub(crate) fn take(&mut self, source: &Self) -> Self {
+        let mut taken = Self::default();
+        for ((held, wanted), out) in self
+            .sounding
+            .iter_mut()
+            .zip(source.sounding)
+            .zip(&mut taken.sounding)
+        {
+            *out = *held & wanted;
+            *held &= !wanted;
+        }
+        taken.sustained = self.sustained & source.sustained;
+        self.sustained &= !source.sustained;
+        taken
+    }
+
+    pub(crate) fn extend(&mut self, source: Self) {
+        for (held, source) in self.sounding.iter_mut().zip(source.sounding) {
+            *held |= source;
+        }
+        self.sustained |= source.sustained;
+    }
+
     /// Finish everything this route started, into `into`, and forget it.
     pub(crate) fn release(&mut self, into: &mut Events) {
         for (channel, sounding) in self.sounding.iter().enumerate() {

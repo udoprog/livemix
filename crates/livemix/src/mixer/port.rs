@@ -26,6 +26,7 @@ pub(crate) struct DirectOutMix {
 pub(crate) struct InputPort {
     pub(crate) id: ApiPortId,
     pub(crate) channels: Vec<PortChannel>,
+    pub(crate) connected: Carries,
     /// What this port carries, as `refresh_feeds` last worked it out. Held so
     /// only a departure is reported to the surface.
     pub(crate) carries: Carries,
@@ -47,31 +48,28 @@ pub(crate) struct InputPort {
 }
 
 impl InputPort {
-    /// Whether this port hands a bus messages. A port carrying messages has the
-    /// one channel, which is why the first answers for the port.
     #[inline]
     pub(crate) fn carries_events(&self) -> bool {
-        self.channels
-            .first()
-            .is_some_and(|c| carries_events(c.format))
+        self.channels.iter().any(|c| carries_events(c.format))
     }
 
-    /// Whether this port hands a bus samples. A channel whose format is not yet
-    /// negotiated counts, because audio is what a port is until something says
-    /// otherwise and a bus that stopped mixing while a device came up would go
-    /// quiet for no reason a listener could name.
+    pub(crate) fn audio_channels(&self) -> usize {
+        audio_channels(&self.channels)
+    }
+
+    /// Audio width remains configured while its endpoints are negotiating.
     #[inline]
     pub(crate) fn carries_audio(&self) -> bool {
         self.channels.iter().any(|c| !carries_events(c.format))
     }
 
-    /// What this port carries, which is its negotiated format plus anything its
-    /// own chain makes out of nothing. See [`Carries`].
+    /// Connections and generators are sources; a configured endpoint alone is not.
     #[inline]
     pub(crate) fn read_carries(&self) -> Carries {
         Carries {
-            audio: self.carries_audio() || self.inserts.produces_audio(false),
-            events: self.carries_events(),
+            audio: self.carries_audio()
+                && (self.connected.audio || self.inserts.produces_audio(false)),
+            events: self.carries_events() && self.connected.events,
         }
     }
 
@@ -143,6 +141,10 @@ impl InputPort {
     pub(crate) fn clear(&mut self) {
         self.id = ApiPortId::EMPTY;
         self.channels.clear();
+        self.connected = Carries {
+            audio: false,
+            events: false,
+        };
         self.carries = Carries::default();
         self.active = false;
         self.solo_open = false;
@@ -189,17 +191,14 @@ pub(crate) struct OutputPort {
 }
 
 impl OutputPort {
-    /// What this port carries, read exactly as an input port's is: its own
-    /// negotiated format plus anything its chain makes out of nothing.
+    pub(crate) fn audio_channels(&self) -> usize {
+        audio_channels(&self.channels)
+    }
     #[inline]
-    pub(crate) fn read_carries(&self) -> Carries {
+    pub(crate) fn capabilities(&self) -> Carries {
         Carries {
-            audio: self.channels.iter().any(|c| !carries_events(c.format))
-                || self.inserts.produces_audio(false),
-            events: self
-                .channels
-                .first()
-                .is_some_and(|c| carries_events(c.format)),
+            audio: self.channels.iter().any(|c| !carries_events(c.format)),
+            events: self.channels.iter().any(|c| carries_events(c.format)),
         }
     }
 
@@ -214,6 +213,15 @@ impl OutputPort {
         self.analysis.clear();
         self.inserts.clear();
     }
+}
+
+/// Audio channels precede the optional event endpoint, so a DSP block never
+/// includes its event buffer or counts it in a channel map.
+pub(crate) fn audio_channels(channels: &[PortChannel]) -> usize {
+    channels
+        .iter()
+        .take_while(|c| !carries_events(c.format))
+        .count()
 }
 
 /// Resolve a transport port back to the livemix port channel it backs.

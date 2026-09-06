@@ -235,12 +235,19 @@ pub(crate) fn attach_port(
 ) {
     shared.dcas_riding(api::DcaTarget::Port { id }, dcas);
 
-    let wanted = p.kind.channels();
+    let wanted = p.kind.channels() + usize::from(p.midi_enabled);
 
     let (data_channels, dynamics, analysis, balance, inserts, head) = match direction {
         Direction::Input => {
             let data = entry(&mut mixer.inputs, slot);
             data.id = p.id;
+            if is_new {
+                data.carries = p.carries;
+                data.connected = Carries {
+                    audio: false,
+                    events: false,
+                };
+            }
             data.dry.reserve_limit();
             data.post.reserve_limit();
             (
@@ -255,6 +262,9 @@ pub(crate) fn attach_port(
         Direction::Output => {
             let data = entry(&mut mixer.outputs, slot);
             data.id = p.id;
+            if is_new {
+                data.carries = p.carries;
+            }
             data.monitor = p.monitor;
             (
                 &mut data.channels,
@@ -279,6 +289,14 @@ pub(crate) fn attach_port(
     }
 
     data_channels.resize_with(wanted, PortChannel::default);
+
+    for (channel, data) in data_channels.iter_mut().enumerate() {
+        if channel == p.kind.channels() {
+            data.format = Some(crate::mixer::Format::Midi);
+        } else if crate::mixer::carries_events(data.format) {
+            data.format = None;
+        }
+    }
 
     for (channel, index) in channels.iter().enumerate() {
         let Some(index) = *index else {
@@ -322,6 +340,7 @@ pub(crate) fn attach_bus(
                 signal: bus.signal,
                 carries: Carries::of(bus.signal),
                 events: Events::default(),
+                released: Default::default(),
                 notes: Vec::new(),
                 sounding: false,
                 tail: 0,
@@ -1063,8 +1082,15 @@ pub(crate) fn refresh_tracks(
         // What a strip carries is read off its configuration rather than off a
         // negotiated channel format, because a lane is provisioned before
         // anything is linked to the port it names.
-        let offered =
-            |t: api::TrackTarget| t.offers(|id| shared.ports().lock().get(&id).map(|p| p.signal));
+        let offered = |t: api::TrackTarget| {
+            t.offers(|id| {
+                shared
+                    .ports()
+                    .lock()
+                    .get(&id)
+                    .map(|p| Carries::configured(p.kind, p.midi_enabled))
+            })
+        };
 
         let carried = |t: api::TrackTarget| match t {
             api::TrackTarget::Bus { id } => shared
@@ -1164,8 +1190,8 @@ pub(crate) fn track_width(
             let (slot, direction) = strip(id)?;
 
             match direction {
-                Direction::Input => mixer.inputs.get(slot)?.channels.len(),
-                Direction::Output => mixer.outputs.get(slot)?.channels.len(),
+                Direction::Input => mixer.inputs.get(slot)?.audio_channels(),
+                Direction::Output => mixer.outputs.get(slot)?.audio_channels(),
             }
         }
         api::TrackTarget::Bus { id } => {
@@ -1353,6 +1379,60 @@ mod tests {
     /// Cycles to close one health window at a 64-frame quantum and 48 kHz.
     const WINDOW: usize = 800;
 
+    #[test]
+    fn a_new_mixed_port_publishes_only_what_is_connected() {
+        use crate::mixer::{Format, PortIndex, Processor};
+        use api::{Carries, Direction};
+
+        let shared =
+            crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+        let client = shared.notify_client();
+        let state = shared.shared();
+        let id = state.add_port(Direction::Input, Kind::Mono, true);
+        let mut mixer = Processor::new();
+
+        {
+            let ports = state.ports().lock();
+            let port = ports.get(&id).expect("mixed port");
+            assert_eq!(
+                port.carries,
+                Carries {
+                    audio: true,
+                    events: true
+                }
+            );
+            super::attach_port(
+                &mut mixer,
+                &state,
+                &mut Vec::new(),
+                id,
+                port,
+                0,
+                Direction::Input,
+                &[Some(PortIndex::new(0)), Some(PortIndex::new(1))],
+                true,
+            );
+        }
+
+        mixer.inputs[0].connected = Carries {
+            audio: true,
+            events: false,
+        };
+        mixer.set_format(
+            Direction::Input,
+            PortIndex::new(0),
+            Some(Format::Audio { rate: 48_000 }),
+        );
+        super::publish_carries(&mut mixer, &client);
+        assert_eq!(
+            state.ports().lock().get(&id).expect("port").carries,
+            Carries {
+                audio: true,
+                events: false
+            }
+        );
+    }
+
     /// **A lane records the half its target is actually carrying**, not the
     /// half it is offered. A bus offers both kinds whatever it was made as, and
     /// that offer is deliberate - but a lane on an audio-only bus that
@@ -1501,10 +1581,10 @@ mod tests {
         let state = shared.shared();
 
         let ear = api::PortId::new(1);
-        state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
+        state.add_port_with_id(ear, api::Direction::Input, true);
         crate::shared::midi_testing::own(&state, api::MidiProtocol::Raw, Some(ear), None);
 
-        let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
+        let port = state.add_port(api::Direction::Input, Kind::Mono, false);
 
         let control = api::ControlAddress::Strip {
             strip: api::ControlStrip::Port {
@@ -1557,8 +1637,8 @@ mod tests {
         let ear = api::PortId::new(1);
         let mouth = api::PortId::new(0x1000 + 1);
 
-        state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
-        state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
+        state.add_port_with_id(ear, api::Direction::Input, true);
+        state.add_port_with_id(mouth, api::Direction::Output, true);
 
         let id =
             crate::shared::midi_testing::own(state, api::MidiProtocol::Raw, Some(ear), Some(mouth));
@@ -1577,7 +1657,7 @@ mod tests {
 
         let (_device, ear, mouth_id) = controller_ports(&state);
 
-        let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
+        let port = state.add_port(api::Direction::Input, Kind::Mono, false);
 
         let control = api::ControlAddress::Strip {
             strip: api::ControlStrip::Port {
@@ -1642,8 +1722,8 @@ mod tests {
         let ear = api::PortId::new(1);
         let mouth = api::PortId::new(0x1000 + 1);
 
-        state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
-        state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
+        state.add_port_with_id(ear, api::Direction::Input, true);
+        state.add_port_with_id(mouth, api::Direction::Output, true);
 
         let _device = crate::shared::midi_testing::own(
             &state,
@@ -1732,8 +1812,8 @@ mod tests {
         let ear = api::PortId::new(1);
         let mouth = api::PortId::new(0x1000 + 1);
 
-        state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
-        state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
+        state.add_port_with_id(ear, api::Direction::Input, true);
+        state.add_port_with_id(mouth, api::Direction::Output, true);
 
         let _device = crate::shared::midi_testing::own(
             &state,
@@ -1742,7 +1822,7 @@ mod tests {
             Some(mouth),
         );
 
-        let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
+        let port = state.add_port(api::Direction::Input, Kind::Mono, false);
 
         let control = api::ControlAddress::Strip {
             strip: api::ControlStrip::Port {
@@ -1825,8 +1905,8 @@ mod tests {
         let ear = api::PortId::new(1);
         let mouth = api::PortId::new(0x1000 + 1);
 
-        state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
-        state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
+        state.add_port_with_id(ear, api::Direction::Input, true);
+        state.add_port_with_id(mouth, api::Direction::Output, true);
 
         let _device = crate::shared::midi_testing::own(
             &state,
@@ -1835,7 +1915,7 @@ mod tests {
             Some(mouth),
         );
 
-        let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
+        let port = state.add_port(api::Direction::Input, Kind::Mono, false);
 
         let control = api::ControlAddress::Strip {
             strip: api::ControlStrip::Port {
@@ -1911,7 +1991,7 @@ mod tests {
 
         let (_device, ear, _) = controller_ports(&state);
 
-        let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
+        let port = state.add_port(api::Direction::Input, Kind::Mono, false);
 
         let control = api::ControlAddress::Strip {
             strip: api::ControlStrip::Port {

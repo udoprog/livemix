@@ -174,10 +174,7 @@ impl Bridge {
         let mut by_global = HashMap::new();
 
         for (&port, mapping) in &self.to_port {
-            let channels = match mapping.device.and_then(|index| self.device(index)) {
-                Some(device) => device.channels.len(),
-                None => mapping.channels.len(),
-            };
+            let channels = mapping.channels.len();
 
             for channel in 0..channels {
                 if let Endpoint::At(_, own) = self.strip_endpoint(port, channel, node_id, stream) {
@@ -187,6 +184,51 @@ impl Bridge {
         }
 
         by_global
+    }
+
+    pub(super) fn refresh_connections(
+        &self,
+        mixer: &mut crate::mixer::Processor,
+        node_id: ClientNodeId,
+        stream: &Stream,
+    ) {
+        for (&port, mapping) in &self.to_port {
+            if mapping.direction != Direction::Input {
+                continue;
+            }
+
+            let Some(input) = mixer.inputs.get_mut(mapping.slot) else {
+                continue;
+            };
+
+            input.connected = api::Carries {
+                audio: false,
+                events: false,
+            };
+
+            for channel in 0..mapping.channels.len() {
+                let Some(index) = mapping.index(channel) else {
+                    continue;
+                };
+
+                let linked = match self.strip_endpoint(port, channel, node_id, stream) {
+                    Endpoint::At(_, own) => stream
+                        .graph_connections()
+                        .any(|link| link.input_port == own),
+                    _ => false,
+                };
+                let fed = self.feeds.iter().any(|(at, _)| *at == index)
+                    || self.instrument_ports.contains(&index);
+
+                if channel < mapping.audio_channels {
+                    input.connected.audio |= linked || fed;
+                } else {
+                    input.connected.events |= linked || fed;
+                }
+            }
+        }
+
+        mixer.refresh_feeds();
     }
 
     /// Tell shared state which links onto livemix's ports are somebody else's.

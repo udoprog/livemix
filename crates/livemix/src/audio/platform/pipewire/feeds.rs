@@ -14,8 +14,28 @@ use super::bridge::Bridge;
 use super::graph::DesiredLink;
 
 impl Bridge {
+    pub(super) fn drop_instrument(&mut self, mixer: &mut crate::mixer::Processor) {
+        if let Some(mut inject) = self.inject.take() {
+            for (index, notes) in inject.retarget(Vec::new()) {
+                let id = mixer
+                    .input_channels
+                    .get(index)
+                    .and_then(|(slot, _)| mixer.inputs.get(slot))
+                    .map(|input| input.id);
+                if let Some(id) = id {
+                    mixer.release_input_notes(id, &notes);
+                }
+            }
+        }
+        self.instrument_ports.clear();
+    }
+
     /// Bring the feeds and the taps into line with what is currently wired.
-    pub(super) fn reconcile_feeds(&mut self, client: &SharedClient) {
+    pub(super) fn reconcile_feeds(
+        &mut self,
+        client: &SharedClient,
+        mixer: &mut crate::mixer::Processor,
+    ) {
         if !mem::take(&mut self.feeds_dirty) {
             return;
         }
@@ -24,6 +44,13 @@ impl Bridge {
 
         let index = |port: ApiPortId, channel: u32| -> Option<PortIndex> {
             self.to_port.get(&port)?.index(channel as usize)
+        };
+        let wire_index = |port: ApiPortId, channel: u32, midi: bool| -> Option<PortIndex> {
+            let mapping = self.to_port.get(&port)?;
+            if midi != (channel as usize >= mapping.audio_channels) {
+                return None;
+            }
+            mapping.index(channel as usize)
         };
 
         let (struck, mut feeding, mut tapping) = {
@@ -38,7 +65,7 @@ impl Bridge {
                     .collect::<Vec<_>>()
             };
 
-            let mut feeding = wanted_wires(&nodes, &ports, desired(), index, Direction::Input);
+            let mut feeding = wanted_wires(&nodes, &ports, desired(), wire_index, Direction::Input);
 
             let struck = take_instrument_wire(&mut feeding);
 
@@ -49,14 +76,22 @@ impl Bridge {
                     &nodes,
                     &ports,
                     desired(),
-                    index,
+                    wire_index,
                     Direction::Output,
                 )),
             )
         };
 
         for (stream, port, accepts) in self.engine.own() {
-            let Some(port) = index(port, 0) else {
+            let channel = if self.engine.frames_of(stream) == 0 {
+                self.to_port
+                    .get(&port)
+                    .map(|p| p.audio_channels as u32)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let Some(port) = index(port, channel) else {
                 continue;
             };
 
@@ -74,26 +109,39 @@ impl Bridge {
 
         self.wire_feeds(feeding);
         self.wire_taps(tapping);
+        self.instrument_ports.clone_from(&struck);
 
         // The queue is a source of bytes rather than something bound to an
         // index, so a rule that moved to another channel carries it across.
         // Dropping it here would take the only reading end there was.
-        match (self.inject.take(), struck) {
-            (Some((_, rx)), Some(wanted)) => {
-                self.inject = Some((wanted, rx));
+        let replacement = if struck.is_empty() {
+            None
+        } else {
+            client.shared().take_virtual_inject()
+        };
+
+        if let Some(inject) = self.inject.as_mut() {
+            let keep = if replacement.is_some() {
+                Vec::new()
+            } else {
+                struck.clone()
+            };
+            for (index, notes) in inject.retarget(keep) {
+                let id = mixer
+                    .input_channels
+                    .get(index)
+                    .and_then(|(slot, _)| mixer.inputs.get(slot))
+                    .map(|input| input.id);
+                if let Some(id) = id {
+                    mixer.release_input_notes(id, &notes);
+                }
             }
-            (Some((standing, _)), None) => {
-                tracing::debug!(?standing, "The virtual instrument no longer feeds a port");
-            }
-            _ => {}
         }
 
-        if self.inject.is_none()
-            && let Some(index) = struck
-            && let Some(rx) = client.shared().take_virtual_inject()
-        {
-            tracing::debug!(?index, "The virtual instrument now feeds a port");
-            self.inject = Some((index, rx));
+        if struck.is_empty() {
+            self.inject = None;
+        } else if let Some(rx) = replacement {
+            self.inject = Some(crate::mixer::Injection::new(struck, rx));
         }
     }
 
@@ -178,26 +226,22 @@ impl Bridge {
 /// link: its bytes come from a queue this process wrote, and asking the engine
 /// for a stream at this identifier would drop the wire without a word.
 ///
-/// A rule may name the device on more than one channel and there is one reading
-/// end, so the lowest index takes it. Settled that way rather than by whichever
-/// desired link came first out of a hash map, which is a different port on
-/// different runs.
-pub(super) fn take_instrument_wire(wanted: &mut Vec<(GlobalId, PortIndex)>) -> Option<PortIndex> {
-    let mut mine = None;
+/// The queue is drained once and replayed to each selected endpoint.
+pub(super) fn take_instrument_wire(wanted: &mut Vec<(GlobalId, PortIndex)>) -> Vec<PortIndex> {
+    let mut mine = Vec::new();
 
     wanted.retain(|&(id, port)| {
         if id != api::VIRTUAL_INSTRUMENT_PORT {
             return true;
         }
 
-        mine = Some(match mine {
-            Some(standing) if standing < port => standing,
-            _ => port,
-        });
+        mine.push(port);
 
         false
     });
 
+    mine.sort_unstable();
+    mine.dedup();
     mine
 }
 
@@ -206,7 +250,7 @@ pub(super) fn wanted_wires<'a>(
     nodes: &BTreeMap<GlobalId, GraphNode>,
     ports: &BTreeMap<GlobalId, GraphPort>,
     desired: impl Iterator<Item = &'a DesiredLink>,
-    index: impl Fn(ApiPortId, u32) -> Option<PortIndex>,
+    index: impl Fn(ApiPortId, u32, bool) -> Option<PortIndex>,
     direction: Direction,
 ) -> Vec<(GlobalId, PortIndex)> {
     let mut wanted = Vec::new();
@@ -216,14 +260,17 @@ pub(super) fn wanted_wires<'a>(
             continue;
         }
 
-        let Some(port) = index(want.port, want.channel) else {
-            continue;
-        };
-
         for (_, id) in control::matching_ports(nodes, ports, &want.rule, want.direction) {
             if !crate::network::is_remote(id) && !api::is_synthetic(id) {
                 continue;
             }
+
+            let Some(port) = ports
+                .get(&id)
+                .and_then(|peer| index(want.port, want.channel, peer.is_midi()))
+            else {
+                continue;
+            };
 
             let pair = (id, port);
 
@@ -247,6 +294,80 @@ mod tests {
 
     use super::super::graph::DesiredLink;
     use super::{take_instrument_wire, wanted_wires};
+
+    #[test]
+    fn a_virtual_connection_exists_before_a_queue_and_recovers_from_a_replaced_queue() {
+        use super::super::bridge::{Bridge, PortMapping};
+        use crate::mixer::testing::Rig;
+        use api::Kind;
+        use std::sync::Arc;
+
+        let shared =
+            crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+        let client = shared.notify_client();
+        let state = shared.shared();
+        state.set_virtual_instrument(true);
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .mixed_input(Kind::Stereo)
+            .midi_output()
+            .direct(0, 0)
+            .build();
+        let port = rig.mixer.inputs[0].id;
+        let mut bridge = Bridge::new(Arc::new(crate::network::Engine::default()), None);
+        bridge.to_port.insert(
+            port,
+            PortMapping {
+                direction: client::Direction::Input,
+                channels: (0..3).map(client::PortId::new).collect(),
+                audio_channels: 2,
+                device: None,
+                slot: 0,
+            },
+        );
+        bridge.graph.desired.insert(
+            api::GraphLinkId::new(1),
+            DesiredLink {
+                port,
+                channel: 2,
+                direction: Direction::Input,
+                rule: Rule::parse(&format!("node.name == {:?}", api::VIRTUAL_INSTRUMENT_NAME))
+                    .expect("rule"),
+                enabled: true,
+            },
+        );
+        bridge.feeds_dirty = true;
+        bridge.reconcile_feeds(&client, &mut rig.mixer);
+        assert_eq!(bridge.instrument_ports, [PortIndex::new(2)]);
+        assert!(
+            bridge.inject.is_none(),
+            "the connected meter must not require a first strike"
+        );
+
+        state.virtual_note(60, 96);
+        bridge.feeds_dirty = true;
+        bridge.reconcile_feeds(&client, &mut rig.mixer);
+        rig.exchange_injection(&mut bridge.inject);
+        rig.cycle().expect("first strike");
+        assert_eq!(rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
+        rig.exchange_injection(&mut bridge.inject);
+
+        state.set_virtual_instrument(false);
+        state.set_virtual_instrument(true);
+        bridge.drop_instrument(&mut rig.mixer);
+        bridge.feeds_dirty = true;
+        bridge.reconcile_feeds(&client, &mut rig.mixer);
+        rig.cycle().expect("old source released");
+        assert_eq!(rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
+
+        state.virtual_note(62, 80);
+        bridge.feeds_dirty = true;
+        bridge.reconcile_feeds(&client, &mut rig.mixer);
+        rig.exchange_injection(&mut bridge.inject);
+        rig.cycle().expect("replacement source");
+        assert_eq!(rig.published_midi(0), [(0, vec![0x90, 62, 80])]);
+    }
 
     /// The instrument, published exactly as shared state publishes it, in the
     /// two maps a rule is matched against.
@@ -306,7 +427,7 @@ mod tests {
 
     /// The index a rule's own end resolves to, standing in for the bridge's port
     /// table: a desk with one port on it, at a number nothing else uses.
-    fn index(port: ApiPortId, channel: u32) -> Option<PortIndex> {
+    fn index(port: ApiPortId, channel: u32, _: bool) -> Option<PortIndex> {
         (channel == 0).then(|| PortIndex::new(port.get() as u32 + 100))
     }
 
@@ -459,7 +580,7 @@ mod tests {
 
         assert_eq!(wanted.len(), 2);
 
-        assert_eq!(take_instrument_wire(&mut wanted), Some(PortIndex::new(103)));
+        assert_eq!(take_instrument_wire(&mut wanted), [PortIndex::new(103)]);
 
         assert_eq!(
             wanted,
@@ -470,19 +591,19 @@ mod tests {
         );
     }
 
-    /// **One reading end, so one port takes it, and which one is settled.** A
-    /// rule can name the device on as many channels as somebody makes, and there
-    /// is exactly one queue; the lowest index takes it rather than whichever
-    /// desired link a hash map happened to hand over first.
+    /// One reading end fans out to every selected MIDI endpoint.
     #[test]
-    fn one_channel_takes_the_strike_queue() {
+    fn every_channel_takes_the_strike_queue() {
         let mut wanted = vec![
             (api::VIRTUAL_INSTRUMENT_PORT, PortIndex::new(9)),
             (api::VIRTUAL_INSTRUMENT_PORT, PortIndex::new(4)),
             (api::VIRTUAL_INSTRUMENT_PORT, PortIndex::new(7)),
         ];
 
-        assert_eq!(take_instrument_wire(&mut wanted), Some(PortIndex::new(4)));
+        assert_eq!(
+            take_instrument_wire(&mut wanted),
+            [PortIndex::new(4), PortIndex::new(7), PortIndex::new(9)]
+        );
         assert!(wanted.is_empty());
     }
 
@@ -495,7 +616,7 @@ mod tests {
 
         let mut wanted = vec![(peer_port, PortIndex::new(103))];
 
-        assert_eq!(take_instrument_wire(&mut wanted), None);
+        assert!(take_instrument_wire(&mut wanted).is_empty());
         assert_eq!(wanted, [(peer_port, PortIndex::new(103))]);
     }
 
