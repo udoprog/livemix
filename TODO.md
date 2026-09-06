@@ -17,8 +17,7 @@ backlog. Current batches (each agent works in its own worktree):
 - **channel_contract — priority 1:** note undo based on actual changes and
   deterministic failure coverage; then atomic disk-lane claim and migration
   guard regressions. Report each completed item separately.
-- **channel_surface — priority 2:** bipolar trim fill and keyboard access to
-  typed fader values.
+- **channel_surface — priority 2:** keyboard access to typed fader values.
   Use separate commits and browser regressions for behavior changes.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
@@ -114,9 +113,6 @@ verification. Existing screenshot sets are under
 The user's standard is modern, subtle, efficient and non-intrusive; use color
 for meaningful signals. A narrow dock is a valid test case, not itself a bug.
 
-- [ ] **Anchor raw bipolar range fill at zero.** Config Input trim uses
-  `input.form-range-input` and appears half filled at unity, unlike its rotary.
-  Do not change the unipolar `settings::db_range` behavior.
 - [ ] **Unify pre/post-fader strength and add a non-hue cue.** The strip,
   chain-drop and routing-matrix treatments use different alpha/wash strengths;
   red/green alone distinguishes signal flow. Keep the matrix's existing
