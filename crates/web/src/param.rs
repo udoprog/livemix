@@ -87,6 +87,83 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
     }
 }
 
+/// A reading typed back into the value it stands for, as the kind of thing the
+/// parameter is. The inverse of [`format_value`], and it has to be that rather
+/// than merely a number reader: what a hand types is what it just read off the
+/// row, unit and all.
+///
+/// **A number past an end is clamped rather than refused.** Every other gesture
+/// the control takes clamps — a drag past the travel, `End`, a wheel run into
+/// the stop — and a typed number is one more way to drive the same slider, so
+/// refusing it would make the field the odd one out. Nothing is lost quietly:
+/// the knob lands on the stop and the row reprints the value that was actually
+/// taken. What is refused is text this parameter does not read as at all, which
+/// is a different thing from asking for more than there is.
+pub(crate) fn parse_setting(param: &ParamDesc, typed: &str) -> Option<Setting> {
+    let value = parse_value(param, typed)?;
+
+    Some(match param.unit {
+        Unit::Count => Setting::Int((value.round() as i64).clamp(param.min_i64(), param.max_i64())),
+        _ => Setting::Real(value.clamp(param.min_f32(), param.max_f32())),
+    })
+}
+
+/// What a typed reading is worth before the parameter's own ends are put on it.
+/// A switch and a list of names are not typed into, so neither reads as
+/// anything.
+fn parse_value(param: &ParamDesc, typed: &str) -> Option<f32> {
+    let typed = typed.trim();
+
+    match param.unit {
+        Unit::Bool | Unit::Choice(..) => None,
+        // The one unit printed in two scales, so it is read in two: what a row
+        // says in kilohertz has to be typeable back as it stands.
+        Unit::Hz => match without_suffix(typed, "khz") {
+            Some(rest) => Some(number(rest)? * 1000.0),
+            None => number(without_suffix(typed, "hz").unwrap_or(typed)),
+        },
+        Unit::Q => number(without_prefix(typed, "q").unwrap_or(typed)),
+        unit => number(without_suffix(typed, unit.suffix().trim()).unwrap_or(typed)),
+    }
+}
+
+/// `text` with `mark` taken off its end, ignoring case, or nothing where it does
+/// not end there.
+fn without_suffix<'a>(text: &'a str, mark: &str) -> Option<&'a str> {
+    if mark.is_empty() {
+        return Some(text);
+    }
+
+    let at = text.len().checked_sub(mark.len())?;
+    let (head, tail) = (text.get(..at)?, text.get(at..)?);
+    tail.eq_ignore_ascii_case(mark).then_some(head)
+}
+
+/// The same, at the front: `Q` is the one unit written before its number.
+fn without_prefix<'a>(text: &'a str, mark: &str) -> Option<&'a str> {
+    let (head, tail) = (text.get(..mark.len())?, text.get(mark.len()..)?);
+    head.eq_ignore_ascii_case(mark).then_some(tail)
+}
+
+/// The number a stripped reading is, where `∞` is one: it is what both ends of
+/// a range print as, so it is what they have to read back as. The end it stands
+/// for is put on by the clamp rather than named here.
+fn number(text: &str) -> Option<f32> {
+    let text = text.trim();
+
+    let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text).trim_start();
+
+    if unsigned == "∞" {
+        return Some(match text.starts_with('-') {
+            true => f32::NEG_INFINITY,
+            false => f32::INFINITY,
+        });
+    }
+
+    let value = text.parse::<f32>().ok()?;
+    (!value.is_nan()).then_some(value)
+}
+
 /// How many whole steps this parameter's travel has.
 pub(crate) fn steps(param: &ParamDesc) -> i32 {
     match param.unit {
@@ -158,12 +235,25 @@ pub(crate) fn label_of(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use api::PluginKind;
-    use dsp::{ParamDesc, Unit, compressor, descriptor, eq, expander};
+    use dsp::{ParamDesc, Setting, Unit, compressor, descriptor, eq, expander};
 
-    use super::{DEEP_SHARE, STEPS, format_value, from_slider, is_deep_db, label_of, to_slider};
+    use super::{
+        DEEP_SHARE, STEPS, format_value, from_slider, is_deep_db, label_of, parse_setting,
+        to_slider,
+    };
 
     fn param(kind: PluginKind, index: usize) -> &'static ParamDesc {
         &descriptor(kind).params[index]
+    }
+
+    /// What a parse came to, as one number, so a test can say what it expected
+    /// without saying which kind of thing the parameter stores.
+    fn read(param: &ParamDesc, typed: &str) -> Option<f32> {
+        match parse_setting(param, typed)? {
+            Setting::Real(value) => Some(value),
+            Setting::Int(value) => Some(value as f32),
+            Setting::Bool(_) => None,
+        }
     }
 
     #[test]
@@ -262,6 +352,170 @@ mod tests {
         assert_eq!(format_value(ratio, dsp::INFINITE_RATIO), "∞:1");
         assert_eq!(format_value(ratio, ratio.max_f32()), "20.0:1");
         assert_eq!(format_value(ratio, ratio.default_f32()), "2.0:1");
+    }
+
+    /// A parameter of one unit, wide enough that nothing a test types lands on
+    /// an end by accident.
+    const fn real(unit: Unit, min: f32, max: f32) -> ParamDesc {
+        ParamDesc {
+            key: "typed",
+            range: dsp::Range::Real {
+                min,
+                max,
+                default: min,
+            },
+            unit,
+        }
+    }
+
+    /// **A reading is typed back the way it was printed**, unit and all, and a
+    /// bare number is taken as the unit the row is already in. This is what a
+    /// hand does: it reads `1.20 kHz` off the row and types `1.20 kHz` back.
+    #[test]
+    fn a_reading_is_read_back_the_way_it_was_printed() {
+        let hz = real(Unit::Hz, 20.0, 20_000.0);
+        assert_eq!(read(&hz, "440 Hz"), Some(440.0));
+        assert_eq!(read(&hz, "440"), Some(440.0));
+        assert_eq!(read(&hz, "1.20 kHz"), Some(1200.0));
+        assert_eq!(read(&hz, "1.2khz"), Some(1200.0));
+
+        let db = real(Unit::Db, -24.0, 24.0);
+        assert_eq!(read(&db, "-6.0 dB"), Some(-6.0));
+        assert_eq!(read(&db, "-6"), Some(-6.0));
+        assert_eq!(read(&db, "3.5db"), Some(3.5));
+
+        let ratio = real(Unit::Ratio, 1.0, 20.0);
+        assert_eq!(read(&ratio, "4.0:1"), Some(4.0));
+        assert_eq!(read(&ratio, "4"), Some(4.0));
+
+        let ms = real(Unit::Ms, 0.1, 500.0);
+        assert_eq!(read(&ms, "5.0 ms"), Some(5.0));
+        assert_eq!(read(&ms, "120 ms"), Some(120.0));
+
+        let q = real(Unit::Q, 0.1, 18.0);
+        assert_eq!(read(&q, "Q 0.71"), Some(0.71));
+        assert_eq!(read(&q, "0.71"), Some(0.71));
+
+        let percent = real(Unit::Percent, 0.0, 100.0);
+        assert_eq!(read(&percent, "50 %"), Some(50.0));
+
+        let cents = real(Unit::Cents, -1200.0, 1200.0);
+        assert_eq!(read(&cents, "+12 cents"), Some(12.0));
+        assert_eq!(read(&cents, "-12 cents"), Some(-12.0));
+
+        let count = ParamDesc {
+            key: "typed",
+            range: dsp::Range::Int {
+                min: 1,
+                max: 8,
+                default: 1,
+            },
+            unit: Unit::Count,
+        };
+
+        assert_eq!(read(&count, "5"), Some(5.0));
+        assert_eq!(parse_setting(&count, "5"), Some(Setting::Int(5)));
+    }
+
+    /// **What the row prints, typed back, prints the same.** The reading and the
+    /// field are two halves of one conversation, and every unit has to hold it.
+    #[test]
+    fn every_printed_reading_survives_being_typed_back() {
+        for &kind in PluginKind::ALL {
+            for p in descriptor(kind).params {
+                if matches!(p.unit, Unit::Bool | Unit::Choice(..)) {
+                    continue;
+                }
+
+                for share in [0.0, 0.2, 0.5, 0.8, 1.0] {
+                    let (min, max) = (p.min_f32(), p.max_f32());
+
+                    let value = match p.unit {
+                        Unit::Count => (min + (max - min) * share).round(),
+                        _ => min + (max - min) * share,
+                    };
+
+                    let printed = format_value(p, value);
+
+                    let Some(back) = read(p, &printed) else {
+                        panic!("{} prints {printed:?} and reads nothing back", p.key);
+                    };
+
+                    assert_eq!(
+                        format_value(p, back),
+                        printed,
+                        "{} printed {printed:?} and read back as {back}",
+                        p.key
+                    );
+                }
+            }
+        }
+    }
+
+    /// **A number past an end is the end**, exactly as a drag past the travel
+    /// is. `∞` is the same answer said the way the row says it, which is the
+    /// only way to type back what a range that reaches the floor reads as.
+    #[test]
+    fn a_number_past_an_end_lands_on_it() {
+        let db = real(Unit::Db, -24.0, 24.0);
+        assert_eq!(read(&db, "60 dB"), Some(24.0));
+        assert_eq!(read(&db, "-60 dB"), Some(-24.0));
+        assert_eq!(read(&db, "∞ dB"), Some(24.0));
+        assert_eq!(read(&db, "-∞ dB"), Some(-24.0));
+
+        let range = param(PluginKind::Expander, expander::RANGE);
+        assert_eq!(read(range, "∞ dB"), Some(range.max_f32()));
+        assert_eq!(format_value(range, read(range, "∞ dB").unwrap()), "∞ dB");
+    }
+
+    /// **Text this parameter does not read as at all is refused**, which is what
+    /// the field marks. A unit belonging to some other row is refused with it: a
+    /// millisecond typed into a frequency is a mistake worth showing rather than
+    /// a number to take the digits out of.
+    #[test]
+    fn what_is_not_a_reading_at_all_is_refused() {
+        let hz = real(Unit::Hz, 20.0, 20_000.0);
+
+        assert_eq!(read(&hz, ""), None);
+        assert_eq!(read(&hz, "   "), None);
+        assert_eq!(read(&hz, "loud"), None);
+        assert_eq!(read(&hz, "5 ms"), None);
+        assert_eq!(read(&hz, "440 Hz please"), None);
+        assert_eq!(read(&hz, "NaN"), None);
+
+        let q = real(Unit::Q, 0.1, 18.0);
+        assert_eq!(read(&q, "Q"), None);
+
+        let ratio = real(Unit::Ratio, 1.0, 20.0);
+        assert_eq!(read(&ratio, "4:2"), None);
+    }
+
+    /// **A switch and a list of names are not typed into**: the row draws a
+    /// press and a picker for them, and there is no reading beside either that
+    /// a number would mean anything to.
+    #[test]
+    fn a_control_that_is_not_a_slider_reads_nothing_back() {
+        let bool = ParamDesc {
+            key: "typed",
+            range: dsp::Range::Bool { default: false },
+            unit: Unit::Bool,
+        };
+
+        assert_eq!(parse_setting(&bool, "on"), None);
+        assert_eq!(parse_setting(&bool, "1"), None);
+
+        let choice = ParamDesc {
+            key: "typed",
+            range: dsp::Range::Int {
+                min: 0,
+                max: 1,
+                default: 0,
+            },
+            unit: Unit::Choice(&["peak", "rms"]),
+        };
+
+        assert_eq!(parse_setting(&choice, "rms"), None);
+        assert_eq!(parse_setting(&choice, "1"), None);
     }
 
     /// The punctuation a key is stored with is what makes the label, so a key

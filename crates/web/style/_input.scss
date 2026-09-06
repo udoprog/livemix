@@ -138,6 +138,14 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
+.input-text.value-field {
+    min-width: $reading-width;
+    height: $slider-height;
+    padding: 0 $padding-sm;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
 .input-unit {
     display: flex;
     align-items: center;

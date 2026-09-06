@@ -11,12 +11,12 @@ use yew::prelude::*;
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
     Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch, SampleSource,
-    Select, Slider, Switch, TapSelect, TextInput, Toggle, channel_side, form, plugin_curve,
-    row_with,
+    Select, Slider, Switch, TapSelect, TextInput, Toggle, ValueField, channel_side, form,
+    plugin_curve, row_with,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
-use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
+use crate::param::{STEPS, format_value, from_slider, label_of, parse_setting, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
 use crate::ui::{OpenWindows, RoutingFilter};
@@ -1204,6 +1204,12 @@ impl Plugins {
     }
 
     /// The same, for a row that is not only its own parameter. See [`Extra`].
+    ///
+    /// **The row is a plain box and not a `<label>`.** It labelled nothing while
+    /// its controls were a toggle and a slider, and the moment the reading opens
+    /// as a field it would label *that*: a press anywhere else on the row —  the
+    /// slider's own travel included — would be forwarded to the field, so the
+    /// knob could not be taken hold of while a number was being typed.
     fn control_with(
         &self,
         ctx: &Context<Self>,
@@ -1298,11 +1304,28 @@ impl Plugins {
 
         let beside = row_with("center", extra.beside);
 
+        let value = match param.unit {
+            Unit::Bool | Unit::Choice(..) => html! {
+                <span class="plugin-param-value">{printed}</span>
+            },
+            _ => html! {
+                <ValueField<Setting>
+                    class={classes!("plugin-param-value")}
+                    reading={AttrValue::from(printed)}
+                    title={self.l10n.text("fx-value-type")}
+                    disabled={taken}
+                    parse={Callback::from(move |typed: AttrValue| parse_setting(param, &typed))}
+                    oncommit={link.callback(move |setting: Setting| {
+                        Msg::SetParam(id, param, setting)
+                    })} />
+            },
+        };
+
         let reading = html! {
             <>
                 <span class="form-label plugin-param-name">{name}</span>
                 {body}
-                <span class="plugin-param-value">{printed}</span>
+                {value}
                 {beside}
             </>
         };
@@ -1329,14 +1352,14 @@ impl Plugins {
         }
 
         html! {
-            <label
+            <div
                 class="plugin-param"
                 title={format!("{}, Double-click to reset", param.key)}
                 data-control={address}
                 ondblclick={onreset}
             >
                 {reading}
-            </label>
+            </div>
         }
     }
 }

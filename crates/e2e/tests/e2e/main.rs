@@ -83,6 +83,9 @@ e2e::harness! {
         an_expanders_gate_is_a_press_beside_its_ratio,
         a_reset_parameter_lands_its_slider_back_where_it_started,
         a_press_on_the_track_takes_the_knob_to_the_pointer,
+        a_typed_reading_is_the_value_the_slider_takes,
+        a_reading_the_parameter_cannot_read_is_marked_and_refused,
+        an_abandoned_edit_puts_the_reading_back,
         a_plugin_is_removed_from_the_strip_through_confirm,
     },
     dsp::{

@@ -26,6 +26,10 @@ const RATIO_VALUE: &str = ".plugin-param[data-control$='/ratio'] .plugin-param-v
 /// where it was a native `<input type="range">`, so what it holds is
 /// `aria-valuenow` and what says it is out of play is `aria-disabled`.
 const RATIO_SLIDER: &str = ".plugin-param[data-control$='/ratio'] slider";
+/// The reading opened as a field, which is what a press on it makes of it, and
+/// the row's own name, which is somewhere neutral to press to leave the field.
+const RATIO_FIELD: &str = ".plugin-param[data-control$='/ratio'] .value-field";
+const RATIO_NAME: &str = ".plugin-param[data-control$='/ratio'] .plugin-param-name";
 
 /// The press beside that slider. Only an expander's params carry a gate at
 /// all, and `plugins.rs` draws it as this chip rather than folding it into
@@ -389,6 +393,213 @@ pub async fn a_press_on_the_track_takes_the_knob_to_the_pointer(
         (at - middle).abs() <= slack,
         "a press on the middle of the travel left the slider at {at}, not near {middle}"
     );
+
+    Ok(())
+}
+
+/// **A reading typed into is the value the parameter takes.** A slider is
+/// pointed at and pointing is only ever as exact as a hand; the reading beside
+/// it opens as a field so a number can be said outright, and what is typed is
+/// read back through the same shape the row prints in — `8.0:1`, ratio and all.
+#[tracing::instrument(skip_all)]
+pub async fn a_typed_reading_is_the_value_the_slider_takes(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_compressor(driver).await?;
+
+    driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
+
+    let held = driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    driver.find_one_by(RATIO_VALUE).await?.click().await?;
+    driver.wait_count(RATIO_FIELD, 1).await?;
+
+    let field = driver.find_one_by(RATIO_FIELD).await?;
+
+    ensure!(
+        field.value().await? == "3.0:1",
+        "the field opened holding {:?} rather than what the row read",
+        field.value().await?
+    );
+
+    driver.snapshot("plugin-value-field").await?;
+
+    field.send_keys("8.0:1").await?;
+
+    ensure!(
+        field.value().await? == "8.0:1",
+        "the field holds {:?}; opening it did not offer its reading to be typed over",
+        field.value().await?
+    );
+
+    driver.press_key(Key::Enter).await?;
+
+    driver.wait_texts(RATIO_VALUE, ["8.0:1"]).await?;
+    driver.wait_count(RATIO_FIELD, 0).await?;
+
+    let moved = driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    ensure!(
+        moved != held,
+        "the row reads 8.0:1 but the slider never left {held}"
+    );
+
+    // Past the end is the end, exactly as a drag past the travel is: the number
+    // asked for more than the parameter has, and the parameter goes as far as it
+    // goes rather than refusing to move.
+    driver.find_one_by(RATIO_VALUE).await?.click().await?;
+    driver.wait_count(RATIO_FIELD, 1).await?;
+    driver
+        .find_one_by(RATIO_FIELD)
+        .await?
+        .send_keys("99")
+        .await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver.wait_texts(RATIO_VALUE, ["20.0:1"]).await?;
+
+    let slider = driver.find_one_by(RATIO_SLIDER).await?;
+
+    ensure!(
+        slider.attr("aria-valuenow").await? == slider.attr("aria-valuemax").await?,
+        "a ratio past every ratio there is left the slider short of its top"
+    );
+
+    Ok(())
+}
+
+/// **A reading the parameter cannot read at all is marked and not taken**, and
+/// leaving it standing puts the old one back. A millisecond typed into a ratio
+/// is a mistake to be shown rather than a number to take the digits out of.
+#[tracing::instrument(skip_all)]
+pub async fn a_reading_the_parameter_cannot_read_is_marked_and_refused(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_compressor(driver).await?;
+
+    driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
+
+    let held = driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    driver.find_one_by(RATIO_VALUE).await?.click().await?;
+    driver.wait_count(RATIO_FIELD, 1).await?;
+    driver
+        .find_one_by(RATIO_FIELD)
+        .await?
+        .send_keys("5 ms")
+        .await?;
+
+    // The space in the middle of that is the transport's play key, and the
+    // transport's own listener takes the press away from the page when it
+    // answers. An open field holds the keyboard, so the space is a character.
+    ensure!(
+        driver.find_one_by(RATIO_FIELD).await?.value().await? == "5 ms",
+        "the field holds {:?}; the transport answered for a key typed into it",
+        driver.find_one_by(RATIO_FIELD).await?.value().await?
+    );
+
+    driver
+        .wait_until(
+            "the field to say it cannot read what it holds",
+            async || {
+                Ok(driver
+                    .find_one_by(RATIO_FIELD)
+                    .await?
+                    .attr("aria-invalid")
+                    .await?
+                    == "true")
+            },
+        )
+        .await?;
+
+    ensure!(
+        driver
+            .find_one_by(RATIO_FIELD)
+            .await?
+            .attr("class")
+            .await?
+            .contains("invalid"),
+        "the field is not wearing the mark every other field in the desk wears"
+    );
+
+    driver.snapshot("plugin-value-field-invalid").await?;
+
+    driver.press_key(Key::Enter).await?;
+    driver.wait_count(RATIO_FIELD, 1).await?;
+
+    driver.find_one_by(RATIO_NAME).await?.click().await?;
+
+    driver.wait_count(RATIO_FIELD, 0).await?;
+    driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
+
+    ensure!(
+        driver
+            .find_one_by(RATIO_SLIDER)
+            .await?
+            .attr("aria-valuenow")
+            .await?
+            == held,
+        "the slider moved for a reading nothing could read"
+    );
+
+    Ok(())
+}
+
+/// **An edit given up on puts the reading back.** Escape is the way out of a
+/// number half typed, and the parameter is left exactly where the hand found it.
+#[tracing::instrument(skip_all)]
+pub async fn an_abandoned_edit_puts_the_reading_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_compressor(driver).await?;
+
+    driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
+
+    let held = driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    driver.find_one_by(RATIO_VALUE).await?.click().await?;
+    driver.wait_count(RATIO_FIELD, 1).await?;
+    driver
+        .find_one_by(RATIO_FIELD)
+        .await?
+        .send_keys("12.0:1")
+        .await?;
+
+    driver.press_key(Key::Escape).await?;
+
+    driver.wait_count(RATIO_FIELD, 0).await?;
+    driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
+
+    ensure!(
+        driver
+            .find_one_by(RATIO_SLIDER)
+            .await?
+            .attr("aria-valuenow")
+            .await?
+            == held,
+        "a reading typed and given up on moved the slider anyway"
+    );
+
+    driver.wait_count(PLOT, 1).await?;
 
     Ok(())
 }

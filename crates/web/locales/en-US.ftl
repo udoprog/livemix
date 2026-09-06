@@ -1217,6 +1217,8 @@ fx-slot-menu = Effect
 fx-remove-prompt = Remove this effect?
 fx-remove-cost = { $effect } comes out of the chain for good.
 fx-remove = Remove
+# The reading beside a slider, which opens as a field when it is clicked.
+fx-value-type = Click to type an exact value. Enter takes it, Escape puts it back.
 # The press beside an expander's ratio, which takes the slope away and leaves a
 # gate. It says the ratio it becomes, because the reading beside it is a ratio.
 fx-gate = ∞:1

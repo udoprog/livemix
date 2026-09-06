@@ -235,6 +235,9 @@ pub(crate) use self::choice_bar::ChoiceBar;
 mod number_field;
 pub(crate) use self::number_field::{Number, NumberField};
 
+mod value_field;
+pub(crate) use self::value_field::ValueField;
+
 mod number_select;
 pub(crate) use self::number_select::NumberSelect;
 

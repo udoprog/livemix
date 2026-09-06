@@ -138,6 +138,22 @@
     color: theme.sink($text-color, 20%);
 }
 
+.plugin-param-value.clickable {
+    border-radius: $border-radius;
+
+    &:hover {
+        color: $text-color;
+        background: $hover-color;
+    }
+
+    &:focus-visible {
+        outline: none;
+        color: $text-color;
+
+        @include ring($primary-color);
+    }
+}
+
 .plugin-param-gate {
     flex: 0 0 auto;
     padding: 0 $padding-xs;
