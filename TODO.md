@@ -15,7 +15,9 @@ backlog. Current batches (each agent works in its own worktree):
   and normal external playback suppressed. Path-gating implementation is paused;
   confirm mode replacement, monitor fallback and external MIDI behavior first.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 1:** atomic disk-lane claim regression.
+- **channel_contract — priority 1:** refresh carries after output format
+  negotiation, remove unused playback state, and explicitly reject MIDI-take
+  audio export. Keep these as separate commits with regression coverage.
   Note undo based on actual changes and deterministic
   failure coverage is drafted but awaiting the partial-batch policy below.
 - **channel_surface — priority 2:** fix DCA color/narrow assignment rows
@@ -43,6 +45,7 @@ its partial-batch handling is not complete.
 - [ ] **Windows MIDI transport is missing.** Independent endpoints exist, but
   hardware MIDI and Virtual Instrument injection need a Windows event transport.
 - [ ] **Compile and verify the Windows backend after the endpoint changes.**
+  Deferred at the user's request on 2026-09-06; do not retry win11 for now.
   Linux checks do not cover WASAPI. Include `Control::rebind` feed/carries
   updates and `a_rebind_settles_what_an_output_strip_carries`.
   Use the worktree's `WIN_MOUNT` with `./win-build.sh -c` when Windows is available.
@@ -96,9 +99,6 @@ its partial-batch handling is not complete.
   actual-result invariant. Also investigate failed apply versus concurrent
   `remember()` before changing cursor recovery; that residual race was not
   reproduced by the older review.
-- [ ] **Test atomic disk-lane claims against reprovisioning.** `claim_disk`
-  already returns formats and ends under one guard; the concurrency regression
-  for the old two-lock window is still missing.
 
 ## UI fixes and investigations
 
