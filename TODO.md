@@ -64,11 +64,6 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   stored key, so the watch list can name something that is gone. Harmless and
   pre-existing; found 2026-09-06 while widening the key.
 
-- [ ] **The traffic window's two new surfaces have not been seen in a browser.** *Dispatched 2026-09-06 on `seeing-what-landed`.*
-  The *Watch MIDI* row on a bus strip, and the watched-bus rows in the traffic
-  window's own device list. The worker did not touch `crates/e2e` because two
-  others were on browser work at the time. Folds into the greying check below.
-
 - [ ] **`MixConfig::shown` and every `by_default` argument are dead weight now.**
   Nothing is hidden by default any more, so the departure-from-a-default
   machinery - `shown` beside `hidden`, and the `by_default` threaded through
@@ -84,13 +79,6 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   `DcaUpdatedEvent` field would need a recompute fan-out whenever any target's
   answer or assignment moved. Recorded as a decision, not an oversight.
   **Consequence to look at**: an unassigned DCA now greys and draws no meter.
-
-- [ ] **The greying wants a browser check, and nobody has run one.** *Dispatched 2026-09-06 on `seeing-what-landed`.* Two things
-  the worker could not verify from a worktree without a `dist`: an empty channel
-  now greys its whole strip, and an unassigned DCA does the same. Both are the
-  intended answer and both are new on screen. `E2E_SHOTS` and reading the frames
-  is the check; the DCA tests that exist press menus and links rather than a
-  fader, so they are expected green and that is a read rather than a run.
 
 - [ ] **`./win-build.sh -c` has not run since `PortChannel` gained a field.**
   The WASAPI backend is `cfg(windows)` and nothing in the Linux sweep compiles
@@ -171,12 +159,6 @@ measures it.
 - [ ] **A take dragged in the list is drawn at its stored place in the pane**,
   so the two are out of register for the length of the drag. Cosmetic, and only
   while a pointer is down.
-
-- [ ] **`scrollbar-gutter: stable` on `.tracks-lanes` changed existing layout.** *Dispatched 2026-09-06 on `seeing-what-landed`.*
-  The timeline now always reserves the gutter instead of reflowing when one
-  appears. Right for the pane, and a change to a box that was there before -
-  worth a look in a browser rather than a note.
-
 
 ### The look
 

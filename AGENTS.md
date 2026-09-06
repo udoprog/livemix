@@ -3228,6 +3228,33 @@ catalogue no longer has, or a key left in the catalogue that nothing asks for.
 no `trunk` — which makes it the gate to reach for on renaming and relabelling
 work, ahead of anything that starts Firefox.
 
+## The browser suite cannot see what a bus carries
+
+`crates/e2e` builds livemix `.without_audio()`. A bus's `carries` is seeded
+`Carries::of(signal)` in `state/buses.rs` and only ever corrected by
+`refresh_feeds`, which runs on the audio thread — so **in the harness every audio
+bus reads `{audio: true}` and every MIDI bus `{audio: false, events: true}`,
+frozen at the seed for ever.** `api::Carries::of`'s own doc says so.
+
+That is exactly the pre-`bb82db14` rule, which means **no browser test can reach
+an empty bus, and none should be written pretending to.** What a browser *can*
+see is the drawing, because `carries.audio` is the only input to it: a MIDI bus
+is a channel that greys, so it stands in for the empty one on screen. The rule
+itself is guarded server-side by
+`what_a_bus_started_carrying_is_written_down_for_the_surface`.
+
+The same limit hides one more thing worth knowing: a strip's *Watch MIDI* press
+disappearing when its bus stops carrying cannot be staged in the harness either,
+which is why the traffic window's device list is the guarded route to letting a
+watch go and the transition that makes it necessary is not.
+
+**Two greyings that look alike and are not.** `!audio` used to mean *this is a
+channel of notes*; since `bb82db14` it also means *nothing reaches this yet*, and
+code that conflated them drew a MIDI voice readout on an unassigned DCA. Reach
+for `notes_only` (`carries.events && !audio`) where the question is really "is
+this a channel of notes". And split a setting from a measurement: a **level**
+greys with its fader, a **peak** greys wherever there is no signal to measure.
+
 ## The browser suite cannot see an ordering bug
 
 **`crates/e2e` runs the desk on a `new_current_thread` runtime** (`harness.rs`),
