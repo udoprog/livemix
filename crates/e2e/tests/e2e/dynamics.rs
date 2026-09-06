@@ -218,6 +218,108 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn a_narrow_plugin_keeps_its_controls_inside_the_panel(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1600, 900).await?;
+    open_expander(driver).await?;
+    const EDITOR: &str = "[data-test='plugin-editor']";
+    const MAXIMIZE: &str =
+        "//*[@data-window][.//*[@data-test='plugin-editor']]//*[@data-test='window-maximize']";
+
+    let editor = driver.find_one_by(EDITOR).await?;
+    let width = editor.rect().await?.width;
+    ensure!(
+        (280.0..=320.0).contains(&width),
+        "the narrow fixture is {width}px wide"
+    );
+    assert_plugin_bounds(driver).await?;
+    let label = driver.find_one_by(RATIO_NAME).await?.rect().await?;
+    let slider = driver.find_one_by(RATIO_SLIDER).await?.rect().await?;
+    ensure!(
+        label.y + label.height <= slider.y,
+        "the narrow label must stand above its controls"
+    );
+
+    driver.find_one_by(GATE).await?.click().await?;
+    driver.wait_texts(RATIO_VALUE, ["∞:1"]).await?;
+    driver.wait_count(KNEE, 0).await?;
+    assert_plugin_bounds(driver).await?;
+    driver.find_one_by(GATE).await?.click().await?;
+    driver.wait_count(KNEE, 1).await?;
+    driver.find_one_by(RATIO_VALUE).await?.click().await?;
+    driver.wait_count(RATIO_FIELD, 1).await?;
+    assert_plugin_bounds(driver).await?;
+    driver
+        .find_one_by(RATIO_FIELD)
+        .await?
+        .send_keys("8.0:1")
+        .await?;
+    driver.press_key(Key::Enter).await?;
+    driver.wait_texts(RATIO_VALUE, ["8.0:1"]).await?;
+    driver.find_one_by(RATIO_SLIDER).await?.click().await?;
+    driver.press_key(Key::End).await?;
+    driver.wait_texts(RATIO_VALUE, ["20.0:1"]).await?;
+
+    driver.find_one_by(MAXIMIZE).await?.click().await?;
+    driver
+        .wait_until("the plugin to have a wide layout", async || {
+            Ok(driver.find_one_by(EDITOR).await?.rect().await?.width > 500.0)
+        })
+        .await?;
+    assert_plugin_bounds(driver).await?;
+    let label = driver.find_one_by(RATIO_NAME).await?.rect().await?;
+    let slider = driver.find_one_by(RATIO_SLIDER).await?.rect().await?;
+    ensure!(
+        (label.y + label.height * 0.5 - slider.y - slider.height * 0.5).abs() < 1.0,
+        "wide parameter rows must retain their side-by-side layout"
+    );
+    driver.find_one_by(GATE).await?.click().await?;
+    driver.wait_texts(RATIO_VALUE, ["∞:1"]).await?;
+    assert_plugin_bounds(driver).await?;
+    Ok(())
+}
+
+async fn assert_plugin_bounds(driver: &TestDriver) -> Result<()> {
+    let editor = driver.find_one_by("[data-test='plugin-editor']").await?;
+    let rect = editor.rect().await?;
+    let client = editor.prop("clientWidth").await?.parse::<f64>()?;
+    let scroll = editor.prop("scrollWidth").await?.parse::<f64>()?;
+    ensure!(
+        scroll <= client + 1.0,
+        "plugin content is {scroll}px in a {client}px panel"
+    );
+    let controls = driver.find_all(By::Css("[data-test='plugin-editor'] slider, [data-test='plugin-editor'] .plugin-param-value, [data-test='plugin-editor'] .value-field, [data-test='plugin-gate'], .transfer, .plugin-port-row, .plugin-chain-map")).await?;
+    ensure!(
+        controls.len() > 12,
+        "parameters, plot and port controls must all be present"
+    );
+    for control in controls {
+        let bounds = control.rect().await?;
+        ensure!(
+            bounds.width > 0.0
+                && bounds.x >= rect.x - 1.0
+                && bounds.x + bounds.width <= rect.x + client + 1.0,
+            "a control escapes the plugin panel: {bounds:?}, panel {rect:?}"
+        );
+    }
+    let slider = driver.find_one_by(RATIO_SLIDER).await?.rect().await?;
+    ensure!(
+        slider.width >= 112.0,
+        "the slider must retain useful travel, got {}px",
+        slider.width
+    );
+    let reading = driver
+        .find_one_by(&format!("{RATIO_VALUE}, {RATIO_FIELD}"))
+        .await?;
+    let shown = reading.prop("clientWidth").await?.parse::<f64>()?;
+    let whole = reading.prop("scrollWidth").await?.parse::<f64>()?;
+    ensure!(whole <= shown + 1.0, "the ratio reading is clipped");
+    Ok(())
+}
+
 /// **A reset parameter's slider lands where its reading says, not where the
 /// slider's own blank reset would have put it.** A double-click on the row hits
 /// the slider itself first, whose own built-in reset knows nothing about a
