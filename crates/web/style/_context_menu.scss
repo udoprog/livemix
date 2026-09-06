@@ -214,6 +214,8 @@ menu-hint {
     margin-left: auto;
     padding-left: $text-gap;
     color: $hint-color;
+    // An annotation is subordinate to its menu row, which is itself scaled
+    // against the menu. This second step is intentional.
     font-size: $text-row;
     font-variant-numeric: tabular-nums;
 }
@@ -294,4 +296,3 @@ menu-form {
     flex-direction: column;
     gap: $text-gap-sm;
 }
-

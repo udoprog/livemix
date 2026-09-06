@@ -466,6 +466,42 @@ pub async fn the_filters_stand_over_the_matrix_and_the_words_stay_on_it(
     driver.wait_count(TO_ON_GRID, 1).await?;
     driver.wait_count(AXIS_IN_BAR, 0).await?;
 
+    let bar = driver.find_one_by(FILTER_BAR).await?;
+    let bar_font = bar.css("font-size").await?;
+    let body_font = driver.find_one_by("body").await?.css("font-size").await?;
+    let bar_px = bar_font.trim_end_matches("px").parse::<f64>()?;
+    let body_px = body_font.trim_end_matches("px").parse::<f64>()?;
+    ensure!(
+        (bar_px - body_px * 0.8).abs() < 0.01,
+        "the filter bar must retain its own scale: {bar_font}, body {body_font}"
+    );
+    let labels = driver
+        .find_all(By::Css(
+            "[data-test='routing-filter-bar'] .matrix-filter-name",
+        ))
+        .await?;
+    ensure!(
+        !labels.is_empty(),
+        "the filter bar has no labels to measure"
+    );
+    let bounds = bar.rect().await?;
+    for label in labels {
+        ensure!(
+            label.css("font-size").await? == bar_font,
+            "a filter label must inherit the bar's size, not the matrix's or another reduction"
+        );
+        let rect = label.rect().await?;
+        ensure!(
+            rect.width > 0.0
+                && rect.height + 1.0 >= bar_px
+                && rect.x >= bounds.x
+                && rect.x + rect.width <= bounds.x + bounds.width
+                && rect.y >= bounds.y
+                && rect.y + rect.height <= bounds.y + bounds.height,
+            "a filter label escapes its bar: {rect:?}, bar {bounds:?}"
+        );
+    }
+
     driver.snapshot("routing-filter-bar").await?;
 
     Ok(())
