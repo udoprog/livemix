@@ -62,7 +62,6 @@ impl SharedState<'_> {
             StripControl::Gain => (position_of(fader.gain), (0, api::fader::FADER_MAX as i32)),
             StripControl::Mute => (i32::from(fader.mute), (0, 1)),
             StripControl::Solo => (i32::from(fader.solo), (0, 1)),
-            StripControl::SoloSafe => (i32::from(fader.solo_safe), (0, 1)),
             StripControl::Analyze => {
                 let analyze = match target {
                     ControlTarget::Port { id } => self.ports().lock().get(&id)?.analyze,
@@ -644,7 +643,6 @@ impl SharedState<'_> {
                 let solo = position != 0;
                 self.update_state(target, |s| s.solo = solo);
             }
-            StripControl::SoloSafe => self.set_solo_safe(target, position != 0),
             StripControl::Trim => {
                 if let ControlTarget::Port { id } = target {
                     let knob = position.clamp(TRIM_MIN, TRIM_MAX);
@@ -975,8 +973,8 @@ mod tests {
         assert_eq!(state.buses().lock()[&bus].state.gain, before);
     }
 
-    /// **A toggle that cannot switch off is not a toggle**, and five of them
-    /// could not: solo-safe, analyze, monitor, record and polarity all reported
+    /// **A toggle that cannot switch off is not a toggle**, and four of them
+    /// could not: analyze, monitor, record and polarity all reported
     /// a constant `0` as where they were, so every press computed "switch on".
     /// The user's report was exactly this -- "toggle doesn't toggle a switch
     /// that is already on back".
@@ -992,12 +990,11 @@ mod tests {
             let port = &ports[&port];
 
             match control {
-                StripControl::SoloSafe => port.state.solo_safe,
                 StripControl::Analyze => port.analyze,
                 StripControl::Monitor => port.monitor,
                 StripControl::Record => port.record,
                 StripControl::Polarity { channel } => port.polarity.inverted(channel),
-                other => unreachable!("{other:?} is not one of the five"),
+                other => unreachable!("{other:?} is not one of the four"),
             }
         }
 
@@ -1019,7 +1016,6 @@ mod tests {
         let device = crate::shared::midi_testing::deaf_controller(&state, api::MidiProtocol::Raw).0;
 
         let switches = [
-            (StripControl::SoloSafe, api::Direction::Input, input),
             (StripControl::Analyze, api::Direction::Input, input),
             (StripControl::Record, api::Direction::Input, input),
             (StripControl::Monitor, api::Direction::Output, output),
@@ -1110,7 +1106,7 @@ mod tests {
         assert_eq!(
             state.control_position(ControlAddress::Strip {
                 strip,
-                control: StripControl::SoloSafe
+                control: StripControl::Solo
             }),
             Some((0, (0, 1)))
         );

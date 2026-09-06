@@ -3442,7 +3442,6 @@ mod tests {
             polarity: Polarity::default(),
             balance: 0.0,
             monitor: false,
-            solo_safe: false,
             record: false,
             desktop: false,
             device: false,

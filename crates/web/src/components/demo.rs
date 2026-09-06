@@ -220,7 +220,6 @@ fn strip(
         polarity: Polarity::default(),
         balance: 0.0,
         monitor: false,
-        solo_safe: false,
         record: false,
         fader: Fader::default(),
         desktop: false,

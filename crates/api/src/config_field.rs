@@ -56,7 +56,6 @@ fields! {
     Trim = "trim",
     Polarity = "polarity",
     Mute = "mute",
-    SoloSafe = "solo-safe",
     Balance = "balance",
     Analyze = "analyze",
     Meter = "meter",
@@ -214,7 +213,7 @@ impl ConfigField {
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 23] = [
+    pub const PORT_ROW: [ConfigField; 22] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Controller,
@@ -233,7 +232,6 @@ impl ConfigField {
         ConfigField::Gain,
         ConfigField::Mute,
         ConfigField::Solo,
-        ConfigField::SoloSafe,
         ConfigField::Balance,
         ConfigField::Analyze,
         ConfigField::Meter,
@@ -243,7 +241,7 @@ impl ConfigField {
     /// Everything one bus keeps in `bus_config`. A bus is a mix rather than a
     /// place in the graph, so it has no channel and no direction — which leaves
     /// its row as nothing but an identifier.
-    pub const BUS_ROW: [ConfigField; 16] = [
+    pub const BUS_ROW: [ConfigField; 15] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Ord,
@@ -256,7 +254,6 @@ impl ConfigField {
         ConfigField::Gain,
         ConfigField::Mute,
         ConfigField::Solo,
-        ConfigField::SoloSafe,
         ConfigField::Balance,
         ConfigField::Analyze,
         ConfigField::Meter,
@@ -265,7 +262,7 @@ impl ConfigField {
     /// Everything one DCA keeps in `dca_config`. A DCA carries no signal, so
     /// there is no width, no meter, no analyzer and no balance: it is a fader,
     /// a name and a pair of colours.
-    pub const DCA_ROW: [ConfigField; 11] = [
+    pub const DCA_ROW: [ConfigField; 10] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Ord,
@@ -276,16 +273,14 @@ impl ConfigField {
         ConfigField::Gain,
         ConfigField::Mute,
         ConfigField::Solo,
-        ConfigField::SoloSafe,
     ];
 
     /// The keys a knob-rate burst can have moved, and the only ones
     /// `restate_mixer` writes.
-    pub const KNOB_ROW: [ConfigField; 6] = [
+    pub const KNOB_ROW: [ConfigField; 5] = [
         ConfigField::Gain,
         ConfigField::Mute,
         ConfigField::Solo,
-        ConfigField::SoloSafe,
         ConfigField::Trim,
         ConfigField::Balance,
     ];
@@ -333,12 +328,11 @@ impl ConfigField {
 
     /// Everything a **send** keeps in `bus_input_link_config`, which is
     /// everything about it except the two strips it joins.
-    pub const SEND_ROW: [ConfigField; 10] = [
+    pub const SEND_ROW: [ConfigField; 9] = [
         ConfigField::Enabled,
         ConfigField::Gain,
         ConfigField::Mute,
         ConfigField::Solo,
-        ConfigField::SoloSafe,
         ConfigField::Balance,
         ConfigField::Analyze,
         ConfigField::Meter,
@@ -640,5 +634,11 @@ mod tests {
         }
 
         assert_eq!("nonesuch".parse::<ConfigField>(), Err(UnknownConfigField));
+    }
+
+    #[test]
+    fn solo_safe_is_not_a_configuration_key() {
+        assert_eq!("solo-safe".parse::<ConfigField>(), Err(UnknownConfigField));
+        assert!("solo-safe".parse::<ConfigKey>().is_err());
     }
 }

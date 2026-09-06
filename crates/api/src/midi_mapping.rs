@@ -9,7 +9,7 @@ use musli::{Decode, Encode};
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
 /// as nothing: a mapping livemix has half-understood is a knob moving something
 /// nobody pointed it at.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// Which message a mapping listens for.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -191,6 +191,18 @@ mod tests {
     fn a_mapping_round_trips_through_its_row() {
         let value = mapping().encode().unwrap();
         assert_eq!(MidiMapping::decode(&value), Some(mapping()));
+    }
+
+    #[test]
+    fn mappings_from_before_solo_safe_removal_are_dropped_whole() {
+        let value = mapping().encode().unwrap();
+        assert_eq!(MidiMapping::decode(&value), Some(mapping()));
+        let mut stored: Stored<'_> = value.decode().unwrap();
+        stored.version = 4;
+        assert_eq!(
+            MidiMapping::decode(&crate::value_of(&stored).unwrap()),
+            None
+        );
     }
 
     /// **A mapping that has lost either half is not a mapping.** One with no

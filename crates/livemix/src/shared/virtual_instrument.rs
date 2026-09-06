@@ -650,7 +650,6 @@ mod tests {
             balance: 0.0,
             mute: false,
             solo: false,
-            solo_safe: false,
             analyze: false,
             meter: api::Insertion::PostFaderEffects,
             monitor: false,

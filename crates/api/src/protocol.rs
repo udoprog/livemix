@@ -61,7 +61,6 @@ pub struct PortUpdatedEvent {
     pub balance: f32,
     pub mute: bool,
     pub solo: bool,
-    pub solo_safe: bool,
     pub analyze: bool,
     pub meter: Insertion,
     pub monitor: bool,
@@ -78,7 +77,6 @@ pub struct BusInputUpdatedEvent {
     pub balance: f32,
     pub mute: bool,
     pub solo: bool,
-    pub solo_safe: bool,
     pub analyze: bool,
     pub meter: Insertion,
     pub insertion: Insertion,
@@ -123,7 +121,6 @@ pub struct BusUpdatedEvent {
     pub balance: f32,
     pub mute: bool,
     pub solo: bool,
-    pub solo_safe: bool,
     pub meter: Insertion,
     pub analyze: bool,
     pub record: bool,
@@ -656,13 +653,6 @@ pub struct SetPortMonitorRequest {
     pub monitor: bool,
 }
 
-/// Exempt a strip from an in-place solo, or stop exempting it.
-#[derive(Debug, Encode, Decode)]
-pub struct SetSoloSafeRequest {
-    pub target: ControlTarget,
-    pub solo_safe: bool,
-}
-
 /// Arm a strip for recording, or disarm it.
 #[derive(Debug, Encode, Decode)]
 pub struct SetStripRecordRequest {
@@ -1034,7 +1024,6 @@ pub struct DcaUpdatedEvent {
     pub gain: f32,
     pub mute: bool,
     pub solo: bool,
-    pub solo_safe: bool,
 }
 
 /// One of a DCA's configuration values, as the server now holds it.

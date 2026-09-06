@@ -761,7 +761,6 @@ mod dca_tests {
                 gain: 1.0,
                 mute: false,
                 solo: false,
-                solo_safe: false,
                 desktop: false,
                 targets: BTreeSet::new(),
             },

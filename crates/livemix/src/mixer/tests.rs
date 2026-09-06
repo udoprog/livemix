@@ -1265,7 +1265,7 @@ fn soloing_a_dca_solos_what_it_rides() {
     rig.feed(0, &vec![0.25f32; 64]);
     rig.feed(1, &vec![0.5f32; 64]);
 
-    rig.attach_dca(
+    let dca = rig.attach_dca(
         &[Target::Input(0)],
         State {
             solo: true,
@@ -1276,6 +1276,14 @@ fn soloing_a_dca_solos_what_it_rides() {
 
     assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
+
+    rig.set_solo_routing(api::SoloRouting::InPlace);
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+
+    dca.store(State::default());
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
 }
 
 /// A send carries a solo of its own, heard as the send rather than as its
@@ -1671,10 +1679,9 @@ fn in_place_silences_what_was_not_soloed() {
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 }
 
-/// A solo-safe strip is left standing by an in-place solo it had nothing to do
-/// with. Reverb returns and talkback are what it is for.
+/// Only actual solos keep unrelated source paths open in place.
 #[test]
-fn a_solo_safe_strip_survives_an_in_place_solo() {
+fn unrelated_strips_stay_out_of_an_in_place_solo_until_soloed() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1695,7 +1702,9 @@ fn a_solo_safe_strip_survives_an_in_place_solo() {
     rig.feed(2, &vec![0.125f32; 64]);
 
     rig.set_solo(Target::Input(0), 1.0, true);
-    rig.set_solo_safe(Target::Input(2), 1.0, true);
+    settle(&mut rig);
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+    rig.set_solo(Target::Input(2), 1.0, true);
     settle(&mut rig);
 
     assert_eq!(rig.published(0, 0), &vec![0.375f32; 64][..]);
@@ -1812,10 +1821,9 @@ fn a_dimmed_monitor_keeps_its_mix_under_the_cue() {
     assert_eq!(rig.published(0, 0), &vec![0.625f32; 64][..]);
 }
 
-/// A solo-safe strip is in the cue as well as exempt from the dim: a channel
-/// auditioned without its reverb return is not what that channel sounds like.
+/// The cue contains the strips actually soloed, while the mix is unchanged.
 #[test]
-fn a_solo_safe_strip_is_in_the_cue() {
+fn unrelated_strips_stay_out_of_the_cue_until_soloed() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1839,7 +1847,9 @@ fn a_solo_safe_strip_is_in_the_cue() {
     rig.feed(2, &vec![0.125f32; 64]);
 
     rig.set_solo(Target::Input(0), 1.0, true);
-    rig.set_solo_safe(Target::Input(2), 1.0, true);
+    settle(&mut rig);
+    assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
+    rig.set_solo(Target::Input(2), 1.0, true);
     settle(&mut rig);
 
     assert_eq!(rig.published(0, 0), &vec![0.875f32; 64][..]);
@@ -2784,7 +2794,7 @@ fn a_muted_lane_plays_nothing() {
 
 /// **Soloing a lane is muting the other lanes**, and that is the whole of what
 /// it means: it never reaches the desk's own solo, which is a question asked of
-/// strips and carries dim, cue and solo safe with it.
+/// strips and carries dim and cue with it.
 #[test]
 fn soloing_a_lane_silences_the_others() {
     let mut rig = Rig::builder().output(Kind::Mono).build();
@@ -5209,12 +5219,9 @@ fn taking_a_solo_off_replays_nothing() {
     );
 }
 
-/// **Solo safe reads on a MIDI strip exactly as it reads on an audio one**: it
-/// is the click track and the talkback that go on playing whatever anybody
-/// soloes. It needs nothing of its own, because the path is opened by
-/// `Dynamics::cued`, which is solo or solo safe.
+/// A MIDI path needs its own solo to stay open beside another soloed path.
 #[test]
-fn a_solo_safe_midi_strip_plays_on_through_another_strips_solo() {
+fn removing_one_of_two_actual_solos_releases_only_its_midi_path() {
     let mut rig = Rig::builder()
         .duration(64)
         .midi_input()
@@ -5226,7 +5233,7 @@ fn a_solo_safe_midi_strip_plays_on_through_another_strips_solo() {
         .build();
 
     rig.set_solo(Target::Input(0), 1.0, true);
-    rig.set_solo_safe(Target::Input(1), 1.0, true);
+    rig.set_solo(Target::Input(1), 1.0, true);
 
     rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
     rig.feed_midi(1, &[(0, &[0x90, 64, 100])]);
@@ -5236,18 +5243,31 @@ fn a_solo_safe_midi_strip_plays_on_through_another_strips_solo() {
     assert_eq!(
         rig.published_midi(1),
         [(0, vec![0x90, 64, 100])],
-        "a solo safe click track was silenced by somebody else's solo"
+        "an actually soloed MIDI path was silenced"
     );
 
     rig.feed_midi(0, &[]);
     rig.feed_midi(1, &[]);
-    rig.set_solo_safe(Target::Input(1), 1.0, false);
+    rig.set_solo(Target::Input(1), 1.0, false);
     rig.cycle().expect("cycle");
 
     assert_eq!(
         rig.published_midi(1),
         [(0, vec![0x80, 64, 0])],
-        "dropping solo safe left the note sounding"
+        "removing the path's solo left the note sounding"
+    );
+    assert!(
+        rig.published_midi(0).is_empty(),
+        "the remaining solo kept its held note"
+    );
+
+    rig.feed_midi(0, &[(0, &[0x90, 67, 100])]);
+    rig.feed_midi(1, &[(0, &[0x90, 69, 100])]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published_midi(0), [(0, vec![0x90, 67, 100])]);
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "the unrelated path remains closed"
     );
 }
 
@@ -5278,7 +5298,6 @@ fn a_solo_never_lifts_a_mute_off_a_midi_strip() {
             gain: 1.0,
             mute: true,
             solo: true,
-            solo_safe: false,
         },
     );
     rig.cycle().expect("cycle");

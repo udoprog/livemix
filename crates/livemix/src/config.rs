@@ -69,7 +69,6 @@ impl Config {
             balance: 0.0,
             mute: false,
             solo: false,
-            solo_safe: false,
             meter: Insertion::PostFaderEffects,
             analyze: false,
             desktop: true,
@@ -109,7 +108,6 @@ impl Config {
             balance: 0.0,
             mute: false,
             solo: false,
-            solo_safe: false,
             analyze: false,
             meter: Insertion::PostFaderEffects,
             monitor: false,
@@ -142,7 +140,6 @@ impl Config {
                 balance: 0.0,
                 mute: false,
                 solo: false,
-                solo_safe: false,
                 analyze: false,
                 meter: Insertion::PostFaderEffects,
                 monitor: false,
@@ -163,7 +160,6 @@ impl Config {
                     balance: 0.0,
                     mute: false,
                     solo: false,
-                    solo_safe: false,
                     analyze: false,
                     meter: Insertion::PostFaderEffects,
                     insertion: Insertion::PostFaderEffects,
@@ -248,7 +244,6 @@ pub(crate) struct Port {
     pub(crate) balance: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
-    pub(crate) solo_safe: bool,
     pub(crate) analyze: bool,
     pub(crate) meter: Insertion,
     pub(crate) monitor: bool,
@@ -365,11 +360,6 @@ impl Port {
                     self.solo = solo;
                 }
             }
-            ConfigField::SoloSafe => {
-                if let Some(solo_safe) = value.as_bool() {
-                    self.solo_safe = solo_safe;
-                }
-            }
             ConfigField::Balance => {
                 if let Some(balance) = value.as_f64() {
                     self.balance = api::clamp_balance(balance as f32);
@@ -410,7 +400,6 @@ impl Port {
                 gain: self.gain,
                 mute: self.mute,
                 solo: self.solo,
-                solo_safe: self.solo_safe,
             },
             self.trim,
             self.polarity,
@@ -442,7 +431,6 @@ pub(crate) struct Dca {
     pub(crate) gain: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
-    pub(crate) solo_safe: bool,
     pub(crate) desktop: bool,
     pub(crate) width: u32,
     pub(crate) layout: Option<Value>,
@@ -498,11 +486,6 @@ impl Dca {
                     self.solo = solo;
                 }
             }
-            ConfigField::SoloSafe => {
-                if let Some(solo_safe) = value.as_bool() {
-                    self.solo_safe = solo_safe;
-                }
-            }
             _ => {}
         }
     }
@@ -518,7 +501,6 @@ impl Dca {
                 gain: self.gain,
                 mute: self.mute,
                 solo: self.solo,
-                solo_safe: self.solo_safe,
             },
             self.targets.clone(),
         );
@@ -538,7 +520,6 @@ pub(crate) struct BusInput {
     pub(crate) balance: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
-    pub(crate) solo_safe: bool,
     pub(crate) analyze: bool,
     pub(crate) meter: Insertion,
     pub(crate) insertion: Insertion,
@@ -555,7 +536,6 @@ impl Default for BusInput {
             balance: 0.0,
             mute: false,
             solo: false,
-            solo_safe: false,
             analyze: false,
             meter: Insertion::Unknown,
             insertion: Insertion::Unknown,
@@ -597,11 +577,6 @@ impl BusInput {
                     self.solo = solo;
                 }
             }
-            ConfigField::SoloSafe => {
-                if let Some(solo_safe) = value.as_bool() {
-                    self.solo_safe = solo_safe;
-                }
-            }
             ConfigField::Analyze => {
                 if let Some(analyze) = value.as_bool() {
                     self.analyze = analyze;
@@ -636,7 +611,6 @@ impl BusInput {
                 gain: self.gain,
                 mute: self.mute,
                 solo: self.solo,
-                solo_safe: self.solo_safe,
             },
             self.balance,
             self.analyze,
@@ -674,7 +648,6 @@ pub(crate) struct Bus {
     pub(crate) balance: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
-    pub(crate) solo_safe: bool,
     pub(crate) meter: Insertion,
     pub(crate) analyze: bool,
     pub(crate) desktop: bool,
@@ -744,11 +717,6 @@ impl Bus {
                     self.solo = solo;
                 }
             }
-            ConfigField::SoloSafe => {
-                if let Some(solo_safe) = value.as_bool() {
-                    self.solo_safe = solo_safe;
-                }
-            }
             ConfigField::Balance => {
                 if let Some(balance) = value.as_f64() {
                     self.balance = api::clamp_balance(balance as f32);
@@ -781,7 +749,6 @@ impl Bus {
                 gain: self.gain,
                 mute: self.mute,
                 solo: self.solo,
-                solo_safe: self.solo_safe,
             },
             self.balance,
             self.meter,

@@ -48,10 +48,9 @@ const ADD_MIDI: &str = "[data-test='add-signal-midi']";
 const BUS_STRIPS: &str = "strip[data-target-type='bus']";
 const MIDI_BUS: &str = "strip[data-target-type='bus'][data-signal='midi']";
 
-/// The tap point and the solo lock in the config window. The tap is the same
+/// The tap point in the config window. The tap is the same
 /// setting the strip's own menu carries, so it is read the same way there.
 const CONFIG_METER: &str = "[data-test='config-meter']";
-const CONFIG_SOLO_SAFE: &str = "[data-test='config-solo-safe']";
 
 /// **A bus of notes keeps every control it cannot use, and greys them.**
 ///
@@ -66,9 +65,8 @@ const CONFIG_SOLO_SAFE: &str = "[data-test='config-solo-safe']";
 /// other way - a band for a signal that is not there says something false.
 ///
 /// **The strip's menu and its config window are two doors to the same tap**, so
-/// they are greyed on the same reading. The solo lock and the desktop switch
-/// stay live in there: a solo answers the event pass as well as the audio one,
-/// and what the desktop is offered is a preference set while the bus is quiet
+/// they are greyed on the same reading. The desktop switch stays live in there:
+/// what the desktop is offered is a preference set while the bus is quiet
 /// and honoured when a route arrives.
 #[tracing::instrument(skip_all)]
 pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
@@ -135,7 +133,10 @@ pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
         .wait_count(&format!("{CONFIG_METER}:disabled"), 1)
         .await?;
 
-    for live in [CONFIG_SOLO_SAFE, CONFIG_DESKTOP] {
+    driver
+        .wait_count("[data-test='config-solo-safe']", 0)
+        .await?;
+    for live in [CONFIG_DESKTOP] {
         driver.wait_count(live, 1).await?;
         driver
             .wait_count(&format!("{live}[aria-disabled='true']"), 0)

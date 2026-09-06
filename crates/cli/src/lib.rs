@@ -180,6 +180,14 @@ mod tests {
     use super::websocket_url;
 
     #[test]
+    fn solo_is_a_cli_switch_but_solo_safe_is_not() {
+        use clap::Parser;
+
+        assert!(super::Args::try_parse_from(["livemixctl", "set", "main", "--solo"]).is_ok());
+        assert!(super::Args::try_parse_from(["livemixctl", "set", "main", "--solo-safe"]).is_err());
+    }
+
+    #[test]
     fn every_way_of_writing_an_address_reaches_the_socket() {
         for written in [
             "localhost:8140",

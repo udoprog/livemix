@@ -34,8 +34,7 @@ block.mute {
     @include block-variant($mute-color, $hover: true);
 }
 
-block.solo,
-block.solo-safe {
+block.solo {
     @include block-variant($solo-color, $hover: true);
 }
 

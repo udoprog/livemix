@@ -1394,7 +1394,6 @@ pub struct State {
     pub(crate) gain: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
-    pub(crate) solo_safe: bool,
 }
 
 impl Default for State {
@@ -1405,14 +1404,12 @@ impl Default for State {
             gain: 1.0,
             mute: false,
             solo: false,
-            solo_safe: false,
         }
     }
 }
 
 const MUTE_BIT: u64 = 1 << 32;
 const SOLO_BIT: u64 = 1 << 33;
-const SOLO_SAFE_BIT: u64 = 1 << 34;
 
 /// A lock-free mirror of a [`State`].
 #[derive(Debug)]
@@ -1431,10 +1428,6 @@ impl AtomicState {
 
         if state.solo {
             bits |= SOLO_BIT;
-        }
-
-        if state.solo_safe {
-            bits |= SOLO_SAFE_BIT;
         }
 
         bits
@@ -1463,7 +1456,6 @@ impl AtomicState {
             gain: f32::from_bits(bits as u32),
             mute: bits & MUTE_BIT != 0,
             solo: bits & SOLO_BIT != 0,
-            solo_safe: bits & SOLO_SAFE_BIT != 0,
         }
     }
 }
@@ -3132,7 +3124,6 @@ mod tests {
         assert_eq!(got.gain.to_bits(), state.gain.to_bits());
         assert_eq!(got.mute, state.mute);
         assert_eq!(got.solo, state.solo);
-        assert_eq!(got.solo_safe, state.solo_safe);
 
         let cell = AtomicState::shared(State::default());
         cell.store(state);
@@ -3140,21 +3131,17 @@ mod tests {
         assert_eq!(got.gain.to_bits(), state.gain.to_bits());
         assert_eq!(got.mute, state.mute);
         assert_eq!(got.solo, state.solo);
-        assert_eq!(got.solo_safe, state.solo_safe);
     }
 
     #[test]
     fn atomic_state_round_trips_all_flag_combinations() {
         for mute in [false, true] {
             for solo in [false, true] {
-                for solo_safe in [false, true] {
-                    assert_round_trip(State {
-                        gain: 0.5,
-                        mute,
-                        solo,
-                        solo_safe,
-                    });
-                }
+                assert_round_trip(State {
+                    gain: 0.5,
+                    mute,
+                    solo,
+                });
             }
         }
     }
@@ -3181,7 +3168,6 @@ mod tests {
             gain: 0.75,
             mute: true,
             solo: true,
-            solo_safe: true,
         };
 
         assert_eq!(

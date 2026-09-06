@@ -13,7 +13,7 @@ use crate::stored::is_default;
 
 /// A stored surface read at a version this build does not know reads as no
 /// surface at all rather than as a half-read one; see [`SurfaceConfigs::decode`].
-const SURFACE_VERSION: u32 = 1;
+const SURFACE_VERSION: u32 = 2;
 
 /// How many columns a surface has until somebody says otherwise.
 pub(crate) const DEFAULT_COLUMNS: usize = 8;
@@ -624,7 +624,10 @@ mod tests {
 
     use api::ValueExt;
 
-    use super::{Cell, DEFAULT_COLUMNS, DEFAULT_ROWS, SurfaceConfig, SurfaceConfigs, SurfaceId};
+    use super::{
+        Cell, DEFAULT_COLUMNS, DEFAULT_ROWS, StoredSurface, SurfaceConfig, SurfaceConfigs,
+        SurfaceId,
+    };
     use crate::components::{ControlAddress, StripControl, Widget};
     use api::ControlStrip;
 
@@ -741,7 +744,7 @@ mod tests {
             .and_then(|value| value.to_json())
             .expect("encodes");
 
-        assert_eq!(payload, r#"{"version":1}"#);
+        assert_eq!(payload, r#"{"version":2}"#);
     }
 
     /// A control this build cannot name takes its own cell and nothing else; a
@@ -750,7 +753,7 @@ mod tests {
     #[test]
     fn an_unreadable_cell_is_dropped_but_an_unknown_widget_is_not() {
         let payload = r#"{
-            "version": 1,
+            "version": 2,
             "cells": [
                 { "address": "in:1/gain" },
                 { "address": "nonesuch:9/gain" },
@@ -774,6 +777,20 @@ mod tests {
         assert_eq!(SurfaceConfigs::decode(&stored(r#"{"version":99}"#)), None);
         assert_eq!(SurfaceConfigs::decode(&stored(r#""not a surface""#)), None);
         assert!(api::value_from_json("not json").is_none());
+    }
+
+    #[test]
+    fn surfaces_from_before_solo_safe_removal_are_dropped_whole() {
+        let config = SurfaceConfig::default().with_control(gain(1));
+        let configs = SurfaceConfigs::default().with(id(), config);
+        let value = configs.encode(id()).expect("encodes");
+        assert_eq!(SurfaceConfigs::decode(&value), Some(configs.get(id())));
+        let mut payload: StoredSurface = value.decode().expect("stored surface");
+        payload.version = 1;
+        assert_eq!(
+            SurfaceConfigs::decode(&api::value_of(&payload).unwrap()),
+            None
+        );
     }
 
     /// Controls land one after another across the grid, and one already on the

@@ -70,12 +70,6 @@ solo
 - **Auto**, the default, picks cue where anything is marked as a monitor, and in
   place otherwise.
 
-**Solo safe** is the one part of this that belongs to a single strip rather than
-the whole desk. It exempts that strip from an in-place solo, and puts it in the
-cue whenever anything is soloed - useful for something like a reverb return,
-since a channel heard without its reverb is not what that channel actually
-sounds like.
-
 ## Listening in at different points
 
 Every strip can be metered and analyzed at one of four points along its signal

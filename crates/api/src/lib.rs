@@ -223,12 +223,6 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    pub type SetSoloSafe;
-    impl Endpoint for SetSoloSafe {
-        impl Request for SetSoloSafeRequest;
-        type Response<'de> = Empty;
-    }
-
     pub type SetPortAnalyze;
     impl Endpoint for SetPortAnalyze {
         impl Request for SetPortAnalyzeRequest;
@@ -5401,7 +5395,6 @@ mod tests {
                     balance: 0.0,
                     mute: false,
                     solo: false,
-                    solo_safe: false,
                     analyze: false,
                     meter: Insertion::default(),
                     monitor: false,

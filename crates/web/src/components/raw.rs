@@ -573,12 +573,6 @@ impl Raw {
                     self.fader(target, fader, field, &value);
                 }
             }
-            ConfigField::SoloSafe => {
-                if let Some(safe) = value.and_then(|v| v.as_bool()) {
-                    self.global
-                        .set_solo_safe(api::ControlTarget::Port { id }, safe);
-                }
-            }
             ConfigField::Balance => {
                 if let Some(balance) = value.and_then(|v| v.as_f64()) {
                     self.global
@@ -640,12 +634,6 @@ impl Raw {
                     self.fader(target, fader, field, &value);
                 }
             }
-            ConfigField::SoloSafe => {
-                if let Some(safe) = value.and_then(|v| v.as_bool()) {
-                    self.global
-                        .set_solo_safe(api::ControlTarget::Bus { id }, safe);
-                }
-            }
             ConfigField::Balance => {
                 if let Some(balance) = value.and_then(|v| v.as_f64()) {
                     self.global
@@ -697,12 +685,6 @@ impl Raw {
                     self.fader(target, fader, field, &value);
                 }
             }
-            ConfigField::SoloSafe => {
-                if let Some(safe) = value.and_then(|v| v.as_bool()) {
-                    self.global
-                        .set_solo_safe(api::ControlTarget::Dca { id }, safe);
-                }
-            }
             _ => return false,
         }
 
@@ -738,12 +720,6 @@ impl Raw {
 
                     drop(buses);
                     self.fader(target, fader, field, &value);
-                }
-            }
-            ConfigField::SoloSafe => {
-                if let Some(safe) = value.and_then(|v| v.as_bool()) {
-                    self.global
-                        .set_solo_safe(api::ControlTarget::BusInput { bus, port }, safe);
                 }
             }
             ConfigField::Balance => {

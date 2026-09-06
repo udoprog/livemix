@@ -269,8 +269,6 @@ pub enum StripControl {
     Mute,
     #[musli(Text, name = "solo")]
     Solo,
-    #[musli(Text, name = "safe")]
-    SoloSafe,
     #[musli(Text, name = "trim")]
     Trim,
     #[musli(Text, name = "balance")]
@@ -291,11 +289,10 @@ impl StripControl {
     /// **Every control a strip can carry that needs nothing else said about
     /// it**, in the order a list offers them: what a hand reaches for first,
     /// then the rest.
-    pub const ALL: [StripControl; 9] = [
+    pub const ALL: [StripControl; 8] = [
         StripControl::Gain,
         StripControl::Mute,
         StripControl::Solo,
-        StripControl::SoloSafe,
         StripControl::Trim,
         StripControl::Balance,
         StripControl::Analyze,
@@ -310,7 +307,6 @@ impl fmt::Display for StripControl {
             StripControl::Gain => f.write_str("gain"),
             StripControl::Mute => f.write_str("mute"),
             StripControl::Solo => f.write_str("solo"),
-            StripControl::SoloSafe => f.write_str("solo-safe"),
             StripControl::Trim => f.write_str("trim"),
             StripControl::Balance => f.write_str("balance"),
             StripControl::Polarity { channel } => write!(f, "polarity:{channel}"),
@@ -333,7 +329,6 @@ impl FromStr for StripControl {
             "gain" => StripControl::Gain,
             "mute" => StripControl::Mute,
             "solo" => StripControl::Solo,
-            "solo-safe" => StripControl::SoloSafe,
             "trim" => StripControl::Trim,
             "balance" => StripControl::Balance,
             "analyze" => StripControl::Analyze,
@@ -815,6 +810,20 @@ fn host_from(input: &str) -> Result<ChainHost, ParseControlError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn solo_safe_has_no_control_address_or_wire_variant() {
+        for strip in ["in:1", "out:1", "bus:1", "dca:1", "send:1:2"] {
+            assert!(
+                format!("{strip}/solo-safe")
+                    .parse::<ControlAddress>()
+                    .is_err()
+            );
+        }
+        assert!("solo-safe".parse::<StripControl>().is_err());
+        assert!(musli::json::from_str::<StripControl>(r#""safe""#).is_err());
+        assert!(musli::json::from_str::<StripControl>(r#""solo-safe""#).is_err());
+    }
+
     /// **Every address round-trips through its text.** That text is what a
     /// stored surface cell holds and what the DOM carries, so one that did not
     /// come back is an arrangement silently losing controls on load.
@@ -1033,7 +1042,7 @@ mod tests {
             ("in:7/gain", "in:"),
             ("out:7/mute", "out:"),
             ("bus:3/solo", "bus:"),
-            ("dca:4/solo-safe", "dca:"),
+            ("dca:4/solo", "dca:"),
             ("send:3:9/balance", "send:"),
             ("in:7/polarity:1", "in:"),
             ("track:4/arm", "track:"),
@@ -1046,7 +1055,7 @@ mod tests {
         }
 
         for (text, tail) in [
-            ("dca:4/solo-safe", "/solo-safe"),
+            ("dca:4/solo", "/solo"),
             ("send:3:9/balance", "/balance"),
             ("in:7/polarity:1", "/polarity:1"),
         ] {

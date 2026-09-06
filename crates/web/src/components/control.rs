@@ -294,7 +294,6 @@ impl ControlAddressExt for ControlAddress {
                 StripControl::Tap => Widget::Button,
                 StripControl::Mute
                 | StripControl::Solo
-                | StripControl::SoloSafe
                 | StripControl::Polarity { .. }
                 | StripControl::Analyze
                 | StripControl::Record
@@ -716,7 +715,6 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 StripControl::Gain => fader_reading(port.fader, name),
                 StripControl::Mute => switch(port.fader.mute, name),
                 StripControl::Solo => switch(port.fader.solo, name),
-                StripControl::SoloSafe => switch(port.solo_safe, name),
                 StripControl::Analyze => switch(port.analyze, name),
                 StripControl::Record => switch(port.record, name),
                 StripControl::Tap => tap_reading(target, port.meter, name),
@@ -750,7 +748,6 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 StripControl::Gain => fader_reading(send.fader, name),
                 StripControl::Mute => switch(send.fader.mute, name),
                 StripControl::Solo => switch(send.fader.solo, name),
-                StripControl::SoloSafe => switch(send.solo_safe, name),
                 StripControl::Analyze => switch(send.analyze, name),
                 StripControl::Tap => tap_reading(target, send.meter, name),
                 StripControl::Balance if bus.kind.is_stereo() => {
@@ -775,7 +772,6 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 StripControl::Gain => fader_reading(bus.fader, name),
                 StripControl::Mute => switch(bus.fader.mute, name),
                 StripControl::Solo => switch(bus.fader.solo, name),
-                StripControl::SoloSafe => switch(bus.solo_safe, name),
                 StripControl::Analyze => switch(bus.analyze, name),
                 StripControl::Record => switch(bus.record, name),
                 StripControl::Tap => tap_reading(target, bus.meter, name),
@@ -799,7 +795,6 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 StripControl::Gain => fader_reading(dca.fader, name),
                 StripControl::Mute => switch(dca.fader.mute, name),
                 StripControl::Solo => switch(dca.fader.solo, name),
-                StripControl::SoloSafe => switch(dca.solo_safe, name),
                 _ => return None,
             };
 
@@ -852,11 +847,6 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
             };
 
             global.update_state(control_target, fader.gain, fader.mute, position != 0);
-        }
-        StripControl::SoloSafe => {
-            if let Some(control_target) = control_target {
-                global.set_solo_safe(control_target, position != 0);
-            }
         }
         StripControl::Trim => {
             if let StripTarget::Port(_, id) = target {
@@ -1008,7 +998,6 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
         ),
         StripControl::Mute => (Some("strip-mute-label"), "strip-mute", "control-mute-hint"),
         StripControl::Solo => (Some("strip-solo-label"), "strip-solo", "control-solo-hint"),
-        StripControl::SoloSafe => (None, "config-solo-safe", "config-solo-safe-hint"),
         StripControl::Trim => (Some("strip-trim-label"), "control-trim", "strip-trim"),
         StripControl::Balance => (
             Some("strip-balance-label"),
@@ -1115,11 +1104,6 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
             title,
             body: html! { {l10n.text("strip-solo-label")} },
         },
-        StripControl::SoloSafe => glyph(
-            "solo-safe",
-            title,
-            if look.on { "lock-closed" } else { "lock-open" },
-        ),
         StripControl::Analyze => glyph("analyze", title, "chart-bar"),
         StripControl::Record => glyph("record", title, "record-circle"),
         StripControl::Monitor => glyph(
@@ -1701,7 +1685,6 @@ mod tests {
             StripControl::Gain,
             StripControl::Mute,
             StripControl::Solo,
-            StripControl::SoloSafe,
             StripControl::Trim,
             StripControl::Balance,
             StripControl::Polarity { channel: 0 },

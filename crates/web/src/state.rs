@@ -192,7 +192,6 @@ pub(crate) struct Bus {
     pub(crate) meter: Insertion,
     pub(crate) balance: f32,
     pub(crate) fader: Fader,
-    pub(crate) solo_safe: bool,
     pub(crate) record: bool,
     pub(crate) desktop: bool,
     pub(crate) midi: MidiMeter,
@@ -253,7 +252,6 @@ pub(crate) struct Dca {
     pub(crate) style: Style,
     pub(crate) targets: BTreeSet<DcaTarget>,
     pub(crate) fader: Fader,
-    pub(crate) solo_safe: bool,
     pub(crate) desktop: bool,
     pub(crate) width: u32,
     pub(crate) layout: Option<StripLayoutConfig>,
@@ -525,7 +523,6 @@ pub(crate) struct Port {
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) monitor: bool,
-    pub(crate) solo_safe: bool,
     pub(crate) record: bool,
     pub(crate) fader: Fader,
     pub(crate) desktop: bool,
@@ -626,7 +623,6 @@ pub(crate) struct Fader {
 pub(crate) struct BusInput {
     pub(crate) enabled: bool,
     pub(crate) fader: Fader,
-    pub(crate) solo_safe: bool,
     pub(crate) balance: f32,
     pub(crate) analyze: bool,
     pub(crate) meter: Insertion,
@@ -4222,62 +4218,6 @@ impl Global {
         );
     }
 
-    /// Exempt a strip from an in-place solo, or stop exempting it.
-    pub(crate) fn set_solo_safe(&self, target: ControlTarget, solo_safe: bool) {
-        match target {
-            ControlTarget::Port { id } => {
-                let changed = self
-                    .ports()
-                    .borrow_mut()
-                    .get_mut(&id)
-                    .is_some_and(|port| set(&mut port.solo_safe, Some(solo_safe)));
-
-                if changed {
-                    self.port_changed(Change::One(id));
-                }
-            }
-            ControlTarget::Bus { id } => {
-                let changed = self
-                    .buses()
-                    .borrow_mut()
-                    .get_mut(&id)
-                    .is_some_and(|bus| set(&mut bus.solo_safe, Some(solo_safe)));
-
-                if changed {
-                    self.bus_changed(Change::One(id));
-                }
-            }
-            ControlTarget::BusInput { bus, port } => {
-                let changed = self
-                    .buses()
-                    .borrow_mut()
-                    .get_mut(&bus)
-                    .and_then(|bus| bus.inputs.get_mut(&port))
-                    .is_some_and(|input| set(&mut input.solo_safe, Some(solo_safe)));
-
-                if changed {
-                    self.bus_changed(Change::One(bus));
-                }
-            }
-            ControlTarget::Dca { id } => {
-                let changed = self
-                    .dcas()
-                    .borrow_mut()
-                    .get_mut(&id)
-                    .is_some_and(|dca| set(&mut dca.solo_safe, Some(solo_safe)));
-
-                if changed {
-                    self.dca_changed(Change::One(id));
-                }
-            }
-        }
-
-        self.send(
-            Message::UpdatingMix,
-            api::SetSoloSafeRequest { target, solo_safe },
-        );
-    }
-
     /// Move a port by a signed number of places within its own group.
     #[inline]
     pub(crate) fn reorder_port(&self, direction: Direction, port_id: PortId, delta: i32) {
@@ -5316,7 +5256,6 @@ mod tests {
                 polarity: Polarity::default(),
                 balance: 0.0,
                 monitor: false,
-                solo_safe: false,
                 record: false,
                 desktop: false,
                 device: false,
@@ -5363,7 +5302,6 @@ mod tests {
                     style: Default::default(),
                     targets: Default::default(),
                     fader: Fader::default(),
-                    solo_safe: false,
                     desktop: false,
                     width: api::STRIP_UNITS,
                     layout: None,

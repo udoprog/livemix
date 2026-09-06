@@ -1879,7 +1879,6 @@ pub(crate) fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<
         ConfigField::Gain => Value::f64(f64::from(p.state.gain)),
         ConfigField::Mute => Value::i64(i64::from(p.state.mute)),
         ConfigField::Solo => Value::i64(i64::from(p.state.solo)),
-        ConfigField::SoloSafe => Value::i64(i64::from(p.state.solo_safe)),
         ConfigField::Balance => Value::f64(f64::from(p.balance)),
         ConfigField::Analyze => Value::i64(i64::from(p.analyze)),
         ConfigField::Meter => Value::i64(p.meter_insertion.to_stored()),
@@ -1897,7 +1896,6 @@ pub(crate) fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<Va
         ConfigField::Gain => Value::f64(f64::from(b.state.gain)),
         ConfigField::Mute => Value::i64(i64::from(b.state.mute)),
         ConfigField::Solo => Value::i64(i64::from(b.state.solo)),
-        ConfigField::SoloSafe => Value::i64(i64::from(b.state.solo_safe)),
         ConfigField::Balance => Value::f64(f64::from(b.balance)),
         ConfigField::Analyze => Value::i64(i64::from(b.analyze)),
         ConfigField::Meter => Value::i64(b.meter_insertion.to_stored()),
@@ -1912,7 +1910,6 @@ pub(crate) fn dca_value(d: &crate::shared::Dca, field: ConfigField) -> Option<Va
         ConfigField::Gain => Value::f64(f64::from(d.state.gain)),
         ConfigField::Mute => Value::i64(i64::from(d.state.mute)),
         ConfigField::Solo => Value::i64(i64::from(d.state.solo)),
-        ConfigField::SoloSafe => Value::i64(i64::from(d.state.solo_safe)),
         field => d.config(field)?,
     })
 }
@@ -2115,7 +2112,6 @@ pub(crate) fn send_value(bi: &crate::shared::BusInput, field: ConfigField) -> Op
         ConfigField::Gain => Value::f64(f64::from(bi.state.gain)),
         ConfigField::Mute => Value::i64(i64::from(bi.state.mute)),
         ConfigField::Solo => Value::i64(i64::from(bi.state.solo)),
-        ConfigField::SoloSafe => Value::i64(i64::from(bi.state.solo_safe)),
         ConfigField::Balance => Value::f64(f64::from(bi.balance)),
         ConfigField::Analyze => Value::i64(i64::from(bi.analyze)),
         ConfigField::Meter => Value::i64(bi.meter_insertion.to_stored()),
@@ -2306,7 +2302,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
             balance: 0.0,
             mute: false,
             solo: false,
-            solo_safe: false,
             analyze: false,
             meter: Insertion::Unknown,
             monitor: false,
@@ -2415,7 +2410,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 balance: 0.0,
                 mute: false,
                 solo: false,
-                solo_safe: false,
                 meter: Insertion::Unknown,
                 analyze: false,
                 desktop: false,
@@ -2502,7 +2496,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 gain: 1.0,
                 mute: false,
                 solo: false,
-                solo_safe: false,
                 desktop: false,
                 width: api::STRIP_UNITS,
                 layout: None,
@@ -4108,6 +4101,66 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn removing_solo_safe_drops_obsolete_settings_and_control_setups() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+        drop(Db::open(&path)?);
+
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute(
+                r#"
+                DELETE FROM migrations WHERE id = '2026-09-06-01-remove-solo-safe.sql';
+                INSERT INTO ports (id, direction) VALUES (1, 0);
+                INSERT INTO buses (id) VALUES (2);
+                INSERT INTO dcas (id) VALUES (3);
+                INSERT INTO bus_input_links (bus_id, from_port) VALUES (2, 1);
+                INSERT INTO port_config VALUES (1, 'solo-safe', '1'), (1, 'solo', '1');
+                INSERT INTO bus_config VALUES (2, 'solo-safe', '1'), (2, 'solo', '1');
+                INSERT INTO dca_config VALUES (3, 'solo-safe', '1'), (3, 'solo', '1');
+                INSERT INTO bus_input_link_config VALUES
+                    (2, 1, 'solo-safe', '1'), (2, 1, 'solo', '1');
+                INSERT INTO config VALUES
+                    ('midi-binding[0x1]', '{"version":4}'),
+                    ('midi-binding[0x2]', '{"version":5}'),
+                    ('midi-binding[0x3]', '{}');
+                INSERT INTO session_config VALUES
+                    (0, 'surface[0x1]', '{"version":1}'),
+                    (0, 'surface[0x2]', '{"version":2}'),
+                    (0, 'surface[0x3]', '{}');
+            "#,
+            )?;
+        }
+
+        drop(Db::open(&path)?);
+        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        for table in [
+            "port_config",
+            "bus_config",
+            "dca_config",
+            "bus_input_link_config",
+        ] {
+            let mut q = c.prepare(format!("SELECT key FROM {table} ORDER BY key"))?;
+            assert_eq!(q.next::<String>()?.as_deref(), Some("solo"), "{table}");
+            assert_eq!(q.next::<String>()?, None, "{table}");
+        }
+
+        for (table, prefix) in [("config", "midi-binding"), ("session_config", "surface")] {
+            let mut q = c.prepare(format!(
+                "SELECT key FROM {table} WHERE key LIKE '{prefix}[%' ORDER BY key"
+            ))?;
+            assert_eq!(q.next::<String>()?, Some(format!("{prefix}[0x2]")));
+            assert_eq!(q.next::<String>()?, None);
+        }
+
+        let mut q = c.prepare("SELECT value FROM config WHERE key = 'solo'")?;
+        assert_eq!(q.next::<String>()?.as_deref(), Some(r#"{"version":1}"#));
+        drop(q);
+        do_migrations(&c)?;
+        Ok(())
+    }
+
     /// An empty database is built by the base schema alone.
     #[tokio::test]
     async fn an_empty_database_takes_only_the_base_schema() -> Result<()> {
@@ -4120,7 +4173,7 @@ mod tests {
         let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
 
         for (table, columns) in [
-            ("ports", 3),
+            ("ports", 2),
             ("buses", 2),
             ("dcas", 1),
             ("port_plugins", 3),
@@ -4332,7 +4385,7 @@ mod tests {
         assert_eq!(p.balance, 0.0);
         assert_eq!(p.gain, 1.0);
         assert_eq!(p.order, 0);
-        assert!(!p.mute && !p.solo && !p.solo_safe && !p.analyze && !p.monitor);
+        assert!(!p.mute && !p.solo && !p.analyze && !p.monitor);
 
         assert_eq!(config.buses[&BusId::new(1)].kind, Kind::Unknown);
         assert_eq!(config.buses[&BusId::new(1)].gain, 1.0);
@@ -4396,7 +4449,6 @@ mod tests {
                     ),
                     port_config(42, ConfigField::Balance, Value::f64(-0.5)),
                     port_config(42, ConfigField::Mute, Value::i64(1)),
-                    port_config(42, ConfigField::SoloSafe, Value::i64(1)),
                     port_config(42, ConfigField::Analyze, Value::i64(1)),
                     port_config(
                         42,
@@ -4424,7 +4476,6 @@ mod tests {
         assert!(p.polarity.inverted(1));
         assert!(p.mute);
         assert!(!p.solo);
-        assert!(p.solo_safe);
         assert!(p.analyze);
         assert_eq!(p.meter, Insertion::PreFader);
         assert!((p.gain - 0.5).abs() < f32::EPSILON);
@@ -4754,7 +4805,6 @@ mod tests {
                     test_bus(1),
                     bus_config(1, ConfigField::Gain, Value::f64(0.25)),
                     bus_config(1, ConfigField::Mute, Value::i64(1)),
-                    bus_config(1, ConfigField::SoloSafe, Value::i64(1)),
                     bus_config(
                         1,
                         ConfigField::Meter,
@@ -4771,7 +4821,6 @@ mod tests {
         assert!((bus.gain - 0.25).abs() < f32::EPSILON);
         assert!(bus.mute);
         assert!(!bus.solo);
-        assert!(bus.solo_safe);
         assert_eq!(bus.meter, Insertion::PreFader);
         assert!(bus.analyze);
         Ok(())

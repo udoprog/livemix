@@ -63,7 +63,6 @@ pub(crate) struct Dynamics {
     pending_cue: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
-    pub(crate) solo_safe: bool,
     pub(crate) control: Option<Arc<AtomicState>>,
     pub(crate) dcas: Vec<Arc<AtomicState>>,
 }
@@ -75,7 +74,6 @@ struct Folded {
     cue: f32,
     mute: bool,
     solo: bool,
-    solo_safe: bool,
 }
 
 impl Dynamics {
@@ -86,8 +84,7 @@ impl Dynamics {
     }
 
     /// This strip's own state, folded together with every DCA riding it: the
-    /// gain to head for, and whether it counts as muted, as soloed, and as solo
-    /// safe.
+    /// gain to head for, and whether it counts as muted or soloed.
     #[inline]
     fn fold(&self, state: State) -> Folded {
         let mut folded = Folded {
@@ -95,7 +92,6 @@ impl Dynamics {
             cue: state.gain,
             mute: state.mute,
             solo: state.solo,
-            solo_safe: state.solo_safe,
         };
 
         for dca in &self.dcas {
@@ -104,7 +100,6 @@ impl Dynamics {
             folded.cue *= d.gain;
             folded.mute |= d.mute;
             folded.solo |= d.solo;
-            folded.solo_safe |= d.solo_safe;
         }
 
         folded
@@ -123,13 +118,12 @@ impl Dynamics {
         self.pending_cue = folded.cue;
         self.mute = folded.mute;
         self.solo = folded.solo;
-        self.solo_safe = folded.solo_safe;
     }
 
     /// Whether this strip feeds the solo cue.
     #[inline]
     pub(crate) fn cued(&self) -> bool {
-        self.solo || self.solo_safe
+        self.solo
     }
 
     /// Advance the smoothers by the wall-clock time of a single process cycle,
@@ -197,7 +191,6 @@ impl Dynamics {
         self.pending_cue = folded.cue;
         self.mute = folded.mute;
         self.solo = folded.solo;
-        self.solo_safe = folded.solo_safe;
     }
 }
 

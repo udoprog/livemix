@@ -1202,17 +1202,6 @@ impl Rig {
         attach_direct(&mut self.mixer, from, slot, port, channels);
     }
 
-    /// Exempt a strip from an in-place solo, and put it in the cue whenever
-    /// anything is soloed.
-    pub fn set_solo_safe(&mut self, target: Target, gain: f32, solo_safe: bool) {
-        let c = self.controls(target);
-        c.state.store(State {
-            gain,
-            solo_safe,
-            ..State::default()
-        });
-    }
-
     /// Solo one source feeding a bus, which has no [`Target`] of its own: it is
     /// addressed by the bus it feeds and the slot it arrives on.
     pub fn set_send_solo(&mut self, bus: usize, input: usize, gain: f32, solo: bool) {

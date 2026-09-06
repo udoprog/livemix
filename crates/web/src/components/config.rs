@@ -1,6 +1,6 @@
 use api::{
-    BusId, Color, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction, Insertion,
-    Kind, MidiProtocol, NodeId, PortId, Style,
+    BusId, Color, ConfigField, ControllerId, DcaId, DcaTarget, Direction, Insertion, Kind,
+    MidiProtocol, NodeId, PortId, Style,
 };
 
 use web_sys::HtmlInputElement;
@@ -46,18 +46,6 @@ impl ConfigTarget {
             | ConfigTarget::Node(..) => None,
         }
     }
-
-    /// The same target, as the thing that carries a fader.
-    #[inline]
-    fn control_target(self) -> Option<ControlTarget> {
-        Some(match self {
-            ConfigTarget::Port(id) => ControlTarget::Port { id },
-            ConfigTarget::BusInput(bus, port) => ControlTarget::BusInput { bus, port },
-            ConfigTarget::Bus(id) => ControlTarget::Bus { id },
-            ConfigTarget::Dca(id) => ControlTarget::Dca { id },
-            ConfigTarget::Controller(..) | ConfigTarget::Node(..) => return None,
-        })
-    }
 }
 
 pub(crate) enum Msg {
@@ -75,7 +63,6 @@ pub(crate) enum Msg {
     SetTextColor(Color),
     SetStyle(Style),
     SetMonitor(bool),
-    SetSoloSafe(bool),
     SetDesktop(bool),
     SetDevice(bool),
     SetMidi(api::MidiMeter),
@@ -270,13 +257,6 @@ impl Component for Config {
             Msg::SetMonitor(monitor) => {
                 if let ConfigTarget::Port(port_id) = ctx.props().target {
                     self.global.set_port_monitor(port_id, monitor);
-                }
-
-                false
-            }
-            Msg::SetSoloSafe(solo_safe) => {
-                if let Some(target) = ctx.props().target.control_target() {
-                    self.global.set_solo_safe(target, solo_safe);
                 }
 
                 false
@@ -777,29 +757,6 @@ impl Component for Config {
             }
         });
 
-        let solo_safe_field = self.solo_safe(ctx).map(|solo_safe| {
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::SetSoloSafe(!solo_safe));
-
-            self.setting(
-                "config-solo-safe",
-                self.l10n.text("config-solo-safe-hint"),
-                html! {
-                    <Toggle
-                        active={solo_safe}
-                        pressed={solo_safe}
-                        test="config-solo-safe"
-                        {onclick}
-                    >
-                        <icon name={if solo_safe { "lock-closed" } else { "lock-open" }} />
-                        <span>{self.l10n.text(if solo_safe { "config-solo-safe-on" } else { "config-solo-safe-off" })}</span>
-                    </Toggle>
-                },
-                ctx.link().callback(|()| Msg::SetSoloSafe(false)),
-            )
-        });
-
         let desktop_field = self.desktop(ctx).map(|desktop| {
             let onclick = ctx
                 .link()
@@ -983,7 +940,6 @@ impl Component for Config {
                 {meter_field}
                 {trim_field}
                 {insertion_field}
-                {solo_safe_field}
                 {desktop_field}
                 {device_field}
                 {midi_field}
@@ -1212,25 +1168,6 @@ impl Config {
             | ConfigTarget::BusInput(..)
             | ConfigTarget::Controller(..)
             | ConfigTarget::Node(..) => None,
-        }
-    }
-
-    /// Whether this strip stays up under somebody else's solo.
-    fn solo_safe(&self, ctx: &Context<Self>) -> Option<bool> {
-        match ctx.props().target {
-            ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.solo_safe),
-            ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.solo_safe),
-            ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.solo_safe),
-            ConfigTarget::BusInput(bus, port) => Some(
-                self.global
-                    .buses()
-                    .borrow()
-                    .get(&bus)?
-                    .inputs
-                    .get(&port)?
-                    .solo_safe,
-            ),
-            ConfigTarget::Controller(..) | ConfigTarget::Node(..) => None,
         }
     }
 
