@@ -360,6 +360,9 @@ Solo only routes and sums the selected source taps. The tap chooses whether
 fader and effects are included; the receiving output's chain is not applied
 again to that sum. Normal output signals, including monitor outputs, remain
 available as solo sources without feeding the listening mix back into itself.
+The user removed the “Solo ignores mute” override: hear the actual selected tap,
+including the real fader/mute result after the fader. An alternate post-effects
+unmuted signal would require changing or rerunning the processing chain.
 The implementation below is the current code, not that completed redesign.
 Do not resume the parked path-gating drafts. Solo-safe was removed by
 the user's decision on 2026-09-06: no strip exempts itself from this selection.
