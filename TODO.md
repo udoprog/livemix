@@ -746,22 +746,6 @@ a defect** and is the first thing to rule out on anything that looks cramped.
 None of these is work. Each is a question that has to be answered before the
 work under it means anything.
 
-- **Should every channel carry MIDI if it is given it?** The user asked for
-  this 2026-09-06, after finding the virtual instrument would attach to nothing.
-  **The offers are not missing** - a MIDI input crosses a MIDI bus and a MIDI
-  output, and `keyboard::the_instrument_crosses_a_midi_bus_and_a_midi_output`
-  pins it. What the user hit is the signal rule: `Crossing::of` voids
-  `from.signal != to.signal` as `routing-void-signal` and the server refuses to
-  store one, so on a desk whose buses and outputs are all audio the whole row is
-  greyed. Making it true is a real change with four parts, none of them built:
-  relax the void in `Crossing::of`; relax the storage guards behind
-  `set_bus_input_channels` and `set_port_output_channels`; give `Bus` an events
-  accumulator beside its audio one so it stops being one kind or the other
-  across `mix_buses`/`merge_buses`; and settle output ports, whose PipeWire
-  format is negotiated one way from `format_dsp(p.signal)` in `bridge.rs` and
-  whose publish path forks on `carries_events`. **The user's to settle**, and
-  the answer decides whether a bus is a signal path or a MIDI one.
-
 - **A MIDI lane's tap point is decorative.** Nothing stands between two points of
   a MIDI strip — trim, polarity, balance and the fader are all arithmetic on
   samples — so `capture_events` and `play_events` ignore the `Insertion` and
