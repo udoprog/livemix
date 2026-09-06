@@ -3922,12 +3922,20 @@ round, and both look like the feature was never written:
   intercepted. Give the glyph a height of its own and `aspect-ratio` turns it
   into a width, which is what `.menu-glyph` already does.
 
-**One direction is gated.** `crates/web/src/classes.rs` asserts that every class
+**Both directions are gated.** `crates/web/src/classes.rs` asserts that every class
 the markup writes statically has a rule, a generated name, or an allowance entry
 carrying a written reason behind it, so a class name that never lands anywhere
 goes red in `cargo test -p web`. It is built the way `l10n.rs`'s key audit
 already was, and it reads `then_some` as well as whole string literals, which is
 how nearly every conditional class in this tree is written.
+
+The reverse check also requires class context. A tooltip saying “click to cycle”
+once kept an unwritten `.cycle` rule alive because every quoted word counted.
+Local bindings now follow token groups and lexical scope, including tuple
+positions: a tooltip beside a class must not become a class itself, and an
+unrelated function's `class` variable is not the one a view renders. Literal
+writers, referenced class methods, generated names and test selectors remain
+separate evidence.
 
 **Writing it as a scanner corrected the hand audit, and the two traps are worth
 knowing before anybody writes another SCSS reader.** A parent has to keep its
@@ -3947,9 +3955,9 @@ selector**, which is why `transfer-level` was deleted as dead and then put back
 once `dynamics.rs`'s own selector was found reading it. Ask whether a test reads
 it, not only whether a rule styles it.
 
-What is still ungated is everything above: a rule that matches nothing, a
-`:has()` reaching through a portal, and any class built at runtime by `format!`,
-all of which are invisible to a scanner reading literals.
+The scan still cannot prove that a selector matches the live DOM, including a
+`:has()` reaching through a portal. It recognizes simple generated class
+templates, not arbitrary runtime construction. Those cases need DOM assertions.
 
 ### "Patchbay" in `_matrix.scss` does not mean dead
 

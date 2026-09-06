@@ -22,8 +22,8 @@ backlog. Current batches (each agent works in its own worktree):
   Keep these as separate commits with regression coverage.
   Note undo based on actual changes and deterministic
   failure coverage is drafted but awaiting the partial-batch policy below.
-- **channel_surface — priority 2:** close the class-audit prose loophole,
-  then finish the three scoped styling consolidations below. Use separate
+- **channel_surface — priority 2:** finish the three scoped styling
+  consolidations below. Use separate
   commits and regression coverage; preserve appearance for consolidations.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
@@ -116,10 +116,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
 - [ ] **Bound long-name columns.** The raw data table's auto key column starves
   values (`raw-page.png`); a one-strip group's `.group-title` truncates
   “Buses” despite adjacent space.
-- [ ] **Close the class-audit prose loophole.** `mentioned()` treats any quoted
-  word as a class use; tooltip “click to cycle” keeps unwritten `.cycle` alive.
-  Check `.midi-filter` and `.card` too. Require class context, not a token
-  appearing in arbitrary user-facing text.
 - [ ] **Fix horizontal scrolling in a 320px plugin panel.** This subsumes the
   duplicate clipped expander `∞:1` reports; inspect `expander-gate.png` and
   `expander-ratio.png`.
