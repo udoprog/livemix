@@ -294,6 +294,13 @@ layout, no meter, no analyzer, no chain — the audio thread sees it only as an
 `DcaTarget` for ports and buses, and a `ControlTarget` like any fader. **This is
 the only way faders are ganged**; control groups are gone.
 
+A DCA's available controls derive from the union of its targets' published
+`Carries`, through the same `dca_carries` helper for the strip and control
+surface. Keep that as a presentation derivation rather than another backend
+publication: a DCA has no signal to discover, and every input to this union is
+already authoritative. A second stored answer would need an extra update path
+for both route changes and assignments without adding information.
+
 ### Solo
 
 `api::SoloMode` picks one of two answers, never both. Everything except solo safe
@@ -2183,6 +2190,13 @@ take would make importing or recording a prerequisite for drawing one.
 The settled divider position belongs to `TracksConfig`; only the pointer's
 in-flight position belongs to the open editor. Closing the pane or reloading
 must not discard a layout choice.
+
+A note in a shared recording is edited from the part containing its onset.
+Later parts draw a clipped continuation, not another editable note: selecting
+the tail must not delete an unseen head across a razor cut. Selection, previews,
+quantize and server validation all use that boundary. Quantize visits a recording
+note once; a stale removal refuses the gesture, and collisions preserve the
+displaced notes in history so undo restores what was actually there.
 
 What a modeless roll costs is discoverability, and that is what the velocity
 lane and the `tracks-notes-gesture-*` lines on the lane's own menu are for.

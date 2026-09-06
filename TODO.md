@@ -31,25 +31,6 @@ the lead writes this file and `AGENTS.md`, and only the lead merges to main.
 
 ## Work items
 
-### Independent audio channels and MIDI support
-
-Requested 2026-09-06: any input can receive the internal Virtual Instrument or
-hardware MIDI when its MIDI switch is on. Audio width is independently None,
-Mono or Stereo; meters and audio controls follow connected sources. Audio and
-event processing remain separate.
-
-- [ ] **lead**: shared model, persistence, integration, documentation and
-  compile checks. Builds and tests are left to the user.
-- [x] **channel_contract**: wire types, audio layout, capability helpers,
-  peer offers and mapped routing. Landed through `d0689992`; API compile check
-  passed, runtime tests remain the user's.
-- [x] **channel_backend**: provision audio plus an optional MIDI endpoint,
-  virtual-device delivery, processing and cycle regression tests. Landed
-  `d104257a`; server test compilation passed, runtime tests remain the user's.
-- [x] **channel_surface**: independent channel controls, routing endpoints,
-  frontend state and browser regressions, through `b407db38`. Web compile check
-  passed; e2e compilation awaits backend integration.
-
 **Checklists, so an unfinished one is visible at a glance.** Tick a box as it
 lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
@@ -100,20 +81,6 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   device work because `MixConfig` is a **stored** shape and narrowing it was
   outside that brief. Whoever takes it answers for views stored under the old
   shape.
-
-- [ ] **A DCA's carries is summed on the browser side, not published by the
-  desk.** `dca_carries` in `strip.rs` unions the published `carries` of a DCA's
-  targets. Every input to that union is a desk-computed fact, so nothing is
-  being guessed - but it is the one channel whose answer is not published, and a
-  `DcaUpdatedEvent` field would need a recompute fan-out whenever any target's
-  answer or assignment moved. Recorded as a decision, not an oversight.
-
-  **The consequence has been looked at and is closed.** An unassigned DCA greys
-  and draws no meter, which was checked in a browser on 2026-09-06; the strip
-  keeps its level rather than growing a note readout (`9baf55e9`), the control
-  surface answers from the same `dca_carries` rather than a constant
-  (`37a65d29`), and the greyed meter says why (`744da950`). What is left here is
-  only the publishing question.
 
 - [ ] **`./win-build.sh -c` has not run since `PortChannel` gained a field, and
   there is now unverified Windows code behind it.** The WASAPI backend is
@@ -185,7 +152,7 @@ timeline column to the pixel, or every drag is scaled wrong and a drawn note
 lands away from the pointer. Both boxes reserve a scrollbar gutter and a test
 measures it.
 
-- [ ] **channel_surface, next after note ownership**: grey the lane's tap/feed
+- [ ] **channel_surface**: grey the lane's tap/feed
   point buttons when no audio can use them, keeping the choices visible. The
   user already settled this in `AGENTS.md` under *What a strip offers follows
   what reaches it*; it is no longer an open design question. `point_button`
@@ -391,23 +358,6 @@ acting on one, and verify a `[relayed]` before you believe it.
   asked for; leaving it means a key that plays noise. The descriptor allows the
   range deliberately, which is why this is not a worker's to settle.
 
-- [ ] **channel_surface**: **One of the piano roll's four gesture faults is left: quantize
-  duplicates a note that spans a razor cut.** The other three landed
-  2026-09-06 - the head drag holds the tail (`d6c6ff51`), quantize leaves the
-  length alone (`38ea6ead`), and it reaches only the takes the pane is showing
-  (`9a673431`).
-
-  **What is left**: `cut_snippet` makes two snippets sharing one recording, and
-  the server filter in `web::snippet_notes` is `note.at < to && note.end() >=
-  request.from` - an overlap test, so a note straddling the cut is returned for
-  **both** parts. `quantize` sends one `send_edit` per part; the tail part sees
-  `note.at < offset`, so `note.at.saturating_sub(offset)` collapses to 0 and
-  `want` clamps up to the cut point. Both edits fire, the second one's removal
-  finds nothing silently and adds anyway. **One note becomes two, and undo only
-  takes back the second edit.** Left because the fix is a judgement about which
-  part owns a straddling note, and that decides the two open selection faults
-  below with it rather than being separable from them. **[relayed, verified]**
-
 - [ ] **The stranded editor is closed; what is left is that it has no browser
   test.** Fixed 2026-09-06 (`011c3dea`): `Msg::Changed` reaps `editing` with the
   other thirteen fields now, so the pane and the lanes go together. **No test**,
@@ -498,19 +448,6 @@ or opens a group for it. An entry sits here only until it has been read.
   - `InjectedDeliveries::carries_events` is a no-op where `RemoteDeliveries`'s
     is not, and `probe.rs` documents that call as what catches a mis-negotiated
     MIDI port.
-
-- **channel_surface**: **A note starting before its part's offset, and a note dragged past its part's
-  end.** **[relayed, not verified]** Two halves of the same missing clamp, both
-  from the 2026-09-06 adversarial pass. A straddling note is drawn at a negative
-  `left` and clipped by `.tracks-part { overflow: hidden }`, but every gesture
-  collapses it to the part start - **alt-sweep the first pixels of a tail take
-  and press Delete, and a note in the head take on the other side of the cut
-  disappears**; `picked_span` is also wrong by `offset - note.at`. And where
-  `draw_note` clamps into the part, `Nudge::applied` does not, so a note dragged
-  past the part end is accepted, stops being returned by `want_notes`, and
-  cannot be selected, dragged back, deleted or played - only Ctrl-Z recovers it
-  and nothing says so. **The parked item is that `draw_note`'s clamp is
-  unannounced; this is the opposite half.**
 
 - **The `data-test` contract cannot be swept by grep, and now nobody has to
   find that out again.** Run 2026-09-06, which is what the adversarial reviewer
