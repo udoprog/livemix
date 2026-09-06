@@ -117,41 +117,6 @@ where meaning lives; one idea is drawn one way in both places it appears.
   otherwise appear and vanish as routing changes, and a meter that comes and goes
   when you re-patch is worse than one you asked for.
 
-- [ ] **Solo works for MIDI** - *in flight*. Asked for outright by the user
-  2026-09-06 - *"No investigation is necessary - I WANT soloing to work for
-  MIDI"* - so it is not a question. **Solo lives entirely in the audio passes**:
-  `SoloBus`, `solo.cues()`, `solo.taps(at)` and `dynamics.cued()` run through
-  the port mixing and `BusData::mix`, and neither `BusData::merge` nor
-  `deliver_direct_events` has any notion of it. The event pass has to honour the
-  same *decision* by its own means; **the two passes stay separate**, which is
-  the user's standing instruction and not an implementation detail.
-
-  **The hazard that governs the job**: silencing a MIDI stream mid-note leaves
-  the note sounding for ever, because a note has no decay - it is on until it is
-  told otherwise. `BusData::sounding` exists for exactly this, and
-  `muting_a_midi_channel_finishes_the_notes_it_started` is the near-exact
-  precedent. The test that matters is soloing a strip while another holds notes
-  and proving the other's notes are **released rather than truncated**.
-
-  Two things the worker is to settle and record: what solo even means for notes,
-  given that a cue bus you monitor has no obvious meaning when you cannot sum
-  notes the way you sum samples; and what soloing does to a strip carrying both
-  audio and notes at once.
-
-- [ ] **A fader's gain readout takes a typed value on a double-click** - *in
-  flight*. Decided 2026-09-06 with the wrinkle accepted knowingly: a single press
-  already snaps to unity, so typing gets the double-click, even though
-  double-click means *reset* elsewhere on a slider - the fader has no reset
-  gesture of its own to clash with. The likely fault is the click that fires
-  before the double: snapping to unity and *then* opening a field would leave
-  `0.0 dB` over a fader nobody meant to move.
-
-- [ ] **Pin the reset gestures that survived** - *in flight, with the item
-  above*. Double-clicking a plugin's value number stopped resetting it on
-  2026-09-06 because the field opens there; the slider and the parameter's name
-  still reset and **nothing tests either**. The user confirmed the loss is fine;
-  the guard is what stops the next change to that row taking the last one away.
-
 - [ ] **A bus merge allocates on the audio thread.** `entry(&mut bus.notes,
   slot)` in `BusData::merge` grows the per-destination `Notes` list with
   `Vec::resize_with` inside the cycle. **`AGENTS.md` bans this outright** and the
@@ -423,20 +388,10 @@ or opens a group for it. An entry sits here only until it has been read.
 
 - **Double-clicking a plugin reading no longer resets the parameter**, because
   the first click opens the field and the field swallows the second. Double-click
-  on the slider or the row's name still resets. Deliberate as of 2026-09-06 - the
-  reading owns its own presses - but it is a behaviour change and **it has no
-  test**.
-
-- **`TransportBar::clock` hand-rolls what `ValueField` now is.** The clock was
-  the precedent the new component was built from, and could move onto it.
-  Reported 2026-09-06 rather than done, since the transport is not where that
-  work was.
-
-- **A fader's readout cannot get the typed-value treatment as it stands.** On a
-  strip, a press on the gain readout already means something - it sets unity gain
-  (`strip-gain-unity`). Opening a field there would need a different door:
-  double-click, a menu row, or Enter on the focused readout. **A design question
-  rather than a copy of the slider's work.**
+  on the slider or the row's name still resets, and both are pinned as of
+  2026-09-06 by `the_row_resets_from_its_slider_and_from_its_name`. Confirmed
+  wanted by the user; recorded because the behaviour changed, not because
+  anything is outstanding.
 
 - **A control surface does not honour `MidiMeter` at all.** `Control::look` in
   `components/control.rs` computes `midi: port.signal.is_midi()` and never reads
@@ -452,6 +407,43 @@ or opens a group for it. An entry sits here only until it has been read.
 
 - **`Config::desktop`'s doc comment is `solo_safe`'s**, copy-pasted: "Whether
   this strip is currently exempt from an in-place solo." One line.
+
+- **A bus link that is disabled hangs its notes.** `rebuild_routes` drops it from
+  `input_slots`, so `merge` never visits it again to release what it was holding.
+  The same family as the filed `remove_port` fault and the same fix: the control
+  plane hands the notes to `midi_pending`. Found 2026-09-06 while writing solo,
+  which does not widen it.
+
+- **A MIDI panic forgets direct-out trackers but not bus trackers.**
+  `deliver_direct_events` clears `direct.notes` and leaves `bus.notes` and
+  `link.notes` believing notes are sounding, so a later gate emits note-offs the
+  panic already covered. Harmless, inconsistent.
+
+- **Soloing an output port opens no path, so every event path gates** - the exact
+  mirror of it dimming every audio path in place. Existing output-solo semantics,
+  mirrored rather than reinterpreted 2026-09-06. Recorded in case the audio
+  behaviour was itself never intended.
+
+- **`gain::Db`'s `Display` prints `-∞` for any infinite value, positive
+  included** - `write!(f, "-∞")` under a bare `is_infinite()`. Unreachable from a
+  fader, so latent rather than live, but it is a sign-losing branch sitting
+  beside code that now round-trips infinities on purpose.
+
+- **The fader's typed value has no keyboard door.** `PressReadout`'s Enter and
+  Space synthesize a click, which now means unity after the settle. Opening the
+  field without a pointer is not possible. Not asked for; recorded as a gap
+  rather than a gesture somebody invented.
+
+- **A DCA row in the settings dialog stacks in a narrow form**, so the unlink
+  cross lands under the token. House behaviour for every entity table in a narrow
+  form and consistent with that dialog - but a two-cell row of a short token and
+  one icon is where the collapse buys nothing. An opt-out needs a `class` prop on
+  `EntityTable`.
+
+- **A DCA's own colour is never drawn in either DCA list.** `.dca-token` is
+  `lit($dca-color)`, a fixed theme colour, while `DcaConnect` still passes
+  `style={dca.style.port_style()}` on its rows - which only sets `--port-color`
+  and is therefore inert there. Seen 2026-09-06.
 
 - **What the first adversarial pass did not reach**, recorded 2026-09-05 so the
   next pass does not have to rediscover its own edges. The pass covered the MIDI
