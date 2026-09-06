@@ -1599,7 +1599,10 @@ impl<'a> SharedState<'a> {
             return false;
         };
 
-        self.run_all_note_work(work).await;
+        if !self.run_all_note_work(work).await {
+            self.inner.undo.lock().at = index.saturating_add(1);
+            return false;
+        }
 
         if let Some(held) = self.inner.undo.lock().steps.get_mut(index) {
             *held = back;
@@ -1636,7 +1639,10 @@ impl<'a> SharedState<'a> {
             return false;
         };
 
-        self.run_all_note_work(work).await;
+        if !self.run_all_note_work(work).await {
+            self.inner.undo.lock().at = index;
+            return false;
+        }
 
         if let Some(held) = self.inner.undo.lock().steps.get_mut(index) {
             *held = back;
@@ -1646,11 +1652,25 @@ impl<'a> SharedState<'a> {
         true
     }
 
-    /// Do the file work a step left behind, in the order it was collected.
-    async fn run_all_note_work(&self, work: Vec<NoteWork>) {
+    /// Do the file work a step left behind, in the order it was collected, and
+    /// answer whether all of it landed.
+    ///
+    /// **A step whose file work failed is a step that was not taken**, and
+    /// saying otherwise is worse than refusing: the cursor moves, the step is
+    /// replaced by its inverse, no `RecordingUpdated` goes out and every
+    /// browser still draws the old notes - and a redo then re-applies an add
+    /// the file never lost, which `Take::paired` reads as one zero-length note
+    /// plus one running to the end of the take. `run_note_work` answers `None`
+    /// for a missing recording row, a file that is not a `.lmid`, an unset
+    /// tracks directory, or any IO error, and none of those is a step.
+    async fn run_all_note_work(&self, work: Vec<NoteWork>) -> bool {
+        let mut all = true;
+
         for one in work {
-            self.run_note_work(one).await;
+            all &= self.run_note_work(one).await.is_some();
         }
+
+        all
     }
 
     /// Apply one step, and answer the step that would put *that* back. File
