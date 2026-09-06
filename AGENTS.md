@@ -3181,16 +3181,19 @@ Everything livemix draws is in the tree and needs nothing fetched.
 **Only the flags a defined language resolves to are vendored**, which is why
 there are 113 and not 271. The rule is *every ISO 3166-1 code that
 `crates/iso639/data/to-3166.csv` points a language at, plus `un`* - derived, so
-adding a language later brings its flag in on the next sync with nobody having
-to notice. Do not derive it from `Locale::ALL` or from the shipped `.ftl` files:
+adding a mapped country brings its flag in on the next sync. A regional locale
+can name a country absent from this mapping; sync does not supply that flag.
+Check additions to the shipped locale set explicitly. Do not derive the whole
+vendored set from `Locale::ALL` or from the shipped `.ftl` files:
 both name exactly one locale today, and `Country::has_flag` is generated *from*
 the vendored directory, so a one-flag set would make every future locale resolve
 to nothing and never pull its own flag in.
 
 **`Locale::flag()` answers `UN` where a flag is not vendored**, rather than
-`None`. It reads as *not this one yet* and points at `download-icons`; it is not
-a glyph for "unknown country". `l10n::tests::an_unvendored_flag_falls_back_to_the_united_nations`
-holds it under `cargo test -p web`.
+`None`. Refreshing helps only when the mapping includes that country.
+`l10n::tests::an_unvendored_flag_falls_back_to_the_united_nations` checks the
+fallback; the shipped-locale test rejects reliance on it. The 2026-09-07 review
+found the shipped `en-US` locale, mapping, asset and generated styles consistent.
 
 **Installing does not restart what is running.** A server already up keeps its
 old image, so after an install the user is running the old binary against the
@@ -4364,11 +4367,6 @@ control surface" in `ControllerId`'s own doc, in `state.rs`, in `mcu.rs`, in the
 manual's MIDI chapter. Everybody who wrote one had read the rule above and taken
 it to permit the reverse. A third error rides with them - **the mixer is neither
 one**, and was being called both; it is the mixer, the desk, or a workspace.
-
-The mirror error still stands server-side in `crates/livemix` (`audio::control`,
-`mixer/testing.rs`, `mixer/tests.rs`, `shared/control.rs`, `mixer/capture.rs`)
-and in `crates/midi/src/lib.rs`, whose first line **this file quotes verbatim in
-the crate table above** — so that one is a single change touching both.
 
 **One protocol per controller. Settled by the user, repeatedly, and closed.**
 A controller speaks one protocol and every device on it speaks that protocol;

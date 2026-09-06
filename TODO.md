@@ -16,10 +16,10 @@ backlog. Current batches (each agent works in its own worktree):
   Normal internal processing continues; other external audio stays quiet.
   External MIDI behavior still awaits an answer. Path-gating work is retired.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 2:** review the remaining controller/surface/mixer
-  terminology and locale-flag generation, in separate commits if changes are needed.
-  Note undo remains drafted and awaits the
-  partial-batch policy below.
+- **channel_contract — priority 2:** trace nested font-size containers in filters,
+  plugin editors and menu hints; remove ineffective or accidentally compounded
+  rules without changing the chosen text scale. Note undo remains drafted and
+  awaits the partial-batch policy below.
 - **channel_surface — priority 2:** inspect and fix the remaining long-name
   layout problems in the raw data table and single-strip group titles.
 
@@ -105,17 +105,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
   - Manual nested scrolling/clipping needs tracing (`help-rules.png`).
   - Inspect the remaining raw light-color treatment in `_rta.scss`; the
     EQ handles sit on an intentionally dark scrim and are not a defect.
-
-## Documentation and tooling
-
-- [ ] **Finish controller/surface/mixer vocabulary cleanup.** Inspect
-  `e2e/tests/e2e/mixer.rs`, web `mix.rs` / `mix_view.rs` / `strip.rs`,
-  and server audio control, mixer tests/capture and shared control. A renamed
-  e2e test also needs its registration changed.
-- [ ] **Check locale-country flag generation against the actual locale set.**
-  The generated set follows `iso639/data/to-3166.csv`; an unmapped country gets
-  the UN fallback. Avoid introducing a heavy `api` dependency into the
-  Trunk pre-build tool merely to fix a flag.
 
 ## Decisions and measurements before implementation
 
