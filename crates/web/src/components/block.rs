@@ -128,6 +128,11 @@ impl Block {
 
         let pressable = onclick.is_some() && !unavailable;
 
+        // A greyed block keeps its title so a pointer resting on it is told
+        // why, which means it also has to stop answering the press itself
+        // rather than leaving that to the stylesheet.
+        let onclick = onclick.filter(|_| pressable);
+
         let onkeydown = pressable.then(crate::ui::press);
 
         html! {

@@ -74,6 +74,7 @@ e2e::harness! {
         delete_bus,
         a_strip_is_offered_to_the_desktop_and_taken_back,
         only_a_port_can_stand_as_its_own_device,
+        a_bus_of_notes_keeps_the_controls_it_cannot_use,
     },
     defaults::{
         a_fresh_livemix_comes_up_as_a_desk(desk),
@@ -126,7 +127,7 @@ e2e::harness! {
         an_input_ports_sends_survive_the_lock,
         one_mixer_shows_whichever_routes_were_asked_for,
         a_route_says_where_it_is_taken_from,
-        a_midi_channel_is_made_and_drawn_without_a_fader,
+        a_midi_channel_keeps_the_controls_it_cannot_use_and_greys_them,
         a_strips_settings_are_behind_its_menu,
         a_strip_is_built_out_of_the_rows_its_layout_says,
         a_part_left_off_the_strip_is_still_in_its_menu,
@@ -438,6 +439,7 @@ e2e::harness! {
         a_meter_publishes_its_reading_to_the_page,
         a_channel_can_be_told_to_draw_a_midi_meter,
         a_channel_of_notes_reads_what_was_played_where_a_fader_reads_its_level,
+        a_channel_of_notes_stands_its_rows_where_its_neighbours_do,
     },
     midi::{
         the_mapping_window_says_when_nothing_is_mapped,

@@ -259,3 +259,57 @@ pub async fn a_channel_of_notes_reads_what_was_played_where_a_fader_reads_its_le
 
     Ok(())
 }
+
+/// The mute of every port strip, and the analyzer press under it.
+const STRIP_MUTES: &str = "strip[data-target-type='port'] [data-control$='/mute']";
+const STRIP_ANALYZE: &str = "strip[data-target-type='port'] [data-control$='/analyze']";
+
+/// **A channel of notes stands its rows where its neighbours stand theirs.**
+/// Reported by the user: the mute and solo of a MIDI strip sat 38px below the
+/// ones beside them.
+///
+/// The cause is not where it looks. The shipped layout is `Link, Taps, Chain,
+/// Switches, Fader, Analyze` and **`Chain` is the row that grows**, so a row
+/// missing *below* the switches is absorbed by the chain growing and pushes
+/// them **down**. The missing row was the analyzer, dropped from a strip that
+/// could not use it - which is exactly what greying instead of removing is
+/// for.
+#[tracing::instrument(skip_all)]
+pub async fn a_channel_of_notes_stands_its_rows_where_its_neighbours_do(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_both(driver).await?;
+
+    driver.wait_count(STRIP_MUTES, 2).await?;
+    driver.wait_count(STRIP_ANALYZE, 2).await?;
+
+    driver.snapshot("notes-strip-alignment").await?;
+
+    let mutes = driver.find_all(By::Css(STRIP_MUTES)).await?;
+
+    let audio = mutes[0].rect().await?;
+    let notes = mutes[1].rect().await?;
+
+    assert!(
+        (audio.y - notes.y).abs() < 1.0,
+        "the mute stands at {} on an audio strip and {} on one of notes",
+        audio.y,
+        notes.y
+    );
+
+    let presses = driver.find_all(By::Css(STRIP_ANALYZE)).await?;
+
+    let audio = presses[0].rect().await?;
+    let notes = presses[1].rect().await?;
+
+    assert!(
+        (audio.y - notes.y).abs() < 1.0,
+        "the analyzer press stands at {} on an audio strip and {} on one of notes",
+        audio.y,
+        notes.y
+    );
+
+    Ok(())
+}

@@ -40,6 +40,85 @@ const CONFIG_REMOVE: &str = "[data-test='config-remove']";
 const CONFIG_REMOVE_ARMED: &str = "[data-test='config-remove'][aria-pressed='true']";
 const CONFIG_REMOVE_CONFIRM: &str = "[data-test='config-remove-confirm']";
 
+/// Making a bus, and the signal offered on a right-click over the press.
+const ADD_BUS: &str = "[data-test='add-bus']";
+const ADD_MIDI: &str = "[data-test='add-signal-midi']";
+
+/// Every bus strip, and the one made to carry notes.
+const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+const MIDI_BUS: &str = "strip[data-target-type='bus'][data-signal='midi']";
+
+/// **A bus of notes keeps every control it cannot use, and greys them.**
+///
+/// A bus is the one end of the matrix that is not a wire: it takes whichever
+/// half a source gives it, so a microphone routed into a bus made for notes
+/// makes the fader, the chain and the tap point mean something. Taking them
+/// away would leave nowhere to set them from and no way to see that the bus
+/// had begun to carry samples.
+///
+/// The tap point is where the user asked the question, and this is the answer:
+/// the picker is offered and greyed rather than absent. The meters go the
+/// other way - a band for a signal that is not there says something false.
+#[tracing::instrument(skip_all)]
+pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_BUS).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(BUS_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.wait_count(MIDI_BUS, 1).await?;
+    driver.snapshot("midi-bus-strip").await?;
+
+    for greyed in [
+        "[data-control$='/analyze'].unavailable",
+        "[data-test='plugins'].unavailable",
+        "[data-control$='/gain'][aria-disabled='true']",
+    ] {
+        driver
+            .wait_count(&format!("{MIDI_BUS} {greyed}"), 1)
+            .await?;
+    }
+
+    driver
+        .wait_count(&format!("{MIDI_BUS} .meter.midi"), 1)
+        .await?;
+
+    driver
+        .wait_count(&format!("{MIDI_BUS} .meter:not(.midi)"), 0)
+        .await?;
+
+    let mutes = driver
+        .find_all(By::Css(&format!("{BUS_STRIPS} [data-control$='/mute']")))
+        .await?;
+
+    let audio = mutes[0].rect().await?;
+    let notes = mutes[1].rect().await?;
+
+    assert!(
+        (audio.y - notes.y).abs() < 1.0,
+        "the mute stands at {} on a bus of samples and {} on one of notes",
+        audio.y,
+        notes.y
+    );
+
+    driver
+        .context_press_nth(&format!("{MIDI_BUS} [data-test='strip-menu']"), 0)
+        .await?;
+
+    driver
+        .wait_count("[data-test='meter-tap']:disabled", 1)
+        .await?;
+
+    Ok(())
+}
+
 #[tracing::instrument(skip_all)]
 pub async fn rename_bus(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;

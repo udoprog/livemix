@@ -77,6 +77,11 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     pub(crate) test: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) button: Option<Callback<Face, Html>>,
+    /// Whether the answer cannot be given here. The button is drawn and says
+    /// why, rather than going away: a control that is absent one moment and
+    /// present the next is harder to find again than one that is greyed.
+    #[prop_or_default]
+    pub(crate) disabled: bool,
     /// The answer that is not on the list, for a set that is only nearly
     /// closed: a field under the answers taking any number in its range. See
     /// [`Number`].
@@ -91,6 +96,7 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Face {
     pub(crate) open: bool,
+    pub(crate) disabled: bool,
     pub(crate) onclick: Callback<MouseEvent>,
     pub(crate) anchor: NodeRef,
 }
@@ -105,7 +111,13 @@ where
 
     let onclick = {
         let open = open.clone();
-        use_callback((), move |_: MouseEvent, ()| open.set(true))
+        let disabled = props.disabled;
+
+        use_callback((), move |_: MouseEvent, ()| {
+            if !disabled {
+                open.set(true);
+            }
+        })
     };
 
     let on_close = {
@@ -132,6 +144,7 @@ where
     let button = match &props.button {
         Some(draw) => draw.emit(Face {
             open: *open,
+            disabled: props.disabled,
             onclick,
             anchor: anchor.clone(),
         }),
@@ -142,6 +155,7 @@ where
                 class="btn value-select fill"
                 aria-haspopup="menu"
                 aria-expanded={open.to_string()}
+                disabled={props.disabled}
                 data-control={props.address.map(|a| a.to_string())}
                 data-test={props.test.clone()}
                 title={props.prompt.clone()}
@@ -158,7 +172,7 @@ where
         <>
             {button}
 
-            if *open {
+            if *open && !props.disabled {
                 <ContextMenu
                     glyph={props.headed.then(|| current.and_then(|choice| choice.glyph.clone())).flatten()}
                     prompt={props.headed.then(|| props.prompt.clone())}

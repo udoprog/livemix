@@ -23,6 +23,10 @@ pub(crate) struct Props {
     pub(crate) test: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) purpose: Option<&'static str>,
+    /// Whether there is nothing here to tap. Kept and greyed rather than taken
+    /// away, since what reaches a strip changes as it is patched.
+    #[prop_or_default]
+    pub(crate) disabled: bool,
 }
 
 /// Where a signal is tapped, as the one button saying where it is tapped now.
@@ -52,6 +56,7 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
             let mut block = Block::new(purpose, purpose, prompt.clone())
                 .body(tap_glyph(current))
                 .active(face.open)
+                .unavailable(face.disabled)
                 .anchor(face.anchor)
                 .onclick(face.onclick);
 
@@ -73,6 +78,7 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
             help={props.help.clone()}
             address={props.address}
             test={props.test.clone()}
+            disabled={props.disabled}
             onchange={props.onchange.clone()}
         />
     }

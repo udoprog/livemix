@@ -462,21 +462,25 @@ pub(crate) struct Props {
 
 /// Everything a strip draws that it reads out of the model.
 ///
-/// `notes` says what the channel carries, and that is what decides what the
-/// strip can do: a fader, a chain, a trim and an analyzer are all about
-/// samples, and a channel of notes has none of them. Its mute and its solo
-/// stay, because silencing a channel and cueing one mean the same thing for
-/// notes, and so does the DCA that carries them. `audio_meter` and
-/// `midi_meter` say only which bands the meter draws, so a person can ask for
-/// a MIDI band on a channel that carries samples without changing what the
-/// channel is.
+/// `carries` says what actually reaches the channel, and that is what decides
+/// which of the strip's controls can mean anything. **What cannot is drawn and
+/// greyed rather than taken away.** A bus takes whichever half a source gives
+/// it, so a fader, a chain, a trim and an analyzer are all still there on a
+/// channel of notes, waiting for samples to reach it - and a strip that drops
+/// a row drops it out of the middle, which stands its mute and its solo out of
+/// line with its neighbours'.
+///
+/// A meter is the exception and is simply not drawn, because a band for a
+/// signal that is not there says something false rather than nothing.
+/// `audio_meter` and `midi_meter` say which bands there are, and they are a
+/// preference as well as a fact: see [`api::MidiMeter`].
 #[derive(PartialEq)]
 struct Look {
     name: String,
     style: Style,
     feeds: Option<Feeds>,
     channels: usize,
-    notes: bool,
+    carries: Carries,
     audio_meter: bool,
     midi_meter: bool,
     fader: Option<state::Fader>,
@@ -558,26 +562,25 @@ impl Look {
                 let ports = global.ports().borrow();
                 let port = ports.get(&port_id)?;
 
-                let notes = port.signal.is_midi();
+                let carries = Carries::of(port.signal);
 
                 Look {
                     name: port.name.clone(),
                     style: port.style,
                     feeds: None,
                     channels: port.kind.channels(),
-                    notes,
-                    audio_meter: !notes,
-                    midi_meter: port.midi.draws(Carries::of(port.signal)),
+                    carries,
+                    audio_meter: carries.audio,
+                    midi_meter: port.midi.draws(carries),
                     fader: Some(port.fader),
-                    analyze: !notes && port.analyze,
-                    meter: (!notes).then_some(port.meter),
+                    analyze: port.analyze,
+                    meter: Some(port.meter),
                     meter_effects: true,
-                    trim: (!notes && matches!(direction, Direction::Input)).then_some(port.trim),
-                    polarity: (!notes && matches!(direction, Direction::Input))
-                        .then_some(port.polarity),
+                    trim: matches!(direction, Direction::Input).then_some(port.trim),
+                    polarity: matches!(direction, Direction::Input).then_some(port.polarity),
                     source: None,
                     balance: port.kind.is_stereo().then_some(port.balance),
-                    record: (!notes).then_some(port.record),
+                    record: Some(port.record),
                     width: port.width,
                     layout: layout_of(port.layout.as_ref(), templates),
                     receives: Some(matches!(direction, Direction::Output)),
@@ -608,6 +611,8 @@ impl Look {
                     Flow::Sends => (bus.name.clone(), bus.style, bus.width),
                 };
 
+                let source_carries = Carries::of(from.signal);
+
                 Look {
                     name,
                     style,
@@ -616,9 +621,9 @@ impl Look {
                         into: bus.name.clone(),
                     }),
                     channels: from.kind.channels(),
-                    notes: from.signal.is_midi(),
-                    audio_meter: !from.signal.is_midi(),
-                    midi_meter: from.midi.draws(Carries::of(from.signal)),
+                    carries: source_carries,
+                    audio_meter: source_carries.audio,
+                    midi_meter: from.midi.draws(source_carries),
                     fader: Some(state.fader),
                     analyze: state.analyze,
                     meter: Some(state.meter),
@@ -651,8 +656,8 @@ impl Look {
                     style: bus.style,
                     feeds: None,
                     channels: bus.kind.channels(),
-                    notes: bus.signal.is_midi(),
-                    audio_meter: !bus.signal.is_midi(),
+                    carries: bus.carries,
+                    audio_meter: bus.carries.audio,
                     midi_meter: bus.midi.draws(bus.carries),
                     fader: Some(bus.fader),
                     analyze: bus.analyze,
@@ -686,7 +691,7 @@ impl Look {
                     style: dca.style,
                     feeds: None,
                     channels: 1,
-                    notes: false,
+                    carries: Carries::of(Signal::Audio),
                     audio_meter: true,
                     midi_meter: false,
                     fader: Some(dca.fader),
@@ -740,8 +745,8 @@ impl Look {
                     style,
                     feeds: None,
                     channels,
-                    notes: bus.signal.is_midi(),
-                    audio_meter: !bus.signal.is_midi(),
+                    carries: bus.carries,
+                    audio_meter: bus.carries.audio,
                     midi_meter: bus.midi.draws(bus.carries),
                     fader: Some(fader),
                     analyze: false,
@@ -779,14 +784,16 @@ impl Look {
                     Flow::Receives => from,
                 };
 
+                let far_carries = Carries::of(far.signal);
+
                 Look {
                     name: far.name.clone(),
                     style: far.style,
                     feeds: None,
                     channels: far.kind.channels(),
-                    notes: far.signal.is_midi(),
-                    audio_meter: !far.signal.is_midi(),
-                    midi_meter: far.midi.draws(Carries::of(far.signal)),
+                    carries: far_carries,
+                    audio_meter: far_carries.audio,
+                    midi_meter: far.midi.draws(far_carries),
                     fader: Some(far.fader),
                     analyze: false,
                     meter: None,
@@ -1782,6 +1789,26 @@ impl Component for Strip {
         let target = ctx.props().target;
         let signal = target.signal();
 
+        // What reaches the strip decides which of its controls can mean
+        // anything. The ones that cannot are drawn and greyed, and say so when
+        // a pointer rests on them, so a strip keeps its shape while what is
+        // routed to it changes.
+        let audio = look.carries.audio;
+        let notes_only = look.carries.events && !audio;
+        let no_audio = self.l10n.text("strip-no-audio");
+
+        let tap_prompt = if audio {
+            self.l10n.text("strip-meter-tap-title")
+        } else {
+            no_audio.clone()
+        };
+
+        let source_prompt = if audio {
+            self.l10n.text("strip-source-tap-title")
+        } else {
+            no_audio.clone()
+        };
+
         let presses = &self.presses;
 
         let link_row = look.linked.map(|linked| {
@@ -1979,22 +2006,25 @@ impl Component for Strip {
             .render()
         });
 
-        let plugins = target.host().filter(|_| !look.notes).map(|_| {
+        let plugins = target.host().map(|_| {
             let count = look.enabled_plugins;
 
-            Block::new(
-                "plugins",
-                "plugins",
-                self.l10n.msg("strip-fx", &args([("count", count)])),
-            )
-            .body(html! {
-                <>
-                    <span>{"FX"}</span>
-                    <span class="plugin-count">{count}</span>
-                </>
-            })
-            .pressed(look.plugins_open)
-            .onclick(presses.plugins.clone())
+            let title = if audio {
+                AttrValue::from(self.l10n.msg("strip-fx", &args([("count", count)])))
+            } else {
+                no_audio.clone()
+            };
+
+            Block::new("plugins", "plugins", title)
+                .body(html! {
+                    <>
+                        <span>{"FX"}</span>
+                        <span class="plugin-count">{count}</span>
+                    </>
+                })
+                .pressed(look.plugins_open && audio)
+                .unavailable(!audio)
+                .onclick(presses.plugins.clone())
         });
 
         let switches = look.fader.map(|fader| {
@@ -2026,9 +2056,16 @@ impl Component for Strip {
         });
 
         let record = look.record.map(|record| {
-            Block::new("record", "record", self.l10n.text("strip-record"))
+            let title = if audio {
+                self.l10n.text("strip-record")
+            } else {
+                no_audio.clone()
+            };
+
+            Block::new("record", "record", title)
                 .icon("record-circle")
-                .pressed(record)
+                .pressed(record && audio)
+                .unavailable(!audio)
                 .address(
                     ControlAddress::Strip {
                         strip: target.strip(),
@@ -2040,9 +2077,17 @@ impl Component for Strip {
         });
 
         let analyze = {
-            let block = Block::new("analyze", "analyze", self.l10n.text("strip-analyze"))
+            let live = signal && audio;
+
+            let title = if audio {
+                self.l10n.text("strip-analyze")
+            } else {
+                no_audio.clone()
+            };
+
+            let block = Block::new("analyze", "analyze", title)
                 .icon("chart-bar")
-                .pressed(look.analyze && signal)
+                .pressed(look.analyze && live)
                 .address(
                     ControlAddress::Strip {
                         strip: target.strip(),
@@ -2050,9 +2095,9 @@ impl Component for Strip {
                     },
                     &self.global,
                 )
-                .unavailable(!signal);
+                .unavailable(!live);
 
-            if signal {
+            if live {
                 block.onclick(presses.analyze.clone())
             } else {
                 block
@@ -2064,8 +2109,9 @@ impl Component for Strip {
                 <TapSelect
                     current={meter}
                     effects={look.meter_effects}
-                    prompt={self.l10n.text("strip-meter-tap-title")}
+                    prompt={tap_prompt.clone()}
                     headed=false
+                    disabled={!audio}
                     address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                     test="meter-tap"
                     onchange={presses.set_meter.clone()} />
@@ -2076,8 +2122,9 @@ impl Component for Strip {
             html! {
                 <TapSelect
                     current={source}
-                    prompt={self.l10n.text("strip-source-tap-title")}
+                    prompt={source_prompt.clone()}
                     headed=false
+                    disabled={!audio}
                     test="source-tap"
                     onchange={presses.set_source.clone()} />
             }
@@ -2089,12 +2136,13 @@ impl Component for Strip {
                     <TapSelect
                         current={meter}
                         effects={look.meter_effects}
-                        prompt={self.l10n.text("strip-meter-tap-title")}
+                        prompt={tap_prompt.clone()}
                         help={self.l10n.text(if look.meter_effects {
                             "config-meter-hint-effects"
                         } else {
                             "config-meter-hint"
                         })}
+                        disabled={!audio}
                         address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                         purpose="meter-tap"
                         onchange={presses.set_meter.clone()} />
@@ -2106,19 +2154,20 @@ impl Component for Strip {
                     {meter}
                     <TapSelect
                         current={source}
-                        prompt={self.l10n.text("strip-source-tap-title")}
+                        prompt={source_prompt.clone()}
                         help={self.l10n.text("strip-source-tap-hint")}
+                        disabled={!audio}
                         purpose="source-tap"
                         onchange={presses.set_source.clone()} />
                 </block-row>
             }
         });
 
-        let chain = if let Some(host) = target.host().filter(|_| !look.notes) {
+        let chain = if let Some(host) = target.host() {
             let carried = self.carry.get();
             let lifted = carried.filter(|c| c.from == host).map(|c| c.plugin_id);
 
-            let adding = look.editing || look.plugins_open;
+            let adding = (look.editing || look.plugins_open) && audio;
 
             let slot = |plugin: &ChainSlot| {
                 let id = plugin.id;
@@ -2443,7 +2492,7 @@ impl Component for Strip {
                     min={gain::TRIM_MIN}
                     max={gain::TRIM_MAX}
                     step={10}
-                    disabled={ctx.props().disabled}
+                    disabled={ctx.props().disabled || !audio}
                     onchange={presses.trim.clone()} />
             }
         });
@@ -2458,7 +2507,7 @@ impl Component for Strip {
                     value={gain::balance_from_value(value)}
                     min={gain::BALANCE_MIN}
                     max={gain::BALANCE_MAX}
-                    disabled={ctx.props().disabled}
+                    disabled={ctx.props().disabled || !audio}
                     onchange={presses.balance.clone()} />
             }
         });
@@ -2472,48 +2521,58 @@ impl Component for Strip {
             }
         });
 
-        let polarity =
-            look.polarity
-                .into_iter()
-                .flat_map(|polarity| {
-                    let channels = look.channels;
-                    let l10n = self.l10n.clone();
-                    let link = link.clone();
+        let polarity = look
+            .polarity
+            .into_iter()
+            .flat_map(|polarity| {
+                let channels = look.channels;
+                let l10n = self.l10n.clone();
+                let link = link.clone();
+                let why = no_audio.clone();
 
-                    (0..channels).map(move |channel| {
-                        let inverted = polarity.inverted(channel);
+                (0..channels).map(move |channel| {
+                    let inverted = polarity.inverted(channel);
 
-                        let name = channel_name(channels, channel, &l10n);
+                    let name = channel_name(channels, channel, &l10n);
 
-                        let title = l10n.msg(
-                            if inverted {
-                                "strip-polarity-restore"
-                            } else {
-                                "strip-polarity-invert"
-                            },
-                            &args([("channel", &*name)]),
-                        );
+                    let title = l10n.msg(
+                        if inverted {
+                            "strip-polarity-restore"
+                        } else {
+                            "strip-polarity-invert"
+                        },
+                        &args([("channel", &*name)]),
+                    );
 
-                        Block::new("polarity", "polarity", title)
-                            .icon(if inverted {
-                                "minus-circle"
-                            } else {
-                                "ellipsis-horizontal-circle"
-                            })
-                            .pressed(inverted)
-                            .address(
-                                ControlAddress::Strip {
-                                    strip: target.strip(),
-                                    control: StripControl::Polarity { channel },
-                                },
-                                &self.global,
-                            )
-                            .onclick(link.callback(move |_: MouseEvent| {
-                                Msg::SetPolarity(channel, !inverted)
-                            }))
+                    Block::new(
+                        "polarity",
+                        "polarity",
+                        if audio {
+                            AttrValue::from(title)
+                        } else {
+                            why.clone()
+                        },
+                    )
+                    .icon(if inverted {
+                        "minus-circle"
+                    } else {
+                        "ellipsis-horizontal-circle"
                     })
+                    .pressed(inverted && audio)
+                    .unavailable(!audio)
+                    .address(
+                        ControlAddress::Strip {
+                            strip: target.strip(),
+                            control: StripControl::Polarity { channel },
+                        },
+                        &self.global,
+                    )
+                    .onclick(
+                        link.callback(move |_: MouseEvent| Msg::SetPolarity(channel, !inverted)),
+                    )
                 })
-                .collect::<Vec<_>>();
+            })
+            .collect::<Vec<_>>();
 
         let confirm = self.confirm_remove.then(|| {
             html! {
@@ -2578,7 +2637,7 @@ impl Component for Strip {
         let menu_polarity = polarity.clone();
         let menu_knobs = knobs;
 
-        let readouts = if look.notes {
+        let readouts = if !audio {
             Some(html! {
                 <column class="gap-none" data-test="readouts">
                     <MidiReadout
@@ -2632,7 +2691,7 @@ impl Component for Strip {
                     }
                 </meters>
 
-                if look.fader.is_some() && !look.notes {
+                if look.fader.is_some() {
                     <Fader
                         value={self.gain.get() as i32}
                         min={0}
@@ -2640,14 +2699,14 @@ impl Component for Strip {
                         detent={gain::UNARY as i32}
                         scale={Scale::Fader}
                         notch={NOTCH}
-                        disabled={ctx.props().disabled}
+                        disabled={ctx.props().disabled || !audio}
                         address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Gain })}
                         onchange={presses.set_gain.clone()} />
                 }
             </controls>
         };
 
-        let has_chain = target.host().filter(|_| !look.notes).is_some();
+        let has_chain = target.host().is_some();
 
         let drawn = |widget: StripWidget| -> Option<Html> {
             Some(match widget {
@@ -2676,7 +2735,6 @@ impl Component for Strip {
                         {controls.clone()}
                     </>
                 },
-                StripWidget::Analyze if look.notes => return None,
                 StripWidget::Analyze => block_row([analyze.clone()]),
             })
         };
@@ -2797,7 +2855,7 @@ impl Component for Strip {
             <strip
                 data-test="strip"
                 data-target-type={target.kind()}
-                data-signal={look.notes.then_some("midi")}
+                data-signal={notes_only.then_some("midi")}
                 data-units={look.width.to_string()}
                 style={format!("--strip-units: {};", look.width)}
                 class={classes}

@@ -593,6 +593,12 @@ strip-solo-label = S
 strip-analyze = Toggle realtime analyzer (RTA)
 strip-record = Arm this channel for recording
 strip-record-label = R
+# What every control on a strip says while no audio reaches it. They are drawn
+# and greyed rather than taken away: what a bus carries follows what is routed
+# to it, so this is a control waiting for something rather than one that will
+# never apply - and a strip that dropped these rows would stand its mute and
+# solo out of line with its neighbours'.
+strip-no-audio = Nothing is sending audio here. This control has nothing to work on until something does.
 # The heading of the section holding the meter's tap, and the button in it. One
 # key for both: the section and the menu the button opens are the same question
 # asked twice, and two spellings of it would be two things to keep in step.

@@ -3480,14 +3480,22 @@ pub async fn a_tabs_close_button_is_inset_alike_on_every_side(
     Ok(())
 }
 
-/// **A MIDI channel is made, drawn as one, and will not cross with audio.**
+/// **A MIDI channel is made, drawn as one, and keeps every control it cannot
+/// use.**
 ///
-/// It has no fader, because there are no samples to scale, and none of the
-/// controls that only mean something for samples. It keeps its mute and its
-/// solo: silencing a channel and cueing one are as meaningful for notes as for
-/// samples.
+/// The fader, the trim, the arm and the analyzer are all still there and all
+/// greyed, because what a strip offers follows what reaches it and a channel
+/// handed samples tomorrow has them ready. Two reasons for greying rather than
+/// removing: a control that is absent one moment and present the next is hard
+/// to find again, and a strip that drops a row drops it out of the middle,
+/// which stands its mute and its solo out of line with its neighbours'.
+///
+/// What is not drawn is the meter: a band for a signal that is not there says
+/// something false rather than nothing. So the audio bars go and the MIDI one
+/// stays, and the gain and peak readings give their place to a reading of what
+/// was last played.
 #[tracing::instrument(skip_all)]
-pub async fn a_midi_channel_is_made_and_drawn_without_a_fader(
+pub async fn a_midi_channel_keeps_the_controls_it_cannot_use_and_greys_them(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -3525,21 +3533,52 @@ pub async fn a_midi_channel_is_made_and_drawn_without_a_fader(
     driver.wait_count(MIDI_STRIP, 1).await?;
     driver.snapshot("midi-strip").await?;
 
-    for absent in [
-        "[data-control$='/gain']",
-        "[data-control$='/trim']",
-        "[data-control$='/record']",
-        "[data-control$='/analyze']",
-        "[data-test='position']",
+    for greyed in [
+        "[data-control$='/analyze'].unavailable",
+        "[data-test='plugins'].unavailable",
+        "[data-control$='/gain'][aria-disabled='true']",
     ] {
         driver
-            .wait_count(&format!("{MIDI_STRIP} {absent}"), 0)
+            .wait_count(&format!("{MIDI_STRIP} {greyed}"), 1)
             .await?;
     }
+
+    let why = driver
+        .find_one_by(&format!("{MIDI_STRIP} [data-control$='/analyze']"))
+        .await?
+        .attr("title")
+        .await?;
+
+    ensure!(
+        why.contains("audio"),
+        "a greyed analyze press said {why:?} rather than why it is greyed"
+    );
+
+    driver
+        .wait_count(&format!("{MIDI_STRIP} [data-test='position']"), 0)
+        .await?;
 
     driver
         .wait_count(&format!("{MIDI_STRIP} .meter.midi"), 1)
         .await?;
+
+    driver
+        .wait_count(&format!("{MIDI_STRIP} .meter:not(.midi)"), 0)
+        .await?;
+
+    // The trim, the arm and the polarity are not on the shipped arrangement of
+    // rows; they are behind the strip's own menu, and greyed there too.
+    driver
+        .context_press_nth(&format!("{MIDI_STRIP} [data-test='strip-menu']"), 0)
+        .await?;
+
+    for greyed in [
+        "[data-control$='/trim'].unavailable",
+        "[data-control$='/record'].unavailable",
+        "[data-control*='/polarity:'].unavailable",
+    ] {
+        driver.wait_count(greyed, 1).await?;
+    }
 
     driver
         .wait_count(&format!("{MIDI_STRIP} [data-control$='/mute']"), 1)
