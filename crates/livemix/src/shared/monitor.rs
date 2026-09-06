@@ -112,6 +112,14 @@ impl SharedState<'_> {
         }
     }
 
+    /// **Write down one message a watched bus carried.** A bus has no ear, so
+    /// the line has no port: what a bus merges came in over links from however
+    /// many sources, and naming one of them would be picking. The traffic
+    /// window already draws a line with no port as one that came over a link.
+    pub(crate) fn note_bus_midi(&self, bus: api::BusId, data: &[u8]) {
+        self.note_midi(MidiSubject::Bus { id: bus }, PortId::EMPTY, data);
+    }
+
     /// **Whether the desk is writing down what crosses its control ports.**
     pub(crate) fn midi_logging(&self) -> bool {
         self.config()
@@ -185,6 +193,7 @@ impl SharedState<'_> {
                         named.get(&id).cloned().unwrap_or_else(|| id.to_string())
                     }
                     MidiSubject::Port { id } => id.to_string(),
+                    MidiSubject::Bus { id } => id.to_string(),
                 };
 
                 api::MidiSource {
@@ -253,11 +262,11 @@ mod tests {
         crate::shared::midi_testing::own(state, api::MidiProtocol::Raw, Some(port), None)
     }
 
-    /// Ask the traffic window to listen to one port, which is what a press on a
-    /// strip writes.
-    fn watch(state: &crate::shared::SharedState<'_>, port: PortId) {
+    /// Ask the traffic window to listen to one channel, which is what a press
+    /// on a strip writes.
+    fn watch(state: &crate::shared::SharedState<'_>, target: api::MidiWatchTarget) {
         if let Some(payload) = api::MidiWatch.encode() {
-            state.set_config(api::MidiWatch::key(port), payload);
+            state.set_config(api::MidiWatch::key(target), payload);
         }
     }
 
@@ -313,6 +322,51 @@ mod tests {
         assert_eq!(state.value, 100, "the table is where the knob is now");
     }
 
+    /// **A bus is a source of its own, and its lines name no port.** What a bus
+    /// merged came in over links from however many sources, so there is no one
+    /// ear to name and the window draws a line without one as having come over
+    /// a link.
+    #[test]
+    fn a_bus_is_a_source_of_its_own() {
+        let shared = desk();
+        let state = shared.shared();
+        let bus = api::BusId::new(4);
+
+        state.note_bus_midi(bus, &[0x90, 60, 100]);
+
+        let answer = state.midi_monitor(0);
+
+        let [source] = &answer.sources[..] else {
+            panic!("expected one source, got {}", answer.sources.len());
+        };
+
+        assert_eq!(source.subject, MidiSubject::Bus { id: bus });
+
+        let [event] = &answer.events[..] else {
+            panic!("expected one line, got {}", answer.events.len());
+        };
+
+        assert_eq!(event.subject, MidiSubject::Bus { id: bus });
+        assert!(event.port.is_empty(), "a bus line named an ear");
+    }
+
+    /// A bus watch is stored beside a port watch and neither is read for the
+    /// other, so a desk listening to a bus opens no ear.
+    #[test]
+    fn a_bus_watch_opens_no_ear() {
+        let shared = desk();
+        let state = shared.shared();
+        let bus = api::BusId::new(4);
+        let watching = api::MidiWatchTarget::Bus { id: bus };
+
+        watch(&state, watching);
+
+        assert!(state.is_watched(watching));
+        assert_eq!(state.watched_buses(), [bus]);
+        assert!(state.watched_ports().is_empty());
+        assert!(state.control_ports().is_empty());
+    }
+
     /// **A watched port is heard, and is heard as itself.**
     #[test]
     fn a_watched_port_is_a_source_of_its_own() {
@@ -322,11 +376,13 @@ mod tests {
 
         state.on_midi_message(port, &[0xb0, 7, 64]);
         assert!(state.midi_monitor(0).sources.is_empty());
-        assert!(!state.is_watched(port));
+        let watching = api::MidiWatchTarget::Port { id: port };
 
-        watch(&state, port);
+        assert!(!state.is_watched(watching));
 
-        assert!(state.is_watched(port));
+        watch(&state, watching);
+
+        assert!(state.is_watched(watching));
         assert_eq!(state.control_ports(), [port], "the watch opens the ear");
 
         state.on_midi_message(port, &[0xb0, 7, 100]);
@@ -352,7 +408,7 @@ mod tests {
         let port = PortId::new(3);
         let controller = heard_on(&state, port);
 
-        watch(&state, port);
+        watch(&state, api::MidiWatchTarget::Port { id: port });
         state.on_midi_message(port, &[0xb0, 7, 64]);
 
         let answer = state.midi_monitor(0);

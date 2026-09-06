@@ -75,7 +75,7 @@ impl SharedState<'_> {
             read = true;
         }
 
-        if !read && self.is_watched(port) {
+        if !read && self.is_watched(api::MidiWatchTarget::Port { id: port }) {
             self.note_midi(api::MidiSubject::Port { id: port }, port, data);
         }
     }
@@ -386,23 +386,48 @@ impl SharedState<'_> {
         ports
     }
 
-    /// Every port the traffic window has been asked to listen to.
-    pub(crate) fn watched_ports(&self) -> Vec<PortId> {
+    /// Every channel the traffic window has been asked to listen to.
+    pub(crate) fn watched(&self) -> Vec<api::MidiWatchTarget> {
         self.config()
             .lock()
             .iter()
             .filter_map(|(key, value)| {
-                let port = api::MidiWatch::port_of(key)?;
-                api::MidiWatch::decode(value).map(|_| port)
+                let target = api::MidiWatch::target_of(key)?;
+                api::MidiWatch::decode(value).map(|_| target)
             })
             .collect()
     }
 
-    /// Whether the traffic window is listening to this port.
-    pub(crate) fn is_watched(&self, port: PortId) -> bool {
+    /// Every port the traffic window has been asked to listen to. Only a port
+    /// opens an ear: a bus is not something the graph delivers to, it is
+    /// something the desk merges, and what it carries is read off the event
+    /// pass rather than off a wire.
+    pub(crate) fn watched_ports(&self) -> Vec<PortId> {
+        self.watched()
+            .into_iter()
+            .filter_map(|target| match target {
+                api::MidiWatchTarget::Port { id } => Some(id),
+                api::MidiWatchTarget::Bus { .. } => None,
+            })
+            .collect()
+    }
+
+    /// And every bus.
+    pub(crate) fn watched_buses(&self) -> Vec<api::BusId> {
+        self.watched()
+            .into_iter()
+            .filter_map(|target| match target {
+                api::MidiWatchTarget::Bus { id } => Some(id),
+                api::MidiWatchTarget::Port { .. } => None,
+            })
+            .collect()
+    }
+
+    /// Whether the traffic window is listening to this channel.
+    pub(crate) fn is_watched(&self, target: api::MidiWatchTarget) -> bool {
         self.config()
             .lock()
-            .get(&api::MidiWatch::key(port))
+            .get(&api::MidiWatch::key(target))
             .and_then(api::MidiWatch::decode)
             .is_some()
     }

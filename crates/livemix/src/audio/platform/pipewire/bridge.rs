@@ -494,10 +494,13 @@ impl Bridge {
         Some(PortIndex::new(local.index() as u32))
     }
 
-    /// Make the mixer's ears match the desk's control ports.
+    /// Make the mixer's ears match the desk's control ports, and its watched
+    /// buses match what the traffic window has been asked to listen to.
     fn reconcile_ears(&mut self, client: &SharedClient, mixer: &mut Processor) {
-        let wanted = client.shared().control_ports();
-        mixer.set_ears(&wanted);
+        let shared = client.shared();
+
+        mixer.set_ears(&shared.control_ports());
+        mixer.watch_buses(&shared.watched_buses());
     }
 
     /// The slots for one side of the graph.

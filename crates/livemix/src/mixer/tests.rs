@@ -4014,6 +4014,55 @@ fn what_a_bus_merges_is_not_what_it_sums() {
     );
 }
 
+/// **A bus hands the traffic window what the event pass merged, and only where
+/// somebody is listening.**
+///
+/// The whole of the tap. What it reads is the buffer `merge_buses` filled, so
+/// the audio pass is not involved and the event pass pays nothing for a watch
+/// nobody asked for. The third drain is the part worth pinning: the buffer is
+/// one cycle's traffic and not a log, so a turn of the control loop that no
+/// cycle ran under has to say nothing rather than say the last cycle again.
+#[test]
+fn a_watched_bus_hands_over_what_it_merged() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .bus(Kind::Mono)
+        .route(0, 0)
+        .build();
+
+    let bus = rig.mixer.buses[0].id;
+
+    let drain = |rig: &mut Rig| {
+        let mut heard = Vec::new();
+
+        rig.mixer
+            .drain_bus_traffic(&mut |id, data| heard.push((id, data.to_vec())));
+
+        heard
+    };
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        drain(&mut rig).is_empty(),
+        "a bus nobody is listening to was still reported"
+    );
+
+    rig.mixer.watch_buses(&[bus]);
+
+    rig.feed_midi(0, &[(0, &[0x90, 62, 96])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(drain(&mut rig), [(bus, vec![0x90, 62, 96])]);
+
+    assert!(
+        drain(&mut rig).is_empty(),
+        "the same message was handed over twice"
+    );
+}
+
 /// **What a bus takes part in is a question about what is routed into it**, not
 /// about what kind it was made as, and each pass skips a bus with nothing of its
 /// own to do.

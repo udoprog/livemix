@@ -97,6 +97,11 @@ pub(crate) struct Processor {
     pub(crate) midi_pending: Vec<(usize, Notes)>,
     pub(crate) told: Vec<(ApiPortId, Events)>,
     pub(crate) ears: Vec<Ear>,
+    /// Which buses the traffic window is listening to. Held here rather than
+    /// asked of the desk per turn, because the drain runs once a loop and the
+    /// answer only moves when somebody presses the button; see
+    /// [`Processor::watch_buses`].
+    pub(crate) watched_buses: Vec<ApiBusId>,
     pub(crate) report_diag: bool,
     pub(crate) publish_timings: bool,
     pub(crate) window: Health,
@@ -262,6 +267,7 @@ impl Processor {
             midi_panic: false,
             midi_pending: Vec::new(),
             ears: Vec::new(),
+            watched_buses: Vec::new(),
             told: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
@@ -1220,6 +1226,50 @@ impl Processor {
             if !self.ears.iter().any(|ear| ear.port == port) {
                 self.ears.push(Ear::new(port));
             }
+        }
+    }
+
+    /// Say which buses the traffic window is listening to, the whole set at
+    /// once and for the same reason [`Processor::set_ears`] takes one.
+    #[cfg_attr(
+        not(any(unix, test, feature = "bench")),
+        allow(dead_code, reason = "only a graph merges a bus to listen to")
+    )]
+    pub(crate) fn watch_buses(&mut self, wanted: &[ApiBusId]) {
+        self.watched_buses.clear();
+        self.watched_buses.extend_from_slice(wanted);
+    }
+
+    /// **Hand over what each watched bus merged this cycle.**
+    ///
+    /// The buffer read here is the one [`Processor::merge_buses`] filled and
+    /// nothing after it touches, so a watch costs the event pass nothing at
+    /// all: no copy taken on the audio thread, no second ring, and no lock
+    /// where a lock may not be taken. The audio pass is not involved, which is
+    /// the point - what a bus carries is a MIDI propagation and is read off the
+    /// step that does it.
+    ///
+    /// Every bus is emptied, watched or not, so that a turn of the loop with no
+    /// cycle behind it reports nothing rather than reporting the last cycle
+    /// again. What that drops is a message nobody read, which is the same
+    /// bargain [`Processor::drain_ears`] strikes.
+    #[cfg_attr(
+        not(any(unix, test, feature = "bench")),
+        allow(dead_code, reason = "only a graph merges a bus to listen to")
+    )]
+    pub(crate) fn drain_bus_traffic(&mut self, sink: &mut dyn FnMut(ApiBusId, &[u8])) {
+        for bus in self.buses.iter_mut() {
+            if self.watched_buses.contains(&bus.id) {
+                for event in bus.events.iter() {
+                    if event.kind != super::notes::MIDI_1_0 {
+                        continue;
+                    }
+
+                    sink(bus.id, event.data);
+                }
+            }
+
+            bus.events.begin();
         }
     }
 

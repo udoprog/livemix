@@ -576,6 +576,12 @@ pub(crate) fn deliver_controllers(
 
         note_heard(feedback, shared, data);
     });
+
+    // A bus is only ever written down. Nothing reads one in a controller's
+    // vocabulary, so there is no mapping to move and no motor to tell.
+    mixer.drain_bus_traffic(&mut |bus, data| {
+        shared.note_bus_midi(bus, data);
+    });
 }
 
 /// What each mapping's control was last reported to its controller as.

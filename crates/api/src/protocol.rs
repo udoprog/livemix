@@ -1606,6 +1606,7 @@ pub const MIDI_EVENT_BYTES: usize = 16;
 pub enum MidiSubject {
     Controller { id: ControllerId },
     Port { id: PortId },
+    Bus { id: BusId },
 }
 
 impl MidiSubject {
@@ -1615,7 +1616,7 @@ impl MidiSubject {
     pub fn controller(self) -> Option<ControllerId> {
         match self {
             MidiSubject::Controller { id } => Some(id),
-            MidiSubject::Port { .. } => None,
+            MidiSubject::Port { .. } | MidiSubject::Bus { .. } => None,
         }
     }
 }
@@ -1626,6 +1627,7 @@ impl fmt::Display for MidiSubject {
         match self {
             MidiSubject::Controller { id } => write!(f, "controller:{id}"),
             MidiSubject::Port { id } => write!(f, "port:{id}"),
+            MidiSubject::Bus { id } => write!(f, "bus:{id}"),
         }
     }
 }
@@ -1653,6 +1655,9 @@ impl FromStr for MidiSubject {
                 id: id.parse().map_err(|_| ParseMidiSubjectError)?,
             }),
             "port" => Ok(MidiSubject::Port {
+                id: id.parse().map_err(|_| ParseMidiSubjectError)?,
+            }),
+            "bus" => Ok(MidiSubject::Bus {
                 id: id.parse().map_err(|_| ParseMidiSubjectError)?,
             }),
             _ => Err(ParseMidiSubjectError),

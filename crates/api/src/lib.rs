@@ -94,7 +94,7 @@ mod controller;
 pub use self::controller::{Controller, MidiProtocol};
 
 mod midi_watch;
-pub use self::midi_watch::MidiWatch;
+pub use self::midi_watch::{MidiWatch, MidiWatchTarget};
 
 mod fade;
 pub use self::fade::FadeShape;

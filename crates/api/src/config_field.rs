@@ -152,6 +152,7 @@ fields! {
     Height = "height",
     Tutorial = "tutorial",
     MidiWatch = "midi-watch",
+    Bus = "bus",
     Part = "part",
     Start = "start",
     Shape = "shape",
