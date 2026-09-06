@@ -88,44 +88,91 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   analyze press is drawn and disabled, and that belongs with `Carries` rather
   than here.
 
-- [ ] **The instrument becomes a virtual external source.** Designed 2026-09-06
-  and **deliberately not begun**, because the migration hazard below wants an
-  answer first and a half-converted tree is the one thing the overhaul licence
-  does not excuse.
+- [ ] **The instrument becomes a virtual external MIDI device.** Dispatched
+  2026-09-06 on `virtual-instrument-as-device`. Reported by the user, who
+  enabled the switch on a fresh build and found the instrument was **not offered
+  as a device anywhere**.
 
-  **The machinery is nearly all there.** `wanted_wires` already matches a rule
-  against `graph_nodes`/`graph_ports` and yields `(GlobalId, PortIndex)`, and
-  `upsert_graph_node`/`upsert_graph_port` are ordinary mutators. Publish a
-  synthetic node and MIDI output port for the instrument, give it a reserved
-  `GlobalId` - `is_remote` is a bit test, so it wants an `is_synthetic` sibling
-  - and partition the instrument's wire out of `wanted_wires`' output in
-  `reconcile_feeds` before the rest resolves against `engine.stream_at`, the
-  strike queue being that one's stream. About 30 lines in `feeds.rs`. Then
-  republish after `clear_graph`, since a daemon restart empties the patchbay and
-  would take the instrument with it; have `set_virtual_instrument(true)` write
-  the graph-link rule beside the port it mints; drop the `config-synthesised`
-  note. `reconcile_feeds` stays untestable, but `wanted_wires` is pure with an
+  **The user settled the shape, and it is not the one designed the day before.**
+  An input port is livemix's own routing *destination*, not a device, and
+  **every device does not have one**: a piece of hardware appears in
+  `graph_nodes`/`graph_ports` on its own, and a person makes an input channel
+  and then names what feeds it - `AddDevice` in `midi_devices.rs`, which writes
+  a `GraphLink` binding a `PortId` to a `Rule`. So **enabling publishes a
+  device and nothing else**. The earlier design, which kept minting the port and
+  wrote the rule beside it, is superseded; what follows replaces it.
+
+  Publish a synthetic node and MIDI output port under a reserved `GlobalId` -
+  `is_remote` is a bit test, so it wants an `is_synthetic` sibling - and
+  partition the instrument's wire out of `wanted_wires`' output in
+  `reconcile_feeds` before the rest resolves against `engine.stream_at`.
+  `reconcile_feeds` stays untestable, but `wanted_wires` is pure with an
   injectable index and the partition can be unit-tested there.
 
-  **The dedicated settings view does not need reversing, because there is no
-  dedicated view.** The instrument already takes the ordinary port dialog, every
-  absence in it is decided by `Config::carries_notes` rather than by
-  `synthesised`, and the *Own device* switch the MIDI arm removes before
-  `synthesised` is consulted is dead code. Only the note goes.
+  **`ConfigField::Virtual` does not survive, and neither does
+  `Port::synthesised`.** With no minted port there is nothing to flag. That also
+  deletes the default-hidden rule in `StripKey::shown_by_default` and the
+  `config-synthesised` note - which between them are the whole of why enabling
+  the switch appeared to do nothing. `synthesised` was kept as a category on the
+  grounds that a metronome or a test tone would answer yes; under this shape
+  those are synthetic *devices* too, so the category goes with it.
 
-  **`ConfigField::Virtual` stays**, for identity - it is what finds the port,
-  what the settings switch reads, and through `Port::synthesised` what keeps the
-  strip hidden by default. Its meaning narrows from *the desk synthesises what
-  arrives here* to *this is the port the instrument was made for*, with no wire
-  or storage change.
+  **Identity moves from the `PortId` to the reserved `GlobalId`.** The argument
+  for the port was that routing, recording and the traffic window key off an
+  identity that has to survive a restart. A reserved graph id answers that. What
+  is *on* becomes an ordinary stored desk setting - the shape `set_autostart`
+  uses - and that setting is what republishes the device after a restart and
+  after `clear_graph`.
 
-  **The hazard, and the reason this is not dispatched.** Under the new shape the
-  port is fed by a rule, and a desk stored before the change has none - so it
-  comes back up looking entirely correct and making no sound, which is exactly
-  the report that started this. **The lead's answer is that the load path writes
-  the rule for a port carrying the flag and no rule**, because *silence is the
-  failure to avoid* and the alternative reproduces the bug just fixed. Put to
-  the user 2026-09-06; build it that way unless they say otherwise.
+  **The strike queue's far end moves** from the desk port's index to the
+  synthetic node's MIDI output port, and the ordinary link machinery carries it
+  onward. `Sender::has_reader` re-minting stays exactly as it is.
+
+  **The migration inverts.** The old hazard was a stored port with the flag and
+  no rule coming back silent. Now there is no port to carry a flag, so a stored
+  desk keeps its flagged port **as an ordinary input port** - the person's
+  routing and strip survive - and the load path writes a link rule on it naming
+  the new device, then drops the flag. One-shot, keyed on the old flag.
+
+  **A consequence the user accepted rather than a defect**: the switch alone
+  makes no sound until the device is named on a channel. That is the hardware
+  experience, which is the point.
+
+- [ ] **An *Internal* / *External* filter, beside *Audio* and *MIDI*.** Asked
+  for by the user 2026-09-06. **Queued, not dispatched - it goes behind the
+  device work above**, which is what mints the `is_synthetic` bit the filter
+  reads and what creates the first internal device there is to filter.
+
+  The routing window already carries two runs of filters per side: what kind of
+  *thing* an end is (`RoutingKind` - devices, inputs, buses, outputs, control,
+  feedback) and what kind of *signal* a line carries (`RoutingSignal`), the
+  second being its own run because it is a different question. This is a third
+  by the same reasoning.
+
+  Four decisions, all the user's, taken 2026-09-06:
+
+  - **Internal means livemix made it** - the virtual instrument and its future
+    siblings. Another program's softsynth is External alongside a USB keyboard.
+    This rides on the bit livemix sets when it publishes the node, so it is a
+    fact rather than a guess off a port's properties.
+  - **The toggle narrows the whole side**, not only the device run: livemix's
+    own inputs, buses, outputs and control ends are Internal, so switching
+    External off leaves the desk alone.
+  - **The device picker groups rather than filters.** The drop-down in the rules
+    window keeps no toggle; it separates its entries under two headings, your
+    own devices and hardware.
+  - **Both sides show by default**, so enabling the instrument is visible at
+    once.
+
+  **One interaction to resolve before building.** Every kind in the window
+  except *Devices* is already livemix's own, so on today's desk *External off*
+  and *Devices off* mean the same thing and the new run is redundant with a
+  control that exists. What earns its place is the case the work above creates:
+  once the device run holds both a USB keyboard and the virtual instrument,
+  Internal/External is the only thing that separates them. So the toggle's real
+  work is *inside* the device run, and its effect on ports and buses is the part
+  that overlaps. Decide whether that overlap is an acceptable convenience or
+  whether the two runs should be reconciled.
 
 - [ ] **`reconcile_feeds` drops the strike queue when the port index merely
   moves**, where it could keep it and re-index. Harmless now - the next strike
@@ -134,7 +181,44 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   as the `PortIndex`, which is what tells an index that moved from a port that
   was replaced, across `bridge.rs`, `feeds.rs`, `transport.rs` and `mod.rs`.
   `reconcile_feeds` needs a real PipeWire stream and is read rather than tested
-  either way. **The reshaping above may delete it**, so it waits on that.
+  either way. **The device work above may delete it**, and that worker will say
+  so; do not dispatch this until it reports.
+
+- [ ] **What a strip greys follows what can actually produce audio.** Dispatched
+  2026-09-06 on `carries-follows-real-audio`. Reported by the user, who found
+  the fader **disabled on the virtual instrument's input strip**, and separately
+  that a strip greys nothing when nothing is connected to it.
+
+  **Both are one rule seen from its two ends, and the rule is wrong.** A port
+  and a DCA are answered from the signal they were *made* as - `Carries::of` in
+  `strip.rs`, fabricated on the surface - so every MIDI strip greys its fader,
+  trim, balance and polarity for ever, on a nominal signal rather than a fact.
+  A bus is answered from what reaches it, except that `refresh_feeds` falls back
+  to `Carries::of(bus.signal)` when nothing does, so an idle audio bus claims
+  audio and greys nothing at all.
+
+  **The user's rule, given 2026-09-06**: a channel carries audio only if
+  something upstream can actually *produce* it, and **a generator in the chain
+  is such a source** - so a channel with one and nothing routed in is live.
+
+  The chain data is already local to `refresh_feeds`: it destructures `inputs`,
+  `outputs` and `buses`, each carries `inserts`, and each `Slot` holds its
+  `kind` and whether it is enabled. What is missing is any declaration that a
+  plugin is a *source* - `GENERATOR`'s descriptor is byte-for-byte `EQ`'s - and
+  any way to tell the surface, since `PortUpdatedEvent` has no `carries` field
+  where `BusUpdatedEvent` does.
+
+  Two decisions, the user's, taken 2026-09-06 as the recommended answers:
+
+  - **The bit is static per kind.** Presence of an enabled generator in the
+    chain, never its current level or mix - reading a knob would make the
+    greying move as it turns, and turn a routing fact into a runtime value.
+  - **A brand-new channel greys its whole strip** until something feeds it.
+    That is the honest reading of the rule. Worth a visual review, not a special
+    case.
+
+  The queued synthesizer takes notes in and puts samples out, so its answer will
+  be conditional on the channel carrying events. Leave room for that shape.
 
 - [ ] **`./win-build.sh -c` has not run since `PortChannel` gained a field.**
   The WASAPI backend is `cfg(windows)` and nothing in the Linux sweep compiles
@@ -237,14 +321,45 @@ overloaded word in this tree. `PluginKind`'s variants carry
 `#[musli(Text, name = "builtin:...")]`, which makes each one **stored text** -
 so the name picked is a stored key and cannot be tidied later.
 
-### Surfaces, and typing an exact value
+### A strip layout is arranged by hand
 
-Both reported by the user 2026-09-06 and dispatched as two workers, because the
-first is about what a surface owns and the second is about one control's
-behaviour.
+- [ ] **Rows are dragged and dropped, and templates have somewhere to live.**
+  Asked for by the user 2026-09-06 and dispatched the same day on
+  `strip-layout-drag-and-templates`.
 
-- [x] **Both landed 2026-09-06** - the surface work in `df2f8317`, `ecbdd0f7`
-  and `0280f57c`, the typed value in `593faaab`.
+  `layout_editor.rs` reorders rows with a press that nudges one place at a time;
+  the user wants them dragged. **The convention to follow is the surface's own** -
+  `mix_view.rs` already drags strips with a `Drag`, a `Landing`, and the
+  in-flight drag held in the model rather than read back out of the DOM.
+
+  The second half is a gap rather than a change. `StripTemplate`,
+  `StripTemplates` and the `TemplateView` context all exist and are stored
+  through `app.rs`, and `TemplateView::name_of` already has a word for a
+  template nobody has named - but **nothing lists them**, so one can be made and
+  used and then not found, renamed or deleted. The worker confirms that before
+  building, in case a list exists somewhere unlooked-at.
+
+### A piano roll editor under the tracks list
+
+- [ ] **Double-clicking a MIDI track opens an editor below the list.** Asked for
+  by the user 2026-09-06. **Not dispatched** - four workers were already out
+  when it arrived.
+
+  **Much less new work than it reads as.** `piano_roll.rs` is 593 lines and
+  already draws a take's notes as elements rather than one path, precisely so
+  they can be pointed at: `Grab` covers `Body`, `Head`, `Tail` and `Velocity`,
+  so dragging, resizing from either end and dragging a velocity all work
+  already, and `Nudge` holds a drag as one number changing rather than a list
+  rebuilt per pointer event. The velocity lane already exists and is already
+  drawn under the roll. What it lacks is a *place*: it is drawn inside a take's
+  own row in `tracks/takes.rs`, at whatever height that row has.
+
+  So the work is promoting it into an editor pane - opened by a double-click on
+  a MIDI track, standing below the tracks list, keys down the left and
+  velocities across the bottom - rather than building a roll.
+
+  **Quantize does not exist anywhere in the tree** and is the one genuinely new
+  gesture in the request.
 
 ### Two windows the user reported on 2026-09-06
 
@@ -441,7 +556,10 @@ or opens a group for it. An entry sits here only until it has been read.
   reads *before* finding a thing does not have it. The same shape as the piano
   roll's gap, which `49d60709` closed: a section where the reader already is,
   rather than a page of its own. `60-midi.md` is where an instrument that feeds
-  the desk belongs.
+  the desk belongs - and **wait for the device work**, because what the manual
+  has to describe changes from a switch that makes a channel appear to a switch
+  that offers a device you then connect, which is the same sentence `60-midi.md`
+  already writes about hardware.
 
 - **Three orphaned doc comments in `routing.rs`** — above `struct Effect`,
   `fn head_icon` and `fn filters` — each a truncated paragraph stranded above
@@ -549,13 +667,16 @@ or opens a group for it. An entry sits here only until it has been read.
   audio to draw an audio meter. Left alone 2026-09-06 as the one meter setting
   that plausibly applies; recorded so it is a decision rather than an oversight.
 
-- **DCAs are still offered on the virtual instrument's dialog.** A DCA is a
-  fader, meaningless for notes - but a DCA also carries mute, and a MIDI strip
-  does draw a mute. Flagged 2026-09-06 rather than decided.
+- **DCAs are offered on a MIDI strip's dialog.** A DCA is a fader, meaningless
+  for notes - but a DCA also carries mute, and a MIDI strip does draw a mute.
+  Flagged 2026-09-06 rather than decided. Written then as *the virtual
+  instrument's dialog*; the instrument has no dialog of its own once it becomes
+  a device, but the question stands for every MIDI strip and always did.
 
-- **Whether a lane can record from a MIDI port at all was never verified**, and
-  arming the instrument from its strip now needs the strip shown first. Cheap to
-  check and nobody has.
+- **Whether a lane can record from a MIDI port at all was never verified.**
+  Cheap to check and nobody has. The clause that used to follow this - that
+  arming the instrument from its strip needs the strip shown first - goes with
+  the default-hidden rule the device work deletes.
 
 - **The controller/surface confusion still stands in three places**, all left
   2026-09-06 because another worker held the file and a comment-only sweep of it
@@ -845,9 +966,28 @@ work under it means anything.
   runtime (multi-thread changed nothing), and the isolation change `d8686c5e` (a
   full run with it in passed all three).
 
-  **DECIDED 2026-08-31: report it upstream, and do not bound the suite.** The
-  workaround would hide the fault. **The report is drafted at
-  `~/projects/repos/musli/musli-web-bug.md`** and is the user's to send.
+  **FIXED UPSTREAM, and livemix already has the fix.** Diagnosed from the
+  musli-web source 2026-09-06: `Select::poll` polls a `close_sleep`, and an
+  elapsed tokio `Sleep` is `Ready` on every later poll - so once the close
+  deadline passed, `Select` handed back `Output::Close` unconditionally and
+  `Server::run` spun queueing close frames it could never drain. That is exactly
+  the one-core signature above and exactly the two functions every stack capture
+  named. Upstream `9200731d5`, *Fix busy loop when the websocket close deadline
+  elapses*, routes wind-downs through `begin_closing` so the deadline is re-armed
+  and tears the connection down when one elapses while already closing. It is an
+  ancestor of the `Release musli-web 0.4.8` commit, and livemix moved from
+  `0.0.144` to `0.4.8` in `114c0bf1` - which is why the last sighting predates
+  the fix arriving here rather than surviving it.
+
+  **No upstream report is owed.** The item said one was drafted at
+  `~/projects/repos/musli/musli-web-bug.md`; **no such file was ever written** -
+  nothing in that repository's history creates it and the checkout is clean.
+  Nothing was lost, since what a report would have said is this item.
+
+  **Dispatched 2026-09-06 on `cli-suite-comes-back`** to verify it empirically
+  and lift the exclusion below. Prune this whole item when that lands - or keep
+  it and rewrite it, if the suite still hangs, because a hang that survives this
+  fix is a new finding.
 
   **Seen again 2026-09-02, and it has a cost the item did not name: the lead
   cannot sweep while workers are working.** A `cargo test --workspace` run with
@@ -864,8 +1004,10 @@ work under it means anything.
   when the tree is quiet. Say so in the report rather than pretending the sweep
   was clean: excluding a crate because it hangs is a gap in the verification, not
   a tidy result.
-- **Report the PipeWire control-mixer defect upstream.** Drafted at
-  `~/projects/repos/musli/pipewire-control-mixer-bug.md`. In one line:
+- **Report the PipeWire control-mixer defect upstream.** **Not drafted** - this
+  item said it was written at
+  `~/projects/repos/musli/pipewire-control-mixer-bug.md` and it never was;
+  checked 2026-09-06. Everything a report needs is here. In one line:
   `spa/plugins/control/mixer.c` skips a sequence it cannot read a control out of,
   and skips it *before* writing `NEED_DATA` - so an empty sequence is consumed
   and never acknowledged, the producer's buffer is not recycled, and a small pool
