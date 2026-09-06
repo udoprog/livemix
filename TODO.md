@@ -133,6 +133,36 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   3 dB above its threshold - they are pinning the defect and want re-pinning,
   not deleting.
 
+### Surfaces, and typing an exact value
+
+Both reported by the user 2026-09-06 and dispatched as two workers, because the
+first is about what a surface owns and the second is about one control's
+behaviour.
+
+- [ ] **A surface is never a "controller", and decides for itself how a control
+  is drawn** - *in flight*. The vocabulary first: a *controller* is a physical
+  MIDI device and a *surface* is what livemix draws, and `control-add-to-new =
+  Add to a new controller` is one instance of the confusion rather than the
+  list. Then the fault, **found before dispatch**: `Msg::SetWidget` in
+  `control_menu.rs` does `for id in self.view.holding(address)` and writes the
+  chosen widget into **every** surface holding that control, reading the current
+  one back from `holders.first()` arbitrarily. The per-cell storage is already
+  right - a widget lives on a `Cell` of a `SurfaceView` - so **the model does not
+  change**; what is wrong is the fan-out, and the open question is what a
+  right-click even means when it is made away from a surface, which is the case
+  the user says makes no sense. Also: a range should be drawable as a slider, and
+  `Widget` has no slider today.
+
+- [ ] **A slider's readout takes a typed value** - *in flight*. Click the
+  number, get a field, set an exact value; an invalid one shows an indicator;
+  abandoning restores what was there. The parsing has to be the inverse of
+  `param::format_value`, since a person types back what they just read, units and
+  all. `NumberField` is the house pattern for this and is to be reused or
+  explicitly found wanting. **The trap**: an open `<input>` has to hold the
+  keyboard, or typing a number drives the transport - `ui/keys.rs`'s
+  `holds_keyboard` already answers for `INPUT`, so it is to be checked rather
+  than assumed.
+
 ### Two windows the user reported on 2026-09-06
 
 - [x] **The Rules window.** Landed 2026-09-06 (`0ff20815`, `bff0daa0`).
