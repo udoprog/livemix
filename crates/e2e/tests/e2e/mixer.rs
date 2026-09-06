@@ -935,6 +935,90 @@ pub async fn a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses(
     Ok(())
 }
 
+/// **A channel of notes is connected to a DCA like any other.** A DCA is a
+/// shared fader, which is nothing to a channel with no fader, but it carries a
+/// shared mute and a shared solo as well and grouping those across MIDI
+/// channels is the point. So the connect view offers the channel, the
+/// connection survives locking the view again, and the strip keeps the two
+/// switches the DCA rides.
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_channel_is_connected_to_a_dca_like_any_other(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
+
+    const CONNECT_MIDI: &str = "//*[@data-window][.//*[@data-test='mix-showing-chip']]\
+                                //strip[@data-target-type='port'][@data-signal='midi']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .context_click()
+        .await?;
+
+    driver
+        .wait_count("[data-test='add-signal-midi']", 1)
+        .await?;
+
+    driver
+        .find_one_by("[data-test='add-signal-midi']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(INPUT_PORTS, 1).await?;
+
+    driver.press_nth("[data-test='add-dca']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='dca']", 1)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(DCA_MENU, 0, "receives").await?;
+    driver.wait_count(SENDS_TITLE, 1).await?;
+
+    driver.wait_count(By::XPath(CONNECT_MIDI), 0).await?;
+
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    driver.wait_count(By::XPath(CONNECT_MIDI), 1).await?;
+
+    driver
+        .find_one_by_xpath(&format!("{CONNECT_MIDI}//*[@data-test='strip-link']"))
+        .await?
+        .click()
+        .await?;
+
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    driver.wait_count(By::XPath(CONNECT_MIDI), 1).await?;
+
+    for switch in ["mute", "solo"] {
+        driver
+            .wait_count(
+                By::XPath(&format!("{CONNECT_MIDI}//*[@data-test='{switch}']")),
+                1,
+            )
+            .await?;
+    }
+
+    driver
+        .wait_count(
+            By::XPath(&format!("{CONNECT_MIDI}//*[@data-test='position']")),
+            0,
+        )
+        .await?;
+
+    driver.snapshot("dca-connect-midi").await?;
+
+    Ok(())
+}
+
 /// **Removing a strip is asked about, from inside the menu that armed it.**
 #[tracing::instrument(skip_all)]
 pub async fn removing_a_strip_is_asked_about_from_its_menu(
@@ -3322,6 +3406,11 @@ pub async fn a_tabs_close_button_is_inset_alike_on_every_side(
 }
 
 /// **A MIDI channel is made, drawn as one, and will not cross with audio.**
+///
+/// It has no fader, because there are no samples to scale, and none of the
+/// controls that only mean something for samples. It keeps its mute and its
+/// solo: silencing a channel and cueing one are as meaningful for notes as for
+/// samples.
 #[tracing::instrument(skip_all)]
 pub async fn a_midi_channel_is_made_and_drawn_without_a_fader(
     driver: &mut TestDriver,
@@ -3379,6 +3468,10 @@ pub async fn a_midi_channel_is_made_and_drawn_without_a_fader(
 
     driver
         .wait_count(&format!("{MIDI_STRIP} [data-control$='/mute']"), 1)
+        .await?;
+
+    driver
+        .wait_count(&format!("{MIDI_STRIP} [data-control$='/solo']"), 1)
         .await?;
 
     driver

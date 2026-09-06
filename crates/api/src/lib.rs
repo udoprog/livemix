@@ -2856,6 +2856,11 @@ impl ::sqll::BindValue for Signal {
 }
 
 /// Whether a strip draws a MIDI meter beside its audio one.
+///
+/// This is a preference about the meter and never a statement about the
+/// channel. What a channel carries decides what its strip can do - a chain, a
+/// fader and its switches are audio - and this decides nothing but which bands
+/// are drawn.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MidiMeter {
     #[default]

@@ -461,14 +461,24 @@ pub(crate) struct Props {
 }
 
 /// Everything a strip draws that it reads out of the model.
+///
+/// `notes` says what the channel carries, and that is what decides what the
+/// strip can do: a fader, a chain, a trim and an analyzer are all about
+/// samples, and a channel of notes has none of them. Its mute and its solo
+/// stay, because silencing a channel and cueing one mean the same thing for
+/// notes, and so does the DCA that carries them. `audio_meter` and
+/// `midi_meter` say only which bands the meter draws, so a person can ask for
+/// a MIDI band on a channel that carries samples without changing what the
+/// channel is.
 #[derive(PartialEq)]
 struct Look {
     name: String,
     style: Style,
     feeds: Option<Feeds>,
     channels: usize,
-    midi: bool,
-    audio: bool,
+    notes: bool,
+    audio_meter: bool,
+    midi_meter: bool,
     fader: Option<state::Fader>,
     analyze: bool,
     meter: Option<Insertion>,
@@ -548,25 +558,26 @@ impl Look {
                 let ports = global.ports().borrow();
                 let port = ports.get(&port_id)?;
 
-                let midi = port.signal.is_midi();
+                let notes = port.signal.is_midi();
 
                 Look {
                     name: port.name.clone(),
                     style: port.style,
                     feeds: None,
                     channels: port.kind.channels(),
-                    midi: port.midi.draws(port.signal),
-                    audio: !midi,
+                    notes,
+                    audio_meter: !notes,
+                    midi_meter: port.midi.draws(port.signal),
                     fader: Some(port.fader),
-                    analyze: !midi && port.analyze,
-                    meter: (!midi).then_some(port.meter),
+                    analyze: !notes && port.analyze,
+                    meter: (!notes).then_some(port.meter),
                     meter_effects: true,
-                    trim: (!midi && matches!(direction, Direction::Input)).then_some(port.trim),
-                    polarity: (!midi && matches!(direction, Direction::Input))
+                    trim: (!notes && matches!(direction, Direction::Input)).then_some(port.trim),
+                    polarity: (!notes && matches!(direction, Direction::Input))
                         .then_some(port.polarity),
                     source: None,
                     balance: port.kind.is_stereo().then_some(port.balance),
-                    record: (!midi).then_some(port.record),
+                    record: (!notes).then_some(port.record),
                     width: port.width,
                     layout: layout_of(port.layout.as_ref(), templates),
                     receives: Some(matches!(direction, Direction::Output)),
@@ -605,8 +616,9 @@ impl Look {
                         into: bus.name.clone(),
                     }),
                     channels: from.kind.channels(),
-                    midi: from.midi.draws(from.signal),
-                    audio: !from.signal.is_midi(),
+                    notes: from.signal.is_midi(),
+                    audio_meter: !from.signal.is_midi(),
+                    midi_meter: from.midi.draws(from.signal),
                     fader: Some(state.fader),
                     analyze: state.analyze,
                     meter: Some(state.meter),
@@ -639,8 +651,9 @@ impl Look {
                     style: bus.style,
                     feeds: None,
                     channels: bus.kind.channels(),
-                    midi: bus.midi.draws(bus.signal),
-                    audio: !bus.signal.is_midi(),
+                    notes: bus.signal.is_midi(),
+                    audio_meter: !bus.signal.is_midi(),
+                    midi_meter: bus.midi.draws(bus.signal),
                     fader: Some(bus.fader),
                     analyze: bus.analyze,
                     meter: Some(bus.meter),
@@ -673,8 +686,9 @@ impl Look {
                     style: dca.style,
                     feeds: None,
                     channels: 1,
-                    midi: false,
-                    audio: true,
+                    notes: false,
+                    audio_meter: true,
+                    midi_meter: false,
                     fader: Some(dca.fader),
                     analyze: false,
                     meter: None,
@@ -726,8 +740,9 @@ impl Look {
                     style,
                     feeds: None,
                     channels,
-                    midi: bus.midi.draws(bus.signal),
-                    audio: !bus.signal.is_midi(),
+                    notes: bus.signal.is_midi(),
+                    audio_meter: !bus.signal.is_midi(),
+                    midi_meter: bus.midi.draws(bus.signal),
                     fader: Some(fader),
                     analyze: false,
                     meter: None,
@@ -769,8 +784,9 @@ impl Look {
                     style: far.style,
                     feeds: None,
                     channels: far.kind.channels(),
-                    midi: far.midi.draws(far.signal),
-                    audio: !far.signal.is_midi(),
+                    notes: far.signal.is_midi(),
+                    audio_meter: !far.signal.is_midi(),
+                    midi_meter: far.midi.draws(far.signal),
                     fader: Some(far.fader),
                     analyze: false,
                     meter: None,
@@ -1961,7 +1977,7 @@ impl Component for Strip {
             .render()
         });
 
-        let plugins = target.host().filter(|_| !look.midi).map(|_| {
+        let plugins = target.host().filter(|_| !look.notes).map(|_| {
             let count = look.enabled_plugins;
 
             Block::new(
@@ -1979,21 +1995,7 @@ impl Component for Strip {
             .onclick(presses.plugins.clone())
         });
 
-        let midi_switches = look.midi.then(|| {
-            [Block::new("mute", "mute", self.l10n.text("strip-mute"))
-                .body(html! { { self.l10n.text("strip-mute-label") } })
-                .pressed(look.fader.is_some_and(|f| f.mute))
-                .address(
-                    ControlAddress::Strip {
-                        strip: target.strip(),
-                        control: StripControl::Mute,
-                    },
-                    &self.global,
-                )
-                .onclick(presses.mute.clone())]
-        });
-
-        let switches = look.fader.filter(|_| !look.midi).map(|fader| {
+        let switches = look.fader.map(|fader| {
             let mute = Block::new("mute", "mute", self.l10n.text("strip-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(fader.mute)
@@ -2110,7 +2112,7 @@ impl Component for Strip {
             }
         });
 
-        let chain = if let Some(host) = target.host().filter(|_| !look.midi) {
+        let chain = if let Some(host) = target.host().filter(|_| !look.notes) {
             let carried = self.carry.get();
             let lifted = carried.filter(|c| c.from == host).map(|c| c.plugin_id);
 
@@ -2573,7 +2575,7 @@ impl Component for Strip {
         let menu_polarity = polarity.clone();
         let menu_knobs = knobs;
 
-        let readouts = (look.fader.is_some() && !look.midi).then(|| {
+        let readouts = (look.fader.is_some() && !look.notes).then(|| {
             html! {
                 <column class="gap-none" data-test="readouts">
                     <PressReadout
@@ -2595,7 +2597,7 @@ impl Component for Strip {
         let controls = html! {
             <controls>
                 <meters class={classes!((look.channels < 2).then_some("mono"))}>
-                    if look.audio {
+                    if look.audio_meter {
                         { for (0..look.channels.max(1)).map(|channel| html! {
                             <Meter
                                 sample_source={target.sample()}
@@ -2605,7 +2607,7 @@ impl Component for Strip {
                         }) }
                     }
 
-                    if look.midi {
+                    if look.midi_meter {
                         <Meter
                             sample_source={target.sample()}
                             channel={0usize}
@@ -2614,7 +2616,7 @@ impl Component for Strip {
                     }
                 </meters>
 
-                if look.fader.is_some() && !look.midi {
+                if look.fader.is_some() && !look.notes {
                     <Fader
                         value={self.gain.get() as i32}
                         min={0}
@@ -2629,7 +2631,7 @@ impl Component for Strip {
             </controls>
         };
 
-        let has_chain = target.host().filter(|_| !look.midi).is_some();
+        let has_chain = target.host().filter(|_| !look.notes).is_some();
 
         let drawn = |widget: StripWidget| -> Option<Html> {
             Some(match widget {
@@ -2642,7 +2644,6 @@ impl Component for Strip {
                     </>
                 },
                 StripWidget::Chain => chain.clone(),
-                StripWidget::Switches if look.midi => block_row(midi_switches.clone()?),
                 StripWidget::Switches => block_row(switches.clone()?),
                 StripWidget::Arm => block_row([record.clone()?]),
                 StripWidget::Polarity if polarity.is_empty() => return None,
@@ -2659,7 +2660,7 @@ impl Component for Strip {
                         {controls.clone()}
                     </>
                 },
-                StripWidget::Analyze if look.midi => return None,
+                StripWidget::Analyze if look.notes => return None,
                 StripWidget::Analyze => block_row([analyze.clone()]),
             })
         };
@@ -2780,7 +2781,7 @@ impl Component for Strip {
             <strip
                 data-test="strip"
                 data-target-type={target.kind()}
-                data-signal={look.midi.then_some("midi")}
+                data-signal={look.notes.then_some("midi")}
                 data-units={look.width.to_string()}
                 style={format!("--strip-units: {};", look.width)}
                 class={classes}

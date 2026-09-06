@@ -131,6 +131,7 @@ e2e::harness! {
         hiding_a_strip_shows_on_the_controller_that_asked,
         removing_a_strip_is_asked_about_from_its_menu,
         a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses,
+        a_midi_channel_is_connected_to_a_dca_like_any_other,
         a_strips_menu_opens_its_own_rules,
         a_tab_row_is_part_of_the_titlebar,
         a_fader_reads_out_its_position_and_its_peak,
@@ -421,7 +422,7 @@ e2e::harness! {
         a_midi_channel_is_metered_as_midi_and_an_audio_one_is_not,
         a_midi_channel_is_metered_as_midi_in_the_matrix,
         a_meter_publishes_its_reading_to_the_page,
-        a_channel_can_be_told_it_carries_midi,
+        a_channel_can_be_told_to_draw_a_midi_meter,
     },
     midi::{
         the_mapping_window_says_when_nothing_is_mapped,

@@ -136,10 +136,22 @@ const CONFIG_MIDI: &str = "[data-test='config-midi']";
 const MIDI_ALWAYS: &str = "[data-test='select-option'][data-choice='on']";
 const MIDI_OPTIONS: &str = "[data-test='select-option']";
 
-/// **A channel can be told it carries MIDI**, and then it draws the band whether
-/// or not anything livemix can see says so.
+/// The parts of an audio channel a meter preference has no business touching.
+const STRIP_GAIN: &str = "strip[data-target-type='port'] [data-control$='/gain']";
+const STRIP_SOLO: &str = "strip[data-target-type='port'] [data-control$='/solo']";
+const STRIP_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
+const STRIP_POSITION: &str = "strip[data-target-type='port'] [data-test='position']";
+
+/// A strip the desk considers a MIDI channel, which is what the setting must
+/// not turn an audio one into.
+const NOTE_STRIPS: &str = "strip[data-target-type='port'][data-signal='midi']";
+
+/// **A channel can be told to always draw a MIDI meter**, and then it draws the
+/// band whether or not anything livemix can see says so - and carries audio
+/// exactly as it did before, because where the band is drawn is a preference
+/// about the meter and not a statement about the channel.
 #[tracing::instrument(skip_all)]
-pub async fn a_channel_can_be_told_it_carries_midi(
+pub async fn a_channel_can_be_told_to_draw_a_midi_meter(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -152,6 +164,9 @@ pub async fn a_channel_can_be_told_it_carries_midi(
 
     driver.wait_count(STRIP_AUDIO_BARS, 2).await?;
     driver.wait_count(STRIP_MIDI_BARS, 0).await?;
+    carries_audio(driver).await?;
+
+    driver.snapshot("midi-meter-auto").await?;
 
     driver.strip_menu(PORT_MENU, 0, "config").await?;
 
@@ -162,11 +177,27 @@ pub async fn a_channel_can_be_told_it_carries_midi(
     driver.wait_count(STRIP_MIDI_BARS, 1).await?;
     driver.wait_count(STRIP_AUDIO_BARS, 2).await?;
 
+    driver.snapshot("midi-meter-always").await?;
+
+    carries_audio(driver).await?;
+
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
 
     driver.wait_count(STRIP_MIDI_BARS, 1).await?;
     driver.wait_count(STRIP_AUDIO_BARS, 2).await?;
+    carries_audio(driver).await?;
 
+    Ok(())
+}
+
+/// Everything an audio channel has that a MIDI one does not: a fader and the
+/// reading above it, the solo beside the mute, and a chain to put a plugin in.
+async fn carries_audio(driver: &mut TestDriver) -> Result<()> {
+    driver.wait_count(STRIP_GAIN, 1).await?;
+    driver.wait_count(STRIP_POSITION, 1).await?;
+    driver.wait_count(STRIP_SOLO, 1).await?;
+    driver.wait_count(STRIP_FX, 1).await?;
+    driver.wait_count(NOTE_STRIPS, 0).await?;
     Ok(())
 }
