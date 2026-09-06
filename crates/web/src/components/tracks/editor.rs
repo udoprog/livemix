@@ -362,9 +362,16 @@ impl Tracks {
                     continue;
                 }
 
+                // **How long the note was held is not quantize's to change**,
+                // which is what this function's own doc promises. Truncating
+                // to the part end took a note whose end reached it - what
+                // `Take::paired` gives any recording stopped mid-note - and cut
+                // it by exactly the distance its start moved, silently. A note
+                // may sit past its part's end; the razor already produces them,
+                // which is why the server filter is an overlap test.
                 let placed = api::Note {
                     at: want,
-                    len: note.len.min(last.saturating_sub(want)).max(MIN_LEN),
+                    len: note.len,
                     ..*note
                 };
 
