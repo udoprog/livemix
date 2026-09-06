@@ -114,6 +114,25 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   happens at width 2 as well as at width 4 is to be reported rather than
   squeezed.
 
+### An expander at infinite ratio has no knee
+
+- [ ] **The knee stops applying and stops being offered** - *in flight*.
+  Reported by the user 2026-09-06 and **verified before dispatch**:
+  `expander_out_db` returns early at `ratio >= INFINITE_RATIO` with
+  `if 2.0 * under >= knee { input_db } else { input_db - range }`, a hard branch
+  that never reaches the soft-knee arm below it. So the knee's whole effect
+  there is to move the gate's switching point to `threshold + knee / 2`, which
+  buys nothing a threshold change could not and **misleads**: a person setting a
+  knee expects a soft transition and gets a hard one that has moved.
+
+  **The compressor does not share it** - `compressor_out_db` has no
+  infinite-ratio return, so its knee genuinely softens at any ratio. Infinite
+  ratio is the gate boolean (`descriptor.rs:679`), not a value on the ratio
+  control. **The trap**: two tests in `dynamics.rs` around lines 250 and 270
+  pass a 6 dB knee with `INFINITE_RATIO` and so currently assert a gate opening
+  3 dB above its threshold - they are pinning the defect and want re-pinning,
+  not deleting.
+
 ### Two windows the user reported on 2026-09-06
 
 - [x] **The Rules window.** Landed 2026-09-06 (`0ff20815`, `bff0daa0`).
