@@ -258,6 +258,11 @@ pub struct EventProducer {
 }
 
 impl EventProducer {
+    #[inline]
+    pub(crate) fn capacity(&self) -> usize {
+        self.inner.data.len()
+    }
+
     /// How many bytes of messages the ring will take right now, records and
     /// all.
     #[inline]

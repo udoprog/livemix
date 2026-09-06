@@ -73,6 +73,14 @@ impl Cursor {
     }
 }
 
+/// A frame too large for an empty ring crosses in several passes. Its already
+/// admitted prefix belongs to the same seek and arrangement as the read cursor.
+#[derive(Default)]
+struct NoteCursor {
+    read: Cursor,
+    written: usize,
+}
+
 /// One track's disk state. A lane capturing both kinds writes **two** takes at
 /// once, one per kind, so each has a file, a snippet and a length of its own.
 struct Lane {
@@ -84,7 +92,7 @@ struct Lane {
     writing_audio: Option<Recording>,
     writing_notes: Option<Recording>,
     audio: Cursor,
-    notes: Cursor,
+    notes: NoteCursor,
     readers: HashMap<String, file::Reader>,
     takes: HashMap<String, midi::Take>,
 }
@@ -325,7 +333,7 @@ impl Store {
                 writing_audio: None,
                 writing_notes: None,
                 audio: Cursor::default(),
-                notes: Cursor::default(),
+                notes: NoteCursor::default(),
                 readers: HashMap::new(),
                 takes: HashMap::new(),
             });
@@ -1114,10 +1122,9 @@ fn play(
 /// anything crosses; see [`Merge`] for why the order the takes are walked in is
 /// not the order their messages fall in.
 ///
-/// A frame's messages cross together or not at all. Where the ring runs out is
-/// where the next pass starts again from, so a frame left half written is a
-/// frame written twice — and a note-on written twice has one note-off to its
-/// name.
+/// A frame's messages cross together unless they exceed the entire ring. Only
+/// that oversized case retains an in-frame cursor: waiting for room for the
+/// whole frame could never progress, and retrying its prefix would double notes.
 fn play_events(
     files: &Files,
     lane: &mut Lane,
@@ -1137,12 +1144,22 @@ fn play_events(
         return;
     };
 
+    let NoteCursor {
+        read: notes,
+        written,
+    } = notes;
+
     if notes.restart(transport, track.arrangement) {
         takes.clear();
+        *written = 0;
     }
 
     if !transport.playing {
-        notes.read_to = notes.read_to.max(transport.position);
+        // Do not abandon the unwritten suffix of a frame whose prefix already
+        // crossed, even if the playhead passed it before playback was paused.
+        if *written == 0 {
+            notes.read_to = notes.read_to.max(transport.position);
+        }
         return;
     }
 
@@ -1198,7 +1215,7 @@ fn play_events(
     let mut reached = horizon;
     let mut at = 0;
 
-    while let Some(rest) = merge.spans.get(at..).filter(|rest| !rest.is_empty()) {
+    'frames: while let Some(rest) = merge.spans.get(at..).filter(|rest| !rest.is_empty()) {
         let Some(frame) = rest.first().map(|s| s.frame) else {
             break;
         };
@@ -1209,17 +1226,22 @@ fn play_events(
             .iter()
             .take(group)
             .map(|s| EventProducer::cost(s.len as usize))
-            .sum::<usize>();
+            .fold(0usize, usize::saturating_add);
 
-        if ring.free() < wanted {
+        if wanted <= ring.capacity() && ring.free() < wanted {
             reached = frame;
             break;
         }
 
-        for span in rest.iter().take(group) {
-            ring.write(span.frame, span.kind, merge.data(span));
+        for (index, span) in rest.iter().take(group).enumerate().skip(*written) {
+            if !ring.write(span.frame, span.kind, merge.data(span)) {
+                reached = frame;
+                break 'frames;
+            }
+            *written = index.saturating_add(1);
         }
 
+        *written = 0;
         at = at.saturating_add(group);
     }
 
@@ -3236,6 +3258,204 @@ mod tests {
             "what the read-ahead reached is not what the take holds"
         );
 
+        Ok(())
+    }
+
+    // These guards measure disk-to-ring admission, not sample-accurate output:
+    // a frame this large can still overload the realtime merge downstream.
+    fn frame_messages(frame: u64, count: usize) -> Vec<(u64, Vec<u8>)> {
+        (0..count)
+            .map(|index| {
+                (
+                    frame,
+                    vec![0x90, (index / 127) as u8, (index % 127 + 1) as u8],
+                )
+            })
+            .collect()
+    }
+
+    fn oversized_messages() -> Vec<(u64, Vec<u8>)> {
+        let count = super::super::EVENT_RING_BYTES / super::EventProducer::cost(3) + 5;
+        let mut messages = frame_messages(0, count);
+        messages.push((64, vec![0x80, 60, 0]));
+        messages
+    }
+
+    fn import_messages(
+        rig: &Rig,
+        track: TrackId,
+        messages: &[(u64, Vec<u8>)],
+    ) -> anyhow::Result<api::SnippetId> {
+        let borrowed = messages
+            .iter()
+            .map(|(frame, data)| (*frame, data.as_slice()))
+            .collect::<Vec<_>>();
+        midi_take(rig, track, 0, 48_000, &borrowed)
+    }
+
+    fn drain_messages(out: &mut super::EventConsumer) -> Vec<(u64, Vec<u8>)> {
+        let mut bytes = Vec::new();
+        out.drain(&mut bytes);
+        super::midi::records(&bytes)
+            .map(|event| (event.frame, event.data.to_vec()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_oversized_frame_crosses_once_and_does_not_strand_the_next_frame()
+    -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let (track, _into, mut out) = rig.midi_lane()?;
+        let mut expected = oversized_messages();
+        import_messages(&rig, track, &expected)?;
+        // The later take's release still leads the earlier take's huge chord.
+        midi_take(&rig, track, 0, 48_000, &[(0, &[0x80, 60, 0])])?;
+        expected.insert(0, (0, vec![0x80, 60, 0]));
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+        let available = out.available();
+        assert!(
+            available > 0,
+            "waiting for an impossible whole-frame reservation"
+        );
+        assert!(rig.store.lanes[&track].notes.written > 0);
+        for _ in 0..3 {
+            rig.store.work().await?;
+            assert_eq!(
+                out.available(),
+                available,
+                "a full ring must retain its progress"
+            );
+        }
+        let mut delivered = drain_messages(&mut out);
+        assert!(delivered.len() < expected.len());
+        assert!(delivered.iter().all(|(frame, _)| *frame == 0));
+        for _ in 0..3 {
+            rig.store.work().await?;
+            delivered.extend(drain_messages(&mut out));
+        }
+        assert_eq!(delivered, expected);
+        assert_eq!(rig.store.lanes[&track].notes.written, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_frame_that_can_fit_an_empty_ring_still_crosses_atomically() -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let (track, _into, mut out) = rig.midi_lane()?;
+        let count = super::super::EVENT_RING_BYTES / super::EventProducer::cost(3) - 8;
+        let mut expected = frame_messages(0, count);
+        expected.extend(frame_messages(64, 16));
+        import_messages(&rig, track, &expected)?;
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+        let mut delivered = drain_messages(&mut out);
+        assert_eq!(
+            delivered.len(),
+            count,
+            "the next normal frame crossed only partly"
+        );
+        assert!(delivered.iter().all(|(frame, _)| *frame == 0));
+        assert_eq!(rig.store.lanes[&track].notes.written, 0);
+        for _ in 0..3 {
+            rig.store.work().await?;
+            delivered.extend(drain_messages(&mut out));
+        }
+        assert_eq!(delivered, expected);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_partial_frame_survives_playhead_advance_and_pause_resume() -> anyhow::Result<()> {
+        for pause in [false, true] {
+            let mut rig = Rig::new()?;
+            let (track, _into, mut out) = rig.midi_lane()?;
+            let expected = oversized_messages();
+            import_messages(&rig, track, &expected)?;
+            rig.seek(0);
+            rig.rolling(true, false);
+            rig.store.work().await?;
+            let written = rig.store.lanes[&track].notes.written;
+            assert!(written > 0);
+            rig.at(1_000);
+            if pause {
+                rig.rolling(false, false);
+            }
+            rig.store.work().await?;
+            assert_eq!(rig.store.lanes[&track].notes.written, written);
+            assert_eq!(rig.store.lanes[&track].notes.read.read_to, 0);
+            let mut delivered = drain_messages(&mut out);
+            rig.rolling(true, false);
+            for _ in 0..3 {
+                rig.store.work().await?;
+                delivered.extend(drain_messages(&mut out));
+            }
+            assert_eq!(delivered, expected, "pause={pause}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_seek_or_arrangement_edit_discards_the_old_partial_frame_cursor() -> anyhow::Result<()>
+    {
+        for edit in [false, true] {
+            let mut rig = Rig::new()?;
+            let (track, _into, mut out) = rig.midi_lane()?;
+            let mut expected = oversized_messages();
+            let snippet = import_messages(&rig, track, &expected)?;
+            rig.seek(0);
+            rig.rolling(true, false);
+            rig.store.work().await?;
+            assert!(rig.store.lanes[&track].notes.written > 0);
+            // The audio side discards queued old-arrangement data on restart.
+            assert!(!drain_messages(&mut out).is_empty());
+            if edit {
+                rig.shared.shared().move_snippet(snippet, 128, None);
+                for (frame, _) in &mut expected {
+                    *frame += 128;
+                }
+            } else {
+                rig.seek(0);
+            }
+            let mut delivered = Vec::new();
+            for _ in 0..3 {
+                rig.store.work().await?;
+                delivered.extend(drain_messages(&mut out));
+            }
+            assert_eq!(delivered, expected, "edit={edit}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_reprovisioned_lane_does_not_skip_an_old_rings_partial_frame() -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let (track, _into, mut old) = rig.midi_lane()?;
+        let expected = oversized_messages();
+        import_messages(&rig, track, &expected)?;
+        rig.seek(0);
+        rig.rolling(true, false);
+        rig.store.work().await?;
+        assert!(rig.store.lanes[&track].notes.written > 0);
+        assert!(!drain_messages(&mut old).is_empty());
+        let mut formats = rig.store.lanes[&track].formats;
+        formats.playback.rate = 44_100;
+        rig.shared.exchange().provision(track, formats);
+        let mut out = rig
+            .shared
+            .exchange()
+            .claim_audio(track)
+            .playback_events
+            .expect("new ring");
+        let mut delivered = Vec::new();
+        for _ in 0..3 {
+            rig.store.work().await?;
+            delivered.extend(drain_messages(&mut out));
+        }
+        assert_eq!(delivered, expected);
+        assert_eq!(old.available(), 0, "retired ring received another prefix");
         Ok(())
     }
 
