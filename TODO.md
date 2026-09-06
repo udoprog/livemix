@@ -105,6 +105,15 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   carries it in a way that survives a red-green eye. The rows below - rules,
   sends, watch MIDI - keep their labels.
 
+- [ ] **Three of those four go on the strip itself while editing** - *in flight,
+  with the item above*. The cog, the eye and the trash, because they are what a
+  person reaches for while arranging a mixer; `raw` is not among them. They stay
+  in the menu as well - the menu is how they are reached when not editing. One
+  press drawn in two places, not two presses. **The open question**: a strip is
+  `$strip-unit * 2` = 64px by default and three glyphs may not fit, so what
+  happens at width 2 as well as at width 4 is to be reported rather than
+  squeezed.
+
 ### Two windows the user reported on 2026-09-06
 
 - [x] **The Rules window.** Landed 2026-09-06 (`0ff20815`, `bff0daa0`).
