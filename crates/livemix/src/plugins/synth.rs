@@ -440,11 +440,11 @@ impl Synth {
             _ => (phase * core::f32::consts::TAU).sin(),
         };
 
-        voice.phase += increment;
-
-        if voice.phase >= 1.0 {
-            voice.phase -= 1.0;
-        }
+        // One subtraction wraps an increment below one and nothing above it.
+        // `transpose` reaches +49 semitones, which puts the top of a keyboard
+        // over the sample rate, and an unbounded phase makes `poly_blep`'s
+        // `(t - 1) / increment` unbounded with it.
+        voice.phase = (voice.phase + increment).fract();
 
         out
     }
@@ -537,8 +537,9 @@ impl Plugin for Synth {
         };
 
         // A voice past the new count is never walked by `render` again, so it
-        // is let go of here rather than left holding a note that would come
-        // back the moment the count was raised.
+        // is cleared here rather than left holding a note that would come back
+        // the moment the count was raised. Cleared, not released: nothing walks
+        // it any more, so a release it was left in would never be stepped.
         for voice in self.voices.iter_mut().skip(self.config.voices) {
             *voice = Voice::default();
         }
@@ -938,6 +939,37 @@ mod tests {
         assert!(
             left.iter().all(|&s| s == 0.5),
             "a silent synthesizer changed the signal it was handed"
+        );
+    }
+
+    /// **A voice pitched over the sample rate stays bounded.** `transpose`
+    /// reaches +49 semitones and nothing clamps `note_hz(note + transpose)`, so
+    /// at the top of a keyboard with the octave up the phase increment passes
+    /// one - and one subtraction wraps an increment below one and nothing above
+    /// it. With an unbounded phase `poly_blep`'s `(t - 1) / increment` is
+    /// unbounded too and its square dominates: saw, the descriptor default, was
+    /// measured at -7.9e4 after a thousand samples and still growing. Above
+    /// Nyquist the tone is meaningless either way; what it may not do is leave
+    /// the scale.
+    #[test]
+    fn a_voice_above_the_sample_rate_stays_bounded() {
+        let (mut synth, ctx) = synth(&[(param::OCTAVE, param::MAX_OCTAVES as f32)]);
+
+        let mut peak = block(&mut synth, &ctx, &[(0, &[0x90, 108, 100])]);
+
+        for _ in 0..40 {
+            peak = peak.max(block(&mut synth, &ctx, &[]));
+        }
+
+        assert!(
+            peak.is_finite(),
+            "a voice over the sample rate left the numbers behind entirely"
+        );
+
+        assert!(
+            peak < 8.0,
+            "a voice over the sample rate ran away to {peak}, which is not a \
+             signal any strip can take"
         );
     }
 
