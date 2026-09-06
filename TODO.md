@@ -178,9 +178,9 @@ measures it.
 
 ### The look
 
-**From the visual review of 2026-09-05**, which ran the suite with `E2E_SHOTS`,
-put the frames in front of `fable` subagents, and then traced every claim back to
-the rule that produced it. **The 108 screenshots are at
+**From the visual review of 2026-09-05**, which ran the suite with `E2E_SHOTS`
+and traced every claim back to the rule that produced it. It used `fable`
+subagents to read the frames; later runs do not - see the standing task. **The 108 screenshots are at
 `/home/me/.claude/jobs/febefd45/tmp/shots/`** and are worth opening before
 picking any item up - each item below names the frame that shows it.
 
@@ -597,10 +597,13 @@ the snapshots the e2e tests already take -
 `E2E_SHOTS=<absolute dir> cargo test -p e2e -- <filter>`, an absolute directory
 so the images do not land in the checkout - and **does not add snapshot calls to
 make more**, because what the suite already photographs is the surface the suite
-already covers. It then puts the images in front of `fable` subagents for design
-feedback, and **verifies every claim against the stylesheet before it becomes a
-finding**: a screenshot tells you something looks wrong, never why, and a
-subagent describing one can be confidently wrong about the cause.
+already covers. **It reads the frames itself - no `fable` subagents.** The user
+ruled them out 2026-09-06: they burn too many tokens for what a first impression
+is worth, and the first impression was never the part of this task that carried
+the weight. What carries it is that the reviewer **verifies every claim against
+the stylesheet before it becomes a finding**: a screenshot tells you something
+looks wrong, never why, and anything describing one - a subagent or the reviewer
+itself - can be confidently wrong about the cause.
 
 **The standard is the user's, given 2026-09-05, and is not the reviewer's to
 revise**: *a modern and subtle look and feel; a work space that is simple and
