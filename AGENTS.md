@@ -971,6 +971,25 @@ that asked, and the re-sync is reported through the same `Reporting`, so the
 browser that moved the fader drops it. Without that, a drag fights the pointer.
 Two contributing channels collapse to `ChannelId::NONE`.
 
+**And that is why an answer the asker could not predict has to come back
+unattributed.** A browser drops any event stamped with its own channel, because
+it has already drawn what it asked for - so where one request makes the desk
+decide something *else*, reporting that as the asker's own doing sends it to
+every browser except the one that pressed the button. The virtual instrument is
+where this was found, 2026-09-06: pressing the switch published a graph node and
+a port, attributed to the presser, so the browser that asked got no keys, nothing
+in the device picker, and a switch that did not move - while every other browser
+saw it correctly. Six of seven browser keyboard tests failed on it, and only
+because the guard drives its request through a channel; every other test here
+asks as nobody, which is exactly why nothing had caught it.
+
+`SharedState::as_desk` is the way to say it: the same state reporting as the desk
+rather than as whoever asked. **Reach for it whenever a request makes the desk
+mint, publish or retire something the caller did not name** - a browser presses a
+switch and expects a switch to move, and does not draw a node into its own
+patchbay to meet the answer.
+`a_browser_that_asks_for_the_device_is_told_about_it` is the guard.
+
 ## Audio backend
 
 **PipeWire's own source is checked out at `~/repo/pipewire` and is the source

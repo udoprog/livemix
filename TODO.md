@@ -88,75 +88,10 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   analyze press is drawn and disabled, and that belongs with `Carries` rather
   than here.
 
-- [ ] **The instrument becomes a virtual external MIDI device.** Dispatched
-  2026-09-06 on `virtual-instrument-as-device`. Reported by the user, who
-  enabled the switch on a fresh build and found the instrument was **not offered
-  as a device anywhere**.
-
-  **The user settled the shape, and it is not the one designed the day before.**
-  An input port is livemix's own routing *destination*, not a device, and
-  **every device does not have one**: a piece of hardware appears in
-  `graph_nodes`/`graph_ports` on its own, and a person makes an input channel
-  and then names what feeds it - `AddDevice` in `midi_devices.rs`, which writes
-  a `GraphLink` binding a `PortId` to a `Rule`. So **enabling publishes a
-  device and nothing else**. The earlier design, which kept minting the port and
-  wrote the rule beside it, is superseded; what follows replaces it.
-
-  Publish a synthetic node and MIDI output port under a reserved `GlobalId` -
-  `is_remote` is a bit test, so it wants an `is_synthetic` sibling - and
-  partition the instrument's wire out of `wanted_wires`' output in
-  `reconcile_feeds` before the rest resolves against `engine.stream_at`.
-  `reconcile_feeds` stays untestable, but `wanted_wires` is pure with an
-  injectable index and the partition can be unit-tested there.
-
-  **`ConfigField::Virtual` does not survive, and neither does
-  `Port::synthesised`.** With no minted port there is nothing to flag. That also
-  deletes the default-hidden rule in `StripKey::shown_by_default` and the
-  `config-synthesised` note - which between them are the whole of why enabling
-  the switch appeared to do nothing. `synthesised` was kept as a category on the
-  grounds that a metronome or a test tone would answer yes; under this shape
-  those are synthetic *devices* too, so the category goes with it.
-
-  **Identity moves from the `PortId` to the reserved `GlobalId`.** The argument
-  for the port was that routing, recording and the traffic window key off an
-  identity that has to survive a restart. A reserved graph id answers that. What
-  is *on* becomes an ordinary stored desk setting - the shape `set_autostart`
-  uses - and that setting is what republishes the device after a restart and
-  after `clear_graph`.
-
-  **The strike queue's far end moves** from the desk port's index to the
-  synthetic node's MIDI output port, and the ordinary link machinery carries it
-  onward. `Sender::has_reader` re-minting stays exactly as it is.
-
-  **The migration inverts.** The old hazard was a stored port with the flag and
-  no rule coming back silent. Now there is no port to carry a flag, so a stored
-  desk keeps its flagged port **as an ordinary input port** - the person's
-  routing and strip survive - and the load path writes a link rule on it naming
-  the new device, then drops the flag. One-shot, keyed on the old flag.
-
-  **A consequence the user accepted rather than a defect**: the switch alone
-  makes no sound until the device is named on a channel. That is the hardware
-  experience, which is the point.
-
-  **Added scope 2026-09-06: the injection step gets processor-level tests.**
-  Asked for by the user. Today the strike queue's reading end is drained inside
-  the PipeWire bridge - `Bridge::inject` in `bridge.rs` - so the hand-off from
-  the queue into a channel's events only happens where a real stream exists.
-  That is why coverage stops at `SharedState`: `virtual_instrument.rs` proves
-  bytes reach the *sender* and that the queue is re-minted, and nothing proves
-  they come out the other side into a cycle. Lift the drain off the stream so
-  the mixer rig can drive it, and pin it in `mixer/tests.rs`, which already has
-  `feed_events`, `cycle()` and `published_events()`.
-
-  **Not a new `crates/livemix/tests/` target**: `testing.rs` is `pub(crate)`, and
-  `mixer/tests.rs` against that rig already *is* the processor-level suite. A
-  second target would fragment the one place the audio path is provable, given
-  `crates/e2e` builds livemix `without_audio` and cannot see it at all.
-
 - [ ] **An *Internal* / *External* filter, beside *Audio* and *MIDI*.** Asked
-  for by the user 2026-09-06. **Queued, not dispatched - it goes behind the
-  device work above**, which is what mints the `is_synthetic` bit the filter
-  reads and what creates the first internal device there is to filter.
+  for by the user 2026-09-06. **Unblocked and ready to dispatch**: the device
+  work landed (`1bcaa690`), so `is_synthetic` exists beside `is_remote` and the
+  virtual instrument is the first internal device there is to filter.
 
   The routing window already carries two runs of filters per side: what kind of
   *thing* an end is (`RoutingKind` - devices, inputs, buses, outputs, control,
@@ -189,15 +124,19 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   that overlaps. Decide whether that overlap is an acceptable convenience or
   whether the two runs should be reconciled.
 
-- [ ] **`reconcile_feeds` drops the strike queue when the port index merely
-  moves**, where it could keep it and re-index. Harmless now - the next strike
-  remakes the queue and carries its own bytes - so it costs one control-plane
-  pass. Doing it properly means keying `Bridge::inject` on the `PortId` as well
-  as the `PortIndex`, which is what tells an index that moved from a port that
-  was replaced, across `bridge.rs`, `feeds.rs`, `transport.rs` and `mod.rs`.
-  `reconcile_feeds` needs a real PipeWire stream and is read rather than tested
-  either way. **The device work above may delete it**, and that worker will say
-  so; do not dispatch this until it reports.
+- [ ] **The stale `virtual` port_config row is left on disk** by the device
+  migration. Harmless - the one-shot is guaranteed by the desk setting rather
+  than by the row's absence - but it is a row that no longer means anything.
+  Clearing it wants a `ClientEvent::PortConfigRemoved`; the `Op::RemovePortConfig`
+  it would drive already exists.
+
+- [ ] **`MixConfig::shown` and every `by_default` argument are dead weight now.**
+  Nothing is hidden by default any more, so the departure-from-a-default
+  machinery - `shown` beside `hidden`, and the `by_default` threaded through
+  `shows`, `with_shown` and `set_shown` - has one live half. Left alone by the
+  device work because `MixConfig` is a **stored** shape and narrowing it was
+  outside that brief. Whoever takes it answers for views stored under the old
+  shape.
 
 - [ ] **Dropping the idle fallback also changed the audio pass, and that is a
   reverb tail.** Left by `bb82db14`, named by the worker rather than guessed at.
@@ -558,10 +497,10 @@ or opens a group for it. An entry sits here only until it has been read.
   reads *before* finding a thing does not have it. The same shape as the piano
   roll's gap, which `49d60709` closed: a section where the reader already is,
   rather than a page of its own. `60-midi.md` is where an instrument that feeds
-  the desk belongs - and **wait for the device work**, because what the manual
-  has to describe changes from a switch that makes a channel appear to a switch
-  that offers a device you then connect, which is the same sentence `60-midi.md`
-  already writes about hardware.
+  the desk belongs - and **the device work has landed**, so what to describe is
+  settled: a switch that offers a device you then name on a channel, which is
+  the same sentence `60-midi.md` already writes about hardware. It is no longer
+  a switch that makes a channel appear.
 
 - **Three orphaned doc comments in `routing.rs`** — above `struct Effect`,
   `fn head_icon` and `fn filters` — each a truncated paragraph stranded above
