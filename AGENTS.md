@@ -2483,9 +2483,9 @@ not the permission.
   when nothing else is left - a class still declaring `display: flex` beside a
   `<row>` is the duplication this replaced. What stays out: the routing matrix
   (`UI_COMPONENTS.md` §7), grid layouts, single-child `@include center`,
-  `.segmented`'s fused edges, and any class written onto two different
-  elements - `.tab` keeps its own flex because `settings.rs` puts it on a real
-  `<button>`.
+  `.segmented`'s fused edges, and classes which must supply their own display
+  context. The settings page chooser has its own class; it shares the
+  `page-selector` visual mixin with tabs, not their draggable `.tab` identity.
 - **`expect` over `allow` for a dead-code allowance**, because `expect` goes red
   once the allowance stops being needed and `allow` sits there for ever after
   the thing it excused has gone. **The exception is an item used only by its own

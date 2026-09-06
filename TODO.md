@@ -22,9 +22,9 @@ backlog. Current batches (each agent works in its own worktree):
   Keep these as separate commits with regression coverage.
   Note undo based on actual changes and deterministic
   failure coverage is drafted but awaiting the partial-batch policy below.
-- **channel_surface — priority 2:** finish the three scoped styling
-  consolidations below. Use separate
-  commits and regression coverage; preserve appearance for consolidations.
+- **channel_surface — priority 2:** fix horizontal overflow in narrow plugin
+  panels, then keep the plugin rail usable on short strips. Inspect the named
+  existing screenshots and add browser geometry regressions for each change.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
@@ -106,11 +106,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
 - [ ] **Keep MIDI-learning visible throughout its animation and reconcile
   attention timing.** `control-learning` fades fully transparent; recording,
   learning and toolbar-solo cues use inconsistent timing/stepping.
-- [ ] **Finish three styling consolidations:** move deliberately fixed
-  `$meter-under/warn/over` colors into the theme table without changing them;
-  stop the settings dropdown wearing the draggable-tab `.tab` class; give
-  `.dsp-legend-swatch` and `.rta-swatch` one em-based sizing rule, leaving
-  entity `.swatch` separate.
 - [ ] **Bound long-name columns.** The raw data table's auto key column starves
   values (`raw-page.png`); a one-strip group's `.group-title` truncates
   “Buses” despite adjacent space.
