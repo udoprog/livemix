@@ -3401,6 +3401,52 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn removing_a_retired_port_setting_deletes_even_a_false_row() -> Result<()> {
+        for enabled in [false, true] {
+            let db = Db::open(memory_db())?.without_default_desk();
+            db.load().await?;
+            let id = PortId::new(10);
+            let key = ConfigField::Virtual.key();
+            {
+                let mut w = db.pool.clone().exclusive().await?;
+                apply_ops(
+                    &mut w,
+                    vec![
+                        test_port(10),
+                        Op::UpsertPortConfig {
+                            id,
+                            key,
+                            value: Value::from(enabled),
+                        },
+                    ],
+                )?;
+            }
+
+            let shared = Shared::from_config(&db.load().await?)?;
+            let client = shared.notify_client();
+            let observer = shared.notify_client();
+            let state = client.shared();
+            assert_eq!(state.ports().lock()[&id].virtual_instrument, enabled);
+            state.remove_port_config(id, key);
+            assert!(!state.ports().lock()[&id].virtual_instrument);
+            assert!(std::iter::from_fn(|| observer.next()).any(|(_, event)|
+                matches!(event, ClientEvent::PortConfigRemoved(port, removed) if port == id && removed == key)));
+            assert!(db.drain(&client), "false is a stored value too");
+            db.flush(&client).await?;
+
+            let mut r = db.pool.clone().shared().await?;
+            let mut rows = r.select_port_config.query()?;
+            while let Some((port, field, _)) = rows.next()? {
+                assert!(
+                    port != id || field != key,
+                    "the retired row survived deletion"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Audio layout and MIDI support are independent persisted choices.
     #[tokio::test]
     async fn a_port_keeps_what_it_carries_across_a_restart() -> Result<()> {

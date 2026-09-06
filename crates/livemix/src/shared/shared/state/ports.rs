@@ -231,7 +231,10 @@ impl Port {
         };
 
         match field {
-            ConfigField::Virtual => core::mem::take(&mut self.virtual_instrument),
+            ConfigField::Virtual => {
+                self.virtual_instrument = false;
+                true
+            }
             _ => false,
         }
     }
