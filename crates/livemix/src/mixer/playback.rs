@@ -27,7 +27,6 @@ pub(crate) struct Playback {
     ring: Option<Consumer>,
     events: Option<EventConsumer>,
     gain: GainSmoother,
-    playing: bool,
     block: Scratch,
     ready: bool,
     width: usize,
@@ -276,7 +275,6 @@ impl Playbacks {
                         ring: None,
                         events: None,
                         gain,
-                        playing: false,
                         block: Scratch::preallocated(),
                         ready: false,
                         width: want.width,
@@ -366,7 +364,6 @@ impl Playbacks {
                 .set_target(if audible { state.gain } else { 0.0 });
 
             track.gain.advance_with_default_alpha(cycle_nanos, alpha);
-            track.playing = playing;
             track.ready = false;
 
             let arrangement = track.arrangement.load(Ordering::Relaxed);
