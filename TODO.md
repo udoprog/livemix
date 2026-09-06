@@ -982,19 +982,27 @@ work under it means anything.
   named. Upstream `9200731d5`, *Fix busy loop when the websocket close deadline
   elapses*, routes wind-downs through `begin_closing` so the deadline is re-armed
   and tears the connection down when one elapses while already closing. It is an
-  ancestor of the `Release musli-web 0.4.8` commit, and livemix moved from
-  `0.0.144` to `0.4.8` in `114c0bf1` - which is why the last sighting predates
-  the fix arriving here rather than surviving it.
+  ancestor of the `Release musli-web 0.4.8` commit, and the vendored 0.4.8 in the
+  cargo registry carries it along with two regression tests,
+  `close_deadline_winds_down_once` and `close_deadline_while_closing_gives_up`.
 
-  **No upstream report is owed.** The item said one was drafted at
-  `~/projects/repos/musli/musli-web-bug.md`; **no such file was ever written** -
-  nothing in that repository's history creates it and the checkout is clean.
-  Nothing was lost, since what a report would have said is this item.
+  **But the dates do not close the case, and that is the whole of what is left.**
+  `664f3f0f` moved the workspace from musli-web 0.4.6 to 0.4.8 on **2026-08-31**,
+  and the last sighting above is **2026-09-02** - so the hang was seen *two days
+  after* the fix was already in the tree. Either that sighting was a stale build
+  or a branch cut before the bump, or **it is a second defect that survives this
+  fix**, in which case the diagnosis above is right about the old hang and
+  irrelevant to the one that matters. Nothing on paper can tell those apart.
 
-  **Dispatched 2026-09-06 on `cli-suite-comes-back`** to verify it empirically
-  and lift the exclusion below. Prune this whole item when that lands - or keep
-  it and rewrite it, if the suite still hangs, because a hang that survives this
-  fix is a new finding.
+  **No upstream report is owed for the defect above.** The item said one was
+  drafted at `~/projects/repos/musli/musli-web-bug.md`; **no such file was ever
+  written** - nothing in that repository's history creates it and the checkout is
+  clean. Nothing was lost, since what a report would have said is this item.
+
+  **Dispatched 2026-09-06 on `cli-suite-comes-back`** to settle it by running it.
+  Prune this whole item only if the suite comes back clean. If it hangs again the
+  item stays and is rewritten around the new capture, because a hang that
+  survives `9200731d5` is a new finding and worth more than the cleanup.
 
   **Seen again 2026-09-02, and it has a cost the item did not name: the lead
   cannot sweep while workers are working.** A `cargo test --workspace` run with
