@@ -8,18 +8,24 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** output-solo path selection, then plugin-tap
-  participation. Keep direct/bus and tap changes separately reviewable.
+- **channel_backend — priority 1:** explicit MIDI panic delivery under output
+  backpressure. Solo redesign is waiting for clarification: the user now wants a
+  separate bus summing soloed signals, with normal internal processing retained
+  and normal external playback suppressed. Path-gating implementation is paused;
+  confirm mode replacement, monitor fallback and external MIDI behavior first.
+  The replacement path-gating draft is parked at `db0e05db`, not merged.
 - **channel_contract — priority 1:** note undo based on actual changes and
   deterministic failure coverage; then atomic disk-lane claim and migration
   guard regressions. Report each completed item separately.
-- **channel_surface — priority 2:** silent peak readouts, visible light-theme
-  rotary travel, bipolar trim fill, and keyboard access to typed fader values.
+- **channel_surface — priority 2:** bipolar trim fill and keyboard access to
+  typed fader values.
   Use separate commits and browser regressions for behavior changes.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
 test targets with `cargo check` and must report that tests were not executed.
+Partial undo policy is also awaiting the user's answer: retain successful parts
+and keep failed parts retryable, or attempt rollback of the complete gesture.
 
 ## Routing, MIDI and DSP
 
@@ -53,6 +59,9 @@ test targets with `cargo check` and must report that tests were not executed.
   `panic_into` pushes 64 messages once and ignores rejection; the trigger is
   consumed even if an output is full. Ordinary route-release retries do not
   cover this separate path. Require a partly full output regression.
+- [ ] **Make explicit MIDI panic reach internal synths.** The current panic
+  sends controllers to external MIDI outputs and clears trackers, but does not
+  inject those messages into bus synths. Keep this separate from output retry.
 - [ ] **Refresh carries after output format negotiation.**
   `Processor::set_format(Input, ...)` refreshes feeds; the output branch waits
   for a later settle. Windows rebind covers only one caller.
@@ -105,15 +114,9 @@ verification. Existing screenshot sets are under
 The user's standard is modern, subtle, efficient and non-intrusive; use color
 for meaningful signals. A narrow dock is a valid test case, not itself a bug.
 
-- [ ] **Restore visible unfilled rotary travel in light theme.**
-  `.rotary-dial::before` cap/track tokens are nearly identical (measured contrast
-  1.009); dark theme reads correctly. See `detent-knob-above-zero.png`.
 - [ ] **Anchor raw bipolar range fill at zero.** Config Input trim uses
   `input.form-range-input` and appears half filled at unity, unlike its rotary.
   Do not change the unipolar `settings::db_range` behavior.
-- [ ] **Do not paint silence as a green peak readout.** `meter::peak_band`
-  returns under-range for negative infinity, while the adjacent meter correctly
-  stays unlit. See `desk-in-daylight.png`.
 - [ ] **Unify pre/post-fader strength and add a non-hue cue.** The strip,
   chain-drop and routing-matrix treatments use different alpha/wash strengths;
   red/green alone distinguishes signal flow. Keep the matrix's existing
@@ -233,11 +236,9 @@ These are not authorization to redesign the feature.
 - [ ] **Profile a metering browser desk before more frame optimization.**
   Establish analyzer cost and whether settings/plugin redraws matter beside
   meters; allocation counts alone are not a profile.
-- [ ] **Draft the PipeWire control-mixer report.** No report was actually
-  written. `spa/plugins/control/mixer.c` skips an empty/unreadable sequence
-  before setting NEED_DATA, so consumed buffers are never acknowledged and
-  the producer pool empties. Livemix avoids empty sequences. Verify current
-  upstream lines before drafting; sending is a separate external action.
+- [ ] **Verify the PipeWire report's proposed reproducer.** The source-checked
+  draft is in `docs/pipewire-control-mixer-report.md`. It still needs an affected
+  runtime version and executable reproduction log; nothing has been submitted.
 - [ ] **Verify MIDI driver-group/quantum behavior on a running system.**
   Controller links are separate from audio, but check the actual Midi-Bridge
   group and whether `clock.force-quantum=64` still overrides per-node settings.
