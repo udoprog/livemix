@@ -197,9 +197,10 @@ pub async fn the_instrument_is_named_on_a_channel_like_hardware(
     driver.press_nth(OFFERED, 0).await?;
     driver.wait_count(RULE_INPUT, 1).await?;
 
+    // The rules window is a tab and comes back as the open one, so there is no
+    // mixer to wait for on the way in.
     driver.reload().await?;
-
-    driver.strip_menu(STRIP_MENU, 0, "rules").await?;
+    driver.wait_count(RULES_WINDOW, 1).await?;
     driver.wait_count(RULE_INPUT, 1).await?;
 
     Ok(())

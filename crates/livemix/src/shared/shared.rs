@@ -410,6 +410,16 @@ impl<'a> SharedState<'a> {
         self.inner.notify(ChannelId::NONE, event);
     }
 
+    /// **The same state, reporting as the desk rather than as whoever asked.**
+    /// A browser drops any event stamped with its own channel, because it has
+    /// already drawn what it asked for - so a change it did *not* predict has
+    /// to come back unattributed or it never arrives at all. Reach for this
+    /// where one request makes the desk decide something else.
+    #[inline]
+    pub(crate) fn as_desk(&self) -> SharedState<'_> {
+        SharedState::new(self.inner, ChannelId::NONE)
+    }
+
     /// Get application-level JSON configuration.
     #[inline]
     pub(crate) fn config(&self) -> &Mutex<BTreeMap<ConfigKey, Value>> {

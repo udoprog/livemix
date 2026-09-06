@@ -87,22 +87,30 @@ pub(crate) fn rule() -> api::Rule {
 
 impl SharedState<'_> {
     /// Offer the device, or take it away.
+    ///
+    /// **Everything here is reported as the desk's own doing**, however asked:
+    /// a browser presses a switch and expects a switch to move, and does not
+    /// draw a node into its patchbay to meet the answer. See
+    /// [`SharedState::as_desk`], and
+    /// `a_browser_that_asks_for_the_device_is_told_about_it`.
     pub(crate) fn set_virtual_instrument(&self, enabled: bool) {
         if self.virtual_instrument_enabled() == enabled {
             return;
         }
 
-        self.set_config(KEY, Value::from(enabled));
+        let desk = self.as_desk();
+
+        desk.set_config(KEY, Value::from(enabled));
 
         if enabled {
-            self.publish_virtual_instrument();
+            desk.publish_virtual_instrument();
             return;
         }
 
         *self.inner_virtual_inject().lock() = Inject::default();
 
-        self.remove_graph_port(api::VIRTUAL_INSTRUMENT_PORT);
-        self.remove_graph_node(api::VIRTUAL_INSTRUMENT_NODE);
+        desk.remove_graph_port(api::VIRTUAL_INSTRUMENT_PORT);
+        desk.remove_graph_node(api::VIRTUAL_INSTRUMENT_NODE);
     }
 
     /// Whether the device is offered.
@@ -121,8 +129,10 @@ impl SharedState<'_> {
         }
 
         let (node, port) = published();
-        self.upsert_graph_node(node);
-        self.upsert_graph_port(port);
+        let desk = self.as_desk();
+
+        desk.upsert_graph_node(node);
+        desk.upsert_graph_port(port);
     }
 
     /// **Carry a desk that stored the instrument as a port over to the device.**
@@ -208,7 +218,8 @@ impl SharedState<'_> {
 
         if created {
             // The audio backend wires the queue when it looks at the device again.
-            self.notify(ClientEvent::GraphPortUpdated(published().1));
+            self.as_desk()
+                .notify(ClientEvent::GraphPortUpdated(published().1));
         }
     }
 
@@ -220,6 +231,8 @@ impl SharedState<'_> {
 
 #[cfg(test)]
 mod tests {
+    use musli_web::api::ChannelId;
+
     use crate::shared::{ClientEvent, Shared, SharedClient};
 
     /// A desk with nothing on it.
@@ -276,6 +289,51 @@ mod tests {
         assert_eq!(port.node, api::VIRTUAL_INSTRUMENT_NODE);
         assert_eq!(port.direction, api::Direction::Output);
         assert!(port.is_midi());
+    }
+
+    /// **A browser that asks for the device is told about it.** A client drops
+    /// every state event stamped with its own channel, because it has already
+    /// drawn whatever it asked for - and a browser pressing this switch draws a
+    /// switch, not a node in its patchbay. Attributed to the asker, the answer
+    /// went to every browser except the one that wanted it: no keys on the
+    /// keyboard page, nothing in the device picker, and a switch that did not
+    /// move. The whole of the fix is that the desk says this rather than the
+    /// asker.
+    #[test]
+    fn a_browser_that_asks_for_the_device_is_told_about_it() {
+        let shared = desk();
+        let client = shared.notify_client();
+
+        let channel = ChannelId::from_u16(7);
+
+        client.shared_from(channel).set_virtual_instrument(true);
+
+        let mut node = false;
+        let mut port = false;
+        let mut setting = false;
+
+        while let Some((origin, event)) = client.next() {
+            let seen = match event {
+                ClientEvent::GraphNodeUpdated(n) if n.id == api::VIRTUAL_INSTRUMENT_NODE => {
+                    &mut node
+                }
+                ClientEvent::GraphPortUpdated(p) if p.id == api::VIRTUAL_INSTRUMENT_PORT => {
+                    &mut port
+                }
+                ClientEvent::ConfigChanged(key) if key == super::KEY => &mut setting,
+                _ => continue,
+            };
+
+            assert_eq!(
+                origin,
+                ChannelId::NONE,
+                "the asking browser would drop this one"
+            );
+
+            *seen = true;
+        }
+
+        assert!(node && port && setting);
     }
 
     /// **The rule the picker would write names the device that was
