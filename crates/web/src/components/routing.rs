@@ -1284,7 +1284,8 @@ impl Component for Routing {
                 false
             }
             Msg::ToggleWatch(port) => {
-                let key = api::MidiWatch::key(port);
+                let watching = api::MidiWatchTarget::Port { id: port };
+                let key = api::MidiWatch::key(watching);
 
                 if self.watched(port) {
                     self.global.remove_config(key, api::MidiWatch::SCOPE);
@@ -2606,7 +2607,9 @@ impl Routing {
         self.global
             .configs()
             .borrow()
-            .get(&api::MidiWatch::key(port))
+            .get(&api::MidiWatch::key(api::MidiWatchTarget::Port {
+                id: port,
+            }))
             .and_then(api::MidiWatch::decode)
             .is_some()
     }

@@ -22,6 +22,7 @@ fn subject_key(subject: api::MidiSubject) -> String {
     match subject {
         api::MidiSubject::Controller { id } => format!("controller:{id}"),
         api::MidiSubject::Port { id } => format!("port:{id}"),
+        api::MidiSubject::Bus { id } => format!("bus:{id}"),
     }
 }
 
@@ -53,7 +54,7 @@ pub(crate) enum Msg {
     ControllerMenu(Option<(api::ControllerId, (f64, f64))>),
     ShowMapping(api::MidiBindingId),
     ClearState(api::MidiSubject),
-    Detach(api::PortId),
+    Detach(api::MidiWatchTarget),
     SetFollow(bool),
     Scrolled,
     Changed,
@@ -116,7 +117,7 @@ impl Component for MidiMonitor {
                     .callback(|change: Change<api::ConfigKey>| match &change {
                         Change::One(key)
                             if api::Controller::id_of(key).is_none()
-                                && api::MidiWatch::port_of(key).is_none()
+                                && api::MidiWatch::target_of(key).is_none()
                                 && *key != api::ConfigKey::field(api::ConfigField::MidiLog) =>
                         {
                             Msg::Ignore
@@ -204,9 +205,9 @@ impl Component for MidiMonitor {
                     .clear_midi_monitor(ctx.link().callback(Msg::Cleared));
                 false
             }
-            Msg::Detach(port) => {
+            Msg::Detach(watching) => {
                 self.global
-                    .remove_config(api::MidiWatch::key(port), api::MidiWatch::SCOPE);
+                    .remove_config(api::MidiWatch::key(watching), api::MidiWatch::SCOPE);
 
                 false
             }
@@ -642,7 +643,8 @@ impl MidiMonitor {
             .values()
             .filter(|port| {
                 port.direction == api::Direction::Input
-                    && (controllers::is_connected(&self.global, port.id) || self.watched(port.id))
+                    && (controllers::is_connected(&self.global, port.id)
+                        || self.watched(api::MidiWatchTarget::Port { id: port.id }))
             })
             .map(|port| (port.id, port.name.clone()))
             .collect::<Vec<_>>();
@@ -681,7 +683,7 @@ impl MidiMonitor {
                     ("silent", "midi-devices-listening")
                 };
 
-                let watched = self.watched(id);
+                let watched = self.watched(api::MidiWatchTarget::Port { id });
 
                 let detach = watched.then(|| {
                     html! {
@@ -692,7 +694,7 @@ impl MidiMonitor {
                             data-port={id.to_string()}
                             title={self.l10n.text("midi-devices-detach-hint")}
                             onclick={ctx.link().callback(move |_: MouseEvent| {
-                                Msg::Detach(id)
+                                Msg::Detach(api::MidiWatchTarget::Port { id })
                             })}
                         >
                             <icon name="x-mark" />
@@ -759,7 +761,58 @@ impl MidiMonitor {
             })
             .collect::<Html>();
 
-        let empty = ports.is_empty();
+        let buses = self
+            .global
+            .buses()
+            .borrow()
+            .values()
+            .filter(|bus| self.watched(api::MidiWatchTarget::Bus { id: bus.id }))
+            .map(|bus| (bus.id, bus.name.clone()))
+            .collect::<Vec<_>>();
+
+        let merged = buses
+            .iter()
+            .map(|(id, name)| {
+                let id = *id;
+                let subject = api::MidiSubject::Bus { id };
+
+                let heard = self.sources.iter().any(|source| source.subject == subject);
+
+                html! {
+                    <div
+                        class="form-field"
+                        data-test="midi-devices-row"
+                        data-state={match heard {
+                            true => "listening",
+                            false => "silent",
+                        }}
+                        data-held="watch"
+                        key={subject_key(subject)}
+                    >
+                        <span class="form-label">{name.clone()}</span>
+                        <row class="form-value center">
+                            <span class="form-hint fill">
+                                {self.l10n.text("midi-devices-listening")}
+                            </span>
+                            <button
+                                type="button"
+                                class="btn"
+                                data-test="midi-devices-detach"
+                                data-bus={id.to_string()}
+                                title={self.l10n.text("midi-devices-detach-hint")}
+                                onclick={ctx.link().callback(move |_: MouseEvent| {
+                                    Msg::Detach(api::MidiWatchTarget::Bus { id })
+                                })}
+                            >
+                                <icon name="x-mark" />
+                            </button>
+                        </row>
+                    </div>
+                }
+            })
+            .collect::<Html>();
+
+        let empty = ports.is_empty() && buses.is_empty();
 
         html! {
             <div data-test="midi-devices">
@@ -774,6 +827,7 @@ impl MidiMonitor {
                     </p>
                 } else {
                     {named}
+                    {merged}
                 }
             </div>
         }
@@ -1024,6 +1078,13 @@ impl MidiMonitor {
                 .get(&id)
                 .map(|port| port.style)
                 .unwrap_or_default(),
+            api::MidiSubject::Bus { id } => self
+                .global
+                .buses()
+                .borrow()
+                .get(&id)
+                .map(|bus| bus.style)
+                .unwrap_or_default(),
         }
     }
 
@@ -1047,6 +1108,18 @@ impl MidiMonitor {
             return name;
         }
 
+        if let api::MidiSubject::Bus { id } = subject
+            && let Some(name) = self
+                .global
+                .buses()
+                .borrow()
+                .get(&id)
+                .map(|bus| bus.name.clone())
+            && !name.is_empty()
+        {
+            return name;
+        }
+
         self.sources
             .iter()
             .find(|source| source.subject == subject)
@@ -1054,13 +1127,13 @@ impl MidiMonitor {
             .unwrap_or_else(|| subject_key(subject))
     }
 
-    /// Whether this window has been asked to listen to one port; see
+    /// Whether this window has been asked to listen to one channel; see
     /// [`api::MidiWatch`].
-    fn watched(&self, port: api::PortId) -> bool {
+    fn watched(&self, target: api::MidiWatchTarget) -> bool {
         self.global
             .configs()
             .borrow()
-            .get(&api::MidiWatch::key(port))
+            .get(&api::MidiWatch::key(target))
             .and_then(api::MidiWatch::decode)
             .is_some()
     }

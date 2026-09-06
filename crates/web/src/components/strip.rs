@@ -185,9 +185,23 @@ impl StripTarget {
         }
     }
 
-    /// **The port the traffic window can be attached to**, or `None` for a strip
-    /// there is nothing to listen to on.
-    fn watchable(self, global: &Global) -> Option<PortId> {
+    /// **The channel the traffic window can be attached to**, or `None` for a
+    /// strip there is nothing to listen to on.
+    ///
+    /// A bus answers the question `carries` answers rather than the one its
+    /// signal answers: it is watchable because messages reach it, not because
+    /// it was made as one thing or another. See [`Carries`].
+    fn watchable(self, global: &Global) -> Option<api::MidiWatchTarget> {
+        if let StripTarget::Bus(id) = self {
+            let buses = global.buses().borrow();
+
+            return buses
+                .get(&id)?
+                .carries
+                .events
+                .then_some(api::MidiWatchTarget::Bus { id });
+        }
+
         let id = match self {
             StripTarget::Port(Direction::Input, id) => id,
             StripTarget::Send(_, port) => port,
@@ -198,7 +212,8 @@ impl StripTarget {
         let ports = global.ports().borrow();
         let port = ports.get(&id)?;
 
-        (port.direction == Direction::Input && port.signal.is_midi()).then_some(id)
+        (port.direction == Direction::Input && port.signal.is_midi())
+            .then_some(api::MidiWatchTarget::Port { id })
     }
 
     /// **The end of the desk this strip's routing presses pin**, or `None` for
@@ -1089,12 +1104,12 @@ impl Strip {
         }
     }
 
-    /// Whether the traffic window is listening to this port.
-    fn watched(&self, port: PortId) -> bool {
+    /// Whether the traffic window is listening to this channel.
+    fn watched(&self, target: api::MidiWatchTarget) -> bool {
         self.global
             .configs()
             .borrow()
-            .get(&api::MidiWatch::key(port))
+            .get(&api::MidiWatch::key(target))
             .and_then(api::MidiWatch::decode)
             .is_some()
     }
@@ -1458,13 +1473,13 @@ impl Component for Strip {
                 true
             }
             Msg::ToggleWatch => {
-                let Some(port) = target.watchable(&self.global) else {
+                let Some(watching) = target.watchable(&self.global) else {
                     return false;
                 };
 
-                let key = api::MidiWatch::key(port);
+                let key = api::MidiWatch::key(watching);
 
-                if self.watched(port) {
+                if self.watched(watching) {
                     self.global.remove_config(key, api::MidiWatch::SCOPE);
                 } else if let Some(payload) = api::MidiWatch.encode() {
                     self.global.set_config(key, payload, api::MidiWatch::SCOPE);
@@ -1940,8 +1955,8 @@ impl Component for Strip {
         let routes_in = wiring(RoutingAxis::To);
         let routes_out = wiring(RoutingAxis::From);
 
-        let watch = target.watchable(&self.global).map(|port| {
-            let watched = self.watched(port);
+        let watch = target.watchable(&self.global).map(|watching| {
+            let watched = self.watched(watching);
 
             MenuRow::new(
                 "watch-midi",
