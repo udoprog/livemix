@@ -1140,7 +1140,9 @@ impl Config {
             .is_some_and(|port| port.signal.is_midi())
     }
 
-    /// Whether this strip is currently exempt from an in-place solo.
+    /// Whether the desktop offers this strip in its volume panel. `None` where
+    /// there is no such switch to show: a MIDI port has no level for a panel
+    /// slider to move, and a send, a controller and a node are not strips.
     fn desktop(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
             ConfigTarget::Port(_) if self.carries_notes(ctx) => None,
