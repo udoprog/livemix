@@ -202,33 +202,40 @@ later.** All are honest scope rather than gaps, and none blocks it.
 
 ### A piano roll editor under the tracks list
 
-- [ ] **Double-clicking a MIDI track opens an editor below the list.** Asked for
-  by the user 2026-09-06 and **dispatched the same day on `piano-roll-editor`**,
-  once the first wave was in. The worker may land the pane and the double-click
-  first and leave quantize for a second commit; that split was offered.
+Landed 2026-09-06. What follows is what it left, not what it did.
 
-  **Much less new work than it reads as.** `piano_roll.rs` is 593 lines and
-  already draws a take's notes as elements rather than one path, precisely so
-  they can be pointed at: `Grab` covers `Body`, `Head`, `Tail` and `Velocity`,
-  so dragging, resizing from either end and dragging a velocity all work
-  already, and `Nudge` holds a drag as one number changing rather than a list
-  rebuilt per pointer event. The velocity lane already exists and is already
-  drawn under the roll. What it lacks is a *place*: it is drawn inside a take's
-  own row in `tracks/takes.rs`, at whatever height that row has.
+**The constraint that shaped it, worth knowing before touching either box**:
+every note gesture reads the pointer as a fraction across the ruler, and the
+ruler lives in the *list*. So the pane's roll column has to equal the list's
+timeline column to the pixel, or every drag is scaled wrong and a drawn note
+lands away from the pointer. Both boxes reserve a scrollbar gutter and a test
+measures it.
 
-  So the work is promoting it into an editor pane - opened by a double-click on
-  a MIDI track, standing below the tracks list, keys down the left and
-  velocities across the bottom - rather than building a roll.
+- [ ] **Double-clicking a track with no MIDI takes does nothing at all.** The
+  menu entry only appears for MIDI lanes, so there is an honest route in and
+  this is not a dead end - but a gesture that silently does nothing is the exact
+  shape of the report that opened 2026-09-06, where a switch appeared not to
+  work. **Recommended**: open the pane anyway on an empty roll, since drawing a
+  note into one is already a supported gesture and an empty editor says what
+  silence cannot.
 
-  **The pane is resizable, and the component for it already exists.** `Seam` is
-  *the boundary between two things stacked in one box, dragged to divide it* -
-  `at` as a fraction, a `min`, and `Seamed::{Moving, Settled, Even}` so a
-  double-click on the seam evens the split. `rta.rs` already drives one. Use it
-  rather than a second answer to the same question; the tracks list above and
-  the editor below are two things stacked in one box, which is what it is for.
+- [ ] **The seam position is not stored and resets on reload.** `TracksConfig`
+  is a **stored** shape and widening it was outside the brief. Whoever takes it
+  answers for configs written before the field.
 
-  **Quantize does not exist anywhere in the tree** and is the one genuinely new
-  gesture in the request.
+- [ ] **Quantize moves note starts only, never lengths.** Deliberate and worth a
+  second look: a note dragged onto the grid at its head and left ragged at its
+  tail is the usual complaint about a half-quantize.
+
+- [ ] **A take dragged in the list is drawn at its stored place in the pane**,
+  so the two are out of register for the length of the drag. Cosmetic, and only
+  while a pointer is down.
+
+- [ ] **`scrollbar-gutter: stable` on `.tracks-lanes` changed existing layout.**
+  The timeline now always reserves the gutter instead of reflowing when one
+  appears. Right for the pane, and a change to a box that was there before -
+  worth a look in a browser rather than a note.
+
 
 ### The look
 
