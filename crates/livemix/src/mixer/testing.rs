@@ -19,8 +19,8 @@ use crate::shared::{
 
 use super::{
     Acquire, Acquired, Analysis, Balance, BusData, BusId, Clock, Deliveries, Delivery, Dynamics,
-    Event, EventSource, Events, Format, PortChannel, PortIndex, Processor, Published, Scratch,
-    Transport, entry,
+    Event, EventSource, Events, Format, InjectedDeliveries, PortChannel, PortIndex, Processor,
+    Published, Scratch, Transport, entry,
 };
 
 /// `SPA_CONTROL_Midi`, which is what a rig feeds unless a test is specifically
@@ -70,6 +70,7 @@ pub struct Fake {
     outputs: Vec<FakeOutput>,
     acquired: Vec<usize>,
     timed: bool,
+    inject: Option<(PortIndex, crate::network::Receiver)>,
 }
 
 impl Fake {
@@ -174,6 +175,25 @@ impl Fake {
     pub fn set_timed(&mut self, timed: bool) {
         self.timed = timed;
     }
+
+    /// **Wire the virtual instrument's strike queue to an input port**, the way
+    /// `Bridge::reconcile_feeds` wires it once a rule names the device on a
+    /// channel. `rx` is the reading end `SharedState::take_virtual_inject`
+    /// hands over, so what a test drives here is the queue itself rather than a
+    /// stand-in for one.
+    ///
+    /// Held rather than replaced each cycle, because that is what the real one
+    /// is: a standing queue read until its writer stops or its reader is
+    /// dropped, not a hand-over arranged per cycle.
+    pub fn inject(&mut self, port: usize, rx: crate::network::Receiver) {
+        self.inject = Some((PortIndex::new(port as u32), rx));
+    }
+
+    /// Let go of the strike queue's reading end, which is what a bridge rebuilt
+    /// under a standing device does.
+    pub fn drop_inject(&mut self) {
+        self.inject = None;
+    }
 }
 
 impl Transport for Fake {
@@ -218,6 +238,16 @@ impl Transport for Fake {
             };
 
             visit(PortIndex::new(index as u32), &mut deliveries);
+        }
+
+        // The same block `PipeWire::inputs` ends with, and for the same reason:
+        // the strike queue is nobody's port, so it is offered as a source in
+        // its own right at the index a rule put it on.
+        if let Some((index, source)) = self.inject.as_mut()
+            && !source.is_empty()
+        {
+            let mut deliveries = InjectedDeliveries::new(source);
+            visit(*index, &mut deliveries);
         }
 
         Ok(())
@@ -1366,6 +1396,20 @@ impl Rig {
         self.transport.feed_events(port, 0, events);
     }
 
+    /// **Name the virtual instrument on one input channel**, by wiring its
+    /// strike queue there the way `Bridge::reconcile_feeds` does once a rule
+    /// matches the device.
+    pub fn inject(&mut self, index: usize, rx: crate::network::Receiver) {
+        let port = self.input_port(index, 0);
+        self.transport.inject(port, rx);
+    }
+
+    /// Let the strike queue's reading end go, as a bridge rebuilt under a
+    /// standing device does.
+    pub fn drop_inject(&mut self) {
+        self.transport.drop_inject();
+    }
+
     /// What was last published on one output port's first channel, as messages.
     pub fn published_midi(&self, index: usize) -> &[(u32, Vec<u8>)] {
         self.transport.published_events(self.output_port(index, 0))
@@ -1584,6 +1628,7 @@ impl Builder {
             outputs: Vec::new(),
             acquired: Vec::new(),
             timed: true,
+            inject: None,
         };
 
         let mut inputs = Vec::new();

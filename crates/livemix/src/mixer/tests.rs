@@ -5271,3 +5271,188 @@ fn a_lane_records_a_take_of_each_kind_in_one_cycle() {
         "the keyboard did not reach the lane's event ring"
     );
 }
+
+/// A desk with the virtual instrument switched on, and its strike queue's
+/// reading end, which is what the audio backend is handed.
+///
+/// The bytes come from `SharedState::virtual_note` rather than being written by
+/// hand: what these tests are about is the whole path from a press on the
+/// keyboard page to a message leaving the desk, so the half that synthesises
+/// MIDI 1.0 has to be the real one too.
+fn struck(notes: &[(u8, u8)]) -> (crate::shared::Shared, crate::network::Receiver) {
+    let shared = crate::shared::Shared::from_config(&crate::config::Config::new()).expect("a desk");
+
+    {
+        let state = shared.shared();
+        state.set_virtual_instrument(true);
+
+        for &(note, velocity) in notes {
+            state.virtual_note(note, velocity);
+        }
+    }
+
+    let rx = shared
+        .shared()
+        .take_virtual_inject()
+        .expect("a strike queue to read");
+
+    (shared, rx)
+}
+
+/// A desk with one MIDI channel, feeding one MIDI output straight out.
+fn instrument_rig() -> Rig {
+    Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build()
+}
+
+/// **A strike reaches a cycle and leaves the desk as MIDI.** The whole of what
+/// the virtual instrument is for, and the half nothing proved: the tests beside
+/// `SharedState::virtual_note` stop at the sender, and the reading end is
+/// drained inside the audio backend where no test could reach it. What is
+/// asserted here is a note played on the screen coming out of the port the
+/// device was named on, byte for byte, with nothing on the way telling it apart
+/// from a keyboard somebody plugged in.
+#[test]
+fn a_strike_leaves_the_desk_as_midi() {
+    let (_shared, rx) = struck(&[(60, 96)]);
+
+    let mut rig = instrument_rig();
+
+    rig.inject(0, rx);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
+}
+
+/// **A release crosses too, and in the order it was played.** A note-off that
+/// did not reach the cycle is a note sounding for ever on whatever is
+/// downstream, which is the one failure a MIDI path has that no meter shows.
+#[test]
+fn a_release_crosses_after_the_note_it_ends() {
+    let (_shared, rx) = struck(&[(60, 96), (64, 80), (60, 0)]);
+
+    let mut rig = instrument_rig();
+
+    rig.inject(0, rx);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(0),
+        [
+            (0, vec![0x90, 60, 96]),
+            (0, vec![0x90, 64, 80]),
+            (0, vec![0x80, 60, 0]),
+        ]
+    );
+}
+
+/// **The queue is drained, not re-read.** A source offered again next cycle
+/// would repeat the chord for as long as the device stood there - a note-on per
+/// cycle at the graph's rate, which is a stuck synth rather than a quiet bug.
+#[test]
+fn a_strike_is_played_once() {
+    let (_shared, rx) = struck(&[(60, 96)]);
+
+    let mut rig = instrument_rig();
+
+    rig.inject(0, rx);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published_midi(0).len(), 1);
+
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.published_midi(0).is_empty(),
+        "the same strike was played again the next cycle"
+    );
+}
+
+/// **A strike played after a cycle has run still reaches the next one.** The
+/// queue stands between two threads and nothing synchronises them: the person
+/// plays while the audio thread is between cycles, and what they play has to be
+/// waiting at the next one rather than lost to the gap.
+#[test]
+fn a_strike_between_cycles_reaches_the_next_one() {
+    let (shared, rx) = struck(&[(60, 96)]);
+
+    let mut rig = instrument_rig();
+
+    rig.inject(0, rx);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
+
+    shared.shared().virtual_note(60, 0);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
+}
+
+/// **The queue made again once its reader has gone reaches a cycle.** This is
+/// what the whole `Sender::has_reader` mechanism exists for, and it was proven
+/// only against shared state: a sender whose receiver was dropped goes on
+/// accepting every byte written into it, so nothing about a strike says the ring
+/// has stopped being drained, and the one reading end there was is already gone.
+/// Driven here from the far end - the backend lets the receiver go the way a
+/// bridge rebuilt after a daemon restart does, the person plays on, and the note
+/// has to come out of the port once the backend comes back for the queue the
+/// strike re-minted.
+#[test]
+fn a_strike_after_the_reader_went_reaches_a_cycle() {
+    let (shared, rx) = struck(&[(60, 96)]);
+
+    let mut rig = instrument_rig();
+
+    rig.inject(0, rx);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
+
+    rig.drop_inject();
+
+    shared.shared().virtual_note(62, 80);
+
+    let again = shared
+        .shared()
+        .take_virtual_inject()
+        .expect("the queue the strike made again");
+
+    rig.inject(0, again);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published_midi(0), [(0, vec![0x90, 62, 80])]);
+}
+
+/// **A strike takes the strip it lands on with it.** Naming the device on a
+/// channel is naming it on a *strip*, so muting that strip stops what the
+/// keyboard plays exactly as it stops a keyboard somebody plugged in - and
+/// finishes the note it had already started rather than leaving it sounding.
+#[test]
+fn muting_the_channel_stops_what_the_instrument_plays() {
+    let (shared, rx) = struck(&[(60, 96)]);
+
+    let mut rig = instrument_rig();
+
+    rig.inject(0, rx);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
+
+    rig.set_mute(Target::Input(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(0),
+        [(0, vec![0x80, 60, 0])],
+        "the note the mute took away was left sounding"
+    );
+
+    shared.shared().virtual_note(64, 96);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.published_midi(0).is_empty(),
+        "a strike on a muted channel reached the far end"
+    );
+}

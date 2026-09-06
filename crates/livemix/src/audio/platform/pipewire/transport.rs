@@ -10,8 +10,8 @@ use protocol::ffi;
 use protocol::flags::ChunkFlags;
 
 use crate::mixer::{
-    Acquire, Acquired, Clock, Deliveries, Delivery, Event, EventSource, Events, PortIndex,
-    Published, Transport,
+    Acquire, Acquired, Clock, Deliveries, Delivery, Event, EventSource, Events, InjectedDeliveries,
+    PortIndex, Published, Transport,
 };
 
 /// [`Transport`] over a PipeWire client node, for the span of one cycle.
@@ -494,30 +494,6 @@ struct RemoteDeliveries<'a> {
     feed: Option<&'a mut crate::network::Feed>,
 }
 
-/// The virtual instrument's strikes, as the cycle sees them. What the port
-/// carries was decided when the desk minted it - MIDI, always - so like a
-/// remote feed this answers no question about the format, and like a remote
-/// feed it is the port's one source for this cycle and is offered once.
-struct InjectedDeliveries<'a> {
-    source: Option<&'a mut crate::network::Receiver>,
-}
-
-impl<'a> InjectedDeliveries<'a> {
-    fn new(source: &'a mut crate::network::Receiver) -> Self {
-        Self {
-            source: Some(source),
-        }
-    }
-}
-
-impl Deliveries for InjectedDeliveries<'_> {
-    fn carries_events(&mut self, _: bool) {}
-
-    fn next(&mut self) -> Option<Delivery<'_>> {
-        Some(Delivery::Events(self.source.take()?))
-    }
-}
-
 impl Deliveries for RemoteDeliveries<'_> {
     /// Nothing to be told: a peer's feed is a *stream* of one kind, decided
     /// when the link was made, and this hands over whichever it holds. The
@@ -543,7 +519,8 @@ impl Deliveries for RemoteDeliveries<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{InjectedDeliveries, SequenceEvents, SequenceScratch};
+    use super::{SequenceEvents, SequenceScratch};
+    use crate::mixer::InjectedDeliveries;
     use crate::mixer::{Deliveries, Delivery, Event, EventSource, Events};
     use crate::network::Messages;
 

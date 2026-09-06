@@ -96,6 +96,37 @@ pub(crate) trait Deliveries {
     fn next(&mut self) -> Option<Delivery<'_>>;
 }
 
+/// **The virtual instrument's strikes, as the cycle sees them.** What the port
+/// carries was decided when the person named a MIDI device on it - so this
+/// answers no question about the format, and it is the port's one source for
+/// this cycle and is offered once.
+///
+/// It lives here rather than with the PipeWire transport because nothing about
+/// it is PipeWire's: it is a byte ring this process wrote and a `Delivery` the
+/// mixer reads. That is what lets the rig hand a real strike queue to a real
+/// cycle - see `mixer::tests`' `a_strike_...` tests, which are the only place
+/// the whole injection path is driven, since wiring the queue to a port index
+/// needs a stream nothing here can stand up.
+pub(crate) struct InjectedDeliveries<'a> {
+    source: Option<&'a mut dyn EventSource>,
+}
+
+impl<'a> InjectedDeliveries<'a> {
+    pub(crate) fn new(source: &'a mut dyn EventSource) -> Self {
+        Self {
+            source: Some(source),
+        }
+    }
+}
+
+impl Deliveries for InjectedDeliveries<'_> {
+    fn carries_events(&mut self, _: bool) {}
+
+    fn next(&mut self) -> Option<Delivery<'_>> {
+        Some(Delivery::Events(self.source.take()?))
+    }
+}
+
 /// Whatever moves audio in and out of the mixer for one graph cycle.
 pub(crate) trait Transport {
     /// The driver clock, or `None` if it is not configured yet.
