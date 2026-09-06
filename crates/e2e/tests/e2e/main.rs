@@ -330,6 +330,7 @@ e2e::harness! {
         an_input_effect_taps_a_bus,
     },
     surface::{
+        a_rotary_keeps_unfilled_travel_visible_in_both_themes,
         a_right_click_puts_a_control_on_a_surface,
         a_second_right_click_is_the_browsers,
         a_right_click_over_nothing_offers_nothing,

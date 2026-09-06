@@ -1149,6 +1149,87 @@ pub async fn a_bipolar_control_draws_from_its_detent_and_not_from_the_end(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn a_rotary_keeps_unfilled_travel_visible_in_both_themes(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const TRIM: &str = ".rotary[data-control$='/trim']";
+    const DIAL: &str = "[data-test='surface'] .rotary-dial";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+    driver.context_press_nth(PORT_MENU, 0).await?;
+    driver.find_one_by(TRIM).await?.context_click().await?;
+    driver.find_one_by(ADD_TO_NEW).await?.click().await?;
+    driver.wait_count(SURFACE_WINDOW, 1).await?;
+    raise(driver, SURFACE_TAB).await?;
+    driver.wait_count(DIAL, 1).await?;
+    let at_zero = ring(driver, DIAL).await?;
+    ensure!(at_zero.0 == at_zero.1, "the neutral knob has no filled arc");
+
+    driver.open_window("toolbar-settings").await?;
+    driver.choose("settings-tab", "layout").await?;
+    for theme in ["light", "dark"] {
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+        let dial = driver.find_one_by(DIAL).await?;
+        let track = driver.computed(&dial, "", "--rotary-track").await?;
+        let cap = driver.computed(&dial, "", "--raised-high-color").await?;
+        let filled = driver.computed(&dial, "", "--rotary-color").await?;
+        ensure!(
+            color_contrast(&track, &cap)? >= 1.8,
+            "{theme}: track {track} disappears against cap {cap}"
+        );
+        ensure!(
+            color_contrast(&track, &filled)? >= 2.0,
+            "{theme}: filled and unfilled arcs merge"
+        );
+        ensure!(
+            driver
+                .computed(&dial, "::before", "background-image")
+                .await?
+                .contains("conic-gradient"),
+            "the ring must actually be drawn"
+        );
+        if theme == "dark" {
+            ensure!(
+                track == "#17181b",
+                "the existing dark track changed: {track}"
+            );
+        }
+        ensure!(
+            ring(driver, DIAL).await? == at_zero,
+            "theme selection changed the trim"
+        );
+    }
+    Ok(())
+}
+
+fn color_contrast(a: &str, b: &str) -> Result<f64> {
+    fn luminance(hex: &str) -> Result<f64> {
+        let color = u32::from_str_radix(hex.trim_start_matches('#'), 16)?;
+        let mut luminance = 0.0;
+        for (shift, weight) in [(16, 0.2126), (8, 0.7152), (0, 0.0722)] {
+            let component = f64::from((color >> shift) & 255) / 255.0;
+            let linear = if component <= 0.04045 {
+                component / 12.92
+            } else {
+                ((component + 0.055) / 1.055).powf(2.4)
+            };
+            luminance += weight * linear;
+        }
+        Ok(luminance)
+    }
+    let a = luminance(a)?;
+    let b = luminance(b)?;
+    Ok((a.max(b) + 0.05) / (a.min(b) + 0.05))
+}
+
 /// Where a knob's ring starts and stops, in the degrees its face is drawn in.
 async fn ring(driver: &TestDriver, selector: &str) -> Result<(f64, f64)> {
     let dial = driver.find_one_by(selector).await?;
