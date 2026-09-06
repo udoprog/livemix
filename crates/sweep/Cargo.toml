@@ -5,3 +5,4 @@ publish = false
 
 [dependencies]
 anyhow = "1.0.102"
+proc-macro2 = { version = "1.0.107", default-features = false }

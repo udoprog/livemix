@@ -23,6 +23,8 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use crate::sources;
 
+mod bindings;
+
 /// Classes with no rule of their own, each standing for a reason written here.
 /// It is useful only while it stays short: adding to it is the last resort,
 /// after a rule and after deletion. Note the kind that bites - a class with no
@@ -173,14 +175,8 @@ pub fn check_classes(style_dir: &Path, src_dir: &Path) -> Result<Classes> {
     let generated = generated(&stylesheets)?;
     let count = written.len();
 
-    let mut spoken = mentioned(src_dir)?;
-    let api = e2e_dir.with_file_name("api").join("src");
-
-    if api.is_dir() {
-        spoken.extend(mentioned(&api)?);
-    }
-
-    let dead = dead(&sites, &written, &spoken, &templates, &generated, &e2e);
+    let bound = bound_classes(src_dir)?;
+    let dead = dead(&sites, &written, &bound, &templates, &generated, &e2e);
 
     let unaccounted = written
         .into_iter()
@@ -613,14 +609,14 @@ fn styled(stylesheets: &[(String, String)]) -> BTreeSet<String> {
 fn dead(
     sites: &[Site],
     written: &BTreeMap<String, String>,
-    mentioned: &BTreeSet<String>,
+    bound: &BTreeSet<String>,
     templates: &BTreeSet<(String, String)>,
     generated: &BTreeSet<String>,
     e2e: &BTreeSet<String>,
 ) -> Vec<(String, String)> {
     let accounted = |class: &str| {
         written.contains_key(class)
-            || mentioned.contains(class)
+            || bound.contains(class)
             || generated.contains(class)
             || e2e.contains(class)
             || templates.iter().any(|(prefix, suffix)| {
@@ -643,24 +639,13 @@ fn dead(
     found
 }
 
-/// Every name spoken by a string literal under `src`, split the way a class
-/// attribute is split. The forward sweep needs a class written *where a class
-/// goes*; the reverse one only needs it spoken at all, since a name in a match
-/// arm or beside its siblings in one literal is still a class something writes.
-/// The rules this exists to catch - `.card`, `.midi-filter` - were spoken
-/// nowhere.
-fn mentioned(dir: &Path) -> Result<BTreeSet<String>> {
+/// Follow local values used in class positions, not unrelated UI strings.
+fn bound_classes(dir: &Path) -> Result<BTreeSet<String>> {
     let files = sources::files(dir, "rs", true)?;
     let mut out = BTreeSet::new();
 
     for (_, text) in &files {
-        let mut found = BTreeMap::new();
-
-        for literal in literals(text) {
-            keep_class(&literal, "", &mut found);
-        }
-
-        out.extend(found.into_keys());
+        out.extend(bindings::read(text)?);
     }
 
     Ok(out)
@@ -861,24 +846,7 @@ fn first_arg(body: &str) -> &str {
 /// shape or the `::` is what tells "band" apart from "map" or "fill" without
 /// knowing either's type.
 fn referenced_in(body: &str, dir: &Path, out: &mut BTreeSet<(String, PathBuf)>) {
-    let mut unquoted = String::with_capacity(body.len());
-    let mut rest = body;
-
-    loop {
-        let Some(open) = rest.find('"') else {
-            unquoted.push_str(rest);
-            break;
-        };
-
-        unquoted.push_str(&rest[..open]);
-        rest = &rest[open + 1..];
-
-        match rest.find('"') {
-            Some(close) => rest = &rest[close + 1..],
-            None => break,
-        }
-    }
-
+    let unquoted = unquoted(body);
     let mut preceding: Option<char> = None;
     let mut rest = unquoted.as_str();
 
@@ -903,6 +871,28 @@ fn referenced_in(body: &str, dir: &Path, out: &mut BTreeSet<(String, PathBuf)>) 
         preceding = None;
         rest = &rest[end..];
     }
+}
+
+fn unquoted(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+
+    loop {
+        let Some(open) = rest.find('"') else {
+            out.push_str(rest);
+            break;
+        };
+
+        out.push_str(&rest[..open]);
+        rest = &rest[open + 1..];
+
+        match rest.find('"') {
+            Some(close) => rest = &rest[close + 1..],
+            None => break,
+        }
+    }
+
+    out
 }
 
 fn written_in(
@@ -1037,9 +1027,10 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
 
+    use super::bindings::read as bound_classes_in;
     use super::{
-        class_methods, dead, keep_class, literals, maps, mask, sites, split_selector_list,
-        strip_comments, styled, written_in,
+        class_methods, dead, maps, mask, sites, split_selector_list, strip_comments, styled,
+        written_in,
     };
 
     #[test]
@@ -1455,25 +1446,30 @@ mod tests {
         assert_eq!(found, []);
     }
 
-    /// **A class spoken anywhere in the sources is not dead**, however it
-    /// reaches the markup: a match arm and a run of siblings inside one literal
-    /// are both writers the stricter forward reading cannot see.
     #[test]
-    fn a_class_only_spoken_in_the_sources_is_not_dead() {
+    fn bound_class_values_are_followed_from_their_markup_use() {
         let sheet = [(
             "_matrix.scss".to_owned(),
             ".matrix-shade-column { color: red; } .plugin-eq-bypassed { color: blue; }".to_owned(),
         )];
 
-        let spoken = mentioned_in(
-            "RoutingAxis::From => \"matrix-shade-column\", \
-             let class = \"plugin-eq plugin-eq-bypassed\";",
-        );
+        let bound = bound_classes_in(
+            "let (along, across) = match axis {\n\
+             RoutingAxis::From => (\"matrix-shade-column\", \"matrix-shade-row\"),\n\
+             };\n\
+             let class = if enabled { \"plugin-eq\" } else { \"plugin-eq plugin-eq-bypassed\" };\n\
+             html! { <div {class}><span class={classes!(along, across)} /></div> }",
+        )
+        .expect("class bindings");
+
+        assert!(bound.contains("matrix-shade-column"));
+        assert!(bound.contains("matrix-shade-row"));
+        assert!(bound.contains("plugin-eq-bypassed"));
 
         let found = dead(
             &sites(&sheet),
             &BTreeMap::new(),
-            &spoken,
+            &bound,
             &Default::default(),
             &Default::default(),
             &Default::default(),
@@ -1482,14 +1478,142 @@ mod tests {
         assert_eq!(found, []);
     }
 
-    /// The names [`mentioned`] would take from one file's text.
-    fn mentioned_in(text: &str) -> BTreeSet<String> {
-        let mut found = BTreeMap::new();
+    #[test]
+    fn unrelated_ui_prose_and_unused_bindings_do_not_keep_rules_alive() {
+        let source = r#"
+            let title = "click to cycle";
+            let class = "card";
+            let test = "midi-filter";
+            html! { <button class="btn" {title} data-test={test}> {"card"} </button> }
+        "#;
+        let bound = bound_classes_in(source).expect("class bindings");
+        assert_eq!(bound, BTreeSet::from(["btn".to_owned()]));
+        let mut written = BTreeMap::new();
+        written_in(
+            source,
+            "src/demo.rs",
+            Path::new("src"),
+            &mut written,
+            &mut BTreeSet::new(),
+            &mut BTreeSet::new(),
+        )
+        .expect("class positions");
+        assert_eq!(
+            written.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["btn"]
+        );
+        let sheet = [(
+            "_input.scss".to_owned(),
+            ".btn {} .cycle {} .card {} .midi-filter {}".to_owned(),
+        )];
+        let found = dead(
+            &sites(&sheet),
+            &written,
+            &bound,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
+        assert_eq!(
+            found
+                .iter()
+                .map(|(selector, _)| selector.as_str())
+                .collect::<Vec<_>>(),
+            [".card", ".cycle", ".midi-filter"]
+        );
+    }
 
-        for literal in literals(text) {
-            keep_class(&literal, "", &mut found);
-        }
+    #[test]
+    fn class_bindings_follow_aliases_but_not_quoted_identifiers() {
+        let bound = bound_classes_in(
+            r#"
+            let source = "plugin-eq plugin-eq-bypassed";
+            let class = source;
+            let title = "cycle";
+            html! { <div class={classes!(class, "title")} /> }
+        "#,
+        )
+        .expect("class aliases");
+        assert_eq!(
+            bound,
+            BTreeSet::from([
+                "plugin-eq".to_owned(),
+                "plugin-eq-bypassed".to_owned(),
+                "title".to_owned()
+            ])
+        );
+    }
 
-        found.into_keys().collect()
+    #[test]
+    fn prose_and_comments_do_not_supply_a_shorthand_class_position() {
+        let bound = bound_classes_in(
+            r###"
+            let class = "cycle";
+            let title = "Click \"{class}\" to cycle";
+            let raw = r#"<div {class}>"#;
+            // html! { <div {class} /> }
+            /* html! { <div class={class} /> } */
+            html! { <button title={title}>{raw}</button> }
+        "###,
+        )
+        .expect("lexical class positions");
+        assert!(bound.is_empty(), "{bound:?}");
+    }
+
+    #[test]
+    fn class_bindings_belong_to_their_scope_and_tuple_position() {
+        let bound = bound_classes_in(
+            r#"
+            fn unused() { let class = "card"; }
+            fn view() {
+                let (class, title) = ("btn", "cycle");
+                { let class = "midi-filter"; }
+                html! { <div {class} title={title} /> }
+                { let class = "nested"; html! { <span {class} /> } }
+                let class = "shadowed";
+                html! { <span {class} /> }
+            }
+        "#,
+        )
+        .expect("lexical class bindings");
+        assert_eq!(
+            bound,
+            BTreeSet::from(["btn".to_owned(), "nested".to_owned(), "shadowed".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_builder_only_reads_its_class_arguments() {
+        let bound = bound_classes_in(
+            r#"
+            let purpose = "mute";
+            let extra = "lane-item";
+            let test = "cycle";
+            let title = "card";
+            Block::new(purpose, test, title).extra(extra);
+        "#,
+        )
+        .expect("builder class arguments");
+        assert_eq!(
+            bound,
+            BTreeSet::from(["mute".to_owned(), "lane-item".to_owned()])
+        );
+    }
+
+    #[test]
+    fn generated_classes_templates_and_selectors_remain_accounted_for() {
+        let sheet = [(
+            "_dynamic.scss".to_owned(),
+            ".generated-flag {} .resize-left {} .test-only {} .orphan {}".to_owned(),
+        )];
+        let found = dead(
+            &sites(&sheet),
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &BTreeSet::from([("resize-".to_owned(), String::new())]),
+            &BTreeSet::from(["generated-flag".to_owned()]),
+            &BTreeSet::from(["test-only".to_owned()]),
+        );
+        assert_eq!(found, [(".orphan".to_owned(), "_dynamic.scss".to_owned())]);
     }
 }
