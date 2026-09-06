@@ -417,11 +417,12 @@ control-midi = MIDI
 control-midi-clear-prompt = Forget this mapping?
 control-midi-clear-cost = This control stops answering it.
 control-midi-clear-action = Clear
-# What a cell draws the control as. "Default" is not a seventh kind: it clears
+# What a cell draws the control as. "Default" is not a kind of its own: it clears
 # the cell's own choice, so the control goes back to answering for itself.
 control-widget = Drawn as
 control-widget-default = Default
 control-widget-fader = Fader
+control-widget-slider = Slider
 control-widget-knob = Knob
 control-widget-toggle = Switch
 control-widget-button = Button

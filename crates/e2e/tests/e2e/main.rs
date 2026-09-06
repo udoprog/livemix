@@ -328,6 +328,7 @@ e2e::harness! {
         a_right_click_inside_a_menu_leaves_it_standing,
         a_closed_surface_is_kept_and_reopened_from_the_windows_menu,
         a_knob_is_drawn_to_the_box_it_is_given,
+        a_range_can_be_drawn_as_a_slider,
         a_knob_on_a_surface_says_what_it_is,
         the_menu_names_the_control_it_was_opened_over,
         a_surface_comes_back_with_what_was_put_on_it,

@@ -669,6 +669,7 @@ impl ControlMenu {
 fn widget_key(widget: Widget) -> &'static str {
     match widget {
         Widget::Fader => "control-widget-fader",
+        Widget::Slider => "control-widget-slider",
         Widget::Knob => "control-widget-knob",
         Widget::Toggle => "control-widget-toggle",
         Widget::Button => "control-widget-button",

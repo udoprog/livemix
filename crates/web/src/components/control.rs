@@ -8,7 +8,9 @@ use dsp::Unit;
 
 use yew::prelude::*;
 
-use crate::components::{Block, Fader, Meter, Readout, Rotary, Scale, StripTarget, tap_glyph};
+use crate::components::{
+    Block, Fader, Meter, Readout, Rotary, Scale, Slider, StripTarget, tap_glyph,
+};
 use crate::ctx::link_ctx;
 use crate::gain;
 use crate::knob::Knob;
@@ -35,6 +37,7 @@ const TRIM_NOTCH: Notch = Notch::new(10);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Widget {
     Fader,
+    Slider,
     Knob,
     Toggle,
     Button,
@@ -44,8 +47,9 @@ pub(crate) enum Widget {
 
 impl Widget {
     /// Every widget, in the order a menu offers them.
-    pub(crate) const ALL: [Widget; 6] = [
+    pub(crate) const ALL: [Widget; 7] = [
         Widget::Fader,
+        Widget::Slider,
         Widget::Knob,
         Widget::Toggle,
         Widget::Button,
@@ -57,6 +61,7 @@ impl Widget {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Widget::Fader => "fader",
+            Widget::Slider => "slider",
             Widget::Knob => "knob",
             Widget::Toggle => "toggle",
             Widget::Button => "button",
@@ -72,10 +77,14 @@ impl Widget {
         Widget::ALL.into_iter().find(|w| w.name() == name)
     }
 
-    /// How many squares of a surface one of these is worth when it lands.
+    /// How many squares of a surface one of these is worth when it lands. A
+    /// fader is ridden along its height and a slider along its width, so each
+    /// asks for a square more in the direction it is read: one square of either
+    /// is a throw too short to set or to read.
     pub(crate) fn span(self) -> (usize, usize) {
         match self {
             Widget::Fader => (1, 2),
+            Widget::Slider => (2, 1),
             Widget::Knob | Widget::Toggle | Widget::Button | Widget::Readout | Widget::Meter => {
                 (1, 1)
             }
@@ -314,10 +323,22 @@ impl ControlAddressExt for ControlAddress {
     /// offers. A switch has no travel for a fader to sweep, and a fader is not a
     /// thing to be pressed, so neither is on the other's list.
     fn widgets(self) -> &'static [Widget] {
-        const SWEEPING: &[Widget] = &[Widget::Fader, Widget::Knob, Widget::Readout, Widget::Meter];
-        const SWEEPING_DRY: &[Widget] = &[Widget::Fader, Widget::Knob, Widget::Readout];
+        const SWEEPING: &[Widget] = &[
+            Widget::Fader,
+            Widget::Slider,
+            Widget::Knob,
+            Widget::Readout,
+            Widget::Meter,
+        ];
+        const SWEEPING_DRY: &[Widget] =
+            &[Widget::Fader, Widget::Slider, Widget::Knob, Widget::Readout];
         const SWITCHING: &[Widget] = &[Widget::Toggle, Widget::Button, Widget::Readout];
-        const STEPPING: &[Widget] = &[Widget::Button, Widget::Knob, Widget::Readout];
+        const STEPPING: &[Widget] = &[
+            Widget::Button,
+            Widget::Slider,
+            Widget::Knob,
+            Widget::Readout,
+        ];
         /// Places with names rather than a travel, so no dial: a pointer aimed
         /// at "Pre-fader + FX" says less than the words already do.
         const NAMED: &[Widget] = &[Widget::Button, Widget::Readout];
@@ -1367,6 +1388,24 @@ impl Component for Control {
                     },
                 }
             }
+            Widget::Slider => html! {
+                <>
+                    <controls class="control-slider">
+                        <Slider
+                            value={self.knob.get()}
+                            min={look.min}
+                            max={look.max}
+                            detent={look.detent}
+                            notch={address.notch()}
+                            disabled={props.disabled}
+                            address={Some(address)}
+                            title={look.text.clone()}
+                            reading={AttrValue::from(look.text.clone())}
+                            onchange={presses.set.clone()} />
+                    </controls>
+                    {readout_of(look)}
+                </>
+            },
             Widget::Knob => match look.readout {
                 Some(readout) => {
                     let named = named(address, look, &self.l10n);

@@ -101,6 +101,13 @@ $surface-handle: 20px;
   width: 100%;
 }
 
+.control-slider {
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
 .control > block {
   flex: 1 1 auto;
   width: 100%;

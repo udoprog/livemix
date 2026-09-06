@@ -812,6 +812,74 @@ pub async fn a_knob_is_drawn_to_the_box_it_is_given(
     Ok(())
 }
 
+/// **A range can be drawn as a slider.** Anything with a travel is offered the
+/// horizontal control beside the vertical one, and a cell told to wear it takes
+/// the width the travel is read along rather than the box the widget before it
+/// asked for.
+#[tracing::instrument(skip_all)]
+pub async fn a_range_can_be_drawn_as_a_slider(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const TRIM: &str = ".rotary[data-control$='/trim']";
+    const SLID: &str = "[data-test='control'][data-widget='slider']";
+    const SLIDER: &str = "[data-test='control'][data-widget='slider'] slider";
+    const CHOOSE: &str = "[data-test='control-widget'][data-choice='slider']";
+
+    driver.set_window_size(1400, 1000).await?;
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    driver.context_press_nth(STRIP_MENU, 0).await?;
+    driver.wait_count(TRIM, 1).await?;
+
+    driver.find_one_by(TRIM).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(ADD_TO_NEW).await?.click().await?;
+    driver.wait_count(SURFACE_WINDOW, 1).await?;
+
+    raise(driver, SURFACE_TAB).await?;
+    driver.wait_count(CELL, 1).await?;
+    driver.snapshot("surface-before-the-slider").await?;
+
+    driver.find_one_by(CONTROL).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.wait_count(CHOOSE, 1).await?;
+    driver.find_one_by(CHOOSE).await?.click().await?;
+
+    driver.wait_count(SLIDER, 1).await?;
+    driver
+        .wait_count(&format!("{SLIDER} slider-knob"), 1)
+        .await?;
+    driver.snapshot("surface-with-a-slider").await?;
+
+    let cell = driver.find_one_by(CELL).await?;
+    let square = px(&cell.css("width").await?) / 2.0;
+
+    let drawn = driver.find_one_by(SLIDER).await?;
+    let wide = px(&drawn.css("width").await?);
+    let tall = px(&drawn.css("height").await?);
+
+    ensure!(
+        wide > tall,
+        "a slider drawn {wide:.0}x{tall:.0} is not a travel read across"
+    );
+
+    ensure!(
+        wide > square,
+        "a slider came out {wide:.0}px in a cell whose squares are {square:.0}px, \
+         so it did not take the two it asks for"
+    );
+
+    ensure!(
+        driver.find_one_by(SLID).await?.attr("data-control").await? != String::new(),
+        "a cell drawn as a slider stopped carrying its address"
+    );
+
+    Ok(())
+}
+
 /// A computed length, which is always in pixels and always has the unit on it.
 fn px(value: &str) -> f64 {
     value.trim_end_matches("px").parse().unwrap_or_default()

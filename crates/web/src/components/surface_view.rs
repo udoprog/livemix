@@ -224,14 +224,24 @@ impl SurfaceConfig {
 
     /// The same surface with one cell drawn differently, or told to go back to
     /// its control's own default.
+    ///
+    /// The cell then takes that widget's [`Widget::span`], which is the only
+    /// place a span is asked for after a control has landed: a fader is ridden
+    /// down two squares and a slider across two, so a face swapped in place
+    /// would otherwise be drawn into the box the one before it asked for. Where
+    /// there is no room the cell keeps the size it has rather than the choice
+    /// being refused — what was asked for was the face, not the grid.
     pub(crate) fn with_widget(&self, index: usize, widget: Option<Widget>) -> Self {
         let mut next = self.clone();
 
-        if let Some(cell) = next.cells.get_mut(index) {
-            cell.widget = widget;
-        }
+        let Some(cell) = next.cells.get_mut(index) else {
+            return next;
+        };
 
-        next
+        cell.widget = widget;
+
+        let (w, h) = cell.widget().span();
+        next.resized(index, w, h)
     }
 
     pub(crate) fn with_name(&self, name: String) -> Self {
@@ -903,6 +913,34 @@ mod tests {
 
         assert_eq!(dressed.get(id()).cells[0].widget(), Widget::Knob);
         assert_eq!(dressed.get(other()).cells[0].widget(), Widget::Fader);
+    }
+
+    /// A cell takes the room the widget it is told to wear is read in: a fader
+    /// down two squares, a slider across two, and everything else one. Where the
+    /// grid has no room the face still changes and the box does not.
+    #[test]
+    fn a_cell_takes_the_room_its_widget_is_read_in() {
+        let config = SurfaceConfig::default().with_control(gain(1));
+
+        assert_eq!((config.cells[0].w, config.cells[0].h), (1, 2));
+
+        let slid = config.with_widget(0, Some(Widget::Slider));
+        assert_eq!((slid.cells[0].w, slid.cells[0].h), (2, 1));
+
+        let read = slid.with_widget(0, Some(Widget::Readout));
+        assert_eq!((read.cells[0].w, read.cells[0].h), (1, 1));
+
+        let back = read.with_widget(0, None);
+        assert_eq!(back.cells[0].widget(), Widget::Fader);
+        assert_eq!((back.cells[0].w, back.cells[0].h), (1, 2));
+
+        let narrow = SurfaceConfig::default()
+            .with_columns(1)
+            .with_control(gain(1))
+            .with_widget(0, Some(Widget::Slider));
+
+        assert_eq!(narrow.cells[0].widget(), Widget::Slider);
+        assert_eq!((narrow.cells[0].w, narrow.cells[0].h), (1, 2));
     }
 
     #[test]
