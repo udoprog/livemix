@@ -4,6 +4,8 @@ use yew::prelude::*;
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
+    #[prop_or_default]
+    pub(crate) class: Classes,
     /// What e2e reads the whole table under.
     pub(crate) test: AttrValue,
     /// The track list the rows are laid on, where the three the stylesheet
@@ -51,7 +53,7 @@ pub(crate) fn EntityTable(props: &Props) -> Html {
         .map(|columns| format!("--entity-columns: {columns};"));
 
     html! {
-        <div class="entity-table form-wide" data-test={props.test.clone()} {style}>
+        <div class={classes!("entity-table", "form-wide", props.class.clone())} data-test={props.test.clone()} {style}>
             if let Some(empty) = &props.empty {
                 <span class="entity-empty" data-test={props.empty_test.clone()}>
                     {empty.clone()}

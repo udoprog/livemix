@@ -70,3 +70,17 @@
     background-color: var(--port-color, #{theme.lift($dca-color, 20%)});
     color: var(--port-text-color, #{$dark-text-color});
 }
+
+.form.narrow .entity-table.dca-assignments {
+    grid-template-columns: var(--entity-columns);
+}
+
+.dca-assignments .entity-name {
+    max-width: 100%;
+
+    .dca-token {
+        display: block;
+        max-width: 100%;
+        @include truncate;
+    }
+}

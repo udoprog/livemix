@@ -121,6 +121,7 @@ impl Component for Dcas {
             <>
                 <EntityTable
                     test="dca-table"
+                    class="dca-assignments"
                     columns={COLUMNS}
                     {empty}
                     {empty_test}

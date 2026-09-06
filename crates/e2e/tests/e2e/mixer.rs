@@ -951,6 +951,7 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
 
     let scoped = |test: &str| format!("{WINDOW} [data-test='{test}']");
 
+    driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
@@ -993,6 +994,38 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
 
     driver.snapshot("config-dcas").await?;
 
+    driver
+        .wait_count(".form.narrow [data-test='dca-table']", 1)
+        .await?;
+    let table = driver.find_one_by(&scoped("dca-table")).await?;
+    ensure!(
+        table
+            .css("grid-template-columns")
+            .await?
+            .split_whitespace()
+            .count()
+            == 2,
+        "short DCA assignments keep both columns in a narrow form"
+    );
+    let tokens = driver
+        .find_all(By::Css(&format!("{} .dca-token", scoped("dca-assigned"))))
+        .await?;
+    let buttons = driver.find_all(By::Css(&scoped("dca-unlink"))).await?;
+    ensure!(tokens.len() == 2 && buttons.len() == 2);
+    let width = table.rect().await?.width;
+    for (token, button) in tokens.iter().zip(&buttons) {
+        let token = token.rect().await?;
+        let button = button.rect().await?;
+        ensure!(
+            token.width + button.width + 6.0 < width,
+            "the short token and action have room on one line"
+        );
+        ensure!(
+            (token.y + token.height / 2.0 - button.y - button.height / 2.0).abs() < 1.0,
+            "an unlink button must not drop below a short DCA name"
+        );
+    }
+
     driver.press_nth(&scoped("dca-unlink"), 0).await?;
     driver.wait_count(&scoped("dca-assigned"), 1).await?;
     driver.wait_count(&scoped("dca-add"), 1).await?;
@@ -1006,6 +1039,29 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
     driver.context_press_nth(DCA_MENUS, 1).await?;
     driver.press_nth("menu [data-test='config']", 0).await?;
     driver.wait_count(&scoped("dca-connect-item"), 1).await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver.choose("settings-tab", "shortcuts").await?;
+    driver
+        .wait_count(".form.narrow [data-test='shortcuts-table']", 1)
+        .await?;
+    let other = driver.find_one_by("[data-test='shortcuts-table']").await?;
+    ensure!(
+        other
+            .css("grid-template-columns")
+            .await?
+            .split_whitespace()
+            .count()
+            == 1,
+        "other entity tables keep their narrow-form collapse"
+    );
+    ensure!(
+        !driver
+            .find_all(By::Css("[data-test='shortcuts-table'] .entity-row"))
+            .await?
+            .is_empty(),
+        "the comparison table must contain real rows"
+    );
 
     Ok(())
 }
