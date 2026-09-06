@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use api::{Direction, PortId, Signal};
+use api::{Direction, PortId};
 use peer::StreamId;
 
 use crate::network::{Engine, LinkId, Offered, Stream};
@@ -34,7 +34,7 @@ struct Wanted {
 /// What one link is being offered, and the numbering it was offered under.
 pub(super) struct Offering {
     link: LinkId,
-    streams: HashMap<PortId, StreamId>,
+    streams: HashMap<(PortId, bool), StreamId>,
     next: u32,
     last: Option<Vec<Made>>,
 }
@@ -83,41 +83,53 @@ impl Offering {
 
         let mut wanted = ports
             .values()
-            .map(|port| {
-                let midi = matches!(port.signal, Signal::Midi);
+            .flat_map(|port| {
+                [false, true].into_iter().filter_map(move |midi| {
+                    if !match midi {
+                        true => port.midi_enabled,
+                        false => port.kind.channels() != 0 && rate > 0 && frames > 0,
+                    } {
+                        return None;
+                    }
 
-                Wanted {
-                    order: port.order,
-                    port: port.id,
-                    direction: port.direction,
-                    name: port.name.clone(),
-                    midi,
-                    rate: if midi { 0 } else { rate },
-                    frames: if midi { 0 } else { frames },
-                }
+                    Some(Wanted {
+                        order: port.order,
+                        port: port.id,
+                        direction: port.direction,
+                        name: port.name.clone(),
+                        midi,
+                        rate: if midi { 0 } else { rate },
+                        frames: if midi { 0 } else { frames },
+                    })
+                })
             })
-            .filter(|wanted| wanted.midi || (wanted.rate > 0 && wanted.frames > 0))
             .collect::<Vec<_>>();
 
-        wanted.sort_by_key(|wanted| (wanted.order, wanted.port));
+        wanted.sort_by_key(|wanted| (wanted.order, wanted.port, wanted.midi));
         self.assign(wanted)
     }
 
     /// The numbering, over a list of ports that is already in the desk's order.
     fn assign(&mut self, wanted: Vec<Wanted>) -> Vec<Made> {
-        self.streams
-            .retain(|port, _| wanted.iter().any(|wanted| wanted.port == *port));
+        self.streams.retain(|key, _| {
+            wanted
+                .iter()
+                .any(|wanted| (wanted.port, wanted.midi) == *key)
+        });
 
         wanted
             .into_iter()
             .map(|wanted| {
                 let next = &mut self.next;
 
-                let stream = *self.streams.entry(wanted.port).or_insert_with(|| {
-                    let stream = StreamId::new(*next);
-                    *next += 1;
-                    stream
-                });
+                let stream = *self
+                    .streams
+                    .entry((wanted.port, wanted.midi))
+                    .or_insert_with(|| {
+                        let stream = StreamId::new(*next);
+                        *next += 1;
+                        stream
+                    });
 
                 Made {
                     port: wanted.port,
@@ -169,6 +181,87 @@ mod tests {
             rate: 0,
             frames: 0,
         }
+    }
+
+    #[test]
+    fn a_port_offers_each_enabled_format_independently() {
+        for kind in [api::Kind::None, api::Kind::Mono, api::Kind::Stereo] {
+            for midi_enabled in [false, true] {
+                for clocked in [false, true] {
+                    let config = crate::config::Config::new();
+                    let shared = crate::shared::Shared::from_config(&config).unwrap();
+                    let state = shared.shared();
+                    let engine = crate::network::Engine::default();
+                    let mut offering = Offering::new(LinkId::next());
+
+                    if clocked {
+                        state.set_graph_rate(48_000);
+                        state.set_graph_quantum(128);
+                    }
+
+                    let port = state.add_port(Direction::Input, kind, midi_enabled);
+                    let made = offering.restate(&state, &engine).expect("first offer");
+                    let audio = kind != api::Kind::None && clocked;
+
+                    assert_eq!(made.len(), usize::from(audio) + usize::from(midi_enabled));
+                    assert_eq!(made.iter().any(|made| !made.midi), audio);
+                    assert_eq!(made.iter().any(|made| made.midi), midi_enabled);
+
+                    for made in made {
+                        assert_eq!(made.port, port);
+                        assert!(made.accepts);
+                        assert_eq!(made.frames, if made.midi { 0 } else { 128 });
+                        assert_eq!(made.rate, if made.midi { 0 } else { 48_000 });
+                    }
+
+                    assert!(offering.restate(&state, &engine).is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn changing_one_format_keeps_the_other_streams_identity() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+        let engine = crate::network::Engine::default();
+        let mut offering = Offering::new(LinkId::next());
+        state.set_graph_rate(48_000);
+        state.set_graph_quantum(128);
+        let port = state.add_port(Direction::Input, api::Kind::Stereo, true);
+
+        let first = offering
+            .restate(&state, &engine)
+            .expect("both formats")
+            .to_vec();
+        assert_eq!(first.len(), 2);
+        let audio = first.iter().find(|made| !made.midi).unwrap().stream;
+        let midi = first.iter().find(|made| made.midi).unwrap().stream;
+        assert_ne!(audio, midi);
+
+        state.set_port_kind(port, api::Kind::None);
+        let second = offering.restate(&state, &engine).expect("audio withdrawn");
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].stream, midi);
+        assert_eq!(engine.own().len(), 1);
+
+        state.set_port_kind(port, api::Kind::Mono);
+        let third = offering.restate(&state, &engine).expect("audio restored");
+        assert_eq!(third.len(), 2);
+        let new_audio = third.iter().find(|made| !made.midi).unwrap().stream;
+        assert_ne!(new_audio, audio, "withdrawn stream numbers are not reused");
+        assert_eq!(third.iter().find(|made| made.midi).unwrap().stream, midi);
+
+        state.set_port_config(
+            port,
+            api::ConfigField::MidiEnabled.key(),
+            api::value_of(&false).unwrap(),
+        );
+        let fourth = offering.restate(&state, &engine).expect("MIDI withdrawn");
+        assert_eq!(fourth.len(), 1);
+        assert_eq!(fourth[0].stream, new_audio);
+        assert_eq!(engine.own().len(), 1);
     }
 
     /// **A port that has not moved keeps its number.** The far end wires by what
