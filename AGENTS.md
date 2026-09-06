@@ -295,8 +295,19 @@ complete before a monitor is handed it. A monitor never feeds the cue.
 anything on its path is soloed or solo safe, propagating both ways (a soloed send
 opens its port; a soloed bus opens every send into it). The dim is applied once
 per path at its source — input port, or a send staying up for another bus's sake.
-**Buses and output ports are never dimmed**, so soloing an output does nothing in
-place (it still feeds the cue).
+**Buses and output ports are never dimmed** - but the sentence that used to
+follow this one, *"so soloing an output does nothing in place"*, **is false and
+was corrected 2026-09-06**. The output is not dimmed; everything feeding it is.
+`solo.active` goes true for any solo, `in_place_dim` then returns the dim for
+every path, and **nothing an output solo does can open a path** - so at the
+default dim of `0.0`, soloing an output port in place silences the whole desk.
+In cue mode it behaves and is useful: mix `1.0`, monitor `1.0`.
+
+**This is written down as a fault, not as a rule.** It is in `TODO.md` under
+*Open decisions* because whether an output solo should open its own path is the
+user's to settle, and until they do, the event path mirroring it faithfully is
+correct behaviour mirroring incorrect behaviour. Do not pin it with a test - a
+guard would make the change harder for whoever is told to make it.
 
 **Solo safe** is per-strip, lives in shared `State` beside gain/mute/solo (so
 `Dynamics::fold` can `or` a DCA's in), and rides `SetSoloSafeRequest` rather than

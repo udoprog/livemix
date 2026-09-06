@@ -414,14 +414,6 @@ or opens a group for it. An entry sits here only until it has been read.
   `ChainOut { host }`, so a new exhaustive match over it has two more arms to
   answer for than it did before 2026-09-06.
 
-- **A held note whose channel stops carrying events is dropped rather than
-  finished.** `BusData::sounding` brings a bus back for one more merge so a
-  destination that stops being fed still gets its note-offs - but it is not
-  raised where the channel stopped carrying events or stopped being ready. There
-  is nowhere to send a release in that state, which is the argument for leaving
-  it; it is recorded because "dropped" and "finished" are different and only one
-  of them leaves a quiet synth.
-
 - **`PreparedCurve::new` states where a gate opens for a second time, and now
   slightly stale.** `crates/livemix/src/plugins/dynamics.rs` computes the
   expander's fast-path boundary as `threshold + knee.max(0.0) * 0.5 +
@@ -499,12 +491,6 @@ or opens a group for it. An entry sits here only until it has been read.
   wanted by the user; recorded because the behaviour changed, not because
   anything is outstanding.
 
-- **A control surface does not honour `MidiMeter` at all.** *Dispatched 2026-09-06 on `notes-that-nobody-releases`.* `Control::look` in
-  `components/control.rs` computes `midi: port.signal.is_midi()` and never reads
-  the preference, so a channel told to always draw a MIDI band gets it on the
-  mixer strip and not on a surface. A missing feature rather than the conflation
-  fixed on 2026-09-06, and it wants the same three-way split `Look` now has.
-
 - **A port stored with `desktop = true` before the MIDI axis landed can never be
   cleared.** `Config::desktop` returns `None` for a port carrying notes, so the
   dialog draws no toggle - but `Shared::desktop_controls` filters only on
@@ -513,22 +499,6 @@ or opens a group for it. An entry sits here only until it has been read.
 
 - **`Config::desktop`'s doc comment is `solo_safe`'s**, copy-pasted: "Whether
   this strip is currently exempt from an in-place solo." One line.
-
-- **A bus link that is disabled hangs its notes.** *Dispatched 2026-09-06 on `notes-that-nobody-releases`.* `rebuild_routes` drops it from
-  `input_slots`, so `merge` never visits it again to release what it was holding.
-  The same family as the filed `remove_port` fault and the same fix: the control
-  plane hands the notes to `midi_pending`. Found 2026-09-06 while writing solo,
-  which does not widen it.
-
-- **A MIDI panic forgets direct-out trackers but not bus trackers.** *Dispatched 2026-09-06 on `notes-that-nobody-releases`.*
-  `deliver_direct_events` clears `direct.notes` and leaves `bus.notes` and
-  `link.notes` believing notes are sounding, so a later gate emits note-offs the
-  panic already covered. Harmless, inconsistent.
-
-- **Soloing an output port opens no path, so every event path gates** *Dispatched 2026-09-06 on `notes-that-nobody-releases`.* - the exact
-  mirror of it dimming every audio path in place. Existing output-solo semantics,
-  mirrored rather than reinterpreted 2026-09-06. Recorded in case the audio
-  behaviour was itself never intended.
 
 - **`gain::Db`'s `Display` prints `-∞` for any infinite value, positive
   included** - `write!(f, "-∞")` under a bare `is_infinite()`. Unreachable from a
@@ -631,6 +601,20 @@ or opens a group for it. An entry sits here only until it has been read.
   instead grow to hold the note, is a question about what a take's length means
   rather than a defect.
 
+- **`Control::look`'s DCA branch reports `audio: true` unconditionally**, where
+  `strip::Look` asks `dca_carries`. So a DCA riding nothing draws an audio band
+  on a control surface and greys on its strip - one idea drawn two ways, which
+  is the thing the look standard is against. Out of scope for the `MidiMeter`
+  fix that found it (a DCA never draws a MIDI band); `dca_carries` would have to
+  become `pub(crate)`. Found 2026-09-06.
+
+- **`merge_sources` now merges only from a source that carries events**, which
+  changed a path nobody was watching: a MIDI lane pointed at an *audio* input
+  port routed into a bus used to have its messages forwarded and no longer does.
+  That path was already inconsistent - `refresh_feeds` never counted it toward
+  the bus's `carries.events`, so it only worked while some other source kept the
+  bus merged. Recorded because it changed, not because it was right before.
+
 ## Standing tasks
 
 **Neither of these is pruned when it is done, because being done is temporary.**
@@ -703,6 +687,22 @@ a defect** and is the first thing to rule out on anything that looks cramped.
 
 None of these is work. Each is a question that has to be answered before the
 work under it means anything.
+
+- **Soloing an output port in place silences the whole desk, and that is
+  probably not what anybody wanted.** Found 2026-09-06 by probing rather than by
+  reading, while checking whether the *event* path's mirror of this was a bug.
+  It is not: the mirror is faithful. The audio side is the question.
+
+  `solo.active` goes true for any solo at all, `in_place_dim` then returns the
+  dim for every path, and **nothing an output solo does can open a path** - so at
+  the default dim of `0.0` every input is dimmed to silence. In cue mode it works
+  and is genuinely useful: mix `1.0`, monitor `1.0`.
+
+  `AGENTS.md` claimed the opposite - *"soloing an output does nothing in place"* -
+  and has been corrected to say what actually happens. **The question is what it
+  should do**: open its own path, be refused in place, or stay as it is and have
+  the manual say so. **Deliberately unpinned by a test**, because a guard would
+  make the change harder for whoever is told to make it.
 
 - **A MIDI lane's tap point is decorative.** Nothing stands between two points of
   a MIDI strip — trim, polarity, balance and the fader are all arithmetic on
