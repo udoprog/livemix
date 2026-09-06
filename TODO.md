@@ -89,6 +89,16 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   end. `a_queue_does_not_outlive_its_port` covers the port going away and not
   this.
 
+  **Widened 2026-09-06, same agent**: the instrument becomes **a virtual
+  external source rather than an input node**, so that the strip in the mixer is
+  indistinguishable from an ordinary input port that happens to be fed by it. A
+  hardware keyboard is a node in the graph a rule wires into a port and this
+  should be the same; `Port::synthesised` is the axis, and the instrument's port
+  should stop answering yes to it. Two things sent back rather than decided: what
+  becomes of the dedicated settings view, whose stated reason - that the port
+  lacked an input's settings - evaporates under this, and what an already-stored
+  `ConfigField::Virtual` row comes back up as.
+
   **And the strip has no readouts column at all** when it carries notes -
   `readouts` is gated on `look.fader.is_some() && !look.notes` - so mute and solo
   stand out of line with every neighbouring strip. The user wants that space
