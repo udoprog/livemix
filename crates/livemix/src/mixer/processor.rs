@@ -1200,8 +1200,11 @@ impl Processor {
             outputs,
             midi_panic,
             midi_pending,
+            solo,
             ..
         } = self;
+
+        let soloing = solo.gates_events();
 
         for (slot, mut notes) in midi_pending.drain(..) {
             let Some(out) = outputs
@@ -1245,10 +1248,11 @@ impl Processor {
                 outputs: directs,
                 dynamics,
                 active,
+                solo_open,
                 ..
             } = input;
 
-            let muted = dynamics.mute;
+            let carrying = *active && !dynamics.mute && (!soloing || *solo_open);
 
             for (slot, direct) in directs.iter_mut().enumerate() {
                 if !direct.routed {
@@ -1273,7 +1277,7 @@ impl Processor {
 
                 let delivering = direct.channels.resolve(1, 1).get(0, 0);
 
-                if muted || !*active || !delivering {
+                if !carrying || !delivering {
                     if !direct.notes.is_empty() {
                         direct.notes.release(&mut out.events);
                     }
@@ -1477,15 +1481,18 @@ impl Processor {
             buses,
             captures,
             playbacks,
+            solo,
             ..
         } = self;
+
+        let soloing = solo.gates_events();
 
         for bus in buses.iter_mut() {
             if !bus.carries.events && !bus.sounding {
                 continue;
             }
 
-            bus.merge(inputs, outputs, captures, playbacks);
+            bus.merge(inputs, outputs, captures, playbacks, soloing);
         }
     }
 

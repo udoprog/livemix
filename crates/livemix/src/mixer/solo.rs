@@ -63,6 +63,23 @@ impl SoloBus {
         self.active && !self.routing.is_in_place()
     }
 
+    /// Whether the event pass has a solo to answer, which is the one thing it
+    /// reads from here.
+    ///
+    /// **A note has no cue and no dim.** Both halves of what a solo does to
+    /// audio are meaningless for a stream of messages: there is nothing to
+    /// copy a note into, because a monitor is a pair of speakers and not a
+    /// synthesiser, and there is no seven tenths of a note. So the event pass
+    /// answers in place whatever `routing` says — in place is the only place a
+    /// message can be answered — and it answers by carrying the open paths and
+    /// finishing what the rest were holding. That is also what the user asked
+    /// for: soloing a strip transporting MIDI means only that strip's notes
+    /// leave the desk.
+    #[inline]
+    pub(crate) fn gates_events(&self) -> bool {
+        self.active
+    }
+
     /// Sum one channel of a soloed strip into the cue, ramped across the block
     /// exactly as every other gain in the mixer is.
     #[inline]

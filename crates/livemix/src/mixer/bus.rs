@@ -25,6 +25,11 @@ pub(crate) struct BusInputMix {
     pub(crate) dynamics: Dynamics,
     pub(crate) balance: Balance,
     pub(crate) analysis: Analysis,
+    /// What this source has put into the merge and not yet taken back. A bus
+    /// tracks its destinations too, but that tracker cannot say which source
+    /// started a note, so a source that stops carrying would either leave its
+    /// own chord sounding or cut somebody else's.
+    pub(crate) notes: Notes,
 }
 
 /// The processing state of one destination the bus mix is delivered to.
@@ -368,42 +373,62 @@ impl BusData {
     /// two passes touch different accumulators, run at different points of the
     /// cycle and are timed apart; a note is never a sample and a sample is never
     /// a note. A bus routed both ways is walked by both, once each.
+    ///
+    /// **`soloing` is the whole of what the two passes share.** A note has no
+    /// cue and no dim, so the event pass answers a solo the only way a stream
+    /// of messages can be answered: a path that is not open carries nothing,
+    /// and what it was holding is finished rather than cut off.
     pub(crate) fn merge(
         &mut self,
         inputs: &[InputPort],
         outputs: &mut [OutputPort],
         captures: &mut Captures,
         playbacks: &Playbacks,
+        soloing: bool,
     ) {
         self.events.begin();
 
         let muted = self.dynamics.mute;
+        let mut sounding = false;
 
-        if !muted {
-            for &slot in self.input_slots.iter() {
-                let Some(link) = self.inputs.get(slot) else {
+        {
+            let BusData {
+                inputs: links,
+                input_slots,
+                events,
+                ..
+            } = self;
+
+            for &slot in input_slots.iter() {
+                let Some(link) = links.get_mut(slot) else {
                     continue;
                 };
 
-                if !link.enabled {
+                let source = inputs.get(slot).filter(|i| i.active && !i.dynamics.mute);
+
+                let carrying =
+                    !muted && link.enabled && (!soloing || link.solo_open) && source.is_some();
+
+                if !carrying {
+                    if muted {
+                        link.notes.forget();
+                    } else if !link.notes.is_empty() {
+                        link.notes.release(events);
+                    }
+
                     continue;
                 }
 
-                let Some(input) = inputs.get(slot) else {
-                    continue;
-                };
-
-                if !input.active || input.dynamics.mute {
-                    continue;
-                }
-
-                let Some(src) = input.channels.first() else {
+                let Some(src) = source.and_then(|i| i.channels.first()) else {
                     continue;
                 };
 
                 for event in src.events.iter() {
-                    self.events.push(event);
+                    link.notes.observe(event.kind, event.data);
+                    events.push(event);
                 }
+
+                sounding |= !link.notes.is_empty();
             }
         }
 
@@ -420,8 +445,6 @@ impl BusData {
         if velocity > 0.0 {
             self.analysis.mark_event(velocity);
         }
-
-        let mut sounding = false;
 
         for &slot in self.output_slots.iter() {
             let Some(output) = outputs.get_mut(slot) else {

@@ -4036,6 +4036,383 @@ fn muting_a_midi_channel_finishes_the_notes_it_started() {
     assert!(rig.transport.published_events(0).is_empty());
 }
 
+/// **Soloing a MIDI strip means only that strip's notes leave the desk.** A
+/// note has no cue: there is nothing to copy a stream of messages into and no
+/// partial dim of a note, so the event pass answers the one way it can.
+#[test]
+fn soloing_a_midi_strip_is_the_only_thing_that_leaves_the_desk() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_input()
+        .midi_output()
+        .midi_output()
+        .direct(0, 0)
+        .direct(1, 1)
+        .build();
+
+    let played = |rig: &mut Rig| {
+        rig.feed_midi(0, &[(0, &[0x90, 60, 100]), (32, &[0x80, 60, 0])]);
+        rig.feed_midi(1, &[(0, &[0x90, 64, 100]), (32, &[0x80, 64, 0])]);
+        rig.cycle().expect("cycle");
+    };
+
+    played(&mut rig);
+    assert_eq!(rig.published_midi(0).len(), 2);
+    assert_eq!(rig.published_midi(1).len(), 2);
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    played(&mut rig);
+
+    assert_eq!(
+        rig.published_midi(0),
+        [(0, vec![0x90, 60, 100]), (32, vec![0x80, 60, 0])],
+        "the soloed keyboard stopped playing"
+    );
+
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "a keyboard nobody soloed went on reaching its synth"
+    );
+}
+
+/// **A note that solo takes away is finished, not cut off.** There is no decay
+/// on a MIDI note: a stream that stops mid-chord takes its own note-offs with
+/// it and the far synth sustains until something else releases it. This is the
+/// same hazard `muting_a_midi_channel_finishes_the_notes_it_started` pins, and
+/// solo has to answer it the same way.
+#[test]
+fn solo_finishes_the_notes_of_the_strip_it_takes_away() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_input()
+        .midi_output()
+        .midi_output()
+        .direct(0, 0)
+        .direct(1, 1)
+        .build();
+
+    rig.feed_midi(
+        1,
+        &[
+            (0, &[0x90, 60, 100]),
+            (8, &[0x90, 64, 100]),
+            (16, &[0xb0, 64, 127]),
+        ],
+    );
+
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published_midi(1).len(), 3);
+
+    rig.feed_midi(1, &[]);
+    rig.set_solo(Target::Input(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(1),
+        [
+            (0, vec![0x80, 60, 0]),
+            (0, vec![0x80, 64, 0]),
+            (0, vec![0xb0, 64, 0]),
+        ],
+        "the chord and the pedal were left sounding by the solo"
+    );
+
+    rig.cycle().expect("cycle");
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "the solo went on finishing a chord it had already finished"
+    );
+}
+
+/// **Taking a solo off replays nothing.** What was silenced was never held
+/// anywhere to be given back, so the strip picks up from whatever it is
+/// playing now and says nothing about what it played while it was shut.
+#[test]
+fn taking_a_solo_off_replays_nothing() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_input()
+        .midi_output()
+        .midi_output()
+        .direct(0, 0)
+        .direct(1, 1)
+        .build();
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    rig.feed_midi(1, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+    assert!(rig.published_midi(1).is_empty());
+
+    rig.feed_midi(1, &[]);
+    rig.set_solo(Target::Input(0), 1.0, false);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "un-soloing replayed what the strip had played while it was shut"
+    );
+
+    rig.feed_midi(1, &[(0, &[0x90, 67, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(1),
+        [(0, vec![0x90, 67, 100])],
+        "the strip never came back"
+    );
+}
+
+/// **Solo safe reads on a MIDI strip exactly as it reads on an audio one**: it
+/// is the click track and the talkback that go on playing whatever anybody
+/// soloes. It needs nothing of its own, because the path is opened by
+/// `Dynamics::cued`, which is solo or solo safe.
+#[test]
+fn a_solo_safe_midi_strip_plays_on_through_another_strips_solo() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_input()
+        .midi_output()
+        .midi_output()
+        .direct(0, 0)
+        .direct(1, 1)
+        .build();
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    rig.set_solo_safe(Target::Input(1), 1.0, true);
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.feed_midi(1, &[(0, &[0x90, 64, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.published_midi(0), [(0, vec![0x90, 60, 100])]);
+    assert_eq!(
+        rig.published_midi(1),
+        [(0, vec![0x90, 64, 100])],
+        "a solo safe click track was silenced by somebody else's solo"
+    );
+
+    rig.feed_midi(0, &[]);
+    rig.feed_midi(1, &[]);
+    rig.set_solo_safe(Target::Input(1), 1.0, false);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(1),
+        [(0, vec![0x80, 64, 0])],
+        "dropping solo safe left the note sounding"
+    );
+}
+
+/// **A solo never lifts a mute off notes, whatever the cue is set to do.**
+/// `SoloBus::ignores_mute` is a question about where a *copy* is taken from -
+/// a muted channel can still be listened to on a monitor - and there is no
+/// copy of a note. The only stream is the one leaving the desk, and a muted
+/// strip may not put messages on it.
+#[test]
+fn a_solo_never_lifts_a_mute_off_a_midi_strip() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.set_solo_ignores_mute(true);
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published_midi(0).len(), 1);
+
+    rig.feed_midi(0, &[]);
+    rig.set_state(
+        Target::Input(0),
+        State {
+            gain: 1.0,
+            mute: true,
+            solo: true,
+            solo_safe: false,
+        },
+    );
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(0),
+        [(0, vec![0x80, 60, 0])],
+        "muting a soloed strip left its note sounding"
+    );
+
+    rig.feed_midi(0, &[(0, &[0x90, 67, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.published_midi(0).is_empty(),
+        "a solo carried a muted strip's notes out of the desk"
+    );
+}
+
+/// **A bus finishes what one source left sounding without cutting off the
+/// source that is still playing.** The bus tracks what it handed each
+/// destination, and that tracker cannot say which source started a note - so
+/// each source feeding the merge tracks its own, and releases into the merge.
+#[test]
+fn soloing_one_source_of_a_bus_finishes_only_its_own_notes() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .build();
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.feed_midi(1, &[(8, &[0x90, 64, 100])]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published_midi(0).len(), 2);
+
+    rig.feed_midi(0, &[]);
+    rig.feed_midi(1, &[]);
+    rig.set_solo(Target::Input(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(0),
+        [(0, vec![0x80, 64, 0])],
+        "the merge either left the shut source sounding or cut the soloed one off"
+    );
+
+    rig.cycle().expect("cycle");
+    assert!(rig.published_midi(0).is_empty());
+
+    rig.feed_midi(0, &[(0, &[0x80, 60, 0])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(0),
+        [(0, vec![0x80, 60, 0])],
+        "the soloed source lost its own note-off"
+    );
+}
+
+/// **A cue means nothing for notes, so a solo answers them the same either
+/// way.** Cue and in place differ over *where* the answer is delivered: a
+/// monitor carries a copy, or the mix itself moves. A MIDI output is never a
+/// monitor and a stream of messages cannot be summed into one, so the event
+/// pass reads only whether anything is soloed and never `SoloRouting`.
+#[test]
+fn a_note_has_no_cue_so_a_solo_answers_it_the_same_either_way() {
+    let gated = |routing| {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .midi_input()
+            .midi_input()
+            .midi_output()
+            .midi_output()
+            .direct(0, 0)
+            .direct(1, 1)
+            .build();
+
+        rig.set_solo_routing(routing);
+        rig.set_solo(Target::Input(0), 1.0, true);
+
+        rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+        rig.feed_midi(1, &[(0, &[0x90, 64, 100])]);
+        rig.cycle().expect("cycle");
+
+        (
+            rig.published_midi(0).to_vec(),
+            rig.published_midi(1).to_vec(),
+        )
+    };
+
+    let cue = gated(SoloRouting::Cue);
+
+    assert_eq!(
+        cue,
+        gated(SoloRouting::InPlace),
+        "the event pass read the cue setting, which says nothing about notes"
+    );
+
+    assert_eq!(cue.0, [(0, vec![0x90, 60, 100])]);
+    assert!(cue.1.is_empty());
+}
+
+/// **One bus carrying a microphone and a keyboard answers one solo in two
+/// passes.** The decision is made once, in `advance_dynamics`, as which paths
+/// are open; the audio pass folds it into a fader as a ramped dim and the
+/// event pass gates and finishes. Neither reaches into the other.
+#[test]
+fn a_bus_carrying_both_answers_one_solo_in_two_passes() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .midi_input()
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .midi_output()
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.set_solo_routing(SoloRouting::InPlace);
+    rig.feed(0, &vec![1.0f32; 64]);
+
+    rig.feed_midi(1, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+    rig.feed_midi(1, &[]);
+    settle(&mut rig);
+
+    assert!(rig.published(0, 0).iter().all(|&s| s == 1.0));
+
+    rig.set_send_solo(0, 1, 1.0, true);
+    settle(&mut rig);
+
+    assert!(
+        rig.published(0, 0).iter().all(|&s| s == 0.0),
+        "soloing the keyboard's send left the microphone in the mix"
+    );
+
+    rig.feed_midi(1, &[(0, &[0x90, 64, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(1),
+        [(0, vec![0x90, 64, 100])],
+        "soloing the keyboard's send stopped the keyboard"
+    );
+
+    rig.feed_midi(1, &[]);
+    rig.set_send_solo(0, 1, 1.0, false);
+    rig.set_send_solo(0, 0, 1.0, true);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(1),
+        [(0, vec![0x80, 60, 0]), (0, vec![0x80, 64, 0])],
+        "soloing the microphone's send left the keyboard's chord sounding"
+    );
+
+    settle(&mut rig);
+
+    assert!(
+        rig.published(0, 0).iter().all(|&s| s == 1.0),
+        "the soloed microphone was dimmed by its own solo"
+    );
+
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "a bus with no open event source went on publishing"
+    );
+}
+
 /// **A panic says stop whatever the tracker believes.**
 #[test]
 fn a_panic_reaches_a_destination_nothing_has_played_through() {
