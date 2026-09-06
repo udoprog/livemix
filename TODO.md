@@ -141,6 +141,37 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   it, so a `mixer::` type change is exactly what it would catch. Wants the
   worktree `WIN_MOUNT`.
 
+### A tap that records audio, notes, or both
+
+- [ ] **A track says what its tap captures, and both is one of the answers** -
+  *in flight*. Asked for by the user 2026-09-06: choose audio or MIDI or both at
+  the recording tap; recording both makes **two separate takes**; and playing an
+  audio take and a note take at the same place on one track does not conflict.
+
+  **A track has no signal today** - `Track` carries a target, an insertion,
+  channels, a feed and a fold, and the kind of a take lives on
+  `Recording::signal` instead, derived from whatever the target strip is. So the
+  setting being asked for does not exist anywhere yet.
+
+  **The rings for it are already provisioned.** `tracks::Ends` holds
+  `capture_tx`/`capture_rx` *and* `capture_events_tx`/`capture_events_rx`, and
+  the same pair on the playback side, for every track regardless of kind. That
+  is the ~384KB a MIDI lane spends on audio rings it never writes - defended in
+  *Open decisions* as worth it for uniformity - and this is the feature that
+  makes it load-bearing rather than merely tidy.
+
+  **Two takes at one place is the part to get right.** `Snippet` already carries
+  an `ord` and `parts`, so stacking is not new, but a lane holding an audio take
+  and a note take over the same range is new by design rather than by accident.
+  The two playback paths are already separate - `play_events` against the sample
+  path - which is what makes this clean instead of a conflict, and the standing
+  constraint that the two stay distinct processing steps is the reason it is.
+
+  **It reopens a question that was just closed.** *A MIDI lane's tap point is
+  decorative* was answered by the user with keep-and-disable; a lane that can
+  carry both makes the tap point meaningful again for the audio half, so the
+  disabling has to be decided per signal rather than per lane.
+
 ### A synthesizer in the chain
 
 **Queued, not dispatched. It goes behind the virtual instrument work**, because
@@ -299,7 +330,7 @@ where meaning lives; one idea is drawn one way in both places it appears.
   and stands as tall as what it replaces, so it will not go red when the row
   arrives.
 
-  **Ready to dispatch**: it lands on `Look` and `strip.rs`, which are now clear.
+  *In flight* from 2026-09-06.
 
 - [ ] **A bus merge allocates on the audio thread.** `entry(&mut bus.notes,
   slot)` in `BusData::merge` grows the per-destination `Notes` list with
