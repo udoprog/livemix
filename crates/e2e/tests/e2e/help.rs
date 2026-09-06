@@ -1192,6 +1192,33 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
     driver.wait_texts(TITLE, ["The mixer"]).await?;
     driver.wait_count(SOLO_DEMO, 1).await?;
 
+    let manual = driver.find_one_by(BODY).await?.text().await?;
+    for current in [
+        "recording continue, and MIDI is unchanged",
+        "MIDI-only sources contribute no audio themselves",
+        "solo the bus or strip where the synth produces audio",
+        "all normal audio outputs",
+        "actual muted signal",
+        "fader, mute and effects are not applied to the solo sum again",
+        "Listening level",
+    ] {
+        ensure!(
+            manual.contains(current),
+            "the solo manual must explain {current:?}"
+        );
+    }
+    for retired in [
+        "In place",
+        "Cue",
+        "Auto, the default",
+        "ignores source mute",
+    ] {
+        ensure!(
+            !manual.contains(retired),
+            "the solo manual must retire {retired:?}"
+        );
+    }
+
     driver.wait_count(SOLO_LAMP, 0).await?;
 
     driver.wait_count(SOLO_PRESS, 3).await?;

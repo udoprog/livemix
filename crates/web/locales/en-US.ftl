@@ -354,7 +354,7 @@ control-polarity = Polarity of { $channel }
 # And what each one does, for the mark beside the menu's heading. Only written
 # here where the strip had no sentence of its own to lend.
 control-mute-hint = Whether this strip is heard. A mute is the fader's target rather than a switch in the path, so it arrives over a few milliseconds instead of as a click.
-control-solo-hint = Whether this strip is soloed. What that does depends on the solo mode: in cue it copies the strip into the monitors and moves nothing else, in place it pulls everything not soloed down in the mix itself.
+control-solo-hint = Add this strip's audio to solo listening at the chosen tap point. Normal processing and recording continue, and MIDI is unchanged. MIDI-only sources contribute no audio themselves; to hear their instrument, solo the bus or strip where the synth produces audio. Configured monitor outputs hear the solo sum and other audio outputs are quiet; without monitors, all normal audio outputs hear it.
 control-polarity-hint = Whether this channel is inverted on its way in, ahead of the meter and the fader. What it is for is a pair of microphones on one source arriving out of phase with each other.
 control-tap-hint = Where this strip's meter and analyzer read: either side of its fader, and either side of the effects around it. It moves the reading, never the audio.
 control-source-tap-hint = Where this route is taken from: either side of the source strip's fader, and either side of the effects around it. This one does move audio: a send taken from before a take is played in carries the strip without it.
@@ -1045,28 +1045,19 @@ server-restarting-lost = livemix is restarting. Open it again from the tray icon
 ## Solo (settings.rs)
 
 solo-title = Solo
-solo-hint = Solo answers one question, where do I hear it, in one of two ways.
-solo-hint-detail = As a cue, a soloed strip goes on feeding everything it normally feeds and a copy is heard on every output marked as a monitor; nothing else moves, which is what makes it safe to press on a running mixer. In place, everything that was not soloed drops away in the mix itself, which is the answer for a desk with one pair of speakers and nowhere to put a monitor.
-solo-mode = Where solo is heard
-solo-mode-hint = Where the result of a solo comes out. Automatic uses the cue when some output is a monitor and works in place otherwise, so solo does something whichever way the machine is set up. Never both at once: a cue that also silenced the mix would leave nowhere to hear the mix from.
-solo-mode-auto = Automatic
-solo-mode-cue = Monitors
-solo-mode-in-place = In place
-solo-mode-in-force = Automatic is currently working { $mode }.
+solo-hint = Solo sums selected audio for listening, without changing the running mix.
+solo-hint-detail = Normal processing and recording continue, and MIDI is unchanged. While anything is soloed, configured monitors hear the solo sum and other audio outputs are quiet. Without monitors, all normal audio outputs hear the solo sum. Clearing solo restores their normal feeds. The source tap decides which effects are included; listening outputs do not process the sum again.
 solo-exclusive = Exclusive solo
 solo-exclusive-hint = Whether a new solo joins the ones already up or cancels them. Adding lets two channels be held against each other; one at a time is quicker for walking a desk looking for something.
-solo-dim = Everything else
-solo-dim-hint = How far the material you did not solo drops. On a monitor this lowers the monitor's own mix under the cue. In place this lowers paths not opened by a solo. All the way down silences those paths.
-solo-level = Cue level
-solo-level-hint = How loud the cue is handed to a monitor. A cue summed from several soloed strips sits well above one summed from a single quiet channel, and this is the trim for that. Nothing to do with the setting above, which is about everything you did not solo.
+solo-level = Listening level
+solo-level-hint = Adjust the solo sum before it reaches the listening outputs. Several soloed strips can add up louder than one. This level applies with dedicated monitors and with the normal-output fallback; it does not change the source strips or recordings.
 solo-tap = Heard from
-solo-tap-hint = Which point on a soloed strip the monitor hears. Pre-fader is the classic PFL: the strip as it arrived, wherever its fader happens to be sitting, which is what makes solo a way of finding a signal. Post-fader is AFL: the strip as it is being mixed.
-solo-mute = Solo ignores mute
-solo-mute-hint = Whether soloing a strip you have muted still lets you hear it. Muting a channel and then soloing it to find out what is on it is the ordinary way to identify one, so the cue ignores the mute by default. Following it instead is the reading that a muted channel should be inaudible everywhere. Only a post-fader tap is affected either way: mute rides in the fader a pre-fader cue sits ahead of.
+solo-tap-hint = Listen to the actual signal at this point on each selected strip. Only processing before that source tap is included, so this decides which effects you hear. Before the fader (PFL), a muted Voice can still reveal its input; after the fader (AFL), you hear its actual muted signal. The listening output does not apply its own fader or effects to the sum.
 solo-monitors = Monitors
-solo-monitors-hint = The output ports the cue is heard on. Set on the port itself, from its own strip: press the cog and turn on Monitor.
-solo-no-monitors = No output port is a monitor, so cue has nowhere to go.
-solo-no-monitors-detail = Press the cog on an output strip and turn Monitor on, or leave solo working in place.
+solo-monitors-hint = Audio outputs designated for solo listening. Open an output strip's settings and turn on Monitor. Without a monitor, solo is heard on all normal audio outputs instead.
+solo-monitor-listening = Configured monitors hear solo; other audio outputs are quiet.
+solo-no-monitors = No audio monitor is configured; solo is heard on all normal audio outputs.
+solo-no-monitors-detail = To use dedicated listening outputs, open an output strip's settings and turn on Monitor. While solo is active, other audio outputs are quiet. MIDI continues normally.
 
 ## Layout (settings.rs)
 
@@ -1193,9 +1184,9 @@ config-trim-hint = Correction applied at the head of the strip, ahead of the met
 config-insertion = Routing insertion
 config-insertion-hint = Where this route reads the source: ahead of its fader or after it, and ahead of that side's effects or after them.
 config-monitor = Monitor
-config-monitor-hint = Whether the solo cue is heard on this port. While anything is soloed, a monitor carries the cue instead of whatever is normally routed into it; the rest of the mix is untouched. Any number of outputs can be monitors.
-config-monitor-on = Carries the solo cue
-config-monitor-off = Does not carry the cue
+config-monitor-hint = Designate this output for solo listening when it has audio channels. While anything is soloed, monitors hear the solo sum and other audio outputs are quiet. Without audio-capable monitors, all normal audio outputs hear the sum instead. Normal processing, recording and MIDI continue unchanged.
+config-monitor-on = Dedicated monitor
+config-monitor-off = Normal output
 config-strip-title = On the strip
 config-strip-hint = How wide this strip stands, and what it is built out of.
 config-strip-hint-detail = A strip is a stack of rows under its name, and each row can be split into columns. Every part of a strip goes in one of those cells - the fader, the meter, the mute and solo, the arm, the trim, the balance, the analyzer - and anything you leave out is still in the strip's own menu, which a right-click on the name reaches. A part this strip has nothing for is simply not drawn, so one layout suits a channel, a bus and a group alike. Width is counted in units: two is what a strip has always been, and a wider one gives the name and the meters more room without changing anything else about it.
@@ -1361,9 +1352,9 @@ tracks-lower = Send the selected takes back
 tracks-lower-label = Back
 tracks-arm = Arm this track
 # The lane's own two switches, and deliberately not the channel's: muting a
-# channel takes what is live on it away with the takes, and the desk's solo
-# carries dim and cue with it. Both say "this track" so that the button on a
-# lane head cannot be read as the mixer's.
+# channel takes what is live on it away with the takes, while the desk's solo
+# selects audio for listening without changing playback. Both say "this track"
+# so that the button on a lane head cannot be read as the mixer's.
 tracks-mute = Silence this track's playback
 tracks-solo = Listen to this track alone, silencing the other tracks
 tracks-take-mute = Silence this take, so the lane plays what is under it

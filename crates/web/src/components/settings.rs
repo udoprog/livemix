@@ -4,7 +4,7 @@
 use std::mem;
 use std::rc::Rc;
 
-use api::{Direction, GraphConfig, Insertion, SoloConfig, SoloMode, SoloRouting};
+use api::{Direction, GraphConfig, Insertion, SoloConfig};
 use musli::{Decode, Encode};
 
 use web_sys::HtmlInputElement;
@@ -165,9 +165,6 @@ pub(crate) enum Msg {
     RemovePeer(api::PeerId),
     CopyPeerKey,
     SetSolo(Insertion),
-    SetSoloIgnoresMute(bool),
-    SetSoloMode(SoloMode),
-    SetSoloDim(i32),
     SetSoloExclusive(bool),
     SetSoloLevel(i32),
     SetAttack(Attack),
@@ -514,21 +511,6 @@ impl Component for Settings {
                 ctx,
                 SoloConfig {
                     insertion,
-                    ..props.solo
-                },
-            ),
-            Msg::SetSoloIgnoresMute(ignores_mute) => self.store_solo(
-                ctx,
-                SoloConfig {
-                    ignores_mute,
-                    ..props.solo
-                },
-            ),
-            Msg::SetSoloMode(mode) => self.store_solo(ctx, SoloConfig { mode, ..props.solo }),
-            Msg::SetSoloDim(db) => self.store_solo(
-                ctx,
-                SoloConfig {
-                    dim_db: dim_from_knob(db),
                     ..props.solo
                 },
             ),
@@ -2228,7 +2210,9 @@ impl Settings {
 
         let monitors = ports
             .values()
-            .filter(|p| matches!(p.direction, Direction::Output) && p.monitor)
+            .filter(|p| {
+                matches!(p.direction, Direction::Output) && p.monitor && p.kind.channels() > 0
+            })
             .map(|p| {
                 html! {
                     <span class="member-token port-token" style={p.style.port_style()}>
@@ -2237,8 +2221,6 @@ impl Settings {
                 }
             })
             .collect::<Vec<_>>();
-
-        let has_monitor = !monitors.is_empty();
 
         let monitors = if monitors.is_empty() {
             html! {
@@ -2250,64 +2232,25 @@ impl Settings {
             }
         } else {
             html! {
-                <span class="member-preview" data-test="solo-monitors">{for monitors}</span>
+                <column>
+                    <span class="member-preview" data-test="solo-monitors">{for monitors}</span>
+                    <Note
+                        test="solo-monitor-listening"
+                        text={self.l10n.text("solo-monitor-listening")}
+                    />
+                </column>
             }
         };
 
-        let modes = SoloMode::ALL
-            .into_iter()
-            .map(|mode| Choice::new(mode, self.l10n.text(mode_label(mode))))
-            .collect::<Vec<_>>();
-
-        let in_force = matches!(solo.mode, SoloMode::Auto).then(|| {
-            let routing = solo.mode.resolve(has_monitor);
-
-            html! {
-                <span class="form-hint" data-test="solo-mode-in-force">
-                    {self.l10n.msg("solo-mode-in-force", &args([
-                        ("mode", self.l10n.text(routing_label(routing)).to_string()),
-                    ]))}
-                </span>
-            }
-        });
-
         let fresh = SoloConfig::default();
-
-        let level_field = (!solo.mode.resolve(has_monitor).is_in_place()).then(|| {
-            self.setting(
-                "solo-level",
-                "solo-level-hint",
-                db_range(
-                    "solo-level",
-                    SoloConfig::MIN_LEVEL_DB as i32,
-                    SoloConfig::MAX_LEVEL_DB as i32,
-                    solo.level_db.round() as i32,
-                    false,
-                    link.callback(Msg::SetSoloLevel),
-                ),
-                Some(link.callback(move |()| Msg::SetSoloLevel(fresh.level_db.round() as i32))),
-            )
-        });
 
         html! {
             <div class={self.form_class()}>
                 <Note
+                    test="solo-overview"
                     text={self.l10n.text("solo-hint")}
                     detail={self.l10n.text("solo-hint-detail")}
                 />
-
-                {self.setting("solo-mode", "solo-mode-hint", html! {
-                    <>
-                        <Select<SoloMode>
-                            current={solo.mode}
-                            options={modes}
-                            prompt={self.l10n.text("solo-mode")}
-                            help={self.l10n.text("solo-mode-hint")}
-                            test="solo-mode"
-                            onchange={link.callback(Msg::SetSoloMode)} />
-                        {in_force}
-                    </>
-                }, Some(link.callback(move |()| Msg::SetSoloMode(fresh.mode))))}
 
                 {self.setting("solo-tap", "solo-tap-hint", html! {
                     <TapSelect
@@ -2316,17 +2259,6 @@ impl Settings {
                         test="solo-tap"
                         onchange={link.callback(Msg::SetSolo)} />
                 }, Some(link.callback(move |()| Msg::SetSolo(fresh.insertion))))}
-
-                {self.setting(
-                    "solo-mute",
-                    "solo-mute-hint",
-                    self.switch(
-                        "solo-mute",
-                        solo.ignores_mute,
-                        link.callback(Msg::SetSoloIgnoresMute),
-                    ),
-                    Some(link.callback(move |()| Msg::SetSoloIgnoresMute(fresh.ignores_mute))),
-                )}
 
                 {self.setting(
                     "solo-exclusive",
@@ -2339,16 +2271,13 @@ impl Settings {
                     Some(link.callback(move |()| Msg::SetSoloExclusive(fresh.exclusive))),
                 )}
 
-                {self.setting("solo-dim", "solo-dim-hint", db_range(
-                    "solo-dim",
-                    DIM_FLOOR_DB,
-                    0,
-                    dim_to_knob(solo.dim_db),
-                    true,
-                    link.callback(Msg::SetSoloDim),
-                ), Some(link.callback(move |()| Msg::SetSoloDim(dim_to_knob(fresh.dim_db)))))}
-
-                {level_field}
+                {self.setting("solo-level", "solo-level-hint", db_range(
+                    "solo-level",
+                    SoloConfig::MIN_LEVEL_DB as i32,
+                    SoloConfig::MAX_LEVEL_DB as i32,
+                    solo.level_db.round() as i32,
+                    link.callback(Msg::SetSoloLevel),
+                ), Some(link.callback(move |()| Msg::SetSoloLevel(fresh.level_db.round() as i32))))}
 
                 {self.field("solo-monitors", "solo-monitors-hint", monitors)}
             </div>
@@ -3467,49 +3396,14 @@ fn is_wildcard(host: &str) -> bool {
     host == api::Bind::ANY || host == "::"
 }
 
-/// The bottom of the dim slider, and the point at which it means silence rather
-/// than a level.
-const DIM_FLOOR_DB: i32 = -60;
-
-/// The stored dim as a position on the slider.
-fn dim_to_knob(db: f32) -> i32 {
-    if db <= DIM_FLOOR_DB as f32 {
-        return DIM_FLOOR_DB;
-    }
-
-    (db.round() as i32).clamp(DIM_FLOOR_DB, SoloConfig::MAX_DIM_DB as i32)
-}
-
-/// A position on the slider as the dim to store. The bottom of the travel is
-/// silence, which is [`SoloConfig::MIN_DIM_DB`] rather than the -60 dB it is
-/// drawn at; see [`DIM_FLOOR_DB`].
-fn dim_from_knob(knob: i32) -> f32 {
-    if knob <= DIM_FLOOR_DB {
-        return SoloConfig::MIN_DIM_DB;
-    }
-
-    (knob as f32).clamp(SoloConfig::MIN_DIM_DB, SoloConfig::MAX_DIM_DB)
-}
-
 /// A slider in whole decibels, reading out what it is set to.
-fn db_range(
-    test: &'static str,
-    min: i32,
-    max: i32,
-    value: i32,
-    floor_is_silence: bool,
-    on_change: Callback<i32>,
-) -> Html {
+fn db_range(test: &'static str, min: i32, max: i32, value: i32, on_change: Callback<i32>) -> Html {
     let oninput = on_change.reform(move |e: InputEvent| {
         let input: HtmlInputElement = e.target_unchecked_into();
         str::parse::<i32>(&input.value()).unwrap_or(0)
     });
 
-    let label = if floor_is_silence && value <= min {
-        "-∞ dB".to_owned()
-    } else {
-        format!("{value} dB")
-    };
+    let label = format!("{value} dB");
 
     html! {
         <row class="center gap-lg">
@@ -3526,15 +3420,6 @@ fn db_range(
     }
 }
 
-/// What a mode is called on the page.
-fn mode_label(mode: SoloMode) -> &'static str {
-    match mode {
-        SoloMode::Auto => "solo-mode-auto",
-        SoloMode::Cue => "solo-mode-cue",
-        SoloMode::InPlace => "solo-mode-in-place",
-    }
-}
-
 /// The answers of a setting whose names are *values*: a number with a unit on
 /// it, which is the same in every language livemix is read in — exactly as a
 /// plugin parameter's reading is.
@@ -3545,14 +3430,6 @@ where
     all.into_iter()
         .map(|value| Choice::new(value, label(value)))
         .collect()
-}
-
-/// What a resolved mode is called, for saying which one `Auto` settled on.
-fn routing_label(routing: SoloRouting) -> &'static str {
-    match routing {
-        SoloRouting::Cue => "solo-mode-cue",
-        SoloRouting::InPlace => "solo-mode-in-place",
-    }
 }
 
 /// Every device livemix could open, as the buffer-size picker lists them: the

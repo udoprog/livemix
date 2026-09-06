@@ -97,34 +97,42 @@ pub async fn input_trim_fills_from_unity_without_changing_unipolar_settings(
 
     driver.open_window("toolbar-settings").await?;
     driver.choose("settings-tab", "solo").await?;
-    let dim = driver.find_one_by("[data-test='solo-dim']").await?;
+    let level = driver.find_one_by("[data-test='solo-level']").await?;
     ensure!(
-        !dim.attr("class")
+        !level
+            .attr("class")
             .await?
             .split_whitespace()
             .any(|class| class == "bipolar")
     );
-    ensure!(driver.computed(&dim, "", "--range-from").await?.is_empty());
+    ensure!(
+        driver
+            .computed(&level, "", "--range-from")
+            .await?
+            .is_empty()
+    );
     if native_progress {
         let progress = driver
-            .computed(&dim, "::-moz-range-progress", "background-color")
+            .computed(&level, "::-moz-range-progress", "background-color")
             .await?;
         ensure!(
             !progress.is_empty() && progress != "rgba(0, 0, 0, 0)",
-            "settings retain their native unipolar progress"
+            "listening level retains minimum-anchored progress even with signed dB bounds"
         );
     }
-    dim.send_keys("\u{e011}").await?;
+    level.send_keys("\u{e011}").await?;
     driver
-        .wait_until("unipolar dim to reach its minimum", async || {
-            Ok(dim.attr("value").await? == dim.attr("min").await?)
-        })
+        .wait_until(
+            "minimum-anchored level to reach its lower bound",
+            async || Ok(level.attr("value").await? == level.attr("min").await?),
+        )
         .await?;
-    dim.send_keys("\u{e010}").await?;
+    level.send_keys("\u{e010}").await?;
     driver
-        .wait_until("unipolar dim to reach its maximum", async || {
-            Ok(dim.attr("value").await? == dim.attr("max").await?)
-        })
+        .wait_until(
+            "minimum-anchored level to reach its upper bound",
+            async || Ok(level.attr("value").await? == level.attr("max").await?),
+        )
         .await?;
     Ok(())
 }

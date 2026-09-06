@@ -4206,8 +4206,7 @@ impl Global {
         );
     }
 
-    /// Designate an output port as somewhere the solo cue is heard, or stop it
-    /// being one.
+    /// Designate an output port as a dedicated solo listening destination.
     #[inline]
     pub(crate) fn set_port_monitor(&self, port_id: PortId, monitor: bool) {
         let changed = self

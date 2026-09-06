@@ -293,6 +293,8 @@ e2e::harness! {
         a_crowded_session_pickers_rows_keep_their_height,
     },
     settings::{
+        solo_listening_settings_persist_without_retired_modes,
+        solo_explains_monitors_and_the_audio_output_fallback,
         every_settings_page_is_read_in_a_dock(graph),
         the_set_aside_takes_are_listed_and_say_so_when_there_are_none,
         a_set_aside_take_is_listed_with_the_way_to_remove_it(retired),

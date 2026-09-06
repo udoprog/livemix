@@ -35,8 +35,9 @@ See [The mixer](mixer) for how these look and behave on screen.
 ## Shaping a channel
 
 - **Fader**, **mute** and **solo** sit on every strip. The fader sets how
-  loud it is; mute always silences it; solo asks to hear it alone, or nearly
-  alone - see [The mixer](mixer) for the two ways livemix can answer that.
+  loud its normal feed is; mute stops its post-fader feed; solo selects its
+  audio for listening without changing normal processing, recording or MIDI.
+  See [The mixer](mixer) for the listening outputs and source tap points.
 - A **plugin** is one effect: a compressor, an equaliser, anything that
   reshapes the signal. The run of plugins on a strip, in the order the
   signal reaches them, is called its **chain**. See [Effects](effects).

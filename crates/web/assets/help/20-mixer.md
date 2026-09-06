@@ -52,9 +52,12 @@ under one control, such as "all the drums" at once.
 
 ## Solo
 
-Solo answers one question: where can a signal be heard. livemix answers it one
-of two ways, never both at once, and the choice is made for the whole desk
-rather than per strip.
+Solo sums the selected audio signals for listening. Normal routing, processing
+and recording continue, and MIDI is unchanged. It changes what reaches the
+listening outputs, not the mix running underneath.
+
+MIDI-only sources contribute no audio themselves. To hear their instrument,
+solo the bus or strip where the synth produces audio.
 
 Press solo on one of the channels below and watch what happens above them. While
 anything is soloed, a **Clear solo** button appears in the toolbar and drops
@@ -65,22 +68,28 @@ on by accident is easy to spot.
 solo
 ```
 
-- **Cue** leaves the mix itself untouched. A soloed channel goes on feeding
-  everything it normally feeds, and a copy is added to a separate cue mix. Any
-  output port marked as a *monitor* carries that cue instead of its usual feed.
-- **In place** pulls down everything that is not soloed, inside the mix itself.
-  It suits a desk with one pair of speakers and nowhere to send a separate
-  monitor mix.
-- **Auto**, the default, picks cue where anything is marked as a monitor, and in
-  place otherwise.
+While anything is soloed, configured **monitor outputs** hear the solo sum and
+other audio outputs are quiet. Without monitors, **all normal audio outputs**
+hear the solo sum instead. Clearing solo restores their normal feeds.
+Only outputs with audio channels count as monitors.
+
+In **Settings > Solo**, choose the source tap, whether a new solo replaces the
+previous selection, and the **Listening level**.
+The listening level applies in both output arrangements. An output can itself
+be soloed: its contribution comes from its normal signal, not from the solo sum
+being delivered to it.
 
 ## Listening in at different points
 
 Every strip can be metered and analyzed at one of four points along its signal
 path: before anything happens to it, before the fader, after the fader, or after
-everything, effects included. The same choice decides where a soloed strip is
-picked up, so a solo taken before the fader is what a physical desk calls PFL,
-and one taken after is AFL.
+everything, effects included. Solo has its own choice of the same four source
+tap points. You hear the actual signal there: a muted Voice can still reveal
+its input before the fader, while after the fader you hear its actual muted
+signal. Only effects before that tap are included: before the fader is what a
+physical desk calls PFL, and after it is AFL. The listening output's own
+fader, mute and effects are not applied to the solo sum again; use Listening
+level to adjust it.
 
 ## What else lives here
 

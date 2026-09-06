@@ -82,6 +82,172 @@ const PORT_STRIP: &str = "strip[data-target-type='port']";
 const NO_MONITORS: &str = "[data-test='solo-no-monitors']";
 const NO_MONITORS_MARK: &str = "[data-test='solo-no-monitors'] .form-help";
 
+#[tracing::instrument(skip_all)]
+pub async fn solo_listening_settings_persist_without_retired_modes(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const LEVEL: &str = "[data-test='solo-level']";
+    open_solo(driver).await?;
+    solo_controls(driver).await?;
+    driver.wait_count(NO_MONITORS, 1).await?;
+    let overview = driver
+        .find_one_by("[data-test='solo-overview'] .form-help")
+        .await?
+        .attr("aria-label")
+        .await?;
+    ensure!(overview.contains("Normal processing and recording continue"));
+    ensure!(overview.contains("MIDI is unchanged"));
+
+    let before = driver.find_one_by(SOLO_TAP).await?.text().await?;
+    driver.find_one_by(SOLO_TAP).await?.click().await?;
+    driver.wait_count(TAP_POINT_OTHER, 3).await?;
+    driver.press_nth(TAP_POINT_OTHER, 0).await?;
+    let tap = driver.find_one_by(SOLO_TAP).await?.text().await?;
+    ensure!(tap != before);
+    let exclusive = !driver.find_one_by(EXCLUSIVE).await?.pressed().await?;
+    driver.find_one_by(EXCLUSIVE).await?.click().await?;
+    let level = driver.find_one_by(LEVEL).await?;
+    level.send_keys("\u{e011}\u{e014}\u{e014}\u{e014}").await?;
+    let stored_level = level.attr("value").await?;
+    ensure!(stored_level.parse::<i32>()? == level.attr("min").await?.parse::<i32>()? + 3);
+
+    driver.reload().await?;
+    open_solo(driver).await?;
+    driver
+        .wait_until("the server to restate the listening level", async || {
+            Ok(driver.find_one_by(LEVEL).await?.attr("value").await? == stored_level)
+        })
+        .await?;
+
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    open_solo(driver).await?;
+    solo_controls(driver).await?;
+    driver.wait_texts(SOLO_TAP, [&tap]).await?;
+    ensure!(driver.find_one_by(EXCLUSIVE).await?.pressed().await? == exclusive);
+    ensure!(driver.find_one_by(LEVEL).await?.attr("value").await? == stored_level);
+    driver.wait_count(NO_MONITORS, 1).await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn solo_explains_monitors_and_the_audio_output_fallback(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const MONITOR: &str = "[data-test='config-monitor']";
+    const LISTENING: &str = "[data-test='solo-monitor-listening']";
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    open_solo(driver).await?;
+    solo_controls(driver).await?;
+    driver
+        .wait_texts(
+            NO_MONITORS,
+            ["No audio monitor is configured; solo is heard on all normal audio outputs."],
+        )
+        .await?;
+    driver.wait_count("[data-test='solo-monitors']", 0).await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.find_one_by(MONITOR).await?.click().await?;
+    close_output_settings(driver).await?;
+    open_solo(driver).await?;
+    solo_controls(driver).await?;
+    driver.wait_count(NO_MONITORS, 0).await?;
+    driver
+        .wait_texts("[data-test='solo-monitors'] .member-token", ["output1"])
+        .await?;
+    driver
+        .wait_texts(
+            LISTENING,
+            ["Configured monitors hear solo; other audio outputs are quiet."],
+        )
+        .await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.choose("kind", "none").await?;
+    driver
+        .find_one_by("[data-test='config-midi-enabled']")
+        .await?
+        .click()
+        .await?;
+    ensure!(
+        driver.find_one_by(MONITOR).await?.pressed().await?,
+        "the dormant monitor setting is retained"
+    );
+    close_output_settings(driver).await?;
+    open_solo(driver).await?;
+    solo_controls(driver).await?;
+    driver.wait_count(NO_MONITORS, 1).await?;
+    driver.wait_count("[data-test='solo-monitors']", 0).await?;
+    driver.wait_count(LISTENING, 0).await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.choose("kind", "stereo").await?;
+    close_output_settings(driver).await?;
+    open_solo(driver).await?;
+    driver.wait_count(NO_MONITORS, 0).await?;
+    driver.wait_count(LISTENING, 1).await?;
+    solo_controls(driver).await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.find_one_by(MONITOR).await?.click().await?;
+    close_output_settings(driver).await?;
+    open_solo(driver).await?;
+    driver.wait_count(NO_MONITORS, 1).await?;
+    driver.wait_count(LISTENING, 0).await?;
+    solo_controls(driver).await?;
+    Ok(())
+}
+
+async fn open_solo(driver: &TestDriver) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, SOLO_PAGE).await
+}
+
+async fn solo_controls(driver: &TestDriver) -> Result<()> {
+    for retained in [SOLO_TAP, EXCLUSIVE, "[data-test='solo-level']"] {
+        driver.wait_count(retained, 1).await?;
+    }
+    for retired in ["solo-mode", "solo-dim", "solo-mute", "solo-mode-in-force"] {
+        driver
+            .wait_count(&format!("[data-test='{retired}']"), 0)
+            .await?;
+    }
+    driver
+        .wait_texts(
+            "[data-test='setting-solo-level'] .form-label",
+            ["Listening level"],
+        )
+        .await?;
+    let tap_help = driver
+        .find_one_by("[data-test='setting-solo-tap'] .form-help")
+        .await?
+        .attr("aria-label")
+        .await?;
+    ensure!(tap_help.contains("actual signal"));
+    ensure!(tap_help.contains("actual muted signal"));
+    Ok(())
+}
+
+async fn close_output_settings(driver: &TestDriver) -> Result<()> {
+    driver
+        .find_one_by_xpath(
+            "//*[@data-window][.//*[@data-test='config-monitor']]//*[@data-test='window-close']",
+        )
+        .await?
+        .click()
+        .await
+}
+
 /// **A note says what happened; the paragraph is behind the mark.**
 #[tracing::instrument(skip_all)]
 pub async fn a_note_keeps_its_paragraph_behind_the_mark(
