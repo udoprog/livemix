@@ -73,6 +73,10 @@ keep failed parts retryable. The unmerged note-history draft is
   actual-result invariant. Also investigate failed apply versus concurrent
   `remember()` before changing cursor recovery; that residual race was not
   reproduced by the older review.
+- [ ] **Retire MIDI takes when their last undo reference is evicted.**
+  `report_forgotten` announces retirement, but its file task accepts only `.wav`
+  and silently skips MIDI recordings. Cover the real file move and retirement
+  metadata, not just the log message.
 
 ## UI fixes and investigations
 
