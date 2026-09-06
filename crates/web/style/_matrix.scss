@@ -309,9 +309,13 @@ icon.matrix-filter-effect-icon {
     justify-content: center;
     cursor: default;
 
+    border-radius: $border-radius;
+    background-color: $sunken-color;
+
     icon {
         height: 50%;
-        opacity: 0.12;
+
+        --icon-color: #{$border-color};
     }
 }
 
@@ -549,11 +553,11 @@ icon.matrix-filter-effect-icon {
     }
 
     &.off icon {
-        opacity: 0.15;
+        --icon-color: #{$hint-color};
     }
 
     &.off:hover icon {
-        opacity: 0.6;
+        --icon-color: #{$text-color};
     }
 
     &.unadopted icon {
