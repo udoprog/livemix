@@ -24,6 +24,7 @@ pub(super) struct PipeWire<'a, 'arena> {
     pub(super) feeds: &'a mut [(PortIndex, crate::network::Feed)],
     pub(super) taps: &'a mut [(PortIndex, crate::network::Tap)],
     pub(super) inject: &'a mut Option<Injection>,
+    retiring: &'a [super::retirement::Retirement],
 }
 
 /// The buffer a published sequence is assembled in.
@@ -44,6 +45,7 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
         feeds: &'a mut [(PortIndex, crate::network::Feed)],
         taps: &'a mut [(PortIndex, crate::network::Tap)],
         inject: &'a mut Option<Injection>,
+        retiring: &'a [super::retirement::Retirement],
         alloc: &'arena bumpalo::Bump,
     ) -> Self {
         Self {
@@ -54,6 +56,7 @@ impl<'a, 'arena> PipeWire<'a, 'arena> {
             feeds,
             taps,
             inject,
+            retiring,
             acquired: bumpalo::collections::Vec::new_in(alloc),
         }
     }
@@ -156,6 +159,15 @@ impl Transport for PipeWire<'_, '_> {
         let Ok(port) = self.node.ports.get(Direction::Output, local) else {
             return Err(Acquire::Unnegotiated);
         };
+
+        if self
+            .retiring
+            .iter()
+            .find(|retirement| retirement.owns(index))
+            .is_some_and(|retirement| !retirement.can_publish(index, port))
+        {
+            return Err(Acquire::Busy);
+        }
 
         let ob = match port.next_output(cycle) {
             Ok(ob) => ob,
@@ -311,6 +323,10 @@ impl Transport for PipeWire<'_, '_> {
 
         for (tapped, tap) in self.taps.iter_mut() {
             if *tapped != port {
+                continue;
+            }
+
+            if self.retiring.iter().any(|retirement| retirement.owns(port)) {
                 continue;
             }
 

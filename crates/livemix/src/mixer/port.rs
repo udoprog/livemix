@@ -189,6 +189,7 @@ pub(crate) struct OutputPort {
     pub(crate) analysis: Analysis,
     pub(crate) inserts: Inserts,
     pub(crate) panic: super::notes::Panic,
+    pub(crate) retiring: bool,
 }
 
 impl OutputPort {
@@ -214,6 +215,7 @@ impl OutputPort {
         self.analysis.clear();
         self.inserts.clear();
         self.panic = Default::default();
+        self.retiring = false;
     }
 }
 

@@ -229,6 +229,10 @@ pub(crate) struct Panic {
 }
 
 impl Panic {
+    pub(crate) fn pending(&self) -> bool {
+        self.remaining != 0
+    }
+
     pub(crate) fn arm(&mut self, port: api::PortId) {
         if self.remaining == 0 || self.port != port {
             self.port = port;

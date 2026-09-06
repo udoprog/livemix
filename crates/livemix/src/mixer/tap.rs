@@ -204,7 +204,7 @@ impl Taps {
 
             let Some(output) = outputs
                 .iter_mut()
-                .find(|d| d.id == port && d.ready && !d.channels.is_empty())
+                .find(|d| d.id == port && !d.retiring && d.ready && !d.channels.is_empty())
             else {
                 continue;
             };

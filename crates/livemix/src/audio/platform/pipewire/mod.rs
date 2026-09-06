@@ -9,6 +9,7 @@ mod graph;
 /// can be taught to do; see the module's own note.
 #[cfg(test)]
 mod probe;
+mod retirement;
 mod transport;
 
 use std::os::fd::AsRawFd;
@@ -126,6 +127,15 @@ impl<'a> AudioBackend<'a> {
         loop {
             self.run_stream(&mut alloc)?;
 
+            if let Some(node) = self.current_node {
+                self.bridge.advance_retirements(
+                    &mut self.inner,
+                    node,
+                    &mut self.stream,
+                    Instant::now(),
+                )?;
+            }
+
             self.bridge.sync_device_props(&mut self.stream)?;
 
             {
@@ -153,16 +163,16 @@ impl<'a> AudioBackend<'a> {
                 self.bridge.engine.skipped(feed.at().link, feed.take_late());
             }
 
-            self.n = self.poll.poll(
-                &mut self.events,
-                if diagnose {
-                    SCHEDULE_REPORT.as_millis() as i32
-                } else {
-                    -1
-                },
-            )?;
+            let timeout = match (diagnose, self.bridge.retirement_timeout(Instant::now())) {
+                (true, Some(timeout)) => timeout.min(SCHEDULE_REPORT.as_millis() as i32),
+                (true, None) => SCHEDULE_REPORT.as_millis() as i32,
+                (false, Some(timeout)) => timeout,
+                (false, None) => -1,
+            };
+            self.n = self.poll.poll(&mut self.events, timeout)?;
 
             if self.stream_drive()? {
+                self.bridge.warn_retirements_on_shutdown();
                 return Ok(());
             }
 
@@ -175,6 +185,7 @@ impl<'a> AudioBackend<'a> {
                 }
 
                 if self.stream_drive()? {
+                    self.bridge.warn_retirements_on_shutdown();
                     return Ok(());
                 }
             }
@@ -205,6 +216,7 @@ impl<'a> AudioBackend<'a> {
             &mut self.bridge.feeds,
             &mut self.bridge.taps,
             &mut self.bridge.inject,
+            &self.bridge.retiring,
             alloc,
         );
 

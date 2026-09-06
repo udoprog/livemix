@@ -128,6 +128,9 @@ fn finish_output(
     playbacks: &mut Playbacks,
     duration: usize,
 ) {
+    if d.retiring {
+        return;
+    }
     let OutputPort {
         id,
         channels,
@@ -140,6 +143,7 @@ fn finish_output(
         fed: _,
         carries: _,
         panic: _,
+        retiring: _,
     } = d;
 
     if !*ready {
@@ -292,6 +296,23 @@ pub(crate) fn format_matches(format: Option<Format>, graph_rate: u32) -> bool {
 }
 
 impl Processor {
+    pub(crate) fn output_release_pending(&self, slot: usize, id: ApiPortId) -> bool {
+        self.outputs
+            .get(slot)
+            .filter(|output| output.id == id)
+            .is_some_and(|output| {
+                output.panic.pending()
+                    || output
+                        .channels
+                        .iter()
+                        .any(|channel| !channel.events.is_empty())
+            })
+            || self
+                .midi_pending
+                .iter()
+                .any(|(at, port, notes)| *at == slot && *port == id && !notes.is_empty())
+    }
+
     /// An empty mixer: no ports, no buses, nothing routed.
     pub(crate) fn new() -> Self {
         Self {
@@ -1251,7 +1272,7 @@ impl Processor {
                     continue;
                 };
 
-                if !output.ready {
+                if output.retiring || !output.ready {
                     continue;
                 }
 
@@ -1310,7 +1331,7 @@ impl Processor {
             bus.holding = false;
         }
         for output in &mut self.outputs {
-            if output.id != ApiPortId::EMPTY && output.capabilities().events {
+            if !output.retiring && output.id != ApiPortId::EMPTY && output.capabilities().events {
                 output.panic.arm(output.id);
             }
         }
@@ -1510,7 +1531,7 @@ impl Processor {
                     continue;
                 }
 
-                let Some(output) = outputs.get_mut(slot) else {
+                let Some(output) = outputs.get_mut(slot).filter(|output| !output.retiring) else {
                     continue;
                 };
 
@@ -1694,7 +1715,8 @@ impl Processor {
             d.ready = d.fed || d.channels.iter().any(|c| c.active);
 
             if let Some((_, queued)) = told.iter_mut().find(|(port, _)| *port == d.id) {
-                if d.ready
+                if !d.retiring
+                    && d.ready
                     && let Some(c) = d.channels.iter_mut().find(|c| carries_events(c.format))
                     && carries_events(c.format)
                 {
@@ -1900,7 +1922,7 @@ impl Processor {
                 let published = transport.publish_events(acquired, &c.events);
                 c.events.commit(published.sent);
 
-                if published.unsendable {
+                if published.unsendable && !d.retiring {
                     c.events.drop_head();
                 }
 

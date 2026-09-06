@@ -339,7 +339,7 @@ impl BusData {
                 continue;
             };
 
-            if !output.ready {
+            if output.retiring || !output.ready {
                 continue;
             }
 
@@ -524,7 +524,7 @@ impl BusData {
                 continue;
             };
 
-            if !carries_events(out.format) || !output.ready || !out.active {
+            if output.retiring || !carries_events(out.format) || !output.ready || !out.active {
                 continue;
             }
 

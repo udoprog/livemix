@@ -1299,6 +1299,21 @@ pub(crate) fn summarize_timings(mixer: &Processor) -> crate::shared::Timings {
 /// tracker left behind is worse - the slot is recycled at once, and the next
 /// strip to take it inherits a belief about notes it never played.
 pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Direction) {
+    detach_port(mixer, slot, direction, false);
+}
+
+/// Disconnect producers while the original MIDI transport finishes its debt.
+pub(crate) fn retire_output(mixer: &mut Processor, slot: usize) {
+    detach_port(mixer, slot, Direction::Output, true);
+    if let Some(output) = mixer.outputs.get_mut(slot) {
+        output.retiring = true;
+        output.fed = false;
+        output.monitor = false;
+        output.dynamics = Default::default();
+    }
+}
+
+fn detach_port(mixer: &mut Processor, slot: usize, direction: Direction, retiring: bool) {
     match direction {
         Direction::Input => {
             if let Some(d) = mixer.inputs.get_mut(slot) {
@@ -1318,7 +1333,7 @@ pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Directi
             }
         }
         Direction::Output => {
-            if let Some(d) = mixer.outputs.get_mut(slot) {
+            if !retiring && let Some(d) = mixer.outputs.get_mut(slot) {
                 d.clear();
             }
         }

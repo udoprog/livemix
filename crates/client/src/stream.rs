@@ -2047,6 +2047,7 @@ impl Stream {
                 }
             }
             id::IoType::BUFFERS => {
+                port.receivers_changed();
                 // Free everything on the specified mix since the I/O area has
                 // changed and there are no other recourses for freeing reserved
                 // buffers.
@@ -2069,6 +2070,7 @@ impl Stream {
                 }
             }
             id::IoType::ASYNC_BUFFERS => {
+                port.receivers_changed();
                 port.buffers.free_all(mix_id);
 
                 for buf in port.mixes.extract_if(.., |b| b.mix_id == mix_id) {
@@ -2156,6 +2158,7 @@ impl Stream {
         let node = self.client_nodes.get_mut(node_id)?;
         let port = node.ports.get_mut(from_protocol(direction)?, port_id)?;
 
+        port.receivers_changed();
         if let Some(peer_id) = peer_id {
             port.mix_info.insert(mix_id, peer_id, props);
         } else {

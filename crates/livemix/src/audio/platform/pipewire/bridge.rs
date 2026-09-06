@@ -21,6 +21,7 @@ use super::graph::{DesiredLink, GraphLinkReconciler};
 
 /// The PipeWire-side state of the backend.
 pub(super) struct Bridge {
+    pub(super) retiring: Vec<super::retirement::Retirement>,
     pub(super) to_port: HashMap<ApiPortId, PortMapping>,
     pub(super) graph: GraphLinkReconciler,
     pub(super) stats: Stats,
@@ -100,6 +101,7 @@ impl Bridge {
     /// by.
     pub(super) fn new(engine: Arc<crate::network::Engine>, icon: Option<String>) -> Self {
         Self {
+            retiring: Vec::new(),
             to_port: HashMap::new(),
             graph: GraphLinkReconciler::default(),
             sequence_scratch: super::transport::SequenceScratch::new(),
@@ -364,6 +366,19 @@ impl Bridge {
 
                     let direction = mapping.direction;
 
+                    if direction == Direction::Output
+                        && self.begin_output_retirement(
+                            mixer,
+                            port_id,
+                            &mapping,
+                            node_id,
+                            stream,
+                            std::time::Instant::now(),
+                        )?
+                    {
+                        continue;
+                    }
+
                     for channel in 0..mapping.channels.len() {
                         let Some(index) = mapping.index(channel) else {
                             continue;
@@ -455,17 +470,12 @@ impl Bridge {
                     self.feeds_dirty = true;
                 }
                 ClientEvent::GraphLinkRemoved(_, id) => {
-                    self.graph.desired.remove(&id);
-                    self.feeds_dirty = true;
-
-                    if let Some(links) = self.graph.created.remove(&id) {
+                    if let Some(links) = self.take_removed_graph_link(id) {
                         for live in links.into_values() {
                             self.graph.by_object.remove(&live.object);
                             stream.destroy_graph_link(live.object)?;
                         }
                     }
-
-                    self.graph.dirty = true;
                 }
                 ClientEvent::GraphLinkReapplied(id) => {
                     if let Some(links) = self.graph.created.remove(&id) {

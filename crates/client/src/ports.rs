@@ -628,6 +628,7 @@ pub struct Port {
     pub(crate) io_position: Option<Region<ffi::IoPosition>>,
     pub(crate) mixes: Vec<PortMixInner>,
     pub(crate) mix_info: PortMixInfo,
+    pub(crate) receiver_revision: u64,
     pub props: Properties,
     pub params: Parameters,
     pub(crate) destroyed: bool,
@@ -681,6 +682,7 @@ impl Port {
             props: Properties::new(),
             params: Parameters::new(),
             mix_info: PortMixInfo::default(),
+            receiver_revision: 0,
             destroyed,
         }
     }
@@ -731,6 +733,31 @@ impl Port {
         }
     }
 
+    /// Changes even when a replacement receiver reuses the same mix id.
+    pub fn receiver_revision(&self) -> u64 {
+        self.receiver_revision
+    }
+
+    /// Whether any receiver still owns a handed-off buffer, including the
+    /// other half of an asynchronous IO area. Only NEED_DATA returns it.
+    pub fn output_pending(&self) -> bool {
+        self.mixes.iter().any(|mix| {
+            let slots: &[usize] = match mix.io {
+                MixIo::Sync(_) => &[0],
+                MixIo::Async(_) => &[0, 1],
+            };
+            slots.iter().copied().any(|slot| {
+                let status = mix.status(slot);
+                status & Status::HAVE_DATA
+                    || (mix.buffer_id(slot) >= 0 && !(status & Status::NEED_DATA))
+            })
+        })
+    }
+
+    pub(crate) fn receivers_changed(&mut self) {
+        self.receiver_revision = self.receiver_revision.wrapping_add(1);
+    }
+
     /// Reclaim every output buffer a peer has handed back.
     pub(crate) fn recycle_output_buffers(&self) {
         for buf in &self.buffers.buffers {
@@ -755,6 +782,7 @@ impl Port {
     #[inline]
     #[tracing::instrument(skip(self, f, buffers), fields(port_id = ?self.id, mix_id = ?buffers.mix_id), ret(level = Level::TRACE))]
     pub(crate) fn replace_buffers(&mut self, mut buffers: Buffers, mut f: impl FnMut(Buffers)) {
+        self.receivers_changed();
         // Fox INVALID mix id, the provided buffer applies to all mixes.
         if buffers.mix_id == MixId::INVALID {
             for buf in self.buffers.buffers.drain(..) {
@@ -1107,7 +1135,74 @@ mod tests {
 
     use crate::Direction;
 
-    use super::Ports;
+    use super::{MixId, MixIo, Port, PortId, PortMixInner, Ports};
+    use crate::Region;
+    use core::sync::atomic::AtomicBool;
+    use protocol::{ffi, flags::Status};
+
+    #[test]
+    fn output_acknowledgement_waits_for_both_async_slots_and_tracks_replacement() {
+        let empty = ffi::IoBuffers {
+            status: Status::NEED_DATA,
+            buffer_id: -1,
+        };
+        let mut sync = [empty];
+        let mut asynchronous = [ffi::IoAsyncBuffers {
+            buffers: [empty; 2],
+        }];
+        for io in [
+            MixIo::Sync(
+                Region::from_slice(0, &mut sync)
+                    .cast()
+                    .expect("sync region"),
+            ),
+            MixIo::Async(
+                Region::from_slice(0, &mut asynchronous)
+                    .cast()
+                    .expect("async region"),
+            ),
+        ] {
+            let mut port = Port::new(crate::Direction::Output, PortId::new(0));
+            port.mixes.push(PortMixInner {
+                mix_id: MixId::new(1),
+                direction: crate::Direction::Output,
+                io,
+                delivered: AtomicBool::new(false),
+            });
+            port.receivers_changed();
+            let revision = port.receiver_revision();
+            assert!(!port.output_pending());
+            let mix = &port.mixes[0];
+            mix.write_buffer_id(0, 0);
+            mix.replace_status(0, Status::HAVE_DATA);
+            mix.write_buffer_id(1, 1);
+            mix.replace_status(1, Status::HAVE_DATA);
+            assert!(port.output_pending());
+            mix.replace_status(0, Status::NEED_DATA);
+            assert_eq!(port.output_pending(), matches!(mix.io, MixIo::Async(_)));
+            mix.replace_status(1, Status::NEED_DATA);
+            assert!(!port.output_pending());
+            mix.replace_status(0, Status::OK);
+            assert!(
+                port.output_pending(),
+                "a valid buffer without NEED_DATA was not returned"
+            );
+            mix.replace_status(0, Status::NEED_DATA);
+            assert!(!port.output_pending());
+            assert_eq!(
+                port.receiver_revision(),
+                revision,
+                "acknowledgement is not replacement"
+            );
+            port.receivers_changed();
+            assert_ne!(
+                port.receiver_revision(),
+                revision,
+                "same mix id can be a new receiver"
+            );
+            assert_eq!(port.mixes().next().expect("mix").id(), MixId::new(1));
+        }
+    }
 
     /// **A port id is not free until its destruction has been sent.** Removing
     /// and adding inside one pass used to hand the same id straight back out.
