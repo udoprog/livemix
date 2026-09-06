@@ -476,9 +476,15 @@ pub(crate) fn remove_bus(mixer: &mut Processor, bus_id: ApiBusId) {
 
     if let Some(bus) = mixer.buses.get_mut(bus_id.index()) {
         for (slot, notes) in bus.notes.iter_mut().enumerate() {
-            if !notes.is_empty() {
-                deferred.push((slot, core::mem::take(notes)));
+            if notes.is_empty() {
+                continue;
             }
+
+            let Some(port) = bus.outputs.get(slot).map(|o| o.port) else {
+                continue;
+            };
+
+            deferred.push((slot, port, core::mem::take(notes)));
         }
     }
 
@@ -1198,6 +1204,14 @@ pub(crate) fn summarize_timings(mixer: &Processor) -> crate::shared::Timings {
 }
 
 /// Forget a strip that has gone, and everything routed to or from it.
+///
+/// **Whatever it left sounding leaves with it, on both sides.** A source that
+/// goes hands its destinations' trackers to `midi_pending`, and so does a
+/// destination that goes: the notes were started on a receiver, and the only
+/// place that can still say who that receiver is, is here. Wiping them where
+/// the route is wiped destroys the record with no chance of finishing it, and a
+/// tracker left behind is worse - the slot is recycled at once, and the next
+/// strip to take it inherits a belief about notes it never played.
 pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Direction) {
     match direction {
         Direction::Input => {
@@ -1206,7 +1220,7 @@ pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Directi
 
                 for (to, direct) in d.outputs.iter_mut().enumerate() {
                     if direct.routed && !direct.notes.is_empty() {
-                        deferred.push((to, core::mem::take(&mut direct.notes)));
+                        deferred.push((to, direct.port, core::mem::take(&mut direct.notes)));
                     }
                 }
 
@@ -1225,12 +1239,20 @@ pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Directi
     }
 
     if direction == Direction::Output {
+        let mut deferred = Vec::new();
+
         for input in &mut mixer.inputs {
             if let Some(direct) = input.outputs.get_mut(slot) {
+                if direct.routed && !direct.notes.is_empty() {
+                    deferred.push((slot, direct.port, core::mem::take(&mut direct.notes)));
+                }
+
                 *direct = crate::mixer::DirectOutMix::default();
                 input.rebuild_direct();
             }
         }
+
+        mixer.midi_pending.extend(deferred);
     }
 
     for bus in &mut mixer.buses {
@@ -1250,7 +1272,15 @@ pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Directi
             }
             Direction::Output => {
                 if let Some(dest) = bus.outputs.get_mut(slot) {
+                    let port = dest.port;
+
                     *dest = crate::mixer::BusOutputMix::default();
+
+                    if let Some(notes) = bus.notes.get_mut(slot).filter(|n| !n.is_empty()) {
+                        mixer
+                            .midi_pending
+                            .push((slot, port, core::mem::take(notes)));
+                    }
                 }
             }
         }

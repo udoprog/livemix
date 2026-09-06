@@ -5,9 +5,9 @@ use api::{ChannelMap, Direction, Insertion, Kind, SoloRouting};
 
 use crate::shared::State;
 
-use super::PortIndex;
 use super::notes::MIDI_1_0;
 use super::testing::{Availability, Rig, Target};
+use super::{Format, PortIndex};
 
 /// Cycles to run for a meter to release all the way to its silence floor.
 const RELEASE: usize = 4000;
@@ -4120,6 +4120,99 @@ fn removing_a_bus_source_finishes_the_notes_it_left() {
 
     rig.cycle().expect("cycle");
     assert!(rig.transport.published_events(0).is_empty());
+}
+
+/// **A destination that is deleted takes what it was holding with it.** The
+/// source side of `remove_port` hands its trackers over and the destination
+/// side wiped one half and left the other, so a bus went on believing a slot
+/// was holding a chord after the strip that was holding it had gone. Slots are
+/// recycled the moment they are freed - deleting one strip and adding another
+/// reuses the same index - and the next strip inherits that belief: the first
+/// thing that closes the path tells a synth to stop notes it never played,
+/// and the note it *is* playing is not among them.
+///
+/// The far synth on the deleted strip cannot be told anything: its channel
+/// index and its buffer are gone before `remove_port` runs. What can be got
+/// right is that nobody else is told in its place.
+#[test]
+fn a_deleted_destination_leaves_no_notes_for_the_next_strip() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .midi_output()
+        .route(0, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+
+    for output in [0, 1] {
+        assert_eq!(rig.published_midi(output), [(0, vec![0x90, 60, 100])]);
+    }
+
+    rig.feed_midi(0, &[]);
+
+    let slot = rig.output_port(1, 0);
+    crate::audio::control::remove_port(&mut rig.mixer, slot, api::Direction::Output);
+
+    rig.reseat_output(1, api::PortId::new(9_001), Some(Format::Midi));
+    rig.send_to(0, 1);
+
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "the new strip was handed the note the deleted one was holding"
+    );
+
+    rig.set_mute(Target::Bus(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(0),
+        [(0, vec![0x80, 60, 0])],
+        "the destination that is still there was left holding the note"
+    );
+
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "the new strip was told to stop a note it never played"
+    );
+}
+
+/// **Notes owed to a destination are owed to that destination**, and a slot on
+/// its own does not say which one it is. The queue a removed route hands its
+/// trackers to is drained a cycle later, and a slot freed in one pass is handed
+/// to the next port added in the same pass, so by then the index can name
+/// somebody else entirely.
+#[test]
+fn notes_owed_to_a_destination_are_not_paid_to_its_replacement() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.published_midi(0).len(), 1);
+
+    rig.feed_midi(0, &[]);
+
+    crate::audio::control::remove_port(&mut rig.mixer, 0, api::Direction::Input);
+    rig.reseat_output(0, api::PortId::new(9_001), Some(Format::Midi));
+
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.published_midi(0).is_empty(),
+        "the strip that took the slot was told to stop somebody else's note"
+    );
 }
 
 /// **A bus takes a keyboard and a microphone side by side.** `main` is an audio

@@ -94,7 +94,13 @@ pub(crate) struct Processor {
     pub(crate) smoothing_alpha: f32,
     pub(crate) report_accum_nanos: u64,
     pub(crate) midi_panic: bool,
-    pub(crate) midi_pending: Vec<(usize, Notes)>,
+    /// Notes a route left sounding when the route stopped existing, owed to a
+    /// destination named by *both* its slot and its port. The port is half of
+    /// the key because a slot is recycled the moment it is freed - deleting one
+    /// strip and adding another inside a single pass reuses it - and the notes
+    /// belong to the receiver that was told about them, not to the index it
+    /// happened to sit at.
+    pub(crate) midi_pending: Vec<(usize, ApiPortId, Notes)>,
     pub(crate) told: Vec<(ApiPortId, Events)>,
     pub(crate) ears: Vec<Ear>,
     /// Which buses the traffic window is listening to. Held here rather than
@@ -1360,10 +1366,10 @@ impl Processor {
 
         let soloing = solo.gates_events();
 
-        for (slot, mut notes) in midi_pending.drain(..) {
+        for (slot, port, mut notes) in midi_pending.drain(..) {
             let Some(out) = outputs
                 .get_mut(slot)
-                .filter(|o| o.ready)
+                .filter(|o| o.ready && o.id == port)
                 .and_then(|o| o.channels.first_mut())
             else {
                 continue;

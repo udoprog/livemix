@@ -1385,6 +1385,30 @@ impl Rig {
         }
     }
 
+    /// **Hand an output slot to a different strip**, which is what the backend
+    /// does when the strip that had it is deleted and the next port added takes
+    /// the slot it freed: slots are recycled the moment they are released, so
+    /// this is the ordinary case rather than a corner of one. Whatever the desk
+    /// believes about the slot is left exactly as `remove_port` left it, which
+    /// is the whole question this can be asked.
+    pub fn reseat_output(&mut self, index: usize, id: ApiPortId, format: Option<Format>) {
+        let slot = self.outputs[index].slot;
+        let channels = self.outputs[index].channels;
+
+        self.outputs[index] = attach_output(&mut self.mixer, slot, channels, id, format);
+    }
+
+    /// **Deliver a bus to an output port on a desk that is already running**,
+    /// as `BusOutputUpdated` does, rather than as the builder's `send` does
+    /// before the first cycle.
+    pub fn send_to(&mut self, bus: usize, output: usize) {
+        let slot = self.outputs[output].slot;
+        let port = self.mixer.outputs[slot].id;
+
+        attach_send(&mut self.mixer, bus, slot, port, ChannelMap::default());
+        self.mixer.refresh_feeds();
+    }
+
     /// Take an output port out of the graph, as a livemix output with no links
     /// is: nobody reads it, so no buffers were ever negotiated for it.
     pub fn unlink(&mut self, index: usize) {
@@ -1737,7 +1761,7 @@ impl Builder {
                 &mut mixer,
                 slot,
                 channels,
-                index,
+                ApiPortId::new(OUTPUT_ID_BASE + index as u64 + 1),
                 if self.midi_outputs.contains(&index) {
                     Some(Format::Midi)
                 } else {
@@ -1787,14 +1811,14 @@ impl Builder {
 
         for (bus, output, map) in self.sends {
             let slot = outputs[output].slot;
-            let port = ApiPortId::new(output as u64 + 1);
+            let port = ApiPortId::new(OUTPUT_ID_BASE + output as u64 + 1);
             attach_send(&mut mixer, bus, slot, port, map);
         }
 
         for (input, output, map) in self.directs {
             let from = inputs[input].slot;
             let slot = outputs[output].slot;
-            let port = ApiPortId::new(output as u64 + 1);
+            let port = ApiPortId::new(OUTPUT_ID_BASE + output as u64 + 1);
             attach_direct(&mut mixer, from, slot, port, map);
         }
 
@@ -2022,13 +2046,13 @@ fn attach_output(
     mixer: &mut Processor,
     slot: usize,
     channels: usize,
-    index: usize,
+    id: ApiPortId,
     format: Option<Format>,
 ) -> Controls {
     let (state, trim, polarity, balance, meter, spectra) = cells();
     let d = entry(&mut mixer.outputs, slot);
 
-    d.id = ApiPortId::new(OUTPUT_ID_BASE + index as u64 + 1);
+    d.id = id;
     d.channels.clear();
 
     for _ in 0..channels {
@@ -2146,14 +2170,11 @@ fn attach_send(
     port: ApiPortId,
     channels: ChannelMap,
 ) {
-    let Some(bus) = mixer.buses.get_mut(bus) else {
+    let Some(id) = mixer.buses.get(bus).map(|b| b.id) else {
         return;
     };
 
-    let dest = entry(&mut bus.outputs, slot);
-    dest.port = port;
-    dest.routed = true;
-    dest.channels = channels;
+    crate::audio::control::attach_bus_output(mixer, id, port, slot, channels);
 }
 
 /// A direct out: the same as [`attach_send`] with the bus taken out.
