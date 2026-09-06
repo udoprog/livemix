@@ -352,6 +352,7 @@ impl Component for Config {
             meter_effects,
             insertion,
             trim,
+            audio,
         } = self.current(ctx);
 
         let on_meter = ctx.link().callback(Msg::SetMeter);
@@ -379,6 +380,7 @@ impl Component for Config {
                         current={insertion}
                         prompt={self.l10n.text("config-insertion")}
                         test="config-insertion"
+                        disabled={!audio}
                         {onchange} />
                 },
                 ctx.link()
@@ -402,6 +404,7 @@ impl Component for Config {
                         effects={meter_effects}
                         prompt={self.l10n.text("config-meter")}
                         test="config-meter"
+                        disabled={!audio}
                         onchange={on_meter} />
                 },
                 ctx.link()
@@ -1126,8 +1129,16 @@ impl Config {
     /// in-place dim are every one of them arithmetic on a signal, so on a MIDI
     /// port there is nothing for any of them to work on and the dialog does not
     /// offer them. This is a fact about MIDI rather than about any one port -
-    /// the virtual instrument is only where it was noticed. Asked of ports
-    /// alone; a MIDI bus is still offered the lot.
+    /// the virtual instrument is only where it was noticed.
+    ///
+    /// **Asked of ports alone, and that is the answer rather than a gap.** A
+    /// port carries the one kind its format was negotiated as and will never
+    /// carry the other, so a control it cannot use is gone for good and taking
+    /// it away costs nothing. A bus is the one end of the matrix that is not a
+    /// wire: it takes whichever half a source gives it, so its fader, its tap
+    /// and its solo safe are all waiting on the next route rather than
+    /// meaningless. Those are greyed on what the desk says the bus *carries* -
+    /// see [`Current`] - which is where a bus of notes is answered.
     fn carries_notes(&self, ctx: &Context<Self>) -> bool {
         let ConfigTarget::Port(id) = ctx.props().target else {
             return false;
@@ -1281,11 +1292,18 @@ impl Config {
 }
 
 /// The settings the dialog shows for whatever it was opened on.
+///
+/// `audio` is what the desk says reaches the strip, and it greys the tap points
+/// rather than removing them: a bus takes whichever half a source gives it, so
+/// one made for notes may be carrying samples a moment later and there has to
+/// be somewhere to have set the tap from. The strip's own menu greys the same
+/// picker on the same reading, and this dialog is the second door to it.
 struct Current {
     meter: Option<Insertion>,
     meter_effects: bool,
     insertion: Option<Insertion>,
     trim: Option<f32>,
+    audio: bool,
 }
 
 impl Config {
@@ -1301,6 +1319,7 @@ impl Config {
                         meter_effects: true,
                         insertion: None,
                         trim: None,
+                        audio: true,
                     };
                 };
 
@@ -1311,17 +1330,20 @@ impl Config {
                     meter_effects: true,
                     insertion: None,
                     trim: (!midi && matches!(p.direction, Direction::Input)).then_some(p.trim),
+                    audio: p.carries.audio,
                 }
             }
             ConfigTarget::BusInput(bus_id, from_port) => {
                 let buses = self.global.buses().borrow();
                 let bi = buses.get(&bus_id).and_then(|b| b.inputs.get(&from_port));
+                let ports = self.global.ports().borrow();
 
                 Current {
                     meter: Some(bi.map(|l| l.meter).unwrap_or_default()),
                     meter_effects: false,
                     insertion: Some(bi.map(|l| l.insertion).unwrap_or_default()),
                     trim: None,
+                    audio: ports.get(&from_port).is_some_and(|p| p.carries.audio),
                 }
             }
             ConfigTarget::Bus(bus_id) => {
@@ -1333,6 +1355,7 @@ impl Config {
                     meter_effects: true,
                     insertion: None,
                     trim: None,
+                    audio: b.is_some_and(|b| b.carries.audio),
                 }
             }
             ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
@@ -1341,6 +1364,7 @@ impl Config {
                     meter_effects: false,
                     insertion: None,
                     trim: None,
+                    audio: false,
                 }
             }
         }

@@ -48,6 +48,11 @@ const ADD_MIDI: &str = "[data-test='add-signal-midi']";
 const BUS_STRIPS: &str = "strip[data-target-type='bus']";
 const MIDI_BUS: &str = "strip[data-target-type='bus'][data-signal='midi']";
 
+/// The tap point and the solo lock in the config window. The tap is the same
+/// setting the strip's own menu carries, so it is read the same way there.
+const CONFIG_METER: &str = "[data-test='config-meter']";
+const CONFIG_SOLO_SAFE: &str = "[data-test='config-solo-safe']";
+
 /// **A bus of notes keeps every control it cannot use, and greys them.**
 ///
 /// A bus is the one end of the matrix that is not a wire: it takes whichever
@@ -59,6 +64,12 @@ const MIDI_BUS: &str = "strip[data-target-type='bus'][data-signal='midi']";
 /// The tap point is where the user asked the question, and this is the answer:
 /// the picker is offered and greyed rather than absent. The meters go the
 /// other way - a band for a signal that is not there says something false.
+///
+/// **The strip's menu and its config window are two doors to the same tap**, so
+/// they are greyed on the same reading. The solo lock and the desktop switch
+/// stay live in there: a solo answers the event pass as well as the audio one,
+/// and what the desktop is offered is a preference set while the bus is quiet
+/// and honoured when a route arrives.
 #[tracing::instrument(skip_all)]
 pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
     driver: &mut TestDriver,
@@ -115,6 +126,21 @@ pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
     driver
         .wait_count("[data-test='meter-tap']:disabled", 1)
         .await?;
+
+    // The menu is already standing from the tap above, and a second
+    // right-click on the same press would shut it rather than open it.
+    driver.press_nth("[data-test='config']", 0).await?;
+
+    driver
+        .wait_count(&format!("{CONFIG_METER}:disabled"), 1)
+        .await?;
+
+    for live in [CONFIG_SOLO_SAFE, CONFIG_DESKTOP] {
+        driver.wait_count(live, 1).await?;
+        driver
+            .wait_count(&format!("{live}[aria-disabled='true']"), 0)
+            .await?;
+    }
 
     Ok(())
 }
