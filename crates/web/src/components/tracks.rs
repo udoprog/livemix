@@ -1097,6 +1097,19 @@ impl Component for Tracks {
                         self.track = None;
                     }
 
+                    // The editor is closed with the track it was opened on. It
+                    // draws nothing once the track is gone, but `lanes_style`
+                    // asks only whether it is open - so the lanes stay pinned
+                    // at half height over a blank pane with no close button on
+                    // screen and no gesture that gives the room back.
+                    if self
+                        .editing
+                        .as_ref()
+                        .is_some_and(|e| tracks.get(&e.track).is_none())
+                    {
+                        self.editing = None;
+                    }
+
                     if self.menu_lane.is_some_and(|m| tracks.get(&m.at).is_none()) {
                         self.menu_lane = None;
                     }
