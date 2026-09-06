@@ -14,12 +14,25 @@
 .layout-row {
     align-items: stretch;
     min-width: 0;
+
+    &.dragging {
+        @include carried;
+    }
+
+    &.drop-target {
+        @include drop-target($offset: -$focus-ring-width, $radius: $border-radius-sm);
+    }
 }
 
 .layout-row-menu {
     @include row-action;
 
     align-self: stretch;
+    cursor: grab;
+
+    &:active {
+        cursor: grabbing;
+    }
 }
 
 layout-cell {

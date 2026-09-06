@@ -2313,6 +2313,220 @@ pub async fn a_strip_is_built_out_of_the_rows_its_layout_says(
     Ok(())
 }
 
+/// The rows of an editor, the handles they are pulled by, and the two states a
+/// carry puts on them.
+fn handles_of(editor: &str) -> String {
+    format!("{editor} [data-test='layout-row-menu']")
+}
+
+fn carried_row_of(editor: &str) -> String {
+    format!("{editor} [data-test='layout-row'].dragging")
+}
+
+fn landing_row_of(editor: &str) -> String {
+    format!("{editor} [data-test='layout-row'].drop-target")
+}
+
+/// What stands in an editor, top to bottom. One cell to a row in the shipped
+/// arrangement, so this reads as the order of the rows themselves.
+async fn widgets_of(driver: &TestDriver, editor: &str) -> Result<Vec<String>> {
+    let mut widgets = Vec::new();
+
+    for cell in driver.find_all(By::Css(&cells_of(editor))).await? {
+        widgets.push(cell.attr("data-widget").await?);
+    }
+
+    Ok(widgets)
+}
+
+/// Which of a strip's drawn rows is the one holding the fader. The fader is the
+/// one row the stylesheet is told about by name, so it is the row a strip can be
+/// asked about without the layout naming itself in the markup.
+async fn fader_row(driver: &TestDriver) -> Result<usize> {
+    for (index, row) in driver
+        .find_all(By::Css(STRIP_ROWS))
+        .await?
+        .iter()
+        .enumerate()
+    {
+        if row.attr("data-grow").await? == "fader" {
+            return Ok(index);
+        }
+    }
+
+    bail!("the strip drew no fader row")
+}
+
+/// **A row of a layout is put in order by dragging its handle**, not only by the
+/// two arrows behind that handle. What is carried and where it would land are
+/// both drawn while the pointer is still down, and nothing moves until it is let
+/// go: the same bargain the surface makes when a strip is dragged. The fader is
+/// carried to the top, so the strip itself is the proof it landed.
+#[tracing::instrument(skip_all)]
+pub async fn a_layout_row_is_dragged_into_place(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    ensure!(
+        fader_row(driver).await? > 0,
+        "the fader was already the top row, so carrying it there proves nothing"
+    );
+
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+
+    driver
+        .wait_count(&rows_of(STRIP_LAYOUT), SHIPPED_ROWS)
+        .await?;
+
+    let shipped = widgets_of(driver, STRIP_LAYOUT).await?;
+
+    let carried = shipped
+        .iter()
+        .position(|widget| widget == "fader")
+        .context("the shipped arrangement put no fader on a row of its own")?;
+
+    let handles = driver.find_all(By::Css(&handles_of(STRIP_LAYOUT))).await?;
+    let rows = driver.find_all(By::Css(&rows_of(STRIP_LAYOUT))).await?;
+
+    driver.drag_over(&handles[carried], &rows[0]).await?;
+
+    driver.wait_count(&carried_row_of(STRIP_LAYOUT), 1).await?;
+    driver.wait_count(&landing_row_of(STRIP_LAYOUT), 1).await?;
+
+    ensure!(
+        widgets_of(driver, STRIP_LAYOUT).await? == shipped,
+        "the carry moved a row before it was let go"
+    );
+
+    // Carried back off, the offer goes with it: what is still being held says
+    // so, and no row is left claiming it would take the drop.
+    driver.drag_off(&rows[0]).await?;
+
+    driver.wait_count(&landing_row_of(STRIP_LAYOUT), 0).await?;
+    driver.wait_count(&carried_row_of(STRIP_LAYOUT), 1).await?;
+
+    let rows = driver.find_all(By::Css(&rows_of(STRIP_LAYOUT))).await?;
+    let handles = driver.find_all(By::Css(&handles_of(STRIP_LAYOUT))).await?;
+
+    driver.drag_over(&handles[carried], &rows[0]).await?;
+    driver.wait_count(&landing_row_of(STRIP_LAYOUT), 1).await?;
+
+    driver
+        .find_one_by(STRIP_LAYOUT)
+        .await?
+        .scroll_into_view()
+        .await?;
+
+    driver.snapshot("layout-row-carry").await?;
+
+    let handles = driver.find_all(By::Css(&handles_of(STRIP_LAYOUT))).await?;
+    let rows = driver.find_all(By::Css(&rows_of(STRIP_LAYOUT))).await?;
+
+    driver.drag_onto(&handles[carried], &rows[0]).await?;
+
+    // The row is taken out and put back at the top, which slides every row it
+    // passed down one place rather than trading places with the one it landed
+    // on.
+    let moved = {
+        let mut moved = shipped.clone();
+        let fader = moved.remove(carried);
+        moved.insert(0, fader);
+        moved
+    };
+
+    driver
+        .wait_until("the dragged row to land where it was dropped", async || {
+            Ok(widgets_of(driver, STRIP_LAYOUT).await? == moved)
+        })
+        .await?;
+
+    driver.wait_count(&carried_row_of(STRIP_LAYOUT), 0).await?;
+    driver.wait_count(&landing_row_of(STRIP_LAYOUT), 0).await?;
+
+    driver
+        .wait_until("the strip to draw its fader at the top", async || {
+            Ok(fader_row(driver).await? == 0)
+        })
+        .await?;
+
+    driver
+        .find_one_by(STRIP_LAYOUT)
+        .await?
+        .scroll_into_view()
+        .await?;
+
+    driver.snapshot("layout-row-dragged").await?;
+
+    Ok(())
+}
+
+/// **A row dropped on itself is not a move**, and a carry let go of over nothing
+/// puts the rows back. Both are the ways out of a drag somebody changed their
+/// mind about.
+#[tracing::instrument(skip_all)]
+pub async fn a_layout_row_dropped_on_itself_stays_put(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+
+    driver
+        .wait_count(&rows_of(STRIP_LAYOUT), SHIPPED_ROWS)
+        .await?;
+
+    let shipped = widgets_of(driver, STRIP_LAYOUT).await?;
+
+    let handles = driver.find_all(By::Css(&handles_of(STRIP_LAYOUT))).await?;
+    let rows = driver.find_all(By::Css(&rows_of(STRIP_LAYOUT))).await?;
+
+    driver.drag_over(&handles[1], &rows[1]).await?;
+
+    driver.wait_count(&carried_row_of(STRIP_LAYOUT), 1).await?;
+
+    ensure!(
+        driver
+            .find_all(By::Css(&landing_row_of(STRIP_LAYOUT)))
+            .await?
+            .is_empty(),
+        "a row offered itself as somewhere to land"
+    );
+
+    let handles = driver.find_all(By::Css(&handles_of(STRIP_LAYOUT))).await?;
+    let rows = driver.find_all(By::Css(&rows_of(STRIP_LAYOUT))).await?;
+
+    driver.drag_onto(&handles[1], &rows[1]).await?;
+
+    driver
+        .wait_until("the carry to be given up", async || {
+            Ok(driver
+                .find_all(By::Css(&carried_row_of(STRIP_LAYOUT)))
+                .await?
+                .is_empty())
+        })
+        .await?;
+
+    ensure!(
+        widgets_of(driver, STRIP_LAYOUT).await? == shipped,
+        "dropping a row on itself rearranged the layout"
+    );
+
+    Ok(())
+}
+
 /// **What a layout leaves off the strip is still in the strip's own menu.** The
 /// arm, the polarity switches and the two knobs are not on the arrangement
 /// livemix ships, and this is what makes leaving them off harmless: the menu
@@ -2444,6 +2658,89 @@ pub async fn a_strip_can_borrow_a_layout_made_once(
     driver.wait_count(&rows_of(STRIP_LAYOUT), 0).await?;
 
     driver.snapshot("strip-layout-template").await?;
+
+    Ok(())
+}
+
+/// **A layout is found, named, opened and thrown away on the page it is listed
+/// on.** Making one and pointing a strip at it is not enough on its own: a
+/// layout nobody can name is one nobody can pick out of the strip's own list of
+/// them afterwards.
+#[tracing::instrument(skip_all)]
+pub async fn a_layout_is_named_and_removed_from_its_page(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const NONE: &str = "[data-test='strip-templates-none']";
+    const ROW: &str = "[data-test='strip-template-row']";
+    const NAME: &str = "[data-test='strip-template-name']";
+    const OPEN: &str = "[data-test='strip-template-open']";
+    const REMOVE: &str = "[data-test='strip-template-remove']";
+    const CONFIRM: &str = "[data-test='strip-template-remove-confirm']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver.choose("settings-tab", "strip-templates").await?;
+
+    driver.wait_count(NONE, 1).await?;
+
+    driver
+        .press_nth("[data-test='strip-template-add']", 0)
+        .await?;
+    driver.wait_count(ROW, 1).await?;
+    driver.wait_count(NONE, 0).await?;
+
+    // A layout nobody has named yet is offered the word for one rather than
+    // standing nameless, so the placeholder is what carries it until it is
+    // typed over.
+    let field = driver.find_one_by(NAME).await?;
+
+    ensure!(
+        field.value().await?.is_empty() && !field.attr("placeholder").await?.is_empty(),
+        "a fresh layout came up already named"
+    );
+
+    field.send_keys("Narrow\u{e007}").await?;
+
+    driver
+        .wait_until("the layout to take the name it was given", async || {
+            Ok(driver.find_one_by(NAME).await?.value().await? == "Narrow")
+        })
+        .await?;
+
+    // Adding one opens it, so the toggle is read closed first and open second.
+    driver.wait_count(TEMPLATE_LAYOUT, 1).await?;
+    driver.press_nth(OPEN, 0).await?;
+    driver.wait_count(TEMPLATE_LAYOUT, 0).await?;
+    driver.press_nth(OPEN, 0).await?;
+    driver.wait_count(TEMPLATE_LAYOUT, 1).await?;
+
+    driver
+        .find_one_by(TEMPLATE_LAYOUT)
+        .await?
+        .scroll_into_view()
+        .await?;
+
+    driver.snapshot("strip-template-listed").await?;
+
+    driver.press_nth(REMOVE, 0).await?;
+    driver.wait_count(CONFIRM, 1).await?;
+
+    // What it costs is named before it is done: every strip borrowing this
+    // layout goes back to its own rows.
+    let cost = driver.find_one_by("[data-test='confirm-cost']").await?;
+
+    ensure!(
+        cost.text().await?.contains("Narrow"),
+        "the confirmation did not say which layout was going"
+    );
+
+    driver.press_nth(CONFIRM, 0).await?;
+
+    driver.wait_count(ROW, 0).await?;
+    driver.wait_count(NONE, 1).await?;
+    driver.wait_count(TEMPLATE_LAYOUT, 0).await?;
 
     Ok(())
 }

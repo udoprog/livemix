@@ -1,4 +1,5 @@
-//! Building a strip out of rows and columns, by pressing them.
+//! Building a strip out of rows and columns, by pressing them, and putting the
+//! rows in order by dragging them.
 
 use yew::prelude::*;
 
@@ -17,6 +18,20 @@ pub(crate) enum Msg {
     RowMenu(Option<usize>),
     MoveRow(usize, bool),
     RemoveRow(usize),
+    CarryRow(usize),
+    CarryRowEnd,
+    CarryOverRow(usize),
+    CarryOffRow(usize),
+    CarryDropRow(usize),
+}
+
+/// A row being dragged up or down the editor, and where a release would put it.
+/// Held here rather than read back out of the DOM, the way the surface holds
+/// the strip it is carrying.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowDrag {
+    source: usize,
+    landing: Option<usize>,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -37,6 +52,7 @@ pub(crate) struct LayoutEditor {
     _l10n_handle: Option<ContextHandle<L10n>>,
     row_menu: Option<usize>,
     row_anchor: NodeRef,
+    row_drag: Option<RowDrag>,
 }
 
 impl Component for LayoutEditor {
@@ -51,6 +67,7 @@ impl Component for LayoutEditor {
             _l10n_handle,
             row_menu: None,
             row_anchor: NodeRef::default(),
+            row_drag: None,
         }
     }
 
@@ -73,6 +90,60 @@ impl Component for LayoutEditor {
             Msg::MoveRow(row, down) => {
                 self.row_menu = None;
                 layout.moved(row, down)
+            }
+            Msg::CarryRow(source) => {
+                self.row_menu = None;
+
+                self.row_drag = Some(RowDrag {
+                    source,
+                    landing: None,
+                });
+
+                return true;
+            }
+            Msg::CarryRowEnd => {
+                return self.row_drag.take().is_some();
+            }
+            Msg::CarryOverRow(landing) => {
+                let Some(drag) = self.row_drag else {
+                    return false;
+                };
+
+                let landing = (landing != drag.source).then_some(landing);
+
+                if drag.landing == landing {
+                    return false;
+                }
+
+                self.row_drag = Some(RowDrag { landing, ..drag });
+                return true;
+            }
+            Msg::CarryOffRow(left) => {
+                let Some(drag) = self.row_drag else {
+                    return false;
+                };
+
+                if drag.landing != Some(left) {
+                    return false;
+                }
+
+                self.row_drag = Some(RowDrag {
+                    landing: None,
+                    ..drag
+                });
+
+                return true;
+            }
+            Msg::CarryDropRow(landing) => {
+                let Some(drag) = self.row_drag.take() else {
+                    return false;
+                };
+
+                if landing == drag.source {
+                    return true;
+                }
+
+                layout.reordered(drag.source, landing)
             }
             Msg::RemoveRow(row) => {
                 self.row_menu = None;
@@ -174,14 +245,62 @@ impl Component for LayoutEditor {
 
             let full = row.cells().len() >= MAX_COLUMNS;
 
+            let mut title = self.l10n.msg("strip-layout-row", &args([("row", index + 1)]));
+            title.push_str(&self.l10n.text("strip-layout-row-drag"));
+
+            let class = classes!(
+                "layout-row",
+                "gap-sm",
+                self.row_drag
+                    .is_some_and(|drag| drag.source == index)
+                    .then_some("dragging"),
+                self.row_drag
+                    .is_some_and(|drag| drag.landing == Some(index))
+                    .then_some("drop-target"),
+            );
+
+            let carry_start = link.callback(move |event: DragEvent| {
+                if let Some(transfer) = event.data_transfer() {
+                    transfer.set_effect_allowed("move");
+                    _ = transfer.set_data("text/plain", "layout-row");
+                }
+
+                Msg::CarryRow(index)
+            });
+
+            let carry_over = link.callback(move |event: DragEvent| {
+                event.prevent_default();
+
+                if let Some(transfer) = event.data_transfer() {
+                    transfer.set_drop_effect("move");
+                }
+
+                Msg::CarryOverRow(index)
+            });
+
+            let carry_drop = link.callback(move |event: DragEvent| {
+                event.prevent_default();
+                Msg::CarryDropRow(index)
+            });
+
             html! {
-                <row class="layout-row gap-sm" data-test="layout-row" key={index}>
+                <row
+                    {class}
+                    data-test="layout-row"
+                    key={index}
+                    ondragover={carry_over}
+                    ondragleave={link.callback(move |_: DragEvent| Msg::CarryOffRow(index))}
+                    ondrop={carry_drop}
+                >
                     <button
                         type="button"
                         class="layout-row-menu"
                         ref={(self.row_menu == Some(index)).then(|| self.row_anchor.clone()).unwrap_or_default()}
                         data-test="layout-row-menu"
-                        title={self.l10n.msg("strip-layout-row", &args([("row", index + 1)]))}
+                        draggable="true"
+                        {title}
+                        ondragstart={carry_start}
+                        ondragend={link.callback(|_: DragEvent| Msg::CarryRowEnd)}
                         onclick={link.callback(move |_: MouseEvent| Msg::RowMenu(Some(index)))}
                     >
                         <icon name="bars-3" />

@@ -241,6 +241,22 @@ impl StripLayout {
         next
     }
 
+    /// The same layout with one row taken out and put back somewhere else,
+    /// which is what letting go of a dragged row means. Removing before
+    /// inserting is what makes the target index read as the place the row ends
+    /// up in rather than the place it displaces.
+    pub(crate) fn reordered(&self, from: usize, to: usize) -> Self {
+        let mut next = self.clone();
+
+        if from >= next.rows.len() || to >= next.rows.len() {
+            return next;
+        }
+
+        let row = next.rows.remove(from);
+        next.rows.insert(to, row);
+        next
+    }
+
     /// The same layout with one row moved by one place, which is how a row is
     /// put where it belongs without a drag.
     pub(crate) fn moved(&self, row: usize, down: bool) -> Self {

@@ -2147,6 +2147,9 @@ strip-layout-add-row = Add a row
 strip-layout-add-column = Split this row into another column
 strip-layout-remove-column = Remove this column
 strip-layout-row = Row { $row }
+# Appended to the above, like strip-name-drag: a row is put in order by pulling
+# its handle as well as by the two arrows behind it.
+strip-layout-row-drag = { " " }(drag to reorder)
 strip-layout-row-up = Move up
 strip-layout-row-down = Move down
 strip-layout-row-remove = Remove this row

@@ -897,6 +897,25 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Carry a drag in progress back off the element it was over, which is the
+    /// `dragleave` a browser sends and neither [`Self::drag_over`] nor
+    /// [`Self::drag_onto`] does: both begin their own drag, so this is handed
+    /// the element the carry is leaving and nothing else.
+    pub async fn drag_off(&self, left: &TestElement) -> Result<()> {
+        tracing::trace!("Carrying a drag back off an element");
+
+        let script = "const data = new DataTransfer(); \
+             arguments[0].dispatchEvent( \
+                 new DragEvent('dragleave', \
+                     { dataTransfer: data, bubbles: true, cancelable: true }));";
+
+        self.inner
+            .execute(script, vec![left.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
     /// Pin whatever scrolls this element sideways to the far end of its travel.
     pub async fn scroll_to_far_end(&self, element: &TestElement) -> Result<()> {
         tracing::trace!("Scrolling an element's box to the end of its travel");
