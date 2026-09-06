@@ -98,6 +98,35 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
+- [ ] **What `4af3dbb3` left orphaned: a ring, four insets and an icon size** -
+  *in flight*. Four reports from the user 2026-09-06, all one commit's fallout
+  and all one question - what a control's inset is, and what that means for an
+  icon that fills its box.
+
+  **The mechanism**: `icon { height: 100%; aspect-ratio: 1 }`, so **a
+  container's vertical padding is what sizes its icon**. That commit changed
+  `.btn` from `padding: $padding` to `padding: 0 $padding-lg` - no vertical inset
+  - so every icon in a `.btn` grew to the full control height. Separately it
+  turned several borders into `@include ring(...)`, a box-shadow, and
+  `toggle.toolbar-item`'s `border: 0` cannot remove a box-shadow, so the DSP item
+  in the toolbar wears a ring it never used to.
+
+  The four: the toolbar item's stray edge; icons too large in `.btn`; filter-bar
+  toggles too tight; and **an icon-only control should be square** rather than a
+  wide pill - `@mixin square-control` and the `:has()` precedent are both already
+  in the tree. **The requirement is the comparison, not the absolute size**: a
+  `.btn` and a `toggle` side by side must read the same, icon and text alike.
+  Likely cause of the mismatch even at equal padding: `.btn` takes
+  `control-height` on `height` and `toggle` on `min-height`.
+
+  **Do not restore `padding: $padding` blindly** - the review's complaint that
+  produced the change was real, insets across same-rank controls ran 10px, 6px,
+  6px, 6px. And the bar is a *toolbar*, not a status bar; that rename rides with
+  it, except `ConfigField::StatusBar` which is a **stored key**.
+
+  This is the third, fourth, fifth and sixth regression traced to that one
+  commit, after the strip's fader growth and the toolbar ring.
+
 - [ ] **The unity snap is immediate again, and typing moves to a right-click** -
   *in flight*. Decided by the user 2026-09-06 after the double-click door landed:
   *reset to unity being snappy is critical.* A double-click always fires a single
