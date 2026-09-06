@@ -2475,6 +2475,42 @@ written, from a worktree as from the checkout.
 The cli crate's binary is **`livemixctl`**, not `livemix-cli` — the name to
 check for if you are confirming an install landed.
 
+## The lead keeps this file and TODO.md current
+
+**Only the lead writes `TODO.md` and `AGENTS.md`**, and the obligation that
+comes with that is upkeep rather than authorship. The user asked for it directly
+on 2026-09-06, after a day in which six branches landed and the list said
+nothing about most of them.
+
+**Write an item down when it is dispatched, not when it lands.** A worker that
+is running owns an item with its name on it. Otherwise what is in flight lives
+in the lead's head, and a lead's head is not readable by the user, by the next
+lead, or by the worker that has to be told what it already owns.
+
+**Prune an item the moment it is done** - not ticked and kept. What landed is
+`git log`, and a list that keeps everything stops being a list of what to do
+next. **Close the body, not just the header**: an item whose scoping prose
+survives its own checkbox reads as an open queue and gets redone by somebody.
+
+**Prune against what the commits actually say, not against what you remember
+asking for.** The check that catches a stale list is `git log --oneline
+origin/main..main` read against the open items - nothing here is ever pushed, so
+that range is exactly what has landed and nobody outside this machine has seen.
+Ten commits landed on 2026-09-05 and not one of them touched `TODO.md`; the list
+still asked for work that was finished, and the next session started by
+re-deriving it.
+
+**A decision belongs here, an open question belongs there.** `AGENTS.md` holds
+what has been settled - the rules, the models, the reasons that outlive any one
+item. `TODO.md` holds what is still to do, what is still a question, and what is
+the user's to answer. When a worker reports something worth keeping, decide
+which of the two it is rather than putting it in whichever file is already open.
+
+**A worker never writes either file.** It reports the prose and the lead writes
+it in. That is what keeps two sessions from fighting over the same paragraph,
+and it is why a worker's report should say what belongs in them rather than
+assuming the lead will infer it.
+
 ## A bus is not a signal kind
 
 **`BusData::signal` is a default, not a gate.** Settled 2026-09-06, when a bus

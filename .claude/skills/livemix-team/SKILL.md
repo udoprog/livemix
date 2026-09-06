@@ -1,20 +1,28 @@
 ---
 name: livemix-team
-description: Stand up or re-establish the livemix multi-agent topology — one lead in the main checkout and a configurable number of workers, each in its own session on its own worktree. Use when the user wants to rebuild the working set of agents, change how many workers there are, or asks who owns what.
+description: Stand up or re-establish the livemix multi-agent topology — one lead in the main checkout and a configurable number of workers, each on its own worktree, spawned as sub-agents by default or run as standing sessions when the user asks. Use when the user wants to rebuild the working set of agents, change how many workers there are, or asks who owns what.
 ---
 
 # The livemix team
 
-One lead and N workers. **Every one of them is a separate session**, launched by
-the user; nothing here spawns them. The number of workers is a decision about
-how much independent work there is and how much machine there is to run it on,
-not a constant — and more is not always better, since three concurrent trunk
-builds is already the memory contention that segfaults `wasm-opt`.
+One lead and N workers. **By default the workers are sub-agents the lead spawns**
+with the Agent tool and `isolation: "worktree"` — one per piece of work, each
+reporting back when it finishes. **Separate long-lived sessions are the other
+arrangement, and only when the user asks for it**: those are launched by the
+user, persist across items, and are reached with `SendMessage` and `ListAgents`.
+Everything in this file about worktrees, branches, ownership and hand-back holds
+for both; a sub-agent in a worktree is a worker.
 
-| Session | Where it works |
+The number of workers is a decision about how much independent work there is and
+how much machine there is to run it on, not a constant — and more is not always
+better, since three concurrent trunk builds is already the memory contention that
+segfaults `wasm-opt`.
+
+| Worker | Where it works |
 |---|---|
-| `livemix lead` | the main checkout itself, un-isolated |
-| `livemix worker N` | `.claude/worktrees/worker-N` |
+| the lead | the main checkout itself, un-isolated |
+| a spawned sub-agent | a worktree of its own, named for the agent |
+| `livemix worker N` (sessions only) | `.claude/worktrees/worker-N` |
 
 ## The lead
 
@@ -25,6 +33,27 @@ sweep what actually landed rather than what is on somebody's branch.
 It owns **every write to `TODO.md` and `AGENTS.md`** — workers send it text and
 it writes it in — plus routing work to workers, reviewing what they produce,
 merging, full test sweeps and release builds.
+
+**Keeping `TODO.md` current is part of the role, not tidying afterwards.** Write
+an item down **when it is dispatched**, with the worker's name on it, so what is
+in flight is readable off the file rather than out of the lead's head. **Prune
+it the moment it lands** — what landed is `git log`, and an item whose prose
+survives its checkbox reads as an open queue and gets redone. Check the list
+against `git log --oneline origin/main..main` after every merge; that range is
+exactly what has landed and nobody outside this machine has seen. The user asked
+for this on 2026-09-06, after six branches landed in a day and the list
+mentioned almost none of them. `AGENTS.md` states it at length under *The lead
+keeps this file and TODO.md current*.
+
+**By default the workers are sub-agents the lead spawns, not separate
+sessions.** Spawn them with the Agent tool and `isolation: "worktree"`, one per
+piece of work, and they report back to the lead when they finish. Everything
+below about worktrees, branches, ownership and hand-back applies to them
+unchanged — a sub-agent in a worktree is a worker. **Only orchestrate standing
+sessions when the user explicitly asks for that**, which is a different and
+heavier arrangement: sessions persist across items, hold their own context, and
+are reached with `SendMessage` and `ListAgents` rather than being spawned. If
+the user has not said which they want, spawn sub-agents.
 
 **The lead is authorized to review changes into `main` and merge.** The user
 granted this on 2026-09-02 as a standing part of the role rather than a

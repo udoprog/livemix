@@ -36,6 +36,49 @@ lands and prune the whole item once every box is ticked - what landed is `git
 log`. A group is a heading, not an owner; claim an item by naming yourself on
 it.
 
+**An item is written down when it is dispatched, not when it lands.** A worker
+that is running owns an item here with its name on it, so what is in flight is
+readable off this file rather than out of the lead's head. See *The lead keeps
+this file current* in `AGENTS.md`.
+
+### Carrying MIDI everywhere
+
+**The user's principle, given 2026-09-06**: every channel should carry MIDI if
+it is given it. Today you turn on the Virtual Instrument, open Routing, and the
+cell against `main` is greyed out - because `main` was made as audio and livemix
+only joins two ends carrying the same kind of signal.
+
+**The constraint over all of it, also the user's**: a sampled audio sweep and a
+MIDI propagation are two distinct processing steps and stay that way. Neither is
+forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
+
+- [x] **The engine.** Landed 2026-09-06 (`aaaf4097`, `e7541977`): a bus is two
+  accumulators gated on what reaches it, not one kind chosen when it was made.
+- [ ] **The permission surface** - *in flight*. `Crossing::of` stops voiding a
+  signal mismatch and the storage guards stop refusing, so the cell is offerable
+  and the route stores. Until it lands the engine change is invisible.
+- [ ] **Output ports.** Phase 2, not dispatched. The answer is already worked
+  out - a mixed output is n+1 PipeWire ports, and what is in the way is the
+  `.first()` convention at four sites; see *New tasks*.
+- [ ] **The traffic view watches any channel.** Phase 2, not dispatched. Once
+  `main` carries the keyboard, a person will open the traffic window on `main`.
+  `MidiSubject` has only `Controller` and `Port`, and `MidiWatch::key` takes a
+  `PortId` - and it is a **stored** key, so widening it has to answer for
+  watches saved under the old shape. The tap belongs in the event pass, not the
+  audio one.
+
+### Two windows the user reported on 2026-09-06
+
+- [ ] **The Rules window** - *in flight*. Filtering by device from the context
+  menu does nothing at all; it should also look and feel like filtering in
+  Routing and the mixer rather than being a third spelling. `rules-hint` goes.
+  The toggles and the add buttons take the shared classes instead of their own -
+  the wired toggle is far too wide with a huge icon - "Add device" and "Add rule"
+  lose their text, and *Add rule* becomes a ghost `+` below the rules like every
+  other ghost add. The inline inspector tree stops being expanded by default.
+- [ ] **The Log window** - *in flight*. A long entry should wrap onto the next
+  row when the window is narrow rather than overflow. `logs-hint` goes.
+
 ### The look
 
 **From the visual review of 2026-09-05**, which ran the suite with `E2E_SHOTS`,
