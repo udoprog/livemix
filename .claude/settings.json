@@ -1,0 +1,35 @@
+{
+  "worktree": { "bgIsolation": "none", "baseRef": "head" },
+  "permissions": {
+    "allow": [
+      "Bash(rtk proxy grep *)",
+      "Bash(rtk proxy rg *)",
+      "Bash(rtk proxy sed -n *)",
+      "Bash(rtk proxy ls *)",
+      "Bash(rtk proxy find *)",
+      "Bash(rtk proxy head *)",
+      "Bash(rtk proxy tail *)",
+      "Bash(rtk proxy wc *)",
+      "Bash(rtk grep *)",
+      "Bash(rtk rg *)",
+      "Bash(rtk ls *)",
+      "Bash(rtk wc *)",
+      "Bash(rtk git status*)",
+      "Bash(rtk git log *)",
+      "Bash(rtk git diff *)",
+      "Bash(rtk git show *)",
+      "Bash(rtk proxy git status*)",
+      "Bash(rtk proxy git log *)",
+      "Bash(rtk proxy git diff *)",
+      "Bash(rtk proxy git show *)",
+      "Bash(rtk gain)",
+      "Bash(rtk gain --history)",
+      "Bash(rtk discover)",
+      "Bash(rtk --version)",
+      "Bash(pw-dump)",
+      "Bash(pw-dump *)",
+      "Bash(pw-cli info *)",
+      "Bash(pw-metadata -n settings)"
+    ]
+  }
+}

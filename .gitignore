@@ -5,7 +5,10 @@
 /livemix.json
 /Cargo.lock
 /*.db*
-/.claude
+/.claude/*
+!/.claude/rules/
+!/.claude/skills/
+!/.claude/settings.json
 /.ori
 AGENTS.md.bak-*
 BUGS.md
