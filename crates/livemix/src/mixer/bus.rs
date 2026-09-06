@@ -1,8 +1,8 @@
 //! Buses: the mix stage between input ports and output ports.
 
 use api::{
-    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, PortId as ApiPortId, Signal,
-    TrackTarget,
+    BusId as ApiBusId, Carries, ChainHost, ChannelMap, Insertion, Kind, PortId as ApiPortId,
+    Signal, TrackTarget,
 };
 
 use crate::audio_math as math;
@@ -49,26 +49,6 @@ impl BusId {
     pub(crate) fn index(&self) -> usize {
         self.0
     }
-}
-
-/// **What reaches a bus, by kind.** A bus is not one kind or the other. It
-/// holds two accumulators — [`BusData::scratch`] for samples and
-/// [`BusData::events`] for messages — and one is filled by the audio pass and
-/// the other by the event pass, which never see each other's data. This says
-/// which of the two passes has anything to do, so a bus with a microphone and a
-/// keyboard routed into it is visited by both, separately.
-///
-/// [`BusData::signal`] is what the bus was *made* as, and answers only for a
-/// bus nothing reaches at all: an idle bus costs each pass exactly what it did
-/// when the pass asked what kind the bus was.
-///
-/// Recomputed on the control plane by `Processor::refresh_feeds`, because what
-/// reaches a bus is a question about routes and negotiated formats and the
-/// audio thread may not go asking.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Carries {
-    pub(crate) audio: bool,
-    pub(crate) events: bool,
 }
 
 /// A bus: one mix, as wide as its own channel layout, summed from the audio

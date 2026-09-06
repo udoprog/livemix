@@ -115,6 +115,8 @@ pub struct BusUpdatedEvent {
     pub kind: Kind,
     #[musli(default)]
     pub signal: Signal,
+    #[musli(default)]
+    pub carries: Carries,
     pub gain: f32,
     pub balance: f32,
     pub mute: bool,

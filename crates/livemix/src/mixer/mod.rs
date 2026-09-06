@@ -37,7 +37,7 @@ where
 }
 
 pub(crate) use self::buffers::{PortChannel, Scratch};
-pub(crate) use self::bus::{BusData, BusId, BusInputMix, BusOutputMix, Carries};
+pub(crate) use self::bus::{BusData, BusId, BusInputMix, BusOutputMix};
 pub(crate) use self::capture::{Captures, WantedCapture};
 #[cfg_attr(
     not(any(test, feature = "bench")),

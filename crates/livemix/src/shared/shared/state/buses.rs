@@ -94,6 +94,9 @@ pub struct Bus {
     pub(crate) style: Style,
     pub(crate) kind: Kind,
     pub(crate) signal: Signal,
+    /// What actually reaches this bus, as the mixer last worked it out. Held
+    /// here so the surface can be told; nothing on this side decides it.
+    pub(crate) carries: Carries,
     pub(crate) state: State,
     pub(crate) balance: f32,
     pub(crate) meter_insertion: Insertion,
@@ -188,6 +191,7 @@ impl Bus {
             style,
             kind,
             signal,
+            carries: Carries::of(signal),
             state,
             balance,
             meter_insertion,
@@ -220,6 +224,37 @@ impl<'a> SharedState<'a> {
     pub(crate) fn shared_buses(&self) -> SharedBuses<'_> {
         let buses = self.inner.buses.lock();
         SharedBuses { buses }
+    }
+
+    /// Write down what the mixer says reaches these buses, and tell every
+    /// surface whose answer moved.
+    ///
+    /// **The audio backend is not told**, because it is the one that said so:
+    /// a `BusUpdated` sent back to it would reconcile a pass that could only
+    /// arrive at the same answer.
+    pub(crate) fn set_bus_carries(&self, changed: &[(BusId, Carries)]) {
+        let mut moved = Vec::new();
+
+        {
+            let mut buses = self.inner.buses.lock();
+
+            for &(bus_id, carries) in changed {
+                let Some(bus) = buses.get_mut(&bus_id) else {
+                    continue;
+                };
+
+                if bus.carries == carries {
+                    continue;
+                }
+
+                bus.carries = carries;
+                moved.push(bus_id);
+            }
+        }
+
+        for bus_id in moved {
+            self.notify_observers(ClientEvent::BusUpdated(bus_id));
+        }
     }
 
     /// Enable or disable spectrum analysis for one source feeding a bus.

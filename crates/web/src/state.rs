@@ -9,11 +9,11 @@ use crate::components::StripLayoutConfig;
 use crate::error::{Error, ErrorSink, Message};
 
 use api::{
-    BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget,
-    DcaId, DcaTarget, Direction, GlobalId, GraphLinkId, Insertion, Kind, MeterLevels, MidiMeter,
-    PluginId, PluginKey, PluginKind, PluginLevels, PluginTap, Polarity, PortId, RecordingId, Rule,
-    SampleTarget, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget, TransportState,
-    ValueExt,
+    BusId, Carries, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey,
+    ControlTarget, DcaId, DcaTarget, Direction, GlobalId, GraphLinkId, Insertion, Kind,
+    MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginLevels, PluginTap, Polarity,
+    PortId, RecordingId, Rule, SampleTarget, SessionId, Signal, SnippetId, Style, TrackId,
+    TrackTarget, TransportState, ValueExt,
 };
 use musli_web::web03::prelude::*;
 
@@ -184,6 +184,10 @@ pub(crate) struct Bus {
     pub(crate) style: Style,
     pub(crate) kind: Kind,
     pub(crate) signal: Signal,
+    /// What actually reaches this bus, as the desk works it out. `signal` is
+    /// only what the bus was made as, so this is what decides what its strip
+    /// offers.
+    pub(crate) carries: Carries,
     pub(crate) analyze: bool,
     pub(crate) meter: Insertion,
     pub(crate) balance: f32,

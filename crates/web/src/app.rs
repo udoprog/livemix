@@ -763,6 +763,7 @@ impl Component for App {
                         order,
                         kind,
                         signal,
+                        carries,
                         gain,
                         balance,
                         mute,
@@ -781,6 +782,7 @@ impl Component for App {
                                 if b.fader == (Fader { gain, mute, solo })
                                     && b.order == order
                                     && b.kind == kind
+                                    && b.carries == carries
                                     && b.balance == balance
                                     && b.meter == meter
                                     && b.analyze == analyze
@@ -793,6 +795,7 @@ impl Component for App {
                                 let moved = b.order != order;
 
                                 b.kind = kind;
+                                b.carries = carries;
                                 b.order = order;
                                 b.balance = balance;
                                 b.meter = meter;
@@ -810,6 +813,7 @@ impl Component for App {
                                     style: api::Style::default(),
                                     kind,
                                     signal,
+                                    carries,
                                     meter,
                                     analyze,
                                     balance,

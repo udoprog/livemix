@@ -5,9 +5,9 @@ use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use api::{
-    BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, ControlTarget,
-    DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId, Insertion,
-    KeySource, Kind, MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap,
+    BusId, Carries, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey,
+    ControlTarget, DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId,
+    Insertion, KeySource, Kind, MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap,
     PluginWidth, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId, Signal, SnippetId,
     Style, TapTarget, TrackId, TrackTarget, Value, ValueExt,
 };
@@ -335,6 +335,15 @@ impl<'a> SharedState<'a> {
     pub(super) fn notify(&self, event: ClientEvent) {
         self.restate_arrangement(&event);
         self.inner.notify(self.origin, event);
+    }
+
+    /// Report a change to the web frontends and to persistence, but not to the
+    /// audio backend. For something the backend itself worked out and is only
+    /// reporting, which telling it again would ask it to work out once more.
+    #[inline]
+    pub(super) fn notify_observers(&self, event: ClientEvent) {
+        self.restate_arrangement(&event);
+        self.inner.notify_observers(self.origin, event);
     }
 
     /// Republish what a lane plays, if the event is about a take.
@@ -1286,6 +1295,18 @@ impl Inner {
 
     pub(super) fn notify(&self, origin: ChannelId, event: ClientEvent) {
         for inner in self.live_clients() {
+            inner.send(origin, event.clone());
+        }
+    }
+
+    /// Report a change to every client but the audio backend; see
+    /// [`SharedState::notify_observers`].
+    pub(super) fn notify_observers(&self, origin: ChannelId, event: ClientEvent) {
+        for inner in self.live_clients() {
+            if inner.is_audio_backend() {
+                continue;
+            }
+
             inner.send(origin, event.clone());
         }
     }

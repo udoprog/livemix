@@ -4076,6 +4076,63 @@ fn a_pass_visits_a_bus_only_where_something_of_its_kind_reaches_it() {
     assert_eq!(carries(&idle_midi), (false, true));
 }
 
+/// **The mixer writes down what moved, because it is the only thing that
+/// knows.** A strip offers what reaches it and hides nothing it merely cannot
+/// use, so a browser has to be told - and this is the one place where routes
+/// and negotiated formats are both in view. Only a departure is written down:
+/// a bus that goes on carrying what it was made as has nothing to report, and
+/// a surface redrawing every strip on every cycle would be worse than one that
+/// is a moment late.
+#[test]
+fn what_a_bus_started_carrying_is_written_down_for_the_surface() {
+    let idle = Rig::builder().duration(64).bus(Kind::Mono).build();
+
+    assert!(
+        idle.mixer.carries_changed.is_empty(),
+        "a bus carrying what it was made as reported a change"
+    );
+
+    let keyboard = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .bus(Kind::Mono)
+        .route(0, 0)
+        .build();
+
+    assert_eq!(
+        keyboard.mixer.carries_changed,
+        [(
+            keyboard.mixer.buses[0].id,
+            api::Carries {
+                audio: false,
+                events: true,
+            }
+        )],
+        "an audio bus a keyboard reaches did not say so"
+    );
+
+    let both = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .midi_input()
+        .midi_bus()
+        .route(0, 0)
+        .route(1, 0)
+        .build();
+
+    assert_eq!(
+        both.mixer.carries_changed,
+        [(
+            both.mixer.buses[0].id,
+            api::Carries {
+                audio: true,
+                events: true,
+            }
+        )],
+        "a MIDI bus a microphone reaches did not say so"
+    );
+}
+
 /// **What a control surface sends is heard and mixed nowhere.**
 #[test]
 fn what_a_control_surface_sends_reaches_the_control_plane() {

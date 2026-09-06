@@ -1971,7 +1971,7 @@ fn attach_bus(
             analysis: Analysis::default(),
             kind,
             signal,
-            carries: Default::default(),
+            carries: api::Carries::of(signal),
             events: Events::default(),
             notes: Vec::new(),
             sounding: false,

@@ -1092,6 +1092,7 @@ async fn handler(
             order: bus.order,
             kind: bus.kind,
             signal: bus.signal,
+            carries: bus.carries,
             gain: bus.state.gain,
             balance: bus.balance,
             mute: bus.state.mute,

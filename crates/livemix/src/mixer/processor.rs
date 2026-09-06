@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use api::{
-    BusId as ApiBusId, ChainHost, Direction, Insertion, PluginId, PortId as ApiPortId,
+    BusId as ApiBusId, Carries, ChainHost, Direction, Insertion, PluginId, PortId as ApiPortId,
     SampleTarget, TrackTarget,
 };
 
@@ -17,9 +17,9 @@ use crate::shared::{Health, Running, Transport as SharedTransport};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
-    Acquire, Acquired, Analysis, BusData, BusId, Captures, Carries, ChannelIndex, Delivery, Ear,
-    Events, Format, InputPort, Keys, Notes, OutputPort, Playbacks, PortChannel, PortIndex, SoloBus,
-    Taps, Transport, carries_events, event_message, event_velocity, panic_into,
+    Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Ear, Events,
+    Format, InputPort, Keys, Notes, OutputPort, Playbacks, PortChannel, PortIndex, SoloBus, Taps,
+    Transport, carries_events, event_message, event_velocity, panic_into,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -76,6 +76,11 @@ pub(crate) struct Processor {
     pub(crate) input_channels: ChannelIndex,
     pub(crate) output_channels: ChannelIndex,
     pub(crate) to_bus: HashMap<ApiBusId, BusId>,
+    /// Buses whose [`Carries`] has moved since the surface was last told, and
+    /// what it moved to. Filled by `refresh_feeds` and drained by
+    /// `audio::control::publish_carries`, because what a bus carries is decided
+    /// here and drawn there.
+    pub(crate) carries_changed: Vec<(ApiBusId, Carries)>,
     pub(crate) timings: VecDeque<u64>,
     pub(crate) bypass: Bypass,
     pub(crate) spectrum: SpectrumEngine,
@@ -269,6 +274,7 @@ impl Processor {
             input_channels: ChannelIndex::default(),
             output_channels: ChannelIndex::default(),
             to_bus: HashMap::new(),
+            carries_changed: Vec::new(),
             timings: VecDeque::with_capacity(TIMING_SAMPLES),
             bypass: {
                 let mut bypass = Bypass::default();
@@ -1009,6 +1015,10 @@ impl Processor {
     /// bus passes each bus takes part in. Both are questions about routes and
     /// negotiated formats, so both are settled here rather than asked inside a
     /// cycle; see [`Carries`].
+    ///
+    /// A bus whose answer moved is written down so the surface can be told:
+    /// what a strip offers follows what reaches it, and this is the only place
+    /// that knows.
     pub(crate) fn refresh_feeds(&mut self) {
         let Processor {
             inputs,
@@ -1017,6 +1027,7 @@ impl Processor {
             taps,
             captures,
             playbacks,
+            carries_changed,
             ..
         } = self;
 
@@ -1045,12 +1056,16 @@ impl Processor {
 
             let fed_events = playbacks.points_events_at(track);
 
-            let idle = !audio && !events && !fed_audio && !fed_events;
-
-            bus.carries = Carries {
-                audio: audio || fed_audio || (idle && !bus.signal.is_midi()),
-                events: events || fed_events || (idle && bus.signal.is_midi()),
+            let carries = match (audio || fed_audio, events || fed_events) {
+                (false, false) => Carries::of(bus.signal),
+                (audio, events) => Carries { audio, events },
             };
+
+            if bus.carries != carries {
+                bus.carries = carries;
+                carries_changed.retain(|&(id, _)| id != bus.id);
+                carries_changed.push((bus.id, carries));
+            }
         }
 
         for d in outputs.iter_mut() {

@@ -2979,6 +2979,54 @@ impl ::sqll::BindValue for Signal {
     }
 }
 
+/// **What actually reaches a strip, by kind.** A bus is not one kind or the
+/// other: it holds a sum of samples and a merge of messages side by side, takes
+/// whichever half a source gives it, and is walked by whichever of the two
+/// passes has anything to do. This says which.
+///
+/// A strip nothing reaches carries what it was *made* as, which is
+/// [`Carries::of`]. A port is that case for ever - one negotiated format, one
+/// kind - and a bus is that case only while it is idle.
+///
+/// The desk decides this and the surface reads it: what a strip offers follows
+/// what reaches it, and a control that cannot mean anything is drawn disabled
+/// rather than taken away. A meter is the exception and is simply not drawn.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Carries {
+    pub audio: bool,
+    pub events: bool,
+}
+
+impl Carries {
+    /// What a strip nothing reaches carries.
+    #[inline]
+    pub const fn of(signal: Signal) -> Self {
+        match signal {
+            Signal::Audio => Self {
+                audio: true,
+                events: false,
+            },
+            Signal::Midi => Self {
+                audio: false,
+                events: true,
+            },
+        }
+    }
+
+    /// Whether anything reaches this strip at all.
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        !self.audio && !self.events
+    }
+}
+
+impl Default for Carries {
+    #[inline]
+    fn default() -> Self {
+        Self::of(Signal::Audio)
+    }
+}
+
 /// Whether a strip draws a MIDI meter beside its audio one.
 ///
 /// This is a preference about the meter and never a statement about the

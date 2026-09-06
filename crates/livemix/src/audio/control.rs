@@ -5,12 +5,12 @@ use api::PortId as ApiPortId;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use api::{BusId as ApiBusId, Direction, GlobalId, TrackId};
+use api::{BusId as ApiBusId, Carries, Direction, GlobalId, TrackId};
 
 use crate::SharedClient;
 use crate::mixer::{
-    Analysis, Balance, BusData, BusId, Carries, Dynamics, Events, PortChannel, PortIndex,
-    Processor, Scratch, entry,
+    Analysis, Balance, BusData, BusId, Dynamics, Events, PortChannel, PortIndex, Processor,
+    Scratch, entry,
 };
 use crate::plugins::Inserts;
 use crate::shared::{
@@ -205,7 +205,7 @@ impl Reconcile {
             mixer.refresh_taps();
         }
 
-        settle(mixer);
+        settle(mixer, client);
     }
 }
 
@@ -320,7 +320,7 @@ pub(crate) fn attach_bus(
                 analysis: Analysis::default(),
                 kind: bus.kind,
                 signal: bus.signal,
-                carries: Carries::default(),
+                carries: Carries::of(bus.signal),
                 events: Events::default(),
                 notes: Vec::new(),
                 sounding: false,
@@ -898,7 +898,7 @@ fn message(trigger: &api::Trigger, value: i32) -> Option<[u8; 3]> {
 }
 
 /// Everything that has to be true again once a pass has finished changing things.
-pub(crate) fn settle(mixer: &mut Processor) {
+pub(crate) fn settle(mixer: &mut Processor, client: &SharedClient) {
     mixer.refresh_feeds();
 
     mixer.sync_analyzer_requests();
@@ -906,6 +906,24 @@ pub(crate) fn settle(mixer: &mut Processor) {
     if mixer.graph_rate != 0 {
         drop(mixer.spectrum.config(mixer.graph_rate));
     }
+
+    publish_carries(mixer, client);
+}
+
+/// Hand the surface what the mixer worked out about which buses carry what.
+///
+/// **Between cycles, like everything else here that reads the model.** A format
+/// negotiated while nothing is being reconciled moves the answer too, so a
+/// backend calls this after draining its stream as well as at the end of a
+/// pass; both are cheap when nothing moved, because `refresh_feeds` writes down
+/// only what changed.
+pub(crate) fn publish_carries(mixer: &mut Processor, client: &SharedClient) {
+    if mixer.carries_changed.is_empty() {
+        return;
+    }
+
+    client.shared().set_bus_carries(&mixer.carries_changed);
+    mixer.carries_changed.clear();
 }
 
 /// Scratch the track pass reuses, so a desk full of takes does not allocate

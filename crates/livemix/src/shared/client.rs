@@ -495,6 +495,7 @@ impl SharedClient {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
     use api::{ChainHost, Insertion, PluginId, PluginKind, PortId, SampleTarget, Value, ValueExt};
@@ -600,6 +601,55 @@ mod tests {
             .unwrap();
 
         assert!(bus < plugins);
+    }
+
+    /// **What a bus carries is the backend's own finding, so the backend is
+    /// not told it.** The surface has to hear it — it is what decides which of
+    /// a strip's controls can mean anything — but handing it back to the mixer
+    /// would buy a reconcile pass that could only arrive at the same answer.
+    #[test]
+    fn what_a_bus_carries_reaches_the_surface_and_not_the_backend() {
+        let config = Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config).unwrap();
+
+        let surface = shared.notify_client();
+        let backend = shared.wake_client(Arc::new(crate::Wake::new().unwrap()));
+
+        let both = api::Carries {
+            audio: true,
+            events: true,
+        };
+
+        backend.shared().set_bus_carries(&[(bus_id, both)]);
+
+        assert_eq!(
+            backend
+                .shared()
+                .shared_buses()
+                .get(&bus_id)
+                .unwrap()
+                .carries,
+            both
+        );
+
+        assert!(
+            std::iter::from_fn(|| surface.next())
+                .any(|(_, event)| matches!(event, ClientEvent::BusUpdated(id) if id == bus_id)),
+            "the surface was not told what the bus carries"
+        );
+
+        assert!(
+            std::iter::from_fn(|| backend.next()).next().is_none(),
+            "the backend was told its own finding back"
+        );
+
+        backend.shared().set_bus_carries(&[(bus_id, both)]);
+
+        assert!(
+            std::iter::from_fn(|| surface.next()).next().is_none(),
+            "an answer that did not move was reported anyway"
+        );
     }
 
     #[test]

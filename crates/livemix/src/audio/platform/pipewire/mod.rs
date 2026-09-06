@@ -137,6 +137,8 @@ impl<'a> AudioBackend<'a> {
                 control::deliver_feedback(feedback, &mut self.inner, &shared);
             }
 
+            control::publish_carries(&mut self.inner, &self.client);
+
             let mut rang = false;
 
             for (_, tap) in self.bridge.taps.iter_mut() {
