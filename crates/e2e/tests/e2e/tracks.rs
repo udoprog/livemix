@@ -2822,6 +2822,90 @@ async fn open_editor(driver: &mut TestDriver, session: &e2e::Session) -> Result<
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_usable(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+    driver
+        .find_one_by("[data-test='add-track']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='track-pick-none']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+    driver.find_all(By::Css(LANE_HEAD)).await?[0]
+        .double_click()
+        .await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+    let divided = driver
+        .find_one_by(".tracks-lanes")
+        .await?
+        .rect()
+        .await?
+        .height;
+    driver.context_press_nth(LANE_HEAD, 0).await?;
+    driver.find_one_by(LANE_REMOVE).await?.click().await?;
+    driver.wait_count(LANE_REMOVE_CONFIRM, 1).await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver
+        .find_one_by(LANE_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.wait_count(EDITOR, 0).await?;
+    driver.wait_count(EDITOR_SEAM, 0).await?;
+    driver.wait_count(TAKE, 0).await?;
+    driver
+        .wait_until(
+            "the remaining lane to regain the editor's space",
+            async || {
+                Ok(driver
+                    .find_one_by(".tracks-lanes")
+                    .await?
+                    .rect()
+                    .await?
+                    .height
+                    > divided + 40.0)
+            },
+        )
+        .await?;
+    ensure!(
+        driver
+            .find_one_by(".tracks-lanes")
+            .await?
+            .attr("style")
+            .await?
+            .is_empty(),
+        "the closed editor still reserves half the list"
+    );
+
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver
+        .wait_count("[data-test='note-editor-empty']", 1)
+        .await?;
+    driver
+        .find_one_by(".tracks-editor-roll")
+        .await?
+        .double_click()
+        .await?;
+    driver.wait_count(EDITOR_NOTE, 1).await?;
+    driver
+        .wait_count(".tracks-lanes [data-test='note']", 1)
+        .await?;
+    driver.find_one_by(EDITOR_CLOSE).await?.click().await?;
+    driver.wait_count(EDITOR, 0).await?;
+    driver.wait_count(TAKE, 1).await?;
+    Ok(())
+}
+
 /// The pitches the editor's own roll is drawing, low to high.
 async fn editor_pitches(driver: &TestDriver) -> Result<Vec<u8>> {
     let mut said = driver

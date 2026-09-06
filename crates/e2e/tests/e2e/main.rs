@@ -403,6 +403,7 @@ e2e::harness! {
         a_lane_offers_every_kind_and_disables_what_its_tap_cannot_give,
         a_lane_draws_a_take_of_each_kind,
         a_double_click_on_a_midi_track_opens_the_note_editor,
+        removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_usable,
         an_empty_track_opens_an_editor_that_can_draw_its_first_note,
         the_lane_menu_opens_the_note_editor_too,
         the_editors_roll_stands_under_the_timeline_to_the_pixel,
