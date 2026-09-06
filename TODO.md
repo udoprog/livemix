@@ -377,29 +377,22 @@ acting on one, and verify a `[relayed]` before you believe it.
   until restart.** The whole take/carry-across block is unexercised - every
   `mixer/tests.rs` test calls `rig.inject` by hand.
 
-- [ ] **Four faults in the piano roll's editing gestures.** **[relayed, mostly
-  verified]** All four are live and visible.
-  - **`quantize` duplicates a note that spans a razor cut** and pins the copy at
-    the cut. `cut_snippet` makes two snippets sharing one recording and the
-    server filter is an overlap test, so a straddling note is returned for both
-    parts; `quantize` sends one edit per part and the tail part's
-    `note.at.saturating_sub(offset)` collapses to 0. Undo only takes back the
-    second edit.
-  - **`quantize` shortens notes its own doc promises not to touch.** The doc
-    says *only where a note starts is moved*; the code writes
-    `len: note.len.min(last.saturating_sub(want))`. Hits any note whose end
-    reaches the part end - which is what `Take::paired` gives a recording
-    stopped mid-note. `quantize_puts_the_notes_on_the_grid...` only reads
-    `data-at`.
-  - **Dragging a note's head past its tail drags the tail with it.**
-    `Nudge::applied` clamps `at` and `len` independently. Head at 1000 len 100
-    dragged +500 gives `at 1500, len 1` - the untouched tail moved. Dragged left
-    off the start, `len` becomes 5100. `a_drag_is_held_to_what_a_note_can_be`
-    uses a `Nudge` shape no grab produces and **would pass with the coupling
-    removed entirely.**
-  - **`quantize` with nothing picked moves takes the pane is not showing**,
-    against its own doc: `editor_takes` filters off-window takes and `quantize`
-    iterates `track.snippets.values()` unfiltered.
+- [ ] **One of the piano roll's four gesture faults is left: quantize
+  duplicates a note that spans a razor cut.** The other three landed
+  2026-09-06 - the head drag holds the tail (`d6c6ff51`), quantize leaves the
+  length alone (`38ea6ead`), and it reaches only the takes the pane is showing
+  (`9a673431`).
+
+  **What is left**: `cut_snippet` makes two snippets sharing one recording, and
+  the server filter in `web::snippet_notes` is `note.at < to && note.end() >=
+  request.from` - an overlap test, so a note straddling the cut is returned for
+  **both** parts. `quantize` sends one `send_edit` per part; the tail part sees
+  `note.at < offset`, so `note.at.saturating_sub(offset)` collapses to 0 and
+  `want` clamps up to the cut point. Both edits fire, the second one's removal
+  finds nothing silently and adds anyway. **One note becomes two, and undo only
+  takes back the second edit.** Left because the fix is a judgement about which
+  part owns a straddling note, and that decides the two open selection faults
+  below with it rather than being separable from them. **[relayed, verified]**
 
 - [ ] **The stranded editor is closed; what is left is that it has no browser
   test.** Fixed 2026-09-06 (`011c3dea`): `Msg::Changed` reaps `editing` with the
