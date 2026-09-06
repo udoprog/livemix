@@ -388,6 +388,8 @@ impl Processor {
                 {
                     c.format = format.or(c.format.filter(|f| matches!(f, Format::Midi)));
                 }
+
+                self.refresh_feeds();
             }
         }
     }

@@ -1503,6 +1503,77 @@ mod tests {
         );
     }
 
+    #[test]
+    fn output_negotiation_publishes_carries_before_the_next_cycle() {
+        use crate::mixer::testing::Rig;
+        use crate::mixer::{Format, PortIndex};
+        use api::{Carries, Direction};
+
+        let shared =
+            crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+        let client = shared.notify_client();
+        let state = shared.shared();
+        let id = state.add_port(Direction::Output, Kind::Mono, true);
+        let mut rig = Rig::builder()
+            .duration(64)
+            .mixed_input(Kind::Mono)
+            .output(Kind::Mono)
+            .direct(0, 0)
+            .build();
+        rig.mixer.outputs[0].id = id;
+        rig.mixer.port_carries_changed.clear();
+        let output = PortIndex::new(rig.output_port(0, 0) as u32);
+
+        for (format, expected) in [
+            (
+                Some(Format::Midi),
+                Carries {
+                    audio: false,
+                    events: true,
+                },
+            ),
+            (
+                Some(Format::Audio { rate: 48_000 }),
+                Carries {
+                    audio: true,
+                    events: false,
+                },
+            ),
+        ] {
+            // This is the entry point used by a negotiated transport format,
+            // with no route mutation or backend settle to refresh its answer.
+            rig.mixer.set_format(Direction::Output, output, format);
+            assert_eq!(rig.mixer.port_carries_changed, [(id, expected)]);
+            super::publish_carries(&mut rig.mixer, &client);
+            assert_eq!(state.ports().lock()[&id].carries, expected);
+            assert!(rig.mixer.port_carries_changed.is_empty());
+
+            rig.feed(0, &[0.25; 64]);
+            rig.feed_midi(0, &[(4, &[0x90, 60, 100]), (32, &[0x80, 60, 0])]);
+            rig.cycle().expect("negotiated output cycle");
+            if expected.events {
+                assert_eq!(
+                    rig.transport.published_events(0),
+                    [(4, vec![0x90, 60, 100]), (32, vec![0x80, 60, 0]),]
+                );
+                rig.mixer.set_format(Direction::Output, output, None);
+                assert!(rig.mixer.port_carries_changed.is_empty());
+                rig.feed_midi(0, &[]);
+                rig.cycle().expect("MIDI survives temporary format removal");
+                assert!(rig.transport.published_events(0).is_empty());
+            } else {
+                assert_eq!(rig.published(0, 0), &[0.25; 64]);
+                assert!(rig.transport.published_events(0).is_empty());
+            }
+
+            rig.mixer.set_format(Direction::Output, output, format);
+            assert!(
+                rig.mixer.port_carries_changed.is_empty(),
+                "unchanged negotiation"
+            );
+        }
+    }
+
     /// **A lane records the half its target is actually carrying**, not the
     /// half it is offered. A bus offers both kinds whatever it was made as, and
     /// that offer is deliberate - but a lane on an audio-only bus that
