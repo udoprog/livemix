@@ -2569,3 +2569,67 @@ pub async fn a_double_click_on_empty_roll_draws_a_note(
 
     Ok(())
 }
+
+/// The three answers to what a lane records, and the marks on them.
+const CAPTURE: &str = "[data-test='lane-menu-capture']";
+const CAPTURE_ON: &str = "[data-test='lane-menu-capture'].active";
+const CAPTURE_OFF: &str = "[data-test='lane-menu-capture'].unavailable";
+
+/// **A lane says what it records, and the answers its channel cannot give are
+/// drawn unavailable rather than left out.** A channel carries one kind, so a
+/// lane on one is offered all three and can press only the one that applies;
+/// what a lane could record stays readable from a lane that cannot record it.
+#[tracing::instrument(skip_all)]
+pub async fn a_lane_offers_every_kind_and_disables_what_its_tap_cannot_give(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(CAPTURE, 3).await?;
+
+    driver.wait_count(CAPTURE_OFF, 2).await?;
+    driver.wait_count(CAPTURE_ON, 1).await?;
+
+    let said = driver.find_all_texts(CAPTURE).await?;
+
+    ensure!(
+        said.len() == 3 && said.iter().all(|line| !line.trim().is_empty()),
+        "a kind is offered with nothing said about it: {said:?}"
+    );
+
+    driver.snapshot("lane-menu-capture").await?;
+
+    Ok(())
+}
+
+/// **One lane draws an audio take and a note take at once**, each in its own
+/// shape: a waveform for the one and a roll for the other. The suite records
+/// nothing, so both are brought in.
+#[tracing::instrument(skip_all)]
+pub async fn a_lane_draws_a_take_of_each_kind(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let wav = session.write_wav("both.wav", 44_100, 44_100)?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+
+    driver.wait_count(TAKE, 2).await?;
+    driver.wait_count(ROLL, 1).await?;
+    driver.wait_count(NOTE, SEEDED_NOTES).await?;
+
+    driver.snapshot("lane-of-both-kinds").await?;
+
+    Ok(())
+}

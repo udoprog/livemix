@@ -1343,6 +1343,20 @@ tracks-gain = Playback level
 tracks-gain-label = LVL
 tracks-tap = Where this track taps
 tracks-tap-prompt = Record and play back at
+
+# What a track records off the channel it taps. A channel carries one or the
+# other, so only that one can be chosen there; a mix carries both at once, and a
+# track on one can take a recording of each. The one that is lit is what would
+# be recorded now, so a track set to both on a channel that only has audio shows
+# audio.
+tracks-capture-prompt = What to record from there
+tracks-capture-both = Record the audio and the MIDI, as two takes side by side on this track
+tracks-capture-both-label = Both
+tracks-capture-audio = Record the audio and leave the MIDI
+tracks-capture-audio-label = Audio
+tracks-capture-notes = Record the MIDI and leave the audio
+tracks-capture-notes-label = MIDI
+
 tracks-move-up = Move this track up
 tracks-move-down = Move this track down
 tracks-source-missing = Channel unavailable

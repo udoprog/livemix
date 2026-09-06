@@ -390,6 +390,8 @@ e2e::harness! {
         a_double_click_on_empty_roll_draws_a_note,
         note_edits_land_on_the_grid_when_snapping_is_on,
         the_lane_menu_says_what_can_be_done_with_the_notes,
+        a_lane_offers_every_kind_and_disables_what_its_tap_cannot_give,
+        a_lane_draws_a_take_of_each_kind,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

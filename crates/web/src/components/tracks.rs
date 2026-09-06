@@ -759,6 +759,7 @@ pub(crate) enum Msg {
     Feed(TrackId, Option<TrackTarget>),
     FeedPoint(TrackId, Insertion),
     SetFold(TrackId, api::Fold),
+    SetCapture(TrackId, api::TrackCapture),
     ArmRemove(Option<TrackId>),
     ArmRemoveTakes(bool),
     Import(TrackId),
@@ -1441,6 +1442,10 @@ impl Component for Tracks {
             Msg::SetFold(track_id, fold) => {
                 self.global.set_track_fold(track_id, fold);
                 self.menu = None;
+                true
+            }
+            Msg::SetCapture(track_id, capture) => {
+                self.global.set_track_capture(track_id, capture);
                 true
             }
             Msg::RetapPoint(track_id, insertion) => {
