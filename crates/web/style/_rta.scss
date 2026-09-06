@@ -206,14 +206,6 @@
     gap: $text-gap-sm;
 }
 
-.rta-swatch {
-    display: inline-block;
-    flex: none;
-    width: $padding;
-    height: $padding;
-    border-radius: $border-radius-sm;
-}
-
 .rta-readout-name {
     flex: 1;
     @include truncate;

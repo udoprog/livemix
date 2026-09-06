@@ -91,6 +91,7 @@ e2e::harness! {
         a_plugin_is_removed_from_the_strip_through_confirm,
     },
     dsp::{
+        signal_legend_squares_follow_text_without_resizing_entity_swatches(timings),
         the_health_counters_are_a_chart_beside_the_cycle_times(timings),
         the_health_chart_opens_into_a_lane_per_counter(timings),
         every_section_starts_shut(timings),

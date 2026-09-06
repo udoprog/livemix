@@ -132,6 +132,84 @@ pub async fn the_health_counters_are_a_chart_beside_the_cycle_times(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn signal_legend_squares_follow_text_without_resizing_entity_swatches(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_dsp(driver).await?;
+    driver.wait_count(".dsp-legend-swatch", 3).await?;
+    assert_swatch_size(driver, ".dsp-legend-swatch", 0.75, "1px").await?;
+
+    driver
+        .find_one_by("[data-test='mix-edit']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='add-input']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
+    driver
+        .find_one_by("[data-test='mix-edit']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("strip[data-target-type='port'] [data-test='analyze']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("[data-window='rta'] .rta-swatch", 1)
+        .await?;
+    assert_swatch_size(driver, "[data-window='rta'] .rta-swatch", 0.75, "1px").await?;
+
+    driver.open_windows_run("toolbar-mixers").await?;
+    driver
+        .wait_count("[data-test='mixers-open'] .swatch", 1)
+        .await?;
+    assert_swatch_size(driver, "[data-test='mixers-open'] .swatch", 0.85, "50%").await?;
+    driver
+        .wait_count(".swatch.dsp-legend-swatch, .swatch.rta-swatch", 0)
+        .await?;
+    Ok(())
+}
+
+async fn assert_swatch_size(
+    driver: &TestDriver,
+    selector: &str,
+    em: f64,
+    radius: &str,
+) -> Result<()> {
+    let swatches = driver.find_all(By::Css(selector)).await?;
+    ensure!(
+        !swatches.is_empty(),
+        "{selector} must be visible for the size check"
+    );
+    for swatch in swatches {
+        let font = swatch.css("font-size").await?;
+        let font = font.trim_end_matches("px").parse::<f64>()?;
+        let rect = swatch.rect().await?;
+        ensure!(
+            (rect.width - font * em).abs() < 0.1,
+            "{selector}: width {} is not {em}em at {font}px",
+            rect.width
+        );
+        ensure!(
+            (rect.height - font * em).abs() < 0.1,
+            "{selector}: height {} is not {em}em at {font}px",
+            rect.height
+        );
+        ensure!(swatch.css("border-top-left-radius").await? == radius);
+    }
+    Ok(())
+}
+
 /// **Condensed by default, and the detail is a press away.** The panel this
 /// replaced printed every counter it had, so the reading somebody came for was
 /// the fourteenth line of forty and all but one of them were zero.

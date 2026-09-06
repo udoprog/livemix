@@ -368,6 +368,15 @@ toggle.controller-name-press {
     text-align: start;
 }
 
+.dsp-legend-swatch,
+.rta-swatch {
+    display: inline-block;
+    flex: none;
+    width: 0.75em;
+    height: 0.75em;
+    border-radius: $border-radius-sm;
+}
+
 .swatch {
     flex: 0 0 auto;
     display: inline-block;
