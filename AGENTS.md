@@ -2652,7 +2652,10 @@ out. *Invalid* is reserved for text the parameter does not read as at all.
 **`ValueField` is the house component for this**, and a reading owns its own
 presses: since the field opens on the number, a double-click there no longer
 resets a plugin parameter — the slider and the parameter's name still do, and
-tests hold them.
+tests hold them. **Two props decide which door a reading has**: handing over
+`onpress` says the press already means something else and takes the field off
+it, leaving `menu` as the only way in; passing neither leaves the field on the
+press, which is what a plugin's reading wants.
 
 **On a mixer strip the door is a right-click, and the reason is worth keeping.**
 A single press on the gain readout snaps the fader to unity, so typing cannot
