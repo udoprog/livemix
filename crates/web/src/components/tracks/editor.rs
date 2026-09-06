@@ -303,7 +303,7 @@ impl Tracks {
             track
                 .snippets
                 .values()
-                .filter(|snippet| self.is_midi(snippet))
+                .filter(|snippet| self.is_midi(snippet) && self.shows(snippet))
                 .flat_map(|snippet| (0..snippet.parts.len()).map(move |at| (snippet.id, at)))
                 .collect::<Vec<_>>()
         };
@@ -447,6 +447,18 @@ impl Tracks {
             .collect()
     }
 
+    /// **Whether the pane is showing this take at all.** Asked by what draws
+    /// them and by what quantize moves, because a press whose own title says
+    /// *every note the pane is showing* may not reach past the edge of it: with
+    /// three takes zoomed so one is visible, quantize moved all three and gave
+    /// feedback for one.
+    fn shows(&self, snippet: &Snippet) -> bool {
+        let left = self.percent_of(snippet.at);
+        let width = (self.percent_of(snippet.at + snippet.len()) - left).max(0.2);
+
+        left < 100.0 && left + width > 0.0
+    }
+
     /// **The track's MIDI takes, on the window the timeline is showing.** A take
     /// is drawn where it is stored rather than where a drag has it: a take being
     /// carried is the list's gesture, and the pane is not part of it.
@@ -455,13 +467,10 @@ impl Tracks {
             .snippets
             .values()
             .filter(|snippet| self.is_midi(snippet))
+            .filter(|snippet| self.shows(snippet))
             .filter_map(|snippet| {
                 let left = self.percent_of(snippet.at);
                 let width = (self.percent_of(snippet.at + snippet.len()) - left).max(0.2);
-
-                if left >= 100.0 || left + width <= 0.0 {
-                    return None;
-                }
 
                 let take = snippet.len().max(1) as f64;
 
