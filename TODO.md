@@ -184,41 +184,39 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   either way. **The device work above may delete it**, and that worker will say
   so; do not dispatch this until it reports.
 
-- [ ] **What a strip greys follows what can actually produce audio.** Dispatched
-  2026-09-06 on `carries-follows-real-audio`. Reported by the user, who found
-  the fader **disabled on the virtual instrument's input strip**, and separately
-  that a strip greys nothing when nothing is connected to it.
+- [ ] **Dropping the idle fallback also changed the audio pass, and that is a
+  reverb tail.** Left by `bb82db14`, named by the worker rather than guessed at.
 
-  **Both are one rule seen from its two ends, and the rule is wrong.** A port
-  and a DCA are answered from the signal they were *made* as - `Carries::of` in
-  `strip.rs`, fabricated on the surface - so every MIDI strip greys its fader,
-  trim, balance and polarity for ever, on a nominal signal rather than a fact.
-  A bus is answered from what reaches it, except that `refresh_feeds` falls back
-  to `Carries::of(bus.signal)` when nothing does, so an idle audio bus claims
-  audio and greys nothing at all.
+  `mix_buses` skips a bus when `!bus.carries.audio`. That gate is not new; what
+  is new is that an idle audio bus now answers `false` where the fallback used
+  to make it answer `true`, so **unrouting the last source from a bus with a
+  reverb or a delay in its chain cuts the tail instead of letting it ring out**.
+  Nothing tested this before and nothing tests it now.
 
-  **The user's rule, given 2026-09-06**: a channel carries audio only if
-  something upstream can actually *produce* it, and **a generator in the chain
-  is such a source** - so a channel with one and nothing routed in is live.
+  **The one-line fix is wrong**: `Chain::is_active` is true for any enabled
+  slot, so gating on it would keep every bus with an EQ on it walked for ever,
+  which is the cost the gate exists to avoid. What is wanted is a chain saying
+  whether it still has something to *emit* - a tail that has not decayed - which
+  is a question the plugins do not currently answer.
 
-  The chain data is already local to `refresh_feeds`: it destructures `inputs`,
-  `outputs` and `buses`, each carries `inserts`, and each `Slot` holds its
-  `kind` and whether it is enabled. What is missing is any declaration that a
-  plugin is a *source* - `GENERATOR`'s descriptor is byte-for-byte `EQ`'s - and
-  any way to tell the surface, since `PortUpdatedEvent` has no `carries` field
-  where `BusUpdatedEvent` does.
+  **Worth separating in your head**: the user asked for a rule about what a
+  strip *greys*. That the same value also decides which buses the audio pass
+  walks is livemix's own coupling, and this is where it bites.
 
-  Two decisions, the user's, taken 2026-09-06 as the recommended answers:
+- [ ] **A DCA's carries is summed on the surface, not published by the desk.**
+  `dca_carries` in `strip.rs` unions the published `carries` of a DCA's targets.
+  Every input to that union is a desk-computed fact, so nothing is being
+  guessed - but it is the one channel whose answer is not published, and a
+  `DcaUpdatedEvent` field would need a recompute fan-out whenever any target's
+  answer or assignment moved. Recorded as a decision, not an oversight.
+  **Consequence to look at**: an unassigned DCA now greys and draws no meter.
 
-  - **The bit is static per kind.** Presence of an enabled generator in the
-    chain, never its current level or mix - reading a knob would make the
-    greying move as it turns, and turn a routing fact into a runtime value.
-  - **A brand-new channel greys its whole strip** until something feeds it.
-    That is the honest reading of the rule. Worth a visual review, not a special
-    case.
-
-  The queued synthesizer takes notes in and puts samples out, so its answer will
-  be conditional on the channel carrying events. Leave room for that shape.
+- [ ] **The greying wants a browser check, and nobody has run one.** Two things
+  the worker could not verify from a worktree without a `dist`: an empty channel
+  now greys its whole strip, and an unassigned DCA does the same. Both are the
+  intended answer and both are new on screen. `E2E_SHOTS` and reading the frames
+  is the check; the DCA tests that exist press menus and links rather than a
+  fader, so they are expected green and that is a read rather than a run.
 
 - [ ] **`./win-build.sh -c` has not run since `PortChannel` gained a field.**
   The WASAPI backend is `cfg(windows)` and nothing in the Linux sweep compiles
@@ -320,24 +318,6 @@ pass.
 overloaded word in this tree. `PluginKind`'s variants carry
 `#[musli(Text, name = "builtin:...")]`, which makes each one **stored text** -
 so the name picked is a stored key and cannot be tidied later.
-
-### A strip layout is arranged by hand
-
-- [ ] **Rows are dragged and dropped, and templates have somewhere to live.**
-  Asked for by the user 2026-09-06 and dispatched the same day on
-  `strip-layout-drag-and-templates`.
-
-  `layout_editor.rs` reorders rows with a press that nudges one place at a time;
-  the user wants them dragged. **The convention to follow is the surface's own** -
-  `mix_view.rs` already drags strips with a `Drag`, a `Landing`, and the
-  in-flight drag held in the model rather than read back out of the DOM.
-
-  The second half is a gap rather than a change. `StripTemplate`,
-  `StripTemplates` and the `TemplateView` context all exist and are stored
-  through `app.rs`, and `TemplateView::name_of` already has a word for a
-  template nobody has named - but **nothing lists them**, so one can be made and
-  used and then not found, renamed or deleted. The worker confirms that before
-  building, in case a list exists somewhere unlooked-at.
 
 ### A piano roll editor under the tracks list
 
