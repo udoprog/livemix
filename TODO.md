@@ -74,17 +74,12 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   event endpoint, but hardware MIDI and Virtual Instrument injection still need
   a Windows event transport; the PipeWire implementation does not supply one.
 
-- [ ] **`Voice` ignores the sample rate its `reconfigure` is handed**, exactly as
+- [ ] **channel_contract**: **`Voice` ignores the sample rate its `reconfigure` is handed**, exactly as
   `Pitch` did. It is built on the same `Shift`, `Shift::tail(rate)` now exists,
   and it is one line from being right. **The premise that made this hard was
   false**: `Plugin::reconfigure` has always taken `&Ctx` with the rate on it -
   both plugins simply wrote `_: &Ctx`. Do not repeat the belief that the
   signature needs widening; it was in a brief and it was wrong.
-
-- [ ] **channel_contract**: **A removed channel leaves its `midi-watch` row behind.** Not new with
-  buses - retiring a port has always forgotten the monitor source and left the
-  stored key, so the watch list can name something that is gone. Harmless and
-  pre-existing; found 2026-09-06 while widening the key.
 
 - [ ] **`MixConfig::shown` and every `by_default` argument are dead weight now.**
   Nothing is hidden by default any more, so the departure-from-a-default
@@ -439,15 +434,6 @@ acting on one, and verify a `[relayed]` before you believe it.
   put a note somewhere it never was*. Not touched, and a separate question from
   the reporting.
 
-- [ ] **channel_contract**: **Publishing what a channel carries rewrites the configuration database.**
-  **[relayed, verified]** `set_port_carries`/`set_bus_carries` reach
-  `notify_observers`, which skips only audio-backend clients - so the
-  persistence client gets `PortUpdated` on every carries change, `port_ops`
-  rewrites the whole row plus every config row, and the flush timer arms.
-  **`Carries` is not a stored field** and both doc comments say *held here so
-  the surface can be told* without mentioning the write. A slow-enumerating USB
-  interface or a flapping peer link writes the same bytes to disk per flap.
-
 - [ ] **`sync_lanes`' two-lock window is closed but has no test.** Fixed
   2026-09-06: `Exchange::claim_disk` answers the formats and the ends under one
   guard, and the lane takes the formats that were actually claimed. **No test**,
@@ -455,18 +441,11 @@ acting on one, and verify a `[relayed]` before you believe it.
   another thread, which the reviewer traced rather than reproduced too. The 782
   tests cover the paths where nothing races.
 
-- [ ] **`Synth::reconfigure` cuts a sounding voice instead of letting go of it,
+- [ ] **channel_contract**: **`Synth::reconfigure` cuts a sounding voice instead of letting go of it,
   and says otherwise.** **[traced]** The comment says a voice past the new count
   *is let go of here*; the code is `*voice = Voice::default()` - idle, envelope
   0, in one sample. Hold eight notes, lower the count to four: an audible click,
   on a plugin whose `Voice::strike` goes to trouble to avoid exactly that.
-
-- [ ] **channel_contract**: **`Port::remove_config` answers "did the value change", not "can this be
-  forgotten".** **[relayed, not verified]** `ConfigField::Virtual =>
-  core::mem::take(&mut self.virtual_instrument)` returns the previous flag, so
-  for any boolean field **the `false` rows are exactly the ones it refuses to
-  clean up** - `PortConfigRemoved` never fires, the row stays on disk
-  permanently and unreachable.
 
 - [ ] **Two virtual-instrument faults on the way in and out.** **[relayed;
   the first verified]** Turning the device off **swallows the releases for keys
