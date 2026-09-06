@@ -1372,6 +1372,19 @@ impl Rig {
         }
     }
 
+    /// **Stop one input port carrying events**, as a renegotiation that hands
+    /// back an audio format does. The port goes on being delivered and goes on
+    /// being active; what it delivers is no longer messages, which is the state
+    /// a note held on it has to be finished from.
+    pub fn stop_carrying_events(&mut self, index: usize) {
+        let slot = self.inputs[index].slot;
+        let rate = self.mixer.graph_rate;
+
+        if let Some(c) = self.mixer.inputs[slot].channels.first_mut() {
+            c.format = Some(super::Format::Audio { rate });
+        }
+    }
+
     /// Take an output port out of the graph, as a livemix output with no links
     /// is: nobody reads it, so no buffers were ever negotiated for it.
     pub fn unlink(&mut self, index: usize) {

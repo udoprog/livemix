@@ -4047,6 +4047,44 @@ fn disabling_a_bus_link_finishes_the_notes_it_started() {
     }
 }
 
+/// **A channel that stops carrying events finishes what it left sounding.**
+/// The port is still there and still delivering - it is the messages that
+/// stopped - so nothing about the route says the note ended. The merge is the
+/// only place that knows, and it is where anything reading the merge, a chain
+/// on the bus included, is waiting to be told.
+#[test]
+fn a_channel_that_stops_carrying_events_finishes_its_notes() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.transport
+        .feed_events(0, 0, &[(0, &[0x90, 60, 100]), (8, &[0x90, 64, 100])]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.transport.published_events(0).len(), 2);
+
+    rig.stop_carrying_events(0);
+    rig.feed(0, &vec![0.0f32; 64]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x80, 60, 0]), (0, vec![0x80, 64, 0])],
+        "a channel that stopped carrying events dropped its chord instead of finishing it"
+    );
+
+    rig.cycle().expect("cycle");
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "the chord was finished twice"
+    );
+}
+
 /// **A source port that goes away finishes what it left on a bus**, the same as
 /// what it left on a direct out. The unrouted-link scan cannot reach this one
 /// on its own: `remove_port` resets the link, and a link reset to nothing is

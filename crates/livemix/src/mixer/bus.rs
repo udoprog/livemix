@@ -426,7 +426,15 @@ impl BusData {
                     continue;
                 }
 
-                let Some(src) = source.and_then(|i| i.channels.first()) else {
+                let src = source
+                    .and_then(|i| i.channels.first())
+                    .filter(|c| carries_events(c.format));
+
+                let Some(src) = src else {
+                    if !link.notes.is_empty() {
+                        link.notes.release(events);
+                    }
+
                     continue;
                 };
 
