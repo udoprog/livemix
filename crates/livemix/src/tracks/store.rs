@@ -543,23 +543,47 @@ fn capture_notes(
         .as_ref()
         .is_some_and(|take| take.generation != transport.generation);
 
+    // Drained before the take is opened, because where the take starts is
+    // decided by what is already in the ring. The audio side back-dates by
+    // `available / width` for the same reason; a note take opened at the
+    // playhead threw away everything stamped before it, and the audio thread
+    // starts stamping the moment `Captures::poll` sees the lane armed while the
+    // disk side does not open the take until its next tick.
+    scratch.events.clear();
+
+    if let Some(ring) = lane.capture_events.as_mut() {
+        ring.drain(&mut scratch.events);
+    }
+
     if capturing && lane.writing_notes.is_none() {
+        let width = usize::from(lane.formats.capture.channels.max(1));
+
+        // A lane taking both anchors both halves at one place, or one pass
+        // leaves two takes at different frames on the same lane.
+        let mut at = match lane.formats.capture.audio {
+            true => {
+                let available = lane.capture.as_ref().map_or(0, |ring| ring.available());
+                transport
+                    .position
+                    .saturating_sub((available / width) as u64)
+            }
+            false => transport.position,
+        };
+
+        for message in midi::records(&scratch.events) {
+            at = at.min(message.frame);
+        }
+
         lane.writing_notes = start_take(
             state,
             files,
             track_id,
-            transport.position,
+            at,
             started,
             lane.formats.capture,
             api::Signal::Midi,
             transport.generation,
         );
-    }
-
-    scratch.events.clear();
-
-    if let Some(ring) = lane.capture_events.as_mut() {
-        ring.drain(&mut scratch.events);
     }
 
     let Some(take) = lane.writing_notes.as_mut() else {
@@ -2263,6 +2287,53 @@ mod tests {
             .expect("a take");
 
         assert_eq!(at, 480_000 - 1_000, "anchored where the audio begins");
+        Ok(())
+    }
+
+    /// **A note take opens where its earliest message was stamped**, not at the
+    /// playhead the disk side happened to reach. The audio thread stamps from
+    /// the moment `Captures::poll` sees the lane armed; the store does not open
+    /// the take until its next tick, 250 ms later. A take opened at the
+    /// playhead dropped everything in between through
+    /// `message.frame.checked_sub(take.at)` - and dropped it asymmetrically, so
+    /// a note struck inside the window and released after it kept the release
+    /// and lost the strike, which `Take::paired` reads as a note that is not
+    /// there. This is `arming_during_a_pass_opens_a_take_there` for notes.
+    #[tokio::test]
+    async fn a_note_take_opens_where_its_earliest_message_was_stamped() -> anyhow::Result<()> {
+        const MIDI: u32 = 2;
+
+        let mut rig = Rig::new()?;
+        let (track_id, mut into, _out) = rig.midi_lane()?;
+
+        let state = rig.shared.shared();
+
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        rig.at(480_000);
+        state.set_track_arm(track_id, true);
+
+        // Stamped before the store's tick reaches the lane, which is every
+        // message of the first quarter second of any take.
+        assert!(into.write(479_000, MIDI, &[0x90, 60, 100]));
+        assert!(into.write(479_500, MIDI, &[0x80, 60, 0]));
+
+        rig.store.work().await?;
+
+        let at = state
+            .tracks()
+            .lock()
+            .get(&track_id)
+            .and_then(|t| t.snippets.values().next().map(|s| s.at))
+            .expect("a take");
+
+        assert_eq!(
+            at, 479_000,
+            "the take was anchored at the playhead, so everything stamped \
+             before the store got to it was thrown away"
+        );
+
         Ok(())
     }
 
