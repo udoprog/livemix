@@ -17,7 +17,8 @@ backlog. Current batches (each agent works in its own worktree):
   confirm mode replacement, monitor fallback and external MIDI behavior first.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
 - **channel_contract — priority 2:** fix the misleading and orphaned source
-  documentation listed below. Note undo remains drafted and awaits the
+  documentation listed below, then preserve the MIDI label on dormant rules.
+  Note undo remains drafted and awaits the
   partial-batch policy below.
 - **channel_surface — priority 2:** keep the plugin rail usable on short strips.
   Inspect the existing screenshot and add browser geometry regressions.
@@ -54,6 +55,9 @@ its partial-batch handling is not complete.
   omni and reads note on/off plus CC 120/123.
 - [ ] **Filter the plugin picker for notes-only buses.** Most offered effects
   cannot act until a synth precedes them.
+- [ ] **Keep disabled MIDI rules labeled MIDI.** Turning MIDI off currently
+  labels its dormant rule L/R in Rules. Preserve its identity across audio-width
+  changes and re-enabling MIDI.
 - [ ] **Release notes before deleting their output transport.** Ordinary pending
   release retry is fixed, but removal currently destroys the output before
   another cycle can deliver its offs. This needs bridge lifetime/ordering work
