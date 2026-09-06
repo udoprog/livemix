@@ -11,11 +11,10 @@ backlog. Current batches (each agent works in its own worktree):
 - **channel_backend — priority 1:** implement bounded PipeWire MIDI output
   retirement: retain the old receivers while releasing notes and awaiting their
   buffer acknowledgement; expire after two seconds or cancel if receivers change.
-  Solo redesign is waiting for
-  clarification: the user now wants a
-  separate bus summing soloed signals, with normal internal processing retained
-  and normal external playback suppressed. Path-gating implementation is paused;
-  confirm mode replacement, monitor fallback and external MIDI behavior first.
+  Solo redesign will replace the old modes: use configured monitors, or the
+  ordinary outputs when no monitor is configured, for the separate solo mix.
+  Normal internal processing continues; other external audio stays quiet.
+  External MIDI behavior still awaits an answer. Path-gating work is retired.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
 - **channel_contract — priority 2:** investigate plugin-picker choices for
   notes-only buses before implementation.
@@ -36,9 +35,10 @@ its partial-batch handling is not complete.
 
 - [ ] **Replace path-gating solo with the requested separate solo mix.** Keep
   normal internal processing running, sum the selected signals for monitoring,
-  and suppress normal external playback while solo is active. Confirm mode
-  replacement, the listening destination when no monitor is configured, and
-  external MIDI behavior before implementation. Cover shared buses, plugin-only
+  and suppress normal external playback while solo is active. The user chose
+  replacement of the old modes and ordinary outputs as the listening fallback
+  when no monitor is configured. External MIDI behavior still needs an answer.
+  Cover shared buses, plugin-only
   feeds, tap-to-bus paths, recording, and MIDI-to-audio instruments with real
   processing-cycle tests. The older path-gating drafts are not the new design.
 - [ ] **Windows MIDI transport is missing.** Independent endpoints exist, but
