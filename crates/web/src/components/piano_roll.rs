@@ -6,6 +6,12 @@
 //! it was struck, and a browser test has to be able to name one. A single path
 //! hit-tested by arithmetic would be cheaper to paint and impossible to aim at
 //! or to assert about.
+//!
+//! **The velocity lane is the same notes drawn a second time**, as a stem each
+//! standing on the floor of a strip under the roll, and it is drawn only where
+//! the take has room for one. It is the only gesture of the roll a hand can see
+//! without holding a modifier first, which is why it is here rather than left to
+//! the colour a note is drawn in.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -139,6 +145,7 @@ pub(crate) struct PianoRollProps {
     pub(crate) low: u8,
     pub(crate) span: u8,
     pub(crate) nudge: Nudge,
+    pub(crate) lane: bool,
     pub(crate) press: Callback<(NoteKey, Grab, PointerEvent)>,
 }
 
@@ -150,6 +157,7 @@ impl PartialEq for PianoRollProps {
             || self.low != other.low
             || self.span != other.span
             || self.nudge != other.nudge
+            || self.lane != other.lane
             || self.press != other.press
         {
             return false;
@@ -221,17 +229,7 @@ impl Component for PianoRoll {
             .flat_map(|notes| notes.iter())
             .take(MAX_NOTES)
             .filter_map(|note| {
-                let key = note.key();
-                let picked = props.picked.contains(&key);
-
-                let drawn = match picked && !props.nudge.is_still() {
-                    true => props.nudge.applied(note),
-                    false => *note,
-                };
-
-                if drawn.note < props.low || drawn.note > high {
-                    return None;
-                }
+                let (key, picked, drawn) = shown(props, high, note)?;
 
                 let left = (drawn.at as f64 - props.offset as f64) / len * 100.0;
                 let width = (drawn.len as f64 / len * 100.0).max(0.4);
@@ -277,13 +275,74 @@ impl Component for PianoRoll {
                 })
             });
 
+        let stems = props
+            .notes
+            .iter()
+            .flat_map(|notes| notes.iter())
+            .take(MAX_NOTES)
+            .filter_map(|note| {
+                let (key, picked, drawn) = shown(props, high, note)?;
+
+                let left = (drawn.at as f64 - props.offset as f64) / len * 100.0;
+                let stem = f64::from(drawn.velocity) / f64::from(MAX_VELOCITY) * 100.0;
+
+                let press = press.clone();
+
+                let grab = Callback::from(move |e: PointerEvent| {
+                    if e.button() != 0 {
+                        return;
+                    }
+
+                    e.stop_propagation();
+                    press.emit((key, Grab::Velocity, e));
+                });
+
+                Some(html! {
+                    <span
+                        key={format!("{}-{}-{}", note.channel, note.note, note.at)}
+                        class={classes!("piano-stem", picked.then_some("picked"))}
+                        data-test="stem"
+                        data-velocity={drawn.velocity.to_string()}
+                        title={said(&drawn)}
+                        style={format!("left: {left:.4}%; height: {stem:.4}%")}
+                        onpointerdown={grab}
+                    />
+                })
+            });
+
         html! {
-            <span class="piano-roll" data-test="piano-roll">
-                {for rows}
-                {for notes}
-            </span>
+            <>
+                <span
+                    class={classes!("piano-roll", props.lane.then_some("piano-roll-lined"))}
+                    data-test="piano-roll"
+                >
+                    {for rows}
+                    {for notes}
+                </span>
+                if props.lane {
+                    <span class="piano-velocity" data-test="velocity-lane">
+                        {for stems}
+                    </span>
+                }
+            </>
         }
     }
+}
+
+/// **One note as the roll draws it**, which is the note itself until a drag is
+/// under way and it is picked. `None` where it falls outside the keyboard the
+/// lane is showing, so the roll and the velocity lane below it draw the same
+/// notes without asking twice.
+fn shown(props: &PianoRollProps, high: u8, note: &api::Note) -> Option<(NoteKey, bool, api::Note)> {
+    let key = note.key();
+    let picked = props.picked.contains(&key);
+
+    let drawn = match picked && !props.nudge.is_still() {
+        true => props.nudge.applied(note),
+        false => *note,
+    };
+
+    (drawn.note >= props.low && drawn.note <= high).then_some((key, picked, drawn))
 }
 
 /// **What of the keyboard a lane shows**, as the lowest note drawn and how many

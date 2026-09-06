@@ -46,6 +46,7 @@ impl Tracks {
         let recording = snippet.recording;
         let midi = self.is_midi(snippet);
         let pitch = self.pitch_of(track);
+        let velocity = self.lane_height(track.id) / stacked.max(1) as u32 >= VELOCITY_ROOM;
 
         let presses = self.take_presses(ctx, snippet_id);
 
@@ -86,7 +87,7 @@ impl Tracks {
                                     part.len as f64 / take * 100.0,
                                 )}
                             >
-                                {self.drawing(ctx, midi, snippet_id, at, part, pitch)}
+                                {self.drawing(ctx, midi, velocity, snippet_id, at, part, pitch)}
                             </span>
                         }
                     })}
@@ -108,11 +109,14 @@ impl Tracks {
     }
 
     /// **What one part of a take is drawn as**, which is the recording's signal
-    /// and nothing else: audio is a waveform, MIDI is a piano roll.
+    /// and nothing else: audio is a waveform, MIDI is a piano roll. `velocity`
+    /// says whether the take is drawn tall enough to carry a velocity lane under
+    /// that roll; see [`VELOCITY_ROOM`].
     fn drawing(
         &self,
         ctx: &Context<Self>,
         midi: bool,
+        velocity: bool,
         snippet_id: SnippetId,
         at: usize,
         part: &crate::state::Part,
@@ -130,6 +134,7 @@ impl Tracks {
                     low={pitch.low}
                     span={pitch.span}
                     {nudge}
+                    lane={velocity}
                     press={self.note_press(ctx, snippet_id, at)} />
             };
         }

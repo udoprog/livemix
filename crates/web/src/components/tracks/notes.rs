@@ -16,7 +16,8 @@ use super::*;
 
 use crate::components::{Grab, MAX_PITCH, MAX_VELOCITY, MIN_LEN, NoteKey, Nudge, Pitch};
 
-/// How many pixels of drag one step of velocity is worth.
+/// How many pixels of drag one step of velocity is worth, where the drag has no
+/// extent of its own to read it off. See [`velocity_steps`].
 const VELOCITY_PIXELS: f64 = 2.0;
 
 /// **How hard a drawn note is struck when the take has nothing to copy.** The
@@ -58,6 +59,7 @@ pub(crate) struct NoteDrag {
     from_y: f64,
     roll: RollBox,
     span: Option<(u64, u64)>,
+    lane: Option<f64>,
     nudge: Nudge,
 }
 
@@ -326,6 +328,7 @@ impl Tracks {
             from_y,
             roll,
             span: self.picked_span(snippet_id, part),
+            lane: velocity_lane(event),
             nudge: Nudge::default(),
         });
 
@@ -333,9 +336,21 @@ impl Tracks {
     }
 
     /// Where the roll the press landed in is drawn, in pixels down the lanes.
+    /// A press in the velocity lane is beside the roll rather than inside it,
+    /// so the part the two share is what finds it.
     fn roll_box(&self, snippet_id: SnippetId, event: &MouseEvent) -> Option<RollBox> {
         let target = event.target_dyn_into::<web_sys::Element>()?;
-        let roll = target.closest(".piano-roll").ok().flatten()?;
+
+        let roll = match target.closest(".piano-roll").ok().flatten() {
+            Some(roll) => roll,
+            None => target
+                .closest(".tracks-part")
+                .ok()
+                .flatten()?
+                .query_selector(".piano-roll")
+                .ok()
+                .flatten()?,
+        };
 
         self.roll_box_of(snippet_id, &roll)
     }
@@ -395,7 +410,7 @@ impl Tracks {
                 at: 0,
                 pitch: 0,
                 len: 0,
-                velocity: ((drag.from_y - y) / VELOCITY_PIXELS).round() as i32,
+                velocity: velocity_steps(drag.from_y - y, drag.lane),
             },
         };
 
@@ -904,6 +919,30 @@ fn held_in(e: &WheelEvent) -> Option<f64> {
     Some(((f64::from(e.client_y()) - rect.top()) / height).clamp(0.0, 1.0))
 }
 
+/// **What a drag upwards is worth in velocity.** A drag that began on a stem in
+/// the velocity lane reads its whole range off the lane's own height, so the top
+/// of the strip is the hardest a note is struck however short the strip is
+/// drawn and a stem follows the pointer. A drag on the note itself has no
+/// extent to read, and moves one step every [`VELOCITY_PIXELS`], which is the
+/// fine way at the cost of having to know it is there.
+pub(crate) fn velocity_steps(up: f64, lane: Option<f64>) -> i32 {
+    let per = match lane {
+        Some(height) if height > 0.0 => height / f64::from(MAX_VELOCITY),
+        _ => VELOCITY_PIXELS,
+    };
+
+    (up / per).round() as i32
+}
+
+/// How tall the velocity lane a press landed in is drawn, if it landed in one.
+fn velocity_lane(event: &MouseEvent) -> Option<f64> {
+    let target = event.target_dyn_into::<web_sys::Element>()?;
+    let lane = target.closest(".piano-velocity").ok().flatten()?;
+
+    let height = lane.get_bounding_client_rect().height();
+    (height > 0.0).then_some(height)
+}
+
 /// Which part of a take `element` is inside.
 fn part_of(element: &web_sys::Element) -> Option<usize> {
     let part = element.closest(".tracks-part").ok().flatten()?;
@@ -921,4 +960,54 @@ fn part_of(element: &web_sys::Element) -> Option<usize> {
 fn snippet_of(element: &web_sys::Element) -> Option<SnippetId> {
     let take = element.closest(".tracks-take").ok().flatten()?;
     take.get_attribute("data-snippet")?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::components::MAX_VELOCITY;
+
+    use super::{VELOCITY_PIXELS, velocity_steps};
+
+    /// **The velocity lane's whole range is inside the lane.** However short the
+    /// strip is drawn, a drag from its floor to its ceiling is a note going from
+    /// silent to as hard as it is struck - otherwise a stem does not follow the
+    /// pointer and the lane reads as broken.
+    #[test]
+    fn a_stem_drag_reaches_the_whole_range_inside_the_lane() {
+        for height in [16.0, 30.0, 48.0, 120.0] {
+            let up = velocity_steps(height, Some(height));
+
+            assert!(
+                up >= i32::from(MAX_VELOCITY),
+                "a drag up the whole of a {height}px lane was worth {up} of \
+                 {MAX_VELOCITY}"
+            );
+
+            assert_eq!(
+                velocity_steps(0.0, Some(height)),
+                0,
+                "a press that has not moved"
+            );
+            assert_eq!(velocity_steps(-height, Some(height)), -up, "and back down");
+        }
+    }
+
+    /// **A drag on the note itself is the fine one**, because it has no strip to
+    /// read a range off and would otherwise be as coarse as the shortest lane.
+    #[test]
+    fn a_drag_on_the_note_moves_a_step_every_few_pixels() {
+        assert_eq!(velocity_steps(VELOCITY_PIXELS, None), 1);
+        assert_eq!(velocity_steps(VELOCITY_PIXELS * 10.0, None), 10);
+
+        assert!(
+            velocity_steps(30.0, None) < velocity_steps(30.0, Some(30.0)),
+            "a drag on a note is finer than the same drag on its stem"
+        );
+
+        assert_eq!(
+            velocity_steps(10.0, Some(0.0)),
+            velocity_steps(10.0, None),
+            "a lane that has not been laid out yet is not a divide by nothing"
+        );
+    }
 }

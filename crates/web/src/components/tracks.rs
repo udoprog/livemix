@@ -69,6 +69,14 @@ const LANE_HEIGHT: u32 = 108;
 /// The shortest a lane may be dragged.
 const MIN_LANE_HEIGHT: u32 = 48;
 
+/// **How tall a MIDI take has to be drawn before it carries a velocity lane.**
+/// The strip takes its room from the roll above it, and a take shorter than this
+/// has too few rows left to say anything about pitch - at which point the
+/// colour a note is drawn in is the better reading of the two. A lane is
+/// stacked as well as resized, so this is measured on the take rather than on
+/// the lane.
+const VELOCITY_ROOM: u32 = 72;
+
 /// The tallest, so a slip cannot leave one lane filling the window with the rest
 /// somewhere below the fold.
 const MAX_LANE_HEIGHT: u32 = 480;
@@ -225,13 +233,14 @@ pub(crate) enum Landing {
     Note,
 }
 
-/// **What the roll's gestures are, in the order somebody would try them.**
-/// Every one of them is held under `alt` or is a double-click, so a hand that
-/// tries neither meets none of them; the lane's own menu is where they are
-/// said, beside the press that gives the range of notes back.
-const NOTE_GESTURES: [&str; 5] = [
+/// **What the roll's gestures are, in the order somebody would try them.** All
+/// but the velocity lane's stems are held under `alt` or are a double-click, so
+/// a hand that tries neither meets only the one; the lane's own menu is where
+/// they are said, beside the press that gives the range of notes back.
+const NOTE_GESTURES: [&str; 6] = [
     "tracks-notes-gesture-draw",
     "tracks-notes-gesture-pick",
+    "tracks-notes-gesture-lane",
     "tracks-notes-gesture-velocity",
     "tracks-notes-gesture-zoom",
     "tracks-notes-gesture-pan",

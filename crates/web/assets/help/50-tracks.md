@@ -76,6 +76,12 @@ starts to where it ends, and its colour says how hard it was struck. Resting
 on a note says the same in words - `C4 96` - rather than in a sentence, so it
 reads the same in every language.
 
+Under the roll, where the take is drawn tall enough for one, is the **velocity
+lane**: a strip carrying a stem for each note, standing as tall as the note was
+struck hard. It is the one part of the roll you can work with the pointer
+alone, and a short take leaves it out rather than squeezing the roll, since the
+note's own colour says the same thing.
+
 A lane does not show the whole keyboard. It shows the range its notes need,
 with a semitone of room either side, so a take reads correctly the moment it
 is drawn; a lane with nothing on it yet shows two octaves either side of
@@ -103,18 +109,22 @@ takes.
   step of the grid long and struck as hard as the take's last note was, so
   drawing into a part matches what is already there. A take with nothing in
   it lends the middle of the range.
-- **Velocity.** Hold Alt and drag a note up or down to play it harder or
-  softer. **Louder** and **softer**, on the lane's menu, move the picked
-  notes a step at a time instead.
+- **Velocity.** Drag a note's stem in the velocity lane below the roll: the
+  floor of the strip is a note barely touched and the ceiling is one struck as
+  hard as it goes, so the whole range is inside the strip however short it is
+  drawn. Dragging a stem moves everything picked by the same amount, which
+  keeps the shape of what was played. Holding Alt and dragging the note itself
+  does the same thing far more finely, and **Louder** and **softer**, on the
+  lane's menu, move the picked notes a step at a time.
 - **Delete.** Delete or Backspace takes the picked notes out of the take.
 - **Pick many.** Holding Alt and dragging across the empty roll picks every
   note the sweep covers; **Select all** on the lane's menu picks every note
   in the take.
 
-Everything on that list except the plain press is a gesture under Alt or a
-double-click, which is why none of it is visible on the roll itself. The
-lane's own menu says what can be done with the notes of the take it belongs
-to, including the fit and the velocity steps above.
+Everything on that list except the plain press and the velocity lane is a
+gesture under Alt or a double-click, which is why so little of it is visible on
+the roll itself. The lane's own menu says what can be done with the notes of
+the take it belongs to, including the fit and the velocity steps above.
 
 ## Crossfades
 

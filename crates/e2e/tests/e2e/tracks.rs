@@ -1494,6 +1494,10 @@ const PICKED_NOTE: &str = "[data-test='note'].picked";
 
 /// The presses a MIDI take's own menu carries, which are the routes to what the
 /// pointer gestures also reach.
+const STEM: &str = "[data-test='stem']";
+const PICKED_STEM: &str = "[data-test='stem'].picked";
+const VELOCITY_LANE: &str = "[data-test='velocity-lane']";
+
 const NOTES_ALL: &str = "[data-test='notes-all']";
 const NOTES_LOUDER: &str = "[data-test='notes-louder']";
 const LANE_FIT_NOTES: &str = "[data-test='lane-menu-fit-notes']";
@@ -1502,7 +1506,7 @@ const LANE_FIT_NOTES: &str = "[data-test='lane-menu-fit-notes']";
 /// place any of it is written down. The count is the list's own length: a
 /// gesture added without a line here is a gesture nothing on screen mentions.
 const LANE_GESTURE: &str = "[data-test='lane-gesture']";
-const LANE_GESTURES: usize = 5;
+const LANE_GESTURES: usize = 6;
 
 /// The toggle that says whether an edit lands on something or where it was
 /// let go, which is the transport bar's and covers takes and notes alike.
@@ -1833,6 +1837,135 @@ pub async fn velocity_is_carried_on_the_note_and_raised_from_the_menu(
             },
         )
         .await?;
+
+    Ok(())
+}
+
+/// **The velocity lane draws a stem per note and a drag on one sets how hard
+/// the note is struck.** It is the one gesture over the roll a hand meets
+/// without holding a modifier, so it is the one worth driving end to end:
+/// picking, dragging the whole selection by the same amount, leaving the notes
+/// nobody picked alone, and one step back.
+#[tracing::instrument(skip_all)]
+pub async fn a_stem_in_the_velocity_lane_says_how_hard_a_note_is_struck(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    driver.wait_count(VELOCITY_LANE, 1).await?;
+    driver.wait_count(STEM, SEEDED_NOTES).await?;
+
+    let velocities = async || -> Result<Vec<u32>> {
+        Ok(driver
+            .find_all_attrs(NOTE, "data-velocity")
+            .await?
+            .iter()
+            .filter_map(|said| said.parse::<u32>().ok())
+            .collect())
+    };
+
+    let was = velocities().await?;
+    ensure!(was.len() == SEEDED_NOTES, "the roll drew {was:?}");
+
+    let stems = driver.find_all(By::Css(STEM)).await?;
+
+    ensure!(
+        stems.first().context("no stems")?.rect().await?.height
+            < stems.last().context("no stems")?.rect().await?.height,
+        "a harder note does not stand taller than a softer one: {was:?}"
+    );
+
+    let notes = driver.find_all(By::Css(NOTE)).await?;
+    notes.first().context("no notes")?.click().await?;
+    driver.drop_held().await?;
+
+    driver
+        .find_all(By::Css(NOTE))
+        .await?
+        .get(1)
+        .context("the roll drew only one note")?
+        .extend_click()
+        .await?;
+
+    driver.drop_held().await?;
+    driver.wait_count(PICKED_STEM, 2).await?;
+
+    let pitched = pitches(driver).await?;
+
+    driver
+        .find_all(By::Css(STEM))
+        .await?
+        .first()
+        .context("no stem to take hold of")?
+        .drag_by(0, -8)
+        .await?;
+
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the two picked notes to be struck harder", async || {
+            let now = velocities().await?;
+
+            Ok(now.len() == was.len() && now.iter().zip(&was).take(2).all(|(now, was)| now > was))
+        })
+        .await?;
+
+    let now = velocities().await?;
+
+    ensure!(
+        now.iter().zip(&was).skip(2).all(|(now, was)| now == was),
+        "a stem drag moved the notes nobody picked: {now:?} against {was:?}"
+    );
+
+    ensure!(
+        now[0] - was[0] == now[1] - was[1],
+        "a stem drag did not move the selection by the same amount: {now:?} \
+         against {was:?}"
+    );
+
+    ensure!(
+        pitches(driver).await? == pitched,
+        "a stem drag moved a note in pitch as well"
+    );
+
+    driver.snapshot("tracks-velocity-lane").await?;
+
+    driver.find_one_by(UNDO).await?.click().await?;
+
+    driver
+        .wait_until(
+            "one step back to strike the notes as they were played",
+            async || Ok(velocities().await? == was),
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// **A take with no room for a velocity lane does not draw one**, because the
+/// strip takes its room from the roll and a short take has none to give. The
+/// lane's grip is what makes it short.
+#[tracing::instrument(skip_all)]
+pub async fn a_short_take_leaves_the_velocity_lane_out(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    driver.wait_count(VELOCITY_LANE, 1).await?;
+
+    driver
+        .find_one_by("[data-test='lane-grip']")
+        .await?
+        .drag_by(0, -50)
+        .await?;
+
+    driver.drop_held().await?;
+
+    driver.wait_count(VELOCITY_LANE, 0).await?;
+    driver.wait_count(ROLL, 1).await?;
+    driver.wait_count(NOTE, SEEDED_NOTES).await?;
 
     Ok(())
 }

@@ -378,6 +378,8 @@ e2e::harness! {
         a_note_is_dragged_in_pitch_and_the_step_comes_back,
         a_notes_tail_is_dragged_to_lengthen_it,
         velocity_is_carried_on_the_note_and_raised_from_the_menu,
+        a_stem_in_the_velocity_lane_says_how_hard_a_note_is_struck,
+        a_short_take_leaves_the_velocity_lane_out,
         alt_and_a_drag_on_a_note_is_its_velocity,
         an_alt_sweep_picks_the_notes_it_covers,
         alt_and_shift_pan_the_keyboard,
