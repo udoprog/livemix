@@ -1351,6 +1351,7 @@ impl Processor {
         let Processor {
             inputs,
             outputs,
+            buses,
             midi_panic,
             midi_pending,
             solo,
@@ -1388,6 +1389,19 @@ impl Processor {
                 for direct in input.outputs.iter_mut() {
                     direct.notes.forget();
                 }
+            }
+
+            for bus in buses.iter_mut() {
+                for link in bus.inputs.iter_mut() {
+                    link.notes.forget();
+                }
+
+                for notes in bus.notes.iter_mut() {
+                    notes.forget();
+                }
+
+                bus.sounding = false;
+                bus.holding = false;
             }
         }
 

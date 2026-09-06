@@ -5091,6 +5091,46 @@ fn a_panic_leaves_nothing_for_a_later_mute_to_finish() {
     );
 }
 
+/// **A panic leaves a bus nothing to finish either** - not on the link that
+/// merged the note, and not on the destination it was sent to. The panic has
+/// already said stop on every channel, so a tracker that goes on believing
+/// otherwise makes a later mute or unroute say it a second time.
+#[test]
+fn a_panic_leaves_a_bus_nothing_to_finish() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+
+    rig.transport.feed_events(0, 0, &[]);
+    rig.mixer.arm_midi_panic();
+    rig.cycle().expect("cycle");
+
+    rig.set_mute(Target::Bus(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "the destination re-finished a note the panic had already stopped"
+    );
+
+    rig.set_mute(Target::Bus(0), 1.0, false);
+    rig.unroute(0, 0);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "the link re-finished a note the panic had already stopped"
+    );
+}
+
 /// **A sequence matches by existing, and audio still has to agree on a rate.**
 #[test]
 fn a_sequence_has_no_rate_to_disagree_about() {
