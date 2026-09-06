@@ -178,16 +178,77 @@ measures it.
 
 ### The look
 
-**From the visual review of 2026-09-05**, which ran the suite with `E2E_SHOTS`
-and traced every claim back to the rule that produced it. It used `fable`
-subagents to read the frames; later runs do not - see the standing task. **The 108 screenshots are at
-`/home/me/.claude/jobs/febefd45/tmp/shots/`** and are worth opening before
-picking any item up - each item below names the frame that shows it.
+**From the visual reviews of 2026-09-05 and 2026-09-06**, both of which ran the
+suite with `E2E_SHOTS` and traced every claim back to the rule that produced it.
+The first used `fable` subagents to read the frames; later runs do not - see the
+standing task. **Three screenshot sets, all under
+`/home/me/.claude/jobs/febefd45/tmp/`**: `shots/` (108, 2026-09-05),
+`shots2/` (168, light) and `shots-dark/` (169, the first dark capture there has
+ever been). Open the frame an item names before picking it up.
 
 **The standard is the user's, given 2026-09-05**: *a modern and subtle look and
 feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
+
+- [ ] **A knob's face no longer fades behind its range ring, and a browser test
+  is red saying so.** **A regression from `ce800191`, landed 2026-09-06.** That
+  commit anchored the rotary fill at the detent and in doing so deleted
+  `opacity: calc(0.45 + (var(--rotary-level, 0) * 0.55))` from
+  `.rotary-dial::before`. **Nothing replaced it and no dedicated fade exists** -
+  `--rotary-level` is now set nowhere in the tree, and `_range_strip.scss` has
+  no rule that dims the dial. `midi::a_knobs_range_is_edited_on_a_ring_around_it`
+  reads that exact opacity and fails with *the knob's face is not fading at all
+  (1)*, in both a light and a dark run. Two reviewers independently read
+  `midi-range-editing.png` and `midi-range-strip.png` as showing no range at
+  all, so **this is a visual regression and not only a test's incidental
+  assumption**. The lead's sweep excluded `e2e` and did not see it. The fix
+  wants a fade scoped to the range-editing state rather than the old
+  always-on level opacity, which is what the detent work was right to remove.
+
+- [ ] **A knob's unfilled travel is invisible in light and visible in dark.**
+  `.rotary-dial::before` paints the cap `$raised-high-color` at 68% straight
+  over a track of `$sunken-deep-color` at 69%, with nothing between them. In
+  `@mixin light` those two tokens are `#dbe1ea` and `#dae0e9` - **one unit per
+  channel, a measured contrast of 1.009** - so the ring's extent is not drawn at
+  all and only the filled arc shows; in dark they are `#4b4d50` against
+  `#17181b` at 3.0 and it reads. This is *two greys three percent apart* at its
+  limit. A full pairwise sweep of both token tables found no other pair under
+  1.03 that also lands on one element. `detent-knob-above-zero.png` in both
+  sets.
+
+- [ ] **The bipolar fill anchored at the detent did not reach the third
+  control.** `ce800191` fixed `<slider>` and `.rotary`; it did not reach
+  `<input type="range">`. `config::trim_control` renders the strip's **Input
+  trim** as a raw `input.form-range-input` over `gain::TRIM_MIN` `-240` to
+  `TRIM_MAX` `+240` - dead bipolar, unity at 0 - so at **0.0 dB the track is
+  half filled** in `$primary-color`, through `::-moz-range-progress` on Firefox
+  and `accent-color` on WebKit. `strip-menu.png` shows the same trim drawn
+  correctly as a `.rotary` with no fill at unity, **so one value is drawn two
+  ways in two windows**. `settings::db_range` is the other user of that element
+  and is unipolar, where fill-from-left is right - this is not a blanket problem
+  with the element.
+
+- [ ] **A silent channel wears a green plate while the meter beside it
+  deliberately wears nothing.** `meter::peak_band` returns `"under"` for
+  anything below headroom, `-inf` included, and `.strip-cell > column >
+  readout.under` is `@include block-variant($success-color)`. Measured
+  `(191,214,190)` on all six strips in `desk-in-daylight.png`. **`aa617a37`
+  already made the meter say nothing at silence**; the readout under it still
+  says green, so two drawings of one fact sit side by side on every strip and
+  disagree - and the green is on the strip that is doing nothing, which is
+  *saturated colour is a signal* read backwards.
+
+- [ ] **Pre-fader against post-fader is drawn at three strengths by two
+  different mechanisms.** Separate from the parked red-green-hue item, which is
+  about the hue: this is about the strength, and one class carries it.
+  `chain-slot.pre-fader` is `theme.alpha($danger-color, 8%)` and hovers to 18%;
+  `.chain.adding chain-drop.pre-fader` is `alpha(..., 25%)` hovering to 50%;
+  `.matrix .matrix-cell > chain-slot.pre-fader` is
+  `theme.wash($danger-color, 22%, $background-color)`. `alpha()` is a
+  translucent film and `wash()` an opaque mix, so the same class is roughly 8%
+  on a strip and 22% in a matrix cell, by two different means, for one signal.
+
 
 - [ ] **The plugin chain needs a floor.** Answered by the user 2026-09-06: a
   short panel should keep the rail and let the strip scroll, rather than the
@@ -284,6 +345,37 @@ where meaning lives; one idea is drawn one way in both places it appears.
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
+
+- **Six things the 2026-09-06 visual review saw and did not trace.** Each needs
+  somebody to find the rule before it is work. **About a third of these turn out
+  to be nothing** - see the `lit()` non-finding under *Not a work item*, which
+  two readers were confident about and which measurement killed.
+
+  - **The accent's share of a resting desk.** Every reader led with the amount
+    of `$primary` magenta, unprompted. What is checkable is narrow and was not
+    finished: the six view-bar toggles and the Settings *On* column are all at
+    factory defaults, so the loudest colour on an untouched desk marks nothing
+    that departs from a default. Start from `@mixin lit`, its eight call sites,
+    and `.btn[aria-pressed='true']`. **This is where the reviewer stopped.**
+  - **`block-variant`'s off state inverts between themes.** `sink()` mixes
+    toward `--toward-back`, which is black in dark and white in light, so a
+    resting `M` is a dark tint in dark and a *pastel* in light - measured
+    `(209,158,158)` for `M` and `(143,140,80)` for `S` in
+    `desk-in-daylight.png`. Whether a pastel reads as "on" wants a second
+    measurement.
+  - **The piano-roll keyboard may be drawn inverted** relative to
+    `keyboard-two-octaves.png`, dark keys where white keys should be. One
+    reader, confident, unverified. **If real it is the largest item here; if it
+    is the theme it is nothing.**
+  - **The expander's `∞` on the Ratio row, reported clipped by the panel edge**
+    in `expander-gate.png` / `expander-ratio.png`. Concrete and quick to check.
+    Rule out the 320px dock first.
+  - **`plugin-value-field-invalid.png` reported as looking *less* alarming than
+    the valid frame.** `_input.scss` has `@include ring($danger-color)` and a
+    `.form-mistake-bubble`; whether either lands on that element is unchecked.
+  - Two repeats with no tracing: three drawings of "remove", and drop-target
+    dashing that wraps the title bar in one frame and the whole window in
+    another.
 
 - **The class audit's dead-rule half can be kept green by prose.** Found
   2026-09-06 while dropping `$text-note`. **`.cycle` has no writer**: nothing
@@ -569,7 +661,28 @@ because it is what makes the range computable next time:
 | review | last run against |
 |---|---|
 | adversarial | `ba9cdead`, 2026-09-05 |
-| visual | `ba9cdead`, 2026-09-05 |
+| visual | `ca3e6bdc`, 2026-09-06 |
+
+**Where the 2026-09-06 visual pass stopped**, so the next one starts from its
+edges rather than from the top:
+
+- **The dark set is captured and essentially unexamined** - 169 frames in
+  `shots-dark/`, the first dark capture there has ever been, and only the knob
+  comparison used it. **This is the biggest gap and the best place to start**,
+  because it is new evidence nobody has read. Until this pass, every frame any
+  review had ever worked from was the light desk: `driver::forced_dark` sets no
+  preference unless `E2E_THEME` is set, and the code says so itself.
+- Traced in full: both theme token tables, checked pairwise **for
+  co-occurrence rather than mere existence**; `_rotary.scss`; `_slider.scss` and
+  the `input[type=range]` path; the peak-readout chain; the pre/post recipes;
+  `mix::toggles_row`; `_mixins.scss`.
+- Opened directly by the reviewer: four frames of 168. The rest it knew only
+  through batch reports.
+- **Not reached at all**: the tracks and piano-roll area, the plots and
+  analysers, the manual, and the settings pages - impressions only, zero
+  tracing. Nor the `$text-base` container question, nor any challenge to the
+  five parts of *one idea, drawn twice* that were deliberately left, which
+  therefore stand as written.
 
 ### An adversarial review of what has landed and not been pushed
 
@@ -824,6 +937,15 @@ work under it means anything.
   repository can take it - it wants two machines and an hour.
 
 ## Not a work item
+
+- **`lit()` is one treatment, and the frame that looks like two is a trap.**
+  Recorded 2026-09-06 because it is what the tracing rule is for. Two readers
+  independently saw `All` in the mixer view bar as a dark slate lit state beside
+  the magenta eye-toggles - *one idea drawn twice, right next to itself*.
+  Sampling the pixels: `All`, `In` and `Toolbar` are all `(176,81,149)`, which
+  is exactly `@mixin lit`'s `lift($primary, 20%)` on `#dc65ba`, and
+  `mix::toggles_row` renders both runs through one `<Toggle class="toggle-bar">`.
+  **There is no defect.** Do not spend a day on it again.
 
 - **`set_window_size` cannot narrow a centre pane below about 464px.** The page
   has a minimum width and scrolls itself rather than reflowing, so shrinking the
