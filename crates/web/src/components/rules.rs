@@ -10,8 +10,9 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::midi_devices;
-use crate::components::{Channel, Inspector, Note, SampleSource, Toggle};
+use crate::components::{
+    Channel, FilterBar, Inspector, SampleSource, Toggle, chip, midi_devices, nodes,
+};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
@@ -33,6 +34,7 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
     Filter(RuleTarget),
+    ClearFilter,
     AddCondition(RuleId, String, String),
     Changed,
     Edit(RuleId, String),
@@ -106,6 +108,11 @@ impl Component for Rules {
                 };
 
                 self.open_windows.show(WindowKind::Rules(filter));
+
+                false
+            }
+            Msg::ClearFilter => {
+                self.open_windows.show(WindowKind::Rules(RulesFilter::All));
 
                 false
             }
@@ -206,11 +213,7 @@ impl Component for Rules {
         let only = match filter {
             RulesFilter::Link(id) => match graph_links.get(&id) {
                 Some(_) => Some(BTreeSet::from([id])),
-                None => {
-                    return html! {
-                        <p class="config-empty">{self.l10n.text("rules-no-port")}</p>
-                    };
-                }
+                None => Some(BTreeSet::new()),
             },
             RulesFilter::Device(node) => Some(self.catching(node, &graph_links)),
             RulesFilter::All | RulesFilter::Port(_) => None,
@@ -276,25 +279,76 @@ impl Component for Rules {
             })
             .collect::<Vec<_>>();
 
-        if sections.is_empty() {
-            return html! {
-                <p class="config-empty">{self.l10n.text("rules-no-port")}</p>
-            };
-        }
+        let nothing = match only.is_some() {
+            true => "rules-narrowed-none",
+            false => "rules-no-port",
+        };
 
         html! {
             <column class="rules-page">
-                <Note
-                    text={self.l10n.text("rules-hint")}
-                    detail={self.l10n.text("rules-hint-detail")}
-                />
-                {for sections}
+                {self.filter_bar(ctx)}
+                if sections.is_empty() {
+                    <p class="config-empty">{self.l10n.text(nothing)}</p>
+                } else {
+                    {for sections}
+                }
             </column>
         }
     }
 }
 
 impl Rules {
+    /// **What the window is narrowed to, and the one press that gives it back**,
+    /// in the bar the routing window and the mixer narrow behind.
+    fn filter_bar(&self, ctx: &Context<Self>) -> Option<Html> {
+        let (label, name, style) = self.narrowed(ctx)?;
+
+        let onclear = ctx.link().callback(|()| Msg::ClearFilter);
+
+        Some(html! {
+            <FilterBar
+                label={self.l10n.text(label)}
+                class="filter-bar"
+                test="rules-showing-bar"
+                label_test="rules-showing-text"
+                clear_test="rules-showing-clear"
+                {onclear}
+            >
+                {chip(name, style, "rules-showing-chip")}
+            </FilterBar>
+        })
+    }
+
+    /// What the window is narrowed *to*: how the narrowing reads, what the thing
+    /// is called, and the colour it is drawn in everywhere else.
+    fn narrowed(&self, ctx: &Context<Self>) -> Option<(&'static str, String, Style)> {
+        let port_chip = |key, id| {
+            let ports = self.global.ports().borrow();
+            let port = ports.get(&id)?;
+            Some((key, port.name.clone(), port.style))
+        };
+
+        match ctx.props().filter {
+            RulesFilter::All => None,
+            RulesFilter::Port(id) => port_chip("rules-showing-port", id),
+            RulesFilter::Link(id) => {
+                let port = self.global.graph_links().borrow().get(&id)?.port;
+                port_chip("rules-showing-link", port)
+            }
+            RulesFilter::Device(id) => {
+                let nodes = self.global.graph_nodes().borrow();
+                let node = nodes.get(&id)?;
+                let published = node.name().unwrap_or_default();
+
+                Some((
+                    "rules-showing-device",
+                    nodes::label(&self.global, published, &node.label()),
+                    Style::EMPTY,
+                ))
+            }
+        }
+    }
+
     /// What a link's rule is *now*: the draft where one is being typed and
     /// parses, and what the link says otherwise.
     fn current_rule(&self, id: RuleId) -> Option<Rule> {
@@ -409,29 +463,30 @@ impl Rules {
                             {self.l10n.text("rules-channel-absent")}
                         </span>
                     }
-
-                    if only.is_none() && present {
-                        <midi_devices::AddDevice
-                            port={port}
-                            channel={channel}
-                            rules={claimed.clone()}
-                            test="rule-hardware"
-                        />
-                        <button
-                            class="btn btn-primary"
-                            title={self.l10n.text("rules-add-hint")}
-                            data-test="rule-add"
-                            onclick={onadd}
-                        >
-                            <icon name="plus" />
-                            <span>{self.l10n.text("rules-add")}</span>
-                        </button>
-                    }
                 </row>
                 if rows.is_empty() && present {
                     <span class="form-hint">{self.l10n.text("rules-none")}</span>
                 } else {
                     {for rows}
+                }
+                if only.is_none() && present {
+                    <row class="gap-sm">
+                        <button
+                            type="button"
+                            class="rules-ghost fill"
+                            title={self.l10n.text("rules-add-hint")}
+                            data-test="rule-add"
+                            onclick={onadd}
+                        >
+                            <icon name="plus" />
+                        </button>
+                        <midi_devices::AddDevice
+                            port={port}
+                            channel={channel}
+                            rules={claimed}
+                            test="rule-hardware"
+                        />
+                    </row>
                 }
             </column>
         }
@@ -477,13 +532,14 @@ impl Rules {
 
             html! {
                 <Toggle
-                    class={classes!("btn", on.then_some("btn-primary"))}
+                    class="toggle-bar"
                     title={self.l10n.text("rules-enabled-hint")}
                     test="rule-enabled"
+                    active={on}
                     pressed={on}
                     onclick={onenabled}
                 >
-                    <icon name="bolt" />
+                    <icon name="bolt" class="toggle-glyph" aria-hidden="true" />
                 </Toggle>
             }
         };
@@ -596,7 +652,7 @@ impl Rules {
                 .callback(move |(key, value)| Msg::AddCondition(id, key, value));
 
             html! {
-                <Inspector only={Rc::new(found)} opened={true} {on_add} />
+                <Inspector only={Rc::new(found)} {on_add} />
             }
         });
 

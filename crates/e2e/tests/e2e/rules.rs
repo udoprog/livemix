@@ -26,6 +26,12 @@ const RULE_ADD: &str = "[data-test='rule-add']";
 const RULE_INPUT: &str = "[data-test='rule-input']";
 const RULE_REAPPLY: &str = "[data-test='rule-reapply']";
 const RULE_REMOVE: &str = "[data-test='rule-remove']";
+const RULE_NO_MATCHES: &str = "[data-test='rule-no-matches']";
+
+/// One device in the tree of what a rule reaches, and the press that folds it
+/// open. The tree stands inside a window that is mostly rules, so it arrives
+/// folded and says so on the press.
+const INSPECTOR_ROW: &str = ".rules-matches [data-test='inspector-open']";
 
 /// The device run on the source axis of the routing matrix, and the row of its
 /// line menu that opens the rules reaching that device.
@@ -33,8 +39,10 @@ const FROM_DEVICE_MENU: &str = "[data-test='routing-line'][data-axis='from'][dat
      [data-test='routing-line-menu']";
 const LINE_RULES: &str = "[data-test='routing-line-rules']";
 
-/// The rules window narrowed to one device.
+/// The rules window narrowed to one device, and the bar that says so.
 const RULES_WINDOW_DEVICE: &str = "[data-window^='rules:device:']";
+const RULES_SHOWING_BAR: &str = "[data-test='rules-showing-bar']";
+const RULES_SHOWING_CLEAR: &str = "[data-test='rules-showing-clear']";
 
 /// Where a request that was refused would be reported: the toolbar grows a
 /// warning beside the connection reading. Nothing else on the page says a press
@@ -122,12 +130,41 @@ pub async fn filtering_narrows_the_list_to_one_port(
     driver.open_window("toolbar-rules").await?;
     driver.wait_count(RULES_WINDOW_ALL, 1).await?;
     driver.wait_count(RULES_FILTER, 4).await?;
+    driver.wait_count(RULES_SHOWING_BAR, 0).await?;
+    driver.snapshot("rules-window").await?;
 
     driver.press_nth(RULES_FILTER, 0).await?;
     driver.wait_count(RULES_FILTER, 2).await?;
+    driver.wait_count(RULES_SHOWING_BAR, 1).await?;
 
     driver.press_nth(RULE_ADD, 0).await?;
     driver.wait_count(RULE_INPUT, 1).await?;
+    driver.snapshot("rules-window-filtered").await?;
+
+    let input = driver.find_one_by(RULE_INPUT).await?;
+    input.click().await?;
+    input.clear().await?;
+    input.send_keys("true\n").await?;
+
+    driver.wait_count(RULE_NO_MATCHES, 0).await?;
+
+    let rows = driver.find_all(By::Css(INSPECTOR_ROW)).await?;
+
+    ensure!(
+        !rows.is_empty(),
+        "the rule reaches nothing, so there is no tree to have folded"
+    );
+
+    for row in &rows {
+        ensure!(
+            row.attr("aria-expanded").await? == "false",
+            "a row of the tree arrived open, of the {} it drew",
+            rows.len()
+        );
+    }
+
+    driver.snapshot("rules-window-matches").await?;
+
     Ok(())
 }
 
@@ -154,9 +191,15 @@ pub async fn a_device_narrows_the_window_and_stays_narrowed(
     driver.press_nth(LINE_RULES, 0).await?;
 
     driver.wait_count(RULES_WINDOW_DEVICE, 1).await?;
+    driver.wait_count(RULES_SHOWING_BAR, 1).await?;
+    driver.snapshot("rules-window-device").await?;
 
     driver.reload().await?;
     driver.wait_count(RULES_WINDOW_DEVICE, 1).await?;
+
+    driver.press_nth(RULES_SHOWING_CLEAR, 0).await?;
+    driver.wait_count(RULES_WINDOW_ALL, 1).await?;
+    driver.wait_count(RULES_SHOWING_BAR, 0).await?;
 
     Ok(())
 }

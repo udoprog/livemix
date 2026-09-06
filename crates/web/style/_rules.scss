@@ -41,6 +41,14 @@
     color: $hint-color;
 }
 
+.add-device,
+.rules-ghost {
+    @include ghost-add;
+
+    padding: $padding-sm $padding-lg;
+    border-radius: $border-radius-sm;
+}
+
 .rules-rule {
     gap: $padding-sm;
     padding: $padding 0;

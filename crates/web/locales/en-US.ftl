@@ -1789,13 +1789,11 @@ graph-inspect = What this device publishes, and a rule that names it
 
 ## Link rules (rules.rs)
 
-rules-hint = A link says what to connect to as a rule over what a port and its node publish.
-rules-hint-detail = So it goes on meaning the same thing after a device is unplugged and plugged back in. What each rule matches right now is listed under it.
-rules-add = Add rule
 rules-add-hint = Add a rule to this channel. It starts matching nothing until you write one.
 rules-none = Nothing is wired to this channel.
 rules-channel-absent = Not on the port right now. These rules are kept for when it comes back.
 rules-no-port = This port is gone. Pick another from a links window.
+rules-narrowed-none = No rules match this. Clear the filter above to see them all.
 rules-empty = Write a rule, for example: node.name = "Scarlett 2i2" and port.name ~ "^capture_"
 rules-enabled-hint = Whether this rule is wired. Turned off, the rule is kept but nothing is connected.
 rules-disabled = Turned off, so nothing here is connected.
@@ -1807,6 +1805,9 @@ rules-matches-none = Nothing in the graph matches this right now.
 rules-direction-input = Input: wired from graph outputs
 rules-direction-output = Output: wired to graph inputs
 rules-filter-port = Show only this port's rules
+rules-showing-port = Rules on
+rules-showing-device = Rules reaching
+rules-showing-link = One rule on
 
 ## Graph inspector (inspector.rs)
 

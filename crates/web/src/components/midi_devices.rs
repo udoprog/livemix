@@ -524,13 +524,12 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
             <button
                 ref={anchor.clone()}
                 type="button"
-                class="btn"
+                class="add-device"
                 data-test={props.test.clone()}
                 title={l10n.text("midi-add-device-hint")}
                 onclick={onopen}
             >
-                <icon name="plus" aria-hidden="true" />
-                <span class="form-reading">{l10n.text("midi-add-device")}</span>
+                <icon name="cpu-chip" aria-hidden="true" />
             </button>
             {menu}
         </>
