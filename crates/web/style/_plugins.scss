@@ -75,7 +75,7 @@
     justify-items: center;
     margin-left: $field-width-sm;
     color: $hint-color;
-    font-size: $text-note;
+    font-size: $text-detail;
 }
 
 .plugin-chain-head {
@@ -172,7 +172,7 @@
 .eq-section-title {
     min-width: 0;
     @include truncate;
-    font-size: $text-note;
+    font-size: $text-detail;
     color: $heading-color;
 }
 

@@ -1849,15 +1849,24 @@ which carries an explicit `icon { height: 0.9em }`.
 `body`, `menu`, `strip`, `.matrix`, `.rotary`, `help-body` and
 `.form-help-bubble` name an absolute `$font-size*` in pixels. **Everything
 standing inside one of them names a ratio instead**, so text follows the box it
-is in rather than fixing itself. There are eight ratios and no others:
+is in rather than fixing itself. There are seven ratios and no others:
 
-    $text-xs .5   $text-sm .7   $text-detail .8   $text-note .85
-    $text-row .9  $text-base 1  $text-lg 1.25     $text-xl 1.6
+    $text-xs .5   $text-sm .7    $text-detail .8
+    $text-row .9  $text-base 1   $text-lg 1.25    $text-xl 1.6
 
 Every step is a multiple of 0.05. **Never write a bare `em` in a `font-size`** —
-if none of the eight fits, the answer is to pick the nearest, not to invent a
-ninth. A `grep` for `font-size:` should turn up only these, `inherit`, the
+if none of the seven fits, the answer is to pick the nearest, not to invent an
+eighth. A `grep` for `font-size:` should turn up only these, `inherit`, the
 reset's `100%`, and the strip-name `clamp`.
+
+**`$text-note` was the eighth and was dropped 2026-09-06.** At `.85` it sat 6%
+from `$text-detail` below it and 6% from `$text-row` above, where the closest
+pair left in the scale — `$text-row` and `$text-base` — is 11% apart, and it
+never shared a container with either neighbour, so it named a difference nothing
+on the page could show. Its five uses went to `$text-detail`, except
+`.window-title`, which reads as a title and took `$text-row`. **The test for a
+new step is whether two of them can be seen side by side**, not whether the
+number is free.
 
 Two things to get right when adding one:
 
@@ -1868,19 +1877,19 @@ Two things to get right when adding one:
 - **A leaf whose container is not the base picks the step that lands nearest
   against that container**, so it keeps its size rather than compounding down.
   **The worked example that used to sit here was stale on all three of its
-  counts and was removed 2026-09-06**: it said `.matrix-filter-name` is
-  `$text-note` of `.matrix`'s 14px, and in fact the rule writes `$text-base`,
-  `.matrix` is `$font-size-sm` at 12px, and `.matrix-filter-name` is not inside
-  `.matrix` at all - it is inside `.filter-bar`, whose `$text-detail` is where
-  the 14.4px it actually resolves to comes from. Measure the container before
-  picking the step; do not take a number off this page.
+  counts and was removed 2026-09-06**: it said `.matrix-filter-name` is `.85`
+  of `.matrix`'s 14px, and in fact the rule writes `$text-base`, `.matrix` is
+  `$font-size-sm` at 12px, and `.matrix-filter-name` is not inside `.matrix` at
+  all - it is inside `.filter-bar`, whose `$text-detail` is where the 14.4px it
+  actually resolves to comes from. Measure the container before picking the
+  step; do not take a number off this page.
 
   **The trap the rule does not name**: a container that sets a size and holds
   further sized rules is itself a base, and there are more of those than the
-  seven listed above - `.filter-bar`, `.plugin-editor` and `menu-item` among
-  them. So `$text-base`, whose name asserts it is *the* base, resolves to four
-  different sizes depending on where it is written. Writing it inside such a
-  container is a no-op, which is what `.matrix-filter-name` now is.
+  seven elements this section opens with - `.filter-bar`, `.plugin-editor` and
+  `menu-item` among them. So `$text-base`, whose name asserts it is *the* base,
+  resolves to four different sizes depending on where it is written. Writing it
+  inside such a container is a no-op, which is what `.matrix-filter-name` now is.
 
 ### Sends and Feeds, and the word that changed direction
 
