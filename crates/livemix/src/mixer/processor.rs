@@ -19,7 +19,7 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Ear, Events,
     Format, InputPort, Keys, Notes, OutputPort, Playbacks, PortChannel, PortIndex, SoloBus, Taps,
-    Transport, carries_events, event_message, event_velocity, panic_into,
+    Transport, carries_events, event_message, event_velocity,
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
@@ -139,6 +139,7 @@ fn finish_output(
         inserts,
         fed: _,
         carries: _,
+        panic: _,
     } = d;
 
     if !*ready {
@@ -1290,6 +1291,11 @@ impl Processor {
     #[inline]
     pub(crate) fn arm_midi_panic(&mut self) {
         self.midi_panic = true;
+        for output in &mut self.outputs {
+            if output.id != ApiPortId::EMPTY && output.capabilities().events {
+                output.panic.arm(output.id);
+            }
+        }
     }
 
     /// Make the ears match the control ports, answering nothing: what is
@@ -1439,20 +1445,6 @@ impl Processor {
         });
 
         if core::mem::take(midi_panic) {
-            for output in outputs.iter_mut() {
-                let Some(out) = output
-                    .channels
-                    .iter_mut()
-                    .find(|c| carries_events(c.format))
-                else {
-                    continue;
-                };
-
-                if output.ready && out.active && carries_events(out.format) {
-                    panic_into(&mut out.events);
-                }
-            }
-
             for input in inputs.iter_mut() {
                 for direct in input.outputs.iter_mut() {
                     direct.notes.forget();
@@ -1470,6 +1462,20 @@ impl Processor {
 
                 bus.sounding = false;
                 bus.holding = false;
+            }
+        }
+
+        for output in outputs.iter_mut() {
+            let Some(out) = output
+                .channels
+                .iter_mut()
+                .find(|c| carries_events(c.format))
+            else {
+                output.panic = Default::default();
+                continue;
+            };
+            if output.ready && out.active {
+                output.panic.flush(output.id, &mut out.events);
             }
         }
 

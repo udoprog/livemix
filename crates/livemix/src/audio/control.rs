@@ -261,6 +261,11 @@ pub(crate) fn attach_port(
         }
         Direction::Output => {
             let data = entry(&mut mixer.outputs, slot);
+            // Recreating the MIDI suffix is a new endpoint, not somewhere an
+            // older panic should eventually arrive after being stalled.
+            if is_new || !p.midi_enabled || data.audio_channels() != p.kind.channels() {
+                data.panic = Default::default();
+            }
             data.id = p.id;
             if is_new {
                 data.carries = p.carries;
@@ -1378,6 +1383,71 @@ mod tests {
 
     /// Cycles to close one health window at a 64-frame quantum and 48 kHz.
     const WINDOW: usize = 800;
+
+    #[test]
+    fn recreated_midi_suffixes_do_not_inherit_an_earlier_panic() {
+        use crate::mixer::PortIndex;
+        use api::{Direction, PortId};
+
+        fn configure(rig: &mut Rig, kind: Kind, midi: bool) {
+            let shared =
+                crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+            let state = shared.shared();
+            let id = rig.mixer.outputs[0].id;
+            state.add_port_with_id(id, Direction::Output, midi);
+            state.set_port_kind(id, kind);
+            let ports = state.ports().lock();
+            let port = &ports[&id];
+            let channels = (0..kind.channels() + usize::from(midi))
+                .map(|channel| Some(PortIndex::new(channel as u32)))
+                .collect::<Vec<_>>();
+            rig.mixer.output_channels.slots.clear();
+            super::attach_port(
+                &mut rig.mixer,
+                &state,
+                &mut Vec::new(),
+                id,
+                port,
+                0,
+                Direction::Output,
+                &channels,
+                false,
+            );
+        }
+
+        for width_change in [false, true] {
+            let mut rig = Rig::builder()
+                .duration(64)
+                .mixed_output(Kind::Stereo)
+                .build();
+            rig.transport.set_availability(2, Availability::Busy);
+            rig.mixer.arm_midi_panic();
+            rig.cycle().expect("old suffix is inactive");
+            if width_change {
+                configure(&mut rig, Kind::Mono, true);
+            } else {
+                configure(&mut rig, Kind::Stereo, false);
+            }
+            // The original shape can return before the next processing cycle.
+            configure(&mut rig, Kind::Stereo, true);
+            rig.transport.set_availability(2, Availability::Ready);
+            rig.cycle().expect("new suffix takes the old index");
+            assert!(rig.published_midi(0).is_empty());
+            rig.mixer.arm_midi_panic();
+            rig.cycle().expect("new request for new endpoint");
+            assert_eq!(rig.published_midi(0).len(), 64);
+            assert_eq!(rig.published_midi(0).last(), Some(&(0, vec![0xbf, 120, 0])));
+
+            // A different identity must remain clear even if an allocator
+            // reuses a slot without calling its old transport's clear method.
+            rig.transport.set_availability(2, Availability::Busy);
+            rig.mixer.arm_midi_panic();
+            rig.mixer.outputs[0].id = PortId::new(99_999);
+            rig.transport.set_availability(2, Availability::Ready);
+            rig.cycle().expect("replacement identity");
+            assert!(rig.published_midi(0).is_empty());
+        }
+    }
 
     #[test]
     fn a_new_mixed_port_publishes_only_what_is_connected() {

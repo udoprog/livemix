@@ -188,6 +188,7 @@ pub(crate) struct OutputPort {
     pub(crate) balance: Balance,
     pub(crate) analysis: Analysis,
     pub(crate) inserts: Inserts,
+    pub(crate) panic: super::notes::Panic,
 }
 
 impl OutputPort {
@@ -212,6 +213,7 @@ impl OutputPort {
         self.dynamics = Dynamics::default();
         self.analysis.clear();
         self.inserts.clear();
+        self.panic = Default::default();
     }
 }
 

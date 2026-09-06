@@ -219,21 +219,44 @@ impl Notes {
     }
 }
 
-/// Say everything a receiver understands as *stop*, on every channel, whatever
-/// anybody believes is playing.
-pub(crate) fn panic_into(into: &mut Events) {
-    for channel in 0..CHANNELS as u8 {
-        for (controller, value) in [
-            (SUSTAIN, 0),
-            (RESET_CONTROLLERS, 0),
-            (ALL_NOTES_OFF, 0),
-            (ALL_SOUND_OFF, 0),
-        ] {
-            into.push(Event {
+/// Explicit channel-wide stop, unlike a route's source-local note releases.
+/// Repeated requests coalesce while admission is pending; restarting a partly
+/// admitted sequence could starve its later channels. A new endpoint owes none.
+#[derive(Default)]
+pub(crate) struct Panic {
+    port: api::PortId,
+    remaining: u8,
+}
+
+impl Panic {
+    pub(crate) fn arm(&mut self, port: api::PortId) {
+        if self.remaining == 0 || self.port != port {
+            self.port = port;
+            self.remaining = 64;
+        }
+    }
+
+    pub(crate) fn flush(&mut self, port: api::PortId, into: &mut Events) {
+        if self.port != port {
+            *self = Self::default();
+            return;
+        }
+        while self.remaining != 0 {
+            let message = 64u8.saturating_sub(self.remaining);
+            let controller = match message % 4 {
+                0 => SUSTAIN,
+                1 => RESET_CONTROLLERS,
+                2 => ALL_NOTES_OFF,
+                _ => ALL_SOUND_OFF,
+            };
+            if !into.try_push(Event {
                 offset: 0,
                 kind: MIDI_1_0,
-                data: &[0xb0 | channel, controller, value],
-            });
+                data: &[0xb0 | (message / 4), controller, 0],
+            }) {
+                return;
+            }
+            self.remaining = self.remaining.saturating_sub(1);
         }
     }
 }
@@ -426,7 +449,10 @@ mod tests {
     #[test]
     fn a_panic_says_stop_on_every_channel_regardless() {
         let mut events = Events::default();
-        panic_into(&mut events);
+        let mut panic = Panic::default();
+        let port = api::PortId::new(1);
+        panic.arm(port);
+        panic.flush(port, &mut events);
 
         let sent = events.iter().map(|e| e.data.to_vec()).collect::<Vec<_>>();
 

@@ -5477,6 +5477,138 @@ fn a_bus_carrying_both_answers_one_solo_in_two_passes() {
 }
 
 /// **A panic says stop whatever the tracker believes.**
+fn panic_messages() -> Vec<(u32, Vec<u8>)> {
+    (0..16)
+        .flat_map(|channel| {
+            [64, 121, 123, 120].map(move |controller| (0, vec![0xb0 | channel, controller, 0]))
+        })
+        .collect()
+}
+
+#[test]
+fn a_panic_retries_after_full_and_partly_full_carried_output_without_restarting() {
+    for occupancy in [super::events::EVENT_COUNT, super::events::EVENT_COUNT - 3] {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .midi_input()
+            .midi_output()
+            .direct(0, 0)
+            .build();
+        rig.transport.set_event_capacity(0, 0);
+        let clock: &[u8] = &[0xf8];
+        rig.feed_midi(0, &vec![(0, clock); occupancy]);
+        rig.cycle().expect("fill carried output");
+        rig.feed_midi(0, &[]);
+        rig.mixer.arm_midi_panic();
+        rig.cycle().expect("panic cannot entirely fit");
+        assert_eq!(rig.mixer.window.output_events_dropped, 0);
+        rig.transport.set_event_capacity(0, 1);
+        let mut heard = Vec::new();
+        for cycle in 0..occupancy + 80 {
+            if cycle < 32 {
+                rig.mixer.arm_midi_panic();
+            }
+            rig.cycle().expect("retry carried panic");
+            heard.extend_from_slice(rig.published_midi(0));
+        }
+        assert_eq!(
+            heard.iter().filter(|(_, bytes)| bytes == &[0xf8]).count(),
+            occupancy
+        );
+        let panic = heard
+            .into_iter()
+            .filter(|(_, bytes)| bytes.len() == 3)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            panic,
+            panic_messages(),
+            "later MIDI channels starved or duplicated"
+        );
+        assert_eq!(rig.mixer.window.output_events_dropped, 0);
+        rig.cycle().expect("panic complete");
+        assert!(rig.published_midi(0).is_empty());
+    }
+}
+
+#[test]
+fn a_panic_waits_for_each_existing_inactive_endpoint_independently() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_output()
+        .midi_output()
+        .build();
+    rig.transport.set_availability(1, Availability::Busy);
+    rig.mixer.arm_midi_panic();
+    rig.cycle().expect("one endpoint is active");
+    assert_eq!(rig.published_midi(0), panic_messages());
+    assert!(rig.published_midi(1).is_empty());
+    for _ in 0..3 {
+        rig.cycle().expect("still inactive");
+        assert!(rig.published_midi(0).is_empty());
+    }
+    rig.transport.set_availability(1, Availability::Ready);
+    rig.cycle().expect("same endpoint becomes ready");
+    assert_eq!(rig.published_midi(1), panic_messages());
+    assert!(rig.published_midi(0).is_empty());
+    rig.cycle().expect("paid once");
+    assert!(rig.published_midi(1).is_empty());
+}
+
+#[test]
+fn carried_strikes_precede_panic_and_newly_admitted_strikes_follow_it() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+    let occupancy = super::events::EVENT_COUNT - 2;
+    let old: &[u8] = &[0x90, 60, 100];
+    rig.transport.set_event_capacity(0, 0);
+    rig.feed_midi(0, &vec![(63, old); occupancy]);
+    rig.cycle().expect("late-offset old strikes become carried");
+    rig.feed_midi(0, &[]);
+    rig.mixer.arm_midi_panic();
+    rig.cycle().expect("only first panic messages fit");
+    rig.feed_midi(0, &[(0, &[0x90, 126, 80])]);
+    rig.cycle().expect("new strike cannot bypass pending panic");
+    rig.transport.set_event_capacity(0, 8);
+    let mut heard = Vec::new();
+    for _ in 0..160 {
+        rig.cycle().expect("panic precedes new admission");
+        heard.extend_from_slice(rig.published_midi(0));
+    }
+    rig.feed_midi(0, &[]);
+    for _ in 0..160 {
+        rig.cycle().expect("drain remaining carry");
+        heard.extend_from_slice(rig.published_midi(0));
+    }
+    assert_eq!(&heard[..occupancy], &vec![(0, old.to_vec()); occupancy]);
+    assert_eq!(&heard[occupancy..occupancy + 64], panic_messages());
+    let later = &heard[occupancy + 64..];
+    assert!(!later.is_empty(), "fresh strikes never resumed");
+    assert!(
+        later.iter().all(|event| *event == (0, vec![0x90, 126, 80])),
+        "a later panic killed a newer admitted strike"
+    );
+}
+
+#[test]
+fn a_replacement_output_does_not_inherit_a_stalled_panic() {
+    let mut rig = Rig::builder().duration(64).midi_output().build();
+    rig.transport.set_availability(0, Availability::Busy);
+    rig.mixer.arm_midi_panic();
+    rig.cycle().expect("old endpoint cannot take panic");
+    rig.reseat_output(0, api::PortId::new(9000), Some(Format::Midi));
+    rig.transport.set_availability(0, Availability::Ready);
+    rig.cycle().expect("replacement uses the slot");
+    assert!(rig.published_midi(0).is_empty());
+    rig.mixer.arm_midi_panic();
+    rig.cycle()
+        .expect("new explicit request includes replacement");
+    assert_eq!(rig.published_midi(0), panic_messages());
+}
+
 #[test]
 fn a_panic_reaches_a_destination_nothing_has_played_through() {
     let mut rig = Rig::builder()
