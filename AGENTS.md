@@ -2531,6 +2531,36 @@ variants somebody remembered to list.** So when you add a `WindowKind` variant
 that carries anything, add it to that test in the same commit - the test is not
 exhaustive by construction and the compiler will not tell you.
 
+## What a port's dialog may honestly offer
+
+**A port is a strip, a signal and a place in the graph, and the dialog has to
+ask all three.** What a setting may honestly offer is answered twice over:
+
+- **What does this port carry?** A port carrying notes has no samples for a
+  trim, no point along it to meter at, no channel to stand on and no mono/stereo
+  width to fold. `Config::carries_notes` is that axis.
+- **What stands behind it?** A port the desk synthesises has no node out in the
+  graph to publish itself as. `Port::synthesised` is that one - **a category,
+  not an accident**: a metronome or a test tone answers yes and nothing else
+  changes.
+
+The virtual instrument is where both came up, but **only the second is peculiar
+to it**. The first was a standing fault nobody had named: every MIDI port on the
+desk was being offered a trim, a tap point and a channel, and a MIDI port's *Own
+device* switch drew a control the server had refused since it was written -
+`config.rs`'s `ConfigField::Device` arm ignores the value when `signal.is_midi()`.
+
+Worth knowing before reaching for a capability system: once the MIDI axis is
+applied, `synthesised` governs almost nothing left in the dialog - the device
+switch that MIDI already killed, and a note saying why the rest is absent.
+
+**A default is not a stored choice.** `MixConfig.hidden` is a person's own
+decision about their own view, so a strip that should start hidden is not
+written into it. `MixConfig` stores *departures from a default* -
+`shown` beside `hidden`, with `StripKey::shown_by_default` answering the rest -
+so a view nobody has touched stores nothing at all, and changing a default later
+does not have to migrate every stored view.
+
 ## At an infinite ratio an expander has no knee
 
 A gate steps, and a step has no arc to round off — all a knee could do is move
