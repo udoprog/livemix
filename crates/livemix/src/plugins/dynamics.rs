@@ -486,7 +486,7 @@ impl PreparedCurve {
                 if ratio.max(1.0) == 1.0 || range.max(0.0) == 0.0 {
                     UnityRegion::All
                 } else {
-                    let identity_edge = threshold + knee.max(0.0) * 0.5;
+                    let identity_edge = threshold + dsp::expander_knee(ratio, knee) * 0.5;
                     let safe_edge = identity_edge + FAST_PATH_GUARD_DB;
 
                     UnityRegion::Above(dsp::from_db(safe_edge))
@@ -721,7 +721,7 @@ mod tests {
     use dsp::descriptor::expander;
     use dsp::{Detector, EnvelopeFollower, KeyBand};
 
-    use super::{Config, Curve, Shaper, Signal};
+    use super::{Config, Curve, FAST_PATH_GUARD_DB, Peak, PreparedCurve, Shaper, Signal};
     use crate::MAX_BLOCK_FRAMES;
     use crate::plugins::{Aux, Blocks, Ctx, Levels};
 
@@ -1337,7 +1337,9 @@ mod tests {
         let threshold = config.curve.threshold();
         let identity_edge = match config.curve {
             Curve::Compressor { knee, .. } => threshold - knee.max(0.0) * 0.5,
-            Curve::Expander { knee, .. } => threshold + knee.max(0.0) * 0.5,
+            Curve::Expander { ratio, knee, .. } => {
+                threshold + dsp::expander_knee(ratio, knee) * 0.5
+            }
         };
         let threshold_amplitude = dsp::from_db(threshold);
         let edge_amplitude = dsp::from_db(identity_edge);
@@ -1389,6 +1391,88 @@ mod tests {
             .collect();
 
         vec![left, right]
+    }
+
+    #[test]
+    fn expander_identity_boundary_tracks_the_effective_knee_with_its_guard() {
+        let threshold = -30.0;
+        for ratio in [1.0, 2.0, 20.0, dsp::INFINITE_RATIO, f32::INFINITY] {
+            for knee in [-6.0f32, 0.0, 12.0] {
+                for range in [0.0, 60.0, 144.0] {
+                    let curve = Curve::Expander {
+                        threshold,
+                        ratio,
+                        knee,
+                        range,
+                    };
+                    let prepared = PreparedCurve::new(curve);
+                    let edge = if ratio >= dsp::INFINITE_RATIO {
+                        threshold
+                    } else {
+                        threshold + knee.max(0.0) * 0.5
+                    };
+                    let identity = ratio == 1.0 || range == 0.0;
+                    assert_eq!(
+                        prepared.unity.contains(dsp::from_db(edge)),
+                        identity,
+                        "the threshold stays on the guarded scalar path: {curve:?}"
+                    );
+                    assert!(
+                        prepared
+                            .unity
+                            .contains(dsp::from_db(edge + 2.0 * FAST_PATH_GUARD_DB))
+                    );
+                    for input in [
+                        threshold - 7.0,
+                        threshold - 0.01,
+                        threshold,
+                        threshold + 0.01,
+                        edge - 0.01,
+                        edge,
+                        edge + 0.01,
+                    ] {
+                        let level = dsp::from_db(input);
+                        let input_db = dsp::to_db(level);
+                        let expected = dsp::from_db(curve.out_db(input_db) - input_db);
+                        let actual = prepared.gain(level, None, &mut Peak::new());
+                        assert_eq!(actual.to_bits(), expected.to_bits(), "{curve:?} at {input}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn instantaneous_expander_processing_matches_the_scalar_curve_at_gate_boundaries() {
+        for ratio in [2.0, dsp::INFINITE_RATIO] {
+            for knee in [0.0, 12.0] {
+                let config = Config {
+                    curve: Curve::Expander {
+                        threshold: -30.0,
+                        ratio,
+                        knee,
+                        range: 60.0,
+                    },
+                    ..Config::default()
+                };
+                let mut shaper = Shaper::default();
+                for block in 0..3 {
+                    let source = source_block(&config, 64, block);
+                    let mut actual = source.clone();
+                    let mut reference = ReferenceShaper::default();
+                    let mut expected = source;
+                    let actual_levels = process(&mut shaper, &config, &mut actual);
+                    let expected_levels = reference.process(&config, &mut expected);
+                    assert_bit_exact(
+                        &actual,
+                        &expected,
+                        actual_levels,
+                        expected_levels,
+                        &format!("ratio={ratio}, knee={knee}, block={block}"),
+                    );
+                }
+            }
+        }
     }
 
     #[test]

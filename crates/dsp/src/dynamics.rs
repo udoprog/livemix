@@ -169,17 +169,23 @@ pub fn compressor_out_db(input_db: f32, threshold: f32, ratio: f32, knee: f32) -
     threshold + over / ratio
 }
 
-/// The level a downward expander turns `input_db` into, in decibels.
-///
 /// **At an infinite ratio the knee is zero.** A gate steps, and there is no arc
 /// across it for a knee to round off; all a knee could do is move the step half
 /// its width, which is the threshold's own job and reads as the threshold
-/// lying. It is read as zero here rather than at either caller so that the audio
-/// and whatever plots the curve cannot disagree about where the gate opens.
+/// lying. The curve and its optimized identity boundary share this rule.
+pub fn expander_knee(ratio: f32, knee: f32) -> f32 {
+    if ratio >= crate::INFINITE_RATIO {
+        0.0
+    } else {
+        knee.max(0.0)
+    }
+}
+
+/// The level a downward expander turns `input_db` into, in decibels.
 pub fn expander_out_db(input_db: f32, threshold: f32, ratio: f32, knee: f32, range: f32) -> f32 {
     let ratio = ratio.max(1.0);
     let gate = ratio >= crate::INFINITE_RATIO;
-    let knee = if gate { 0.0 } else { knee.max(0.0) };
+    let knee = expander_knee(ratio, knee);
     let range = range.max(0.0);
     let under = input_db - threshold;
 

@@ -11,7 +11,8 @@ pub use self::descriptor::{
     descriptor, eq, expander, generator, limiter, pitch, reverb, synth, voice,
 };
 pub use self::dynamics::{
-    Detector, EnvelopeFollower, KeyBand, KeyState, compressor_out_db, expander_out_db,
+    Detector, EnvelopeFollower, KeyBand, KeyState, compressor_out_db, expander_knee,
+    expander_out_db,
 };
 
 /// The number of channels a signal can carry, and the most ports a plugin may

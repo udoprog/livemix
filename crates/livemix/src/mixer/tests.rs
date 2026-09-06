@@ -1356,6 +1356,74 @@ fn a_mono_solo_reaches_both_sides_of_a_stereo_monitor() {
     assert_eq!(rig.published(0, 1), &block[..]);
 }
 
+#[test]
+fn an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee() {
+    use std::collections::BTreeMap;
+
+    use crate::plugins::ConfigKey;
+    use api::{PluginKind, Value};
+
+    for gate in [false, true] {
+        for knee in [0.0, 24.0] {
+            let mut rig = Rig::builder()
+                .duration(64)
+                .input(Kind::Mono)
+                .bus(Kind::Mono)
+                .output(Kind::Mono)
+                .route(0, 0)
+                .send(0, 0)
+                .build();
+            let mut settings = [
+                ("threshold", -30.0),
+                ("ratio", 3.0),
+                ("knee", knee),
+                ("range", 60.0),
+                ("attack", 0.1),
+                ("release", 1.0),
+                ("hold", 0.0),
+                ("hysteresis", 0.0),
+                ("makeup", 0.0),
+            ]
+            .into_iter()
+            .map(|(key, value)| {
+                (
+                    key.parse::<ConfigKey>().expect("descriptor key"),
+                    Value::f64(value),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+            settings.insert(
+                "gate".parse().expect("gate key"),
+                Value::i64(i64::from(gate)),
+            );
+            rig.attach_builtin(Target::Bus(0), PluginKind::Expander, settings, Vec::new());
+
+            for db in [-36.0, -30.01, -29.99, -24.0, -29.99, -36.0] {
+                let input = dsp::from_db(db);
+                rig.feed(0, &vec![input; 64]);
+                settle(&mut rig);
+                let input_db = dsp::to_db(input);
+                let ratio = if gate { dsp::INFINITE_RATIO } else { 3.0 };
+                let output_db = dsp::expander_out_db(input_db, -30.0, ratio, knee as f32, 60.0);
+                let expected = input * dsp::from_db(output_db - input_db);
+                for &sample in rig.published(0, 0) {
+                    assert!(
+                        (sample - expected).abs() <= 1.0e-6,
+                        "gate={gate}, knee={knee}, input={db}: {sample} != {expected}"
+                    );
+                    if gate && db > -30.0 {
+                        assert_eq!(
+                            sample.to_bits(),
+                            input.to_bits(),
+                            "a gate is fully open above its threshold regardless of knee"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A compressor keyed off another port ducks on that port's signal rather
 /// than its own: the whole point of keying a detector, and the thing the audio
 /// path has been able to do since it was written without any way to ask for it.
