@@ -8,18 +8,16 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** separate watched-bus MIDI history from
-  port traffic, including bounded retention and bus retirement. Then remove
-  the stale gate fast-path boundary formula in a separate commit.
+- **channel_backend — priority 1:** remove the stale gate fast-path boundary
+  formula in a separate commit.
   Solo redesign is waiting for
   clarification: the user now wants a
   separate bus summing soloed signals, with normal internal processing retained
   and normal external playback suppressed. Path-gating implementation is paused;
   confirm mode replacement, monitor fallback and external MIDI behavior first.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 2:** make take-drag previews agree between
-  the timeline and piano pane, including take-move cancellation.
-  Keep these as separate commits with regression coverage.
+- **channel_contract — priority 2:** continue the note-undo work only after
+  the partial-batch policy is answered.
   Note undo based on actual changes and deterministic
   failure coverage is drafted but awaiting the partial-batch policy below.
 - **channel_surface — priority 2:** keep the plugin rail usable on short strips.
@@ -61,17 +59,12 @@ its partial-batch handling is not complete.
   release retry is fixed, but removal currently destroys the output before
   another cycle can deliver its offs. This needs bridge lifetime/ordering work
   on both platforms; never pay the debt to a replacement port.
-- [ ] **Separate watched-bus MIDI traffic from port traffic.** `note_bus_midi`
-  shares the bounded monitor ring using `PortId::EMPTY`; a busy bus evicts port
-  lines, and port-source retirement cannot address that bus identity.
 - [ ] **Remove the stale expander fast-path boundary formula.**
   `PreparedCurve::new` still adds half the knee in gate mode. It is conservative,
   not incorrect output, but duplicates a rule now resolved elsewhere.
 
 ## Tracks, persistence and regression coverage
 
-- [ ] **Preview take dragging in the piano pane.** The list moves the take's
-  preview while the pane keeps drawing its stored position.
 - [ ] **Test note-file failure during undo/redo.** The failure return/cursor
   restoration fix exists, but the store rig lacks deterministic failing I/O.
   Do not count successful undo tests as coverage of this path.
