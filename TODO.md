@@ -358,6 +358,13 @@ so the name picked is a stored key and cannot be tidied later.
   a MIDI track, standing below the tracks list, keys down the left and
   velocities across the bottom - rather than building a roll.
 
+  **The pane is resizable, and the component for it already exists.** `Seam` is
+  *the boundary between two things stacked in one box, dragged to divide it* -
+  `at` as a fraction, a `min`, and `Seamed::{Moving, Settled, Even}` so a
+  double-click on the seam evens the split. `rta.rs` already drives one. Use it
+  rather than a second answer to the same question; the tracks list above and
+  the editor below are two things stacked in one box, which is what it is for.
+
   **Quantize does not exist anywhere in the tree** and is the one genuinely new
   gesture in the request.
 
