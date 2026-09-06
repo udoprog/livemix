@@ -65,6 +65,10 @@ this file current* in `AGENTS.md`.
 - [ ] **channel_backend**: in-place output
   solo opens the paths feeding that output. User settled this on 2026-09-06;
   cover audio and MIDI paths with cycle tests, including unrelated outputs.
+  Follow-up asked: when an independently soloed/solo-safe input shares a bus
+  with output-opened inputs, may that whole shared mix reach unrelated outputs?
+  Isolating only the intrinsic-open contribution would require separate bus
+  processing; do not choose that larger model without the user's answer.
 
 **The constraint over all of it, also the user's**: a sampled audio sweep and a
 MIDI propagation are two distinct processing steps and stay that way. Neither is
