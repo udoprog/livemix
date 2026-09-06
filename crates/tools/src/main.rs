@@ -1,5 +1,8 @@
 use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::process;
+use std::thread;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -209,7 +212,7 @@ fn generate_iso639(root: &Path, mapping_path: Option<&Path>) -> Result<()> {
 
     let (iso639_generated, mapping) = generate::iso639_module(&tab, &to_3166, &flags_dir)?;
 
-    write_file(&root.join(ISO639_GENERATED), &iso639_generated)?;
+    write_rust_file(&root.join(ISO639_GENERATED), &iso639_generated)?;
 
     if let Some(path) = mapping_path {
         let mut o = csv::Writer::from_writer(File::create(path)?);
@@ -226,7 +229,7 @@ fn generate_iso3166(root: &Path) -> Result<()> {
     let flags_dir = vendored(root, FLAGS_DIR)?;
 
     let csv = read_input(root, ISO3166_CSV)?;
-    write_file(
+    write_rust_file(
         &root.join(ISO3166_GENERATED),
         &generate::iso3166_module(&csv, &flags_dir)?,
     )?;
@@ -241,7 +244,7 @@ fn generate_locales(root: &Path) -> Result<()> {
     let valid_languages = generate::language_ids(&tab)?;
     let valid_countries = generate::country_codes(&csv)?;
 
-    write_file(
+    write_rust_file(
         &root.join(LOCALES_GENERATED),
         &generate::locales_module(&json, &valid_languages, &valid_countries)?,
     )?;
@@ -266,7 +269,7 @@ fn generate_icons(root: &Path) -> Result<()> {
         write_file(&gnome.join(gnome_icon_file(level)), &icon::svg(level))?;
     }
 
-    write_file(&root.join(TRAY_ICONS_RS), &tray_icons_module())?;
+    write_rust_file(&root.join(TRAY_ICONS_RS), &tray_icons_module())?;
     Ok(())
 }
 
@@ -540,6 +543,77 @@ fn newer_than(path: &Path, written: SystemTime) -> Result<bool> {
 
 fn write_file(output: &Path, body: &str) -> Result<()> {
     write_bytes(output, body.as_bytes())
+}
+
+/// Write generated Rust as rustfmt would leave it, which is how it is committed.
+///
+/// **Without this a bare regeneration looks like data loss.** The writers emit
+/// one-line struct literals and an unsorted `use`, so a run that changed no data
+/// at all still produced a ~1,200-line diff against the expanded file in the
+/// tree, and the only way to tell that from a real one was to read all of it.
+///
+/// Nothing here is on Trunk's pre-build hook: that runs `scss`, which writes
+/// Sass and never reaches this.
+fn write_rust_file(output: &Path, body: &str) -> Result<()> {
+    write_file(output, &rustfmt(output, body)?)
+}
+
+/// **A missing or unhappy rustfmt yields the text unformatted rather than an
+/// error**, so a generator never stops working over how its output is spaced.
+/// It says so on stdout, because the diff is how you would otherwise find out.
+fn rustfmt(output: &Path, body: &str) -> Result<String> {
+    let mut child = match process::Command::new("rustfmt")
+        .args(["--edition", "2024", "--emit", "stdout", "--quiet"])
+        .stdin(process::Stdio::piped())
+        .stdout(process::Stdio::piped())
+        .stderr(process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            println!(
+                "rustfmt is not on the PATH; writing {} unformatted",
+                output.display()
+            );
+
+            return Ok(body.to_owned());
+        }
+        Err(e) => {
+            return Err(e).with_context(|| anyhow!("Running rustfmt for {}", output.display()));
+        }
+    };
+
+    // On its own thread because these inputs run to six figures of lines: a
+    // write big enough to fill the pipe blocks until rustfmt reads, and rustfmt
+    // blocks writing a stdout nobody is draining yet.
+    let stdin = child.stdin.take().context("rustfmt took no stdin")?;
+    let owned = body.to_owned();
+
+    let writer = thread::spawn(move || {
+        let mut stdin = stdin;
+        stdin.write_all(owned.as_bytes())
+    });
+
+    let out = child
+        .wait_with_output()
+        .with_context(|| anyhow!("Waiting for rustfmt on {}", output.display()))?;
+
+    let wrote = writer
+        .join()
+        .map_err(|_| anyhow!("rustfmt writer panicked"))?;
+
+    if !out.status.success() || wrote.is_err() {
+        println!(
+            "rustfmt refused {}; writing it unformatted:\n{}",
+            output.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+
+        return Ok(body.to_owned());
+    }
+
+    String::from_utf8(out.stdout)
+        .with_context(|| anyhow!("rustfmt returned non-UTF-8 for {}", output.display()))
 }
 
 fn write_bytes(output: &Path, body: &[u8]) -> Result<()> {
