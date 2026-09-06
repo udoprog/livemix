@@ -2873,7 +2873,7 @@ impl Routing {
     }
 
     /// Every effect there is, in the order the strips holding them are read
-    /// across the controller.
+    /// across the desk.
     fn effects(&self) -> Vec<Effect> {
         let plugins = self.global.plugins().borrow();
         let ports = self.global.ports().borrow();

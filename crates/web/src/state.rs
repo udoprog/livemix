@@ -507,8 +507,8 @@ pub(crate) struct Port {
     pub(crate) kind: Kind,
     pub(crate) signal: Signal,
     pub(crate) style: Style,
-    /// The controllers that read this port, where it is one a MIDI surface is
-    /// reached through.
+    /// The controllers that read this port, where it is one a MIDI controller
+    /// is reached through.
     pub(crate) controllers: Vec<api::ControllerId>,
     pub(crate) analyze: bool,
     pub(crate) meter: Insertion,
@@ -1845,7 +1845,7 @@ impl Global {
         self.state.midi_range_edit_changed.emit(());
     }
 
-    /// Wait for the next thing a control surface sends and map it onto
+    /// Wait for the next thing a controller sends and map it onto
     /// `control`, or stop waiting.
     #[inline]
     pub(crate) fn set_midi_learn(&self, control: Option<api::ControlAddress>) {

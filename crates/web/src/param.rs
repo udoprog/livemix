@@ -184,7 +184,7 @@ pub(crate) fn position_of(param: &ParamDesc, value: f32) -> i32 {
 }
 
 /// A position back to a value, as the kind of thing the parameter is. This is
-/// what a control surface writes through, so a switch it moves arrives as a
+/// what a controller writes through, so a switch it moves arrives as a
 /// switch rather than as a number rounded back into one.
 pub(crate) fn setting_at(param: &ParamDesc, position: i32) -> Setting {
     match param.unit {

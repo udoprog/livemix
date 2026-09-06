@@ -109,7 +109,7 @@ pub(crate) fn kind_key(kind: McuKind) -> &'static str {
     }
 }
 
-/// The l10n key naming one block of the surface; see [`kind_key`].
+/// The l10n key naming one block of the controller; see [`kind_key`].
 pub(crate) fn group_key(group: McuGroup) -> &'static str {
     match group {
         McuGroup::Strip => "midi-mcu-group-strip",

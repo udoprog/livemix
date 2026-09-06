@@ -10,7 +10,7 @@ the start:
   messages instead of audio. It is patched, routed and metered like any other
   channel.
 - A **controller** is a piece of hardware, such as a knob box or a fader
-  surface, that drives livemix's own controls - a fader, a mute - rather than
+  bank, that drives livemix's own controls - a fader, a mute - rather than
   carrying anything through the mix. It does not sit on the desk at all.
 
 Neither one has to be plugged into this machine directly - see [Peers](peers).
@@ -97,7 +97,7 @@ under its own name on the Inputs page, and on Outputs too once it has
 feedback. It is patched like anything else. See [Port matching](port-matching).
 
 **Protocol** says how its controls are read and how feedback is written back:
-ordinary MIDI, or **MCU** for a surface that speaks Mackie Control, where
+ordinary MIDI, or **MCU** for a controller that speaks Mackie Control, where
 every fader and button already has a fixed meaning built into the protocol
 itself.
 
@@ -142,7 +142,7 @@ them apart on its own:
   the gap* instead moves by a share of what is left each time, so the two
   converge without either one jumping.
 
-### Sharing a surface
+### Sharing a controller
 
 **Share**, on the controller, lets another livemix on the network listen to
 it. That machine takes it up on its own end, and it arrives there with its
@@ -152,7 +152,7 @@ Wiring a MIDI channel to a peer is a different thing entirely. A wire carries
 the *events* and nothing about where they came from, so nothing can be mapped
 against a wire. Sharing carries the *controller* itself, which is the only
 thing a mapping can name - and it is one-to-many, so two mixers can listen to
-the same surface at once.
+the same controller at once.
 
 An instrument crossing a link is wired in the matrix instead, since its notes
 are an ordinary signal with somewhere to arrive already. See [Peers](peers).
@@ -168,7 +168,7 @@ link.
 
 **Drive** is a separate switch, and only one machine may hold it at a time.
 It tells a motorised fader where the mix currently sits, and two mixers with
-different mixes would otherwise make one surface's faders fight each other.
+different mixes would otherwise make one controller's faders fight each other.
 Whichever machine asks for it first holds it; everybody can see which one,
 and it is released the moment that machine stops asking or its link goes
 down.
@@ -179,11 +179,11 @@ been pulled out.
 
 ### Motorised faders
 
-A surface with motorised faders has to be told where things are, or it is
+A controller with motorised faders has to be told where things are, or it is
 wrong the moment the mix moves without it. **Feedback** gives livemix an
 output to tell it through.
 
-Leave feedback off for a surface with nothing to move, and for one that
+Leave feedback off for a controller with nothing to move, and for one that
 echoes back whatever it is sent, since that one would fight the mix it is
 meant to be driving. Only the hardware itself knows which kind it is, so
 livemix asks rather than guessing.

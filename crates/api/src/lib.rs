@@ -993,8 +993,8 @@ id! {
     /// from and what stands in each of their columns, and nothing about any one
     /// strip.
     pub struct StripTemplateId;
-    /// One control surface: what it is called, what it looks like, and which of
-    /// the desk's ports are joined to it.
+    /// One controller: what it is called, what it looks like, and which of the
+    /// desk's ports are joined to it.
     pub struct ControllerId;
     /// One device out in the graph, as *this desk* holds it: what to call it and
     /// what colour to draw it. Minted when somebody first says something about a

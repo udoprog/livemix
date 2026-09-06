@@ -610,7 +610,7 @@ pub(super) struct DecodedLayout {
 }
 
 impl DecodedLayout {
-    /// The surface as it ships, for a machine that is what it is.
+    /// The workspace as it ships, for a machine that is what it is.
     pub(super) fn shipped(satellite: bool) -> Self {
         let windows = match satellite {
             false => HashMap::from([(

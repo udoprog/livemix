@@ -201,7 +201,7 @@ patch them to. And ports carrying something a desk cannot use at all: a
 PipeWire graph also holds video and plain control ports, and those do not
 appear either.
 
-**MIDI is included**, since a keyboard or a control surface is exactly what
+**MIDI is included**, since a keyboard or a controller is exactly what
 this matrix exists to find. Every other audio or MIDI port appears, with
 all of its properties, whether or not they look useful for anything.
 

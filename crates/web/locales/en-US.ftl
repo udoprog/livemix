@@ -32,7 +32,7 @@ windows-routing = Routing
 windows-control = Controllers
 windows-underneath = Underneath
 windows-about = livemix
-# **Neither of these opens a window.** A mixer and a controller are things somebody
+# **Neither of these opens a window.** A mixer and a surface are things somebody
 # made and that outlive the windows they are drawn in, so each row leads into the
 # run of them — show one, recolour it, unmake it, or make another — where every
 # other row here is one window and puts it up. Named for the thing rather than
@@ -48,12 +48,12 @@ toolbar-windows-back = Back to the windows
 toolbar-mixers-back = Back to the mixers
 toolbar-surfaces-back = Back to the surfaces
 
-# Handing a mixer or a controller to another session. What is copied is the
-# arrangement and nothing else: a mixer says which strips it shows, a controller
+# Handing a mixer or a surface to another session. What is copied is the
+# arrangement and nothing else: a mixer says which strips it shows, a surface
 # says which controls are on it, and the strips and the controls are the one
 # desk everybody is already sharing.
 send-hint = Which session it goes to. A copy leaves this one where it is; a move takes it off this session.
-send-help = A mixer and a controller belong to the session they were made in, so this is how one gets to another session. Only the arrangement travels: the strips it shows and the controls on it are the same desk, whichever session is looking at it.
+send-help = A mixer and a surface belong to the session they were made in, so this is how one gets to another session. Only the arrangement travels: the strips it shows and the controls on it are the same desk, whichever session is looking at it.
 send-copy = Copy it into { $session }, and keep it here
 send-copied = Copied into { $session }
 send-move = Move it into { $session }, so it is no longer here
@@ -68,7 +68,7 @@ toolbar-clock-at = Buffer size, currently { $frames }; click to pick another, wh
 ## Sessions (session_selector.rs, session_config.rs)
 
 session-prompt = Session
-session-select-hint = Which saved controller this browser is looking through. Everyone shares one mixer; a session only remembers how it is being looked at.
+session-select-hint = Which saved session this browser is looking through. Everyone shares one mixer; a session only remembers how it is being looked at.
 session-unnamed = Unnamed
 session-name-reset = Give the name up, so this session is listed as unnamed again
 session-people = { $count ->
@@ -78,7 +78,7 @@ session-people = { $count ->
 session-people-label = In this session
 session-people-hint = How many browsers are looking through this session right now. Counted from the connections themselves, so it is what is open, not what has ever been open.
 session-add = New session
-session-add-hint = Make a session and join it. It starts on an empty controller.
+session-add-hint = Make a session and join it. It starts on an empty mixer.
 session-configure-hint = Settings for { $name }
 session-empty = Press the button beside a session in the picker to name it here.
 session-hint = A session remembers which windows are open and which strips are on show.
@@ -203,11 +203,11 @@ dsp-health-output-events-dropped-hint = A MIDI message reached an output port an
 
 ## Mixer (mix.rs, including its toolbar)
 
-mix-edit-hint = Unlock the controller: name this view, add, remove and hide strips
-mix-editing-hint = Lock the controller again
+mix-edit-hint = Unlock the mixer: name this view, add, remove and hide strips
+mix-editing-hint = Lock the mixer again
 mix-page-hint = Show strips { $from } to { $to }
 # Appended to the above, like strip-name-drag: a strip can be dragged into place
-# whether or not the controller is unlocked.
+# whether or not the mixer is unlocked.
 mix-page-drop = { " " }(drop a strip here to put it last on this page)
 # How many strips a group shows, on the edit bar. It was `mixer-page-size-*`,
 # named after the Mixer settings *page*, which is gone: what a mixer shows is the
@@ -235,7 +235,7 @@ mix-showing-all-hint = Show every strip on the far side, not just the ones alrea
 # existed - except while the inputs section is given over to something else,
 # which the bar is the only way back from, so that always stands.
 mix-bar-name = Toolbar
-mix-bar-hint = Keep this bar up once the controller is locked again
+mix-bar-hint = Keep this bar up once the mixer is locked again
 mix-name-hint = What this mixer is called, which is what tells one tab from another
 mix-name-reset = Give the name up, so the tab is called after nothing but its colour again
 mix-settings-hint = Open this mixer's settings
@@ -255,7 +255,7 @@ mix-untitled = Mixer
 # moment it is made, worked out from its own identifier — so the run of them in
 # the windows menu is legible before anybody has named anything, which is the
 # case that was broken. Clearing it puts it back to that one rather than to no
-# colour at all. Same argument, same wording, as `controller-color`.
+# colour at all. Same argument, same wording, as `surface-color`.
 mix-color = What colour this mixer is drawn in wherever it is named
 
 # The windows menu's run of mixers. A mixer outlives the window it is drawn in,
@@ -275,7 +275,7 @@ mixers-forget-prompt = Remove?
 mixers-forget-cascade = Unmaking a mixer takes its name, its colour and the arrangement it holds: which strips it shows, which it hides, and how many at a time. The strips themselves are untouched: every other mixer still shows them, and nothing about the mix changes.
 mixers-add-action = Add a mixer
 # A mixer opened onto one strip's routes, or one DCA's assignments, which is a
-# panel beside the controller rather than another view of it. Titled with the word
+# panel beside the mixer rather than another view of it. Titled with the word
 # on the button that opened it; see `mix-showing-sends`.
 window-mix-sends = Sends: { $name }
 window-mix-receives = Feeds: { $name }
@@ -283,7 +283,7 @@ window-mix-connect = Connect: { $name }
 window-mix-settings = Mixer settings
 window-mix-settings-target = Mixer settings: { $name }
 
-## Controller (controller.rs, control.rs, control_menu.rs)
+## Surface (surface.rs, control.rs, control_menu.rs)
 
 # A grid of live references to controls that live elsewhere. Nothing on one is a
 # copy: a fader here and the fader on its strip are the same fader.
@@ -300,7 +300,7 @@ surface-name-hint = What this surface is called, which is what tells one tab fro
 surface-empty = Right-click any control, anywhere, to put it here
 surface-resize = Drag to resize, a square at a time
 surface-remove = Take this control off the surface
-# **What tells two untitled controllers apart.** Every controller has a colour from the
+# **What tells two untitled surfaces apart.** Every surface has a colour from the
 # moment it is made, worked out from its own identifier — so the run of them in
 # the control menu is legible before anybody has named anything, which is the
 # case that was broken. Clearing it puts it back to that one rather than to no
@@ -310,8 +310,8 @@ surface-name-reset = Give the name up, so the surface is told apart by its colou
 surface-columns = Columns
 surface-rows = Rows
 
-# The windows menu's run of controllers, beside its run of mixers and
-# worded the same way. A controller outlives the window it is drawn in, so this is
+# The windows menu's run of surfaces, beside its run of mixers and
+# worded the same way. A surface outlives the window it is drawn in, so this is
 # where a closed one is opened again and where one is unmade for good. It was a
 # page of the settings window; a mixer needed the same list, and two lists of
 # made things belong beside each other in the menu both are opened from rather
@@ -334,7 +334,7 @@ control-menu = Control
 # What was aimed at: the control first, the strip it is on second, because the
 # menu is about the control and the strip is which one of them.
 control-subject = { $control } on { $strip }
-# What each control is called on a controller, where nothing around it says.
+# What each control is called on a surface, where nothing around it says.
 # The words the strip already has are the strip's own keys (strip-mute,
 # config-monitor, strip-polarity-title) rather than a second spelling here; only
 # the controls the strip names with a sentence needed a word of their own.
@@ -355,18 +355,18 @@ control-source-tap-hint = Where this route is taken from: either side of the sou
 control-record-hint = Whether this strip is armed for recording. It has no state of its own: it stands for the lanes tapping this strip, and pressing it arms every one of them.
 control-param-hint = A parameter of an effect in this strip's chain. What its travel means is the plugin's, and is read from the live plugin rather than from a copy, since two plugins spell a key the same and mean different ranges by it.
 control-add-to = Add to { $name }
-control-add-to-new = Add to a new controller
-control-add-to-new-hint = Make a controller and put this control on it.
+control-add-to-new = Add to a new surface
+control-add-to-new-hint = Make a surface and put this control on it.
 control-remove-from = Remove from { $name }
 control-reset = Reset to default
 control-reset-hint = Put this control back where it starts.
 control-copy-address = Copy address
-# Arming, and the same button once it is armed. Learning waits for a control
-# controller to send something and binds that to this control; it times out on its
+# Arming, and the same button once it is armed. Learning waits for a controller
+# to send something and binds that to this control; it times out on its
 # own, so "cancel" is a way to stop early rather than the only way out.
 # The panic, as the control menu heads it. The bar's own hint says the same
 # thing at length; this is the one line a menu has room for.
-control-midi-panic-hint = Tells every MIDI destination to stop. It is a control like any other, so it can go on a controller or under a button on a desk, which is where a panic is most use.
+control-midi-panic-hint = Tells every MIDI destination to stop. It is a control like any other, so it can go on a surface or under a button on a controller, which is where a panic is most use.
 # The transport, as the control menu heads each of its buttons. Play and stop
 # report which of the two the desk is in, so a button on a controller can be lit
 # by it; a rewind is a press and has nothing to report.
@@ -542,7 +542,7 @@ strip-rules-name = Rules
 strip-raw = Show what livemix has actually stored about this strip
 strip-remove = Remove
 strip-remove-prompt = Remove?
-strip-remove-hint = Remove { $name } from the controller
+strip-remove-hint = Remove { $name } from the desk
 strip-remove-cascade = Removing { $name } takes its routes and its plugin chain with it.
 # The two directions a strip is looked along: what feeds it, named Feeds, and
 # what it sends, named Sends. Not one question worded twice any longer — each
@@ -613,7 +613,7 @@ strip-source-tap-hint = Which of the source strip's four points travels down thi
 # does, an inch below — so these are what say which is which.
 strip-gain-unity = Fader position in dB. Click to return it to unity.
 strip-peak = The loudest this has been in dB, which is where the marker floating in the meter is. Press to clear it
-strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the controller is unlocked.
+strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the mixer is unlocked.
 strip-show-hint = Show this strip in this mixer again
 # Wiring one of the routes in a run, said in the run's own words: this is the
 # button that makes what "Sends" and "Feeds" list.
@@ -1019,7 +1019,7 @@ solo-no-monitors-detail = Press the cog on an output strip and turn Monitor on, 
 ## Layout (settings.rs)
 
 layout-title = Layout
-layout-hint = How the controller is arranged is set by moving the windows themselves, and is remembered per session.
+layout-hint = How the workspace is arranged is set by moving the windows themselves, and is remembered per session.
 layout-hint-detail = Which windows are open, where they are docked and how big they are all follow the windows. The one thing that cannot be done by moving them is to give the whole arrangement up at once.
 layout-reset = Reset the layout
 layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
@@ -1043,7 +1043,7 @@ status-session-hint = Which session this screen is looking through, and the ones
 status-language = Language
 status-language-hint = Which language the desk is read in.
 
-# Which desk the controller is read on. Beside the arrangement rather than on a page
+# Which desk the workspace is read on. Beside the arrangement rather than on a page
 # of its own: both are what the workspace looks like and both are the session's.
 theme = Appearance
 theme-hint = Which desk this screen reads. Stored against the session, so two people on one livemix can be in different rooms; the mixer itself is the same either way.
@@ -1057,7 +1057,7 @@ raw-global-hint = Settings for this machine, exactly as they are stored: the key
 raw-session-hint = Settings for the session this browser is looking through, exactly as they are stored.
 raw-session-hint-detail = Everyone else in it sees these; everyone in another session has their own.
 raw-thing-hint = What livemix has written down about this, key by key.
-raw-thing-hint-detail = A setting is stored here and read from here, so this is what to look at when what is on the controller and what livemix is doing appear to disagree. What is typed is sent the same way the control that owns it sends it, and the row then shows what came of it.
+raw-thing-hint-detail = A setting is stored here and read from here, so this is what to look at when what is on the screen and what livemix is doing appear to disagree. What is typed is sent the same way the control that owns it sends it, and the row then shows what came of it.
 raw-empty = Nothing stored.
 raw-gone = That is no longer there.
 raw-save-hint = Store { $key }
@@ -1589,10 +1589,10 @@ midi-deaf-gone = The controller this listens to has been removed, so nothing wil
 midi-deaf-unjoined = This controller is joined to no MIDI input, so nothing will ever arrive here. Open the controllers to join one.
 midi-deaf-protocol = This controller has no connection left that speaks the protocol this mapping is written in, so nothing will ever arrive here. Open the controllers to join one.
 midi-monitor-clear-state-hint = Forget where this controller's controls are. Every message it sent stays in the log, which is a different question and used to be cleared with it.
-# The Mackie Control vocabulary, named for a person. The surface's own names
+# The Mackie Control vocabulary, named for a person. The controller's own names
 # rather than tidier ones: whoever is reading this has the controller in front
 # of them, and a key called something livemix invented is one they cannot find.
-# Sixty-six of them, so they are offered by the block of the surface they are
+# Sixty-six of them, so they are offered by the block of the controller they are
 # on; see midi-mcu-group-*.
 midi-mcu-fader = Fader
 midi-mcu-vpot = V-pot
@@ -1660,7 +1660,7 @@ midi-mcu-scrub = Scrub
 midi-mcu-user-switch-a = User switch A
 midi-mcu-user-switch-b = User switch B
 midi-mcu-fader-touch = Fader touch
-# The blocks the surface is divided into, which is how sixty-six controls are
+# The blocks the controller is divided into, which is how sixty-six controls are
 # offered as something somebody can read down.
 midi-mcu-group-strip = Strip
 midi-mcu-group-assign = Assignment
@@ -1677,7 +1677,7 @@ midi-mcu-strip = { $kind } { $strip }
 midi-mcu-master = Master { $kind }
 midi-mcu-master-strip = Master
 # Which of the two vocabularies a mapping listens in. A mapping learned from an
-# MCU surface used to be stuck in MCU, the form having no way to say otherwise.
+# MCU controller used to be stuck in MCU, the form having no way to say otherwise.
 # The address field, which completes and says when what is typed names nothing.
 # The picker beside the address field, which walks the address a component at a
 # time: which strip, then which of its controls.
@@ -1694,7 +1694,7 @@ midi-trigger-mode-hint = Whether this mapping listens for a named MCU control or
 midi-trigger-mcu-group = Block
 midi-trigger-mcu-group-hint = Which part of the controller this listens to: the strips, the transport, or the keys beside them.
 midi-trigger-mcu-kind = MCU control
-midi-trigger-mcu-kind-hint = Which control on that part of the controller. Named rather than numbered, because on an MCU surface the assignment is the protocol's.
+midi-trigger-mcu-kind-hint = Which control on that part of the controller. Named rather than numbered, because on an MCU controller the assignment is the protocol's.
 midi-trigger-mcu-strip = Which strip it is on
 routing-add = What goes here
 routing-add-input = Input
