@@ -4104,20 +4104,26 @@ holds none of them - every one is a statement temporary, deliberately - which is
 why a function touching that much state is not the hazard it looks like. And
 most callers take one lock, do the work, and drop it before taking the next.
 
-## Two MIDI paths, and only one reaches the monitor
+## MIDI traffic reaches the monitor by explicit observation
 
 - **A control port** — a MIDI *input* some controller is joined to. The cycle
   copies what arrives into `mixer::Ear` as well as metering it, and the pass
   between cycles hands it to `SharedState::on_midi_message`, which moves
   mappings and fills the traffic window.
 - **An ordinary MIDI channel** — mixed on the audio thread and never passing
-  `on_midi_message`, so **the traffic window does not show it**.
+  `on_midi_message`. Watched buses publish their merged MIDI through
+  `note_bus_midi`; observing a bus does not require a controller assignment.
 
-**The attribution that used to make the second unreachable is gone.** What was
-written here was that a channel had no identity inside the mixer to file
-traffic under. A source is keyed by a `PortId` now and every channel has one;
-the messages are already buffered in `PortChannel::events`. Widening the
-monitor is a decision, not a wall.
+Device/controller traffic and watched-bus traffic have independent bounded
+histories, so a busy bus cannot evict a quiet device's messages. One sequence
+orders both; the gap warning reports eviction, not intentional source removal.
+Removing a bus retires its history under the same lock order as publication,
+which prevents a late backend drain from restoring the deleted subject.
+
+The browser replaces its cached history after reconnecting, because a bus may
+have disappeared while it was offline. Polls carry both request ownership and
+an epoch: an obsolete callback cannot restore a deleted bus, release a newer
+request, or roll the displayed history back.
 
 ## What a mapping can name, and what draws it
 
@@ -4397,14 +4403,14 @@ and no port appeared anywhere. What replaced it:
   become one number and the second is never sent. `McuControl::feedback` is
   deliberately not total — a V-pot is an endless encoder with no position, and
   its ring is a control this vocabulary does not name.
-- **The traffic window is grouped by controller, and its two halves clear apart**
-  (`shared::monitor`). A `MidiSource` is keyed by `ControllerId`. The log line is
+- **Traffic history and current controller values clear independently**
+  (`shared::monitor`). A `MidiSource` is keyed by `MidiSubject`. A controller line is
   written **once per controller as the message arrives**
   (`on_midi_message`'s fan-out), carrying the port it came in on, so rewiring
   afterwards cannot rewrite what the log says happened. `clear_midi_monitor` is
   the log alone and `clear_controller_state` is one controller's fold; the second
-  must never touch the ring, or `Monitor::oldest` opens a hole and reports it as
-  messages the desk could no longer keep.
+  must leave the history intact: resetting a controller's current values does
+  not erase what it previously sent.
 - **A controller carries two MIDI meters wherever it is named**
   (`controllers::ControllerMeters`): yellow in (`$meter-midi-color`), red out
   (`$meter-midi-out-color`, a red of its own — `$meter-over-color` already means
