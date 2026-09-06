@@ -1416,19 +1416,27 @@ impl Processor {
 
         let soloing = solo.gates_events();
 
-        for (slot, port, mut notes) in midi_pending.drain(..) {
-            let Some(out) = outputs
-                .get_mut(slot)
-                .filter(|o| o.ready && o.id == port)
-                .and_then(|o| o.channels.iter_mut().find(|c| carries_events(c.format)))
+        midi_pending.retain_mut(|(slot, port, notes)| {
+            let Some(output) = outputs.get_mut(*slot).filter(|o| o.id == *port) else {
+                // A removed transport is not a new port's debt.
+                return false;
+            };
+            if !output.ready {
+                return true;
+            }
+            let Some(out) = output
+                .channels
+                .iter_mut()
+                .find(|c| carries_events(c.format))
             else {
-                continue;
+                return true;
             };
 
-            if carries_events(out.format) && out.active {
+            if out.active {
                 notes.release(&mut out.events);
             }
-        }
+            !notes.is_empty()
+        });
 
         if core::mem::take(midi_panic) {
             for output in outputs.iter_mut() {
@@ -1526,13 +1534,15 @@ impl Processor {
                     continue;
                 };
 
+                direct.notes.flush(&mut out.events);
                 for event in src.events.iter() {
-                    direct.notes.observe(event.kind, event.data);
+                    if !direct.notes.forward(event, &mut out.events) {
+                        continue;
+                    }
                     out.event_peak = out.event_peak.max(event_velocity(event.kind, event.data));
                     out.event_last = out
                         .event_last
                         .followed_by(event_message(event.kind, event.data));
-                    out.events.push(event);
                 }
             }
         }
@@ -1735,6 +1745,12 @@ impl Processor {
 
         for bus in buses.iter_mut() {
             if !bus.carries.audio {
+                // A bounded release can arrive after the tail armed by route
+                // retirement has elapsed. Let that last batch reach the
+                // instrument, and give its newly released voices their tail.
+                if !bus.events.is_empty() {
+                    bus.tail = bus.tail.max(bus.inserts.tail());
+                }
                 if bus.tail == 0 {
                     continue;
                 }
@@ -1775,7 +1791,13 @@ impl Processor {
         let soloing = solo.gates_events();
 
         for bus in buses.iter_mut() {
-            if !bus.carries.events && !bus.sounding {
+            if !bus.carries.events
+                && !bus.sounding
+                && !playbacks.plays_events_into(TrackTarget::Bus { id: bus.id })
+            {
+                // This accumulator has no carry. Leaving last cycle's offs
+                // here would keep rearming the audio tail after debt is paid.
+                bus.events.begin();
                 bus.holding = false;
                 continue;
             }
@@ -1792,7 +1814,7 @@ impl Processor {
         let Processor { outputs, buses, .. } = self;
 
         for bus in buses.iter_mut() {
-            if !bus.carries.events && !bus.sounding {
+            if !bus.carries.events && !bus.sounding && bus.events.is_empty() {
                 continue;
             }
 
@@ -1860,6 +1882,7 @@ impl Processor {
 
             let stalled = if carries_events(c.format) {
                 if c.events.is_empty() {
+                    window.output_events_dropped += u64::from(c.events.take_dropped());
                     transport.release(acquired);
                     continue;
                 }

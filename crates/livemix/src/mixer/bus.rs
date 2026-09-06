@@ -397,7 +397,7 @@ impl BusData {
         self.released.release(&mut self.events);
 
         let muted = self.dynamics.mute;
-        let mut sounding = false;
+        let mut sounding = !self.released.is_empty();
         let was_holding = self.holding;
 
         {
@@ -427,6 +427,7 @@ impl BusData {
                         link.notes.release(events);
                     }
 
+                    sounding |= !link.notes.is_empty();
                     continue;
                 }
 
@@ -439,12 +440,13 @@ impl BusData {
                         link.notes.release(events);
                     }
 
+                    sounding |= !link.notes.is_empty();
                     continue;
                 };
 
+                link.notes.flush(events);
                 for event in src.events.iter() {
-                    link.notes.observe(event.kind, event.data);
-                    events.push(event);
+                    link.notes.forward(event, events);
                 }
 
                 sounding |= !link.notes.is_empty();
@@ -468,6 +470,7 @@ impl BusData {
                     }
 
                     link.notes.release(events);
+                    sounding |= !link.notes.is_empty();
                 }
             }
         }
@@ -542,18 +545,20 @@ impl BusData {
                 continue;
             }
 
+            notes.flush(&mut out.events);
             for event in self.events.iter() {
-                notes.observe(event.kind, event.data);
+                if !notes.forward(event, &mut out.events) {
+                    continue;
+                }
                 out.event_peak = out.event_peak.max(event_velocity(event.kind, event.data));
                 out.event_last = out
                     .event_last
                     .followed_by(event_message(event.kind, event.data));
-                out.events.push(event);
             }
 
             sounding |= !notes.is_empty();
         }
 
-        self.sounding = sounding;
+        self.sounding = sounding || self.notes.iter().any(|notes| !notes.is_empty());
     }
 }

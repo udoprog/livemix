@@ -67,13 +67,24 @@ impl Events {
 
     /// Take one message, keeping the buffer ordered by offset.
     pub(crate) fn push(&mut self, event: Event<'_>) -> bool {
-        if event.data.len() > EVENT_BYTES {
-            self.dropped += 1;
-            return false;
+        let accepted = self.try_push(event);
+        if !accepted {
+            self.discard(1);
         }
+        accepted
+    }
 
-        if self.spans.len() >= EVENT_COUNT || self.bytes.len() + event.data.len() > EVENT_BYTES {
-            self.dropped += 1;
+    pub(crate) fn discard(&mut self, count: u32) {
+        self.dropped = self.dropped.saturating_add(count);
+    }
+
+    /// A retryable message is not dropped when admission fails. Count carried
+    /// occupancy here: accepting more than commit can retain would lose a
+    /// release after its owner had already marked it delivered.
+    pub(crate) fn try_push(&mut self, event: Event<'_>) -> bool {
+        if self.carried.len() + self.spans.len() >= EVENT_COUNT
+            || self.carried_bytes.len() + self.bytes.len() + event.data.len() > EVENT_BYTES
+        {
             return false;
         }
 
@@ -101,6 +112,10 @@ impl Events {
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.spans.is_empty() && self.carried.is_empty()
+    }
+
+    pub(crate) fn has_dropped(&self) -> bool {
+        self.dropped != 0
     }
 
     /// How many messages this channel has given up on, since it was last asked.
@@ -346,6 +361,36 @@ mod tests {
 
         assert_eq!(events.iter().count(), EVENT_COUNT);
         assert_eq!(events.take_dropped(), 8);
+    }
+
+    #[test]
+    fn carried_messages_reserve_admission_capacity() {
+        for byte_bound in [false, true] {
+            let mut events = Events::default();
+            if byte_bound {
+                assert!(events.push(ev(0, &vec![0; EVENT_BYTES - 2])));
+            } else {
+                for _ in 0..EVENT_COUNT {
+                    assert!(events.push(ev(0, &[0xf8])));
+                }
+            }
+            events.commit(0);
+            events.begin();
+            assert!(!events.try_push(ev(0, &[0x80, 60, 0])));
+            assert_eq!(events.take_dropped(), 0, "a retry is not a loss");
+            assert!(!events.push(ev(0, &[0x90, 60, 1])));
+            assert_eq!(events.take_dropped(), 1);
+            let held = events.iter().count();
+            events.commit(0);
+            assert_eq!(events.iter().count(), held);
+            assert_eq!(
+                events.take_dropped(),
+                0,
+                "commit cannot reject accepted messages"
+            );
+            events.commit(held);
+            assert!(events.try_push(ev(0, &[0x80, 60, 0])));
+        }
     }
 
     /// **A message leaves as the kind it arrived as.** livemix routes MIDI

@@ -22,6 +22,8 @@ const ALL_NOTES_OFF: u8 = 123;
 pub(crate) struct Notes {
     sounding: [u128; CHANNELS],
     sustained: u16,
+    releasing: [u128; CHANNELS],
+    releasing_sustain: u16,
 }
 
 impl Notes {
@@ -51,15 +53,24 @@ impl Notes {
             }
             (0x90, [note, ..]) | (0x80, [note, ..]) => {
                 *sounding &= !(1u128 << (note & 0x7f));
+                self.releasing[channel] &= !(1u128 << (note & 0x7f));
             }
             (0xb0, [controller, value, ..]) => match *controller {
                 SUSTAIN if *value >= 64 => self.sustained |= 1 << channel,
-                SUSTAIN => self.sustained &= !(1 << channel),
+                SUSTAIN => {
+                    self.sustained &= !(1 << channel);
+                    self.releasing_sustain &= !(1 << channel);
+                }
                 ALL_SOUND_OFF | ALL_NOTES_OFF => {
                     *sounding = 0;
                     self.sustained &= !(1 << channel);
+                    self.releasing[channel] = 0;
+                    self.releasing_sustain &= !(1 << channel);
                 }
-                RESET_CONTROLLERS => self.sustained &= !(1 << channel),
+                RESET_CONTROLLERS => {
+                    self.sustained &= !(1 << channel);
+                    self.releasing_sustain &= !(1 << channel);
+                }
                 _ => {}
             },
             _ => {}
@@ -75,8 +86,7 @@ impl Notes {
     /// Forget everything, sending nothing.
     #[inline]
     pub(crate) fn forget(&mut self) {
-        self.sounding = [0; CHANNELS];
-        self.sustained = 0;
+        *self = Self::default();
     }
 
     pub(crate) fn take(&mut self, source: &Self) -> Self {
@@ -92,6 +102,12 @@ impl Notes {
         }
         taken.sustained = self.sustained & source.sustained;
         self.sustained &= !source.sustained;
+        for (channel, wanted) in taken.sounding.iter().enumerate() {
+            taken.releasing[channel] = self.releasing[channel] & wanted;
+            self.releasing[channel] &= !wanted;
+        }
+        taken.releasing_sustain = self.releasing_sustain & taken.sustained;
+        self.releasing_sustain &= !taken.sustained;
         taken
     }
 
@@ -100,36 +116,106 @@ impl Notes {
             *held |= source;
         }
         self.sustained |= source.sustained;
+        for (pending, source) in self.releasing.iter_mut().zip(source.releasing) {
+            *pending |= source;
+        }
+        self.releasing_sustain |= source.releasing_sustain;
     }
 
-    /// Finish everything this route started, into `into`, and forget it.
+    pub(crate) fn pending(&self) -> bool {
+        self.releasing_sustain != 0 || self.releasing.iter().any(|c| *c != 0)
+    }
+
+    pub(crate) fn queue_release(&mut self) {
+        self.releasing = self.sounding;
+        self.releasing_sustain = self.sustained;
+    }
+
+    /// Finish what fits, retaining the rest for the next cycle.
     pub(crate) fn release(&mut self, into: &mut Events) {
-        for (channel, sounding) in self.sounding.iter().enumerate() {
-            let mut sounding = *sounding;
+        self.queue_release();
+        self.flush(into);
+    }
+
+    /// Old releases precede new strikes, even if the route was reopened while
+    /// its destination was full. These fixed bitmaps never allocate on retry.
+    pub(crate) fn flush(&mut self, into: &mut Events) {
+        for channel in 0..CHANNELS {
+            let mut sounding = self.releasing[channel];
 
             while sounding != 0 {
                 let note = sounding.trailing_zeros() as u8;
                 sounding &= sounding - 1;
 
-                into.push(Event {
+                if !into.try_push(Event {
                     offset: 0,
                     kind: MIDI_1_0,
                     data: &[0x80 | channel as u8, note, 0],
-                });
+                }) {
+                    return;
+                }
+                self.releasing[channel] &= !(1u128 << note);
+                self.sounding[channel] &= !(1u128 << note);
             }
         }
 
         for channel in 0..CHANNELS {
-            if self.sustained & (1 << channel) != 0 {
-                into.push(Event {
+            if self.releasing_sustain & (1 << channel) != 0 {
+                if !into.try_push(Event {
                     offset: 0,
                     kind: MIDI_1_0,
                     data: &[0xb0 | channel as u8, SUSTAIN, 0],
-                });
+                }) {
+                    return;
+                }
+                self.releasing_sustain &= !(1 << channel);
+                self.sustained &= !(1 << channel);
             }
         }
+    }
 
-        self.forget();
+    /// Track only messages admitted by the next accumulator. A rejected off
+    /// becomes this route's debt; a rejected strike never becomes a held note.
+    pub(crate) fn forward(&mut self, event: Event<'_>, into: &mut Events) -> bool {
+        self.flush(into);
+        if !self.pending() && into.try_push(event) {
+            self.observe(event.kind, event.data);
+            return true;
+        }
+
+        if event.kind == MIDI_1_0 {
+            if let [status, key, value, ..] = event.data {
+                let channel = usize::from(status & 0x0f);
+                match status & 0xf0 {
+                    0x80 | 0x90 if status & 0xf0 == 0x80 || *value == 0 => {
+                        let held = self.sounding[channel] & (1u128 << (key & 0x7f));
+                        self.releasing[channel] |= held;
+                        if held != 0 {
+                            return false;
+                        }
+                    }
+                    0xb0 => match *key {
+                        ALL_NOTES_OFF | ALL_SOUND_OFF => {
+                            self.releasing[channel] |= self.sounding[channel];
+                            self.releasing_sustain |= self.sustained & (1 << channel);
+                            if self.sounding[channel] != 0 || self.sustained & (1 << channel) != 0 {
+                                return false;
+                            }
+                        }
+                        RESET_CONTROLLERS | SUSTAIN if *key != SUSTAIN || *value < 64 => {
+                            self.releasing_sustain |= self.sustained & (1 << channel);
+                            if self.sustained & (1 << channel) != 0 {
+                                return false;
+                            }
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+        }
+        into.discard(1);
+        false
     }
 }
 
@@ -205,6 +291,104 @@ mod tests {
 
         assert!(notes.is_empty(), "releasing forgets what it finished");
         assert!(released(&mut notes).is_empty(), "and says it only once");
+    }
+
+    #[test]
+    fn releases_keep_their_debt_until_all_2064_messages_are_accepted() {
+        let mut notes = Notes::default();
+        for channel in 0..16 {
+            for note in 0..128 {
+                notes.observe(MIDI_1_0, &[0x90 | channel, note, 100]);
+            }
+            notes.observe(MIDI_1_0, &[0xb0 | channel, SUSTAIN, 127]);
+        }
+        let mut events = Events::default();
+        // Start partly full, then keep a transport-sized carry between retries.
+        for _ in 0..900 {
+            events.push(Event {
+                offset: 0,
+                kind: MIDI_1_0,
+                data: &[0xf8],
+            });
+        }
+        let mut sent = std::collections::BTreeSet::new();
+        for _ in 0..30 {
+            notes.release(&mut events);
+            for event in events.iter().take(127).filter(|e| e.data.len() == 3) {
+                assert!(sent.insert(event.data.to_vec()), "a release was repeated");
+            }
+            events.commit(127);
+            events.begin();
+        }
+        assert!(notes.is_empty());
+        assert!(events.is_empty());
+        assert_eq!(sent.len(), 2064);
+        assert_eq!(events.take_dropped(), 0);
+    }
+
+    #[test]
+    fn a_deferred_off_precedes_a_later_accepted_retrigger() {
+        let mut notes = Notes::default();
+        let mut events = Events::default();
+        let on = Event {
+            offset: 4,
+            kind: MIDI_1_0,
+            data: &[0x90, 60, 100],
+        };
+        assert!(notes.forward(on, &mut events));
+        events.begin();
+        for _ in 0..super::super::events::EVENT_COUNT {
+            events.push(Event {
+                offset: 0,
+                kind: MIDI_1_0,
+                data: &[0xf8],
+            });
+        }
+        assert!(!notes.forward(
+            Event {
+                data: &[0x80, 60, 0],
+                ..on
+            },
+            &mut events
+        ));
+        assert!(notes.pending());
+        assert_eq!(events.take_dropped(), 0);
+        assert!(!notes.forward(on, &mut events));
+        assert_eq!(
+            events.take_dropped(),
+            1,
+            "the rejected retrigger was dropped"
+        );
+        events.begin();
+        assert!(notes.forward(on, &mut events));
+        assert_eq!(
+            events.iter().map(|e| e.data.to_vec()).collect::<Vec<_>>(),
+            [vec![0x80, 60, 0], vec![0x90, 60, 100]]
+        );
+        events.begin();
+        notes.flush(&mut events);
+        assert!(
+            events.is_empty(),
+            "an old off cannot cut the accepted retrigger"
+        );
+        notes.release(&mut events);
+        assert_eq!(events.iter().count(), 1, "the new strike is still held");
+    }
+
+    #[test]
+    fn transferring_a_sources_notes_also_transfers_its_release_debt() {
+        let mut route = Notes::default();
+        route.observe(MIDI_1_0, &[0x90, 60, 100]);
+        route.observe(MIDI_1_0, &[0x90, 64, 100]);
+        route.queue_release();
+        let mut source = Notes::default();
+        source.observe(MIDI_1_0, &[0x90, 60, 100]);
+        let mut retired = Notes::default();
+        retired.extend(route.take(&source));
+        assert_eq!(released(&mut route), [vec![0x80, 64, 0]]);
+        assert_eq!(released(&mut retired), [vec![0x80, 60, 0]]);
+        assert!(!route.pending());
+        assert!(!retired.pending());
     }
 
     /// A channel the receiver was already told to clear is no longer this

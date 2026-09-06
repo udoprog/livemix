@@ -4215,6 +4215,224 @@ fn notes_owed_to_a_destination_are_not_paid_to_its_replacement() {
     );
 }
 
+#[test]
+fn retired_routes_release_large_chords_through_a_partly_full_output() {
+    for retirement in 0..5 {
+        let builder = Rig::builder()
+            .duration(64)
+            .midi_input()
+            .midi_input()
+            .midi_bus()
+            .midi_output()
+            .direct(1, 0);
+        let mut rig = if retirement == 0 || retirement == 4 {
+            builder.direct(0, 0).build()
+        } else {
+            builder.route(0, 0).send(0, 0).build()
+        };
+        // Leave one pitch to an independent source, on the same MIDI channel.
+        let chord: Vec<_> = (0..16)
+            .flat_map(|channel| (0..128).map(move |note| [0x90 | channel, note, 100]))
+            .filter(|message| message[0] != 0x9f || message[1] != 127)
+            .chain((0..16).map(|channel| [0xb0 | channel, 64, 127]))
+            .collect();
+        for chunk in chord.chunks(512) {
+            let events: Vec<_> = chunk.iter().map(|data| (0, data.as_slice())).collect();
+            rig.feed_midi(0, &events);
+            rig.cycle().expect("chord admitted");
+            assert_eq!(rig.published_midi(0).len(), chunk.len());
+        }
+        rig.feed_midi(0, &[]);
+        rig.feed_midi(1, &[(0, &[0x9f, 127, 100])]);
+        rig.cycle().expect("independent source held");
+
+        rig.transport.set_event_capacity(0, 127);
+        rig.feed_midi(1, &vec![(0, &[0xf8][..]); 900]);
+        rig.cycle().expect("output partly full");
+        rig.feed_midi(1, &[]);
+        match retirement {
+            0 => crate::audio::control::remove_port(&mut rig.mixer, 0, Direction::Input),
+            1 => rig.unroute(0, 0),
+            2 => rig.set_mute(Target::Bus(0), 1.0, true),
+            3 => {
+                let id = rig.mixer.buses[0].id;
+                crate::audio::control::remove_bus(&mut rig.mixer, id);
+            }
+            _ => rig.set_mute(Target::Input(0), 1.0, true),
+        }
+        let mut released = std::collections::BTreeSet::new();
+        for _ in 0..30 {
+            rig.cycle().expect("release retry");
+            for (_, message) in rig.published_midi(0) {
+                if message.as_slice() == [0xf8] {
+                    continue;
+                }
+                assert!(
+                    released.insert(message.clone()),
+                    "retirement {retirement}: repeated release"
+                );
+            }
+        }
+        let expected: std::collections::BTreeSet<_> = chord
+            .iter()
+            .map(|message| {
+                if message[0] & 0xf0 == 0x90 {
+                    vec![message[0] - 0x10, message[1], 0]
+                } else {
+                    vec![message[0], 64, 0]
+                }
+            })
+            .collect();
+        assert_eq!(released, expected, "retirement {retirement}: lost release");
+        assert!(rig.mixer.midi_pending.is_empty());
+        assert_eq!(rig.mixer.window.output_events_dropped, 0);
+        rig.set_mute(Target::Input(1), 1.0, true);
+        rig.cycle().expect("independent note still held");
+        assert_eq!(rig.published_midi(0), [(0, vec![0x8f, 127, 0])]);
+    }
+}
+
+#[test]
+fn a_rejected_off_is_retried_before_a_later_cycle_retrigger() {
+    for bus in [false, true] {
+        let builder = Rig::builder()
+            .duration(64)
+            .midi_input()
+            .midi_input()
+            .midi_bus()
+            .midi_output()
+            .direct(0, 0);
+        let mut rig = if bus {
+            builder.route(1, 0).send(0, 0).build()
+        } else {
+            builder.direct(1, 0).build()
+        };
+        rig.feed_midi(1, &[(0, &[0x90, 60, 100])]);
+        rig.cycle().expect("note held");
+        rig.feed_midi(1, &[]);
+        rig.transport.set_event_capacity(0, 1);
+        rig.feed_midi(0, &vec![(0, &[0xf8][..]); 1024]);
+        rig.cycle().expect("1023 carried clocks");
+        rig.feed_midi(0, &[(0, &[0xf8])]);
+        rig.feed_midi(1, &[(0, &[0x80, 60, 0])]);
+        rig.cycle().expect("off rejected by full output");
+        rig.feed_midi(0, &[]);
+        rig.feed_midi(1, &[]);
+        rig.transport.set_event_capacity(0, 1024);
+        rig.cycle()
+            .expect("old off retried without another source event");
+        let offs: Vec<_> = rig
+            .published_midi(0)
+            .iter()
+            .filter(|(_, data)| data.len() == 3)
+            .cloned()
+            .collect();
+        assert_eq!(offs, [(0, vec![0x80, 60, 0])]);
+        rig.feed_midi(1, &[(4, &[0x90, 60, 100])]);
+        rig.cycle().expect("later retrigger");
+        assert_eq!(rig.published_midi(0), [(4, vec![0x90, 60, 100])]);
+        rig.feed_midi(1, &[]);
+        rig.cycle().expect("no stale off");
+        assert!(rig.published_midi(0).is_empty());
+        assert_eq!(rig.mixer.window.output_events_dropped, 0);
+    }
+}
+
+#[test]
+fn a_silenced_playback_retries_more_than_one_buffer_of_note_releases() {
+    for (target, retirement) in [Target::Input(0), Target::Bus(0), Target::Output(0)]
+        .into_iter()
+        .flat_map(|target| (0..3).map(move |retirement| (target, retirement)))
+    {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .midi_input()
+            .midi_bus()
+            .midi_output()
+            .route(0, 0)
+            .send(0, 0)
+            .build();
+        let mut producer = rig.play_events(target, Insertion::PreFader);
+        rig.set_transport(true, false);
+        for batch in 0..4u8 {
+            for channel in batch * 4..batch * 4 + 4 {
+                for note in 0..128 {
+                    assert!(producer.write(
+                        u64::from(batch) * 64,
+                        MIDI_1_0,
+                        &[0x90 | channel, note, 100]
+                    ));
+                }
+            }
+            rig.cycle().expect("playback chord");
+            assert_eq!(rig.published_midi(0).len(), 512);
+        }
+        rig.transport.set_event_capacity(0, 127);
+        match retirement {
+            0 => rig.drop_lane(0),
+            1 => rig.set_transport(false, false),
+            _ => rig.lane_state(0, true, false),
+        }
+        let mut released = std::collections::BTreeSet::new();
+        for _ in 0..24 {
+            rig.cycle().expect("retired playback release");
+            for (_, data) in rig.published_midi(0) {
+                assert_eq!(data[0] & 0xf0, 0x80);
+                assert!(
+                    released.insert(data.clone()),
+                    "retired playback repeated an off"
+                );
+            }
+        }
+        assert_eq!(
+            released.len(),
+            2048,
+            "retired playback lost its second buffer"
+        );
+        assert_eq!(rig.mixer.window.output_events_dropped, 0);
+    }
+}
+
+#[test]
+fn a_playback_keeps_due_records_that_do_not_fit_its_cycle_buffer() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+    let mut producer = rig.play_events(Target::Input(0), Insertion::PreFader);
+    assert!(producer.write(0, MIDI_1_0, &[0x90, 60, 100]));
+    for _ in 1..1024 {
+        assert!(producer.write(0, MIDI_1_0, &[0xf8]));
+    }
+    assert!(producer.write(0, MIDI_1_0, &[0x80, 60, 0]));
+    rig.set_transport(true, false);
+    rig.cycle().expect("full playback buffer");
+    assert_eq!(rig.published_midi(0).len(), 1024);
+    rig.cycle().expect("due off retained in records");
+    assert_eq!(rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
+    rig.set_transport(false, false);
+    rig.cycle().expect("no duplicate stop release");
+    assert!(rig.published_midi(0).is_empty());
+}
+
+#[test]
+fn an_oversized_playback_record_does_not_block_later_notes() {
+    let mut rig = Rig::builder().duration(64).midi_output().build();
+    let mut producer = rig.play_events(Target::Output(0), Insertion::PreFader);
+    let oversized = vec![0xf0; super::events::EVENT_BYTES + 1];
+    assert!(producer.write(0, MIDI_1_0, &oversized));
+    assert!(producer.write(64, MIDI_1_0, &[0x90, 60, 100]));
+    rig.set_transport(true, false);
+    rig.cycle().expect("permanent rejection");
+    assert!(rig.published_midi(0).is_empty());
+    assert_eq!(rig.mixer.window.output_events_dropped, 1);
+    rig.cycle().expect("later record progresses");
+    assert_eq!(rig.published_midi(0), [(0, vec![0x90, 60, 100])]);
+    assert_eq!(rig.mixer.window.output_events_dropped, 1);
+}
+
 /// **A destination attached while the desk is running is delivered to**, and
 /// the tracker that takes was grown on the control plane rather than inside
 /// the cycle. `BusData::deliver_events` reads that list on the audio
@@ -6517,6 +6735,79 @@ fn a_synthesizer_rings_out_when_the_keyboard_that_fed_it_goes() {
         !rig.bus_walked(0),
         "the bus went on being mixed after the synthesizer had let go"
     );
+}
+
+#[test]
+fn a_deleted_bus_lane_finishes_deferred_notes_without_a_midi_output() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .send(0, 0)
+        .build();
+    rig.attach_builtin(
+        Target::Bus(0),
+        api::PluginKind::Synth,
+        encoded_settings(
+            api::PluginKind::Synth,
+            &[
+                (dsp::synth::VOICES, 1.0),
+                (dsp::synth::ATTACK, 0.0),
+                (dsp::synth::RELEASE, 0.0),
+            ],
+        ),
+        Vec::new(),
+    );
+    let mut producer = rig.play_events(Target::Bus(0), Insertion::PreFader);
+    let chord: Vec<_> = (0..16)
+        .flat_map(|channel| (0..64).map(move |note| [0x90 | channel, note, 100]))
+        .chain([[0x9f, 100, 100]])
+        .collect();
+    rig.set_transport(true, false);
+    for (batch, chunk) in chord.chunks(512).enumerate() {
+        for data in chunk {
+            assert!(producer.write(batch as u64 * 64, MIDI_1_0, data));
+        }
+        rig.cycle()
+            .expect("last voice held beyond the first release batch");
+    }
+    assert!(peak(rig.published(0, 0)) > 0.0);
+    rig.drop_lane(0);
+    assert!(!rig.mixer.buses[0].carries.events);
+    assert!(
+        !rig.mixer.buses[0].sounding,
+        "there is no MIDI destination tracker"
+    );
+    rig.cycle().expect("first 1024 releases");
+    assert_eq!(rig.mixer.buses[0].events.iter().count(), 1024);
+    assert_eq!(
+        rig.mixer.buses[0].tail, 0,
+        "the one-frame retirement tail expired"
+    );
+    assert!(
+        rig.mixer.buses[0].inserts.tail() > 0,
+        "the final pitch is still held"
+    );
+    rig.cycle()
+        .expect("last release reaches the synth despite the expired tail");
+    assert_eq!(rig.mixer.buses[0].events.iter().count(), 1);
+    assert_eq!(rig.mixer.buses[0].inserts.tail(), 0);
+    for _ in 0..8 {
+        rig.mark_bus(0);
+        rig.cycle().expect("release debt exhausted");
+        assert!(rig.mixer.buses[0].events.is_empty());
+        assert_eq!(rig.mixer.buses[0].tail, 0);
+        assert!(!rig.bus_walked(0), "stale offs kept rearming the bus");
+        assert_eq!(peak(rig.published(0, 0)), 0.0);
+    }
+    // Revisit the audio path without striking a note: a skipped off would
+    // resurrect its held voice here, after the bus had appeared silent.
+    let _producer = rig.play_events(Target::Bus(0), Insertion::PreFader);
+    for _ in 0..8 {
+        rig.cycle().expect("empty replacement lane");
+        assert_eq!(rig.mixer.buses[0].inserts.tail(), 0);
+    }
+    assert!(peak(rig.published(0, 0)) < 1e-4, "the old voice revived");
 }
 
 /// **A release falls all the way back to silence.** A synthesizer that let a

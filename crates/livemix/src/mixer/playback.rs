@@ -57,7 +57,7 @@ impl Playback {
     /// for the two would let the sample half say the note half was empty.
     #[inline]
     fn sends(&self) -> bool {
-        self.notes && !self.out.is_empty()
+        self.notes && (!self.out.is_empty() || self.out.has_dropped() || self.sounding.pending())
     }
 
     /// The block this track contributes, if it has one.
@@ -132,12 +132,12 @@ impl Playback {
         }
 
         if !audible && !self.sounding.is_empty() {
-            self.sounding.release(&mut self.out);
+            self.sounding.queue_release();
         }
 
         if moved || !playing {
             if !self.sounding.is_empty() {
-                self.sounding.release(&mut self.out);
+                self.sounding.queue_release();
             }
 
             return;
@@ -170,13 +170,18 @@ impl Playback {
                     .saturating_sub(position)
                     .min(u64::from(u32::MAX)) as u32;
 
-                self.sounding.observe(message.kind, message.data);
-
-                self.out.push(super::Event {
+                let event = super::Event {
                     offset,
                     kind: message.kind,
                     data: message.data,
-                });
+                };
+                if event.data.len() > super::events::EVENT_BYTES {
+                    // Waiting cannot make an oversized record fit. Count it
+                    // once and let the records behind it progress.
+                    self.out.discard(1);
+                } else if !self.out.try_push(event) {
+                    break;
+                }
             }
 
             consumed = records.consumed();
@@ -186,9 +191,11 @@ impl Playback {
     }
 
     /// Push this lane's messages into a destination that carries them.
-    pub(crate) fn inject_events(&self, out: &mut Events) {
+    pub(crate) fn inject_events(&mut self, out: &mut Events) {
+        out.discard(self.out.take_dropped());
+        self.sounding.flush(out);
         for event in self.out.iter() {
-            out.push(event);
+            self.sounding.forward(event, out);
         }
     }
 
@@ -227,7 +234,7 @@ pub(crate) struct Playbacks {
     /// Note-offs a lane owes a destination it has stopped feeding, held until
     /// the cycle can deliver them.
     ///
-    /// A lane releases what it is holding inside [`Playback::poll_events`],
+    /// A lane queues releases inside [`Playback::poll_events`],
     /// which only runs while the lane still carries notes and is still in the
     /// set. Deleting it, pointing it at something that carries audio, or moving
     /// it to another bus all take that path away with the notes still down, and
@@ -235,7 +242,7 @@ pub(crate) struct Playbacks {
     /// stuck. This is `Processor::midi_pending` for lanes, and the target is
     /// carried with the notes for the same reason the port is there: they are
     /// owed to the destination that was told about them.
-    owed: Vec<(TrackTarget, Events)>,
+    owed: Vec<(TrackTarget, Notes)>,
 }
 
 impl Playbacks {
@@ -292,10 +299,8 @@ impl Playbacks {
             let walked_away = playback.target != want.target || (playback.notes && !want.notes);
 
             if walked_away && !playback.sounding.is_empty() {
-                let mut out = Events::default();
-                out.begin();
-                playback.sounding.release(&mut out);
-                self.owed.push((playback.target, out));
+                self.owed
+                    .push((playback.target, core::mem::take(&mut playback.sounding)));
             }
 
             playback.target = want.target;
@@ -325,15 +330,12 @@ impl Playbacks {
             kept.push(playback);
         }
 
-        for mut gone in self.tracks.drain(..) {
+        for gone in self.tracks.drain(..) {
             if gone.sounding.is_empty() {
                 continue;
             }
 
-            let mut out = Events::default();
-            out.begin();
-            gone.sounding.release(&mut out);
-            self.owed.push((gone.target, out));
+            self.owed.push((gone.target, gone.sounding));
         }
 
         self.tracks = kept;
@@ -498,29 +500,21 @@ impl Playbacks {
     /// between two points of a MIDI strip. See `Captures::capture_events`, which
     /// is the same argument on the way in.
     pub(crate) fn play_events(&mut self, target: TrackTarget, out: &mut Events) {
+        // Retired lanes finish before a replacement can restrike the same
+        // pitch. Retain debt until the destination actually admits its offs.
+        self.owed.retain_mut(|(owed, notes)| {
+            if *owed == target {
+                notes.release(out);
+            }
+            !notes.is_empty()
+        });
+
         for playback in self
             .tracks
-            .iter()
+            .iter_mut()
             .filter(|p| p.sends() && p.target == target)
         {
             playback.inject_events(out);
-        }
-
-        // What a lane that walked away owes is paid once and forgotten, so a
-        // destination is never told twice to stop a note it is not holding.
-        let mut at = 0;
-
-        while at < self.owed.len() {
-            if self.owed[at].0 != target {
-                at += 1;
-                continue;
-            }
-
-            let (_, events) = self.owed.remove(at);
-
-            for event in events.iter() {
-                out.push(event);
-            }
         }
     }
 
