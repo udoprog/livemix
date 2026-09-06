@@ -2475,6 +2475,32 @@ written, from a worktree as from the checkout.
 The cli crate's binary is **`livemixctl`**, not `livemix-cli` — the name to
 check for if you are confirming an install landed.
 
+## Everything gets a test, and the processing stage most of all
+
+**The user asked for this outright on 2026-09-06.** A change lands with a test
+for each behaviour it introduces, and the bar rises with how far the code is
+from anything a person can see.
+
+**In `crates/livemix/src/mixer/` it is not enough to unit-test a helper.** The
+processing stage is where a fault is silent by construction: nothing on screen
+says a cycle summed the wrong buffer, released the wrong note or spun a thread,
+and the browser suite runs `without_audio` and so cannot see any of it. Drive
+real cycles through the rig — `mixer/tests.rs` and the `Rig` in
+`mixer/testing.rs` — and assert what came out.
+
+**The tests to write are the ones a helper cannot prove.** Not "the flag is
+set", but "a note held on a strip that solo took away was released rather than
+truncated"; not "the gate returns false", but "the cycle did not visit the pass".
+A branch whose interesting case is argued in a doc comment while the tests cover
+the easy half is not finished.
+
+**Where a behaviour genuinely cannot be reached, say so and say what would be
+needed.** That is a useful answer and it goes in `TODO.md`; leaving it uncovered
+quietly is not. Two standing examples: `crates/e2e` builds livemix
+`without_audio`, so no browser test exercises the audio backend at all; and
+`Bridge::reconcile_feeds` needs a real PipeWire stream, so the seam between the
+shared state and the backend is read rather than tested.
+
 ## The lead keeps this file and TODO.md current
 
 **Only the lead writes `TODO.md` and `AGENTS.md`**, and the obligation that
