@@ -2693,8 +2693,13 @@ impl Tracks {
         let at = from.min(to);
         let len = from.abs_diff(to).max(step.max(1));
 
-        self.global
-            .draw_take(track_id, at, len, ctx.link().callback(Msg::Painted));
+        self.global.draw_take(
+            track_id,
+            at,
+            len,
+            Vec::new(),
+            ctx.link().callback(Msg::Painted),
+        );
 
         true
     }

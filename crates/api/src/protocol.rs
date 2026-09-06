@@ -998,18 +998,15 @@ pub struct EditNotesResponse {
     pub taken: bool,
 }
 
-/// **Put a MIDI take with nothing in it on a lane.** This is what the paint
-/// tool sends, and it is the only way a take exists that was neither recorded
-/// nor brought in from a file.
-///
-/// `len` is what was dragged out, in frames, and it is the take's whole length:
-/// the notes are drawn into it afterwards through [`EditNotesRequest`], which
-/// only writes inside the stretch a part plays.
+/// Draw a MIDI take, optionally with its first notes. Creating the take and
+/// those notes together makes a double-click in an empty editor one undo step.
 #[derive(Debug, Encode, Decode)]
 pub struct DrawTakeRequest {
     pub track_id: TrackId,
     pub at: u64,
     pub len: u64,
+    #[musli(default)]
+    pub notes: Vec<Note>,
 }
 
 /// **Whether the take was made.** A lane that has gone, a desk with nowhere to

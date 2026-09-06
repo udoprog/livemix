@@ -2724,6 +2724,19 @@ async fn draw_take(
     shared: &crate::shared::SharedState<'_>,
     request: &api::DrawTakeRequest,
 ) -> api::DrawTakeResponse {
+    if request.len == 0
+        || request.notes.iter().any(|note| {
+            note.at >= request.len
+                || note.end() > request.len
+                || note.len == 0
+                || note.note > 127
+                || note.channel > 15
+                || !(1..=127).contains(&note.velocity)
+        })
+    {
+        return api::DrawTakeResponse { taken: false };
+    }
+
     let files = shared.track_files();
 
     if files.is_unset() {
@@ -2741,8 +2754,16 @@ async fn draw_take(
     let path = crate::tracks::midi::path(files.directory(), &stem);
     let storage = files.storage.clone();
 
+    let notes = request.notes.clone();
+    let len = request.len;
     let written = blocking::spawn("draw-take", move || {
-        crate::tracks::midi::create(&*storage, &path, rate)?.finalize()
+        crate::tracks::midi::create(&*storage, &path, rate)?.finalize()?;
+        if !notes.is_empty() {
+            let take = crate::tracks::midi::open(&*storage, &path)?;
+            let (bytes, _) = take.edited(len, &[], &notes);
+            storage.write(&path, &bytes)?;
+        }
+        anyhow::Ok(())
     })
     .await;
 
@@ -3100,6 +3121,7 @@ mod tests {
                 track_id,
                 at: 96_000,
                 len: LEN,
+                notes: Vec::new(),
             },
         )
         .await;
@@ -3197,6 +3219,82 @@ mod tests {
                 .snippets
                 .len(),
             1
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_editor_draws_a_take_and_its_first_note_as_one_step() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+        state.set_storage(std::sync::Arc::new(crate::storage::Memory::new()));
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+        let note = api::Note {
+            at: 0,
+            len: 12_000,
+            channel: 0,
+            note: 60,
+            velocity: 96,
+        };
+        let mut request = api::DrawTakeRequest {
+            track_id,
+            at: 48_000,
+            len: note.len,
+            notes: vec![note],
+        };
+        assert!(super::draw_take(&state, &request).await.taken);
+        let (snippet_id, recording_id) = {
+            let tracks = state.tracks().lock();
+            let snippet = tracks
+                .get(&track_id)
+                .unwrap()
+                .snippets
+                .values()
+                .next()
+                .unwrap();
+            (snippet.id, snippet.recording_id())
+        };
+        let response = super::snippet_notes(
+            &state,
+            &api::SnippetNotesRequest {
+                snippet_id,
+                part: 0,
+                recording_id,
+                offset: 0,
+                len: note.len,
+                from: 0,
+                to: note.len,
+            },
+        )
+        .await;
+        assert!(response.answered);
+        assert_eq!(response.notes, [note]);
+        assert!(state.undo().await);
+        assert!(
+            state
+                .tracks()
+                .lock()
+                .get(&track_id)
+                .unwrap()
+                .snippets
+                .is_empty()
+        );
+        request.notes[0].at = request.len;
+        assert!(
+            !super::draw_take(&state, &request).await.taken,
+            "an invisible first note is refused"
+        );
+        assert!(
+            state
+                .tracks()
+                .lock()
+                .get(&track_id)
+                .unwrap()
+                .snippets
+                .is_empty()
         );
     }
 

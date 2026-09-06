@@ -56,9 +56,8 @@ impl Tracks {
         }
     }
 
-    /// **Open the editor on a track, or shut it if it is already open on that
-    /// one.** A track with no notes on it has nothing to edit, so it refuses
-    /// rather than opening an empty pane.
+    /// Open the editor, including on an empty or audio-only lane: drawing the
+    /// first MIDI take must not require importing one first.
     pub(crate) fn edit_notes(&mut self, track_id: TrackId) -> bool {
         self.menu_lane = None;
 
@@ -70,16 +69,7 @@ impl Tracks {
             return true;
         }
 
-        let midi = {
-            let tracks = self.global.tracks().borrow();
-
-            match tracks.get(&track_id) {
-                Some(track) => self.lane_is_midi(track),
-                None => false,
-            }
-        };
-
-        if !midi {
+        if self.global.tracks().borrow().get(&track_id).is_none() {
             return false;
         }
 

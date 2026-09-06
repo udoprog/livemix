@@ -645,8 +645,7 @@ impl Tracks {
 
                 {self.records(track)}
 
-                if self.lane_is_midi(track) {
-                    <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
+                <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
 
                     {block_row([menu_block(
                         "source",
@@ -658,6 +657,7 @@ impl Tracks {
                         link.callback(move |_: MouseEvent| Msg::EditNotes(track_id)),
                     )])}
 
+                if self.lane_is_midi(track) {
                     if self.pitch.contains_key(&track_id) {
                         {block_row([menu_block(
                             "source",

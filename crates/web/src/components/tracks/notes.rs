@@ -765,11 +765,11 @@ impl Tracks {
             return false;
         }
 
-        let Some(roll) = under.closest(".piano-roll").ok().flatten() else {
-            return false;
+        let (Some(snippet_id), Some(part)) = (snippet_of(&under), part_of(&under)) else {
+            return self.draw_editor_note(ctx, event, &under);
         };
 
-        let (Some(snippet_id), Some(part)) = (snippet_of(&under), part_of(&under)) else {
+        let Some(roll) = under.closest(".piano-roll").ok().flatten() else {
             return false;
         };
 
@@ -816,6 +816,53 @@ impl Tracks {
 
         self.send_edit(ctx, snippet_id, part, Vec::new(), vec![note]);
 
+        true
+    }
+
+    /// Empty space in the pane has no recording yet. Write the first note and
+    /// its take together, so neither a failed write nor undo leaves a shell.
+    fn draw_editor_note(
+        &self,
+        ctx: &Context<Self>,
+        event: &MouseEvent,
+        under: &web_sys::Element,
+    ) -> bool {
+        let Some(editing) = self.editing else {
+            return false;
+        };
+        let Some(roll) = under.closest(".tracks-editor-roll").ok().flatten() else {
+            return false;
+        };
+        let Some(fraction) = fraction_of(&self.ruler, event) else {
+            return false;
+        };
+        let tracks = self.global.tracks().borrow();
+        let Some(track) = tracks.get(&editing.track) else {
+            return false;
+        };
+        let pitch = self.pitch_of(track);
+        let rect = roll.get_bounding_client_rect();
+        let row =
+            ((f64::from(event.client_y()) - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
+        let note = (f64::from(pitch.high()) - row * f64::from(pitch.span))
+            .ceil()
+            .clamp(0.0, f64::from(MAX_PITCH)) as u8;
+        let at = self.frames_of(fraction);
+        let at = self.snap_point(at, Landing::Note).unwrap_or(at);
+        let len = ((self.global.tracks_config().grid() * self.rate()).round() as u64).max(MIN_LEN);
+        self.global.draw_take(
+            editing.track,
+            at,
+            len,
+            vec![api::Note {
+                at: 0,
+                len,
+                channel: 0,
+                note,
+                velocity: DRAWN_VELOCITY,
+            }],
+            ctx.link().callback(Msg::Painted),
+        );
         true
     }
 

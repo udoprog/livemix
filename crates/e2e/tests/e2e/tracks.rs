@@ -2651,6 +2651,42 @@ const LANE_EDIT_NOTES: &str = "[data-test='lane-menu-edit-notes']";
 /// analyzer's own split is drawn with.
 const EDITOR_SEAM: &str = ".tracks-split > .seam";
 
+#[tracing::instrument(skip_all)]
+pub async fn an_empty_track_opens_an_editor_that_can_draw_its_first_note(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver
+        .wait_count("[data-test='note-editor-empty']", 1)
+        .await?;
+    driver
+        .find_one_by(".tracks-editor-roll")
+        .await?
+        .double_click()
+        .await?;
+    driver.wait_count(EDITOR_NOTE, 1).await?;
+    driver
+        .wait_count(".tracks-lanes [data-test='note']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='note-editor-empty']", 0)
+        .await?;
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(EDITOR_NOTE, 0).await?;
+    driver.wait_count(TAKE, 0).await?;
+    driver
+        .wait_count("[data-test='note-editor-empty']", 1)
+        .await?;
+    driver.find_one_by(EDITOR_CLOSE).await?.click().await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_EDIT_NOTES).await?.click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    Ok(())
+}
+
 /// Open the editor the way a person does, and wait until it has drawn the take.
 async fn open_editor(driver: &mut TestDriver, session: &e2e::Session) -> Result<()> {
     import_midi(driver, session).await?;

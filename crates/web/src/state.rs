@@ -3997,7 +3997,14 @@ impl Global {
     /// **Draw a MIDI take with nothing in it onto a lane**, which is what the
     /// paint tool sends. The answer says whether the desk made it, so a stretch
     /// that was dragged out and refused does not go unsaid.
-    pub(crate) fn draw_take(&self, track_id: TrackId, at: u64, len: u64, on_taken: Callback<bool>) {
+    pub(crate) fn draw_take(
+        &self,
+        track_id: TrackId,
+        at: u64,
+        len: u64,
+        notes: Vec<api::Note>,
+        on_taken: Callback<bool>,
+    ) {
         self.when_open(move |state| {
             let key = state.next_request.get();
             state.next_request.set(key.wrapping_add(1));
@@ -4008,7 +4015,12 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::DrawTakeRequest { track_id, at, len })
+                .body(api::DrawTakeRequest {
+                    track_id,
+                    at,
+                    len,
+                    notes,
+                })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {
