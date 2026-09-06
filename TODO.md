@@ -5,8 +5,21 @@ settled design decisions are in `AGENTS.md`; completed work is in Git history.
 Prune an item when it lands or is rejected. Add tests with implementation,
 especially real processing-cycle tests for audio/MIDI behavior.
 
-Follow `AGENTS.md` for verification and coordination. The items below are a
-backlog, not active assignments.
+Follow `AGENTS.md` for verification and coordination. Unassigned items remain
+backlog. Current batches (each agent works in its own worktree):
+
+- **channel_backend — priority 1:** output-solo path selection, then plugin-tap
+  participation. Keep direct/bus and tap changes separately reviewable.
+- **channel_contract — priority 1:** note undo based on actual changes and
+  deterministic failure coverage; then atomic disk-lane claim and migration
+  guard regressions. Report each completed item separately.
+- **channel_surface — priority 2:** silent peak readouts, visible light-theme
+  rotary travel, bipolar trim fill, and keyboard access to typed fader values.
+  Use separate commits and browser regressions for behavior changes.
+
+Open product choices were sent to the user on 2026-09-06. Do not implement their
+alternatives until answered. Builds/tests remain user-run; agents may compile
+test targets with `cargo check` and must report that tests were not executed.
 
 ## Routing, MIDI and DSP
 
