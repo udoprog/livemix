@@ -64,7 +64,8 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   output and messages on the MIDI one. A single physical output carrying both
   would still want the `.first()` work in *New tasks*, but nothing the user
   asked for needs it.
-- [ ] **The traffic view watches any channel.** Phase 2, not dispatched. Once
+- [ ] **The traffic view watches any channel.** Phase 2, dispatched 2026-09-06
+  on `a-bus-carries-watchable-traffic`. Once
   `main` carries the keyboard, a person will open the traffic window on `main`.
   `MidiSubject` has only `Controller` and `Port`, and `MidiWatch::key` takes a
   `PortId` - and it is a **stored** key, so widening it has to answer for
@@ -126,8 +127,9 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   whether the two runs should be reconciled.
 
 - [ ] **The stale `virtual` port_config row is left on disk** by the device
-  migration. Harmless - the one-shot is guaranteed by the desk setting rather
-  than by the row's absence - but it is a row that no longer means anything.
+  migration. Dispatched 2026-09-06 on `a-bus-carries-watchable-traffic`.
+  Harmless - the one-shot is guaranteed by the desk setting rather than by the
+  row's absence - but it is a row that no longer means anything.
   Clearing it wants a `ClientEvent::PortConfigRemoved`; the `Op::RemovePortConfig`
   it would drive already exists.
 
@@ -139,7 +141,8 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   outside that brief. Whoever takes it answers for views stored under the old
   shape.
 
-- [ ] **`Pitch` declares no tail, and it holds one.** Left by
+- [ ] **`Pitch` declares no tail, and it holds one.** Dispatched 2026-09-06 on
+  `a-bus-carries-watchable-traffic`. Left by
   `a-tail-outlives-its-source`, which gave every other plugin built on a delay
   line an honest answer: a reverb its predelay plus its RT60, an echo its time
   times the repeats left before one is inaudible, an aligner its offset. The
