@@ -170,7 +170,7 @@ $surface-handle: 20px;
   width: $surface-handle;
   height: $surface-handle;
   border-radius: $border-radius;
-  background: rgba($dark-color, 0.65);
+  background: $raised-color;
   cursor: pointer;
 
   &:hover {

@@ -430,7 +430,7 @@ span.tracks-name {
         border-color: $link-color;
         box-shadow:
             0 0 0 2px $link-color,
-            0 0 0 3px rgba($dark-color, 0.55);
+            0 0 0 3px theme.sink($link-color, 55%);
     }
 
     &.selected:not(.recording) {
@@ -456,8 +456,8 @@ span.tracks-name {
             45deg,
             transparent,
             transparent 4px,
-            rgba($dark-color, 0.35) 4px,
-            rgba($dark-color, 0.35) 8px
+            theme.alpha($contrast-color, 35%) 4px,
+            theme.alpha($contrast-color, 35%) 8px
         );
     }
 
@@ -537,11 +537,11 @@ $take-band: 10px;
 // The banding a keyboard's black keys make, kept faint: it is there to say
 // which row is which pitch, and a note has to read as louder than it.
 .piano-row-black {
-    background: rgba($dark-color, 0.09);
+    background: theme.alpha($contrast-color, 9%);
 }
 
 .piano-row-octave {
-    box-shadow: inset 0 1px 0 rgba($dark-color, 0.25);
+    box-shadow: inset 0 1px 0 theme.alpha($contrast-color, 25%);
 }
 
 // Velocity is read twice: as the note's own colour, which every take carries,
@@ -599,8 +599,8 @@ $take-band: 10px;
     bottom: 0;
     height: var(--velocity-lane);
     pointer-events: none;
-    background: rgba($dark-color, 0.2);
-    box-shadow: inset 0 1px 0 rgba($dark-color, 0.35);
+    background: theme.alpha($contrast-color, 20%);
+    box-shadow: inset 0 1px 0 theme.alpha($contrast-color, 35%);
 }
 
 // A stem is the note it belongs to, drawn again as a height: same fill, same
