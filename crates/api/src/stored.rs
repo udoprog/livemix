@@ -170,6 +170,7 @@ mod tests {
                 }),
                 return_on_stop: true,
                 head_width: Some(9),
+                editor_split: Some(0.6),
             },
             TracksConfig::encode,
             TracksConfig::decode,
