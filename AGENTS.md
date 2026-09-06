@@ -2978,6 +2978,52 @@ timed under their own names, which they were not until the same day - all three
 event phases had been logging under `deliver_direct`, so `timings` published
 their sum.
 
+## A synthesizer converts a kind, and a bus is still the adapter
+
+**The rule did not widen. No port carries two kinds.** A synthesizer takes notes
+in and puts samples out, which makes it the first thing that converts a kind
+*inside* a strip - but it converts it in the one place where both kinds already
+sit side by side. A bus is not one kind or the other: it holds a merge of
+messages and a sum of samples as two accumulators filled by two passes. A
+synthesizer in a bus's chain reads the merge and adds into the sum. That is the
+bus adapting, done with a plugin rather than by splitting a wire, and a port
+channel still has exactly one negotiated format.
+
+**A port hands its chain no messages at all.** `Inserts::produces_audio` takes a
+`bool` saying whether notes reach the host, and a port asks with `false` however
+its own channels are negotiated. So a synthesizer standing in a port's chain is
+honestly no source: on an audio port there are no notes, and on a MIDI port
+there is nowhere for samples to go - `source_block` refuses to hand out an event
+channel's buffer. The one host that answers `true` is a bus.
+
+**The event pass runs before the audio pass, and that ordering is load-bearing.**
+`BusData::merge` is split in two. `merge_sources` settles this cycle's merge
+before `mix_buses`, because the merge is the block a note-driven plugin renders
+from. `deliver_events` keeps its old place after the direct-out deliveries, so
+what an output port publishes is in the order it always was - moving it would
+swap a bus event against a direct event at the same offset.
+
+**A synthesizer's tail is what its voices are holding, not what its settings
+say.** A tail is what a chain still owes from input it has already had, and a
+synth's input it has already had is *the notes that are down*: nothing sounding
+owes nothing, a chord owes its release the way a reverb owes its RT60. So
+`Synth::tail` asks the voice pool, and **floors at one frame** - the note-offs a
+falling route generates come from `merge_sources` and only `mix_buses` hands
+them to the plugin, so a synth declaring no tail would never see them. Nothing
+would be audible, and the voices would stay held: the chord comes back the
+moment anything reaches that bus again.
+
+**A bus that carries only notes can be given a chain, and only a bus.** The
+plugin picker was gated on a strip already carrying audio, which made the
+synthesizer unreachable - a bus fed by nothing but a keyboard carries no audio
+*until* a synthesizer is in its chain. A port keeps the audio gate.
+
+**`encoded_settings` sits beside `plugin_settings` in the rig on purpose.**
+`plugin_settings` stores every value as an `f64`, and **a parameter whose range
+counts reads an `f64` back as no answer and falls to its default** - so a voice
+count set that way looks set and behaves unset. `encoded_settings` goes through
+the descriptor. Reach for it wherever a test sets a counted parameter.
+
 ## The icons and flags are in the tree
 
 Everything livemix draws is in the tree and needs nothing fetched.
@@ -3525,6 +3571,22 @@ refuses rather than inventing a merge commit when the situation is not what you
 thought. Never force, never rewrite, never push. Verify rather than trusting a
 report: the branch exists, the tree is clean, and `git merge-base --is-ancestor
 main <branch>`.
+
+**A clean rebase is not a correct one, and an exhaustive `match` is where this
+bites.** On 2026-09-06 a rebase silently auto-merged
+`only_a_delay_line_holds_audio_worth_ringing_out` by taking the worker's older
+copy of the region over `main`'s newer one - no conflict raised, and a landed fix
+reverted. It surfaced only because the test then failed. A long `match` whose
+arms two branches both edit is a magnet for this: the regions do not overlap
+line-for-line, so git merges them happily and the *set* of arms comes out wrong.
+**After a rebase, read what you have in any such region rather than trusting a
+clean result, and re-run the tests even where nothing conflicted.**
+
+**Re-run the targeted tests on `main` after every merge, not on the branch.** The
+same day, `961b98bf` had to fix a guard that failed on `main` and on neither
+branch: one branch wrote an exhaustive `match` pinning which plugins hold a tail,
+another gave `Pitch` one, and neither could see the other. That is what the
+re-run is for, and it is the only thing that finds it.
 
 **`--ff-only` takes exactly one sibling.** Branches cut from the same base are
 siblings, not a chain: the moment one lands, every other stops being a
