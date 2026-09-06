@@ -16,8 +16,7 @@ backlog. Current batches (each agent works in its own worktree):
   and normal external playback suppressed. Path-gating implementation is paused;
   confirm mode replacement, monitor fallback and external MIDI behavior first.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 2:** fix the misleading and orphaned source
-  documentation listed below, then preserve the MIDI label on dormant rules.
+- **channel_contract — priority 2:** preserve the MIDI label on dormant rules.
   Note undo remains drafted and awaits the
   partial-batch policy below.
 - **channel_surface — priority 2:** keep the plugin rail usable on short strips.
@@ -124,14 +123,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
   `e2e/tests/e2e/mixer.rs`, web `mix.rs` / `mix_view.rs` / `strip.rs`,
   and server audio control, mixer tests/capture and shared control. A renamed
   e2e test also needs its registration changed.
-- [ ] **Fix misleading/orphaned docs:**
-
-  - `quantize_button` claims grid-off is unreachable despite `grid_menu.rs`.
-  - `mixer/capture.rs` links nonexistent `Captures::is_empty`.
-  - `routing.rs`: paragraphs above `Effect`, `head_icon` and `filters`.
-  - PipeWire `Bridge::update_from_client`: unrelated recording/plugin docs.
-  - Explain why `Port::absent_channel_label` cannot use the port's width to
-    choose M/L/R; blindly sharing `channel_label` would mislabel missing channels.
 - [ ] **Check locale-country flag generation against the actual locale set.**
   The generated set follows `iso639/data/to-3166.csv`; an unmapped country gets
   the UN fallback. Avoid introducing a heavy `api` dependency into the
