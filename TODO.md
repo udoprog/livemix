@@ -340,11 +340,259 @@ where meaning lives; one idea is drawn one way in both places it appears.
   "B…" over a one-strip group with 800px of empty mixer beside it**. That one is
   not the rig: the window is 1265px wide.
 
+### What the adversarial review of 2026-09-06 found
+
+**Read against `ba9cdead..ca3e6bdc`, 215 commits.** The reviewer marked its own
+attribution and it is kept here, because it says how much a finding has been
+looked at: **[traced]** it read itself, **[relayed, verified]** a subagent
+claimed and it checked, **[relayed]** a subagent claimed and it did not. It
+spawned four `Explore` subagents against instructions and said so; they were
+read-only and the worktree was clean, and the attribution exists because of it.
+
+**The lead verified findings 1 and the mechanism under it end to end.** The rest
+are as the reviewer left them.
+
+- [ ] **A bus output set against a port that is gone takes the daemon down.**
+  **[relayed, verified; lead re-verified in full]** `a12d8ec5` deleted
+  `if !self.signals_agree(...) { return; }` from `set_bus_output_channels` and
+  `set_bus_input_channels`. Only the crossed-signal half needed to go:
+  `signals_agree` also refused a port that does not exist, because `port_signal`
+  answers `None` for one. `signals_agree` is now gone from the tree entirely.
+  **The asymmetry is visible in `db.rs` itself** - the `Key::PortOutput` arm
+  still carries `if !ports.contains_key(&to) { return; }` and the
+  `Key::BusOutput` arm three lines above it has no equivalent.
+  **State**: a browser more than one `FLUSH_INTERVAL` stale - a backgrounded or
+  reconnecting tab - clicks a bus-output cell for a port already removed and
+  persisted. Also deterministic for a port added and removed inside one flush
+  window, since `Pending` keeps one tense per key.
+  **Wrong answer**: `INSERT INTO bus_output_links` runs against
+  `to_port INTEGER NOT NULL REFERENCES ports (id)` with
+  `PRAGMA foreign_keys = ON`; the insert fails, `apply_ops` rolls the whole
+  batch back, and `application.rs`'s loop does
+  `db.flush(&client).await.context("persisting configuration")?` - **the daemon
+  exits, live audio stops, every browser goes with it, and every other change in
+  that batch is lost.** All five links checked by the lead: the missing guard,
+  the surviving one beside it, the foreign key, the pragma, and the `?`.
+  *Note*: the same-window delete-then-click ordering is survivable - `resolve`
+  emits `Present` before `Removed` - so the crash needs the row already absent.
+
+- [ ] **The synthesizer's phase does not wrap above the sample rate, and the
+  default waveform blows up.** **[traced]** `transpose = octave*12 +
+  detune/100` reaches +49 semitones and `note_hz(note + transpose)` is never
+  clamped, while `Synth::oscillator` wraps with a single `if phase >= 1.0 {
+  phase -= 1.0 }` - so any `increment > 1.0` grows without bound.
+  **State**: octave +4 and any note >= 102 at 48 kHz (>= 100 at 44.1 kHz). Note
+  108 is the top key of an 88-key piano.
+  **Wrong answer**: simulated with the exact code at note 108 / +4 octaves,
+  **saw is -7.9e4 after 1000 samples and -1.85e8 after one second**, still
+  growing, summed straight into the bus scratch by `add_ramp`. **SAW is the
+  descriptor default.** SQUARE grows linearly; TRIANGLE and SINE only alias.
+  `generator.rs` has the identical wrap and is safe only because its frequency
+  is descriptor-capped - **the synth is the first oscillator whose pitch is
+  not.** No test in `synth.rs` touches `OCTAVE`, `DETUNE` or `transpose`.
+
+- [ ] **`capture_notes` never back-dates its take, so the head of every MIDI
+  take is dropped.** **[relayed, verified]** `capture_audio` opens at
+  `position.saturating_sub(available / width)`; `capture_notes` opens at
+  `position` flat and then drops every message with
+  `message.frame.checked_sub(take.at)`. The audio thread stamps from the moment
+  `Captures::poll` sees armed, the disk side opens on a 250 ms tick, so
+  **0-250 ms at the head of every MIDI take is gone** - and gone asymmetrically:
+  a note struck inside the window and released after loses its note-on and keeps
+  its note-off, so `Take::paired` finds a release with no strike and the note
+  vanishes. On a lane taking both, **one pass produces two takes at different
+  places on the same lane.** `arming_during_a_pass_opens_a_take_there` pins the
+  audio side; there is no MIDI analogue.
+
+- [ ] **A lane on a bus writes an empty take of the kind it did not record,
+  every pass.** **[relayed, verified]** `TrackTarget::Bus { .. } => (true,
+  true)` unconditionally, and `refresh_tracks` intersects it with the lane's
+  `TrackCapture` but **not with the bus's `Carries`, which `refresh_feeds`
+  computes right next door.** Arm a lane on an audio-only bus and roll: you get
+  the WAV plus a `.lmid`, a `Recording` row and a `Snippet` holding zero
+  messages; on a notes-only bus, a WAV of pure silence. Two takes stacked at the
+  same frame after every pass. `finish_take` does not drop an empty take and
+  `reap` will not collect it because a snippet names it. **The reviewer's own
+  recommendation**: intersect `offers` with the bus's `Carries` in
+  `refresh_tracks`, where the answer is already in hand.
+
+- [ ] **A lane that goes away, or stops carrying notes, never finishes what it
+  left sounding.** **[relayed, verified]** `sounding` is released only inside
+  `Playback::poll_events`, which `poll` calls only `if track.notes`, and
+  `Playbacks::want` ends `self.tracks = kept`, dropping the `Playback` and its
+  `Notes` together. Three browser-reachable routes: delete the lane mid-note;
+  re-point its feed from a MIDI bus to an audio port, which makes the release
+  path unreachable for ever; re-point from bus A to bus B. **This is the exact
+  hazard `remove_port`/`remove_bus` were reworked for in this range** - they
+  hand trackers to `midi_pending` with the comment *a tracker left behind is
+  worse*. A lane has no equivalent hand-off.
+
+- [ ] **The bridge keeps a strike queue whose writing end has been replaced.**
+  **[relayed, verified]** `Bridge::reconcile_feeds`'s
+  `match (self.inject.take(), struck)` first arm carries the standing receiver
+  across unconditionally, and `Receiver` has no `has_writer`. Double-click the
+  virtual instrument switch so `false` and `true` land in one drain: the bridge
+  keeps an orphaned receiver, every later key press mints a sender it will never
+  take, and **the keyboard is silent with the switch on and the rule matching,
+  until restart.** The whole take/carry-across block is unexercised - every
+  `mixer/tests.rs` test calls `rig.inject` by hand.
+
+- [ ] **Four faults in the piano roll's editing gestures.** **[relayed, mostly
+  verified]** All four are live and visible.
+  - **`quantize` duplicates a note that spans a razor cut** and pins the copy at
+    the cut. `cut_snippet` makes two snippets sharing one recording and the
+    server filter is an overlap test, so a straddling note is returned for both
+    parts; `quantize` sends one edit per part and the tail part's
+    `note.at.saturating_sub(offset)` collapses to 0. Undo only takes back the
+    second edit.
+  - **`quantize` shortens notes its own doc promises not to touch.** The doc
+    says *only where a note starts is moved*; the code writes
+    `len: note.len.min(last.saturating_sub(want))`. Hits any note whose end
+    reaches the part end - which is what `Take::paired` gives a recording
+    stopped mid-note. `quantize_puts_the_notes_on_the_grid...` only reads
+    `data-at`.
+  - **Dragging a note's head past its tail drags the tail with it.**
+    `Nudge::applied` clamps `at` and `len` independently. Head at 1000 len 100
+    dragged +500 gives `at 1500, len 1` - the untouched tail moved. Dragged left
+    off the start, `len` becomes 5100. `a_drag_is_held_to_what_a_note_can_be`
+    uses a `Nudge` shape no grab produces and **would pass with the coupling
+    removed entirely.**
+  - **`quantize` with nothing picked moves takes the pane is not showing**,
+    against its own doc: `editor_takes` filters off-window takes and `quantize`
+    iterates `track.snippets.values()` unfiltered.
+
+- [ ] **Deleting the track the piano-roll editor is open on strands half the
+  window.** **[relayed, verified]** `Msg::Changed` reaps thirteen fields and
+  **not `editing`**; the only `self.editing = None` in the crate is the close
+  toggle. `Tracks::editor` then bails and draws nothing - no `Split`, no close
+  button - while `lanes_style` still asks `self.editing.is_some()` and pins the
+  lanes at `flex: 0 1 50%`. **The bottom half is permanently blank with no
+  gesture on screen that gives it back.**
+
+- [ ] **Undo of a note edit reports a failed file rewrite as a step taken.**
+  **[relayed, verified]** `run_all_note_work`'s result is discarded, then
+  `*held = back`, `mark_history_dirty()` and `return true` run unconditionally.
+  `run_note_work` returns `None` on a missing recording row, a non-`.lmid` file,
+  an unset tracks directory, or any IO error. The cursor moves, no
+  `RecordingUpdated` goes out, every browser still draws the old notes - and a
+  redo then writes two note-ons for one channel/pitch/frame, which `Take::paired`
+  reads as a zero-length note plus one running to the take end. Relatedly
+  `apply_undo` builds the inverse from the *request*, contradicting
+  `run_note_work`'s doc that it is built from the answer.
+
+- [ ] **Publishing what a channel carries rewrites the configuration database.**
+  **[relayed, verified]** `set_port_carries`/`set_bus_carries` reach
+  `notify_observers`, which skips only audio-backend clients - so the
+  persistence client gets `PortUpdated` on every carries change, `port_ops`
+  rewrites the whole row plus every config row, and the flush timer arms.
+  **`Carries` is not a stored field** and both doc comments say *held here so
+  the surface can be told* without mentioning the write. A slow-enumerating USB
+  interface or a flapping peer link writes the same bytes to disk per flap.
+
+- [ ] **`sync_lanes` reads the formats and claims the ends under two separate
+  locks.** **[relayed, verified structurally]** `exchange.formats(track_id)`
+  then `claim_disk(track_id)`, with the `Lane` stamped from the first. If
+  `provision` lands between them - any change to a lane's capture setting,
+  target, feed, width or rate - the new `Lane` carries old formats and new ends;
+  next tick removes it and the fresh lane's `claim_disk` returns
+  `DiskEnds::default()` because ends are handed out once. **That lane records
+  nothing and plays nothing back, silently, for the rest of the process.**
+  Narrow, traced not reproduced. The two want to be one call under one lock.
+
+- [ ] **`Synth::reconfigure` cuts a sounding voice instead of letting go of it,
+  and says otherwise.** **[traced]** The comment says a voice past the new count
+  *is let go of here*; the code is `*voice = Voice::default()` - idle, envelope
+  0, in one sample. Hold eight notes, lower the count to four: an audible click,
+  on a plugin whose `Voice::strike` goes to trouble to avoid exactly that.
+
+- [ ] **`Port::remove_config` answers "did the value change", not "can this be
+  forgotten".** **[relayed, not verified]** `ConfigField::Virtual =>
+  core::mem::take(&mut self.virtual_instrument)` returns the previous flag, so
+  for any boolean field **the `false` rows are exactly the ones it refuses to
+  clean up** - `PortConfigRemoved` never fires, the row stays on disk
+  permanently and unreachable.
+
+- [ ] **Two virtual-instrument faults on the way in and out.** **[relayed;
+  the first verified]** Turning the device off **swallows the releases for keys
+  still held** - `virtual_note` returns early on `!enabled` and
+  `set_virtual_instrument(false)` clears the config first, so key-up is dropped;
+  every other way a MIDI source goes away in this range grew a release path. The
+  reviewer could not prove the hung note, only the swallow. And **strikes played
+  before the device is routed fire in one block with their note-offs
+  discarded**: with no rule the receiver stays parked, the ring fills, and
+  `Sender::send` drops the newest - so the note-ons survive and the note-offs do
+  not. That is the natural order, since the keyboard page works before routing.
+
+- [ ] **Two comments now false, and two tests that prove nothing.** **[mixed]**
+  `quantize_button`'s *nothing on screen can reach that state today* is false -
+  `grid_menu.rs` draws `grid-off`, one click, first item in the menu.
+  `edit_notes`'s *refuses rather than opening an empty pane* is contradicted by
+  `Tracks::editor`'s own `note-editor-empty` branch.
+  `the_migration_does_not_run_twice` still passes with its guard deleted,
+  because `cb90ed2b` made its premise false. And `mixer/capture.rs`'s module doc
+  names `[Captures::is_empty]`, which **does not exist anywhere in the crate** -
+  an unresolved intra-doc link.
+
 ## New tasks
 
 **The intake.** Provided as written - by the user, or by an investigation
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
+
+- **Eleven observations from the adversarial review of 2026-09-06**, none with
+  a traced failure scenario. Kept as leads rather than work.
+
+  - **`BusData::events` outlives its cycle.** `merge_bus_sources`'s early
+    `continue` skips `merge_sources`, the only caller of `events.begin()`, while
+    `mix_buses` may still run the bus on `carries.audio` - so a bus that keeps
+    audio and stops carrying events hands the chain the same stale batch for
+    ever. **In every ordering the reviewer could construct the payload is
+    note-offs, which `Synth::note_off` no-ops**, so the invariant is broken and
+    the output is not. One-line fix: clear `events` beside `bus.holding = false`.
+  - `Synth::oscillator` calls the shared noise generator once per sounding voice
+    per frame, so a white or pink patch **gets louder with polyphony**. The doc
+    argues this is wanted; the level depending on how many keys are down is
+    worth a second look.
+  - `Playback::playing` is written every cycle and read nowhere - a dead field
+    on a struct the audio thread walks.
+  - `GainSampler::sample` builds `self.hosted` under one guard and consumes it
+    under another, so a chain removed in between publishes one stale chain-end
+    sample. No ordering hazard; nothing is held across.
+  - `SharedState::virtual_note` **reads like a check-then-act and is not** - the
+    reviewer tried to construct a lost note from concurrent presses and could
+    not, because `has_reader` is `Arc::strong_count > 1` and the receiver is
+    stored under the same guard. Recorded so the next reader does not redo the
+    proof.
+  - `Notes::release` pushes up to 16x128+16 note-offs into an `Events` that
+    refuses past 1024, then calls `forget()` unconditionally - past 1024
+    sounding notes the surplus is dropped *and* forgotten.
+  - `play_events` ignores `EventProducer::write`'s return. Infallible today
+    given the `free() < wanted` pre-check; a frame whose group exceeded the ring
+    would stall the lane permanently with no counter and no log.
+  - `PeakWriter` does not clamp its channel count to `MAX_CHANNELS`; every
+    shipped caller clamps, so unreachable today.
+  - `MeterLevels` gained a field under `#[musli(Binary, packed)]`, where
+    `#[musli(default)]` does nothing - a frame-size change, harmless while both
+    ends ship together.
+  - `note_bus_midi` writes into the same bounded monitor ring as ports with
+    `PortId::EMPTY`, so **a busy watched bus evicts port lines**, and
+    `forget_midi_source` can never reach a bus's entries.
+  - `InjectedDeliveries::carries_events` is a no-op where `RemoteDeliveries`'s
+    is not, and `probe.rs` documents that call as what catches a mis-negotiated
+    MIDI port.
+
+- **A note starting before its part's offset, and a note dragged past its part's
+  end.** **[relayed, not verified]** Two halves of the same missing clamp, both
+  from the 2026-09-06 adversarial pass. A straddling note is drawn at a negative
+  `left` and clipped by `.tracks-part { overflow: hidden }`, but every gesture
+  collapses it to the part start - **alt-sweep the first pixels of a tail take
+  and press Delete, and a note in the head take on the other side of the cut
+  disappears**; `picked_span` is also wrong by `offset - note.at`. And where
+  `draw_note` clamps into the part, `Nudge::applied` does not, so a note dragged
+  past the part end is accepted, stops being returned by `want_notes`, and
+  cannot be selected, dragged back, deleted or played - only Ctrl-Z recovers it
+  and nothing says so. **The parked item is that `draw_note`'s clamp is
+  unannounced; this is the opposite half.**
 
 - **Six things the 2026-09-06 visual review saw and did not trace.** Each needs
   somebody to find the rule before it is work. **About a third of these turn out
@@ -660,8 +908,24 @@ because it is what makes the range computable next time:
 
 | review | last run against |
 |---|---|
-| adversarial | `ba9cdead`, 2026-09-05 |
+| adversarial | `ca3e6bdc`, 2026-09-06 |
 | visual | `ca3e6bdc`, 2026-09-06 |
+
+**Where the 2026-09-06 adversarial pass stopped:**
+
+- **Covered**: the MIDI/bus and `Carries` work, capture and taps, the
+  synthesizer, the piano roll, the virtual instrument and MIDI control plane,
+  today's event-path fixes, `dsp` dynamics, and the lock/allocation/panic sweeps
+  across the whole range.
+- **Never reached**: the `data-test` contract sweep - **the reviewer was
+  mid-way, its command failed on shell quoting, and it stopped; this is the
+  cheapest thing for the next pass to pick up** and is already parked as
+  unverified. Also `plugins/pitch.rs` and `shift.rs` DSP correctness (still
+  unreviewed from the last pass, a listening job), `sweep/src/colours.rs`,
+  `tools/src/main.rs`, `network/`, `peer/`, `spectrum`,
+  `tracks/{peaks,import,export}.rs`, whether `TrackCapture` round-trips through
+  the DB, and the Windows backend.
+- **It ran no build and no tests.** Every finding is from reading.
 
 **Where the 2026-09-06 visual pass stopped**, so the next one starts from its
 edges rather than from the top:
@@ -953,6 +1217,30 @@ work under it means anything.
   repository can take it - it wants two machines and an hour.
 
 ## Not a work item
+
+- **What the 2026-09-06 adversarial pass checked and found clean.** All of it
+  the reviewer's own reading, kept so nobody pays for it twice.
+
+  - **No indexing, slicing, `copy_from_slice`, `split_at` or `chunks_exact` was
+    added to production code** anywhere in `crates/{livemix,dsp,api,midi,web}`
+    in 215 commits. The two raw `[]` added in `plugins/chain.rs` are bounded by
+    `MAX_CHANNELS`, which `AGENTS.md` permits. **Worth knowing: the panic-ban
+    test greps only six textual operations and sees none of this class.**
+  - **No new bound lock pair in production code.** Every new `lock()` in the
+    range is test code or a scoped single-lock block that notifies after
+    dropping. The documented order is intact.
+  - **No new allocation on the audio thread.** `44c80b54` genuinely closed the
+    `entry()`/`resize_with` hole - `entry` now appears only in `testing.rs` and
+    `audio/control.rs`. `midi_pending` drains a POD payload, so nothing is freed
+    in the cycle either.
+  - The synth's tail arithmetic is right: `refresh_feeds` arms on the fall of
+    `carries.audio` and the count is exactly `ceil(release_frames / duration)`.
+  - `Coeffs::design` clamps to `nyquist - 1`. The expander gate change is
+    complete - the browser plots through the same `dsp::expander_out_db`.
+    `travel.rs`'s `share` guards `span <= 0.0` *before* its `clamp`, so
+    `Ord::clamp`'s panic is unreachable; every `Reading` construction is ordered.
+  - `MidiMessage::read` gives a zero-velocity note-on `held: false`, so the
+    synth cannot be left with a permanently-zero-gain voice. Closed.
 
 - **`lit()` is one treatment, and the frame that looks like two is a trap.**
   Recorded 2026-09-06 because it is what the tracing rule is for. Two readers
