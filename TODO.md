@@ -340,20 +340,16 @@ the daemon. That one was checked link by link before it was believed, and it
 held. **The rest are as the reviewer left them** - read the attribution before
 acting on one, and verify a `[relayed]` before you believe it.
 
-- [ ] **The synthesizer's phase does not wrap above the sample rate, and the
-  default waveform blows up.** **[traced]** `transpose = octave*12 +
-  detune/100` reaches +49 semitones and `note_hz(note + transpose)` is never
-  clamped, while `Synth::oscillator` wraps with a single `if phase >= 1.0 {
-  phase -= 1.0 }` - so any `increment > 1.0` grows without bound.
-  **State**: octave +4 and any note >= 102 at 48 kHz (>= 100 at 44.1 kHz). Note
-  108 is the top key of an 88-key piano.
-  **Wrong answer**: simulated with the exact code at note 108 / +4 octaves,
-  **saw is -7.9e4 after 1000 samples and -1.85e8 after one second**, still
-  growing, summed straight into the bus scratch by `add_ramp`. **SAW is the
-  descriptor default.** SQUARE grows linearly; TRIANGLE and SINE only alias.
-  `generator.rs` has the identical wrap and is safe only because its frequency
-  is descriptor-capped - **the synth is the first oscillator whose pitch is
-  not.** No test in `synth.rs` touches `OCTAVE`, `DETUNE` or `transpose`.
+- [ ] **Whether a synth voice should be clamped to Nyquist, or go on aliasing.**
+  The unbounded half was the defect and is closed (`1a660543`): the wrap is
+  `fract()` now, so a voice pitched over the sample rate stays on the scale
+  instead of reaching 4.9e6. **What is left is a musical decision rather than a
+  fix.** `transpose` reaches +49 semitones and nothing clamps
+  `note_hz(note + transpose)`, so the top of a keyboard with the octave up is
+  still an aliased tone - exactly as the 0.5-to-1.0 increment band always has
+  been. Clamping to just under Nyquist would silently mistune a note somebody
+  asked for; leaving it means a key that plays noise. The descriptor allows the
+  range deliberately, which is why this is not a worker's to settle.
 
 - [ ] **`capture_notes` never back-dates its take, so the head of every MIDI
   take is dropped.** **[relayed, verified]** `capture_audio` opens at
