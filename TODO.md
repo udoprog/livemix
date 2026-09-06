@@ -173,7 +173,7 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
-- [ ] **Two dead rules in the stylesheet, both harmless, both misleading.**
+- [ ] **Two dead rules in the stylesheet, both harmless, both misleading.** *[`a-stylesheet-that-means-what-it-says`]*
   Filed while landing the icon work.
 
   `.form-switch-bare`'s nested `&:hover:not(:disabled) > .switch-box {
@@ -187,19 +187,19 @@ where meaning lives; one idea is drawn one way in both places it appears.
   32px or say what the rule was trying to buy - **a rule that never matched is
   worse than none**, because the next reader takes it as fact.
 
-- [ ] **Three greyed things that do not say why.** `rotary.unavailable` and
+- [ ] **Three greyed things that do not say why.** *[`a-stylesheet-that-means-what-it-says`]* `rotary.unavailable` and
   `fader[aria-disabled]` both keep `pointer-events: none`, and `Rotary`'s title
   is its own reading, so only the blocks and the tap picker carry the reason a
   control is pale. **Giving `Rotary` a `why` prop is two lines.** The rule wants
   the reason readable everywhere it applies, not only where it was easy.
 
-- [ ] **The Windows backend publishes `Carries` a pass late.** Its `set_format`
+- [ ] **The Windows backend publishes `Carries` a pass late.** *[`a-note-with-no-key-to-let-go-of`]* Its `set_format`
   calls are either inside a reconcile pass or in `rebind`, which only ever sets
   `Format::Audio`, so the between-cycles call that PipeWire got has no
   equivalent there. Harmless in that the answer still arrives, late rather than
   wrong. Pairs with the unrun `./win-build.sh -c` below.
 
-- [ ] **A bus merge allocates on the audio thread.** `entry(&mut bus.notes,
+- [ ] **A bus merge allocates on the audio thread.** *[`a-note-with-no-key-to-let-go-of`]* `entry(&mut bus.notes,
   slot)` in `BusData::merge` grows the per-destination `Notes` list with
   `Vec::resize_with` inside the cycle. **`AGENTS.md` bans this outright** and the
   ban is not a style rule: a realtime thread that allocates can be made to wait
@@ -210,7 +210,7 @@ where meaning lives; one idea is drawn one way in both places it appears.
   already known and the control plane is already doing the work. Found by the
   worker that wrote the gate, reported rather than folded in.
 
-- [ ] **Removing an output port a bus was driving leaves the synth sounding.**
+- [ ] **Removing an output port a bus was driving leaves the synth sounding.** *[`a-note-with-no-key-to-let-go-of`]*
   `remove_port` resets `BusOutputMix` and drops whatever notes that bus was
   holding without releasing them. The input side does this properly - it defers
   the releases through `midi_pending` - so the asymmetry is the tell, the same
@@ -230,7 +230,7 @@ where meaning lives; one idea is drawn one way in both places it appears.
   kinds, and that baseline is what a person scans horizontally across a mixer.
   So this is a floor, not a removal.
 
-- [ ] **A type token still means three sizes.** Most of the geometry item
+- [ ] **A type token still means three sizes.** *[`a-stylesheet-that-means-what-it-says`]* Most of the geometry item
   landed 2026-09-05 (`4af3dbb3`) - the ticks are `$hint-color`, the two
   spellings of a 1px edge are one `ring`, `.btn` is off the padding scale, and
   `.entity-cell` and `.entity-input` are the same size, so a cell no longer
@@ -250,21 +250,21 @@ where meaning lives; one idea is drawn one way in both places it appears.
   carries the value. **Leave the matrix's connected/off/impossible alone** - that
   one is carried by glyph shape and survives intact.
 
-- [ ] **"Off" and "impossible" differ by 3% opacity**, on the two states a person
+- [ ] **"Off" and "impossible" differ by 3% opacity** *[`a-stylesheet-that-means-what-it-says`]*, on the two states a person
   scans a routing row for. `.link-toggle.off icon` is 0.15 against
   `.matrix-void icon` 0.12, and both are effectively invisible. Raise "off" to
   something legible and give "impossible" a different treatment rather than a
   fainter version of the same one. `routing-effect.png`,
   `matrix-device-voids.png`.
 
-- [ ] **The knob's value ring never tracks the value.** `.rotary-dial::before`'s
+- [ ] **The knob's value ring never tracks the value.** *[`a-fill-anchored-where-zero-is`]* `.rotary-dial::before`'s
   `conic-gradient` fills 45deg to 315deg with `--rotary-color` unconditionally
   and only `opacity` varies, so a knob at zero is a full green ring at 45%. The
   default colour is `$success-color`, which also means link-active, clear and
   connected. Sweep the gradient stop with the value on a neutral track, and give
   the ring a colour that is not the success one. `knobs-on-a-surface.png`.
 
-- [ ] **Colours that ignore the theme.** `$plot-background-color: #14161a` is a
+- [ ] **Colours that ignore the theme.** *[`a-stylesheet-that-means-what-it-says`]* `$plot-background-color: #14161a` is a
   literal used by five plot surfaces - the only dark ground in the light theme,
   square-cornered against rounded panels. Its companions assume it, so the
   darkness is deliberate; whether the hole punched in the page is, is the
@@ -281,7 +281,7 @@ where meaning lives; one idea is drawn one way in both places it appears.
   1.4s ease-in-out, `toolbar-solo-blink` is 1s `steps(1, end)`, a hard flash and
   the loudest motion on the desk.
 
-- [ ] **One idea, drawn twice or more.** Each is small; together they are why the
+- [ ] **One idea, drawn twice or more.** *[`a-stylesheet-that-means-what-it-says`]* Each is small; together they are why the
   surface does not read as one system.
   - **Four "drop here" recipes**: `@mixin drop-target`,
     `.window-dock-drop-region`, `.window-joining`, `.tab.tab-ghost` - and the
@@ -311,7 +311,7 @@ where meaning lives; one idea is drawn one way in both places it appears.
   "B…" over a one-strip group with 800px of empty mixer beside it**. That one is
   not the rig: the window is 1265px wide.
 
-- [ ] **Six raw pixel grip sizes in `_tracks.scss`** - 4, 6, 6, 7, 8, 8 - none
+- [ ] **Six raw pixel grip sizes in `_tracks.scss`** *[`a-stylesheet-that-means-what-it-says`]* - 4, 6, 6, 7, 8, 8 - none
   off `$padding-*`. `AGENTS.md`'s *a value off the scale is a bug* is written
   about `gap`, and these are **hit targets**, where the argument is stronger.
 
@@ -342,7 +342,7 @@ or opens a group for it. An entry sits here only until it has been read.
   describing before removing it - one of them may be a claim worth keeping
   somewhere real.
 
-- **A value fill anchored at the minimum is wrong for a bipolar parameter, and
+- **A value fill anchored at the minimum is wrong for a bipolar parameter, and *[`a-fill-anchored-where-zero-is`]*
   the slider and the rotary have the same question.** The new slider's travel
   fills from the minimum, which is right for a gain and wrong for anything whose
   zero is the middle of its range: the pitch shifter at **0 Hz draws a 40% fill**
@@ -396,17 +396,17 @@ or opens a group for it. An entry sits here only until it has been read.
   if it describes the knee that sentence is now stale. Cheap to check and nobody
   has.
 
-- **A MIDI bus is still offered settings a bus carrying notes has no use for** -
+- **A MIDI bus is still offered settings a bus carrying notes has no use for** *[`a-dialog-offers-what-it-can-mean`]* -
   the meter tap, solo safe and the desktop switch. `Config::carries_notes`
   answers only for ports, deliberately, because extending it to buses changes
   `buses::` behaviour nobody asked about. The same shape as the port fault fixed
   2026-09-06, and the obvious next one.
 
-- **`MidiMeter` on a MIDI port can still be set to `Off`**, asking a port with no
+- **`MidiMeter` on a MIDI port can still be set to `Off`** *[`a-dialog-offers-what-it-can-mean`]*, asking a port with no
   audio to draw an audio meter. Left alone 2026-09-06 as the one meter setting
   that plausibly applies; recorded so it is a decision rather than an oversight.
 
-- **DCAs are offered on a MIDI strip's dialog.** A DCA is a fader, meaningless
+- **DCAs are offered on a MIDI strip's dialog.** *[`a-dialog-offers-what-it-can-mean`]* A DCA is a fader, meaningless
   for notes - but a DCA also carries mute, and a MIDI strip does draw a mute.
   Flagged 2026-09-06 rather than decided. Written then as *the virtual
   instrument's dialog*; the instrument has no dialog of its own once it becomes
@@ -441,7 +441,7 @@ or opens a group for it. An entry sits here only until it has been read.
   wanted by the user; recorded because the behaviour changed, not because
   anything is outstanding.
 
-- **A port stored with `desktop = true` before the MIDI axis landed can never be
+- **A port stored with `desktop = true` before the MIDI axis landed can never be *[`a-dialog-offers-what-it-can-mean`]*
   cleared.** `Config::desktop` returns `None` for a port carrying notes, so the
   dialog draws no toggle - but `Shared::desktop_controls` filters only on
   `p.desktop` with no signal check, so the port stays in the desktop menu with no
@@ -502,7 +502,7 @@ or opens a group for it. An entry sits here only until it has been read.
   channel that is missing, which is wrong. If they stay hand-written, the reason
   belongs beside them rather than in this note.
 
-- **`.chain-slot-glyph` is `.toolbar-glyph` at a different height.** Both in
+- **`.chain-slot-glyph` is `.toolbar-glyph` at a different height.** *[`a-stylesheet-that-means-what-it-says`]* Both in
   `_glyphs.scss`, both sizing an `<inline-toggle>` against the same three element
   declarations; the chain one is `height: 80%` and adds
   `--icon-color: currentColor`. **Deliberately not collapsed** with
@@ -543,7 +543,7 @@ or opens a group for it. An entry sits here only until it has been read.
   instead grow to hold the note, is a question about what a take's length means
   rather than a defect.
 
-- **`Control::look`'s DCA branch reports `audio: true` unconditionally**, where
+- **`Control::look`'s DCA branch reports `audio: true` unconditionally** *[`a-dialog-offers-what-it-can-mean`]*, where
   `strip::Look` asks `dca_carries`. So a DCA riding nothing draws an audio band
   on a control surface and greys on its strip - one idea drawn two ways, which
   is the thing the look standard is against. Out of scope for the `MidiMeter`
