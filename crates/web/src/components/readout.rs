@@ -31,11 +31,6 @@ pub(crate) struct Props {
     /// chooses what the grid counts in.
     #[prop_or_default]
     pub(crate) oncontextmenu: Option<Callback<MouseEvent>>,
-    /// A second press meaning something the first does not: a strip's gain
-    /// readout snaps the fader to unity when it is pressed, and opens as a
-    /// field when it is pressed twice.
-    #[prop_or_default]
-    pub(crate) ondblclick: Option<Callback<MouseEvent>>,
     pub(crate) children: Html,
 }
 
@@ -49,7 +44,6 @@ pub(crate) fn press_readout(props: &Props) -> Html {
             role="button"
             tabindex="0"
             onclick={props.onclick.clone()}
-            ondblclick={props.ondblclick.clone()}
             oncontextmenu={props.oncontextmenu.clone()}
             onkeydown={press()}
         >

@@ -353,31 +353,139 @@ fn px(value: &str) -> f64 {
 }
 
 /// The gain reading on the one bus strip, as the readout it is and as the field
-/// a double-click makes of it. Both wear the same mark, because they are the
-/// same reading in two states; the element says which state.
+/// its menu makes of it. Both wear the same mark, because they are the same
+/// reading in two states; the element says which state.
 const BUS_POSITION: &str = "strip[data-target-type='bus'] readout[data-test='position']";
 const BUS_GAIN_FIELD: &str = "strip[data-target-type='bus'] .value-field";
+
+/// The row the reading's own menu offers, and a row only the strip's own menu
+/// has. Which of the two is standing says whose menu the right button opened.
+const GAIN_MENU_ROW: &str = "[data-test='value-field-open']";
+const STRIP_MENU_ROW: &str = "[data-test='config']";
 
 /// `End` as WebDriver spells it. The top of the travel is where a test can start
 /// from and name what it started at, which a press on the track is not.
 const END_KEY: &str = "\u{e010}";
 
-/// How long to watch the fader after a double-click. It has to outlast the
-/// window `ValueField` waits out before it takes a press as a press: the snap to
-/// unity this guards against would arrive at the end of that window rather than
-/// with the press.
-const SNAP_WINDOW: Duration = Duration::from_millis(800);
+/// How long the snap to unity is given, counted from where the press was let
+/// go. This is the whole point of the arrangement: the reading used to hold its
+/// press back for four tenths of a second in case a second one was coming, so a
+/// budget well inside that window is a claim no deferred press can meet.
+const SNAP_BUDGET: Duration = Duration::from_millis(150);
+
+/// Open the gain reading as a field, by the one door there is: the right button,
+/// and the row behind it.
+async fn open_gain_field(driver: &TestDriver) -> Result<()> {
+    driver
+        .find_one_by(BUS_POSITION)
+        .await?
+        .context_click()
+        .await?;
+    driver.wait_count(GAIN_MENU_ROW, 1).await?;
+    driver.press_nth(GAIN_MENU_ROW, 0).await?;
+    driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+    Ok(())
+}
+
+/// **A press on the gain reading returns the fader to unity, now.** This is the
+/// fastest thing on the desk to reach for, and it is what the reading is
+/// pressable for; a snap that lands four tenths of a second after the finger is
+/// a different gesture from the one a hand asked for. Nothing at the moment of a
+/// press can say whether a second one is coming, so the only way to keep this
+/// promise is for no gesture on this reading to be built on a second press.
+#[tracing::instrument(skip_all)]
+pub async fn the_gain_reading_snaps_to_unity_under_the_finger(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver
+        .find_one_by(BUS_FADER)
+        .await?
+        .send_keys(END_KEY)
+        .await?;
+
+    driver.wait_texts(BUS_POSITION, ["12.0"]).await?;
+
+    let top = driver.find_one_by(BUS_FADER).await?.attr(POSITION).await?;
+
+    driver.find_one_by(BUS_POSITION).await?.click().await?;
+
+    let pressed = time::Instant::now();
+    let deadline = pressed + SNAP_BUDGET;
+    let mut reading = driver.find_one_by(BUS_POSITION).await?.text().await?;
+
+    while reading.trim() != "0.0" && time::Instant::now() < deadline {
+        time::sleep(Duration::from_millis(5)).await;
+        reading = driver.find_one_by(BUS_POSITION).await?.text().await?;
+    }
+
+    ensure!(
+        reading.trim() == "0.0",
+        "the reading still said {reading:?} {:?} after the press; a snap this late \
+         is a press being held back to see whether a second one is coming",
+        pressed.elapsed()
+    );
+
+    let moved = driver.find_one_by(BUS_FADER).await?.attr(POSITION).await?;
+
+    ensure!(
+        moved != top,
+        "the reading says unity but the fader never left {top}"
+    );
+
+    ensure!(
+        driver.find_all(By::Css(BUS_GAIN_FIELD)).await?.is_empty(),
+        "a single press opened the field as well as snapping to unity"
+    );
+
+    Ok(())
+}
+
+/// **The reading's own menu is the reading's, and the strip's is the strip's.**
+/// The gain reading sits inside a strip that has a menu of its own, so a right
+/// button that opened both would put the typing row at the bottom of a menu it
+/// has nothing to do with — and leave two menus standing over one press.
+#[tracing::instrument(skip_all)]
+pub async fn the_gain_readings_menu_is_not_the_strips(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver
+        .find_one_by(BUS_POSITION)
+        .await?
+        .context_click()
+        .await?;
+
+    driver.wait_count(GAIN_MENU_ROW, 1).await?;
+
+    driver.snapshot("strip-gain-menu").await?;
+
+    ensure!(
+        driver.find_all(By::Css(STRIP_MENU_ROW)).await?.is_empty(),
+        "the strip's own menu opened under the reading's"
+    );
+
+    driver.wait_count(".context-catcher", 1).await?;
+
+    driver.close_menu().await?;
+    driver.wait_count(GAIN_MENU_ROW, 0).await?;
+
+    Ok(())
+}
 
 /// **A fader's level can be said outright.** Pointing is only ever as exact as a
-/// hand and twelve hundred steps allow; a double-click on the reading opens it
-/// as a field, and what is typed is read back through the decibels the reading
-/// is printed in — bare, or with the unit the column head leaves off.
+/// hand and twelve hundred steps allow; the reading's own menu opens it as a
+/// field, and what is typed is read back through the decibels the reading is
+/// printed in — bare, or with the unit the column head leaves off.
 ///
-/// **The door is the second press because the first already means something.** A
-/// press on this reading returns the fader to unity and goes on doing so; what
-/// it must not do is snap the fader to unity on the way to a number being typed
-/// over it, which would leave a hand typing over a reading of `0.0` on a fader
-/// nobody asked to move.
+/// **The door is the right button because the press already means something.** A
+/// press on this reading returns the fader to unity and goes on doing so, under
+/// the finger; opening the field must not move the fader on the way, which would
+/// leave a hand typing over a reading of `0.0` on a fader nobody asked to move.
 #[tracing::instrument(skip_all)]
 pub async fn a_typed_gain_is_the_level_the_fader_takes(
     driver: &mut TestDriver,
@@ -397,13 +505,7 @@ pub async fn a_typed_gain_is_the_level_the_fader_takes(
 
     driver.snapshot("strip-gain-readout").await?;
 
-    driver
-        .find_one_by(BUS_POSITION)
-        .await?
-        .double_click()
-        .await?;
-
-    driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+    open_gain_field(driver).await?;
 
     ensure!(
         driver.find_one_by(BUS_GAIN_FIELD).await?.value().await? == "12.0",
@@ -413,25 +515,12 @@ pub async fn a_typed_gain_is_the_level_the_fader_takes(
 
     driver.snapshot("strip-gain-field").await?;
 
-    let deadline = time::Instant::now() + SNAP_WINDOW;
+    let now = driver.find_one_by(BUS_FADER).await?.attr(POSITION).await?;
 
-    while time::Instant::now() < deadline {
-        let now = driver.find_one_by(BUS_FADER).await?.attr(POSITION).await?;
-
-        ensure!(
-            now == top,
-            "the double-click took the fader from {top} to {now} on its way to opening the field"
-        );
-
-        let holding = driver.find_one_by(BUS_GAIN_FIELD).await?.value().await?;
-
-        ensure!(
-            holding == "12.0",
-            "the field is holding {holding:?}, which is not the reading it opened on"
-        );
-
-        time::sleep(Duration::from_millis(25)).await;
-    }
+    ensure!(
+        now == top,
+        "opening the field took the fader from {top} to {now}"
+    );
 
     driver
         .find_one_by(BUS_GAIN_FIELD)
@@ -454,13 +543,7 @@ pub async fn a_typed_gain_is_the_level_the_fader_takes(
     // Past the end is the end, exactly as a drag past the travel is, and the
     // unit is taken because a hand types back what it read even where the
     // readout leaves the unit to the scale beside it.
-    driver
-        .find_one_by(BUS_POSITION)
-        .await?
-        .double_click()
-        .await?;
-
-    driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+    open_gain_field(driver).await?;
 
     driver
         .find_one_by(BUS_GAIN_FIELD)
@@ -479,7 +562,7 @@ pub async fn a_typed_gain_is_the_level_the_fader_takes(
         "a level past the top of the travel left the fader short of it"
     );
 
-    // And the press the field moved aside for still means what it always did.
+    // And the press the field never took still means what it always did.
     driver.find_one_by(BUS_POSITION).await?.click().await?;
 
     driver.wait_texts(BUS_POSITION, ["0.0"]).await?;
@@ -513,13 +596,7 @@ pub async fn a_gain_the_fader_cannot_read_is_marked_and_refused(
 
     let top = driver.find_one_by(BUS_FADER).await?.attr(POSITION).await?;
 
-    driver
-        .find_one_by(BUS_POSITION)
-        .await?
-        .double_click()
-        .await?;
-
-    driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+    open_gain_field(driver).await?;
 
     driver
         .find_one_by(BUS_GAIN_FIELD)
@@ -574,13 +651,7 @@ pub async fn a_gain_the_fader_cannot_read_is_marked_and_refused(
 
     // Escape is the way out of a number half typed, and it leaves the fader
     // exactly where the hand found it.
-    driver
-        .find_one_by(BUS_POSITION)
-        .await?
-        .double_click()
-        .await?;
-
-    driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+    open_gain_field(driver).await?;
 
     driver
         .find_one_by(BUS_GAIN_FIELD)

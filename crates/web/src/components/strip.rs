@@ -2585,6 +2585,7 @@ impl Component for Strip {
                         title={self.l10n.text("strip-gain-unity")}
                         reading={AttrValue::from(gain_display)}
                         onpress={unary_gain}
+                        menu={self.l10n.text("strip-gain-type")}
                         parse={Callback::from(|typed: AttrValue| {
                             gain::parse_position(&typed)
                         })}

@@ -612,7 +612,8 @@ strip-source-tap-hint = Which of the source strip's four points travels down thi
 # The two readings on one line under the switches: where the fader has been
 # pushed, and how loud that came out. Neither says dB — the fader's own scale
 # does, an inch below — so these are what say which is which.
-strip-gain-unity = Fader position in dB. Click to return it to unity, or double-click to type a level.
+strip-gain-unity = Fader position in dB. Click to return it to unity, or right-click to type a level instead.
+strip-gain-type = Type a level
 strip-peak = The loudest this has been in dB, which is where the marker floating in the meter is. Press to clear it
 strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the mixer is unlocked.
 strip-show-hint = Show this strip in this mixer again
