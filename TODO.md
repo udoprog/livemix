@@ -987,9 +987,11 @@ work under it means anything.
   285 iterations, and the three harness scripts, so it is re-runnable. The
   detector was validated against a planted spinner before any of it was trusted.
 
-  **Root-caused by measurement, not by reading.** gdb on a process spinning at
-  118s: `closing = true`, `socket_send = false`, `socket_flush = true`,
-  `out.len = 0`, **`outbound.len = 1`**. Three things are true at once. The break
+  **Root-caused by measurement, not by reading.** gdb on **four** hung
+  processes, all reading identically: `closing = true`, `socket_send = false`,
+  `socket_flush = true`, `out.len = 0`, **`outbound.len = 1`**. Four
+  reproductions in all - 2 in 285 iterations, 1 in 335, 1 in 277, every one at
+  12-way concurrency. Three things are true at once. The break
   needs `out` *and* `outbound` empty, so it is unreachable. `handle_send` cannot
   drain `outbound` because both its branches are gated on `socket_send`. And
   `socket_send` is only ever set by `Output::Send`, which is unreachable because
@@ -1000,10 +1002,18 @@ work under it means anything.
   **Why `9200731d5`'s escape hatch never fires, which is the part worth keeping.**
   That fix bounds a wind-down at `CLOSE_TIMEOUT` by tearing the connection down
   when the deadline elapses. It relies on `close_sleep` firing, and it never
-  does: because `Select` is `Ready` on every poll, `run`'s future never returns
-  `Pending`, so on a current-thread runtime the task poll never completes and the
-  timer driver never runs. **The spin starves the timer that would end it**,
-  which is why this is unbounded rather than the ~30s the fix would impose.
+  does, and that was read out of memory rather than argued: on the fourth
+  process `close_sleep` held a deadline of `80862.470482894` against a monotonic
+  clock of `80918.09` - **56 seconds in the past and still pending** - with
+  `driver: Handle::CurrentThread`, so no other thread could advance the wheel.
+  Because `Select` is `Ready` on every poll, `run`'s future never returns
+  `Pending`, the task poll never completes, and the timer driver never runs.
+  **The spin starves the timer that would end it**, so the fix's teardown is not
+  insufficient here - it is unreachable.
+
+  **The general lesson, and it is worth more than this bug**: a wind-down that
+  depends on a timer cannot end a busy loop, because a non-yielding loop is
+  exactly the condition under which the runtime cannot deliver one.
 
   **The trigger is ordinary client behaviour**: the peer disconnects after its
   request was handled but before the response reached the socket.
