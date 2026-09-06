@@ -288,6 +288,10 @@ disable or unrouting, even if that source is restored before the strike resumes.
 A queue-ready notification only wakes the backend; republishing a graph port
 there would let a delayed strike resurrect an already disabled device in the UI.
 
+The typing layout is settled: Z/X change octave. The user chose the familiar
+keyboard layout over using those keys for extra notes; the remaining drawn
+keys are playable with the mouse. Do not reopen that choice as a missing feature.
+
 What reaches a channel is transient. Carries changes notify surfaces through
 their own client events, not the configuration-update events: reusing the latter
 made every graph flap rewrite the strip and its settings in the database.
@@ -2744,6 +2748,19 @@ which of the two it is rather than putting it in whichever file is already open.
 it in. That is what keeps two sessions from fighting over the same paragraph,
 and it is why a worker's report should say what belongs in them rather than
 assuming the lead will infer it.
+
+Write TODO items in plain language: the remaining action, its scope, and any
+evidence needed to act safely. Do not retain closed investigations, old worker
+status, test totals, or repeated warnings as backlog. Keep unresolved choices
+separate from implementation tasks. Useful settled reasons belong here, not in
+a permanent “not a work item” section of TODO.md.
+
+Two settled review boundaries remain relevant after pruning the old reports.
+The plugin rail takes spare strip height; the fader already has a preferred
+height, and changing the flex priorities to favor it was tried and reverted.
+The rail is also the effect drop target and alignment space across strip kinds.
+Separately, the user chose to leave build performance alone; old timing tables
+are not authorization to change build profiles.
 
 ## A window's filter lives or dies in StoredWindow
 
