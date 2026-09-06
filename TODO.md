@@ -80,10 +80,20 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   answer or assignment moved. Recorded as a decision, not an oversight.
   **Consequence to look at**: an unassigned DCA now greys and draws no meter.
 
-- [ ] **`./win-build.sh -c` has not run since `PortChannel` gained a field.**
-  The WASAPI backend is `cfg(windows)` and nothing in the Linux sweep compiles
-  it, so a `mixer::` type change is exactly what it would catch. Wants the
-  worktree `WIN_MOUNT`.
+- [ ] **`./win-build.sh -c` has not run since `PortChannel` gained a field, and
+  there is now unverified Windows code behind it.** The WASAPI backend is
+  `cfg(windows)` and nothing in the Linux sweep compiles it, so a `mixer::` type
+  change is exactly what it would catch. Wants the worktree `WIN_MOUNT`.
+
+  **`6159a028` added a `refresh_feeds` call to `Control::rebind`, a
+  `publish_carries` call beside it, and a whole new `cfg(windows)` test
+  (`a_rebind_settles_what_an_output_strip_carries`) that has never been
+  compiled, let alone run.** The worker had no Windows target and `win-build.sh`
+  timed out on the `win11` guest. Every symbol it names was checked to exist
+  with the right visibility from the Linux side - `port_carries_changed`,
+  `publish_carries`, `mixer::entry`, `PortIndex::new`, `refresh_feeds` - so this
+  is a real gap rather than a likely break, but it is the first thing to run
+  when a Windows target is next available.
 
 ### A tap that records audio, notes, or both
 
@@ -181,31 +191,6 @@ where meaning lives; one idea is drawn one way in both places it appears.
   `meters`'s `dim` greys on `!target.signal()` and the `<Rotary>` beside it
   passes `disabled` with no `title`, so a pale knob on a control surface is the
   one place the reason is still missing. The prop exists; this is the call site.
-
-- [ ] **The Windows backend publishes `Carries` a pass late.** *[`a-note-with-no-key-to-let-go-of`]* Its `set_format`
-  calls are either inside a reconcile pass or in `rebind`, which only ever sets
-  `Format::Audio`, so the between-cycles call that PipeWire got has no
-  equivalent there. Harmless in that the answer still arrives, late rather than
-  wrong. Pairs with the unrun `./win-build.sh -c` below.
-
-- [ ] **A bus merge allocates on the audio thread.** *[`a-note-with-no-key-to-let-go-of`]* `entry(&mut bus.notes,
-  slot)` in `BusData::merge` grows the per-destination `Notes` list with
-  `Vec::resize_with` inside the cycle. **`AGENTS.md` bans this outright** and the
-  ban is not a style rule: a realtime thread that allocates can be made to wait
-  on a lock it never took. It is pre-existing and amortised - once per slot - but
-  **the bus change of 2026-09-06 makes many more buses reach it**, because a bus
-  now merges whenever a keyboard reaches it rather than only when it was made
-  MIDI. The fix is to provision in `attach_bus_output`, where the destination is
-  already known and the control plane is already doing the work. Found by the
-  worker that wrote the gate, reported rather than folded in.
-
-- [ ] **Removing an output port a bus was driving leaves the synth sounding.** *[`a-note-with-no-key-to-let-go-of`]*
-  `remove_port` resets `BusOutputMix` and drops whatever notes that bus was
-  holding without releasing them. The input side does this properly - it defers
-  the releases through `midi_pending` - so the asymmetry is the tell, the same
-  shape as the input-port routing fault that `ca26d57d` closed. Pre-existing,
-  found 2026-09-06. A note left on with nothing on screen holding it is the
-  worst kind of stuck: there is no key to let go of.
 
 - [ ] **The plugin chain needs a floor.** Answered by the user 2026-09-06: a
   short panel should keep the rail and let the strip scroll, rather than the
@@ -312,6 +297,27 @@ or opens a group for it. An entry sits here only until it has been read.
   band fixed 2026-09-06 but on the strip side, and it wants a decision about
   what a DCA's readout row should say rather than a mechanical fix. Found
   2026-09-06 by the worker that fixed the surface half.
+
+- **The far synth on a deleted output strip cannot be told, and nothing on this
+  side can tell it.** Closed as far as it goes on 2026-09-06 (`8d065a7f`):
+  nobody *else* is told in its place, which was the reachable half. The other
+  half is not a mixer change. By the time `control::remove_port` runs, the
+  bridge has already taken the port out of `output_channels` and off the node,
+  so `acquire_outputs` cannot reach it, `ready` is false, and there is no buffer
+  to say a note-off through - confirmed empirically, the rig publishes nothing
+  on the port after removal. Telling it would mean the strip outliving its
+  deletion by a cycle: keeping `output_channels` and the mixer's `OutputPort`
+  alive for one more pass so the releases go out, then clearing. **That is a
+  bridge ordering change on both platforms.** Worth knowing the shape before
+  anybody starts it.
+
+- **`set_format(Output, ...)` does not call `refresh_feeds` and
+  `set_format(Input, ...)` does — on PipeWire as well as Windows.** So an output
+  port's carries change from a negotiated format waits for the next `settle` on
+  both platforms. `6159a028` put a `refresh_feeds` at the end of the Windows
+  `rebind`, which covers that path only; the PipeWire between-cycles format
+  event still has the asymmetry. Found 2026-09-06 while doing the Windows half
+  and left because it was not in the item and is the same shape on both sides.
 
 - **The manual says nothing about the virtual instrument.** The keyboard landed
   2026-09-06 with a window, a switch on the audio page and five browser tests,
