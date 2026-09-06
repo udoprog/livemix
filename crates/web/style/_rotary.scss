@@ -78,6 +78,10 @@
         );
 }
 
+.rotary-dial:has(> range-strip.editing)::before {
+    opacity: 0.45;
+}
+
 .rotary-pointer {
     position: absolute;
     left: 50%;
