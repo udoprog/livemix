@@ -191,21 +191,6 @@ feel; a work space that is simple and efficient and non-intrusive.* Saturated
 colour is a signal and is kept for things that are signals; contrast is spent
 where meaning lives; one idea is drawn one way in both places it appears.
 
-- [ ] **A knob's face no longer fades behind its range ring, and a browser test
-  is red saying so.** **A regression from `ce800191`, landed 2026-09-06.** That
-  commit anchored the rotary fill at the detent and in doing so deleted
-  `opacity: calc(0.45 + (var(--rotary-level, 0) * 0.55))` from
-  `.rotary-dial::before`. **Nothing replaced it and no dedicated fade exists** -
-  `--rotary-level` is now set nowhere in the tree, and `_range_strip.scss` has
-  no rule that dims the dial. `midi::a_knobs_range_is_edited_on_a_ring_around_it`
-  reads that exact opacity and fails with *the knob's face is not fading at all
-  (1)*, in both a light and a dark run. Two reviewers independently read
-  `midi-range-editing.png` and `midi-range-strip.png` as showing no range at
-  all, so **this is a visual regression and not only a test's incidental
-  assumption**. The lead's sweep excluded `e2e` and did not see it. The fix
-  wants a fade scoped to the range-editing state rather than the old
-  always-on level opacity, which is what the detent work was right to remove.
-
 - [ ] **A knob's unfilled travel is invisible in light and visible in dark.**
   `.rotary-dial::before` paints the cap `$raised-high-color` at 68% straight
   over a track of `$sunken-deep-color` at 69%, with nothing between them. In
@@ -349,32 +334,11 @@ claimed and it checked, **[relayed]** a subagent claimed and it did not. It
 spawned four `Explore` subagents against instructions and said so; they were
 read-only and the worktree was clean, and the attribution exists because of it.
 
-**The lead verified findings 1 and the mechanism under it end to end.** The rest
-are as the reviewer left them.
-
-- [ ] **A bus output set against a port that is gone takes the daemon down.**
-  **[relayed, verified; lead re-verified in full]** `a12d8ec5` deleted
-  `if !self.signals_agree(...) { return; }` from `set_bus_output_channels` and
-  `set_bus_input_channels`. Only the crossed-signal half needed to go:
-  `signals_agree` also refused a port that does not exist, because `port_signal`
-  answers `None` for one. `signals_agree` is now gone from the tree entirely.
-  **The asymmetry is visible in `db.rs` itself** - the `Key::PortOutput` arm
-  still carries `if !ports.contains_key(&to) { return; }` and the
-  `Key::BusOutput` arm three lines above it has no equivalent.
-  **State**: a browser more than one `FLUSH_INTERVAL` stale - a backgrounded or
-  reconnecting tab - clicks a bus-output cell for a port already removed and
-  persisted. Also deterministic for a port added and removed inside one flush
-  window, since `Pending` keeps one tense per key.
-  **Wrong answer**: `INSERT INTO bus_output_links` runs against
-  `to_port INTEGER NOT NULL REFERENCES ports (id)` with
-  `PRAGMA foreign_keys = ON`; the insert fails, `apply_ops` rolls the whole
-  batch back, and `application.rs`'s loop does
-  `db.flush(&client).await.context("persisting configuration")?` - **the daemon
-  exits, live audio stops, every browser goes with it, and every other change in
-  that batch is lost.** All five links checked by the lead: the missing guard,
-  the surviving one beside it, the foreign key, the pragma, and the `?`.
-  *Note*: the same-window delete-then-click ordering is survivable - `resolve`
-  emits `Present` before `Removed` - so the crash needs the row already absent.
+**Its most severe finding was verified in full and closed the same day**
+(`929e498a`): a bus link naming a removed port reached a foreign key and exited
+the daemon. That one was checked link by link before it was believed, and it
+held. **The rest are as the reviewer left them** - read the attribution before
+acting on one, and verify a `[relayed]` before you believe it.
 
 - [ ] **The synthesizer's phase does not wrap above the sample rate, and the
   default waveform blows up.** **[traced]** `transpose = octave*12 +
