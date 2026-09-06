@@ -338,9 +338,8 @@ unstarted. `main` is linear, clean, and the sweep is
 `cargo test --workspace --exclude e2e` at 2102 passing.
 
 **The two the next reader should weigh first**, because both are cheap and both
-would change how the rest is judged: the `data-test` contract sweep the reviewer
-was mid-way through when it was stopped, which is already parked as unverified
-and is the cheapest thing here; and the fact that **the dark desk has 169
+would change how the rest is judged: **not** the `data-test` contract sweep - that
+was run on 2026-09-06 and is answered below; and the fact that **the dark desk has 169
 screenshots nobody has read**, which is new evidence rather than more work.
 
 
@@ -538,6 +537,26 @@ or opens a group for it. An entry sits here only until it has been read.
   cannot be selected, dragged back, deleted or played - only Ctrl-Z recovers it
   and nothing says so. **The parked item is that `draw_note`'s clamp is
   unannounced; this is the opposite half.**
+
+- **The `data-test` contract cannot be swept by grep, and now nobody has to
+  find that out again.** Run 2026-09-06, which is what the adversarial reviewer
+  was mid-way through when it stopped. **Result: no test selects a name nothing
+  emits.** 418 names are used by `crates/e2e`; comparing them against literal
+  `data-test="..."` in `crates/web/src` leaves ~230 apparently missing, which is
+  **a false result** - most names are passed through a `test="..."` prop rather
+  than written as the attribute. Counting those too leaves **24**, and every one
+  of those is composed at runtime rather than written down anywhere:
+  `format!("keyboard-key-{pitch}")`, `format!("dsp-section-{}", section.test())`,
+  `format!("page-size-{size}")`, and the `-custom`, `-toggle`, `-menu` and
+  `-row` suffixes and the `setting-` prefix that are appended by their
+  components.
+
+  **So a literal comparison can never answer this question**, and the answer is
+  not "grep harder": it needs the six or so composition rules taught to it, or
+  the check belongs in `crates/web`'s own class audit where the composition is
+  in scope. Worth knowing before anybody spends a morning on it - and worth
+  knowing that the audit next door has its own hole, that a rule whose name is
+  an ordinary English word is kept alive by prose (see `.cycle` above).
 
 - **Six things the 2026-09-06 visual review saw and did not trace.** Each needs
   somebody to find the rule before it is work. **About a third of these turn out
