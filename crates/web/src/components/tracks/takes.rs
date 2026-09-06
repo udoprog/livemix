@@ -484,13 +484,18 @@ impl Tracks {
                 if let Some(recording) = recording {
                     {self.rate_note(recording)}
 
-                    <menu-label>{self.l10n.text("tracks-take-audio")}</menu-label>
-                    <Format
-                        rate={recording.rate}
-                        channels={recording.channels}
-                        format={recording.format}
-                        test="take-format"
-                    />
+                    if recording.signal.is_midi() {
+                        <menu-label data-test="take-format-label">{self.l10n.text("tracks-capture-notes-label")}</menu-label>
+                        <MidiFormat rate={recording.rate} test="take-midi-format" />
+                    } else {
+                        <menu-label data-test="take-format-label">{self.l10n.text("tracks-capture-audio-label")}</menu-label>
+                        <Format
+                            rate={recording.rate}
+                            channels={recording.channels}
+                            format={recording.format}
+                            test="take-format"
+                        />
+                    }
                 }
 
                 if let Some(mismatch) = mismatch {

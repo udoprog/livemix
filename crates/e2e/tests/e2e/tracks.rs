@@ -438,6 +438,65 @@ pub async fn a_wav_can_be_brought_onto_a_lane(
         .wait_count(&format!("{TAKE_FORMAT} input"), 0)
         .await?;
 
+    driver
+        .wait_texts("[data-test='take-format-label']", ["Audio"])
+        .await?;
+    driver
+        .wait_count("[data-test='take-midi-format']", 0)
+        .await?;
+    driver.press_key(Key::Escape).await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver
+        .wait_texts("[data-test='take-format-label']", ["Audio"])
+        .await?;
+    driver
+        .wait_texts(
+            &format!("{TAKE_FORMAT} .form-value"),
+            ["44100 Hz", "1", "16-bit int"],
+        )
+        .await?;
+
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_take_names_its_recorded_format_not_its_lanes_audio(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    // Importing notes onto an audio strip does not change what the lane is
+    // configured to capture, nor what this already-recorded file contains.
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    lane_formats(driver, true, false).await?;
+    driver.press_key(Key::Escape).await?;
+
+    for reopen in 0..3 {
+        if reopen == 2 {
+            driver.reload().await?;
+            driver.open_window(TRACKS_ENTRY).await?;
+            driver.wait_count(TAKE, 1).await?;
+        }
+        driver.find_one_by(TAKE).await?.context_click().await?;
+        driver
+            .wait_texts("[data-test='take-format-label']", ["MIDI"])
+            .await?;
+        driver.wait_count(TAKE_FORMAT, 0).await?;
+        driver
+            .wait_texts(
+                "[data-test='take-midi-format'] .form-hint",
+                ["Timestamp rate", "Events"],
+            )
+            .await?;
+        driver
+            .wait_texts(
+                "[data-test='take-midi-format'] .form-value",
+                ["48000 Hz", "MIDI 1.0 events"],
+            )
+            .await?;
+        driver.press_key(Key::Escape).await?;
+    }
     Ok(())
 }
 

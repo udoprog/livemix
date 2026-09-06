@@ -1420,7 +1420,6 @@ tracks-take-users-hint = { $count ->
 tracks-take-copy-path = Copy where this recording is on the machine livemix is running on
 tracks-import = Bring a WAV in from somewhere else and put it on this lane at the playhead. Nothing is converted: what the file holds is recorded against it.
 tracks-import-label = Import
-tracks-take-audio = What the file holds
 tracks-fold-refuse = Leave it silent. A take read into the wrong number of channels is not a mix of it: the samples are interleaved, so it comes out garbled and at the wrong speed
 tracks-fold-refuse-label = Don't play
 tracks-fold-down = Sum the extra channels together, so all of the take is heard through the narrower channel
