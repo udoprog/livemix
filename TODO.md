@@ -201,14 +201,21 @@ where meaning lives; one idea is drawn one way in both places it appears.
   kinds, and that baseline is what a person scans horizontally across a mixer.
   So this is a floor, not a removal.
 
+- [ ] **Drop `$text-note` and take the scale to seven steps.** *[`a-step-nothing-can-show`]*
+  **Answered by the user 2026-09-06** and dispatched the same day. `$text-note`
+  is `0.85em`, 6% from `$text-detail` and 6% from `$text-row`, where every other
+  adjacent pair is 12% or more apart - and it never shares a container with
+  either, so it names a difference nothing on the page can show. Its five uses
+  go to `$text-detail`, except `.window-title`, which reads as a title and wants
+  `$text-row`. **`AGENTS.md` documents an eight-step scale and has to describe
+  seven**, in the same commit rather than a follow-up.
+
 - [ ] **`$text-base` is the token that means several sizes, and it is the one
   whose name says it does not.** Measured 2026-09-06, and **the item this
   replaces was wrong on two of its three claims**: the scale sits on *two* px
-  bases, not three (18px for `body`/`menu`/`help-body`, 12px for
-  `strip`/`.matrix`/`.rotary`/`.form-help-bubble`), and `$text-note` and
-  `$text-row` never appear inside one `menu` - `$text-note`'s five uses are none
-  of them in a menu. `$text-sm` meaning a menu size and a strip size is two
-  sizes and is the documented design working.
+  bases, not three, and `$text-note` and `$text-row` never appear inside one
+  `menu`. `$text-sm` meaning a menu size and a strip size is two sizes and is
+  the documented design working.
 
   What is real: **the list of sizing containers is short by at least three.**
   `.filter-bar`, `.plugin-editor` (both `$text-detail`) and `menu-item`
@@ -220,14 +227,6 @@ where meaning lives; one idea is drawn one way in both places it appears.
   `menu-item`, which also writes `$text-row`**, compounding to 0.81 of the menu.
   Legal under the rule as written, and still a place where reading the rule does
   not tell you the size.
-
-  **The candidate change, not taken**: drop `$text-note`. It sits 6% from
-  `$text-detail` and 6% from `$text-row` where every other adjacent pair is 12%
-  or more apart, and it never shares a container with either - so it names a
-  difference nothing on the page can show. Its five rules go to `$text-detail`,
-  except `.window-title` which reads as a title and wants `$text-row`. That
-  takes the scale to seven steps and **needs an `AGENTS.md` edit, so it is the
-  user's call rather than a worker's.**
 
 - [ ] **A red-green eye loses a fact about signal flow.** Pre-fader against
   post-fader is `$danger` against `$success` **and nothing else** - no glyph, no
@@ -275,12 +274,6 @@ where meaning lives; one idea is drawn one way in both places it appears.
     beside text that scales. **Collapse the two plot legends onto one em size
     and leave `.swatch` alone** - folding the port dot in would change the
     desk's identity marker everywhere.
-  - **`@include reading` on `input.transport-clock` - the premise does not
-    hold.** `strip > column > readout` wears the same plate and *is* typeable,
-    through the context-menu door `AGENTS.md` settles under *A reading you can
-    type into*. So the plate means "a reading" and whether one is typeable is
-    answered by the pointer. What is actually missing is that **nothing says a
-    reading is typeable before you try**, which is a question for the user.
   - **`block.solo` and `block.solo-safe` already differ by shape** - an S
     against a lock - which is the argument used to leave the matrix's
     connected/off/impossible alone. `block.solo-safe` only ever appears on a
@@ -761,7 +754,7 @@ work under it means anything.
   A duplicate was committed at `docs/musli-web-bug.md` on `cli-suite-comes-back`.
   **It was merged anyway** on 2026-09-06 (`316be489`), against the decision here,
   and was **removed as a forward edit** the same day once the two copies were
-  confirmed byte-identical. The decision stands: livemix does not carry another
+  confirmed byte-identical - **which the user confirmed should stand**. The decision stands: livemix does not carry another
   project's bug report, and two copies drift. If the branch is ever revived, the
   file is what to leave behind.
 

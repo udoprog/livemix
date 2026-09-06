@@ -2881,6 +2881,16 @@ immediate**, which it now is. Typing opens from a context menu on the readout
 instead. The plugin panel keeps its single click, because nothing there competes
 for the press.
 
+**Nothing on screen says a reading is typeable before you try, and that is
+settled.** Answered by the user 2026-09-06 against giving typeable readings a
+cue: the desk's standard is non-intrusive, and a mark on every readout is a
+thing a person has to learn to ignore. The plate `@include reading` draws means
+*a reading*, not *a reading you can type into* - `strip > column > readout`
+wears it and is typeable through the context menu, and so does
+`input.transport-clock`, which is why the two looking alike is correct rather
+than the confusion it was once filed as. **Do not re-file the clock's dressing
+as a defect**, and do not add a hover cue without asking again.
+
 ## What a port's dialog may honestly offer
 
 **A port is a strip, a signal and a place in the graph, and the dialog has to
