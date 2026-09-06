@@ -1163,3 +1163,102 @@ pub async fn every_gesture_is_listed_and_a_search_narrows_it(
 
     Ok(())
 }
+
+/// The two icon-only presses standing side by side on a controller's row: a
+/// `.btn` that is a `<button>`, and a `.btn` that is a `<toggle>`. They are the
+/// one place on the desk where the two skins are adjacent and carry the same
+/// content, which is what makes them the pair to measure.
+const ROW_BUTTON: &str = "[data-test='controller-mappings']";
+const ROW_TOGGLE: &str = "[data-test='controller-feedback']";
+const CONTROLLERS_ENTRY: &str = "toolbar-controllers";
+const CONTROLLER_ROW: &str = "[data-test='controller']";
+const CONTROLLER_ADD: &str = "[data-test='controller-add']";
+
+/// **A press and a toggle beside it are the same size, glyph and text alike,
+/// and a press holding nothing but a glyph is square.**
+///
+/// An `<icon>` claims the whole height of what it stands in, so a control's
+/// vertical inset is what sizes its glyph - and a control with a stated height
+/// and no inset hands its glyph the whole control. That is invisible until two
+/// controls sized by different rules stand next to each other, which is why
+/// this reads both boxes rather than looking at either alone. A press whose
+/// content is one glyph is square for the same reason the glyph is inset: the
+/// horizontal padding is what made it a rectangle in the first place.
+#[tracing::instrument(skip_all)]
+pub async fn a_press_and_a_toggle_beside_it_are_the_same_size(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(CONTROLLERS_ENTRY).await?;
+
+    let before = driver.find_all(By::Css(CONTROLLER_ROW)).await?.len();
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER_ROW, before + 1).await?;
+
+    driver.snapshot("controller-row-presses").await?;
+
+    let button = driver.find_one_by(ROW_BUTTON).await?;
+    let toggle = driver.find_one_by(ROW_TOGGLE).await?;
+
+    let button_box = button.rect().await?;
+    let toggle_box = toggle.rect().await?;
+
+    let button_glyph = driver
+        .find_one_by(By::Css(&format!("{ROW_BUTTON} > icon")))
+        .await?
+        .rect()
+        .await?;
+
+    let toggle_glyph = driver
+        .find_one_by(By::Css(&format!("{ROW_TOGGLE} > icon")))
+        .await?
+        .rect()
+        .await?;
+
+    ensure!(
+        (button_glyph.height - toggle_glyph.height).abs() <= 1.0,
+        "the button's glyph is {:.1}px against the toggle's {:.1}px, standing in the same row",
+        button_glyph.height,
+        toggle_glyph.height
+    );
+
+    ensure!(
+        (button_box.height - toggle_box.height).abs() <= 1.0,
+        "the button is {:.1}px tall against the toggle's {:.1}px",
+        button_box.height,
+        toggle_box.height
+    );
+
+    let button_font = driver.computed(&button, "", "font-size").await?;
+    let toggle_font = driver.computed(&toggle, "", "font-size").await?;
+
+    ensure!(
+        button_font == toggle_font,
+        "the button reads at {button_font} against the toggle's {toggle_font}"
+    );
+
+    let text = button_font.trim_end_matches("px").parse::<f64>()?;
+
+    for (what, control, glyph) in [
+        ("button", button_box, button_glyph),
+        ("toggle", toggle_box, toggle_glyph),
+    ] {
+        ensure!(
+            (control.width - control.height).abs() <= 1.0,
+            "the {what} holds one glyph and is {:.1}x{:.1}, which is a rectangle",
+            control.width,
+            control.height
+        );
+
+        ensure!(
+            (glyph.height - text).abs() <= 1.0,
+            "the {what}'s glyph is {:.1}px where its text reads at {text}px -- a glyph \
+             sized by the box it stands in rather than by the words beside it is one \
+             that stops agreeing with the control next to it",
+            glyph.height
+        );
+    }
+
+    Ok(())
+}

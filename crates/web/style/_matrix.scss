@@ -179,7 +179,7 @@ line-meter.run-meter-line {
 }
 
 icon.matrix-filter-icon {
-    height: 70%;
+    height: 1em;
     --icon-color: currentColor;
 }
 
@@ -224,7 +224,7 @@ icon.matrix-filter-effect-icon {
     gap: $padding-xs;
 
     height: 1.75em;
-    padding: 0 $padding-xs;
+    padding: 0 $padding;
     border-radius: $border-radius-sm;
     background: $input-background-color;
     color: $hint-color;

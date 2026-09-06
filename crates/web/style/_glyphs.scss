@@ -4,8 +4,15 @@
 // no fixed height that resolves to nothing, `aspect-ratio` then gives the box no
 // width, and the glyph paints outside a parent it contributed nothing to. Every
 // rule that sizes a glyph therefore has to beat those three, which a class
-// manages against all of them -- so this file is used after them.
+// manages against all of them -- so this file is used after them. The one rule
+// here that must *not* beat a class hides its own behind `:where`, which is how
+// a press says what its glyph is by default without deciding it.
 // Being here rather than beside the thing each glyph belongs to is the point.
+
+:where(.btn, toggle) > icon {
+    flex: 0 0 auto;
+    height: 1em;
+}
 
 .menu-glyph,
 .menu-tap {

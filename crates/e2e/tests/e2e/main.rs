@@ -294,6 +294,7 @@ e2e::harness! {
         an_opened_window_lands_in_the_centre_or_on_the_right,
         a_reset_forgets_where_a_window_was_put,
         every_gesture_is_listed_and_a_search_narrows_it,
+        a_press_and_a_toggle_beside_it_are_the_same_size,
     },
     keys::{
         only_a_plugin_with_a_key_input_is_offered_one,
