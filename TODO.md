@@ -80,13 +80,6 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   and sweep positions before choosing a budget; do not equate every recursive
   filter's mathematical decay with an audible delay tail.
 
-- [ ] **channel_contract**: a full note-release batch exceeds the event buffer.
-  `Notes::release` can push 16x128+16 messages into an `Events` capped at 1024,
-  then forgets even rejected releases. Preserve pending releases under pressure
-  all the way through route retirement/output delivery, without allocation in
-  the cycle or channel-wide panic that silences unrelated sources. Add real
-  cycle capacity regressions, including a partly full destination.
-
 - [ ] **`MixConfig::shown` and every `by_default` argument are dead weight now.**
   Nothing is hidden by default any more, so the departure-from-a-default
   machinery - `shown` beside `hidden`, and the `by_default` threaded through
@@ -408,16 +401,9 @@ acting on one, and verify a `[relayed]` before you believe it.
 running alongside - and the lead vets each one and files it under a group above,
 or opens a group for it. An entry sits here only until it has been read.
 
-- **Eleven observations from the adversarial review of 2026-09-06**, none with
+- **Remaining observations from the adversarial review of 2026-09-06**, none with
   a traced failure scenario. Kept as leads rather than work.
 
-  - **`BusData::events` outlives its cycle.** `merge_bus_sources`'s early
-    `continue` skips `merge_sources`, the only caller of `events.begin()`, while
-    `mix_buses` may still run the bus on `carries.audio` - so a bus that keeps
-    audio and stops carrying events hands the chain the same stale batch for
-    ever. **In every ordering the reviewer could construct the payload is
-    note-offs, which `Synth::note_off` no-ops**, so the invariant is broken and
-    the output is not. One-line fix: clear `events` beside `bus.holding = false`.
   - `Synth::oscillator` calls the shared noise generator once per sounding voice
     per frame, so a white or pink patch **gets louder with polyphony**. The doc
     argues this is wanted; the level depending on how many keys are down is

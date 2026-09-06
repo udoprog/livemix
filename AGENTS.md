@@ -285,6 +285,15 @@ What reaches a channel is transient. Carries changes notify surfaces through
 their own client events, not the configuration-update events: reusing the latter
 made every graph flap rewrite the strip and its settings in the database.
 
+**A release is owed until the next accumulator accepts it.** All 2048 keys and
+16 sustain pedals exceed one event buffer, even before carried transport data
+takes space. Route and playback note trackers retain rejected releases in fixed
+bitmaps, and admit old offs before new strikes; a channel-wide panic would also
+silence unrelated sources. A retired playback lane can still owe a bus synth
+events after its last advertised MIDI source and audio tail disappear, so pending
+releases keep that merge reachable and rearm the tail when a fresh batch arrives.
+An unmerged bus must clear its events each cycle or stale offs rearm it forever.
+
 ### DCAs
 
 A DCA is a fader carrying no signal, only the strips assigned to it: its gain
