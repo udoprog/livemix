@@ -165,7 +165,7 @@ impl Shared {
             .map(|(&host, chain)| (host, chain.iter().map(config::Plugin::to_shared).collect()))
             .collect::<HashMap<_, _>>();
 
-        Ok(Self {
+        let this = Self {
             inner: Arc::new(Inner {
                 midi_learn: Mutex::new(None),
                 midi_grips: Mutex::new(HashMap::new()),
@@ -259,7 +259,11 @@ impl Shared {
                 storage: Mutex::new(Arc::new(crate::storage::Disk)),
                 clients: Mutex::new(Slab::new()),
             }),
-        })
+        };
+
+        this.shared().publish_virtual_instrument();
+
+        Ok(this)
     }
 
     /// Get a reference to the shared state, for a change livemix is making by
@@ -1170,6 +1174,11 @@ impl<'a> SharedState<'a> {
         }
 
         self.set_foreign_links(Vec::new());
+
+        // Nothing else puts a synthesised device back: the daemon and the peers
+        // republish what they are showing, and this desk is the only thing that
+        // knows the instrument was on.
+        self.publish_virtual_instrument();
     }
 }
 

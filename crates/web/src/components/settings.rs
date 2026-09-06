@@ -240,6 +240,7 @@ pub(crate) struct Settings {
     _peers: Listener<()>,
     _ports: Listener<crate::state::Change<api::PortId>>,
     _graph: Listener<()>,
+    _config: Listener<crate::state::Change<api::ConfigKey>>,
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
     view: MixView,
@@ -323,6 +324,7 @@ impl Component for Settings {
         let _peers = global.on_peers(ctx.link().callback(|()| Msg::Changed));
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
+        let _config = global.on_config(ctx.link().callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
@@ -340,6 +342,7 @@ impl Component for Settings {
             _peers,
             _ports,
             _graph,
+            _config,
             l10n,
             _l10n_handle,
             view,
@@ -683,7 +686,7 @@ impl Component for Settings {
                 false
             }
             Msg::SetVirtualInstrument(enabled) => {
-                if self.global.virtual_instrument().is_some() == enabled {
+                if self.global.virtual_instrument() == enabled {
                     return false;
                 }
 
@@ -1215,12 +1218,12 @@ impl Settings {
         }
     }
 
-    /// The virtual instrument, which is one switch: on, the desk carries an
-    /// input port named for it and offers it everywhere a real one is offered;
-    /// off, that port is retired and it is nowhere.
+    /// The virtual instrument, which is one switch: on, the desk offers a MIDI
+    /// device wherever a real one is offered; off, it is nowhere. Naming it on
+    /// a channel is the person's, exactly as it is for hardware.
     fn virtual_instrument(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
-        let on = self.global.virtual_instrument().is_some();
+        let on = self.global.virtual_instrument();
 
         html! {
             <>

@@ -18,10 +18,10 @@ pub(crate) use self::engine::{Engine, Runs};
 
 #[allow(dead_code, reason = "published once a link offers something")]
 pub(crate) mod remote;
-#[cfg(unix)]
-pub(crate) use self::remote::is_remote;
 #[cfg(all(test, unix))]
 pub(crate) use self::remote::{Shown, Whose, port_of, publish};
+#[cfg(unix)]
+pub(crate) use self::remote::{is_remote, is_synthetic};
 
 #[allow(dead_code, reason = "sent once a link agrees to the fast path")]
 mod datagram;

@@ -35,12 +35,20 @@ pub(super) struct Bridge {
     pub(super) icon: Option<String>,
     pub(super) feeds: Vec<(PortIndex, crate::network::Feed)>,
     pub(super) taps: Vec<(PortIndex, crate::network::Tap)>,
-    /// The virtual instrument's strike queue, wired to its port while it is
-    /// enabled. See [`Bridge::reconcile_feeds`].
+    /// The virtual instrument's strike queue, and the port a rule currently
+    /// names the device on. See [`Bridge::reconcile_feeds`].
     pub(super) inject: Option<(PortIndex, crate::network::Receiver)>,
     pub(super) engine: Arc<crate::network::Engine>,
     pub(super) feeds_dirty: bool,
     pub(super) feedback: control::Feedback,
+}
+
+/// Whether the feeds pass has anything to say about a graph object. The daemon's
+/// own are the graph reconciler's, standing beside this one; what this pass
+/// carries is what does not come down a PipeWire link at all.
+#[inline]
+fn carried(id: api::GlobalId) -> bool {
+    crate::network::is_remote(id) || crate::network::is_synthetic(id)
 }
 
 /// The local PipeWire ports backing one livemix port.
@@ -434,13 +442,13 @@ impl Bridge {
                     self.feeds_dirty = true;
                 }
                 ClientEvent::GraphNodeUpdated(node) => {
-                    self.feeds_dirty |= crate::network::is_remote(node.id);
+                    self.feeds_dirty |= carried(node.id);
                 }
                 ClientEvent::GraphPortUpdated(port) => {
-                    self.feeds_dirty |= crate::network::is_remote(port.id);
+                    self.feeds_dirty |= carried(port.id);
                 }
                 ClientEvent::GraphNodeRemoved(id) | ClientEvent::GraphPortRemoved(id) => {
-                    self.feeds_dirty |= crate::network::is_remote(id);
+                    self.feeds_dirty |= carried(id);
                 }
                 ClientEvent::ForeignLinksChanged => {}
                 ClientEvent::TrackUpdated(_) | ClientEvent::TrackRemoved(_) => {}

@@ -889,7 +889,7 @@ backend-unknown-detail = It arrives with the rest of the state. If this does not
 ## Startup (settings.rs)
 
 keyboard-off = The virtual instrument is turned off.
-keyboard-off-detail = Turn it on under Audio in the settings and its keys appear here, along with the input it plays through.
+keyboard-off-detail = Turn it on under Audio in the settings and its keys appear here. It plays into whichever channel you have named it on, the same as anything else that is plugged in.
 keyboard-keys = Two octaves from C{ $octave }. The letters play, Z and X move the octave, and a note sounds for as long as it is held.
 keyboard-lower = Down an octave
 keyboard-raise = Up an octave
@@ -898,9 +898,9 @@ keyboard-velocity-hint = How hard the keys strike, from 1 to 127. A key played w
 
 virtual-instrument = Virtual instrument
 virtual-instrument-hint = A keyboard on the screen, played like an instrument that is plugged in.
-virtual-instrument-hint-detail = It is offered wherever a real input is offered, so it can be routed anywhere, recorded onto a lane, and watched in the traffic window. Nothing downstream is told the notes came from the screen.
+virtual-instrument-hint-detail = It is offered wherever a real one is offered, so it can be named on a channel, routed anywhere from there, recorded onto a lane, and watched in the traffic window. Nothing downstream is told the notes came from the screen.
 virtual-instrument-enabled = Offer the instrument
-virtual-instrument-enabled-hint = Adds an input called Virtual Instrument to the desk, which the Keyboard window plays. Turning it off takes the input away again, and anything routed from it is forgotten with it.
+virtual-instrument-enabled-hint = Offers a device called Virtual Instrument, which the Keyboard window plays. It makes no sound until you name it on an input channel, the same as a keyboard you have just plugged in. Turning it off takes the device away again and leaves the channel standing.
 
 startup-title = Startup
 startup-enabled = Start when you log in
@@ -1171,8 +1171,6 @@ config-solo-safe = Solo safe
 config-solo-safe-hint = Whether an in-place solo leaves this strip standing, and whether it is in the cue whenever anything is soloed. A reverb return or a talkback wants both: a channel auditioned without its return is not what that channel sounds like, and a talkback that went away the moment anything was soloed would go away exactly when it was wanted. On a DCA this exempts every strip under it.
 config-solo-safe-on = Survives a solo
 config-solo-safe-off = Drops with the rest
-config-synthesised = Livemix makes what arrives here, so there is no device to describe.
-config-synthesised-detail = An ordinary channel stands for something out in the machine - a microphone, an application, a piece of hardware - and most of what is set here describes that thing: which channel it stands on, how wide it is, whether the rest of the system may pick it by name. There is nothing behind this one. It carries notes rather than sound, and what plays it is on the screen, so the settings that are about a signal or a device are simply not offered. What is left is what belongs to the strip itself: what it is called, what colour it wears and how it stands in the mixer.
 config-strip-title = On the strip
 config-strip-hint = How wide this strip stands, and what it is built out of.
 config-strip-hint-detail = A strip is a stack of rows under its name, and each row can be split into columns. Every part of a strip goes in one of those cells - the fader, the meter, the mute and solo, the arm, the trim, the balance, the analyzer - and anything you leave out is still in the strip's own menu, which a right-click on the name reaches. A part this strip has nothing for is simply not drawn, so one layout suits a channel, a bus and a group alike. Width is counted in units: two is what a strip has always been, and a wider one gives the name and the meters more room without changing anything else about it.

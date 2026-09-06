@@ -193,6 +193,23 @@ impl Periods {
     }
 }
 
+/// The bit that says a global id names something livemix synthesised rather
+/// than something a daemon or a peer published. The daemon counts up from
+/// nothing and a peer's identifiers carry the bit above this one, so a
+/// synthetic device can be given a number once and never collide with one.
+pub const SYNTHETIC_BIT: u32 = 1 << 30;
+
+/// The node the virtual instrument is published as, and the MIDI output port on
+/// it. Reserved rather than minted, because a rule naming this device has to go
+/// on naming it across a restart.
+pub const VIRTUAL_INSTRUMENT_NODE: GlobalId = GlobalId::new(SYNTHETIC_BIT);
+pub const VIRTUAL_INSTRUMENT_PORT: GlobalId = GlobalId::new(SYNTHETIC_BIT | 1);
+
+/// What the virtual instrument's node is named on the graph, which is what a
+/// rule naming the device matches on. Not localized: a device name, like a
+/// controller's ports.
+pub const VIRTUAL_INSTRUMENT_NAME: &str = "livemix.virtual-instrument";
+
 /// The id PipeWire gave an object in its graph.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[repr(transparent)]

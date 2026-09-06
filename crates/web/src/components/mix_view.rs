@@ -201,22 +201,6 @@ impl StripKey {
         }
     }
 
-    /// **Whether a view that has never been told either way draws this strip.**
-    /// Everything on the desk is shown until somebody hides it - the one
-    /// exception is a synthesised port, which is offered rather than imposed.
-    /// Switching such a device on is not a request for a strip in every mixer
-    /// on the desk, where adding a channel plainly is.
-    pub(crate) fn shown_by_default(self, global: &Global) -> bool {
-        match self {
-            StripKey::Port(_, port_id) => !global
-                .ports()
-                .borrow()
-                .get(&port_id)
-                .is_some_and(crate::state::Port::synthesised),
-            StripKey::Bus(_) | StripKey::Dca(_) => true,
-        }
-    }
-
     /// Where this strip stands within its own run, counting only the strips it
     /// is ordered against.
     pub(crate) fn index(self, global: &Global) -> Option<usize> {
@@ -362,9 +346,10 @@ pub(crate) struct MixConfig {
     pub(crate) show_dcas: bool,
     pub(crate) page_size: usize,
     /// The strips this view was told to hide, and the ones it was told to
-    /// show. A view writes down only what departs from
-    /// [`StripKey::shown_by_default`], so between them these two say everything
-    /// somebody has decided and nothing they have not.
+    /// show. A view writes down only what departs from the default, so between
+    /// them these two say everything somebody has decided and nothing they have
+    /// not. Nothing on the desk is hidden by default today, which leaves
+    /// `shown` carrying only what a view was told twice.
     pub(crate) hidden: BTreeSet<StripKey>,
     pub(crate) shown: BTreeSet<StripKey>,
     pub(crate) feeding: Option<Feeding>,
@@ -406,7 +391,7 @@ impl Default for MixConfig {
 impl MixConfig {
     /// Whether this view draws `strip` at all when the surface is locked.
     /// `by_default` is what a view that was never told answers with, which is
-    /// [`StripKey::shown_by_default`] everywhere but a test.
+    /// `true` everywhere but a test.
     #[inline]
     pub(crate) fn shows(&self, strip: StripKey, by_default: bool) -> bool {
         if self.hidden.contains(&strip) {

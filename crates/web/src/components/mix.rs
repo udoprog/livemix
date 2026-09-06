@@ -302,9 +302,7 @@ impl Component for Mix {
             let of_direction = ports
                 .values()
                 .filter(|p| p.direction == direction && !owned.contains(&p.id))
-                .filter(|p| {
-                    editing || config.shows(StripKey::Port(direction, p.id), !p.synthesised())
-                })
+                .filter(|p| editing || config.shows(StripKey::Port(direction, p.id), true))
                 .collect::<Vec<_>>();
 
             if of_direction.is_empty() && !editing {

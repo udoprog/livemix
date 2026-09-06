@@ -1,26 +1,30 @@
-//! The virtual instrument: a fake input device the browser plays.
+//! The virtual instrument: a MIDI device livemix invents, which the browser
+//! plays.
 //!
-//! **The device is the port, and the port is a stored row.** Enabling mints an
-//! ordinary MIDI input port named for the instrument and marked with
-//! `ConfigField::Virtual`; disabling retires it. So the row exists exactly
-//! while the device is enabled - disabled means it is offered nowhere, and a
-//! desk that comes back up with the row still there comes back up with the
-//! instrument still on. The row, rather than a separate stored switch, is the
-//! point: routing, recording and the traffic window all key off the port's
-//! identity, so the identity has to survive a restart, which a setting plus a
-//! freshly minted id every boot would not.
+//! **It is a device, not a destination.** Hardware does not mint input ports on
+//! this desk: it publishes itself on the graph, and a person makes an input
+//! channel and names the device on it. So enabling the instrument publishes a
+//! node with one MIDI output port, under the reserved identifiers in
+//! [`api::VIRTUAL_INSTRUMENT_NODE`] and [`api::VIRTUAL_INSTRUMENT_PORT`], and
+//! does nothing else. Nothing sounds until somebody names it on a channel, and
+//! that is the point rather than a gap.
+//!
+//! **Where "is it on" lives is a stored desk setting**, because the published
+//! node is not stored anywhere: the graph is what the audio backend and the
+//! peers are currently showing, and a daemon restart empties it. The setting is
+//! what puts the device back, after a restart and after
+//! [`SharedState::clear_graph`].
 //!
 //! A strike crosses the websocket as a note and a velocity, and the server
-//! synthesizes the MIDI 1.0 bytes into the same queue a cycle reads the way it
-//! reads a peer's feed. Once the bytes are in the input channel's events they
-//! are indistinguishable from hardware's, but *getting* them there is not
+//! synthesizes the MIDI 1.0 bytes into a queue the audio backend drains into
+//! whichever port the rules say this device feeds. Getting them there is not
 //! nothing: the queue has two ends held by two different threads, and the
-//! reading end can go without the port going with it. See
+//! reading end can go without the device going with it. See
 //! [`SharedState::virtual_note`].
 
-use crate::network::{Messages, Receiver, Sender};
+use api::{ConfigField, ConfigKey, Direction, GraphNode, GraphPort, Props, Value, ValueExt};
 
-use api::PortId;
+use crate::network::{Messages, Receiver, Sender};
 
 use super::{ClientEvent, SharedState};
 
@@ -28,74 +32,154 @@ use super::{ClientEvent, SharedState};
 /// cycle at a normal quantum is long past any chord a hand can play.
 const INJECT_BYTES: usize = 1024;
 
-/// What the port the instrument plays through is called, on the desk and on
-/// the graph. Not localized: a device name, like a controller's ports.
+/// Whether the device is offered. Desk-level rather than per-session: a device
+/// is on the machine, not in one browser.
+pub(crate) const KEY: ConfigKey = ConfigField::Virtual.key();
+
+/// What the device is called where a person reads it - the picker, the graph's
+/// description, the strip they name it on. Not localized: a device name, like a
+/// controller's ports.
 pub(crate) const NAME: &str = "Virtual Instrument";
 
-/// Both ends of the queue between a strike and a cycle, and the port they were
-/// made for. The receiver is handed to the audio backend once, which is why
-/// there is one and not a clone per taker - and why the port is here: a queue
-/// whose port or whose reading end has gone is a queue that has to be made
-/// again rather than written into.
+/// Both ends of the queue between a strike and a cycle. The receiver is handed
+/// to the audio backend once, which is why there is one and not a clone per
+/// taker - and why a queue whose reading end has gone is one that has to be
+/// made again rather than written into.
 #[derive(Default)]
 pub(crate) struct Inject {
-    port: Option<PortId>,
     sender: Option<Sender>,
     receiver: Option<Receiver>,
 }
 
+/// The node and the port the instrument is published as.
+pub(crate) fn published() -> (GraphNode, GraphPort) {
+    let mut props = Props::default();
+    props.insert(
+        "node.name".to_owned(),
+        api::VIRTUAL_INSTRUMENT_NAME.to_owned(),
+    );
+    props.insert("node.description".to_owned(), NAME.to_owned());
+
+    let node = GraphNode {
+        id: api::VIRTUAL_INSTRUMENT_NODE,
+        props,
+    };
+
+    let mut props = Props::default();
+    props.insert("port.name".to_owned(), "playback".to_owned());
+    props.insert("format.dsp".to_owned(), "8 bit raw midi".to_owned());
+
+    let port = GraphPort {
+        id: api::VIRTUAL_INSTRUMENT_PORT,
+        node: node.id,
+        direction: Direction::Output,
+        props,
+    };
+
+    (node, port)
+}
+
+/// The rule that names this device, which is what a person naming it in the
+/// picker writes and what the migration writes for them.
+pub(crate) fn rule() -> api::Rule {
+    api::Rule::equals("node.name", api::VIRTUAL_INSTRUMENT_NAME)
+}
+
 impl SharedState<'_> {
-    /// Turn the fake input device on or off.
+    /// Offer the device, or take it away.
     pub(crate) fn set_virtual_instrument(&self, enabled: bool) {
-        let port = self.virtual_instrument_port();
-
-        match (enabled, port) {
-            (false, Some(port)) => {
-                // Dropped before the port is retired, so the two locks are
-                // never held together.
-                *self.inner_virtual_inject().lock() = Inject::default();
-
-                self.retire_port(port);
-            }
-            (true, None) => {
-                let port = self.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
-
-                self.restate_port_config(
-                    port,
-                    api::ConfigField::Virtual.key(),
-                    api::Value::from(true),
-                );
-                self.restate_port_config(
-                    port,
-                    api::ConfigField::Name.key(),
-                    api::Value::from(String::from(NAME)),
-                );
-            }
-            _ => {}
+        if self.virtual_instrument_enabled() == enabled {
+            return;
         }
+
+        self.set_config(KEY, Value::from(enabled));
+
+        if enabled {
+            self.publish_virtual_instrument();
+            return;
+        }
+
+        *self.inner_virtual_inject().lock() = Inject::default();
+
+        self.remove_graph_port(api::VIRTUAL_INSTRUMENT_PORT);
+        self.remove_graph_node(api::VIRTUAL_INSTRUMENT_NODE);
     }
 
-    /// The port the instrument plays through, while it is enabled.
-    pub(crate) fn virtual_instrument_port(&self) -> Option<PortId> {
-        self.ports()
+    /// Whether the device is offered.
+    pub(crate) fn virtual_instrument_enabled(&self) -> bool {
+        self.config()
+            .lock()
+            .get(&KEY)
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// Put the device on the graph, where the setting says it belongs there.
+    pub(crate) fn publish_virtual_instrument(&self) {
+        if !self.virtual_instrument_enabled() {
+            return;
+        }
+
+        let (node, port) = published();
+        self.upsert_graph_node(node);
+        self.upsert_graph_port(port);
+    }
+
+    /// **Carry a desk that stored the instrument as a port over to the device.**
+    /// Such a desk has an input port flagged `virtual` and, under this shape,
+    /// nothing feeding it: the person's routing and their strip are all still
+    /// there and all still silent. So the port is kept as an ordinary input,
+    /// a rule naming the new device is written on it, and the switch is turned
+    /// on to match what the row said.
+    ///
+    /// One-shot, and what makes it one is the desk setting rather than the old
+    /// flag: this writes the setting, the setting is persisted, and a desk that
+    /// has one has been here already. **It has to run where a client is
+    /// listening** - what it writes reaches the database by being an event
+    /// somebody heard, and `Shared::from_config` is built before there is
+    /// anybody to hear one.
+    pub(crate) fn migrate_virtual_instrument(&self) {
+        if self.config().lock().contains_key(&KEY) {
+            return;
+        }
+
+        let carried = self
+            .ports()
             .lock()
             .values()
-            .find(|port| port.virtual_instrument)
+            .filter(|port| port.virtual_instrument)
             .map(|port| port.id)
+            .collect::<Vec<_>>();
+
+        if carried.is_empty() {
+            return;
+        }
+
+        tracing::info!(
+            ports = carried.len(),
+            "The virtual instrument is a device now; naming it on the ports it used to be"
+        );
+
+        self.set_config(KEY, Value::from(true));
+        self.publish_virtual_instrument();
+
+        for port in carried {
+            self.add_graph_link(port, 0, rule());
+        }
     }
 
     /// One strike, as the keyboard said it: a note on at `velocity`, or a note
     /// off where the velocity is zero, as MIDI 1.0 bytes.
     ///
-    /// The queue is made here rather than with the port, and made again
-    /// whenever the standing one cannot be reached - a different port, or a
-    /// reading end the backend has taken and since dropped. Either way the
-    /// event that follows is what asks the backend to come back for it, so a
-    /// queue is never written into with nobody holding the other end.
+    /// The queue is made here rather than with the device, and made again
+    /// whenever the standing one cannot be reached - a reading end the backend
+    /// has taken and since dropped. Either way the event that follows is what
+    /// asks the backend to come back for it, so a queue is never written into
+    /// with nobody holding the other end.
     pub(crate) fn virtual_note(&self, note: u8, velocity: u8) {
-        let Some(port) = self.virtual_instrument_port() else {
+        if !self.virtual_instrument_enabled() {
             return;
-        };
+        }
 
         let note = note.min(127);
         let velocity = velocity.min(127);
@@ -108,16 +192,13 @@ impl SharedState<'_> {
         let created = {
             let mut inject = self.inner_virtual_inject().lock();
 
-            let reachable = inject.sender.as_ref().is_some_and(Sender::has_reader);
-
-            if !reachable || inject.port != Some(port) {
+            if inject.sender.as_ref().is_some_and(Sender::has_reader) {
+                false
+            } else {
                 let (sender, receiver) = Messages::with_bytes(INJECT_BYTES);
-                inject.port = Some(port);
                 inject.sender = Some(sender);
                 inject.receiver = Some(receiver);
                 true
-            } else {
-                false
             }
         };
 
@@ -126,8 +207,8 @@ impl SharedState<'_> {
         }
 
         if created {
-            // The audio backend wires the queue when it sees the port again.
-            self.notify(ClientEvent::PortUpdated(port));
+            // The audio backend wires the queue when it looks at the device again.
+            self.notify(ClientEvent::GraphPortUpdated(published().1));
         }
     }
 
@@ -141,29 +222,247 @@ impl SharedState<'_> {
 mod tests {
     use crate::shared::{ClientEvent, Shared, SharedClient};
 
-    use api::PortId;
-
     /// A desk with nothing on it.
     fn desk() -> Shared {
         let config = crate::config::Config::new();
         Shared::from_config(&config).unwrap()
     }
 
-    /// Whether a client was told to look at one port again, draining whatever
-    /// else it was told at the same time.
-    fn told_about(client: &SharedClient, port: PortId) -> bool {
+    /// Whether a client was told to look at the instrument's graph port again,
+    /// draining whatever else it was told at the same time.
+    fn told_about_the_device(client: &SharedClient) -> bool {
         let mut told = false;
 
         while let Some((_, event)) = client.next() {
-            told |= matches!(event, ClientEvent::PortUpdated(id) if id == port);
+            told |= matches!(
+                event,
+                ClientEvent::GraphPortUpdated(port) if port.id == api::VIRTUAL_INSTRUMENT_PORT
+            );
         }
 
         told
     }
 
+    /// **Enabling publishes a device and nothing else.** The whole of the
+    /// decision this shape rests on: hardware does not mint a destination on
+    /// this desk, and neither does the instrument. A pass that also minted an
+    /// input port would be offering a route nobody asked for, and taking the
+    /// device away would take the person's strip with it.
+    #[test]
+    fn enabling_publishes_a_midi_output_and_no_port() {
+        let shared = desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        assert!(state.ports().lock().is_empty());
+
+        let node = shared
+            .shared()
+            .graph_nodes()
+            .lock()
+            .get(&api::VIRTUAL_INSTRUMENT_NODE)
+            .cloned()
+            .expect("the device's node");
+
+        assert_eq!(node.name(), Some(api::VIRTUAL_INSTRUMENT_NAME));
+        assert_eq!(node.description(), Some(super::NAME));
+
+        let ports = state.graph_ports().lock();
+        let port = ports
+            .get(&api::VIRTUAL_INSTRUMENT_PORT)
+            .expect("the device's port");
+
+        assert_eq!(port.node, api::VIRTUAL_INSTRUMENT_NODE);
+        assert_eq!(port.direction, api::Direction::Output);
+        assert!(port.is_midi());
+    }
+
+    /// **The rule the picker would write names the device that was
+    /// published.** The two are written in different places - the offer is
+    /// built from the node's properties in the browser, the rule is stored
+    /// against a port - and a device published under a name no rule of ours
+    /// matches would be one the picker offers and nothing ever feeds.
+    #[test]
+    fn the_rule_that_names_the_device_matches_it() {
+        let (node, port) = super::published();
+
+        assert!(super::rule().is_match(&port.matched(&node)));
+    }
+
+    /// **Disabling takes the device off the graph and drops the queue.**
+    #[test]
+    fn disabling_retires_the_device_and_the_queue() {
+        let shared = desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+        state.virtual_note(60, 96);
+        state.set_virtual_instrument(false);
+
+        assert!(!state.virtual_instrument_enabled());
+        assert!(state.graph_nodes().lock().is_empty());
+        assert!(state.graph_ports().lock().is_empty());
+        assert!(state.take_virtual_inject().is_none());
+    }
+
+    /// **A daemon restart empties the patchbay, and the instrument comes
+    /// back.** The published node is not stored anywhere - the graph is what is
+    /// currently up - so the setting is the only thing that knows the device
+    /// should be there, and a `clear_graph` that took it away for good would be
+    /// a switch left on with nothing behind it.
+    #[test]
+    fn clearing_the_graph_puts_the_device_back() {
+        let shared = desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+        state.clear_graph();
+
+        assert!(
+            state
+                .graph_ports()
+                .lock()
+                .contains_key(&api::VIRTUAL_INSTRUMENT_PORT)
+        );
+    }
+
+    /// **The device comes back from its stored setting.** A restart has nothing
+    /// but this row to go on, and a desk that came up with the switch on and no
+    /// device would offer the keyboard a device that is not there.
+    #[test]
+    fn the_device_comes_back_from_its_row() {
+        let mut config = crate::config::Config::new();
+        config.config.insert(super::KEY, api::Value::from(true));
+
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        assert!(state.virtual_instrument_enabled());
+        assert!(
+            state
+                .graph_nodes()
+                .lock()
+                .contains_key(&api::VIRTUAL_INSTRUMENT_NODE)
+        );
+    }
+
+    /// A desk stored the way the instrument used to be stored: one MIDI input
+    /// port carrying the old `virtual` flag.
+    fn desk_that_stored_a_port() -> (crate::config::Config, api::PortId) {
+        let mut config = crate::config::Config::new();
+        let id = api::PortId::new(7);
+
+        config.ports.push(crate::config::Port {
+            direction: api::Direction::Input,
+            id,
+            order: 0,
+            channel: api::Channel::default(),
+            kind: api::Kind::Mono,
+            signal: api::Signal::Midi,
+            style: api::Style::default(),
+            controllers: Vec::new(),
+            name: String::from(super::NAME),
+            gain: 1.0,
+            trim: 1.0,
+            polarity: api::Polarity::FLAT,
+            balance: 0.0,
+            mute: false,
+            solo: false,
+            solo_safe: false,
+            analyze: false,
+            meter: api::Insertion::PostFaderEffects,
+            monitor: false,
+            desktop: false,
+            device: false,
+            virtual_instrument: true,
+            midi: api::MidiMeter::Auto,
+            width: api::STRIP_UNITS,
+            layout: None,
+            outputs: std::collections::BTreeMap::new(),
+        });
+
+        (config, id)
+    }
+
+    /// **A desk that stored the instrument as a port keeps the port and gains a
+    /// rule.** Silence is what this is here to stop: the strip, its routing and
+    /// whatever was recorded off it all key on that port's identity, and a
+    /// migration that retired the port would take every one of them - while one
+    /// that kept it and named nothing on it would leave a channel that draws,
+    /// meters and carries exactly nothing.
+    #[test]
+    fn a_stored_port_is_kept_and_the_device_is_named_on_it() {
+        let (config, id) = desk_that_stored_a_port();
+
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.migrate_virtual_instrument();
+
+        assert!(state.ports().lock().contains_key(&id));
+        assert!(state.virtual_instrument_enabled());
+
+        let (node, port) = super::published();
+
+        let links = state.graph_links().lock();
+        let named = links
+            .values()
+            .filter(|link| link.port == id)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            named.len(),
+            1,
+            "the port was not named on exactly one device"
+        );
+        assert_eq!(named[0].direction, api::Direction::Input);
+        assert!(named[0].enabled);
+        assert!(named[0].rule.is_match(&port.matched(&node)));
+    }
+
+    /// **The migration is one-shot, and the setting is what makes it one.** It
+    /// runs on every start, and the old flag is still on the row it read it
+    /// from - so a second pass would write a second rule onto the same port and
+    /// go on doing it once a boot forever.
+    #[test]
+    fn the_migration_does_not_run_twice() {
+        let (config, id) = desk_that_stored_a_port();
+
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.migrate_virtual_instrument();
+        state.migrate_virtual_instrument();
+
+        assert_eq!(
+            state
+                .graph_links()
+                .lock()
+                .values()
+                .filter(|link| link.port == id)
+                .count(),
+            1
+        );
+    }
+
+    /// A desk that never had the instrument on is left alone: nothing is
+    /// published, and the switch is not turned on under somebody.
+    #[test]
+    fn a_desk_that_never_had_one_is_untouched() {
+        let shared = desk();
+        let state = shared.shared();
+
+        state.migrate_virtual_instrument();
+
+        assert!(!state.virtual_instrument_enabled());
+        assert!(state.graph_nodes().lock().is_empty());
+        assert!(state.graph_links().lock().is_empty());
+    }
+
     /// **The strike that makes the queue asks the backend to come back for
     /// it.** The queue is made on the first strike, and the audio backend wires
-    /// a port when it first sees one - which is before any strike, so it takes
+    /// a device when it first sees one - which is before any strike, so it takes
     /// nothing and would never ask again. This event is the whole of what makes
     /// the lazy queue reach a cycle; without it every strike goes somewhere
     /// nobody reads.
@@ -174,17 +473,16 @@ mod tests {
 
         state.set_virtual_instrument(true);
 
-        let port = state.virtual_instrument_port().expect("the port");
         let client = shared.notify_client();
 
         assert!(
             state.take_virtual_inject().is_none(),
-            "a backend wiring the port before a strike found a queue"
+            "a backend wiring the device before a strike found a queue"
         );
 
         state.virtual_note(60, 96);
 
-        assert!(told_about(&client, port));
+        assert!(told_about_the_device(&client));
 
         // Held rather than dropped: a queue is standing only while somebody is
         // reading it, which is what the strike below is about.
@@ -194,53 +492,14 @@ mod tests {
         state.virtual_note(60, 0);
 
         assert!(
-            !told_about(&client, port),
+            !told_about_the_device(&client),
             "a strike into a standing queue asked for the wiring again"
         );
     }
 
-    /// **A queue belongs to the port it was made for.** The device can go away
-    /// without the switch being touched - the strip is an ordinary port and the
-    /// mixer will delete one - so the queue left behind has a reading end the
-    /// backend has already taken and dropped. Minting the device again then
-    /// finds a sender that still works and a queue that is not new, so nothing
-    /// asks the backend to come back for it and every strike from then on goes
-    /// into a ring nobody is holding.
-    #[test]
-    fn a_queue_does_not_outlive_its_port() {
-        let shared = desk();
-        let state = shared.shared();
-
-        state.set_virtual_instrument(true);
-
-        let first = state.virtual_instrument_port().expect("the port");
-
-        state.virtual_note(60, 96);
-
-        drop(state.take_virtual_inject().expect("a queue to read"));
-
-        state.remove_port(first);
-        state.set_virtual_instrument(true);
-
-        let second = state.virtual_instrument_port().expect("the port again");
-        assert_ne!(first, second);
-
-        let client = shared.notify_client();
-
-        state.virtual_note(60, 96);
-
-        assert!(told_about(&client, second));
-
-        let mut received = state.take_virtual_inject().expect("a queue to read");
-        let mut heard = Vec::new();
-        received.drain(&mut |data| heard.push(data.to_vec()));
-
-        assert_eq!(heard, [vec![0x90, 60, 96]]);
-    }
-
-    /// **A reading end can go without the port going with it, and the queue has
-    /// to be made again when it does.** The backend takes the receiver once and
-    /// may let it go while the port stands exactly where it was - a bridge
+    /// **A reading end can go without the device going with it, and the queue
+    /// has to be made again when it does.** The backend takes the receiver once
+    /// and may let it go while the device stands exactly where it was - a bridge
     /// rebuilt after a daemon restart, or a reconcile pass that could not
     /// resolve the port's index that instant. The sender left behind still
     /// accepts every byte written into it, so nothing about a strike says the
@@ -252,9 +511,6 @@ mod tests {
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
-
-        let port = state.virtual_instrument_port().expect("the port");
-
         state.virtual_note(60, 96);
 
         drop(state.take_virtual_inject().expect("a queue to read"));
@@ -264,7 +520,7 @@ mod tests {
         state.virtual_note(62, 80);
 
         assert!(
-            told_about(&client, port),
+            told_about_the_device(&client),
             "nothing asked the backend back for the queue"
         );
 
@@ -278,33 +534,34 @@ mod tests {
         assert_eq!(heard, [vec![0x90, 62, 80]]);
     }
 
+    /// **Turning the device off and on again is a new queue.** The reading end
+    /// went with the device, so a sender that survived the switch would accept
+    /// every strike from then on into a ring nobody holds - and nothing about a
+    /// strike would say so.
     #[test]
-    fn enabling_mints_one_named_midi_input_port() {
+    fn a_queue_does_not_outlive_the_device() {
         let shared = desk();
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
+        state.virtual_note(60, 96);
 
-        let port = state.virtual_instrument_port().expect("the port");
+        drop(state.take_virtual_inject().expect("a queue to read"));
 
-        let ports = state.ports().lock();
-        let port = ports.get(&port).expect("the port on the desk");
-
-        assert_eq!(port.direction, api::Direction::Input);
-        assert!(port.signal.is_midi());
-        assert_eq!(port.name, super::NAME);
-    }
-
-    #[test]
-    fn disabling_retires_the_port_and_the_queue() {
-        let shared = desk();
-        let state = shared.shared();
-
-        state.set_virtual_instrument(true);
         state.set_virtual_instrument(false);
+        state.set_virtual_instrument(true);
 
-        assert!(state.virtual_instrument_port().is_none());
-        assert!(state.take_virtual_inject().is_none());
+        let client = shared.notify_client();
+
+        state.virtual_note(64, 96);
+
+        assert!(told_about_the_device(&client));
+
+        let mut received = state.take_virtual_inject().expect("a queue to read");
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(heard, [vec![0x90, 64, 96]]);
     }
 
     #[test]
@@ -331,44 +588,5 @@ mod tests {
         state.virtual_note(60, 96);
 
         assert!(state.take_virtual_inject().is_none());
-    }
-
-    #[test]
-    fn the_port_comes_back_from_its_row() {
-        let mut config = crate::config::Config::new();
-
-        config.ports.push(crate::config::Port {
-            direction: api::Direction::Input,
-            id: api::PortId::new(7),
-            order: 0,
-            channel: api::Channel::default(),
-            kind: api::Kind::Mono,
-            signal: api::Signal::Midi,
-            style: api::Style::default(),
-            controllers: Vec::new(),
-            name: String::new(),
-            gain: 1.0,
-            trim: 1.0,
-            polarity: api::Polarity::FLAT,
-            balance: 0.0,
-            mute: false,
-            solo: false,
-            solo_safe: false,
-            analyze: false,
-            meter: api::Insertion::PostFaderEffects,
-            monitor: false,
-            desktop: false,
-            device: false,
-            virtual_instrument: true,
-            midi: api::MidiMeter::Auto,
-            width: api::STRIP_UNITS,
-            layout: None,
-            outputs: std::collections::BTreeMap::new(),
-        });
-
-        let shared = Shared::from_config(&config).unwrap();
-        let state = shared.shared();
-
-        assert!(state.virtual_instrument_port().is_some());
     }
 }

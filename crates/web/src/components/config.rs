@@ -543,19 +543,8 @@ impl Component for Config {
                 </>
             };
 
-            let synthesised = id.port.is_some_and(|port| port.synthesised).then(|| {
-                html! {
-                    <Note
-                        text={self.l10n.text("config-synthesised")}
-                        detail={self.l10n.text("config-synthesised-detail")}
-                    />
-                }
-            });
-
             html! {
                 <>
-                    {synthesised}
-
                     {form::setting_with_mark(
                         &self.l10n,
                         "config-name",
@@ -997,11 +986,10 @@ struct PortIdentity {
     channel: api::Channel,
     direction: Direction,
     monitor: bool,
-    /// What this port carries and what stands behind it, which the dialog has
-    /// to ask separately because they leave off different things. See
-    /// [`Config::carries_notes`] and [`crate::state::Port::synthesised`].
+    /// What this port carries, which the dialog has to ask because a MIDI port
+    /// leaves off the fields that are about a signal. See
+    /// [`Config::carries_notes`].
     midi: bool,
-    synthesised: bool,
 }
 
 impl Config {
@@ -1057,7 +1045,6 @@ impl Config {
                         direction: p.direction,
                         monitor: p.monitor,
                         midi,
-                        synthesised: p.synthesised(),
                     }),
                     noun: "config-noun-port",
                 })
@@ -1168,16 +1155,11 @@ impl Config {
 
     /// Whether this port stands in the graph as a node of its own. A media
     /// class is an audio one, so a MIDI port is refused one by the server and
-    /// offered no switch for it here; and a synthesised port has no node behind
-    /// it to publish in the first place.
+    /// offered no switch for it here.
     fn device(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
             ConfigTarget::Port(_) if self.carries_notes(ctx) => None,
-            ConfigTarget::Port(id) => {
-                let ports = self.global.ports().borrow();
-                let port = ports.get(&id).filter(|port| !port.synthesised())?;
-                Some(port.device)
-            }
+            ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.device),
             ConfigTarget::Bus(..)
             | ConfigTarget::Dca(..)
             | ConfigTarget::BusInput(..)

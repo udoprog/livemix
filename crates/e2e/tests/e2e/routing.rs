@@ -927,58 +927,6 @@ pub async fn a_midi_source_crosses_a_bus_but_not_an_audio_port(
     Ok(())
 }
 
-/// The settings window, the page the instrument's switch is on, and the switch.
-const SETTINGS_ENTRY: &str = "toolbar-settings";
-const SETTINGS_TAB: &str = "settings-tab";
-const AUDIO_PAGE: &str = "audio";
-const INSTRUMENT: &str = "[data-test='virtual-instrument-enabled']";
-
-/// A send that has been made, told from one that is only offered.
-const SEND_ON: &str = "[data-test='routing-send-cell'] .link-toggle.on";
-const SEND_OFF: &str = "[data-test='routing-send-cell'] .link-toggle.off";
-
-/// **The instrument reaches `main`, which is the whole of what was asked for.**
-/// The complaint this reproduces is a desk as it comes: one stereo audio bus
-/// called `main` and nothing else, and a virtual instrument that could be turned
-/// on and then attached to nothing, because every destination the desk had was
-/// made as audio and the matrix greyed the row.
-///
-/// The press and the reload are the other half. A cell that is no longer grey
-/// says the route can be made, so it has to be one the server takes and gives
-/// back: an offer nothing stores would be a worse answer than the grey was.
-#[tracing::instrument(skip_all)]
-pub async fn the_instrument_crosses_the_audio_main_bus(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-
-    driver.open_window(SETTINGS_ENTRY).await?;
-    driver.choose(SETTINGS_TAB, AUDIO_PAGE).await?;
-    driver.wait_count(INSTRUMENT, 1).await?;
-
-    if !driver.find_one_by(INSTRUMENT).await?.pressed().await? {
-        driver.press_nth(INSTRUMENT, 0).await?;
-    }
-
-    driver.open_window("toolbar-routing").await?;
-    driver.wait_count(MATRIX, 1).await?;
-
-    driver.wait_count(SEND_CELL, 1).await?;
-    driver.wait_count(SEND_OFF, 1).await?;
-    driver.snapshot("routing-instrument-offered").await?;
-
-    driver.press_nth(SEND_CELL, 0).await?;
-    driver.wait_count(SEND_ON, 1).await?;
-    driver.snapshot("routing-instrument-sent").await?;
-
-    driver.reload().await?;
-    driver.wait_count(MATRIX, 1).await?;
-    driver.wait_count(SEND_ON, 1).await?;
-
-    Ok(())
-}
-
 /// The strip's own menu, and the toggle in the dialog behind it.
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 /// A field the strip dialog always has, used only to know that it is open.

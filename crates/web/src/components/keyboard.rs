@@ -22,7 +22,7 @@ use crate::Global;
 use crate::components::{Note, NumberSelect, Toggle, pitch_name};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
-use crate::state::{Change, Listener};
+use crate::state::Listener;
 
 /// How many octaves are drawn. Two is what the item asked for and what a hand
 /// reaches: wider keys matter more here than more of them.
@@ -86,7 +86,7 @@ pub(crate) enum Msg {
     Silence,
     Octave(i32),
     Velocity(usize),
-    PortsChanged,
+    GraphChanged,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -97,7 +97,7 @@ pub(crate) struct Keyboard {
     _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
-    _ports: Listener<Change<api::PortId>>,
+    _graph: Listener<()>,
     octave: i32,
     velocity: usize,
     held: BTreeSet<u8>,
@@ -254,17 +254,14 @@ impl Component for Keyboard {
         let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
-        let _ports = global.on_ports(
-            ctx.link()
-                .callback(|_: Change<api::PortId>| Msg::PortsChanged),
-        );
+        let _graph = global.on_graph(ctx.link().callback(|()| Msg::GraphChanged));
 
         Self {
             global,
             _global_handle,
             l10n,
             _l10n_handle,
-            _ports,
+            _graph,
             octave: OPENS_ON,
             velocity: VELOCITY,
             held: BTreeSet::new(),
@@ -332,8 +329,8 @@ impl Component for Keyboard {
                 self.velocity = velocity;
                 true
             }
-            Msg::PortsChanged => {
-                if self.global.virtual_instrument().is_some() {
+            Msg::GraphChanged => {
+                if self.global.virtual_instrument_device() {
                     return false;
                 }
 
@@ -345,7 +342,7 @@ impl Component for Keyboard {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
-        if self.global.virtual_instrument().is_none() {
+        if !self.global.virtual_instrument_device() {
             return html! {
                 <div class="keyboard-page">
                     <Note

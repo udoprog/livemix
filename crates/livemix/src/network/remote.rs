@@ -17,6 +17,20 @@ pub(crate) fn is_remote(id: GlobalId) -> bool {
     id.get() & REMOTE_BIT != 0
 }
 
+/// Whether a global id names something livemix synthesised - the virtual
+/// instrument being the one such device today.
+///
+/// **A peer's identifier can carry [`api::SYNTHETIC_BIT`] as well**, because
+/// [`Whose`] is fifteen bits shifted up under [`REMOTE_BIT`] and the top of it
+/// lands exactly there. So this is a mask and a compare rather than a bit test,
+/// and the two spaces are disjoint because a synthetic id has the peer bit
+/// clear. `a_synthetic_identifier_is_neither_a_peers_nor_the_daemons` is the
+/// guard.
+#[inline]
+pub(crate) fn is_synthetic(id: GlobalId) -> bool {
+    id.get() & (REMOTE_BIT | api::SYNTHETIC_BIT) == api::SYNTHETIC_BIT
+}
+
 /// Whose ports these are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Whose(u32);
@@ -117,8 +131,40 @@ mod tests {
     use api::GlobalId;
     use peer::StreamId;
 
-    use super::{Shown, Whose, belongs_to, is_remote, node_of, port_of, publish};
+    use super::{Shown, Whose, belongs_to, is_remote, is_synthetic, node_of, port_of, publish};
     use crate::network::stream::LinkId;
+
+    /// **A synthetic device is neither a peer's nor the daemon's**, which is
+    /// what lets one pass be told from another by the identifier alone.
+    ///
+    /// The peer half is the one worth pinning: `Whose` is fifteen bits shifted
+    /// up under the peer bit, so its top bit lands on
+    /// [`api::SYNTHETIC_BIT`](api::SYNTHETIC_BIT) and a plain bit test would
+    /// read half the peers on a machine as livemix's own inventions.
+    #[test]
+    fn a_synthetic_identifier_is_neither_a_peers_nor_the_daemons() {
+        for id in [api::VIRTUAL_INSTRUMENT_NODE, api::VIRTUAL_INSTRUMENT_PORT] {
+            assert!(is_synthetic(id));
+            assert!(!is_remote(id));
+        }
+
+        for id in [0u32, 1, 33, 1_000] {
+            assert!(!is_synthetic(GlobalId::new(id)), "{id} read as synthetic");
+        }
+
+        let top = Whose::of(Some(api::MachineId::new(0x7fff)), LinkId::next());
+
+        assert!(
+            node_of(top).get() & api::SYNTHETIC_BIT != 0,
+            "the peer whose identifier overlaps the synthetic bit no longer does, \
+             so this test has stopped guarding anything"
+        );
+
+        assert!(!is_synthetic(node_of(top)));
+        assert!(!is_synthetic(
+            port_of(top, StreamId::new(1)).expect("an identifier")
+        ));
+    }
 
     /// **A peer's identifiers are not the daemon's**, which is the whole of what
     /// keeps the two apart: a rule may name a peer's port, and the daemon must

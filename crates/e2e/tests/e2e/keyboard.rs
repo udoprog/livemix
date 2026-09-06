@@ -27,21 +27,17 @@ const SETTINGS_TAB: &str = "settings-tab";
 const AUDIO_PAGE: &str = "audio";
 const ENABLED: &str = "[data-test='virtual-instrument-enabled']";
 
-/// The routing window, the ghost that mints a destination, and the two kinds of
-/// crossing an input port can stand at. Named here rather than shared with
-/// `routing.rs` because what is asked of them is the instrument's, not the
-/// matrix's.
-const ROUTING_ENTRY: &str = "toolbar-routing";
-const MATRIX: &str = "[data-test='routing-matrix']";
-const ADD_TO: &str = "[data-test='routing-add-to']";
-const ADD_MENU_MIDI: &str = "[data-test='routing-add-midi']";
-const ADD_MENU_MIDI_BUS: &str = "[data-test='routing-add-midi-bus']";
-const DIRECT_CELL: &str = "[data-test='routing-direct-cell'] .link-toggle";
-const DIRECT_ON: &str = "[data-test='routing-direct-cell'] .link-toggle.on";
-const SEND_CELL: &str = "[data-test='routing-send-cell'] .link-toggle";
-const SEND_ON: &str = "[data-test='routing-send-cell'] .link-toggle.on";
-const FROM_PORT_HEAD: &str =
-    "[data-test='routing-head'][data-axis='from'][data-kind='port'] run-name";
+/// Making a MIDI input channel and naming a device on it, which is the whole of
+/// what a person does with the instrument once it is offered.
+const EDIT: &str = "[data-test='mix-edit']";
+const ADD_INPUT: &str = "[data-test='add-input']";
+const ADD_MIDI: &str = "[data-test='add-signal-midi']";
+const MIDI_STRIPS: &str = "strip[data-target-type='port'][data-signal='midi']";
+const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const RULES_WINDOW: &str = "[data-window^='rules:']";
+const RULE_INPUT: &str = "[data-test='rule-input']";
+const ADD_DEVICE: &str = "[data-test='rule-hardware']";
+const OFFERED: &str = "[data-test='rule-hardware-row']";
 
 /// Turn the instrument on, from the settings page that owns the switch.
 async fn enable_instrument(driver: &TestDriver) -> Result<()> {
@@ -165,57 +161,69 @@ pub async fn a_typed_letter_reaches_the_keys(
     Ok(())
 }
 
-/// **The instrument's port is an ordinary MIDI input on the matrix**, and both
-/// of the crossings an input port stands at are offered on it: straight into a
-/// MIDI output port, and as a send into a MIDI bus. The device is a port, so
-/// nothing about the routing model knows it is a fake one - and a matrix that
-/// drew the instrument and offered it nothing would be a device the desk could
-/// not use.
+/// **The instrument is named on a channel, exactly as hardware is.** The whole
+/// of what replaced a minted port: enabling offers a device and nothing else,
+/// the person makes the input channel themselves, and the picker that names a
+/// keyboard on it names this one the same way. A device the picker did not offer
+/// would be one nothing could ever be routed from - and it is the press here,
+/// not the switch, that makes a sound possible.
 ///
-/// The two destinations are made here rather than assumed, because a MIDI output
-/// port is the one crossing the signal rule still has an answer for: a direct
-/// out joins two wires and there is no bus in between to hold both kinds. The
-/// desk's own `main` is already crossed before either is made, which is
-/// `routing::the_instrument_crosses_the_audio_main_bus`.
+/// The reload is the other half. A rule that is offered has to be one the server
+/// takes and gives back, since an offer nothing stores would be a worse answer
+/// than no offer at all.
 #[tracing::instrument(skip_all)]
-pub async fn the_instrument_crosses_a_midi_bus_and_a_midi_output(
+pub async fn the_instrument_is_named_on_a_channel_like_hardware(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
     enable_instrument(driver).await?;
 
-    driver.open_window(ROUTING_ENTRY).await?;
-    driver.wait_count(MATRIX, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(MIDI_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
 
-    driver
-        .wait_texts(FROM_PORT_HEAD, ["Virtual Instrument"])
-        .await?;
+    driver.strip_menu(STRIP_MENU, 0, "rules").await?;
+    driver.wait_count(RULES_WINDOW, 1).await?;
+    driver.wait_count(RULE_INPUT, 0).await?;
 
-    driver.wait_count(DIRECT_CELL, 0).await?;
-    driver.wait_count(SEND_CELL, 1).await?;
+    driver.press_nth(ADD_DEVICE, 0).await?;
+    driver.wait_texts(OFFERED, ["Virtual Instrument"]).await?;
 
-    driver.find_one_by(ADD_TO).await?.click().await?;
-    driver.wait_count(ADD_MENU_MIDI, 1).await?;
-    driver.find_one_by(ADD_MENU_MIDI).await?.click().await?;
-    driver.wait_count(ADD_MENU_MIDI, 0).await?;
+    driver.snapshot("virtual-instrument-offered").await?;
 
-    driver.wait_count(DIRECT_CELL, 1).await?;
+    driver.press_nth(OFFERED, 0).await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
 
-    driver.find_one_by(ADD_TO).await?.click().await?;
-    driver.wait_count(ADD_MENU_MIDI_BUS, 1).await?;
-    driver.find_one_by(ADD_MENU_MIDI_BUS).await?.click().await?;
-    driver.wait_count(ADD_MENU_MIDI_BUS, 0).await?;
+    driver.reload().await?;
 
-    driver.wait_count(SEND_CELL, 2).await?;
+    driver.strip_menu(STRIP_MENU, 0, "rules").await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
 
-    driver.press_nth(DIRECT_CELL, 0).await?;
-    driver.wait_count(DIRECT_ON, 1).await?;
+    Ok(())
+}
 
-    driver.press_nth(SEND_CELL, 0).await?;
-    driver.wait_count(SEND_ON, 1).await?;
+/// **Enabling mints no strip.** A device is not a channel, so switching one on
+/// puts nothing in any mixer: the eye that used to have to bring the
+/// instrument's strip in has nothing to bring, because there is no strip until
+/// somebody makes one. A pass that drew one would be back to a destination the
+/// person did not ask for.
+#[tracing::instrument(skip_all)]
+pub async fn enabling_the_instrument_adds_no_strip(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    enable_instrument(driver).await?;
 
-    driver.press_nth(SEND_CELL, 1).await?;
-    driver.wait_count(SEND_ON, 2).await?;
+    driver.wait_count(MIDI_STRIPS, 0).await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(MIDI_STRIPS, 0).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.snapshot("virtual-instrument-mixer").await?;
 
     Ok(())
 }
@@ -236,93 +244,6 @@ pub async fn the_keyboard_says_so_when_the_instrument_is_off(
     driver.wait_count(KEYS, 0).await?;
     driver.wait_count(WHITE_KEYS, 0).await?;
     driver.wait_count(OFF, 1).await?;
-
-    Ok(())
-}
-
-/// **The instrument's strip is offered rather than imposed.** Switching the
-/// device on is not a request for a strip in every mixer on the desk, so a
-/// mixer that has never been told either way leaves it out - and the eye that
-/// every other strip is hidden with is the same eye that brings this one in.
-/// Once a view has been told, it stays told, which is the whole difference
-/// between a default and a rule.
-#[tracing::instrument(skip_all)]
-pub async fn the_instruments_strip_is_offered_rather_than_shown(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    const EDIT: &str = "[data-test='mix-edit']";
-    const STRIP: &str = "strip[data-target-type='port'][data-signal='midi']";
-    const SHOWN: &str = "strip[data-signal='midi'] [data-test='strip-edit-shown']";
-
-    enable_instrument(driver).await?;
-
-    driver.snapshot("virtual-instrument-mixer").await?;
-
-    driver.wait_count(STRIP, 0).await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    driver.wait_count(STRIP, 1).await?;
-    driver.find_one_by(SHOWN).await?.click().await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    driver.wait_count(STRIP, 1).await?;
-
-    driver.snapshot("virtual-instrument-shown").await?;
-
-    Ok(())
-}
-
-/// **The instrument's settings are the ones it has.** A port carrying notes has
-/// no samples to trim, no point on it to meter at, no channel to stand on and
-/// no width to fold; and one the desk synthesises has no device to publish. So
-/// the dialog is a name, a colour and the strip's own shape, and every field
-/// that describes a signal or a node that is not there is simply not drawn.
-#[tracing::instrument(skip_all)]
-pub async fn the_instruments_settings_are_the_ones_it_has(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    const EDIT: &str = "[data-test='mix-edit']";
-    const MENU: &str = "strip[data-signal='midi'] [data-test='strip-menu']";
-    const WINDOW: &str = "[data-window='config']";
-
-    enable_instrument(driver).await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    driver.context_press_nth(MENU, 0).await?;
-    driver.press_nth("menu [data-test='config']", 0).await?;
-
-    driver.wait_count(WINDOW, 1).await?;
-
-    driver.snapshot("virtual-instrument-config").await?;
-
-    for present in [
-        "setting-config-name",
-        "setting-config-colour",
-        "setting-config-width",
-    ] {
-        driver
-            .wait_count(&format!("{WINDOW} [data-test='{present}']"), 1)
-            .await?;
-    }
-
-    for absent in [
-        "setting-config-trim",
-        "setting-config-meter",
-        "setting-config-channel",
-        "setting-config-desktop",
-        "setting-config-solo-safe",
-        "setting-config-device",
-        "setting-config-layout",
-    ] {
-        driver
-            .wait_count(&format!("{WINDOW} [data-test='{absent}']"), 0)
-            .await?;
-    }
 
     Ok(())
 }

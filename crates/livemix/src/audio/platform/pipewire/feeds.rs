@@ -26,7 +26,7 @@ impl Bridge {
             self.to_port.get(&port)?.index(channel as usize)
         };
 
-        let (mut feeding, mut tapping) = {
+        let (struck, mut feeding, mut tapping) = {
             let nodes = shared.graph_nodes().lock();
             let ports = shared.graph_ports().lock();
             let desired = || self.graph.desired.values();
@@ -38,14 +38,13 @@ impl Bridge {
                     .collect::<Vec<_>>()
             };
 
+            let mut feeding = wanted_wires(&nodes, &ports, desired(), index, Direction::Input);
+
+            let struck = take_instrument_wire(&mut feeding);
+
             (
-                resolve(wanted_wires(
-                    &nodes,
-                    &ports,
-                    desired(),
-                    index,
-                    Direction::Input,
-                )),
+                struck,
+                resolve(feeding),
                 resolve(wanted_wires(
                     &nodes,
                     &ports,
@@ -76,22 +75,21 @@ impl Bridge {
         self.wire_feeds(feeding);
         self.wire_taps(tapping);
 
-        let wanted = shared
-            .virtual_instrument_port()
-            .and_then(|port| self.to_port.get(&port)?.index(0));
-
-        match (self.inject.take(), wanted) {
-            (Some((standing, rx)), Some(wanted)) if standing == wanted => {
-                self.inject = Some((standing, rx));
+        // The queue is a source of bytes rather than something bound to an
+        // index, so a rule that moved to another channel carries it across.
+        // Dropping it here would take the only reading end there was.
+        match (self.inject.take(), struck) {
+            (Some((_, rx)), Some(wanted)) => {
+                self.inject = Some((wanted, rx));
             }
-            (Some((standing, _)), _) => {
+            (Some((standing, _)), None) => {
                 tracing::debug!(?standing, "The virtual instrument no longer feeds a port");
             }
             _ => {}
         }
 
         if self.inject.is_none()
-            && let Some(index) = wanted
+            && let Some(index) = struck
             && let Some(rx) = client.shared().take_virtual_inject()
         {
             tracing::debug!(?index, "The virtual instrument now feeds a port");
@@ -172,6 +170,37 @@ impl Bridge {
     }
 }
 
+/// Take the virtual instrument's own wire out of what `wanted_wires` found, and
+/// say which of the desk's ports it goes to.
+///
+/// **It has to come out before the rest resolves**, because the rest resolves
+/// against the streams a peer's link is carrying and the instrument has no
+/// link: its bytes come from a queue this process wrote, and asking the engine
+/// for a stream at this identifier would drop the wire without a word.
+///
+/// A rule may name the device on more than one channel and there is one reading
+/// end, so the lowest index takes it. Settled that way rather than by whichever
+/// desired link came first out of a hash map, which is a different port on
+/// different runs.
+pub(super) fn take_instrument_wire(wanted: &mut Vec<(GlobalId, PortIndex)>) -> Option<PortIndex> {
+    let mut mine = None;
+
+    wanted.retain(|&(id, port)| {
+        if id != api::VIRTUAL_INSTRUMENT_PORT {
+            return true;
+        }
+
+        mine = Some(match mine {
+            Some(standing) if standing < port => standing,
+            _ => port,
+        });
+
+        false
+    });
+
+    mine
+}
+
 /// Which of the desk's ports a link's streams are wired to, one way round.
 pub(super) fn wanted_wires<'a>(
     nodes: &BTreeMap<GlobalId, GraphNode>,
@@ -192,7 +221,7 @@ pub(super) fn wanted_wires<'a>(
         };
 
         for (_, id) in control::matching_ports(nodes, ports, &want.rule, want.direction) {
-            if !crate::network::is_remote(id) {
+            if !crate::network::is_remote(id) && !crate::network::is_synthetic(id) {
                 continue;
             }
 
@@ -217,7 +246,18 @@ mod tests {
     use crate::network::{LinkId, Shown};
 
     use super::super::graph::DesiredLink;
-    use super::wanted_wires;
+    use super::{take_instrument_wire, wanted_wires};
+
+    /// The instrument, published exactly as shared state publishes it, in the
+    /// two maps a rule is matched against.
+    fn instrument() -> (BTreeMap<GlobalId, GraphNode>, BTreeMap<GlobalId, GraphPort>) {
+        let (node, port) = crate::shared::virtual_instrument::published();
+
+        (
+            BTreeMap::from([(node.id, node)]),
+            BTreeMap::from([(port.id, port)]),
+        )
+    }
 
     /// One peer's offers, published exactly as a link publishes them — so what a
     /// rule is matched against here is what a rule would be matched against out
@@ -379,6 +419,84 @@ mod tests {
 
         assert_eq!(wanted.len(), 2);
         assert_ne!(wanted[0].0, wanted[1].0);
+    }
+
+    /// **A rule naming the virtual instrument is a wire like a peer's**, which
+    /// is the whole of what makes the device a device: the same stored rule,
+    /// matched against the same patchbay, resolved by the same pass. Before
+    /// this, a synthetic identifier was skipped here with every other one that
+    /// was not a peer's, and a person naming the instrument on a channel got
+    /// nothing at all.
+    #[test]
+    fn a_rule_naming_the_instrument_is_a_wire() {
+        let (nodes, ports) = instrument();
+
+        let rule = format!("node.name == {:?}", api::VIRTUAL_INSTRUMENT_NAME);
+        let desired = [want(&rule, 3)];
+
+        assert_eq!(
+            wanted_wires(&nodes, &ports, desired.iter(), index, Direction::Input),
+            [(api::VIRTUAL_INSTRUMENT_PORT, PortIndex::new(103))]
+        );
+    }
+
+    /// **The instrument's wire comes out before the rest resolves.** What is
+    /// left is what the engine has a stream for; what came out is the port the
+    /// strike queue is drained into. Asking the engine for a stream at a
+    /// synthetic identifier answers nothing, so a wire left in would be dropped
+    /// on the floor and every strike would go nowhere.
+    #[test]
+    fn the_instruments_wire_is_partitioned_out() {
+        let whose = crate::network::Whose::of(None, LinkId::next());
+        let (mut nodes, mut ports) = peer(whose, &[sends(1, "keys")]);
+
+        let (node, port) = crate::shared::virtual_instrument::published();
+        nodes.insert(node.id, node);
+        ports.insert(port.id, port);
+
+        let desired = [want("node.name ~ \".\"", 3)];
+        let mut wanted = wanted_wires(&nodes, &ports, desired.iter(), index, Direction::Input);
+
+        assert_eq!(wanted.len(), 2);
+
+        assert_eq!(take_instrument_wire(&mut wanted), Some(PortIndex::new(103)));
+
+        assert_eq!(
+            wanted,
+            [(
+                crate::network::port_of(whose, peer::StreamId::new(1)).expect("an identifier"),
+                PortIndex::new(103)
+            )]
+        );
+    }
+
+    /// **One reading end, so one port takes it, and which one is settled.** A
+    /// rule can name the device on as many channels as somebody makes, and there
+    /// is exactly one queue; the lowest index takes it rather than whichever
+    /// desired link a hash map happened to hand over first.
+    #[test]
+    fn one_channel_takes_the_strike_queue() {
+        let mut wanted = vec![
+            (api::VIRTUAL_INSTRUMENT_PORT, PortIndex::new(9)),
+            (api::VIRTUAL_INSTRUMENT_PORT, PortIndex::new(4)),
+            (api::VIRTUAL_INSTRUMENT_PORT, PortIndex::new(7)),
+        ];
+
+        assert_eq!(take_instrument_wire(&mut wanted), Some(PortIndex::new(4)));
+        assert!(wanted.is_empty());
+    }
+
+    /// Nothing naming the instrument leaves the pass exactly as it was, which is
+    /// what makes the partition free on a desk that has never turned it on.
+    #[test]
+    fn a_pass_that_names_no_instrument_keeps_everything() {
+        let whose = crate::network::Whose::of(None, LinkId::next());
+        let peer_port = crate::network::port_of(whose, peer::StreamId::new(1)).expect("an id");
+
+        let mut wanted = vec![(peer_port, PortIndex::new(103))];
+
+        assert_eq!(take_instrument_wire(&mut wanted), None);
+        assert_eq!(wanted, [(peer_port, PortIndex::new(103))]);
     }
 
     /// A rule whose own end is a channel the port does not have resolves to

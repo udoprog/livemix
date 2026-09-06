@@ -29,7 +29,7 @@ pub(crate) use self::midi::testing as midi_testing;
 mod monitor;
 pub(crate) use self::monitor::Monitor;
 
-mod virtual_instrument;
+pub(crate) mod virtual_instrument;
 
 mod peer;
 

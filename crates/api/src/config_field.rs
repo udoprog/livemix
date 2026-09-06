@@ -180,7 +180,7 @@ impl ConfigField {
     pub const CACHE: [ConfigField; 2] = [ConfigField::Timings, ConfigField::History];
 
     /// The configuration a port carries, in the order a dialog lays it out.
-    pub const PORT: [ConfigField; 11] = [
+    pub const PORT: [ConfigField; 10] = [
         ConfigField::Controller,
         ConfigField::Name,
         ConfigField::Channel,
@@ -188,7 +188,6 @@ impl ConfigField {
         ConfigField::TextColor,
         ConfigField::Desktop,
         ConfigField::Device,
-        ConfigField::Virtual,
         ConfigField::Midi,
         ConfigField::Width,
         ConfigField::StripLayout,
@@ -196,7 +195,7 @@ impl ConfigField {
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 23] = [
+    pub const PORT_ROW: [ConfigField; 22] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Controller,
@@ -208,7 +207,6 @@ impl ConfigField {
         ConfigField::TextColor,
         ConfigField::Desktop,
         ConfigField::Device,
-        ConfigField::Virtual,
         ConfigField::Midi,
         ConfigField::Trim,
         ConfigField::Polarity,

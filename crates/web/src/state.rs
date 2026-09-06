@@ -530,9 +530,6 @@ pub(crate) struct Port {
     pub(crate) fader: Fader,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
-    /// Whether this port is the virtual instrument's, rather than a device's.
-    /// The row is the device: it exists exactly while the instrument is on.
-    pub(crate) virtual_instrument: bool,
     pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
     pub(crate) layout: Option<StripLayoutConfig>,
@@ -547,18 +544,6 @@ pub(crate) struct PortOutput {
 }
 
 impl Port {
-    /// **Whether the desk itself makes what arrives here.** A synthesised port
-    /// is a device with no device behind it - nothing out in the graph produces
-    /// its signal and there is no node for a setting to describe - so what its
-    /// dialog may honestly offer, and whether a mixer draws it unasked, are
-    /// both answered here rather than by naming the virtual instrument in every
-    /// place that has to know. It is a category and not an accident: a second
-    /// one would answer yes and nothing else would change.
-    #[inline]
-    pub(crate) fn synthesised(&self) -> bool {
-        self.virtual_instrument
-    }
-
     /// The assignments a direct out shows in the routing matrix: what it
     /// actually delivers, or nothing at all where there is no route.
     pub(crate) fn direct_delivery(&self, to: &Port) -> ChannelMap {
@@ -591,7 +576,6 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Device => set(&mut self.device, value.as_bool()),
-            ConfigField::Virtual => set(&mut self.virtual_instrument, value.as_bool()),
             ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
@@ -4779,9 +4763,9 @@ impl Global {
         );
     }
 
-    /// Ask for the virtual instrument's fake input device, or ask for it to go
-    /// away. The desk answers by minting or retiring the port, so what comes
-    /// back is a port row rather than a reply to this.
+    /// Ask for the virtual instrument to be offered, or to be taken away. The
+    /// desk answers by publishing or retiring a device, so what comes back is a
+    /// setting and a graph node rather than a reply to this.
     #[inline]
     pub(crate) fn set_virtual_instrument(&self, enabled: bool) {
         self.send(
@@ -4790,15 +4774,23 @@ impl Global {
         );
     }
 
-    /// Whether the virtual instrument's device is on the desk, which is the
-    /// only place the answer lives: the port is the device.
-    pub(crate) fn virtual_instrument(&self) -> Option<PortId> {
-        self.state
-            .ports
+    /// Whether the virtual instrument is switched on.
+    pub(crate) fn virtual_instrument(&self) -> bool {
+        self.configs()
             .borrow()
-            .values()
-            .find(|port| port.virtual_instrument)
-            .map(|port| port.id)
+            .get(&api::ConfigField::Virtual.key())
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// Whether the device is actually on the graph. **Not the same question as
+    /// the switch**: the desk publishes the node, and a page that played into a
+    /// device nobody has published yet would be a keyboard whose presses go
+    /// nowhere.
+    pub(crate) fn virtual_instrument_device(&self) -> bool {
+        self.graph_nodes()
+            .borrow()
+            .contains_key(&api::VIRTUAL_INSTRUMENT_NODE)
     }
 
     /// One strike on the virtual instrument, as the keyboard said it. A
@@ -5309,7 +5301,6 @@ mod tests {
                 record: false,
                 desktop: false,
                 device: false,
-                virtual_instrument: false,
                 midi: MidiMeter::Auto,
                 width: api::STRIP_UNITS,
                 layout: None,

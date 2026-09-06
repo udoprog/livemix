@@ -634,6 +634,8 @@ where
 
         let client = shared.notify_client();
 
+        client.shared().migrate_virtual_instrument();
+
         if shared.shared().ensure_peer_key() {
             tracing::info!("Generated a key for peers to join with");
         }

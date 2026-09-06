@@ -73,6 +73,11 @@ pub struct Port {
     pub(crate) monitor: bool,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
+    /// The retired flag that said this port *was* the virtual instrument. It is
+    /// read once, by
+    /// [`SharedState::migrate_virtual_instrument`](crate::shared::SharedState::migrate_virtual_instrument),
+    /// and nothing else on the desk asks about it: the instrument is a device
+    /// now, and a port is only ever somewhere one is named.
     pub(crate) virtual_instrument: bool,
     pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
@@ -201,7 +206,6 @@ impl Port {
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
             ConfigField::Device if self.signal.is_midi() => false,
             ConfigField::Device => set_flag(&mut self.device, value),
-            ConfigField::Virtual => set_flag(&mut self.virtual_instrument, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
             ConfigField::Width => set_units(&mut self.width, value),
             ConfigField::StripLayout => set_layout(&mut self.layout, value),
@@ -224,7 +228,6 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             ConfigField::Desktop => return flag_config(self.desktop),
             ConfigField::Device => return flag_config(self.device),
-            ConfigField::Virtual => return flag_config(self.virtual_instrument),
             ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
             ConfigField::Width => return units_config(self.width),
             ConfigField::StripLayout => return self.layout.clone(),
