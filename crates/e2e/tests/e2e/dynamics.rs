@@ -603,3 +603,70 @@ pub async fn an_abandoned_edit_puts_the_reading_back(
 
     Ok(())
 }
+
+/// **The two double-clicks that still reset a parameter.** The reading owns its
+/// presses now — the first opens it as a field and the field swallows the second
+/// — so a double-click on the number no longer puts the default back. The slider
+/// itself and the row's name do, and they are the whole of what is left: nothing
+/// else on the row carries the gesture, so a change that takes one of them away
+/// takes reset off the row altogether.
+#[tracing::instrument(skip_all)]
+pub async fn the_row_resets_from_its_slider_and_from_its_name(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_compressor(driver).await?;
+
+    driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
+
+    let default = driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    for away in [RATIO_SLIDER, RATIO_NAME] {
+        driver.find_one_by(RATIO_SLIDER).await?.click().await?;
+        driver.press_key(Key::End).await?;
+        driver.wait_texts(RATIO_VALUE, ["20.0:1"]).await?;
+
+        driver.find_one_by(away).await?.double_click().await?;
+
+        driver.wait_texts(RATIO_VALUE, ["3.0:1"]).await?;
+
+        let back = driver
+            .find_one_by(RATIO_SLIDER)
+            .await?
+            .attr("aria-valuenow")
+            .await?;
+
+        ensure!(
+            back == default,
+            "a double-click on {away} read the default back but left the slider at {back}, \
+             not at {default}"
+        );
+
+        driver.wait_count(RATIO_FIELD, 0).await?;
+    }
+
+    // And the gesture the reading took for itself, which is the reason the two
+    // above are worth pinning: a double-click there opens the field instead.
+    driver.find_one_by(RATIO_SLIDER).await?.click().await?;
+    driver.press_key(Key::End).await?;
+    driver.wait_texts(RATIO_VALUE, ["20.0:1"]).await?;
+
+    driver
+        .find_one_by(RATIO_VALUE)
+        .await?
+        .double_click()
+        .await?;
+
+    driver.wait_count(RATIO_FIELD, 1).await?;
+
+    ensure!(
+        driver.find_one_by(RATIO_FIELD).await?.value().await? == "20.0:1",
+        "the reading reset on a double-click rather than opening on what it read"
+    );
+
+    Ok(())
+}

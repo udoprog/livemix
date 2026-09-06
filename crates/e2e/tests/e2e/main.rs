@@ -86,6 +86,7 @@ e2e::harness! {
         a_typed_reading_is_the_value_the_slider_takes,
         a_reading_the_parameter_cannot_read_is_marked_and_refused,
         an_abandoned_edit_puts_the_reading_back,
+        the_row_resets_from_its_slider_and_from_its_name,
         a_plugin_is_removed_from_the_strip_through_confirm,
     },
     dsp::{
