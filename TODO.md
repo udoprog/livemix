@@ -87,6 +87,18 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
   or the wider and more useful *has no node behind it*, because the second gives
   "which settings apply" a principled answer rather than a hand-picked list.
 
+### The mixer's strip menu
+
+- [ ] **The show and delete rows lose their text, and hidden stops being
+  yellow** - *in flight, with the item above*. Reported by the user 2026-09-06.
+  Both rows are `MenuRow::new(test, icon, hint, name, onclick)` in `strip.rs`
+  around line 1779; the name is the visible text and goes, the hint stays and is
+  what hovering gives. The yellow is `.warn(!shown)` on the visibility row -
+  **being hidden is a state somebody chose, not a warning**, and the `eye` /
+  `eye-slash` pair already carries it in a way that survives a red-green eye.
+  Only those two rows: their siblings keep their labels unless the frame says
+  the mixture reads worse than either.
+
 ### Two windows the user reported on 2026-09-06
 
 - [x] **The Rules window.** Landed 2026-09-06 (`0ff20815`, `bff0daa0`).
