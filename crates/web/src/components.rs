@@ -110,7 +110,7 @@ pub(crate) use self::waveform::Waveform;
 
 mod piano_roll;
 pub(crate) use self::piano_roll::{
-    Grab, MAX_PITCH, MAX_VELOCITY, MIN_LEN, NoteKey, Nudge, PianoRoll, Pitch, pitch_name,
+    Grab, MAX_PITCH, MAX_VELOCITY, MIN_LEN, NoteKey, Nudge, PianoRoll, Pitch, is_black, pitch_name,
 };
 
 mod keyboard;

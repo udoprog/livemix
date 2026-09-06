@@ -30,10 +30,19 @@
     min-width: 5ch;
 }
 
+.tracks-split {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+}
+
 .tracks-lanes {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     position: relative;
     user-select: none;
     display: grid;
@@ -613,6 +622,113 @@ $take-band: 10px;
         background: $link-color;
         border-color: theme.lift($link-color, 60%);
     }
+}
+
+.tracks-editor {
+    --editor-velocity: 48px;
+    --editor-keys: 3rem;
+
+    flex: 1 1 auto;
+    min-height: 132px;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid $border-color;
+    background: $background-color;
+    user-select: none;
+}
+
+.tracks-editor-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    display: grid;
+    grid-template-columns: minmax(0, var(--head-width, 16rem)) 1fr;
+    grid-template-rows: 1fr;
+}
+
+.tracks-editor-head {
+    grid-column: 1;
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+    padding: $padding-sm;
+    padding-inline-end: calc(var(--editor-keys) + #{$padding-sm});
+    align-content: start;
+
+    > block-row {
+        align-self: start;
+    }
+}
+
+.tracks-editor-name {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.tracks-editor .tracks-part {
+    --velocity-lane: var(--editor-velocity);
+}
+
+.tracks-keys {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: var(--editor-velocity);
+    width: var(--editor-keys);
+    overflow: hidden;
+    border-left: 1px solid $border-color;
+    background: theme.lift($background-color, 55%);
+}
+
+.piano-key {
+    position: absolute;
+    left: 0;
+    right: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.piano-key-black {
+    right: 40%;
+    background: theme.sink($background-color, 60%);
+}
+
+.piano-key-octave {
+    box-shadow: inset 0 -1px 0 $hint-color;
+}
+
+.piano-key-name {
+    position: absolute;
+    right: $padding-xs;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: $text-sm;
+    color: $text-color;
+    white-space: nowrap;
+}
+
+.tracks-editor-roll {
+    grid-column: 2;
+    position: relative;
+    overflow: hidden;
+}
+
+.tracks-editor-take {
+    cursor: default;
+}
+
+.tracks-editor-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: $padding;
+    text-align: center;
+    color: $hint-color;
 }
 
 .tracks-fade {

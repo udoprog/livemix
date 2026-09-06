@@ -25,16 +25,19 @@ use crate::state::{
 };
 use web_sys::HtmlInputElement;
 
+use crate::components::seam::Seamed;
 use crate::components::{Confirm, Format};
 use crate::error::{Error, ErrorSink, Message};
 use crate::ui::{ContextMenu, MenuItem, SizeWatch, is_typing};
 
+mod editor;
 mod lane;
 mod notes;
 mod takes;
 mod transport;
 mod waveform;
 
+use self::editor::Editing;
 use self::notes::{NoteBand, NoteDrag, Roll, RollBox, VELOCITY_STEP};
 
 /// How much of the timeline is on screen, in seconds, before anything is
@@ -308,6 +311,10 @@ pub(crate) struct LanePresses {
     pub(crate) name_blur: Callback<FocusEvent>,
     pub(crate) name_keys: Callback<KeyboardEvent>,
     pub(crate) aim: Callback<MouseEvent>,
+    /// **A double-click on a lane's head opens its notes.** It reads the same
+    /// guard the single click does: the head carries a name field and a run of
+    /// buttons, and a double-click in a text field is how a word is picked.
+    pub(crate) edit: Callback<MouseEvent>,
     pub(crate) menu: Callback<MouseEvent>,
     pub(crate) pick_source: Callback<MouseEvent>,
     pub(crate) carry_start: Callback<DragEvent>,
@@ -377,6 +384,20 @@ impl LanePresses {
                 }
 
                 Some(Msg::SelectTrack(track_id))
+            }),
+            edit: link.batch_callback(move |e: MouseEvent| {
+                let target = e.target_dyn_into::<web_sys::Element>()?;
+
+                if target
+                    .closest("button, input, select, textarea, rotary, [contenteditable]")
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    return None;
+                }
+
+                Some(Msg::EditNotes(track_id))
             }),
             menu: link.callback(move |e: MouseEvent| {
                 e.prevent_default();
@@ -828,6 +849,8 @@ pub(crate) enum Msg {
         pan: bool,
     },
     FitPitch(TrackId),
+    EditNotes(TrackId),
+    EditorSeam(Seamed),
     RemoveNotes,
     PickAllNotes,
     NudgeVelocity(i32),
@@ -905,6 +928,7 @@ pub(crate) struct Tracks {
     pitch: HashMap<TrackId, Pitch>,
     fitted: HashMap<TrackId, Pitch>,
     roll: Option<Roll>,
+    editing: Option<Editing>,
     note_drag: Option<NoteDrag>,
     note_band: Option<NoteBand>,
     note_box: Option<RollBox>,
@@ -1007,6 +1031,7 @@ impl Component for Tracks {
             pitch: HashMap::new(),
             fitted: HashMap::new(),
             roll: None,
+            editing: None,
             note_drag: None,
             note_band: None,
             note_box: None,
@@ -2219,6 +2244,8 @@ impl Component for Tracks {
                 self.menu_lane = None;
                 self.fit_pitch(track_id)
             }
+            Msg::EditNotes(track_id) => self.edit_notes(track_id),
+            Msg::EditorSeam(seamed) => self.editor_seam(seamed),
             Msg::RemoveNotes => {
                 self.menu = None;
                 self.remove_notes(ctx)
@@ -2544,13 +2571,17 @@ impl Component for Tracks {
                 {self.prompts(ctx)}
                 {self.transport(ctx)}
                 <section
+                    class="tracks-split"
+                    style={format!("--head-width: {}px", self.head_width())}
+                >
+                <section
                     ref={self.lanes.clone()}
                     class={classes!(
                         "tracks-lanes",
                         matches!(self.tool, Tool::Cut).then_some("cutting"),
                         matches!(self.tool, Tool::Paint).then_some("painting"),
                     )}
-                    style={format!("--head-width: {}px", self.head_width())}
+                    style={self.lanes_style()}
                     tabindex="0"
                     {onpointerdown}
                     {onpointermove}
@@ -2575,6 +2606,8 @@ impl Component for Tracks {
                         <icon name="plus" />
                     </button>
                     {self.band_mark()}
+                </section>
+                {self.editor(ctx)}
                 </section>
             </column>
         }

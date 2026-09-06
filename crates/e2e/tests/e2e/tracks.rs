@@ -2633,3 +2633,291 @@ pub async fn a_lane_draws_a_take_of_each_kind(
 
     Ok(())
 }
+
+/// The note editor: the same roll given a pane of its own under the list. Its
+/// own elements are named apart from the lane's, because while the pane is open
+/// every take is drawn twice and a bare `[data-test='note']` would count both.
+const EDITOR: &str = "[data-test='note-editor']";
+const EDITOR_ROLL: &str = "[data-test='note-editor'] [data-test='piano-roll']";
+const EDITOR_NOTE: &str = "[data-test='note-editor'] [data-test='note']";
+const EDITOR_KEY: &str = "[data-test='note-key']";
+const EDITOR_CLOSE: &str = "[data-test='note-editor-close']";
+
+/// The lane menu's own route to the pane, which is what makes the double-click
+/// a shortcut rather than the only way in.
+const LANE_EDIT_NOTES: &str = "[data-test='lane-menu-edit-notes']";
+
+/// The line between the list and the pane, which is the shared component the
+/// analyzer's own split is drawn with.
+const EDITOR_SEAM: &str = ".tracks-split > .seam";
+
+/// Open the editor the way a person does, and wait until it has drawn the take.
+async fn open_editor(driver: &mut TestDriver, session: &e2e::Session) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(EDITOR_ROLL, 1).await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+    Ok(())
+}
+
+/// The pitches the editor's own roll is drawing, low to high.
+async fn editor_pitches(driver: &TestDriver) -> Result<Vec<u8>> {
+    let mut said = driver
+        .find_all_attrs(EDITOR_NOTE, "data-note")
+        .await?
+        .iter()
+        .filter_map(|note| note.parse::<u8>().ok())
+        .collect::<Vec<_>>();
+
+    said.sort_unstable();
+    Ok(said)
+}
+
+/// **Double-clicking a MIDI track opens the editor under the list**, with the
+/// keys down the left and the velocities across the bottom; a second
+/// double-click on the same track puts it away again. The lane's own roll stays
+/// where it is - the pane is somewhere to work, not somewhere the take moved to.
+#[tracing::instrument(skip_all)]
+pub async fn a_double_click_on_a_midi_track_opens_the_note_editor(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    ensure!(
+        driver.find_all(By::Css(EDITOR_KEY)).await?.len() >= 12,
+        "the pane drew no keyboard down its left"
+    );
+
+    driver
+        .wait_count(&format!("{EDITOR} {VELOCITY_LANE}"), 1)
+        .await?;
+    driver
+        .wait_count(&format!("{EDITOR} {STEM}"), SEEDED_NOTES)
+        .await?;
+
+    driver
+        .wait_count(".tracks-lanes [data-test='piano-roll']", 1)
+        .await?;
+
+    driver.snapshot("tracks-note-editor").await?;
+
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR, 0).await?;
+
+    Ok(())
+}
+
+/// **The lane's menu opens the same pane**, because a gesture nothing on screen
+/// mentions is one a person has to be told about.
+#[tracing::instrument(skip_all)]
+pub async fn the_lane_menu_opens_the_note_editor_too(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(LANE_EDIT_NOTES, 1).await?;
+    driver.find_one_by(LANE_EDIT_NOTES).await?.click().await?;
+
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+
+    driver.find_one_by(EDITOR_CLOSE).await?.click().await?;
+    driver.wait_count(EDITOR, 0).await?;
+
+    Ok(())
+}
+
+/// **The pane's roll stands exactly under the timeline it is an editor for.**
+/// Every gesture over a note reads where the pointer is as a fraction across the
+/// ruler, and the ruler is in the list; a roll even a few pixels wider than it
+/// would scale every drag and place a drawn note away from the pointer. This is
+/// the property the whole pane is built on, so it is measured rather than
+/// eyeballed.
+#[tracing::instrument(skip_all)]
+pub async fn the_editors_roll_stands_under_the_timeline_to_the_pixel(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let ruler = driver.find_one_by(".tracks-ruler").await?.rect().await?;
+    let roll = driver
+        .find_one_by(".tracks-editor-roll")
+        .await?
+        .rect()
+        .await?;
+
+    ensure!(
+        (roll.x - ruler.x).abs() <= 1.0 && (roll.width - ruler.width).abs() <= 1.0,
+        "the pane's roll is at {roll:?} where the ruler is at {ruler:?}"
+    );
+
+    Ok(())
+}
+
+/// **The gestures the roll already had reach the pane.** A note dragged upward
+/// in the pane lands at another pitch, the lane's own roll says the same thing
+/// about it, and one step back puts it where it was played.
+#[tracing::instrument(skip_all)]
+pub async fn a_note_is_dragged_in_the_editor_and_the_step_comes_back(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let was = editor_pitches(driver).await?;
+
+    let note = driver
+        .find_all(By::Css(EDITOR_NOTE))
+        .await?
+        .into_iter()
+        .next()
+        .context("the pane is drawing no notes")?;
+
+    let row = note.rect().await?.height;
+
+    note.drag_by(0, -(row.round() as i64) * 3).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until(
+            "the note to be drawn at the pitch it was dragged to",
+            async || {
+                let now = editor_pitches(driver).await?;
+                Ok(now != was && now.len() == was.len())
+            },
+        )
+        .await?;
+
+    let now = editor_pitches(driver).await?;
+
+    let both = {
+        let mut both = now.clone();
+        both.extend_from_slice(&now);
+        both.sort_unstable();
+        both
+    };
+
+    ensure!(
+        pitches(driver).await? == both,
+        "the lane and the pane are not drawing the same notes"
+    );
+
+    driver.press_key_with_ctrl(".tracks-lanes", "z").await?;
+
+    driver
+        .wait_until(
+            "undo to put the note back where it was played",
+            async || Ok(editor_pitches(driver).await? == was),
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// **The seam divides the window between the list and the pane**, and a
+/// double-click on it halves the window again. It is the same component the
+/// analyzer's split is drawn with, so what is asserted here is that this window
+/// drives it, not that it works.
+#[tracing::instrument(skip_all)]
+pub async fn the_seam_divides_the_window_between_the_list_and_the_editor(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let pane =
+        async || -> Result<f64> { Ok(driver.find_one_by(EDITOR).await?.rect().await?.height) };
+
+    let before = pane().await?;
+    ensure!(before > 0.0, "the pane was drawn with no height at all");
+
+    driver
+        .find_one_by(EDITOR_SEAM)
+        .await?
+        .drag_by(0, -120)
+        .await?;
+
+    driver.drop_held().await?;
+
+    driver
+        .wait_until(
+            "the pane to take the room the seam was dragged",
+            async || Ok(pane().await? > before + 40.0),
+        )
+        .await?;
+
+    driver
+        .find_one_by(EDITOR_SEAM)
+        .await?
+        .double_click()
+        .await?;
+
+    driver
+        .wait_until("the split to be evened up again", async || {
+            Ok((pane().await? - before).abs() < 4.0)
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// **The pane is usable in a narrow window and never scrolls sideways.** The
+/// tracks window is one a person docks, and a panel that answers a narrow dock
+/// by growing a horizontal scrollbar is broken rather than tight.
+#[tracing::instrument(skip_all)]
+pub async fn the_editor_fits_a_narrow_window_without_scrolling_sideways(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    driver.set_window_size(760, 700).await?;
+    driver.wait_count(EDITOR_ROLL, 1).await?;
+
+    for selector in [EDITOR, ".tracks-editor-body", ".tracks-editor-head"] {
+        let element = driver.find_one_by(selector).await?;
+
+        let drawn = element.prop("clientWidth").await?.parse::<f64>()?;
+        let whole = element.prop("scrollWidth").await?.parse::<f64>()?;
+
+        ensure!(
+            whole <= drawn + 1.0,
+            "{selector} is {whole}px wide inside a {drawn}px pane"
+        );
+    }
+
+    let keys = driver.find_one_by(".tracks-keys").await?.rect().await?;
+    let roll = driver
+        .find_one_by(".tracks-editor-roll")
+        .await?
+        .rect()
+        .await?;
+
+    ensure!(
+        keys.width > 0.0 && roll.width > 40.0,
+        "the pane left no room to work in: keys {keys:?}, roll {roll:?}"
+    );
+
+    ensure!(
+        driver
+            .find_one_by("[data-test='note-key'][data-note='60']")
+            .await?
+            .text()
+            .await?
+            .trim()
+            == "C4",
+        "the keyboard does not name the C it is drawing"
+    );
+
+    driver.snapshot("tracks-note-editor-narrow").await?;
+
+    driver.set_window_size(1600, 1000).await?;
+    Ok(())
+}

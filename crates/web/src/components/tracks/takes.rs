@@ -112,7 +112,7 @@ impl Tracks {
     /// and nothing else: audio is a waveform, MIDI is a piano roll. `velocity`
     /// says whether the take is drawn tall enough to carry a velocity lane under
     /// that roll; see [`VELOCITY_ROOM`].
-    fn drawing(
+    pub(crate) fn drawing(
         &self,
         ctx: &Context<Self>,
         midi: bool,

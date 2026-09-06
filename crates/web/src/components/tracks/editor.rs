@@ -1,0 +1,302 @@
+//! The note editor: a MIDI track's roll given a pane of its own under the list.
+//!
+//! **It is the same roll, not a second one.** A take already draws its notes as
+//! elements a pointer can aim at, and every gesture over them - dragging a note,
+//! resizing it from either end, sweeping a selection, dragging a stem - is
+//! already written against `.piano-roll` and `.tracks-part` rather than against
+//! the lane those happen to sit in. So the pane draws the same components in a
+//! second place and inherits the lot; what it adds is the room to work in.
+//!
+//! **The pane keeps the list's own time axis**, which is not decoration. Every
+//! note gesture reads where the pointer is as a fraction across the ruler, and
+//! the ruler is in the list. A pane whose roll were a different width would
+//! scale every drag by the difference and place a drawn note where the pointer
+//! is not, so the pane's roll column is the list's timeline column, to the
+//! pixel - the same grid, the same head width and the same scrollbar gutter.
+
+use super::*;
+
+use crate::components::seam::{Seam as Split, Seamed};
+use crate::components::{is_black, pitch_name};
+
+/// **Which track the editor is showing, and how much of the window the list
+/// above it keeps.** `at` is unset until somebody drags the seam, which is what
+/// makes a double-click on the seam - [`Seamed::Even`] - an answer rather than
+/// another position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Editing {
+    pub(crate) track: TrackId,
+    pub(crate) at: Option<f64>,
+}
+
+/// How much of the window the list keeps when the pane is opened, which is
+/// half: the pane is opened to work in, and the list is what you came from.
+const EDITOR_AT: f64 = 0.5;
+
+/// The least and the most of the window the list may be dragged to. Neither end
+/// is nothing, because a seam dragged to an edge leaves one half unreachable and
+/// there is no gesture that gives it back.
+const EDITOR_MIN: f64 = 0.2;
+const EDITOR_MAX: f64 = 0.8;
+
+impl Tracks {
+    /// How much of the window the tracks list keeps.
+    fn editor_at(&self) -> f64 {
+        self.editing
+            .and_then(|editing| editing.at)
+            .unwrap_or(EDITOR_AT)
+    }
+
+    /// What the lanes are told to take, which is nothing at all while the pane
+    /// is shut: the list is then the only thing in the box.
+    pub(crate) fn lanes_style(&self) -> String {
+        match self.editing.is_some() {
+            true => format!("flex: 0 1 {:.4}%", self.editor_at() * 100.0),
+            false => String::new(),
+        }
+    }
+
+    /// **Open the editor on a track, or shut it if it is already open on that
+    /// one.** A track with no notes on it has nothing to edit, so it refuses
+    /// rather than opening an empty pane.
+    pub(crate) fn edit_notes(&mut self, track_id: TrackId) -> bool {
+        self.menu_lane = None;
+
+        if self
+            .editing
+            .is_some_and(|editing| editing.track == track_id)
+        {
+            self.editing = None;
+            return true;
+        }
+
+        let midi = {
+            let tracks = self.global.tracks().borrow();
+
+            match tracks.get(&track_id) {
+                Some(track) => self.lane_is_midi(track),
+                None => false,
+            }
+        };
+
+        if !midi {
+            return false;
+        }
+
+        self.editing = Some(Editing {
+            track: track_id,
+            at: None,
+        });
+
+        true
+    }
+
+    /// Where a hand on the seam leaves the split.
+    pub(crate) fn editor_seam(&mut self, seamed: Seamed) -> bool {
+        let Some(editing) = self.editing else {
+            return false;
+        };
+
+        let at = match seamed {
+            Seamed::Moving(at) => Some(at),
+            Seamed::Settled => return false,
+            Seamed::Even => None,
+        };
+
+        if editing.at == at {
+            return false;
+        }
+
+        self.editing = Some(Editing { at, ..editing });
+        true
+    }
+
+    /// **The pane, and the seam that divides it from the list.** Both are
+    /// children of the box the seam measures itself against, so they are one
+    /// fragment rather than one element containing the other.
+    pub(crate) fn editor(&self, ctx: &Context<Self>) -> Html {
+        let Some(editing) = self.editing else {
+            return Html::default();
+        };
+
+        let tracks = self.global.tracks().borrow();
+
+        let Some(track) = tracks.get(&editing.track) else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+        let pitch = self.pitch_of(track);
+        let lanes = self.lanes.clone();
+        let takes = self.editor_takes(ctx, track, pitch);
+
+        let onpointerdown = link.batch_callback(move |e: PointerEvent| {
+            if e.button() != 0 || !e.alt_key() {
+                return None;
+            }
+
+            let target = e.target_dyn_into::<web_sys::Element>()?;
+            let snippet = notes::snippet_of(&target)?;
+
+            e.stop_propagation();
+
+            if let Some(lanes) = lanes.cast::<web_sys::Element>() {
+                let _ = lanes.set_pointer_capture(e.pointer_id());
+            }
+
+            Some(Msg::PressNoteBand { snippet, event: e })
+        });
+
+        html! {
+            <>
+                <Split
+                    at={self.editor_at()}
+                    min={EDITOR_MIN}
+                    max={EDITOR_MAX}
+                    title={self.l10n.text("tracks-editor-seam")}
+                    onseam={link.callback(Msg::EditorSeam)} />
+                <section class="tracks-editor" data-test="note-editor">
+                    <section
+                        class="tracks-editor-body"
+                        onwheel={notes::pitch_wheel(link, track.id)}
+                        ondblclick={link.callback(Msg::DrawNote)}
+                        {onpointerdown}
+                    >
+                        {self.editor_head(ctx, track, pitch)}
+                        <section class="tracks-editor-roll">
+                            {self.grid_marks()}
+                            if takes.is_empty() {
+                                <span class="tracks-editor-empty" data-test="note-editor-empty">
+                                    {self.l10n.text("tracks-editor-empty")}
+                                </span>
+                            } else {
+                                {for takes}
+                            }
+                            {self.playhead_mark()}
+                        </section>
+                    </section>
+                </section>
+            </>
+        }
+    }
+
+    /// **The pane's own head, shaped like a lane's.** It stands in the column
+    /// the lane heads above it stand in, because that column's width is what
+    /// puts the pane's roll under the list's timeline to the pixel - so the
+    /// choice is what to put in it, not how wide to make it. What goes in it is
+    /// what the pane is showing and the presses that are the pane's own, with
+    /// the keyboard as a strip down its inner edge where it meets the roll.
+    fn editor_head(&self, ctx: &Context<Self>, track: &Track, pitch: Pitch) -> Html {
+        let link = ctx.link();
+        let track_id = track.id;
+
+        html! {
+            <column class="tracks-editor-head gap-sm">
+                <span class="tracks-editor-name" data-test="note-editor-name">
+                    {self.lane_name(track)}
+                </span>
+                {block_row([
+                    Block::new(
+                        "source",
+                        "note-editor-close",
+                        self.l10n.text("tracks-editor-close"),
+                    )
+                    .icon("x-mark")
+                    .onclick(link.callback(move |_: MouseEvent| Msg::EditNotes(track_id))),
+                ])}
+                <span class="tracks-keys" data-test="note-keys">
+                    {self.editor_keys(pitch)}
+                </span>
+            </column>
+        }
+    }
+
+    /// **The keyboard down the left of the pane**, one row per semitone the roll
+    /// is showing so that a note's pitch is read off the row it is drawn in.
+    ///
+    /// Only the C at the foot of each octave is named. The rows are the roll's
+    /// own height and there is no room for twelve labels in an octave, and a
+    /// keyboard is read by counting from a C anyway.
+    fn editor_keys(&self, pitch: Pitch) -> Html {
+        let span = pitch.span.max(1);
+        let row = 100.0 / f64::from(span);
+        let high = pitch.high();
+
+        (0..span)
+            .filter_map(|step| {
+                let note = pitch.low.checked_add(step)?;
+                let black = is_black(note);
+                let octave = note % 12 == 0;
+                let top = f64::from(high.saturating_sub(note)) * row;
+
+                Some(html! {
+                    <span
+                        key={note}
+                        class={classes!(
+                            "piano-key",
+                            black.then_some("piano-key-black"),
+                            octave.then_some("piano-key-octave"),
+                        )}
+                        style={format!("top: {top:.4}%; height: {row:.4}%")}
+                        data-test="note-key"
+                        data-note={note.to_string()}
+                    >
+                        if octave {
+                            <span class="piano-key-name">{pitch_name(note)}</span>
+                        }
+                    </span>
+                })
+            })
+            .collect()
+    }
+
+    /// **The track's MIDI takes, on the window the timeline is showing.** A take
+    /// is drawn where it is stored rather than where a drag has it: a take being
+    /// carried is the list's gesture, and the pane is not part of it.
+    fn editor_takes(&self, ctx: &Context<Self>, track: &Track, pitch: Pitch) -> Vec<Html> {
+        track
+            .snippets
+            .values()
+            .filter(|snippet| self.is_midi(snippet))
+            .filter_map(|snippet| {
+                let left = self.percent_of(snippet.at);
+                let width = (self.percent_of(snippet.at + snippet.len()) - left).max(0.2);
+
+                if left >= 100.0 || left + width <= 0.0 {
+                    return None;
+                }
+
+                let take = snippet.len().max(1) as f64;
+
+                Some(html! {
+                    <section
+                        class="tracks-take tracks-editor-take"
+                        data-test="editor-take"
+                        data-snippet={snippet.id.to_string()}
+                        key={snippet.id}
+                        style={format!(
+                            "left: {left:.4}%; width: {width:.4}%; \
+                             --take-top: 0%; --take-height: 100%"
+                        )}
+                    >
+                        {for snippet.parts.iter().enumerate().map(|(at, part)| html! {
+                            <span
+                                class="tracks-part"
+                                data-test="editor-part"
+                                data-part={at.to_string()}
+                                key={at}
+                                style={format!(
+                                    "left: {:.4}%; width: {:.4}%",
+                                    part.start as f64 / take * 100.0,
+                                    part.len as f64 / take * 100.0,
+                                )}
+                            >
+                                {self.drawing(ctx, true, true, snippet.id, at, part, pitch)}
+                            </span>
+                        })}
+                    </section>
+                })
+            })
+            .collect()
+    }
+}

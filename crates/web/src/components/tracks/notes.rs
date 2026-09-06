@@ -356,11 +356,18 @@ impl Tracks {
     }
 
     /// The same, where the roll is already in hand.
+    ///
+    /// **The lanes' own scroll is added back**, because that is what
+    /// [`down_of`] does to every `y` this is compared against. Without it a
+    /// roll in a scrolled list reads a semitone per scrolled row, and a roll in
+    /// the editor pane - which does not scroll with the list at all - reads the
+    /// list's whole scroll as pitch.
     fn roll_box_of(&self, snippet_id: SnippetId, roll: &web_sys::Element) -> Option<RollBox> {
         let lanes = self.lanes.cast::<web_sys::Element>()?;
 
         let rect = roll.get_bounding_client_rect();
         let outer = lanes.get_bounding_client_rect();
+        let scrolled = f64::from(lanes.scroll_top());
 
         let track = self.global.track_of(snippet_id)?;
 
@@ -370,7 +377,7 @@ impl Tracks {
         let span = f64::from(pitch.span.max(1));
 
         Some(RollBox {
-            top: rect.top() - outer.top(),
+            top: rect.top() - outer.top() + scrolled,
             row: rect.height() / span,
             high: pitch.high(),
         })
@@ -957,7 +964,7 @@ fn part_of(element: &web_sys::Element) -> Option<usize> {
 /// Which take `element` is inside. The lanes draw every take at once and a
 /// gesture the pointer capture has taken away from its own element has nothing
 /// else to say which one it was on.
-fn snippet_of(element: &web_sys::Element) -> Option<SnippetId> {
+pub(crate) fn snippet_of(element: &web_sys::Element) -> Option<SnippetId> {
     let take = element.closest(".tracks-take").ok().flatten()?;
     take.get_attribute("data-snippet")?.parse().ok()
 }

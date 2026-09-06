@@ -519,6 +519,15 @@ tracks-notes-softer-label = Softer
 tracks-notes-fit = Show the whole range of notes on this lane again
 tracks-notes-fit-name = Fit the notes
 
+# The editor: the same roll given a pane of its own under the list, where there
+# is room to work. Double-clicking a track opens it, and the line between the
+# list and the pane is dragged to divide the window between them.
+tracks-editor-open = Open the notes on this track in the editor below the list
+tracks-editor-open-label = Edit notes
+tracks-editor-close = Close the note editor
+tracks-editor-seam = Drag to divide the window between the list and the editor, or double-click to halve it
+tracks-editor-empty = Nothing on this track plays over what you are looking at. Move the view, or zoom out, to bring a take into the editor.
+
 # What a pointer can do over the notes, said on the lane's own menu because
 # almost none of it is visible: all but the strip of stems are held under Alt or
 # are a double-click, so a hand that tries neither finds only the one.

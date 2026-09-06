@@ -419,6 +419,7 @@ impl Tracks {
                     ondragleave={presses.carry_off.clone()}
                     ondrop={presses.carry_drop.clone()}
                     onclick={presses.aim.clone()}
+                    ondblclick={presses.edit.clone()}
                     oncontextmenu={presses.menu.clone()}
                     onpointerdown={presses.swallow.clone()}
                 >
@@ -646,6 +647,16 @@ impl Tracks {
 
                 if self.lane_is_midi(track) {
                     <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
+
+                    {block_row([menu_block(
+                        "source",
+                        "lane-menu-edit-notes",
+                        self.l10n.text("tracks-editor-open").to_string(),
+                        self.l10n.text("tracks-editor-open-label").to_string(),
+                        icon("pencil-square"),
+                        None,
+                        link.callback(move |_: MouseEvent| Msg::EditNotes(track_id)),
+                    )])}
 
                     if self.pitch.contains_key(&track_id) {
                         {block_row([menu_block(

@@ -396,6 +396,12 @@ e2e::harness! {
         the_lane_menu_says_what_can_be_done_with_the_notes,
         a_lane_offers_every_kind_and_disables_what_its_tap_cannot_give,
         a_lane_draws_a_take_of_each_kind,
+        a_double_click_on_a_midi_track_opens_the_note_editor,
+        the_lane_menu_opens_the_note_editor_too,
+        the_editors_roll_stands_under_the_timeline_to_the_pixel,
+        a_note_is_dragged_in_the_editor_and_the_step_comes_back,
+        the_seam_divides_the_window_between_the_list_and_the_editor,
+        the_editor_fits_a_narrow_window_without_scrolling_sideways,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),
