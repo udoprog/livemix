@@ -1078,6 +1078,47 @@ impl<'a> SharedState<'a> {
         imported: &crate::tracks::import::Imported,
         started: u64,
     ) -> Option<SnippetId> {
+        self.place_recording(recording_id, track_id, at, imported, started)
+    }
+
+    /// **A MIDI take with nothing in it, on a lane**, which is what the paint
+    /// tool draws out and the piano roll then fills.
+    ///
+    /// It is a step of the history where an import is not: an import is a file
+    /// somebody chose, and this is a gesture over the lanes like every other
+    /// edit to a take, so one press of undo has to take it back off again.
+    pub(crate) fn draw_take(
+        &self,
+        recording_id: RecordingId,
+        track_id: TrackId,
+        at: u64,
+        len: u64,
+        rate: u32,
+        started: u64,
+    ) -> Option<SnippetId> {
+        let drawn = crate::tracks::import::Imported {
+            rate,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: len,
+            signal: api::Signal::Midi,
+        };
+
+        let snippet_id = self.place_recording(recording_id, track_id, at, &drawn, started)?;
+
+        self.remember(Undo::DropSnippet { snippet_id });
+        Some(snippet_id)
+    }
+
+    /// The take and the recording row the two above share.
+    fn place_recording(
+        &self,
+        recording_id: RecordingId,
+        track_id: TrackId,
+        at: u64,
+        imported: &crate::tracks::import::Imported,
+        started: u64,
+    ) -> Option<SnippetId> {
         let snippet_id = SnippetId::random();
 
         {

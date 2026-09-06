@@ -652,6 +652,12 @@ api::define! {
         type Response<'de> = EditNotesResponse;
     }
 
+    pub type DrawTake;
+    impl Endpoint for DrawTake {
+        impl Request for DrawTakeRequest;
+        type Response<'de> = DrawTakeResponse;
+    }
+
     pub type ReorderSnippet;
     impl Endpoint for ReorderSnippet {
         impl Request for ReorderSnippetRequest;

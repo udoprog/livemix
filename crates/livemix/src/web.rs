@@ -2647,6 +2647,13 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(edit_notes(&shared, &request).await);
             }
+            api::Request::DrawTake => {
+                let Some(request) = incoming.read::<api::DrawTakeRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(draw_take(&shared, &request).await);
+            }
             api::Request::Unknown(_) => {}
         }
 
@@ -2675,6 +2682,70 @@ async fn edit_notes(
         .await;
 
     api::EditNotesResponse { taken }
+}
+
+/// **The rate a drawn take counts its frames in** where the graph has not said
+/// what it is running at. It is the same fallback the window itself works its
+/// timeline in, so a stretch dragged out before a graph exists is as long as
+/// the pointer said it was.
+const DRAWN_RATE: u32 = 48_000;
+
+/// **A MIDI take with nothing in it, dragged out on a lane.**
+///
+/// The file goes down before any row names it, the way an import does: a
+/// recording pointing at a `.lmid` that is not there is a take the roll can
+/// never read and never write, where a file nothing names is collected by the
+/// reaping pass.
+async fn draw_take(
+    shared: &crate::shared::SharedState<'_>,
+    request: &api::DrawTakeRequest,
+) -> api::DrawTakeResponse {
+    let files = shared.track_files();
+
+    if files.is_unset() {
+        return api::DrawTakeResponse { taken: false };
+    }
+
+    let rate = match shared.graph_rate() {
+        0 => DRAWN_RATE,
+        rate => rate,
+    };
+
+    let recording_id = api::RecordingId::random();
+    let started = crate::tracks::file::now_millis();
+    let stem = crate::tracks::file::stem(started, recording_id);
+    let path = crate::tracks::midi::path(files.directory(), &stem);
+    let storage = files.storage.clone();
+
+    let written = blocking::spawn("draw-take", move || {
+        crate::tracks::midi::create(&*storage, &path, rate)?.finalize()
+    })
+    .await;
+
+    match written {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(?error, "Could not draw a take");
+            return api::DrawTakeResponse { taken: false };
+        }
+        Err(error) => {
+            tracing::error!(?error, "Could not draw a take");
+            return api::DrawTakeResponse { taken: false };
+        }
+    }
+
+    let taken = shared
+        .draw_take(
+            recording_id,
+            request.track_id,
+            request.at,
+            request.len,
+            rate,
+            started,
+        )
+        .is_some();
+
+    api::DrawTakeResponse { taken }
 }
 
 /// **One take's waveform, over the stretch the lane asked about.**
@@ -2967,6 +3038,141 @@ mod tests {
             once.notes, was,
             "a second press of undo applied the step a second time, so the notes \
              it puts back went in twice"
+        );
+    }
+
+    /// **A take drawn on an empty lane is a MIDI take the roll can write into,
+    /// and one press of undo takes it off again.**
+    ///
+    /// Driven through the handler because the file and the row are two halves
+    /// of one answer: a recording naming a `.lmid` that was never written reads
+    /// as an empty take and refuses every edit, which is the failure this is
+    /// here to catch.
+    #[tokio::test]
+    async fn a_drawn_take_is_empty_writable_and_one_step_back() {
+        use crate::shared::Shared;
+        use crate::storage::Memory;
+
+        const DIRECTORY: &str = "/takes";
+        const LEN: u64 = 48_000;
+
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let memory = std::sync::Arc::new(Memory::new());
+        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
+
+        state.set_storage(storage);
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+
+        let answer = super::draw_take(
+            &state,
+            &api::DrawTakeRequest {
+                track_id,
+                at: 96_000,
+                len: LEN,
+            },
+        )
+        .await;
+
+        assert!(answer.taken, "the lane took the drawn take");
+
+        let (snippet_id, recording_id, at, len) = {
+            let tracks = state.tracks().lock();
+            let track = tracks.get(&track_id).expect("the lane");
+            let snippet = track.snippets.values().next().expect("the drawn take");
+
+            (
+                snippet.id,
+                snippet.recording_id(),
+                snippet.at,
+                snippet.len(),
+            )
+        };
+
+        assert_eq!((at, len), (96_000, LEN), "the take is where it was drawn");
+
+        {
+            let recordings = state.recordings().lock();
+            let recording = recordings.get(&recording_id).expect("the recording");
+
+            assert!(recording.signal.is_midi(), "a drawn take plays MIDI");
+            assert_eq!(recording.frames, LEN);
+            assert_ne!(recording.rate, 0, "a take counted in frames of nothing");
+        }
+
+        let ask = || api::SnippetNotesRequest {
+            snippet_id,
+            part: 0,
+            recording_id,
+            offset: 0,
+            len: LEN,
+            from: 0,
+            to: LEN,
+        };
+
+        let empty = super::snippet_notes(&state, &ask()).await;
+
+        assert!(empty.answered, "the desk read the file it just wrote");
+        assert!(
+            empty.notes.is_empty(),
+            "a drawn take starts with nothing in it"
+        );
+
+        let note = api::Note {
+            at: 240,
+            len: 480,
+            channel: 0,
+            note: 60,
+            velocity: 100,
+        };
+
+        let taken = super::edit_notes(
+            &state,
+            &api::EditNotesRequest {
+                snippet_id,
+                part: 0,
+                remove: Vec::new(),
+                add: vec![note],
+            },
+        )
+        .await;
+
+        assert!(taken.taken, "a note was drawn into it");
+        assert_eq!(super::snippet_notes(&state, &ask()).await.notes, [note]);
+
+        assert!(state.undo().await, "the note goes back first");
+        assert!(super::snippet_notes(&state, &ask()).await.notes.is_empty());
+
+        assert!(state.undo().await, "and then the take itself");
+
+        assert!(
+            state
+                .tracks()
+                .lock()
+                .get(&track_id)
+                .expect("the lane")
+                .snippets
+                .is_empty(),
+            "one press of undo left the drawn take on the lane"
+        );
+
+        assert!(state.redo().await, "and it comes back");
+
+        assert_eq!(
+            state
+                .tracks()
+                .lock()
+                .get(&track_id)
+                .expect("the lane")
+                .snippets
+                .len(),
+            1
         );
     }
 

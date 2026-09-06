@@ -987,6 +987,30 @@ pub struct EditNotesResponse {
     pub taken: bool,
 }
 
+/// **Put a MIDI take with nothing in it on a lane.** This is what the paint
+/// tool sends, and it is the only way a take exists that was neither recorded
+/// nor brought in from a file.
+///
+/// `len` is what was dragged out, in frames, and it is the take's whole length:
+/// the notes are drawn into it afterwards through [`EditNotesRequest`], which
+/// only writes inside the stretch a part plays.
+#[derive(Debug, Encode, Decode)]
+pub struct DrawTakeRequest {
+    pub track_id: TrackId,
+    pub at: u64,
+    pub len: u64,
+}
+
+/// **Whether the take was made.** A lane that has gone, a desk with nowhere to
+/// keep recordings and a file that would not be written are all refusals, and a
+/// pointer told only that the request arrived would leave a stretch drawn that
+/// the desk never made.
+#[derive(Debug, Encode, Decode)]
+pub struct DrawTakeResponse {
+    #[musli(default)]
+    pub taken: bool,
+}
+
 /// A DCA, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
 pub struct DcaUpdatedEvent {
