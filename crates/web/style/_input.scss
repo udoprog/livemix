@@ -527,10 +527,6 @@ icon.form-switch-icon {
     &.active:hover {
         background: none;
     }
-
-    &:hover:not(:disabled) > .switch-box {
-        border-color: $primary-color;
-    }
 }
 
 .switch-box {

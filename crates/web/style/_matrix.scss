@@ -223,7 +223,8 @@ icon.matrix-filter-effect-icon {
     flex: 0 0 auto;
     gap: $padding-xs;
 
-    height: 1.75em;
+    @include control-height($property: min-height);
+
     padding: 0 $padding;
     border-radius: $border-radius-sm;
     background: $input-background-color;
@@ -244,10 +245,9 @@ icon.matrix-filter-effect-icon {
     }
 
     &.matrix-filter-act {
-        width: 1.75em;
-        height: 1.75em;
-        padding: 0;
+        @include square-control;
 
+        padding: 0;
     }
 
     &:disabled {
