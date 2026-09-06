@@ -89,15 +89,21 @@ forced into the other's shape. See *A bus is not a signal kind* in `AGENTS.md`.
 
 ### The mixer's strip menu
 
-- [ ] **The show and delete rows lose their text, and hidden stops being
-  yellow** - *in flight, with the item above*. Reported by the user 2026-09-06.
-  Both rows are `MenuRow::new(test, icon, hint, name, onclick)` in `strip.rs`
-  around line 1779; the name is the visible text and goes, the hint stays and is
-  what hovering gives. The yellow is `.warn(!shown)` on the visibility row -
-  **being hidden is a state somebody chose, not a warning**, and the `eye` /
-  `eye-slash` pair already carries it in a way that survives a red-green eye.
-  Only those two rows: their siblings keep their labels unless the frame says
-  the mixture reads worse than either.
+- [ ] **Four rows become one group of glyphs, and hidden stops being yellow** -
+  *in flight, with the item above*. Reported by the user 2026-09-06 and widened
+  by them twice in the same conversation: first *show and delete*, then *the
+  settings cog next to them, and Stored too*. So `shown`, `remove`, `config` and
+  `raw` all lose the fourth argument to `MenuRow::new(test, icon, hint, name,
+  onclick)` and keep their hints, and `config` **moves** up beside the first two
+  so the four read as an action bar over the labelled rows below. **For any kind
+  of strip** - what decides whether a row appears at all is unchanged. The four
+  label keys - `strip-shown-name`, `strip-remove`, `strip-config-name`,
+  `strip-raw-name` - go from `en-US.ftl` with them, or the l10n pair fails.
+
+  The yellow is `.warn(!shown)` on the visibility row. **Being hidden is a state
+  somebody chose, not a warning**, and the `eye` / `eye-slash` pair already
+  carries it in a way that survives a red-green eye. The rows below - rules,
+  sends, watch MIDI - keep their labels.
 
 ### Two windows the user reported on 2026-09-06
 
