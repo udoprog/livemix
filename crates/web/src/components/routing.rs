@@ -559,8 +559,6 @@ fn spacer() -> Html {
     html! { <section class="matrix-cell" /> }
 }
 
-/// The band a run without a head leaves empty, in the run's own colour.
-
 /// One effect, and everything a matrix needs to draw both sides of it.
 struct Effect {
     host: ChainHost,
@@ -2538,8 +2536,6 @@ impl Routing {
         }
     }
 
-    /// The glyph for what a line stands for, which is the switch's own: a reader
-
     /// The glyph a run's head carries, which is what the whole run is.
     fn head_icon(&self, run: &Run, axis: RoutingAxis) -> Html {
         let icon = match run.kind {
@@ -3008,8 +3004,6 @@ impl Routing {
             .into_iter()
             .find(|effect| effect.host == host && effect.id == plugin)
     }
-
-    /// Everything about one effect that is set once and left, put up where the
 
     /// Which kinds of thing one axis of this window is drawing the routes of.
     fn filters(&self, ctx: &Context<Self>, axis: RoutingAxis) -> Html {

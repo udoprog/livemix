@@ -2,9 +2,9 @@
 //!
 //! Shaped like [`super::Keys`], and for the same reasons: the set is
 //! established on the control plane by [`Captures::want`] as tracks are
-//! attached, so the process callback only ever walks tracks that exist; nothing
-//! costs anything when nothing is armed; and the whole thing is skipped outright
-//! by [`Captures::is_empty`] in the overwhelmingly common case.
+//! attached, so the process callback walks that set rather than discovering
+//! routes. The audio copy helpers ask [`Captures::taps`] before preparing channel
+//! slices, so a point with no armed audio capture does not materialize a copy.
 //!
 //! ## The rule this exists to hold
 //!

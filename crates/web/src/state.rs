@@ -604,6 +604,12 @@ impl Port {
     }
 
     /// The label for a channel this port does not have.
+    ///
+    /// A rule may still name an absent endpoint. The current width describes
+    /// what exists now, not what that rule referred to: using `channel_label`
+    /// would give a missing right channel the mono port's unsuffixed name.
+    /// This positional fallback retains a side; it cannot recover the absent
+    /// endpoint's signal kind from the port's current layout.
     pub(crate) fn absent_channel_label(&self, channel: usize) -> String {
         let side = if channel == 0 { "L" } else { "R" };
         format!("{} {side}", self.name)

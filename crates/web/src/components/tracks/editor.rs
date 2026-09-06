@@ -210,10 +210,8 @@ impl Tracks {
     ///
     /// Where there is no grid it is drawn and greyed rather than left out, and
     /// its title is what says so; a press that vanished would leave nothing to
-    /// read the reason off. **Nothing on screen can reach that state today** -
-    /// the spacing field is bounded at [`api::TracksConfig::MIN_GRID`] and every
-    /// stop offered is positive - so it answers a stored config rather than a
-    /// gesture, and no browser test drives it.
+    /// read the reason off. The grid menu's Off choice reaches this state even
+    /// though its custom spacing field accepts only positive values.
     fn quantize_button(&self, ctx: &Context<Self>) -> Block {
         let grid = self.global.tracks_config().has_grid();
         let picked = self.quantize_pick().is_some();

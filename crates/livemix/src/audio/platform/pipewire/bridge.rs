@@ -126,9 +126,9 @@ impl Bridge {
         }
     }
 
-    /// Restate every recording track: where it taps, and which rings it uses.
-
-    /// Apply one plugin setting without rebuilding the host's chains.
+    /// Drain shared changes through the common mixer reconciliation and the
+    /// PipeWire-owned ports and links. Dependent tracks and feeds are reconciled
+    /// after the batch, against the port mappings that survived it.
     pub(super) fn update_from_client(
         &mut self,
         mixer: &mut Processor,
@@ -557,7 +557,6 @@ impl Bridge {
     }
 }
 
-/// How many channels the strip a track taps carries.
 #[cfg(test)]
 mod tests {
     use super::*;
