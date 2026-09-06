@@ -120,7 +120,7 @@ send), **bus output links**, **direct outs** (`port_output_links`), **DCAs**,
 
 `ports`, `buses` and `dcas` carry no settings. A `ports` row is `(id,
 direction)`; the others are an identifier alone. Everything a strip *is* — order,
-width, name, colours, gain, mute, solo, solo safe, trim, polarity, balance,
+width, name, colours, gain, mute, solo, trim, polarity, balance,
 analyzer, tap point, monitor, `desktop` — is a keyed row in `port_config` /
 `bus_config` / `dca_config`, listed in `api::ConfigField::{PORT_ROW, BUS_ROW,
 DCA_ROW}`. Adding one of these is **not** a schema change: add the `ConfigField`,
@@ -281,6 +281,13 @@ per cycle and replayed to every matched MIDI endpoint. It is not an input strip
 and does not claim one particular channel. A peer likewise offers separate
 audio and MIDI streams, with identity keyed by port and format.
 
+Unrouted strikes are rejected against the authoritative rules before enqueueing,
+even when no backend cycle runs. Last-route removal retires the queue under the
+same model locks as admission. Its generation cancels a strike admitted before
+disable or unrouting, even if that source is restored before the strike resumes.
+A queue-ready notification only wakes the backend; republishing a graph port
+there would let a delayed strike resurrect an already disabled device in the UI.
+
 What reaches a channel is transient. Carries changes notify surfaces through
 their own client events, not the configuration-update events: reusing the latter
 made every graph flap rewrite the strip and its settings in the database.
@@ -312,14 +319,16 @@ for both route changes and assignments without adding information.
 
 ### Solo
 
-**The user decided to remove solo-safe on 2026-09-06.** Its cross-layer removal
-is in progress under `TODO.md`; the descriptions below of that flag explain
-the current code, not a feature to preserve. Keep ordinary Solo, Mute, cue and
-DCA behaviour. Solo selects paths through the existing processing graph; it
-does not create separate versions of a shared bus for different destinations.
+**Solo selects paths through the existing processing graph**, not separate
+versions of a shared bus for different destinations. Solo-safe was removed by
+the user's decision on 2026-09-06: no strip exempts itself from this selection.
+Its removal drops old MIDI mappings and saved control surfaces as whole setups
+(versions 5 and 2), because their control definitions could name the removed
+operation. The dated migration deletes those old rows and obsolete strip keys;
+there is no compatibility spelling of the control.
 
-`api::SoloMode` picks one of two answers, never both. Everything except solo safe
-is the one global `api::SoloConfig` (`solo` config row: `dim_db`, `exclusive`,
+`api::SoloMode` picks one of two answers, never both. The global settings live
+in `api::SoloConfig` (`solo` config row: `dim_db`, `exclusive`,
 `level_db`).
 
 - **Cue** — a copy of soloed strips is summed into `mixer::SoloBus`, and every
@@ -336,7 +345,7 @@ before audio is touched; `write_outputs` walks non-monitors first so the cue is
 complete before a monitor is handed it. A monitor never feeds the cue.
 
 **The in-place dim is a rule about paths, not strips.** A strip is *open* when
-anything on its path is soloed or solo safe, propagating both ways (a soloed send
+anything on its path is soloed, propagating both ways (a soloed send
 opens its port; a soloed bus opens every send into it). The dim is applied once
 per path at its source — input port, or a send staying up for another bus's sake.
 **Buses and output ports are never dimmed. In-place output solo must open the
@@ -346,9 +355,7 @@ solo without opening any source path, silencing the desk at the default dim.
 Tests should require the chosen output's feeding paths to stay open for both
 audio and MIDI, with unrelated paths still subject to solo.
 
-**Solo safe** is per-strip, lives in shared `State` beside gain/mute/solo (so
-`Dynamics::fold` can `or` a DCA's in), and rides `SetSoloSafeRequest` rather than
-the knob-rate `UpdateState`. **Exclusive** is enforced both server-side
+**Exclusive** is enforced both server-side
 (`SharedState::update_state`) and client-side (`Global::update_state`), because
 the coalesced re-broadcast is attributed and dropped by whoever asked.
 
@@ -786,7 +793,7 @@ in `TRACK_ROW`, so no schema change). They were the *tapped strip's* until
 one question. It is a different question: a strip's mute silences the channel,
 live signal and all, where a lane's is about which of the takes you are hearing.
 **A lane's solo never reaches the desk's** — `api::SoloConfig` is asked across
-strips and carries dim, cue and solo safe; soloing a lane is muting the other
+strips and carries dim and cue; soloing a lane is muting the other
 lanes and stops there, resolved once per cycle in `Playbacks::poll` (mute wins
 over solo, and both are the fader's *target*, never a branch).
 
@@ -1617,7 +1624,7 @@ person's clipboard. **Every word of it is spelled out**, since 2026-08-31:
 | a track, the desk itself, a crossing | `track:` / `global/` / `route/` |
 | an effect's parameter / switch | `fx:{host}:{plugin}/` / `fxs:{host}:{plugin}/` |
 | a chain host, inside those | `port:` / `bus:` |
-| the target after the `/` | `gain`, `mute`, `solo`, `solo-safe`, `trim`, `balance`, `polarity:{channel}`, `analyze`, `tap`, `monitor`, `record` |
+| the target after the `/` | `gain`, `mute`, `solo`, `trim`, `balance`, `polarity:{channel}`, `analyze`, `tap`, `monitor`, `record` |
 
 It was abbreviated (`pi:`, `po:`, `b:`, `d:`, `s:`, `t:`, `g/`, `r/`, `pol:`,
 `bal`, `safe`) and the change was a **hard break**, chosen with the cost stated:
@@ -2776,8 +2783,7 @@ both routings produce byte-identical MIDI.
 at a tap point and you can PFL a muted channel; there is no copy of a note, so
 mute stays strictly ahead of solo. `solo.insertion` and `solo.tap()` are
 meaningless here for the same reason — a MIDI strip has no fader and no tap
-point. **Solo safe does reach them**, and cost nothing: `solo_open` already
-propagates through `Dynamics::cued`.
+point.
 
 **The two passes share `solo_open` and nothing else.** `BusData::merge` takes a
 `bool`, not a `SoloBus`. The audio half folds the same decision into a fader as a

@@ -43,19 +43,13 @@ this file current* in `AGENTS.md`.
 
 ### Carrying MIDI everywhere
 
-- [ ] **channel_surface**: remove solo-safe completely. Final user decision
-  2026-09-06 overrides the earlier keep discussion. Remove its UI, API/control
-  contract, keyed settings, shared/atomic state and engine behaviour; update
-  fixtures and tests across the workspace. Preserve ordinary Solo/Mute, cue,
-  exclusive solo and DCA behaviour; no dormant compatibility flag remains.
-
-- [ ] **channel_backend, after injection lifecycle and solo-safe removal**:
+- [ ] **channel_backend, next assignment**:
   in-place output solo opens the paths feeding that output. Cover audio and
   MIDI paths with cycle tests, including unrelated outputs. User clarified
   graph-based semantics: keep the processing needed by the selected path,
   without creating private versions of a shared bus. WIP `codex/output-solo`
-  at `b275ddab` is not merged; its solo-safe-specific paths/tests must be
-  removed and its shared-bus rules reviewed against this decision.
+  at `b275ddab` is not merged; rework it against the now-removed solo-safe
+  feature and review its shared-bus rules against this decision.
 
 - [ ] **Output solo must also account for plugin-output taps.** The direct/bus
   output-solo batch does not add reverse reachability or per-destination gates
@@ -301,11 +295,6 @@ where meaning lives; one idea is drawn one way in both places it appears.
     beside text that scales. **Collapse the two plot legends onto one em size
     and leave `.swatch` alone** - folding the port dot in would change the
     desk's identity marker everywhere.
-  - **`block.solo` and `block.solo-safe` already differ by shape** - an S
-    against a lock - which is the argument used to leave the matrix's
-    connected/off/impossible alone. `block.solo-safe` only ever appears on a
-    control surface, never on a strip, so the two are never seen side by side.
-    **Leave it.**
 
 - [ ] **Two places where a long name starves what the page is for.**
   `.data-table`'s key column is `auto` and unbounded, so one long window id
@@ -379,14 +368,6 @@ acting on one, and verify a `[relayed]` before you believe it.
   another thread, which the reviewer traced rather than reproduced too. The 782
   tests cover the paths where nothing races.
 
-- [ ] **channel_backend**: **Unrouted virtual-instrument clicks accumulate in a parked receiver.**
-  Confirmed during channel integration: `Shared::Inject.receiver` is taken only
-  once a rule has a target. Before that, its ring can fill with note-ons and drop
-  later note-offs, then play the backlog when connected. Keep the source drained
-  while unrouted, with a regression through the bridge/real cycle seam. Device
-  disable and coalesced off/on held-note cleanup landed in `d104257a` and are
-  separate from this remaining backlog.
-
 - [ ] **Two stale comments and an ineffective migration test.** **[mixed]**
   `quantize_button`'s *nothing on screen can reach that state today* is false -
   `grid_menu.rs` draws `grid-off`, one click, first item in the menu.
@@ -413,11 +394,6 @@ or opens a group for it. An entry sits here only until it has been read.
   - `GainSampler::sample` builds `self.hosted` under one guard and consumes it
     under another, so a chain removed in between publishes one stale chain-end
     sample. No ordering hazard; nothing is held across.
-  - `SharedState::virtual_note` **reads like a check-then-act and is not** - the
-    reviewer tried to construct a lost note from concurrent presses and could
-    not, because `has_reader` is `Arc::strong_count > 1` and the receiver is
-    stored under the same guard. Recorded so the next reader does not redo the
-    proof.
   - `play_events` ignores `EventProducer::write`'s return. Infallible today
     given the `free() < wanted` pre-check; a frame whose group exceeded the ring
     would stall the lane permanently with no counter and no log.
