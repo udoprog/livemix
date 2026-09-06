@@ -46,6 +46,20 @@ const ADD_TO: &str = "[data-test='control-add']";
 const REMOVE_FROM: &str = "[data-test='control-remove']";
 const WIDGET: &str = "[data-test='control-widget']";
 
+/// The strip's gain, which is the control that brings meters with it onto a
+/// surface, and the bars those draw once it is there. A `Widget::Fader` is what
+/// a gain is offered as, and it and `Widget::Meter` are the two that draw any.
+const PORT_GAIN: &str = "strip[data-target-type='port'] [data-control$='/gain']";
+const SURFACE_MIDI_BARS: &str = "[data-test='surface'] meters .meter[data-midi='true']";
+const SURFACE_AUDIO_BARS: &str = "[data-test='surface'] meters .meter[data-midi='false']";
+
+/// The strip's own menu and the meter preference in the dialog behind it, named
+/// exactly as `meters.rs` names them.
+const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const CONFIG_MIDI: &str = "[data-test='config-midi']";
+const MIDI_ALWAYS: &str = "[data-test='select-option'][data-choice='on']";
+const MIDI_OPTIONS: &str = "[data-test='select-option']";
+
 /// The pencil that unlocks a surface, in the surface window's own titlebar.
 const SURFACE_EDIT: &str =
     "//*[@data-window[starts-with(., 'surface:')]]//*[@data-test='surface-edit']";
@@ -113,6 +127,42 @@ pub async fn a_right_click_puts_a_control_on_a_surface(
     driver.wait_count(CONTROL, 1).await?;
 
     driver.wait_count(MENU, 0).await?;
+    Ok(())
+}
+
+/// **A borrowed control draws the bands the channel was told to draw**, and the
+/// preference is the channel's rather than the strip's: a surface is a second
+/// place the same control is shown, so a channel set to always draw a MIDI band
+/// has one here too. The band a surface draws is not a statement about the
+/// signal, so the two audio bars stay exactly as they were.
+#[tracing::instrument(skip_all)]
+pub async fn a_borrowed_control_draws_the_band_its_channel_was_told_to(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    driver.find_one_by(PORT_GAIN).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(ADD_TO_NEW).await?.click().await?;
+    driver.wait_count(SURFACE, 1).await?;
+
+    driver.wait_count(SURFACE_AUDIO_BARS, 2).await?;
+    driver.wait_count(SURFACE_MIDI_BARS, 0).await?;
+
+    raise(driver, MIX_TAB).await?;
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.find_one_by(CONFIG_MIDI).await?.click().await?;
+    driver.wait_count(MIDI_OPTIONS, 3).await?;
+    driver.find_one_by(MIDI_ALWAYS).await?.click().await?;
+    driver.wait_count(MIDI_OPTIONS, 0).await?;
+
+    raise(driver, SURFACE_TAB).await?;
+
+    driver.wait_count(SURFACE_MIDI_BARS, 1).await?;
+    driver.wait_count(SURFACE_AUDIO_BARS, 2).await?;
+
     Ok(())
 }
 

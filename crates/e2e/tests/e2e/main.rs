@@ -333,6 +333,7 @@ e2e::harness! {
         a_right_click_over_nothing_offers_nothing,
         a_cell_and_the_control_it_names_are_one_control,
         a_cell_is_drawn_as_the_control_allows,
+        a_borrowed_control_draws_the_band_its_channel_was_told_to,
         a_widget_is_the_surfaces_own,
         a_cell_is_addressable_while_the_surface_is_unlocked,
         a_control_can_be_taken_back_off_a_surface,

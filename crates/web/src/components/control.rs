@@ -591,6 +591,11 @@ fn route_buses(route: api::RouteAddress) -> Vec<BusId> {
 
 /// What one control is worth right now, and everything a widget needs to draw
 /// it. See [`ControlAddress::read`] for why it is one value.
+///
+/// `midi` and `audio` say which meter bands there are, and they are a
+/// preference as well as a fact: what the desk says a strip *carries*, answered
+/// through [`api::MidiMeter`] exactly as `strip::Look` answers it, so a channel
+/// told to always draw a MIDI band gets it on a surface too.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Reading {
     pub(crate) position: i32,
@@ -726,8 +731,8 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
 
             Some(Reading {
                 channels: port.kind.channels(),
-                midi: port.signal.is_midi(),
-                audio: !port.signal.is_midi(),
+                midi: port.midi.draws(port.carries),
+                audio: port.carries.audio,
                 ..reading
             })
         }
@@ -754,8 +759,8 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
 
             Some(Reading {
                 channels: from.kind.channels(),
-                midi: from.signal.is_midi(),
-                audio: !from.signal.is_midi(),
+                midi: from.midi.draws(from.carries),
+                audio: from.carries.audio,
                 ..reading
             })
         }
@@ -778,7 +783,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
 
             Some(Reading {
                 channels: bus.kind.channels(),
-                midi: bus.carries.events,
+                midi: bus.midi.draws(bus.carries),
                 audio: bus.carries.audio,
                 ..reading
             })
