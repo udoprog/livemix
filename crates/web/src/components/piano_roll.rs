@@ -104,11 +104,27 @@ impl Nudge {
     /// One note as this drag would leave it, held to the keyboard and to a
     /// length that can still be seen.
     pub(crate) fn applied(&self, note: &api::Note) -> api::Note {
-        let at = note.at.saturating_add_signed(self.at);
+        let min = MIN_LEN as i64;
 
-        let len = (note.len as i64)
+        // **Where the note ends is worked out first, and the start is held to
+        // it.** `Grab::Head` sends `at` and `len` in equal and opposite
+        // amounts, so the end is what it must not move - and clamping the two
+        // independently let a head dragged past its own tail take the tail with
+        // it, or a head dragged off the start stretch the note to five thousand
+        // frames. A tail grab and a whole-note move both fall out of the same
+        // arithmetic: the end travels by `at + len` either way.
+        let end = (note.at as i64)
+            .saturating_add(note.len as i64)
+            .saturating_add(self.at)
             .saturating_add(self.len)
-            .max(MIN_LEN as i64) as u64;
+            .max(min);
+
+        let at = (note.at as i64)
+            .saturating_add(self.at)
+            .clamp(0, end.saturating_sub(min));
+
+        let len = end.saturating_sub(at).max(min) as u64;
+        let at = at as u64;
 
         let pitch = (i32::from(note.note) + self.pitch).clamp(0, i32::from(MAX_PITCH)) as u8;
 
@@ -552,6 +568,76 @@ mod tests {
             assert!(pitch.span >= MIN_SPAN && pitch.span <= MAX_SPAN);
             assert!(pitch.high() <= MAX_PITCH, "{pitch:?}");
         }
+    }
+
+    /// **Dragging a note's head leaves its tail where it is.** `Grab::Head`
+    /// sends `at` and `len` in equal and opposite amounts, and clamping the two
+    /// independently meant the tail travelled: a head dragged past its own tail
+    /// pushed the end forward, and a head dragged off the start stretched the
+    /// note rather than stopping at zero. Both were visible live. The shape the
+    /// test beside this one uses - `at` and `len` both negative - is one no
+    /// grab produces, which is why it never saw either.
+    #[test]
+    fn a_head_drag_leaves_the_tail_where_it_is() {
+        let note = api::Note {
+            at: 1_000,
+            len: 100,
+            channel: 0,
+            note: 60,
+            velocity: 100,
+        };
+
+        let end = |n: &api::Note| n.at + n.len;
+
+        // A head dragged well past its own tail: the note collapses to the
+        // shortest it may be, against the tail rather than beyond it.
+        let past = Nudge {
+            at: 500,
+            len: -500,
+            pitch: 0,
+            velocity: 0,
+        }
+        .applied(&note);
+
+        assert_eq!(
+            end(&past),
+            end(&note),
+            "the tail moved when only the head was dragged"
+        );
+
+        assert_eq!(past.len, super::MIN_LEN, "the note did not collapse");
+
+        // A head dragged off the start: it stops at zero and the tail stays.
+        let short = api::Note { at: 100, ..note };
+
+        let off = Nudge {
+            at: -5_000,
+            len: 5_000,
+            pitch: 0,
+            velocity: 0,
+        }
+        .applied(&short);
+
+        assert_eq!(off.at, 0, "a note cannot start before the recording does");
+
+        assert_eq!(
+            end(&off),
+            end(&short),
+            "the note stretched to meet a start it was not allowed to reach"
+        );
+
+        // A whole-note move takes the tail with it, which is the other half of
+        // the same arithmetic.
+        let moved = Nudge {
+            at: 250,
+            len: 0,
+            pitch: 0,
+            velocity: 0,
+        }
+        .applied(&note);
+
+        assert_eq!(moved.at, 1_250);
+        assert_eq!(moved.len, note.len, "a move changed the length");
     }
 
     /// **A drag holds a note to the keyboard, to a length and to a velocity**,
