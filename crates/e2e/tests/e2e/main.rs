@@ -149,6 +149,7 @@ e2e::harness! {
         a_strip_is_as_wide_as_its_units_say,
         a_strip_is_resized_by_its_edge_while_editing,
         a_long_name_is_fitted_to_the_strip,
+        group_headings_use_room_without_stretching_strips,
         hiding_a_strip_shows_on_the_mixer_that_asked,
         strip_visibility_is_saved_per_view_and_session_and_editing_can_restore_it,
         removing_a_strip_is_asked_about_from_its_menu,

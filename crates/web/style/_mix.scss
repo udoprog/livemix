@@ -189,8 +189,9 @@ strip {
     min-width: auto;
 
     .group-title {
-        width: 0;
+        width: max-content;
         min-width: 100%;
+        max-width: $group-title-width-max;
 
         font-size: $text-base;
         font-family: $monospace-font;
@@ -203,6 +204,9 @@ strip {
         background-color: $input-background-color;
         padding: $padding-sm;
 
+        > icon {
+            flex: none;
+        }
     }
 
     .group-name {

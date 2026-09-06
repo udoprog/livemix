@@ -2383,6 +2383,128 @@ async fn every_block_is_a_button(driver: &TestDriver) -> Result<()> {
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn group_headings_use_room_without_stretching_strips(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const HEADING: &str = ".group-title";
+    const NAME: &str = ".group-name";
+    const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
+    const CONNECT_HEADING: &str =
+        "//*[@data-window][.//*[@data-test='mix-showing-chip']]//*[@class='group-title']";
+    const CONNECT_STRIP: &str = "//*[@data-window][.//*[@data-test='mix-showing-chip']]//strip";
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(BUS_STRIPS, 1).await?;
+    driver.wait_texts(NAME, ["Buses"]).await?;
+    let strip = driver.find_one_by(BUS_STRIPS).await?;
+    let original_width = strip.rect().await?.width;
+
+    for width in [1600, 900] {
+        driver.set_window_size(width, 1000).await?;
+        let heading = driver.find_one_by(HEADING).await?;
+        let name = driver.find_one_by(NAME).await?;
+        let heading_box = heading.rect().await?;
+        ensure!(
+            heading_box.width > original_width + 1.0,
+            "the short group name may use room beyond its one strip"
+        );
+        ensure!(heading_box.width <= 192.0 + 1.0);
+        ensure!(
+            name.prop("scrollWidth").await?.parse::<f64>()?
+                <= name.prop("clientWidth").await?.parse::<f64>()? + 1.0,
+            "Buses must not be ellipsized when there is room beside its strip"
+        );
+        ensure!(
+            (strip.rect().await?.width - original_width).abs() < 1.0,
+            "a wider heading must not widen the fader strip"
+        );
+    }
+    let icon_width = driver
+        .find_one_by(".group-title > icon")
+        .await?
+        .rect()
+        .await?
+        .width;
+    ensure!(icon_width > 0.0);
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    for count in 2..=6 {
+        driver.press_nth("[data-test='add-bus']", 0).await?;
+        driver.wait_count(BUS_STRIPS, count).await?;
+    }
+    driver.find_one_by(EDIT).await?.click().await?;
+    let heading = driver.find_one_by(HEADING).await?.rect().await?;
+    let row = driver.find_one_by(".strips").await?.rect().await?;
+    ensure!(
+        heading.width > 192.0,
+        "a populated group can be wider than the name cap"
+    );
+    ensure!(
+        (heading.width - row.width).abs() < 1.0,
+        "the heading still spans a multi-strip row"
+    );
+    for strip in driver.find_all(By::Css(BUS_STRIPS)).await? {
+        ensure!((strip.rect().await?.width - original_width).abs() < 1.0);
+    }
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-dca']", 0).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.strip_menu(DCA_MENU, 0, "config").await?;
+    let field = driver.find_one_by("[data-test='config-name']").await?;
+    let long = "LongUnbrokenGroupName".repeat(8);
+    field.clear().await?;
+    field.send_keys(&format!("{long}\u{e007}")).await?;
+    driver
+        .wait_texts("strip[data-target-type='dca'] channel > span", [&long])
+        .await?;
+    driver
+        .find_one_by_xpath(
+            "//*[@data-window][.//*[@data-test='config-name']]//*[@data-test='window-close']",
+        )
+        .await?
+        .click()
+        .await?;
+    driver.strip_menu(DCA_MENU, 0, "receives").await?;
+    driver.wait_count(SENDS_TITLE, 1).await?;
+    driver.wait_count(By::XPath(CONNECT_STRIP), 1).await?;
+
+    let heading = driver.find_one_by_xpath(CONNECT_HEADING).await?;
+    let name = driver
+        .find_one_by_xpath(&format!("{CONNECT_HEADING}/*[@class='group-name']"))
+        .await?;
+    ensure!(name.text().await?.contains(&long));
+    let heading_box = heading.rect().await?;
+    ensure!(
+        heading_box.width <= 192.0 + 1.0,
+        "a long token must not widen the single-strip group without bound"
+    );
+    ensure!(heading.prop("scrollWidth").await?.parse::<f64>()? <= heading_box.width + 1.0);
+    ensure!(
+        name.prop("scrollWidth").await?.parse::<f64>()?
+            > name.prop("clientWidth").await?.parse::<f64>()?,
+        "the long name exercises the ellipsis bound"
+    );
+    ensure!(name.css("text-overflow").await? == "ellipsis");
+    let icon = driver
+        .find_one_by_xpath(&format!("{CONNECT_HEADING}/icon"))
+        .await?
+        .rect()
+        .await?;
+    ensure!(
+        (icon.width - icon_width).abs() < 1.0,
+        "a long heading must not squeeze its icon"
+    );
+    let strip = driver
+        .find_one_by_xpath(CONNECT_STRIP)
+        .await?
+        .rect()
+        .await?;
+    ensure!((strip.width - original_width).abs() < 1.0);
+    Ok(())
+}
+
 /// **A name too long for the band is set smaller, not cut off.**
 #[tracing::instrument(skip_all)]
 pub async fn a_long_name_is_fitted_to_the_strip(
