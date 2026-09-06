@@ -449,6 +449,7 @@ pub async fn very_short_strips_scroll_to_optional_bottom_controls(
     inside_vertically(&trim, &groups).await?;
     let before = trim.attr("title").await?;
     trim.drag_by(0, -20).await?;
+    driver.drop_held().await?;
     driver
         .wait_until("the reachable trim to answer a pointer drag", async || {
             Ok(trim.attr("title").await? != before)
