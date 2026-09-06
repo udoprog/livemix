@@ -1156,8 +1156,10 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
 }
 
 /// The meters beside a borrowed control, in one run to its right.
-fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool) -> Html {
+fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool, l10n: &L10n) -> Html {
     let dim = classes!((!target.signal()).then_some("unavailable"));
+
+    let why = (!target.signal()).then(|| AttrValue::from(l10n.text("control-dca-unmetered")));
 
     html! {
         <meters class={classes!((channels < 2).then_some("mono"))}>
@@ -1167,6 +1169,7 @@ fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool) -> Html
                         sample_source={target.sample()}
                         {channel}
                         midi=false
+                        title={why.clone()}
                         class={dim.clone()} />
                 }) }
             }
@@ -1176,6 +1179,7 @@ fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool) -> Html
                     sample_source={target.sample()}
                     channel={0usize}
                     midi=true
+                    title={why.clone()}
                     class={dim.clone()} />
             }
         </meters>
@@ -1225,12 +1229,17 @@ impl Presses {
     }
 }
 
-#[derive(Properties, Clone, Copy, PartialEq)]
+#[derive(Properties, Clone, PartialEq)]
 pub(crate) struct ControlProps {
     pub(crate) address: ControlAddress,
     pub(crate) widget: Widget,
     #[prop_or_default]
     pub(crate) disabled: bool,
+    /// Why this control is greyed. A borrowed control is greyed by the surface
+    /// it stands on rather than by anything it knows, so the reason travels
+    /// with the flag that greys it.
+    #[prop_or_default]
+    pub(crate) title: Option<AttrValue>,
 }
 
 impl Component for Control {
@@ -1364,6 +1373,11 @@ impl Component for Control {
 
         let presses = &self.presses;
 
+        let reading = |text: &str| match &props.title {
+            Some(why) => why.clone(),
+            None => AttrValue::from(text.to_owned()),
+        };
+
         let body = match props.widget {
             Widget::Fader => {
                 let slider = html! {
@@ -1379,7 +1393,7 @@ impl Component for Control {
                         notch={address.notch()}
                         disabled={props.disabled}
                         address={Some(address)}
-                        title={look.text.clone()}
+                        title={reading(&look.text)}
                         onchange={presses.set.clone()} />
                 };
 
@@ -1387,7 +1401,7 @@ impl Component for Control {
                     Some(target) => html! {
                         <controls class="control-fader">
                             {slider}
-                            {meters(target, look.channels, look.midi, look.audio)}
+                            {meters(target, look.channels, look.midi, look.audio, &self.l10n)}
                         </controls>
                     },
                     None => html! {
@@ -1406,7 +1420,7 @@ impl Component for Control {
                             notch={address.notch()}
                             disabled={props.disabled}
                             address={Some(address)}
-                            title={look.text.clone()}
+                            title={reading(&look.text)}
                             reading={AttrValue::from(look.text.clone())}
                             onchange={presses.set.clone()} />
                     </controls>
@@ -1431,6 +1445,7 @@ impl Component for Control {
                             {readout}
                             step={address.notch().coarse()}
                             disabled={props.disabled}
+                            title={props.title.clone()}
                             fill={true}
                             address={Some(address)}
                             onchange={presses.set.clone()} />
@@ -1441,7 +1456,7 @@ impl Component for Control {
             Widget::Toggle => {
                 let face = face(address, look, &self.l10n);
 
-                Block::new(face.class, "control-toggle", face.title)
+                Block::new(face.class, "control-toggle", reading(&face.title))
                     .body(face.body)
                     .pressed(look.on)
                     .unavailable(props.disabled)
@@ -1452,7 +1467,7 @@ impl Component for Control {
             Widget::Button => {
                 let face = face(address, look, &self.l10n);
 
-                Block::new(face.class, "control-step", face.title)
+                Block::new(face.class, "control-step", reading(&face.title))
                     .body(face.body)
                     .unavailable(props.disabled)
                     .address(address, &self.global)
@@ -1463,7 +1478,7 @@ impl Component for Control {
             Widget::Meter => match address.strip() {
                 Some(target) => html! {
                     <controls class="control-fader">
-                        {meters(target, look.channels, look.midi, look.audio)}
+                        {meters(target, look.channels, look.midi, look.audio, &self.l10n)}
                     </controls>
                 },
                 None => Html::default(),

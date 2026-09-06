@@ -295,6 +295,12 @@ toolbar-surfaces = Every control surface there is, open or not: show one, recolo
 toolbar-add-surface = Make a control surface: a grid you build by right-clicking controls
 surface-edit-hint = Unlock the surface: move, resize and remove controls
 surface-editing-hint = Lock the surface again, so its controls can be worked
+# What a greyed control on a surface says in place of its own reading. A control
+# here is borrowed from somewhere else, so the reason it cannot be worked is
+# never something the control itself knows.
+surface-arranging = The surface is unlocked. Lock it again to work this control.
+surface-waiting = Waiting for the desk. This control has nothing to work on until it answers.
+control-dca-unmetered = A DCA carries no signal of its own. What rides it is metered on the strips assigned to it.
 surface-settings-hint = Open this surface's settings
 surface-name-hint = What this surface is called, which is what tells one tab from another
 surface-empty = Right-click any control, anywhere, to put it here

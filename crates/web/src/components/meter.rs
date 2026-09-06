@@ -385,6 +385,10 @@ pub(crate) struct MeterProps {
     pub(crate) with: Rc<[SampleSource]>,
     #[prop_or_default]
     pub(crate) class: Classes,
+    /// Why this meter is greyed, for a meter that is drawn beside a control it
+    /// cannot measure.
+    #[prop_or_default]
+    pub(crate) title: Option<AttrValue>,
 }
 
 /// What a meter is drawn with, merged once; see [`Meter::class`].
@@ -474,6 +478,7 @@ impl Component for Meter {
                 data-midi={said(ctx.props().midi)}
                 data-channel={self.channel.clone()}
                 data-level={(bar.round() as i32).to_string()}
+                title={ctx.props().title.clone()}
             >
                 <section class="meter-cover" style={format!("height: {cover:.1}%")}></section>
 

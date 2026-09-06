@@ -243,6 +243,15 @@ impl Component for Surface {
         let id = props.id;
         let config = self.view.config(id);
         let editing = self.view.editing(id);
+
+        let why = if editing {
+            Some(AttrValue::from(self.l10n.text("surface-arranging")))
+        } else if props.disabled {
+            Some(AttrValue::from(self.l10n.text("surface-waiting")))
+        } else {
+            None
+        };
+
         let rows = config.rows();
 
         let cells = config
@@ -298,7 +307,8 @@ impl Component for Surface {
                         <Control
                             address={cell.address}
                             widget={cell.widget()}
-                            disabled={props.disabled || editing} />
+                            disabled={props.disabled || editing}
+                            title={why.clone()} />
                         {handles}
                     </div>
                 }
