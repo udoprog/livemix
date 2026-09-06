@@ -42,10 +42,10 @@ slider-travel {
     &::before {
         content: '';
         position: absolute;
-        left: 0;
         top: 0;
         bottom: 0;
-        width: calc(#{$slider-knob} * 0.5 + var(--slider-at, 0) * (100% - #{$slider-knob}));
+        left: calc(#{$slider-knob} * 0.5 + var(--slider-from, 0) * (100% - #{$slider-knob}));
+        width: calc((var(--slider-to, 0) - var(--slider-from, 0)) * (100% - #{$slider-knob}));
         border-radius: inherit;
         background: $hint-color;
     }

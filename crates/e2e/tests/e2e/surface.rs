@@ -930,6 +930,193 @@ pub async fn a_range_can_be_drawn_as_a_slider(
     Ok(())
 }
 
+/// **A bipolar control draws from its detent, on the knob and on the slider
+/// alike.** Trim's zero is the middle of its range, so a knob at zero is a bare
+/// track and a slider at zero is a bare travel; either side of it the band
+/// grows the other way out of the same anchor. Both controls are asked the same
+/// question here because one rule draws them, and a fix to one that left the
+/// other behind is what this is here to catch.
+#[tracing::instrument(skip_all)]
+pub async fn a_bipolar_control_draws_from_its_detent_and_not_from_the_end(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const TRIM: &str = ".rotary[data-control$='/trim']";
+    const DIAL: &str = "[data-test='surface'] .rotary[data-control$='/trim'] .rotary-dial";
+    const SLIDER: &str = "[data-test='control'][data-widget='slider'] slider";
+    const TRAVEL: &str = "[data-test='control'][data-widget='slider'] slider-travel";
+    const CHOOSE: &str = "[data-test='control-widget'][data-choice='slider']";
+
+    driver.set_window_size(1400, 1000).await?;
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    driver.context_press_nth(STRIP_MENU, 0).await?;
+    driver.wait_count(TRIM, 1).await?;
+
+    driver.find_one_by(TRIM).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(ADD_TO_NEW).await?.click().await?;
+    driver.wait_count(SURFACE_WINDOW, 1).await?;
+
+    raise(driver, SURFACE_TAB).await?;
+    driver.wait_count(DIAL, 1).await?;
+
+    let rest = ring(driver, DIAL).await?;
+    driver.snapshot("detent-knob-at-zero").await?;
+
+    ensure!(
+        rest.0 == rest.1,
+        "a trim knob sitting on its zero swept {:.1}deg to {:.1}deg, so it drew \
+         a ring for a correction nobody asked for",
+        rest.0,
+        rest.1
+    );
+
+    driver.find_one_by(DIAL).await?.drag_by(0, -45).await?;
+
+    driver
+        .wait_until("the knob's ring to open upward", async || {
+            Ok(ring(driver, DIAL).await? != rest)
+        })
+        .await?;
+
+    let up = ring(driver, DIAL).await?;
+    driver.snapshot("detent-knob-above-zero").await?;
+
+    driver.find_one_by(DIAL).await?.double_click().await?;
+
+    driver
+        .wait_until("the knob to come back to its zero", async || {
+            Ok(ring(driver, DIAL).await? == rest)
+        })
+        .await?;
+
+    driver.find_one_by(DIAL).await?.drag_by(0, 45).await?;
+
+    driver
+        .wait_until("the knob's ring to open downward", async || {
+            Ok(ring(driver, DIAL).await? != rest)
+        })
+        .await?;
+
+    let down = ring(driver, DIAL).await?;
+    driver.snapshot("detent-knob-below-zero").await?;
+
+    ensure!(
+        up.0 == rest.0 && up.1 > rest.1,
+        "a trim above zero swept {:.1}..{:.1}, rather than out of the {:.1} its \
+         zero stands at",
+        up.0,
+        up.1,
+        rest.0
+    );
+
+    ensure!(
+        down.1 == rest.1 && down.0 < rest.0,
+        "a trim below zero swept {:.1}..{:.1}, rather than out of the {:.1} its \
+         zero stands at",
+        down.0,
+        down.1,
+        rest.0
+    );
+
+    driver.find_one_by(DIAL).await?.double_click().await?;
+
+    driver.find_one_by(CONTROL).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.wait_count(CHOOSE, 1).await?;
+    driver.find_one_by(CHOOSE).await?.click().await?;
+    driver.wait_count(SLIDER, 1).await?;
+
+    let drawn = driver.find_one_by(SLIDER).await?;
+    let reach = (px(&drawn.css("width").await?) / 4.0) as i64;
+    drawn.click().await?;
+
+    let flat = fill(driver, TRAVEL).await?;
+    driver.snapshot("detent-slider-at-zero").await?;
+
+    ensure!(
+        flat.1 <= 1.0,
+        "a trim slider pressed on its own middle filled {:.1}px of its travel",
+        flat.1
+    );
+
+    driver.find_one_by(SLIDER).await?.click_by(reach, 0).await?;
+
+    driver
+        .wait_until("the slider to fill to the right of zero", async || {
+            Ok(fill(driver, TRAVEL).await?.1 > 1.0)
+        })
+        .await?;
+
+    let right = fill(driver, TRAVEL).await?;
+    driver.snapshot("detent-slider-above-zero").await?;
+
+    driver
+        .find_one_by(SLIDER)
+        .await?
+        .click_by(-reach, 0)
+        .await?;
+
+    driver
+        .wait_until("the slider to fill to the left of zero", async || {
+            Ok(fill(driver, TRAVEL).await?.0 < right.0 - 1.0)
+        })
+        .await?;
+
+    let left = fill(driver, TRAVEL).await?;
+    driver.snapshot("detent-slider-below-zero").await?;
+
+    ensure!(
+        (right.0 - flat.0).abs() <= 1.0,
+        "a trim above zero started its fill at {:.1}px, not at the {:.1}px its \
+         zero stands at",
+        right.0,
+        flat.0
+    );
+
+    ensure!(
+        ((left.0 + left.1) - flat.0).abs() <= 1.0,
+        "a trim below zero ended its fill at {:.1}px, not at the {:.1}px its \
+         zero stands at",
+        left.0 + left.1,
+        flat.0
+    );
+
+    Ok(())
+}
+
+/// Where a knob's ring starts and stops, in the degrees its face is drawn in.
+async fn ring(driver: &TestDriver, selector: &str) -> Result<(f64, f64)> {
+    let dial = driver.find_one_by(selector).await?;
+
+    let from = driver.computed(&dial, "", "--rotary-from").await?;
+    let to = driver.computed(&dial, "", "--rotary-to").await?;
+
+    Ok((deg(&from), deg(&to)))
+}
+
+/// Where a slider's fill starts and how far it runs, as the browser drew it.
+async fn fill(driver: &TestDriver, selector: &str) -> Result<(f64, f64)> {
+    let travel = driver.find_one_by(selector).await?;
+
+    let left = driver.computed(&travel, "::before", "left").await?;
+    let width = driver.computed(&travel, "::before", "width").await?;
+
+    Ok((px(&left), px(&width)))
+}
+
+/// An angle a custom property carries, which always has the unit on it.
+fn deg(value: &str) -> f64 {
+    value
+        .trim()
+        .trim_end_matches("deg")
+        .parse()
+        .unwrap_or_default()
+}
+
 /// A computed length, which is always in pixels and always has the unit on it.
 fn px(value: &str) -> f64 {
     value.trim_end_matches("px").parse().unwrap_or_default()

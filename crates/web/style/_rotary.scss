@@ -17,7 +17,8 @@
 
     --rotary-size: 1.9em;
 
-    --rotary-color: #{$success-color};
+    --rotary-track: #{$sunken-deep-color};
+    --rotary-color: #{$hint-color};
 
     &.warn {
         --rotary-color: #{$warning-color};
@@ -51,9 +52,6 @@
     border-radius: 50%;
 }
 
-// The face is on a pseudo-element because opacity below one makes a
-// compositing group: with the fade on .rotary-dial itself, the range ring
-// mounted inside it could not draw brighter than the knob.
 .rotary-dial::before {
     content: '';
     position: absolute;
@@ -68,14 +66,16 @@
         ),
         conic-gradient(
             from 180deg,
-            $sunken-deep-color 0deg,
-            $sunken-deep-color 45deg,
-            var(--rotary-color) 45deg,
-            var(--rotary-color) 315deg,
-            $sunken-deep-color 315deg
+            transparent 0deg,
+            transparent 45deg,
+            var(--rotary-track) 45deg,
+            var(--rotary-track) var(--rotary-from, 45deg),
+            var(--rotary-color) var(--rotary-from, 45deg),
+            var(--rotary-color) var(--rotary-to, 45deg),
+            var(--rotary-track) var(--rotary-to, 45deg),
+            var(--rotary-track) 315deg,
+            transparent 315deg
         );
-
-    opacity: calc(0.45 + (var(--rotary-level, 0) * 0.55));
 }
 
 .rotary-pointer {
@@ -90,8 +90,6 @@
     background: $text-color;
     transform-origin: 50% 147%;
     transform: rotate(var(--rotary-turn, 0deg));
-
-    opacity: calc(0.45 + (var(--rotary-level, 0) * 0.55));
 }
 
 .rotary-label {

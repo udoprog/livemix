@@ -18,6 +18,7 @@ mod state;
 mod stored;
 mod theme;
 mod toolbar;
+mod travel;
 mod ui;
 mod wheel;
 

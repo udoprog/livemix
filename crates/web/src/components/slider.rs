@@ -15,6 +15,7 @@ use crate::components::{ControlAddress, RangeStrip};
 use crate::ctx::link_ctx;
 use crate::knob::Knob;
 use crate::state::Listener;
+use crate::travel::Travel;
 use crate::wheel::Notch;
 
 pub(crate) enum Msg {
@@ -315,17 +316,9 @@ impl Component for Slider {
         let props = ctx.props();
         let presses = &self.presses;
 
-        let span = f64::from(props.max - props.min);
+        let travel = Travel::new(self.knob.get(), props.min, props.max, props.detent);
 
-        let share = |value: i32| match span > 0.0 {
-            true => f64::from(value - props.min) / span,
-            false => 0.0,
-        };
-
-        let at = share(self.knob.get());
-
-        let detent =
-            (props.detent > props.min && props.detent < props.max).then(|| share(props.detent));
+        let marked = props.detent > props.min && props.detent < props.max;
 
         html! {
             <slider
@@ -341,7 +334,10 @@ impl Component for Slider {
                 title={props.title.clone()}
                 data-control={props.address.map(|a| a.to_string())}
                 data-learning={self.learning.then(|| "true".to_string())}
-                style={format!("--slider-at:{at:.4}")}
+                style={format!(
+                    "--slider-at:{:.4};--slider-from:{:.4};--slider-to:{:.4}",
+                    travel.at, travel.from, travel.to,
+                )}
                 ondblclick={presses.reset.clone()}
                 onwheel={presses.wheel.clone()}
                 onkeydown={presses.key.clone()}
@@ -351,8 +347,9 @@ impl Component for Slider {
                 onpointercancel={presses.up.clone()}
             >
                 <slider-travel></slider-travel>
-                if let Some(detent) = detent {
-                    <slider-detent style={format!("--slider-detent:{detent:.4}")}></slider-detent>
+                if marked {
+                    <slider-detent
+                        style={format!("--slider-detent:{:.4}", travel.detent)}></slider-detent>
                 }
                 <slider-knob></slider-knob>
                 if let Some(address) = props.address {

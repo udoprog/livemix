@@ -11,6 +11,7 @@ use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::param;
 use crate::state::Listener;
+use crate::travel::Travel;
 use crate::ui::SizeWatch;
 use crate::wheel::Notch;
 
@@ -313,7 +314,8 @@ impl Component for Rotary {
             })
         };
 
-        let turn = turn_of(value, props.min, props.max);
+        let travel = Travel::new(value, props.min, props.max, props.detent);
+        let turn = turn_of(travel.at);
         let level = level_of(value, props.min, props.max, props.detent);
 
         let size = self
@@ -356,7 +358,12 @@ impl Component for Rotary {
             >
                 <span
                     class="rotary-dial"
-                    style={format!("--rotary-turn: {turn:.1}deg; --rotary-level: {level:.3}")}
+                    style={format!(
+                        "--rotary-turn: {turn:.1}deg; \
+                         --rotary-from: {:.1}deg; --rotary-to: {:.1}deg",
+                        stop_of(travel.from),
+                        stop_of(travel.to),
+                    )}
                 >
                     <span class="rotary-pointer" />
 
@@ -427,15 +434,15 @@ fn dial_of(width: f64, height: f64) -> f64 {
 }
 
 /// Where the indicator points, in degrees from straight up.
-fn turn_of(value: i32, min: i32, max: i32) -> f64 {
-    let span = f64::from(max - min);
-
-    if span <= 0.0 {
-        return 0.0;
-    }
-
-    let at = f64::from(value - min) / span;
+fn turn_of(at: f64) -> f64 {
     at.mul_add(SWEEP_DEG, -SWEEP_DEG / 2.0)
+}
+
+/// Where a share of the travel sits on the ring, in the conic gradient's own
+/// degrees. The gradient starts at the bottom, which is where the gap that
+/// makes the ends of the sweep legible as ends is.
+fn stop_of(at: f64) -> f64 {
+    at.mul_add(SWEEP_DEG, (360.0 - SWEEP_DEG) / 2.0)
 }
 
 /// How far the knob is from its detent, as a fraction of the furthest it could
@@ -465,16 +472,39 @@ fn heat(level: f32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Readout, heat, level_of, turn_of};
+    use super::{Readout, heat, level_of, stop_of, turn_of};
     use crate::gain;
+    use crate::travel::Travel;
+
+    /// Where a value on this range points and sweeps to, the way the view
+    /// reads it.
+    fn at(value: i32, min: i32, max: i32) -> f64 {
+        Travel::new(value, min, max, 0).at
+    }
 
     #[test]
     fn the_detent_points_straight_up_and_the_ends_point_at_the_ends() {
-        assert_eq!(turn_of(0, -100, 100), 0.0);
-        assert_eq!(turn_of(-100, -100, 100), -135.0);
-        assert_eq!(turn_of(100, -100, 100), 135.0);
+        assert_eq!(turn_of(at(0, -100, 100)), 0.0);
+        assert_eq!(turn_of(at(-100, -100, 100)), -135.0);
+        assert_eq!(turn_of(at(100, -100, 100)), 135.0);
 
-        assert_eq!(turn_of(5, 5, 5), 0.0);
+        assert_eq!(turn_of(at(5, 5, 5)), 0.0);
+    }
+
+    #[test]
+    fn the_ring_sweeps_from_the_detent_and_not_from_the_end() {
+        let ends = Travel::new(0, -100, 100, 0);
+        assert_eq!(stop_of(ends.from), stop_of(ends.to));
+        assert_eq!(stop_of(ends.from), 180.0);
+
+        let below = Travel::new(-100, -100, 100, 0);
+        assert_eq!((stop_of(below.from), stop_of(below.to)), (45.0, 180.0));
+
+        let above = Travel::new(100, -100, 100, 0);
+        assert_eq!((stop_of(above.from), stop_of(above.to)), (180.0, 315.0));
+
+        let gain = Travel::new(100, 0, 100, 0);
+        assert_eq!((stop_of(gain.from), stop_of(gain.to)), (45.0, 315.0));
     }
 
     #[test]
