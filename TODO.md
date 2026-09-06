@@ -20,8 +20,8 @@ backlog. Current batches (each agent works in its own worktree):
   notes-only buses before implementation.
   Note undo remains drafted and awaits the
   partial-batch policy below.
-- **channel_surface — priority 2:** fix MIDI-learning visibility and attention
-  timing, with steady indicators when reduced motion is requested.
+- **channel_surface — priority 2:** inspect and fix the remaining long-name
+  layout problems in the raw data table and single-strip group titles.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
@@ -90,9 +90,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
 - [ ] **Clarify nested font-size containers.** `$text-base` resolves differently
   inside `.filter-bar`, `.plugin-editor` and `menu-item`;
   `.matrix-filter-name` is a no-op and `menu-hint` compounds `$text-row`.
-- [ ] **Keep MIDI-learning visible throughout its animation and reconcile
-  attention timing.** `control-learning` fades fully transparent; recording,
-  learning and toolbar-solo cues use inconsistent timing/stepping.
 - [ ] **Bound long-name columns.** The raw data table's auto key column starves
   values (`raw-page.png`); a one-strip group's `.group-title` truncates
   “Buses” despite adjacent space.
