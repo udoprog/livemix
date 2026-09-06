@@ -281,6 +281,10 @@ per cycle and replayed to every matched MIDI endpoint. It is not an input strip
 and does not claim one particular channel. A peer likewise offers separate
 audio and MIDI streams, with identity keyed by port and format.
 
+What reaches a channel is transient. Carries changes notify surfaces through
+their own client events, not the configuration-update events: reusing the latter
+made every graph flap rewrite the strip and its settings in the database.
+
 ### DCAs
 
 A DCA is a fader carrying no signal, only the strips assigned to it: its gain
@@ -695,9 +699,11 @@ reading itself back rather than an answer.
 
 **Three ways a take comes into being, and only two of them are a history
 step.** Recording one and `tracks::import` place a take without remembering
-anything; `DrawTake`, which is the paint tool's, remembers `Undo::DropSnippet`,
-because a stretch dragged out on a lane is a gesture like every other edit to a
-take and has to come off with one press. All three go through
+anything; `DrawTake` remembers `Undo::DropSnippet`, because a stretch dragged
+out on a lane is a gesture like every other edit to a take and has to come off
+with one press. The empty editor uses the same request with its first note:
+creating a take and writing that note must be one undo step, not two requests
+with a shell left behind if the second fails. All three go through
 `place_recording`, and in all three **the file goes down before any row names
 it**: a recording naming a `.lmid` that is not there reads as an empty take and
 refuses every edit, where a file nothing names is collected by the reaping
@@ -2168,13 +2174,15 @@ squared over its label. Wrap a label in a `<span>`.
 
 ### The piano roll has no editing mode and should not grow one
 
-The roll is drawn live in the lane, a double-click on empty roll draws a note,
-and every other gesture is there the moment the take is on screen. "Double-click
-the take to edit it" was asked for on 2026-09-06 and **answered by supplying an
-empty take to double-click** - the paint tool - rather than by a state to enter.
-Verified rather than assumed: the 39 browser tests standing at the time already
-drove drawing, deleting, dragging pitch, both edge resizes, moving a selection
-as one, sweep selection and velocity two ways.
+The roll is drawn live in the lane, and the larger editor is another view of
+the same gestures, not a mode that makes a take editable. Double-clicking any
+track opens it, even an empty or audio-only track; a double-click in empty
+editor space creates its first MIDI take and note. Requiring an existing MIDI
+take would make importing or recording a prerequisite for drawing one.
+
+The settled divider position belongs to `TracksConfig`; only the pointer's
+in-flight position belongs to the open editor. Closing the pane or reloading
+must not discard a layout choice.
 
 What a modeless roll costs is discoverability, and that is what the velocity
 lane and the `tracks-notes-gesture-*` lines on the lane's own menu are for.

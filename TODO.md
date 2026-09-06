@@ -43,8 +43,9 @@ event processing remain separate.
 - [x] **channel_contract**: wire types, audio layout, capability helpers,
   peer offers and mapped routing. Landed through `d0689992`; API compile check
   passed, runtime tests remain the user's.
-- [ ] **channel_backend**: provision audio plus an optional MIDI endpoint,
-  virtual-device delivery, processing and cycle regression tests.
+- [x] **channel_backend**: provision audio plus an optional MIDI endpoint,
+  virtual-device delivery, processing and cycle regression tests. Landed
+  `d104257a`; server test compilation passed, runtime tests remain the user's.
 - [x] **channel_surface**: independent channel controls, routing endpoints,
   frontend state and browser regressions, through `b407db38`. Web compile check
   passed; e2e compilation awaits backend integration.
@@ -61,7 +62,7 @@ this file current* in `AGENTS.md`.
 
 ### Carrying MIDI everywhere
 
-- [ ] **channel_backend, next after channel integration**: in-place output
+- [ ] **channel_backend**: in-place output
   solo opens the paths feeding that output. User settled this on 2026-09-06;
   cover audio and MIDI paths with cycle tests, including unrelated outputs.
 
@@ -173,17 +174,12 @@ timeline column to the pixel, or every drag is scaled wrong and a drawn note
 lands away from the pointer. Both boxes reserve a scrollbar gutter and a test
 measures it.
 
-- [ ] **channel_surface**: **Double-clicking a track with no MIDI takes does nothing at all.** The
-  menu entry only appears for MIDI lanes, so there is an honest route in and
-  this is not a dead end - but a gesture that silently does nothing is the exact
-  shape of the report that opened 2026-09-06, where a switch appeared not to
-  work. **Recommended**: open the pane anyway on an empty roll, since drawing a
-  note into one is already a supported gesture and an empty editor says what
-  silence cannot.
-
-- [ ] **channel_surface**: **The seam position is not stored and resets on reload.** `TracksConfig`
-  is a **stored** shape and widening it was outside the brief. Whoever takes it
-  answers for configs written before the field.
+- [ ] **channel_surface, next after note ownership**: grey the lane's tap/feed
+  point buttons when no audio can use them, keeping the choices visible. The
+  user already settled this in `AGENTS.md` under *What a strip offers follows
+  what reaches it*; it is no longer an open design question. `point_button`
+  currently installs its click unconditionally. Cover MIDI-only, mixed and
+  subsequently re-routed lanes.
 
 - [ ] **Quantize moves note starts only, never lengths.** Deliberate and worth a
   second look: a note dragged onto the grid at its head and left ragged at its
@@ -384,16 +380,6 @@ acting on one, and verify a `[relayed]` before you believe it.
   asked for; leaving it means a key that plays noise. The descriptor allows the
   range deliberately, which is why this is not a worker's to settle.
 
-- [ ] **The bridge keeps a strike queue whose writing end has been replaced.**
-  **[relayed, verified]** `Bridge::reconcile_feeds`'s
-  `match (self.inject.take(), struck)` first arm carries the standing receiver
-  across unconditionally, and `Receiver` has no `has_writer`. Double-click the
-  virtual instrument switch so `false` and `true` land in one drain: the bridge
-  keeps an orphaned receiver, every later key press mints a sender it will never
-  take, and **the keyboard is silent with the switch on and the rule matching,
-  until restart.** The whole take/carry-across block is unexercised - every
-  `mixer/tests.rs` test calls `rig.inject` by hand.
-
 - [ ] **channel_surface**: **One of the piano roll's four gesture faults is left: quantize
   duplicates a note that spans a razor cut.** The other three landed
   2026-09-06 - the head drag holds the tail (`d6c6ff51`), quantize leaves the
@@ -447,22 +433,17 @@ acting on one, and verify a `[relayed]` before you believe it.
   0, in one sample. Hold eight notes, lower the count to four: an audible click,
   on a plugin whose `Voice::strike` goes to trouble to avoid exactly that.
 
-- [ ] **Two virtual-instrument faults on the way in and out.** **[relayed;
-  the first verified]** Turning the device off **swallows the releases for keys
-  still held** - `virtual_note` returns early on `!enabled` and
-  `set_virtual_instrument(false)` clears the config first, so key-up is dropped;
-  every other way a MIDI source goes away in this range grew a release path. The
-  reviewer could not prove the hung note, only the swallow. And **strikes played
-  before the device is routed fire in one block with their note-offs
-  discarded**: with no rule the receiver stays parked, the ring fills, and
-  `Sender::send` drops the newest - so the note-ons survive and the note-offs do
-  not. That is the natural order, since the keyboard page works before routing.
+- [ ] **Unrouted virtual-instrument clicks accumulate in a parked receiver.**
+  Confirmed during channel integration: `Shared::Inject.receiver` is taken only
+  once a rule has a target. Before that, its ring can fill with note-ons and drop
+  later note-offs, then play the backlog when connected. Keep the source drained
+  while unrouted, with a regression through the bridge/real cycle seam. Device
+  disable and coalesced off/on held-note cleanup landed in `d104257a` and are
+  separate from this remaining backlog.
 
-- [ ] **Two comments now false, and two tests that prove nothing.** **[mixed]**
+- [ ] **Two stale comments and an ineffective migration test.** **[mixed]**
   `quantize_button`'s *nothing on screen can reach that state today* is false -
   `grid_menu.rs` draws `grid-off`, one click, first item in the menu.
-  `edit_notes`'s *refuses rather than opening an empty pane* is contradicted by
-  `Tracks::editor`'s own `note-editor-empty` branch.
   `the_migration_does_not_run_twice` still passes with its guard deleted,
   because `cb90ed2b` made its premise false. And `mixer/capture.rs`'s module doc
   names `[Captures::is_empty]`, which **does not exist anywhere in the crate** -
@@ -644,17 +625,6 @@ or opens a group for it. An entry sits here only until it has been read.
   `rebind`, which covers that path only; the PipeWire between-cycles format
   event still has the asymmetry. Found 2026-09-06 while doing the Windows half
   and left because it was not in the item and is the same shape on both sides.
-
-- **The manual says nothing about the virtual instrument.** The keyboard landed
-  2026-09-06 with a window, a switch on the audio page and five browser tests,
-  and `crates/web/assets/help/` does not mention it - so the one place a person
-  reads *before* finding a thing does not have it. The same shape as the piano
-  roll's gap, which `49d60709` closed: a section where the reader already is,
-  rather than a page of its own. `60-midi.md` is where an instrument that feeds
-  the desk belongs - and **the device work has landed**, so what to describe is
-  settled: a switch that offers a device you then name on a channel, which is
-  the same sentence `60-midi.md` already writes about hardware. It is no longer
-  a switch that makes a channel appear.
 
 - **Three orphaned doc comments in `routing.rs`** — above `struct Effect`,
   `fn head_icon` and `fn filters` — each a truncated paragraph stranded above
@@ -961,13 +931,6 @@ work under it means anything.
   reached from anything. **Whether it should exist is yours**: it may be a
   generated artifact somebody consults, or it may be dead.
 
-
-- **A MIDI lane's tap point is decorative.** Nothing stands between two points of
-  a MIDI strip — trim, polarity, balance and the fader are all arithmetic on
-  samples — so `capture_events` and `play_events` ignore the `Insertion` and
-  serve every lane on the target. Both say so in their own doc comments, but the
-  surface still offers a tap-point picker on a MIDI lane. **Hide it there, or
-  leave a setting that means nothing?**
 
 - **A MIDI lane still provisions its audio rings**, about 384 KB apiece and never
   written. Harmless, and it keeps `Formats` uniform so flipping a lane's signal
