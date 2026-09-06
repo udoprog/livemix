@@ -231,6 +231,8 @@ e2e::harness! {
     },
     rules::{
         a_rule_can_be_asked_for_again,
+        filtering_narrows_the_list_to_one_port(graph),
+        a_device_narrows_the_window_and_stays_narrowed(graph),
     },
     rta::{
         the_analyzer_opens_when_a_strip_is_analyzed,

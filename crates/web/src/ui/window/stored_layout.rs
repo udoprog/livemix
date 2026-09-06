@@ -255,6 +255,8 @@ pub(super) struct StoredWindow {
     #[musli(default, skip_encoding_if = is_default)]
     link: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
+    node: Option<String>,
+    #[musli(default, skip_encoding_if = is_default)]
     raw: Option<api::RawTarget>,
     #[musli(default, skip_encoding_if = is_default)]
     open: bool,
@@ -348,6 +350,7 @@ impl StoredWindow {
         let mut filter = None;
         let mut port = None;
         let mut link = None;
+        let mut node = None;
         let mut plugin = None;
         let mut raw = None;
 
@@ -393,7 +396,10 @@ impl StoredWindow {
                         port = Some(id.to_string());
                         StoredWindowKind::Rules
                     }
-                    RulesFilter::Device(_) => StoredWindowKind::Rules,
+                    RulesFilter::Device(id) => {
+                        node = Some(id.to_string());
+                        StoredWindowKind::Rules
+                    }
                     RulesFilter::Link(id) => {
                         link = Some(id.to_string());
                         StoredWindowKind::Rules
@@ -425,6 +431,7 @@ impl StoredWindow {
             filter,
             port,
             link,
+            node,
             raw,
             open,
             floating: ui.floating,
@@ -503,14 +510,11 @@ impl StoredWindow {
                 WindowKind::Controllers(self.view.as_deref().and_then(|view| view.parse().ok()))
             }
             StoredWindowKind::Raw => WindowKind::Raw(self.raw.unwrap_or(api::RawTarget::Global)),
-            StoredWindowKind::Rules => WindowKind::Rules(
-                match self.link.and_then(|id| id.parse::<GraphLinkId>().ok()) {
-                    Some(link) => RulesFilter::Link(link),
-                    None => RulesFilter::port(
-                        self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
-                    ),
-                },
-            ),
+            StoredWindowKind::Rules => WindowKind::Rules(rules_filter(
+                self.link.and_then(|id| id.parse::<GraphLinkId>().ok()),
+                self.node.and_then(|id| id.parse::<GlobalId>().ok()),
+                self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
+            )),
             StoredWindowKind::GraphInputs => WindowKind::Routing(RoutingFilter::port(
                 Direction::Input,
                 self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
@@ -576,6 +580,25 @@ impl StoredWindow {
             open,
         })
     }
+}
+
+/// Which links a stored rules window was showing, read back from the three ways
+/// it can be narrowed. An identifier that no longer parses leaves the window
+/// showing everything rather than failing the load.
+fn rules_filter(
+    link: Option<GraphLinkId>,
+    node: Option<GlobalId>,
+    port: api::PortId,
+) -> RulesFilter {
+    if let Some(link) = link {
+        return RulesFilter::Link(link);
+    }
+
+    if let Some(node) = node {
+        return RulesFilter::Device(node);
+    }
+
+    RulesFilter::port(port)
 }
 
 /// The workspace as it is applied: every window it holds, and what belongs to

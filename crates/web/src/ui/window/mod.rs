@@ -3094,6 +3094,7 @@ mod tests {
             WindowKind::Rules(RulesFilter::All),
             WindowKind::Rules(RulesFilter::Port(PortId::new(3))),
             WindowKind::Rules(RulesFilter::Link(GraphLinkId::new(5))),
+            WindowKind::Rules(RulesFilter::Device(GlobalId::new(7))),
             WindowKind::Routing(RoutingFilter {
                 from: RoutingEnd::Port(PortId::new(1)),
                 to: RoutingEnd::Bus(BusId::new(3)),

@@ -8,6 +8,7 @@ use e2e::prelude::*;
 /// unlocked.
 const EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
+const ADD_OUTPUT: &str = "[data-test='add-output']";
 const PORT_STRIPS: &str = "strip[data-target-type='port']";
 
 /// The strip's own menu, and the row of it that opens the rules behind its
@@ -19,10 +20,21 @@ const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']
 /// stereo port - which is what a channel added to the desk is - draws two of
 /// everything a section carries.
 const RULES_WINDOW: &str = "[data-window^='rules:']";
+const RULES_WINDOW_ALL: &str = "[data-window='rules']";
+const RULES_FILTER: &str = "[data-test='rules-filter']";
 const RULE_ADD: &str = "[data-test='rule-add']";
 const RULE_INPUT: &str = "[data-test='rule-input']";
 const RULE_REAPPLY: &str = "[data-test='rule-reapply']";
 const RULE_REMOVE: &str = "[data-test='rule-remove']";
+
+/// The device run on the source axis of the routing matrix, and the row of its
+/// line menu that opens the rules reaching that device.
+const FROM_DEVICE_MENU: &str = "[data-test='routing-line'][data-axis='from'][data-kind='device'] \
+     [data-test='routing-line-menu']";
+const LINE_RULES: &str = "[data-test='routing-line-rules']";
+
+/// The rules window narrowed to one device.
+const RULES_WINDOW_DEVICE: &str = "[data-window^='rules:device:']";
 
 /// Where a request that was refused would be reported: the toolbar grows a
 /// warning beside the connection reading. Nothing else on the page says a press
@@ -59,7 +71,7 @@ pub async fn a_rule_can_be_asked_for_again(
 ) -> Result<()> {
     open_rules(driver).await?;
 
-    driver.wait_count("[data-test='rules-filter']", 2).await?;
+    driver.wait_count(RULES_FILTER, 2).await?;
     driver.wait_count(RULE_ADD, 2).await?;
     driver.wait_count(RULE_REAPPLY, 0).await?;
 
@@ -87,5 +99,64 @@ pub async fn a_rule_can_be_asked_for_again(
 
     driver.press_nth(RULE_REMOVE, 0).await?;
     driver.wait_count(RULE_INPUT, 0).await?;
+    Ok(())
+}
+
+/// **Narrowing the window to one port leaves that port's channels and nothing
+/// else.** The gesture is the channel head, which makes the same window a
+/// routing line's menu and a strip's menu open from outside.
+#[tracing::instrument(skip_all)]
+pub async fn filtering_narrows_the_list_to_one_port(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.open_window("toolbar-rules").await?;
+    driver.wait_count(RULES_WINDOW_ALL, 1).await?;
+    driver.wait_count(RULES_FILTER, 4).await?;
+
+    driver.press_nth(RULES_FILTER, 0).await?;
+    driver.wait_count(RULES_FILTER, 2).await?;
+
+    driver.press_nth(RULE_ADD, 0).await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+    Ok(())
+}
+
+/// **A device the machine publishes is a narrowing of its own, and it survives
+/// a reload.** The filter reaches the window through the stored layout, which
+/// had no room for a device at all: the window opened showing every rule there
+/// is, and the menu row read as doing nothing.
+#[tracing::instrument(skip_all)]
+pub async fn a_device_narrows_the_window_and_stays_narrowed(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.press_nth(ADD_OUTPUT, 0).await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.context_press_nth(FROM_DEVICE_MENU, 0).await?;
+    driver.press_nth(LINE_RULES, 0).await?;
+
+    driver.wait_count(RULES_WINDOW_DEVICE, 1).await?;
+
+    driver.reload().await?;
+    driver.wait_count(RULES_WINDOW_DEVICE, 1).await?;
+
     Ok(())
 }
