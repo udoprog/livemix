@@ -987,19 +987,36 @@ work under it means anything.
   285 iterations, and the three harness scripts, so it is re-runnable. The
   detector was validated against a planted spinner before any of it was trusted.
 
-  **The suspected source, not yet confirmed**: `Select::poll` tests
-  `socket.poll_next` *before* the send and flush arms, and an ended stream is
-  `Ready(None)` on every later poll, so `Output::Recv(None)` does
-  `begin_closing(); continue;` for ever. The loop breaks only when `out` and
-  `outbound` are both empty, `handle_send` can only drain them when `socket_send`
-  is set, and `socket_send` is only ever set by `Output::Send` - which that
-  short-circuit makes unreachable. Same shape as `9200731d5`, different source.
+  **Root-caused by measurement, not by reading.** gdb on a process spinning at
+  118s: `closing = true`, `socket_send = false`, `socket_flush = true`,
+  `out.len = 0`, **`outbound.len = 1`**. Three things are true at once. The break
+  needs `out` *and* `outbound` empty, so it is unreachable. `handle_send` cannot
+  drain `outbound` because both its branches are gated on `socket_send`. And
+  `socket_send` is only ever set by `Output::Send`, which is unreachable because
+  `Select::poll` tests `socket.poll_next` first and an ended stream is
+  `Ready(None)` for ever - a breakpoint on the `begin_closing()` in that arm
+  (`ws.rs:1202`) hits back to back.
 
-  **The upstream report is owed and is being written** to
-  `~/projects/repos/musli/musli-web-bug.md`, this time actually on disk; it is the
-  user's to send. The item said twice before that a report was drafted there and
-  **no such file was ever written** - nothing in that repository's history creates
-  it and the checkout is clean.
+  **Why `9200731d5`'s escape hatch never fires, which is the part worth keeping.**
+  That fix bounds a wind-down at `CLOSE_TIMEOUT` by tearing the connection down
+  when the deadline elapses. It relies on `close_sleep` firing, and it never
+  does: because `Select` is `Ready` on every poll, `run`'s future never returns
+  `Pending`, so on a current-thread runtime the task poll never completes and the
+  timer driver never runs. **The spin starves the timer that would end it**,
+  which is why this is unbounded rather than the ~30s the fix would impose.
+
+  **The trigger is ordinary client behaviour**: the peer disconnects after its
+  request was handled but before the response reached the socket.
+
+  **The report is written** at `~/projects/repos/musli/musli-web-bug.md` and is
+  the user's to send. It is an **untracked** file in that checkout, as the
+  PipeWire one should be - so if it is ever lost, everything needed to write it
+  again is in this item and in the evidence directory. The item claimed twice
+  before that a report was drafted there when none had ever been written.
+
+  A duplicate was committed at `docs/musli-web-bug.md` on `cli-suite-comes-back`
+  and **deliberately not merged**: livemix does not carry another project's bug
+  report, and two copies drift.
 
   **The `--exclude cli` workaround stays** until this is fixed upstream. Do not
   prune this item; it is a live defect with a capture, not a stale note.
