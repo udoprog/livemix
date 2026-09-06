@@ -73,6 +73,7 @@ pub(crate) struct Pitch {
     phase: f32,
     applied_dry: f32,
     applied_wet: f32,
+    tail: usize,
 }
 
 impl Default for Pitch {
@@ -89,6 +90,7 @@ impl Default for Pitch {
             phase: 0.0,
             applied_dry: 0.0,
             applied_wet: 0.0,
+            tail: 0,
         }
     }
 }
@@ -108,7 +110,7 @@ impl Pitch {
 }
 
 impl Plugin for Pitch {
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, _: &Ctx) {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Pitch, settings, index);
         let get_i64 = |index| setting_i64(PluginKind::Pitch, settings, index);
 
@@ -133,6 +135,17 @@ impl Plugin for Pitch {
                 self.swap = Swap::Falling(mode);
             }
         }
+
+        // Only the harmonic modes read the delay line; a frequency shift is a
+        // pair of all-pass chains and keeps nothing worth waiting for. Either
+        // side of a swap counts, because the fall happens in `process` and the
+        // answer here would otherwise be a block behind the path that holds the
+        // audio.
+        self.tail = if param::is_harmonic(self.config.mode) || param::is_harmonic(self.playing) {
+            self.shift.tail(ctx.rate)
+        } else {
+            0
+        };
     }
 
     fn process(
@@ -289,6 +302,10 @@ impl Plugin for Pitch {
         self.playing = self.config.mode;
         self.applied_dry = 0.0;
         self.applied_wet = 0.0;
+    }
+
+    fn tail(&self) -> usize {
+        self.tail
     }
 }
 
@@ -817,5 +834,64 @@ mod tests {
             .collect();
 
         assert_eq!(before, after, "a shifter reallocated");
+    }
+
+    /// **A shifted bus is still holding audio when its input stops.** The delay
+    /// line reads a window behind the write, so a tail of zero cuts the bus at
+    /// the moment its route goes and what is left in the line is the click.
+    /// Measured against the declaration rather than against a constant: what
+    /// actually comes out after the input goes silent has to fall inside what
+    /// `tail` promised, and has to be something.
+    #[test]
+    fn a_harmonic_shift_declares_the_window_it_is_holding() {
+        let mut plugin = configured(&[(param::NOTES, 7.0)]);
+
+        let declared = plugin.tail();
+        assert!(declared > 0, "the delay line declared no tail");
+
+        settled(&mut plugin, RATE * 24.0 / N as f32);
+
+        // Nothing more goes in, so what comes out is the line emptying.
+        let mut silence = vec![0.0f32; declared * 2];
+        run(&mut plugin, &mut silence);
+
+        let heard = silence
+            .iter()
+            .rposition(|sample| sample.abs() > 1e-4)
+            .map_or(0, |at| at + 1);
+
+        assert!(heard > 0, "the line put out nothing at all");
+        assert!(
+            heard <= declared,
+            "the line ran {heard} frames past the input, past the {declared} it declared"
+        );
+    }
+
+    /// **A frequency shift holds nothing.** It is a pair of all-pass chains
+    /// rather than a delay line, so the tail belongs to the mode and not to the
+    /// plugin -- and a bus kept alive for a window that is not there is a route
+    /// that will not let go.
+    #[test]
+    fn a_frequency_shift_declares_no_tail() {
+        let frequency = settings(&[(param::MODE, param::FREQUENCY as f32)]);
+
+        let mut plugin = configured(&[(param::MODE, param::FREQUENCY as f32)]);
+
+        // The crossing is a dip, so the delay line is still holding while the
+        // swap falls and the tail stands until it has landed. Both sides of it
+        // are checked, because a tail that dropped at the moment the mode was
+        // asked for would cut the path that is still running.
+        assert_eq!(plugin.swap, Swap::Falling(param::FREQUENCY));
+        assert!(plugin.tail() > 0, "the falling path declared nothing");
+
+        let mut block = vec![0.0f32; N];
+        run(&mut plugin, &mut block);
+
+        assert_eq!(plugin.swap, Swap::Settled);
+        assert_eq!(plugin.playing, param::FREQUENCY);
+
+        plugin.reconfigure(&frequency, &control());
+
+        assert_eq!(plugin.tail(), 0, "an all-pass pair declared a window");
     }
 }

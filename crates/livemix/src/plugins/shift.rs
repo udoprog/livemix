@@ -498,6 +498,34 @@ impl Shift {
         }
     }
 
+    /// **How long a read can still sit behind the write**, in samples, which is
+    /// the widest window [`Shift::window`] can return at this rate: the two taps
+    /// are offsets into the window and neither reaches further back than it. The
+    /// lock is not known until the search has run, so this answers for the worst
+    /// case rather than for the window in use -- the aim, plus the most the
+    /// rounding to whole periods can add to it, which is one period of the
+    /// slowest voice looked for, and never past what the lines hold.
+    pub(crate) fn tail(&self, rate: f32) -> usize {
+        if !rate.is_finite() || rate <= 0.0 {
+            return 0;
+        }
+
+        let widest = rate * (WINDOW_MS / 1000.0) + rate / MIN_HZ;
+
+        let longest = self
+            .channels
+            .first()
+            .map_or(widest, |c| (c.buffer.len() as f32 * 0.5) - 1.0);
+
+        let frames = widest.min(longest);
+
+        if !frames.is_finite() || frames <= 0.0 {
+            return 0;
+        }
+
+        frames as usize
+    }
+
     /// One sample of one channel, shifted to `ratio` times its pitch.
     #[inline]
     pub(crate) fn process(&mut self, channel: usize, input: f32, ratio: f32, window: f32) -> f32 {
