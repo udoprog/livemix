@@ -6765,10 +6765,6 @@ fn a_bus_that_only_shapes_what_it_is_given_is_left_at_once() {
 /// side of a mode swap and a freshly configured shifter is still `playing` the
 /// default harmonic mode. Pinning it wants the swap settled first.
 ///
-/// **`Voice` is built on the same shifter and still answers nothing**, because
-/// its `reconfigure` throws away the `Ctx` it is handed. That is a defect with
-/// an item of its own, not a property of the plugin.
-///
 /// **This asks every plugin at rest, and the synthesizer is the one whose
 /// answer moves with what it is doing rather than with how it is set.** What it
 /// owes is the release of whatever it is holding, so with nothing played it
@@ -6788,12 +6784,12 @@ fn only_a_delay_line_holds_audio_worth_ringing_out() {
                 plugin_settings(&[("mode", dsp::descriptor::pitch::TWELVE_TET as f64)]),
                 true,
             ),
+            PluginKind::Voice => (Default::default(), true),
             PluginKind::Eq
             | PluginKind::Compressor
             | PluginKind::Expander
             | PluginKind::Generator
             | PluginKind::Limiter
-            | PluginKind::Voice
             | PluginKind::Synth => (Default::default(), false),
         };
 

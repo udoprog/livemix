@@ -198,6 +198,7 @@ pub(crate) struct Voice {
     sweep: f32,
     applied_dry: f32,
     applied_wet: f32,
+    tail: usize,
 }
 
 impl Default for Voice {
@@ -215,6 +216,7 @@ impl Default for Voice {
             sweep: 0.0,
             applied_dry: 0.0,
             applied_wet: 0.0,
+            tail: 0,
         }
     }
 }
@@ -322,7 +324,7 @@ struct At {
 }
 
 impl Plugin for Voice {
-    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, _: &Ctx) {
+    fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Voice, settings, index);
         let get_i64 = |index| setting_i64(PluginKind::Voice, settings, index);
 
@@ -338,6 +340,15 @@ impl Plugin for Voice {
         if voice != self.playing && self.swap == Swap::Settled {
             self.swap = Swap::Falling(voice);
         }
+
+        self.tail = if param::shifts(self.playing)
+            || param::shifts(voice)
+            || matches!(self.swap, Swap::Falling(next) if param::shifts(next))
+        {
+            self.shift.tail(ctx.rate)
+        } else {
+            0
+        };
     }
 
     fn process(
@@ -469,6 +480,10 @@ impl Plugin for Voice {
         levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
     }
 
+    fn tail(&self) -> usize {
+        self.tail
+    }
+
     fn reset(&mut self) {
         for channel in &mut self.channels {
             channel.clear();
@@ -528,8 +543,12 @@ mod tests {
     }
 
     fn run(voice: &mut Voice, mono: &mut [f32]) {
+        run_at(voice, mono, RATE);
+    }
+
+    fn run_at(voice: &mut Voice, mono: &mut [f32], rate: f32) {
         let ctx = Ctx {
-            rate: RATE,
+            rate,
             frames: mono.len(),
         };
 
@@ -541,6 +560,94 @@ mod tests {
             &mut Outs::default(),
             &ctx,
             &mut Levels::default(),
+        );
+    }
+
+    #[test]
+    fn a_shifting_voice_declares_its_audible_tail_at_each_sample_rate() {
+        for voice in [param::CHIPMUNK, param::GIANT, param::DEMON] {
+            let mut plugin = Voice::default();
+            let settings = settings(&[(param::VOICE, voice as f32), (param::AMOUNT, 100.0)]);
+            let mut previous = 0;
+
+            for rate in [44_100.0, 96_000.0] {
+                plugin.reconfigure(&settings, &Ctx { rate, frames: 0 });
+                plugin.reset();
+                let declared = plugin.tail();
+                assert!(
+                    declared > previous,
+                    "the delay-line tail must follow the sample rate"
+                );
+                previous = declared;
+
+                let mut source = (0..declared * 8)
+                    .map(|frame| (frame as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                    .collect::<Vec<_>>();
+                for block in source.chunks_mut(256) {
+                    run_at(&mut plugin, block, rate);
+                }
+                assert!(source.iter().any(|sample| sample.abs() > 0.1));
+
+                let mut silence = vec![0.0; declared * 2];
+                run_at(&mut plugin, &mut silence, rate);
+                let heard = silence
+                    .iter()
+                    .rposition(|sample| sample.abs() > 1e-4)
+                    .map_or(0, |at| at + 1);
+                assert!(
+                    heard > 0,
+                    "the voice must still hold audio after its input stops"
+                );
+                assert!(
+                    heard <= declared,
+                    "voice {voice} at {rate} rang for {heard} frames, beyond its {declared}-frame tail"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_voice_swap_keeps_the_tail_of_the_shifter_it_is_leaving() {
+        let mut plugin = configured(&[]);
+        let mut tone = tone(220.0, 4096);
+        run(&mut plugin, &mut tone);
+        let robot = settings(&[(param::VOICE, param::ROBOT as f32)]);
+        plugin.reconfigure(&robot, &control());
+        assert!(plugin.tail() > 0, "the falling shifter still holds audio");
+        run(&mut plugin, &mut vec![0.0; 4096]);
+        plugin.reconfigure(&robot, &control());
+        assert_eq!(
+            plugin.tail(),
+            0,
+            "the settled ring modulator holds no delay line"
+        );
+    }
+
+    #[test]
+    fn a_pending_swap_keeps_its_tail_when_another_voice_is_requested() {
+        let robot = settings(&[(param::VOICE, param::ROBOT as f32)]);
+        let mut plugin = configured(&[(param::VOICE, param::ROBOT as f32)]);
+        run(&mut plugin, &mut tone(220.0, 4096));
+        plugin.reconfigure(&robot, &control());
+        assert_eq!(plugin.tail(), 0);
+
+        plugin.reconfigure(
+            &settings(&[(param::VOICE, param::CHIPMUNK as f32)]),
+            &control(),
+        );
+        plugin.reconfigure(
+            &settings(&[(param::VOICE, param::RADIO as f32)]),
+            &control(),
+        );
+        let declared = plugin.tail();
+        assert!(declared > 0, "the pending shifter still has to be adopted");
+        run(&mut plugin, &mut tone(220.0, 4096));
+        assert_eq!(plugin.playing, param::CHIPMUNK);
+        let mut silence = vec![0.0; declared * 2];
+        run(&mut plugin, &mut silence);
+        assert!(
+            silence.iter().any(|sample| sample.abs() > 1e-4),
+            "the pending path held real audio"
         );
     }
 
