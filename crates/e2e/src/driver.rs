@@ -28,6 +28,22 @@ fn forced_dark() -> Option<bool> {
     }
 }
 
+fn motion_preference(value: &str) -> Result<bool> {
+    match value {
+        "reduce" => Ok(true),
+        "normal" => Ok(false),
+        _ => bail!("E2E_MOTION must be reduce or normal, got {value:?}"),
+    }
+}
+
+fn forced_motion() -> Result<Option<bool>> {
+    match std::env::var("E2E_MOTION") {
+        Ok(value) => motion_preference(&value).map(Some),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(error).context("reading E2E_MOTION"),
+    }
+}
+
 impl Engine {
     /// Every engine, in the order a run with no preference tries them.
     pub const ALL: [Engine; 2] = [Engine::Firefox, Engine::Chrome];
@@ -51,6 +67,15 @@ impl Engine {
     /// The capabilities a session is opened with, headless unless asked
     /// otherwise.
     pub fn capabilities(self, headed: bool) -> Result<Capabilities> {
+        self.with_preferences(headed, forced_dark(), forced_motion()?)
+    }
+
+    fn with_preferences(
+        self,
+        headed: bool,
+        dark: Option<bool>,
+        reduced_motion: Option<bool>,
+    ) -> Result<Capabilities> {
         match self {
             Engine::Firefox => {
                 let mut caps = DesiredCapabilities::firefox();
@@ -59,9 +84,14 @@ impl Engine {
                     caps.add_arg("--headless")?;
                 }
 
-                if let Some(dark) = forced_dark() {
+                if dark.is_some() || reduced_motion.is_some() {
                     let mut prefs = FirefoxPreferences::new();
-                    prefs.set("ui.systemUsesDarkTheme", i64::from(dark))?;
+                    if let Some(dark) = dark {
+                        prefs.set("ui.systemUsesDarkTheme", i64::from(dark))?;
+                    }
+                    if let Some(reduced) = reduced_motion {
+                        prefs.set("ui.prefersReducedMotion", i64::from(reduced))?;
+                    }
                     caps.set_preferences(prefs)?;
                 }
 
@@ -74,8 +104,11 @@ impl Engine {
                     caps.add_arg("--headless=new")?;
                 }
 
-                if forced_dark().is_some() {
+                if dark.is_some() {
                     bail!("E2E_THEME is a Firefox preference and chrome has no answer for it");
+                }
+                if reduced_motion.is_some() {
+                    bail!("E2E_MOTION is a Firefox preference and chrome has no answer for it");
                 }
 
                 Ok(caps.into())
@@ -365,7 +398,31 @@ fn quoted(said: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Engine;
+    use super::{Engine, motion_preference};
+
+    #[test]
+    fn motion_preferences_are_explicit_and_do_not_replace_theme_preferences() {
+        assert!(motion_preference("reduce").unwrap());
+        assert!(!motion_preference("normal").unwrap());
+        for invalid in ["", "false", "off", "reduced"] {
+            assert!(motion_preference(invalid).is_err());
+        }
+        for reduced in [false, true] {
+            let caps = Engine::Firefox
+                .with_preferences(false, Some(true), Some(reduced))
+                .unwrap();
+            let prefs = &caps["moz:firefoxOptions"]["prefs"];
+            assert_eq!(prefs["ui.systemUsesDarkTheme"], 1);
+            assert_eq!(prefs["ui.prefersReducedMotion"], i64::from(reduced));
+            let error = Engine::Chrome
+                .with_preferences(false, None, Some(reduced))
+                .unwrap_err();
+            assert!(error.to_string().contains("E2E_MOTION"));
+        }
+        let caps = Engine::Firefox.with_preferences(false, None, None).unwrap();
+        assert!(caps["moz:firefoxOptions"].get("prefs").is_none());
+        assert!(Engine::Chrome.with_preferences(false, None, None).is_ok());
+    }
 
     /// **Every engine is named, parses back, and has a driver of its own.** The
     /// list is short enough that this looks like ceremony and is not: a third

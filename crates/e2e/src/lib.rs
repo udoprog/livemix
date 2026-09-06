@@ -965,6 +965,59 @@ impl TestDriver {
         Ok(value.json().as_str().unwrap_or_default().trim().to_string())
     }
 
+    /// Run the attention regressions with E2E_MOTION=reduce or normal on Firefox
+    /// to exercise the browser's media preference, not a replacement stylesheet.
+    pub async fn reduced_motion(&self) -> Result<bool> {
+        let value = self
+            .inner
+            .execute(
+                "return matchMedia('(prefers-reduced-motion: reduce)').matches;",
+                Vec::new(),
+            )
+            .await?;
+        let reduced = value
+            .json()
+            .as_bool()
+            .context("reduced-motion media query")?;
+        if let Ok(requested) = std::env::var("E2E_MOTION") {
+            anyhow::ensure!(
+                reduced == (requested == "reduce"),
+                "browser did not honor E2E_MOTION={requested}"
+            );
+        }
+        Ok(reduced)
+    }
+
+    /// Pause an actual CSS animation at a deterministic phase before reading its
+    /// computed presentation. Missing animations are failures, not idle samples.
+    pub async fn animation_time(
+        &self,
+        element: &TestElement,
+        name: &str,
+        millis: f64,
+    ) -> Result<()> {
+        self.inner.execute(
+            "const animation = arguments[0].getAnimations().find(a => a.animationName === arguments[1]); \
+             if (!animation) throw new Error('Missing animation: ' + arguments[1]); \
+             animation.pause(); animation.currentTime = arguments[2];",
+            vec![element.inner.to_json()?, serde_json::json!(name), serde_json::json!(millis)],
+        ).await?;
+        Ok(())
+    }
+
+    /// Read a computed color's alpha through the browser's color parser so both
+    /// legacy rgba() and CSS Color 4 serialization describe the same measurement.
+    pub async fn color_alpha(&self, element: &TestElement, property: &str) -> Result<f64> {
+        let value = self.inner.execute(
+            "const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1; \
+             const context = canvas.getContext('2d'); context.fillStyle = 'transparent'; \
+             context.fillStyle = getComputedStyle(arguments[0]).getPropertyValue(arguments[1]); \
+             context.fillRect(0, 0, 1, 1); return context.getImageData(0, 0, 1, 1).data[3] / 255;",
+            vec![element.inner.to_json()?, serde_json::json!(property)],
+        ).await?;
+        value.json().as_f64().context("computed color alpha")
+    }
+
     /// Press the middle button over an element.
     pub async fn middle_click(&self, element: &TestElement) -> Result<()> {
         tracing::trace!("Middle-clicking an element");

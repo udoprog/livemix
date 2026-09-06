@@ -39,6 +39,7 @@
 //! cargo test -p e2e -- --list             # what is there
 //! ```
 
+mod attention;
 mod buses;
 mod chain;
 mod defaults;
@@ -69,6 +70,10 @@ mod tracks;
 mod voice;
 
 e2e::harness! {
+    attention::{
+        learning_stays_visible_until_cancelled,
+        recording_and_solo_share_a_readable_attention_cadence,
+    },
     buses::{
         rename_bus,
         delete_bus,

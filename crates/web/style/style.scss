@@ -482,7 +482,10 @@ toggle.toolbar-item {
 
     @include control-height;
 
-    animation: toolbar-solo-blink 1s steps(1, end) infinite;
+    outline: 1px solid $solo-color;
+    outline-offset: 1px;
+
+    @include attention(toolbar-solo-pulse);
 
     &:disabled {
         opacity: 0.5;
@@ -493,17 +496,11 @@ toggle.toolbar-item {
     &:focus-visible {
         animation: none;
     }
-
-    @media (prefers-reduced-motion: reduce) {
-        animation: none;
-    }
 }
 
-@keyframes toolbar-solo-blink {
+@keyframes toolbar-solo-pulse {
     50% {
-        background-color: transparent;
-        color: $solo-color;
-        @include ring($solo-color);
+        outline-color: theme.alpha($solo-color, $attention-floor * 100%);
     }
 }
 

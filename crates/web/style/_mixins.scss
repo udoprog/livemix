@@ -2,6 +2,14 @@
 @use 'theme';
 @use 'variables' as *;
 
+@mixin attention($name) {
+    animation: $name $attention-duration ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+        animation: none;
+    }
+}
+
 @mixin control-min-width($property: min-width) {
     #{$property}: $control-min-width;
 }

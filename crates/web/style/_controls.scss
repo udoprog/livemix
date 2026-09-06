@@ -42,13 +42,13 @@ block.record {
     @include block-variant($record-color, $hover: true);
 
     &.capturing {
-        animation: record-pulse 1.4s ease-in-out infinite;
+        @include attention(record-pulse);
     }
 }
 
 @keyframes record-pulse {
     50% {
-        opacity: 0.45;
+        opacity: $attention-floor;
     }
 }
 
@@ -59,12 +59,12 @@ slider.learning,
 .control.learning {
     outline: 1px solid $meter-midi-color;
     outline-offset: 1px;
-    animation: control-learning 1.4s ease-in-out infinite;
+    @include attention(control-learning);
 }
 
 @keyframes control-learning {
     50% {
-        outline-color: transparent;
+        outline-color: theme.alpha($meter-midi-color, $attention-floor * 100%);
     }
 }
 
@@ -196,9 +196,11 @@ fader {
     }
 
     &:focus-visible {
-        outline: none;
-
         @include ring($primary-color);
+
+        &:not(.learning) {
+            outline: none;
+        }
     }
 }
 
