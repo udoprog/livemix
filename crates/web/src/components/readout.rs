@@ -14,7 +14,7 @@
 //!
 //! [`InlineToggle`]: crate::components::InlineToggle
 
-use web_sys::MouseEvent;
+use web_sys::{KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::ui::press;
@@ -31,11 +31,29 @@ pub(crate) struct Props {
     /// chooses what the grid counts in.
     #[prop_or_default]
     pub(crate) oncontextmenu: Option<Callback<MouseEvent>>,
+    #[prop_or_default]
+    pub(crate) onmenukey: Option<Callback<KeyboardEvent>>,
     pub(crate) children: Html,
 }
 
 #[function_component(PressReadout)]
 pub(crate) fn press_readout(props: &Props) -> Html {
+    let onkeydown = use_callback(props.onmenukey.clone(), |event: KeyboardEvent, onmenu| {
+        if let Some(onmenu) = onmenu
+            && menu_key(
+                &event.key(),
+                event.shift_key(),
+                event.ctrl_key() || event.alt_key() || event.meta_key(),
+            )
+        {
+            event.prevent_default();
+            event.stop_propagation();
+            onmenu.emit(event);
+        } else {
+            press().emit(event);
+        }
+    });
+
     html! {
         <readout
             class={classes!("clickable", props.class.clone())}
@@ -45,9 +63,30 @@ pub(crate) fn press_readout(props: &Props) -> Html {
             tabindex="0"
             onclick={props.onclick.clone()}
             oncontextmenu={props.oncontextmenu.clone()}
-            onkeydown={press()}
+            aria-haspopup={props.oncontextmenu.is_some().then_some("menu")}
+            {onkeydown}
         >
             { props.children.clone() }
         </readout>
+    }
+}
+
+fn menu_key(key: &str, shift: bool, other_modifier: bool) -> bool {
+    !other_modifier && (key == "ContextMenu" || key == "F10" && shift)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::menu_key;
+
+    #[test]
+    fn the_standard_menu_keys_do_not_take_over_the_press_keys() {
+        assert!(menu_key("ContextMenu", false, false));
+        assert!(menu_key("F10", true, false));
+        for key in ["Enter", " ", "F10", "Escape", "a"] {
+            assert!(!menu_key(key, false, false), "{key}");
+        }
+        assert!(!menu_key("F10", true, true));
+        assert!(!menu_key("ContextMenu", false, true));
     }
 }

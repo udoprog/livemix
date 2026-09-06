@@ -109,6 +109,7 @@ e2e::harness! {
         solo_does_not_move_the_fader,
         the_gain_reading_snaps_to_unity_under_the_finger,
         the_gain_readings_menu_is_not_the_strips,
+        the_gain_readings_keyboard_menu_preserves_its_unity_press,
         a_typed_gain_is_the_level_the_fader_takes,
         a_gain_the_fader_cannot_read_is_marked_and_refused,
         a_fader_is_drawn_to_the_room_it_is_given(desk),

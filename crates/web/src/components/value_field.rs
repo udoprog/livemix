@@ -254,6 +254,16 @@ where
 
                 Msg::Menu(Some((f64::from(e.client_x()), f64::from(e.client_y()))))
             });
+            let onmenukey = link.batch_callback(|event: KeyboardEvent| {
+                let reading = event
+                    .target()?
+                    .dyn_into::<web_sys::Element>()
+                    .ok()?
+                    .closest("readout")
+                    .ok()??;
+                let rect = reading.get_bounding_client_rect();
+                Some(Msg::Menu(Some((rect.left(), rect.bottom()))))
+            });
 
             let menu = self.menu_at.map(|at| {
                 html! {
@@ -279,6 +289,7 @@ where
                     title={props.title.clone()}
                     onclick={link.callback(|_| Msg::Press)}
                     {oncontextmenu}
+                    {onmenukey}
                 >
                     {props.reading.clone()}
                 </PressReadout>

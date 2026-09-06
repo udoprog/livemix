@@ -490,7 +490,7 @@ const END_KEY: &str = "\u{e010}";
 /// budget well inside that window is a claim no deferred press can meet.
 const SNAP_BUDGET: Duration = Duration::from_millis(150);
 
-/// Open the gain reading as a field, by the one door there is: the right button,
+/// Open the gain reading as a field through its pointer menu,
 /// and the row behind it.
 async fn open_gain_field(driver: &TestDriver) -> Result<()> {
     driver
@@ -501,6 +501,96 @@ async fn open_gain_field(driver: &TestDriver) -> Result<()> {
     driver.wait_count(GAIN_MENU_ROW, 1).await?;
     driver.press_nth(GAIN_MENU_ROW, 0).await?;
     driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn the_gain_readings_keyboard_menu_preserves_its_unity_press(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    for context_key in [false, true] {
+        driver
+            .find_one_by(BUS_FADER)
+            .await?
+            .send_keys(END_KEY)
+            .await?;
+        driver.wait_texts(BUS_POSITION, ["12.0"]).await?;
+        let before = driver.find_one_by(BUS_FADER).await?.attr(POSITION).await?;
+        if context_key {
+            driver.press_key_on(BUS_POSITION, "ContextMenu").await?;
+        } else {
+            driver
+                .find_one_by(BUS_POSITION)
+                .await?
+                .send_keys("\u{e008}\u{e03a}\u{e000}")
+                .await?;
+        }
+        driver.wait_count(GAIN_MENU_ROW, 1).await?;
+        let anchor = driver.find_one_by(BUS_POSITION).await?.rect().await?;
+        let menu = driver
+            .find_one_by(".context-catcher > menu")
+            .await?
+            .rect()
+            .await?;
+        ensure!(
+            (menu.y - (anchor.y + anchor.height)).abs() < 12.0,
+            "keyboard menu must open below its reading, not below the delegated event root"
+        );
+        ensure!(
+            driver.find_one_by(BUS_FADER).await?.attr(POSITION).await? == before,
+            "opening the keyboard menu must not snap to unity"
+        );
+        driver.wait_count(STRIP_MENU_ROW, 0).await?;
+        driver.press_key(Key::Down).await?;
+        driver.press_key(Key::Enter).await?;
+        driver.wait_count(BUS_GAIN_FIELD, 1).await?;
+        driver
+            .find_one_by(BUS_GAIN_FIELD)
+            .await?
+            .send_keys("-6\u{e007}")
+            .await?;
+        driver.wait_texts(BUS_POSITION, ["-6.0"]).await?;
+        ensure!(
+            driver.find_one_by(BUS_FADER).await?.attr(POSITION).await? != before,
+            "the typed value reaches the fader"
+        );
+    }
+
+    for key in ["\u{e007}", " "] {
+        driver
+            .find_one_by(BUS_FADER)
+            .await?
+            .send_keys(END_KEY)
+            .await?;
+        driver.wait_texts(BUS_POSITION, ["12.0"]).await?;
+        driver
+            .find_one_by(BUS_POSITION)
+            .await?
+            .send_keys(key)
+            .await?;
+        let deadline = time::Instant::now() + SNAP_BUDGET;
+        let mut reading = driver.find_one_by(BUS_POSITION).await?.text().await?;
+        while reading.trim() != "0.0" && time::Instant::now() < deadline {
+            time::sleep(Duration::from_millis(5)).await;
+            reading = driver.find_one_by(BUS_POSITION).await?.text().await?;
+        }
+        ensure!(
+            reading.trim() == "0.0",
+            "{key:?} no longer snaps immediately"
+        );
+        driver.wait_count(GAIN_MENU_ROW, 0).await?;
+        driver.wait_count(BUS_GAIN_FIELD, 0).await?;
+    }
+    open_gain_field(driver).await?;
+    driver
+        .find_one_by(BUS_GAIN_FIELD)
+        .await?
+        .send_keys("\u{e00c}")
+        .await?;
+    driver.wait_texts(BUS_POSITION, ["0.0"]).await?;
     Ok(())
 }
 

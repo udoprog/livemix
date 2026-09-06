@@ -1315,6 +1315,20 @@ impl TestDriver {
             .unwrap_or_default())
     }
 
+    /// Dispatch a named key on a focused element, including keys WebDriver cannot encode.
+    pub async fn press_key_on(&self, selector: &str, key: &str) -> Result<()> {
+        let script = format!(
+            "const at = document.querySelector({}); \
+             if (!at) throw new Error('No element for keyboard press'); \
+             at.focus(); at.dispatchEvent(new KeyboardEvent('keydown', \
+             {{ key: {}, bubbles: true, cancelable: true }}));",
+            serde_json::to_string(selector)?,
+            serde_json::to_string(key)?,
+        );
+        self.inner.execute(script, Vec::new()).await?;
+        Ok(())
+    }
+
     /// **Press a key on one element with `control` held**, which is how undo,
     /// redo and select-all are reached.
     ///
