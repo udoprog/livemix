@@ -43,13 +43,16 @@ this file current* in `AGENTS.md`.
 
 ### Carrying MIDI everywhere
 
-- [ ] **channel_backend**: in-place output
+- [ ] **channel_backend, parked pending answer**: in-place output
   solo opens the paths feeding that output. User settled this on 2026-09-06;
   cover audio and MIDI paths with cycle tests, including unrelated outputs.
   Follow-up asked: when an independently soloed/solo-safe input shares a bus
   with output-opened inputs, may that whole shared mix reach unrelated outputs?
   Isolating only the intrinsic-open contribution would require separate bus
   processing; do not choose that larger model without the user's answer.
+  WIP `codex/output-solo` at `b275ddab` compiles, but is not merged. It assumes
+  the recommended shared mix policy; add the chosen behavior's regression
+  before landing it.
 
 - [ ] **Output solo must also account for plugin-output taps.** The direct/bus
   output-solo batch does not add reverse reachability or per-destination gates
@@ -394,7 +397,7 @@ acting on one, and verify a `[relayed]` before you believe it.
   another thread, which the reviewer traced rather than reproduced too. The 782
   tests cover the paths where nothing races.
 
-- [ ] **Unrouted virtual-instrument clicks accumulate in a parked receiver.**
+- [ ] **channel_backend**: **Unrouted virtual-instrument clicks accumulate in a parked receiver.**
   Confirmed during channel integration: `Shared::Inject.receiver` is taken only
   once a rule has a target. Before that, its ring can fill with note-ons and drop
   later note-offs, then play the backlog when connected. Keep the source drained
