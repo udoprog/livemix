@@ -2709,6 +2709,51 @@ mod tests {
         Ok(())
     }
 
+    /// **A render reads the audio a lane holds and nothing else.** A `.lmid` is
+    /// not a WAV, so a lane holding only notes has nothing to render — where a
+    /// render that counted it would hand back a file of silence and call it the
+    /// take, which is a wrong answer rather than a refusal.
+    #[tokio::test]
+    async fn rendering_a_lane_reads_the_audio_it_holds_and_no_notes() -> anyhow::Result<()> {
+        const MIDI: u32 = 2;
+
+        let mut rig = Rig::new()?;
+        let (notes_only, mut into, _) = rig.midi_lane()?;
+        let (both, mut ends) = rig.both_lane()?;
+
+        let state = rig.shared.shared();
+        state.set_track_arm(notes_only, true);
+        state.set_track_arm(both, true);
+
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        assert!(into.write(0, MIDI, &[0x90, 60, 100]));
+        Rig::feed_with(&mut ends.capture, 4_800, 0.25);
+        assert!(ends.capture_events.write(0, MIDI, &[0x90, 60, 100]));
+
+        rig.at(4_800);
+        rig.store.work().await?;
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        assert!(
+            super::super::export::render(&rig.shared, notes_only)?.is_none(),
+            "a lane of notes rendered a WAV of something"
+        );
+
+        let rendered = super::super::export::render(&rig.shared, both)?
+            .expect("a lane holding an audio take renders it");
+
+        let spec = hound::WavReader::new(std::io::Cursor::new(rendered.bytes))?.spec();
+
+        assert_eq!(spec.sample_rate, 48_000);
+        assert_eq!(spec.channels, 2);
+
+        Ok(())
+    }
+
     /// **A MIDI take that has been moved plays from where it now sits.** Its
     /// edits are the same arithmetic an audio take's are, which is the whole
     /// reason a MIDI take is measured in frames.

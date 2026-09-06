@@ -55,6 +55,14 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
             .into_iter()
             .filter_map(|(recording_id, at, offset, len, _, _)| {
                 let recording = recordings.get(&recording_id)?;
+
+                // A lane may hold a take of each kind, and a `.lmid` is not a
+                // WAV. Left in, it would decide the rate and width of the whole
+                // render and then be skipped a block at a time as unreadable.
+                if recording.signal.is_midi() {
+                    return None;
+                }
+
                 Some((recording.file.clone(), at, offset, len, recording.format))
             })
             .collect()
