@@ -1237,7 +1237,15 @@ pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Directi
         match direction {
             Direction::Input => {
                 if let Some(link) = bus.inputs.get_mut(slot) {
-                    *link = crate::mixer::BusInputMix::default();
+                    // What the link was holding outlives the link. Wiping it
+                    // outright destroys the only record that those notes were
+                    // ever started, and `BusData::merge_sources` finds a
+                    // disabled link still holding and releases it into the
+                    // merge - which is where a chain on this bus is listening.
+                    *link = crate::mixer::BusInputMix {
+                        notes: core::mem::take(&mut link.notes),
+                        ..crate::mixer::BusInputMix::default()
+                    };
                 }
             }
             Direction::Output => {

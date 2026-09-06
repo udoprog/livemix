@@ -3985,6 +3985,105 @@ fn muting_a_midi_bus_finishes_every_destination() {
     }
 }
 
+/// **And it finishes only what that source started, at every destination.**
+/// The release itself is `unrouting_a_bus_source_mid_chord_finishes_what_it_was_holding`;
+/// this is the wider shape of the same fix, and what it adds is that the scan
+/// is per link rather than per bus: a second source still routed goes on
+/// sounding, and the note-offs reach both destinations. The mute at the end
+/// reads the destination trackers back - it says only the surviving note,
+/// which is how a chord released through the merge is known to have been
+/// observed there rather than sent around it.
+#[test]
+fn disabling_a_bus_link_finishes_the_notes_it_started() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .midi_output()
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.transport
+        .feed_events(0, 0, &[(0, &[0x90, 60, 100]), (8, &[0x90, 64, 100])]);
+    rig.transport.feed_events(1, 0, &[(16, &[0x90, 67, 100])]);
+    rig.cycle().expect("cycle");
+
+    rig.transport.feed_events(0, 0, &[]);
+    rig.transport.feed_events(1, 0, &[]);
+    rig.unroute(0, 0);
+    rig.cycle().expect("cycle");
+
+    for output in [0, 1] {
+        assert_eq!(
+            rig.transport.published_events(output),
+            [(0, vec![0x80, 60, 0]), (0, vec![0x80, 64, 0])],
+            "destination {output} was left holding the unrouted source's chord"
+        );
+    }
+
+    rig.cycle().expect("cycle");
+
+    for output in [0, 1] {
+        assert!(
+            rig.transport.published_events(output).is_empty(),
+            "destination {output} was finished twice"
+        );
+    }
+
+    rig.set_mute(Target::Bus(0), 1.0, true);
+    rig.cycle().expect("cycle");
+
+    for output in [0, 1] {
+        assert_eq!(
+            rig.transport.published_events(output),
+            [(0, vec![0x80, 67, 0])],
+            "destination {output} still believed the unrouted source's chord was sounding"
+        );
+    }
+}
+
+/// **A source port that goes away finishes what it left on a bus**, the same as
+/// what it left on a direct out. The unrouted-link scan cannot reach this one
+/// on its own: `remove_port` resets the link, and a link reset to nothing is
+/// indistinguishable from one that never held anything. So the notes are the
+/// one part of it that survives being wiped, and the scan finds them next
+/// cycle.
+#[test]
+fn removing_a_bus_source_finishes_the_notes_it_left() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.transport
+        .feed_events(0, 0, &[(0, &[0x90, 60, 100]), (8, &[0x90, 64, 100])]);
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.transport.published_events(0).len(), 2);
+
+    crate::audio::control::remove_port(&mut rig.mixer, 0, api::Direction::Input);
+
+    rig.transport.feed_events(0, 0, &[]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x80, 60, 0]), (0, vec![0x80, 64, 0])],
+        "deleting the source left its chord sounding through the bus"
+    );
+
+    rig.cycle().expect("cycle");
+    assert!(rig.transport.published_events(0).is_empty());
+}
+
 /// **A bus takes a keyboard and a microphone side by side.** `main` is an audio
 /// bus and every bus a desk starts with is; being able to carry messages is not
 /// something a second bus has to be made for. Each source leaves by the
