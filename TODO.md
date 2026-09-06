@@ -327,6 +327,23 @@ where meaning lives; one idea is drawn one way in both places it appears.
 
 ### What the adversarial review of 2026-09-06 found
 
+**Where this stood when work stopped, 2026-09-06.** Six of the review's findings
+are closed, each with a test that was checked to fail without its fix: the
+daemon crash, the synth runaway, a lane finishing what it left sounding, the
+note take's back-dating, the empty take on a bus, and the undo failure path
+(that last one landed without a test - see its item). **Nothing is in flight**:
+three workers were dispatched for the rest and stopped within a minute when the
+agent quota ran out, having touched no files, so every item below is unowned and
+unstarted. `main` is linear, clean, and the sweep is
+`cargo test --workspace --exclude e2e` at 2102 passing.
+
+**The two the next reader should weigh first**, because both are cheap and both
+would change how the rest is judged: the `data-test` contract sweep the reviewer
+was mid-way through when it was stopped, which is already parked as unverified
+and is the cheapest thing here; and the fact that **the dark desk has 169
+screenshots nobody has read**, which is new evidence rather than more work.
+
+
 **Read against `ba9cdead..3be66b0b`, 215 commits.** The reviewer marked its own
 attribution and it is kept here, because it says how much a finding has been
 looked at: **[traced]** it read itself, **[relayed, verified]** a subagent
@@ -393,16 +410,20 @@ acting on one, and verify a `[relayed]` before you believe it.
   lanes at `flex: 0 1 50%`. **The bottom half is permanently blank with no
   gesture on screen that gives it back.**
 
-- [ ] **Undo of a note edit reports a failed file rewrite as a step taken.**
-  **[relayed, verified]** `run_all_note_work`'s result is discarded, then
-  `*held = back`, `mark_history_dirty()` and `return true` run unconditionally.
-  `run_note_work` returns `None` on a missing recording row, a non-`.lmid` file,
-  an unset tracks directory, or any IO error. The cursor moves, no
-  `RecordingUpdated` goes out, every browser still draws the old notes - and a
-  redo then writes two note-ons for one channel/pitch/frame, which `Take::paired`
-  reads as a zero-length note plus one running to the take end. Relatedly
-  `apply_undo` builds the inverse from the *request*, contradicting
-  `run_note_work`'s doc that it is built from the answer.
+- [ ] **The undo failure path is closed but has no test.** Fixed 2026-09-06
+  (`e08481d8`): `run_all_note_work` answers whether all of it landed, and undo
+  and redo both put the cursor back and return false when it did not, which is
+  what the `apply_undo` failure beside them already did. **What is missing is
+  the test**, and it is missing for a reason worth writing down: staging it
+  wants a tracks directory that becomes unreadable between the claim and the
+  rewrite, which no rig here can do today. The 782 tests that exist cover the
+  paths that succeed. Whoever gives the store rig a failing-IO mode closes this.
+
+  **Also still open, from the same finding**: `apply_undo` builds the inverse
+  from the *request* before any file work, which contradicts `run_note_work`'s
+  own doc that the step is built from the answer *so that stepping back cannot
+  put a note somewhere it never was*. Not touched, and a separate question from
+  the reporting.
 
 - [ ] **Publishing what a channel carries rewrites the configuration database.**
   **[relayed, verified]** `set_port_carries`/`set_bus_carries` reach
