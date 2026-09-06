@@ -14,10 +14,11 @@ backlog. Current batches (each agent works in its own worktree):
   and normal external playback suppressed. Path-gating implementation is paused;
   confirm mode replacement, monitor fallback and external MIDI behavior first.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 1:** note undo based on actual changes and
-  deterministic failure coverage; then atomic disk-lane claim and migration
-  guard regressions. Report each completed item separately.
-- **channel_surface — priority 2:** keyboard access to typed fader values.
+- **channel_contract — priority 1:** atomic disk-lane claim regression.
+  Note undo based on actual changes and deterministic
+  failure coverage is drafted but awaiting the partial-batch policy below.
+- **channel_surface — priority 2:** fix DCA readout/color/narrow assignment rows
+  and add control-surface help.
   Use separate commits and browser regressions for behavior changes.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
@@ -25,6 +26,8 @@ alternatives until answered. Builds/tests remain user-run; agents may compile
 test targets with `cargo check` and must report that tests were not executed.
 Partial undo policy is also awaiting the user's answer: retain successful parts
 and keep failed parts retryable, or attempt rollback of the complete gesture.
+The unmerged note-history draft is `codex/note-undo-integrity` / `743650ee`;
+its partial-batch handling is not complete.
 
 ## Routing, MIDI and DSP
 
@@ -99,10 +102,6 @@ and keep failed parts retryable, or attempt rollback of the complete gesture.
 - [ ] **Test atomic disk-lane claims against reprovisioning.** `claim_disk`
   already returns formats and ends under one guard; the concurrency regression
   for the old two-lock window is still missing.
-- [ ] **Strengthen migration rerun coverage.** The retired
-  `the_migration_does_not_run_twice` test no longer exists. Check that its
-  replacement, `migrations_are_recorded_and_idempotent`, detects removing the
-  applied-migration guard, not merely that an idempotent script stays harmless.
 
 ## UI fixes and investigations
 
@@ -146,8 +145,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
   a class prop.
 - [ ] **Draw the DCA's chosen color in its lists.** `.dca-token` uses fixed
   `$dca-color` while callers supply an inert `--port-color`.
-- [ ] **Provide keyboard access to the fader's typed value.** Enter/Space on
-  `PressReadout` snap to unity; only the pointer context menu opens the field.
 - [ ] **Fix horizontal scrolling in a 320px plugin panel.** This subsumes the
   duplicate clipped expander `∞:1` reports; inspect `expander-gate.png` and
   `expander-ratio.png`.

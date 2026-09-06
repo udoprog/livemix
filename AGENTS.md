@@ -2958,8 +2958,11 @@ always fires a single click first and nothing at that moment says whether a
 second is coming, so the only way to keep the fader still was to hold the snap
 back by 400 ms — and **the user's judgement is that snapping to unity has to be
 immediate**, which it now is. Typing opens from a context menu on the readout
-instead. The plugin panel keeps its single click, because nothing there competes
-for the press.
+instead. ContextMenu or Shift+F10 opens that same menu from a focused readout;
+Enter and Space retain the immediate unity press. Anchor keyboard menus from
+the target readout, not `current_target`: Yew delegates that to its event root.
+The plugin panel keeps its single click, because nothing there competes for the
+press.
 
 **Nothing on screen says a reading is typeable before you try, and that is
 settled.** Answered by the user 2026-09-06 against giving typeable readings a
