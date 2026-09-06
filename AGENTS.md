@@ -833,6 +833,13 @@ Position rides the 60fps meter frame; rolling goes on the 1s poll.
 `Transport::seek` moves position and generation **together** — a browser drops
 frames carrying the old generation.
 
+Disk MIDI playback reserves room for a whole frame's records when they fit an
+empty ring. A larger frame cannot ever satisfy that reservation, so it resumes
+from its admitted prefix across disk passes instead. Seek and arrangement
+changes discard that partial cursor with the old read-ahead. This guarantees
+disk-ring progress without duplicates; it does not make an oversized frame
+sample-accurate or remove the realtime accumulator's own limits.
+
 **Every edit to a take goes out as that take's own event**
 (`ClientEvent::Snippet{Updated,Removed}`), and there is no other way to say one.
 Three things hang off it and none of them hangs off the lane's:

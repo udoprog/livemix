@@ -8,16 +8,16 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** let oversized disk-playback frame groups
-  progress over successive disk passes without duplicate records. Preserve
-  all-or-none delivery for groups that fit the ring; test cursor resets.
+- **channel_backend — priority 1:** separate watched-bus MIDI history from
+  port traffic, including bounded retention and bus retirement. Then remove
+  the stale gate fast-path boundary formula in a separate commit.
   Solo redesign is waiting for
   clarification: the user now wants a
   separate bus summing soloed signals, with normal internal processing retained
   and normal external playback suppressed. Path-gating implementation is paused;
   confirm mode replacement, monitor fallback and external MIDI behavior first.
   The replacement path-gating draft is parked at `db0e05db`, not merged.
-- **channel_contract — priority 2:** show both media kinds in mixed-lane
+- **channel_contract — priority 2:** show both media kinds in lane/take
   metadata and add browser coverage for bus-lane capture selection.
   Keep these as separate commits with regression coverage.
   Note undo based on actual changes and deterministic
@@ -66,10 +66,6 @@ its partial-batch handling is not complete.
 - [ ] **Separate watched-bus MIDI traffic from port traffic.** `note_bus_midi`
   shares the bounded monitor ring using `PortId::EMPTY`; a busy bus evicts port
   lines, and port-source retirement cannot address that bus identity.
-- [ ] **Prove progress for an oversized disk-playback frame group.**
-  `play_events` relies on its capacity pre-check before `EventProducer::write`.
-  Check a group larger than the ring; distinguish this from the now-fixed
-  oversized record in the mixer's playback accumulator.
 - [ ] **Remove the stale expander fast-path boundary formula.**
   `PreparedCurve::new` still adds half the knee in gate mode. It is conservative,
   not incorrect output, but duplicates a rule now resolved elsewhere.
@@ -80,6 +76,9 @@ its partial-batch handling is not complete.
   to hidden. Remove the unused half of the stored visibility model coherently.
 - [ ] **Show both media kinds in mixed-lane metadata.** Rate/Channels/Samples in
   the lane menu describe only audio.
+- [ ] **Label MIDI takes accurately in their menu.** The take menu currently
+  calls them audio and displays Float32 samples. Reuse the MIDI metadata view
+  without changing audio take details.
 - [ ] **Add browser coverage for the capture picker on a bus lane.** The existing
   picker fixture uses an input port; engine coverage is not this UI assertion.
 - [ ] **Preview take dragging in the piano pane.** The list moves the take's
