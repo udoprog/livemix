@@ -60,6 +60,9 @@ struct Config {
     /// How much of the distance to a new pitch one sample covers, or `1.0`
     /// where there is no glide to make.
     glide: f32,
+    /// Half the sample rate, which is the highest pitch it can carry. Read off
+    /// [`Ctx::rate`] on every reconfigure, so a rate change moves it.
+    nyquist: f32,
     level: f32,
 }
 
@@ -76,8 +79,30 @@ impl Default for Config {
             cutoff: dsp::Coeffs::default(),
             transpose: 0.0,
             glide: 1.0,
+            nyquist: f32::INFINITY,
             level: 0.0,
         }
+    }
+}
+
+impl Config {
+    /// **Whether the sample rate can carry a pitch, which is what decides
+    /// whether the note sounds at all.** A period shorter than two samples is
+    /// not the note anybody asked for: what comes out is whatever it folds down
+    /// to, a pitch nobody played and one that moves the wrong way as the key
+    /// goes up. Neither mistuning it down to the top playable note nor letting
+    /// it fold is honest, so it does not sound.
+    ///
+    /// **The fundamental is what this asks about, and not the harmonics a
+    /// waveform builds on top of it.** A saw just under the limit is mostly
+    /// energy above it. Keeping those in their place is what `poly_blep` is
+    /// for, and how far it gets is a separate question from this one.
+    ///
+    /// Noise is never refused. It has no pitch to put out of reach, and a
+    /// voice's `hz` means nothing while the waveform is white or pink.
+    #[inline]
+    fn carries(&self, hz: f32) -> bool {
+        !wave::is_tonal(self.waveform) || (hz > 0.0 && hz < self.nyquist)
     }
 }
 
@@ -319,6 +344,14 @@ impl Synth {
     /// one that drops its first.
     fn note_on(&mut self, note: u8, velocity: u8) {
         let target = param::note_hz(f32::from(note) + self.config.transpose);
+
+        // **Refused before it reaches the pool, and not merely muted there.** A
+        // voice that cannot be heard must not steal one that can, and it must
+        // not become the pitch the next note glides from either.
+        if !self.config.carries(target) {
+            return;
+        }
+
         let from = (self.config.glide < 1.0).then_some(self.last_hz).flatten();
 
         self.struck = self.struck.wrapping_add(1);
@@ -476,7 +509,14 @@ impl Synth {
 
                     voice.hz += (voice.target - voice.hz) * glide;
 
-                    voice.envelope(&config) * voice.velocity
+                    let gain = voice.envelope(&config) * voice.velocity;
+
+                    // **A rate the pitch has gone out of reach of mutes the
+                    // voice where it stands.** The envelope is advanced either
+                    // way, so a key let go of while muted still finishes its
+                    // release and gives its voice back, and a rate that goes up
+                    // again finds the note still there.
+                    if config.carries(voice.hz) { gain } else { 0.0 }
                 };
 
                 if gain <= 0.0 {
@@ -537,6 +577,10 @@ impl Plugin for Synth {
             cutoff: dsp::Coeffs::low_pass(rate, get(param::CUTOFF), get(param::RESONANCE)),
             transpose: (get_i64(param::OCTAVE) * 12) as f32 + get(param::DETUNE) / 100.0,
             glide: stage_step(get(param::GLIDE), rate),
+            // A rate of nothing, or of NaN, leaves every comparison against
+            // this false, which is the answer a graph carrying no samples
+            // deserves.
+            nyquist: rate * 0.5,
             level: dsp::from_db(get(param::LEVEL)),
         };
 
@@ -669,6 +713,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use api::{PluginKind, Value};
+    use dsp::descriptor::generator as wave;
     use dsp::descriptor::synth as param;
 
     use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, Stage, Synth, messages};
@@ -706,8 +751,14 @@ mod tests {
 
     /// A synthesizer configured from `overrides`, at the test rate.
     fn synth(overrides: &[(usize, f32)]) -> (Synth, Ctx) {
+        synth_at(RATE, overrides)
+    }
+
+    /// The same, at a rate the test names, which is what a Nyquist question has
+    /// to be asked at more than one of.
+    fn synth_at(rate: f32, overrides: &[(usize, f32)]) -> (Synth, Ctx) {
         let ctx = Ctx {
-            rate: RATE,
+            rate,
             frames: FRAMES,
         };
 
@@ -743,6 +794,16 @@ mod tests {
         drop(blocks);
 
         left
+    }
+
+    /// The furthest apart two runs got, which is what says two blocks are the
+    /// same one without printing a thousand samples to say it.
+    fn worst(left: &[f32], right: &[f32]) -> f32 {
+        assert_eq!(left.len(), right.len(), "two runs of different lengths");
+
+        left.iter()
+            .zip(right)
+            .fold(0.0f32, |worst, (a, b)| worst.max((a - b).abs()))
     }
 
     /// How many voices of the pool are making anything.
@@ -1061,9 +1122,13 @@ mod tests {
     /// one - and one subtraction wraps an increment below one and nothing above
     /// it. With an unbounded phase `poly_blep`'s `(t - 1) / increment` is
     /// unbounded too and its square dominates: saw, the descriptor default, was
-    /// measured at -7.9e4 after a thousand samples and still growing. Above
-    /// Nyquist the tone is meaningless either way; what it may not do is leave
-    /// the scale.
+    /// measured at -7.9e4 after a thousand samples and still growing.
+    ///
+    /// **This pitch is now refused outright**, so the peak is a flat zero and
+    /// the bound is a backstop rather than the measurement it was: no strike
+    /// reaches an increment past one any more. The `.fract()` wrap it is about
+    /// stays, and so does this, because a bound that holds for the wrong reason
+    /// still says the numbers were never left behind.
     #[test]
     fn a_voice_above_the_sample_rate_stays_bounded() {
         let (mut synth, ctx) = synth(&[(param::OCTAVE, param::MAX_OCTAVES as f32)]);
@@ -1084,6 +1149,148 @@ mod tests {
             "a voice over the sample rate ran away to {peak}, which is not a \
              signal any strip can take"
         );
+    }
+
+    /// **A note the sample rate cannot reproduce does not sound at all.** Note
+    /// 127 an octave up is 25087.7 hz, and 44.1k carries 22050 of them; what
+    /// used to come out was that note folded down to 19012 hz, which is a pitch
+    /// nobody played and one that walks *down* as the key walks up.
+    ///
+    /// The strike is refused rather than muted, so it costs no voice either.
+    #[test]
+    fn a_pitch_the_rate_cannot_carry_never_takes_a_voice() {
+        let (mut synth, ctx) = synth_at(44_100.0, &[(param::OCTAVE, 1.0)]);
+
+        let peak = block(&mut synth, &ctx, &[(0, &[0x90, 127, 100])]);
+
+        assert_eq!(peak, 0.0, "a pitch over Nyquist sounded at {peak}");
+        assert_eq!(sounding(&synth), 0, "a pitch over Nyquist took a voice");
+    }
+
+    /// **Where the limit falls moves with the sample rate.** The same note and
+    /// the same octave: silent at 44.1k and at 48k, and sounding at 96k, where
+    /// 25087.7 hz is well inside the 48000 the rate carries. A test at one rate
+    /// would prove the note silent and say nothing about why.
+    #[test]
+    fn where_a_pitch_falls_silent_moves_with_the_sample_rate() {
+        let struck = |rate: f32| {
+            let (mut synth, ctx) = synth_at(rate, &[(param::OCTAVE, 1.0)]);
+            block(&mut synth, &ctx, &[(0, &[0x90, 127, 100])])
+        };
+
+        assert_eq!(struck(44_100.0), 0.0, "25087.7 hz sounded at 44.1k");
+        assert_eq!(struck(48_000.0), 0.0, "25087.7 hz sounded at 48k");
+
+        let high = struck(96_000.0);
+
+        assert!(high > 0.0, "25087.7 hz did not sound at 96k, where it fits");
+    }
+
+    /// **A note already sounding when the rate changes is muted where it
+    /// stands, not dropped.** The key is still down and the pitch has not
+    /// changed; what changed is what the graph can carry. So the voice goes
+    /// quiet, keeps running its envelope, and sounds again if the rate comes
+    /// back - which is the same rule read at the other end, and the opposite of
+    /// a strike, which is refused outright because there is nothing to keep.
+    ///
+    /// `Slot::advance` in `chain.rs` reconfigures on any rate change before the
+    /// next `process`, so this is the sequence a real rate change produces.
+    #[test]
+    fn a_rate_change_mutes_a_held_note_and_gives_it_back() {
+        let overrides = [(param::OCTAVE, 1.0)];
+        let (mut synth, high) = synth_at(96_000.0, &overrides);
+
+        assert!(
+            block(&mut synth, &high, &[(0, &[0x90, 127, 100])]) > 0.0,
+            "the note did not sound at the rate that carries it"
+        );
+
+        let low = Ctx {
+            rate: 44_100.0,
+            frames: FRAMES,
+        };
+
+        synth.reconfigure(&settings(&overrides), &low);
+
+        // The low pass rings on for a block after the voice driving it stops,
+        // so silence is what is left once it has.
+        block(&mut synth, &low, &[]);
+
+        assert!(
+            block(&mut synth, &low, &[]) < INAUDIBLE,
+            "a held note the new rate cannot carry went on sounding"
+        );
+
+        assert_eq!(
+            sounding(&synth),
+            1,
+            "a rate change threw away a key that is still held"
+        );
+
+        synth.reconfigure(&settings(&overrides), &high);
+
+        assert!(
+            block(&mut synth, &high, &[]) > 0.0,
+            "the rate came back and the held note did not"
+        );
+    }
+
+    /// **A pitch that cannot sound must not steal one that can, and must not
+    /// leave a trace of any other kind.** One voice in the pool and a note held
+    /// on it, against the same synthesizer struck over Nyquist on top: the two
+    /// have to put out the same samples, because the second strike is one the
+    /// rate cannot make and there is nothing else it may do instead.
+    ///
+    /// Refusing the strike at the pool is what buys this. Muting it in the
+    /// render alone would have let it take the voice first, and what came out
+    /// would have been silence where the held note was.
+    #[test]
+    fn an_unplayable_pitch_steals_nothing() {
+        let overrides = [(param::OCTAVE, 1.0), (param::VOICES, 1.0)];
+        let (mut synth, ctx) = synth_at(44_100.0, &overrides);
+        let (mut alone, _) = synth_at(44_100.0, &overrides);
+
+        let held = block(&mut synth, &ctx, &[(0, &[0x90, 60, 100])]);
+        block(&mut alone, &ctx, &[(0, &[0x90, 60, 100])]);
+
+        assert!(held > 0.0, "the note that fits did not sound");
+
+        let struck = samples(&mut synth, &ctx, &[(0, &[0x90, 127, 100])]);
+        let untouched = samples(&mut alone, &ctx, &[]);
+        let drift = worst(&struck, &untouched);
+
+        assert_eq!(
+            drift, 0.0,
+            "an unplayable strike moved the held note's samples by {drift}"
+        );
+
+        assert_eq!(sounding(&synth), 1);
+        assert_eq!(
+            synth.voices[0].note, 60,
+            "an unplayable strike took the voice the held note was on"
+        );
+    }
+
+    /// **Noise has no pitch, so no rate can put it out of reach.** White at the
+    /// top of the keyboard with the octave at its limit is the same white it is
+    /// anywhere else; a Nyquist test that read `hz` without asking what the
+    /// waveform is would have silenced it.
+    #[test]
+    fn noise_is_never_refused_for_its_pitch() {
+        let (mut synth, ctx) = synth_at(
+            44_100.0,
+            &[
+                (param::WAVEFORM, wave::WHITE as f32),
+                (param::OCTAVE, param::MAX_OCTAVES as f32),
+            ],
+        );
+
+        assert!(
+            block(&mut synth, &ctx, &[(0, &[0x90, 127, 100])]) > 0.0,
+            "noise was silenced for a pitch it does not have"
+        );
+
+        assert_eq!(sounding(&synth), 1);
     }
 
     /// A reset leaves nothing sounding, which is what a plugin taken out of

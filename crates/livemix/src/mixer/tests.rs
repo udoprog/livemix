@@ -7121,6 +7121,117 @@ fn a_synthesizer_on_a_bus_turns_a_keyboard_into_audio() {
     );
 }
 
+/// The same desk at a sample rate the test names, which is what a question
+/// about Nyquist has to be asked at more than one of.
+fn synth_bus(rate: u32, overrides: &[(usize, f32)]) -> Rig {
+    let mut rig = Rig::builder()
+        .rate(rate)
+        .duration(64)
+        .midi_input()
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.attach_builtin(
+        Target::Bus(0),
+        api::PluginKind::Synth,
+        encoded_settings(api::PluginKind::Synth, overrides),
+        Vec::new(),
+    );
+
+    rig
+}
+
+/// Strike `notes` together and answer what the desk put out over eight cycles,
+/// which is long enough for an attack to finish and for a fold-down to show.
+fn synthesized(rig: &mut Rig, notes: &[u8]) -> Vec<f32> {
+    let struck: Vec<[u8; 3]> = notes.iter().map(|&note| [0x90, note, 100]).collect();
+    let events: Vec<(u32, &[u8])> = struck.iter().map(|data| (0u32, &data[..])).collect();
+
+    rig.feed_midi(0, &events);
+
+    let mut out = Vec::new();
+
+    for _ in 0..8 {
+        rig.cycle().expect("cycle");
+        out.extend_from_slice(rig.published(0, 0));
+    }
+
+    out
+}
+
+/// **A note the sample rate cannot reproduce does not sound at all, and takes
+/// nothing from the notes that can.** A whole cycle and not a helper: real MIDI
+/// bytes into the desk, samples off the port the bus is sent to.
+///
+/// Note 127 with the octave up is 25087.7 hz and 44.1k carries 22050 of them.
+/// What used to come out was that note folded down to 19012 hz - a pitch nobody
+/// played, and one that walks *down* as the key walks up. Clamping it to the
+/// top playable note was rejected for mistuning it; folding, for being audibly
+/// wrong. So it is silent.
+///
+/// The third desk is what makes the second assertion worth making: struck
+/// alongside a note that does fit, the unplayable one has to leave that note's
+/// samples exactly as they were. Anything else - a stolen voice, a changed
+/// strike order - would show up here as a difference.
+#[test]
+fn a_pitch_the_rate_cannot_carry_leaves_the_desk_silent() {
+    let octave_up = &[(dsp::synth::OCTAVE, 1.0)];
+
+    let unplayable = synthesized(&mut synth_bus(44_100, octave_up), &[127]);
+    let playable = synthesized(&mut synth_bus(44_100, octave_up), &[100]);
+    let both = synthesized(&mut synth_bus(44_100, octave_up), &[100, 127]);
+
+    assert_eq!(
+        peak(&unplayable),
+        0.0,
+        "25087.7 hz sounded at 44.1k, where the rate carries 22050"
+    );
+
+    assert!(
+        peak(&playable) > 0.0,
+        "5274 hz did not sound at 44.1k, so the desk proves nothing about the other"
+    );
+
+    assert_eq!(both.len(), playable.len(), "two desks of different lengths");
+
+    let drift = both
+        .iter()
+        .zip(&playable)
+        .fold(0.0f32, |worst, (a, b)| worst.max((a - b).abs()));
+
+    assert_eq!(
+        drift, 0.0,
+        "an unplayable note moved its neighbour's samples by {drift}"
+    );
+}
+
+/// **Where the limit falls moves with the sample rate.** The same desk, the
+/// same note, the same octave: silent at 44.1k and at 48k, sounding at 96k
+/// where 25087.7 hz sits well inside the 48000 that rate carries.
+///
+/// That is the point of the item and not an aside. A test at one rate would
+/// show the note silent and say nothing about why, and would pass just as well
+/// against a synthesizer that had simply stopped answering note 127.
+#[test]
+fn where_a_synthesized_pitch_falls_silent_moves_with_the_sample_rate() {
+    let octave_up = &[(dsp::synth::OCTAVE, 1.0)];
+
+    let at = |rate| peak(&synthesized(&mut synth_bus(rate, octave_up), &[127]));
+
+    assert_eq!(at(44_100), 0.0, "25087.7 hz sounded at 44.1k");
+    assert_eq!(at(48_000), 0.0, "25087.7 hz sounded at 48k");
+
+    let high = at(96_000);
+
+    assert!(
+        high > 0.0,
+        "25087.7 hz did not sound at 96k, where the rate carries 48000"
+    );
+}
+
 /// **A synthesizer hears the bus through the endpoint it declares, and through
 /// nothing else.** The same desk and the same note twice, with one difference:
 /// the notes input joined to the chain, and then taken off it. Joined it sounds;
