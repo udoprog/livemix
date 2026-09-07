@@ -92,10 +92,15 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 
   What is left is deciding each one's fate, which is work rather than triage,
   and the browser failures, which are otherwise still unattributed. They are
-  stable: a full run measured 387/14, and `--last-session` re-ran the fourteen
-  and left the same thirteen, so `tracks::a_lane_draws_a_take_of_each_kind` is a
-  startup flake under build load ("nothing has claimed the page yet") rather
-  than a fourteenth defect. The twelve remaining are
+  stable, and measured twice that way: a full run measured 387/14 and
+  `--last-session` left thirteen; a later one measured 389/13 and
+  `--last-session` left twelve. **Two browser tests fail only under build
+  load** and pass when re-run alone -
+  `tracks::a_lane_draws_a_take_of_each_kind` ("nothing has claimed the page
+  yet") and `tracks::the_roll_stands_in_the_same_column_as_the_timeline`. Both
+  surfaced while a worker was compiling on the same cores, so run the suite
+  with nothing else building, and always re-run with `--last-session` before
+  believing a new name. The twelve remaining are
   `buses::a_bus_of_notes_keeps_the_controls_it_cannot_use`,
   `dynamics::a_narrow_plugin_keeps_its_controls_inside_the_panel`,
   `faders::input_trim_fills_from_unity_without_changing_unipolar_settings`,
