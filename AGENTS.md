@@ -3166,11 +3166,29 @@ their sum.
 A synthesizer in a bus chain reads its event merge and adds samples to its audio
 sum. The event and audio passes stay separate.
 
-Input and output channels can now hold audio and MIDI together, but their
-chains still receive no MIDI messages. This channel-routing change does not
-add note-driven processing to port chains: route notes to a bus containing the
-synthesizer to produce audio. A port's audio width merely makes an audio chain
-available; it does not supply that chain with notes.
+**An input channel's own MIDI endpoint feeds its chain.** So a synthesizer
+standing on a MIDI-enabled channel that has an audio width sounds there, and the
+channel is a source of its own: it carries audio, meters and fades with nothing
+routed into it, exactly as a generator does. `read_inputs` splits the port's
+channels at the audio prefix - the prefix is the block the chain works, and the
+endpoint behind it is the `Messages` handed to it. The events are in place
+already, because the same pass captures and plays them before any chain runs.
+
+This reverses the 2026-09-06 reading that a port's audio width "merely makes an
+audio chain available" and that notes had to go to a bus to be heard. The user
+reported a synth on a channel producing nothing as a bug on 2026-09-07; routing
+to a bus is now one way to do it rather than the only one.
+
+**The two ends are not symmetric.** An input port asks
+`Inserts::produces_audio` with whether it has a MIDI endpoint at all, linked or
+not, because a strike, a lane or the virtual instrument arrives on that
+endpoint - so the carry is honest before anything is patched in. An output port
+asks with `false` and its chain is still handed no messages: its event endpoint
+is a *destination*, filled after the chain has run, so a synth there would be
+rendering the cycle before. An audio width of `None` is the case that stays
+silent at both ends, whatever its MIDI endpoint carries, because there is no
+audio chain there to sound. `a_synth_carries_an_unrouted_midi_channel` pins all
+three.
 
 **The event pass runs before the audio pass, and that ordering is load-bearing.**
 `BusData::merge` is split in two. `merge_sources` settles this cycle's merge

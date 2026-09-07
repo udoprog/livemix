@@ -867,10 +867,11 @@ impl Inserts {
     /// channel with nothing routed into it still carry audio. See
     /// [`Chain::produces_audio`].
     ///
-    /// **`notes` is a fact about the host and never about the chain.** A port
-    /// is handed no messages at all - see `Messages` - so a port asks this with
-    /// `false` however its own channels are negotiated, and a synthesizer
-    /// standing in a port's chain is honestly no source.
+    /// **`notes` is a fact about the host and never about the chain.** A bus
+    /// asks with what its merge carries; an input port asks with whether it has
+    /// a MIDI endpoint, because that endpoint is what hands its chain messages.
+    /// An output port asks with `false`: its event endpoint is a destination
+    /// filled after the chain has run.
     #[inline]
     pub(crate) fn produces_audio(&self, notes: bool) -> bool {
         self.pre.produces_audio(notes) || self.post.produces_audio(notes)

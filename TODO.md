@@ -15,14 +15,6 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority: reported signal-path bugs
 
-- [ ] **Enable generated audio on an unrouted MIDI-enabled channel.**
-  **channel_surface, dispatched 2026-09-07 on `codex/unrouted-generated-audio`:**
-  adding a synthesizer or audio generator must make the channel carry audio when
-  its configured audio width permits it, even without input-device routes. Check
-  actual processing, carries, fader and audio meters; distinguish audio None from
-  an unrouted mono/stereo channel. `codex/unrouted-instrument`,
-  `codex/internal-virtual-engine` and `codex/virtual-instrument-scheduling` hold
-  neighbouring attempts worth reading before editing.
 - [ ] **Expose routable MIDI inputs on synthesizer plugins.**
   **channel_contract, dispatched 2026-09-07 on `codex/synth-midi-inputs`:** a
   synth's MIDI input must appear as a MIDI endpoint in plugin routing, analogous
@@ -31,11 +23,15 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
   `codex/notes-only-plugin-picker` and `codex/dormant-midi-rule-label` hold
   neighbouring attempts worth reading before editing.
 - [ ] **Deliver MIDI track playback to a pre-fader channel tap.**
-  **channel_backend, queued behind the two-worker cap:** reproduce the reported
-  MIDI-enabled channel setup from a consistent copy of the production database at
-  `~/.config/livemix/livemix.db`, which is present. Never edit the original.
-  Trace playback through the selected tap into the channel and synth, with
-  processing regressions and browser coverage where practical.
+  **channel_backend, queued behind the two-worker cap. Re-scoped 2026-09-07:**
+  the delivery half has landed - `Processor::read_inputs` now hands a port's own
+  MIDI endpoint to its chain, so a synth on the channel sounds from whatever
+  reaches that endpoint. What remains is getting track playback onto it through
+  the *selected* tap: reproduce the reported MIDI-enabled channel setup from a
+  consistent copy of the production database at `~/.config/livemix/livemix.db`,
+  which is present. Never edit the original. Trace playback through the selected
+  tap into the channel and synth, with processing regressions and browser
+  coverage where practical.
 
 ## Checkpoints awaiting lead merge
 
@@ -74,6 +70,13 @@ its head was already an ancestor of `main`.
 - [ ] **Finish the pitch/voice source-review findings.** The low-note
   period-search coverage at 96/192 kHz sits on `codex/pitch-voice-transition-fixes`
   above and is unmerged. Do not choose the separate high-pitch policy.
+- [ ] **Gate an idle port chain the way a bus tail is gated.** A port carrying a
+  synthesizer or a generator is `active` in `Processor::read_inputs` every cycle
+  forever, so its chain is walked with no notes down and nothing decaying.
+  `BusData::tail` gates the bus side; the port side has no equivalent. This was
+  already true of generators and became common on 2026-09-07 when a MIDI-enabled
+  channel's own endpoint started feeding its chain. Measure the per-channel cost
+  before deciding whether a gate is worth its risk of clipping a tail.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.

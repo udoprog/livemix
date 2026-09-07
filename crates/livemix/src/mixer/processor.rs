@@ -708,9 +708,11 @@ impl Processor {
             let played =
                 !delivered && (playbacks.plays_into(track) || playbacks.plays_events_into(track));
 
+            let notes = channels.iter().any(|c| carries_events(c.format));
+
             *active = delivered
                 || played
-                || (super::audio_channels(channels) != 0 && inserts.produces_audio(false));
+                || (super::audio_channels(channels) != 0 && inserts.produces_audio(notes));
 
             if !*active {
                 continue;
@@ -776,13 +778,25 @@ impl Processor {
             let host = ChainHost::Port { id: *id };
             let track = TrackTarget::Port { id: *id };
             let count = super::audio_channels(channels);
-            let Some(channels) = channels.get_mut(..count) else {
+
+            if count > channels.len() {
                 continue;
-            };
+            }
+
+            // The audio prefix is the block the chain works; the MIDI endpoint
+            // sits behind it and is what a synthesizer in this chain plays. The
+            // split keeps both reachable at once.
+            let (channels, suffix) = channels.split_at_mut(count);
+            let suffix: &[PortChannel] = suffix;
 
             if channels.is_empty() {
                 continue;
             }
+
+            let notes = match suffix.iter().find(|c| carries_events(c.format)) {
+                Some(c) => Messages::new(&c.events),
+                None => Messages::default(),
+            };
 
             if inserts.pre.is_active() {
                 dry.begin_overwrite(count, duration);
@@ -798,16 +812,9 @@ impl Processor {
                 *dry_ready = true;
 
                 let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
-                inserts.pre.process(
-                    host,
-                    &mut blocks,
-                    Messages::default(),
-                    keys,
-                    taps,
-                    &ctx,
-                    bypass,
-                    spectrum,
-                );
+                inserts
+                    .pre
+                    .process(host, &mut blocks, notes, keys, taps, &ctx, bypass, spectrum);
             }
 
             captures.capture_channels(track, channels, duration, Insertion::PreFaderEffects);
@@ -857,7 +864,7 @@ impl Processor {
                     inserts.post.process(
                         host,
                         &mut post.blocks(),
-                        Messages::default(),
+                        notes,
                         keys,
                         taps,
                         &ctx,

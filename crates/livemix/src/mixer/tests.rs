@@ -8032,3 +8032,96 @@ fn a_tail_is_not_re_armed_while_it_is_running() {
         "a pass over an idle bus wound its tail back up"
     );
 }
+
+/// **A synthesizer makes a MIDI-enabled channel a source of its own.** A
+/// channel with an audio width has an audio chain, and its own MIDI endpoint is
+/// what hands that chain notes - so a synth standing in it carries audio, and
+/// sounds, with nothing routed in. An audio width of `None` is the other case
+/// and stays silent: there is no chain there to sound.
+#[test]
+fn a_synth_carries_an_unrouted_midi_channel() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .builtin(Target::Input(0), Insertion::PreFader, PluginKind::Synth)
+        .build();
+
+    rig.connected(0, false, false);
+
+    assert!(
+        rig.mixer.inputs[0].carries.audio,
+        "a synth on an unrouted MIDI-enabled channel did not carry audio"
+    );
+
+    assert!(
+        rig.mixer.buses[0].carries.audio,
+        "the bus that channel feeds was not told it carries audio"
+    );
+
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+
+    for _ in 0..8 {
+        rig.cycle().expect("sounding cycle");
+    }
+
+    let loud = peak(rig.published(0, 0));
+
+    assert!(loud > 0.0, "the channel's own synth put out no samples");
+
+    assert!(
+        rig.meter(Target::Input(0)).peak() > 0.0,
+        "the channel's meter read silence while its synth was sounding"
+    );
+
+    rig.set_gain(Target::Input(0), 0.25);
+    settle(&mut rig);
+    let faded = peak(rig.published(0, 0));
+
+    assert!(
+        faded < loud,
+        "the channel's fader did not ride the audio its own chain generated"
+    );
+
+    rig.set_gain(Target::Input(0), 1.0);
+    settle(&mut rig);
+
+    assert!(
+        peak(rig.published(0, 0)) > faded,
+        "bringing the fader back up did not bring the synth back"
+    );
+
+    let mut none = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .builtin(Target::Input(0), Insertion::PreFader, PluginKind::Synth)
+        .build();
+
+    none.connected(0, false, false);
+
+    assert!(
+        !none.mixer.inputs[0].carries.audio,
+        "a channel with no audio width claimed to carry a synth's audio"
+    );
+
+    none.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+
+    for _ in 0..8 {
+        none.cycle().expect("width-none cycle");
+    }
+
+    assert_eq!(
+        peak(none.published(0, 0)),
+        0.0,
+        "a channel with no audio width sounded a synth anyway"
+    );
+}

@@ -62,13 +62,18 @@ impl InputPort {
         self.channels.iter().any(|c| !carries_events(c.format))
     }
 
-    /// Connections and generators are sources; a configured endpoint alone is not.
+    /// Connections and generators are sources; a configured endpoint alone is
+    /// not. A note-driven plugin counts as one wherever this port has a MIDI
+    /// endpoint to bring it notes, linked or not, because the endpoint is what
+    /// a strike, a lane or the virtual instrument arrives on.
     #[inline]
     pub(crate) fn read_carries(&self) -> Carries {
+        let notes = self.carries_events();
+
         Carries {
             audio: self.carries_audio()
-                && (self.connected.audio || self.inserts.produces_audio(false)),
-            events: self.carries_events() && self.connected.events,
+                && (self.connected.audio || self.inserts.produces_audio(notes)),
+            events: notes && self.connected.events,
         }
     }
 
