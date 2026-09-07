@@ -530,9 +530,17 @@ impl Raw {
             | ConfigField::TextColor
             | ConfigField::Desktop
             | ConfigField::Device
-            | ConfigField::MidiEnabled => {
+            | ConfigField::MidiEnabled
+            | ConfigField::Width
+            | ConfigField::StripLayout
+            | ConfigField::Controller => {
                 if let Some(value) = value {
                     self.global.set_port_config(id, key, value);
+                }
+            }
+            ConfigField::Ord => {
+                if let Some(order) = value.and_then(|v| v.as_i64()) {
+                    self.global.set_port_order(id, order);
                 }
             }
             ConfigField::Kind => {
@@ -613,9 +621,16 @@ impl Raw {
             | ConfigField::Color
             | ConfigField::TextColor
             | ConfigField::Desktop
-            | ConfigField::MidiEnabled => {
+            | ConfigField::MidiEnabled
+            | ConfigField::Width
+            | ConfigField::StripLayout => {
                 if let Some(value) = value {
                     self.global.set_bus_config(id, key, value);
+                }
+            }
+            ConfigField::Ord => {
+                if let Some(order) = value.and_then(|v| v.as_i64()) {
+                    self.global.set_bus_order(id, order);
                 }
             }
             ConfigField::Kind => {

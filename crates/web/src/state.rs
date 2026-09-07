@@ -126,6 +126,29 @@ fn strip_layout(value: &api::Value) -> Option<Option<StripLayoutConfig>> {
     Some(StripLayoutConfig::decode(value))
 }
 
+/// The controllers a stored row names, dropping any id this build cannot read
+/// rather than leaving the port with half of them. The desk writes the row as
+/// the ids' own text so it stays readable.
+fn read_controllers(value: &api::Value) -> Vec<api::ControllerId> {
+    let Some(ids) = value.decode::<Vec<String>>() else {
+        return Vec::new();
+    };
+
+    ids.iter().filter_map(|id| id.parse().ok()).collect()
+}
+
+/// How far a strip standing at `from` in its own run has to move to land where
+/// a stored `ord` puts it. A row naming somewhere the run does not reach moves
+/// it as far that way as there is room for, which is where a drag would have
+/// left it.
+fn order_delta(from: usize, order: i64) -> i32 {
+    let from = i64::try_from(from).unwrap_or(i64::MAX);
+
+    order
+        .saturating_sub(from)
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 fn set<T>(field: &mut T, value: Option<T>) -> bool
 where
     T: PartialEq,
@@ -607,6 +630,7 @@ impl Port {
             ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.as_bool()),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
+            ConfigField::Controller => set(&mut self.controllers, Some(read_controllers(value))),
             _ => false,
         }
     }
@@ -4360,6 +4384,46 @@ impl Global {
         );
     }
 
+    /// **Put a port where a stored `ord` says**, which is a place in its own
+    /// group rather than the distance [`Self::reorder_port`] takes. Everything
+    /// the move steps over is renumbered, exactly as a drag would.
+    pub(crate) fn set_port_order(&self, port_id: PortId, order: i64) {
+        let owned = crate::components::controllers::owned_ports(self);
+        let ports = self.ports().borrow();
+
+        let Some(direction) = ports.get(&port_id).map(|port| port.direction) else {
+            return;
+        };
+
+        let from = ports
+            .values()
+            .filter(|port| port.direction == direction && !owned.contains(&port.id))
+            .position(|port| port.id == port_id);
+
+        drop(ports);
+
+        let Some(from) = from else {
+            return;
+        };
+
+        self.reorder_port(direction, port_id, order_delta(from, order));
+    }
+
+    /// The same for a bus, which is ordered against every other bus.
+    pub(crate) fn set_bus_order(&self, bus_id: BusId, order: i64) {
+        let from = self
+            .buses()
+            .borrow()
+            .values()
+            .position(|bus| bus.id == bus_id);
+
+        let Some(from) = from else {
+            return;
+        };
+
+        self.reorder_bus(bus_id, order_delta(from, order));
+    }
+
     /// Move a bus by a signed number of places.
     #[inline]
     pub(crate) fn reorder_bus(&self, bus_id: BusId, delta: i32) {
@@ -5329,9 +5393,12 @@ impl PartialEq<Global> for Global {
 
 #[cfg(test)]
 mod tests {
-    use api::{Channel, DcaId, Direction, Insertion, Kind, Polarity, PortId, Signal, Style};
+    use api::{
+        BusId, Channel, ConfigField, ControllerId, DcaId, Direction, Insertion, Kind, Polarity,
+        PortId, Signal, Style,
+    };
 
-    use super::{Dca, Entry, Fader, Global, HashMap, Peaks, Port};
+    use super::{Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port};
     use crate::error::ErrorSink;
 
     /// **A summary only ever grows where the audio it holds leaves off.**
@@ -5529,5 +5596,188 @@ mod tests {
 
         assert_eq!(first.fader.gain, 0.25, "the fader did not move");
         assert!(first.fader.mute, "and neither did its mute");
+    }
+
+    /// A port on one side of the desk, standing at a place in that side's run.
+    fn placed_port(global: &Global, id: PortId, direction: Direction, order: u32) {
+        port(global, id, false);
+
+        let mut ports = global.ports().borrow_mut();
+
+        if let Some(port) = ports.get_mut(&id) {
+            port.direction = direction;
+            port.order = order;
+        }
+
+        ports.sort();
+    }
+
+    /// A bus standing at a place in the one run every bus is ordered within.
+    fn placed_bus(global: &Global, id: BusId, order: u32) {
+        let mut buses = global.buses().borrow_mut();
+
+        if let Entry::Vacant(vacant) = buses.entry(id) {
+            vacant.insert(Bus {
+                id,
+                order,
+                name: String::new(),
+                style: Style::default(),
+                kind: Kind::Stereo,
+                midi_enabled: false,
+                carries: api::Carries::of(Signal::Audio),
+                analyze: false,
+                meter: Insertion::default(),
+                balance: 0.0,
+                fader: Fader::default(),
+                record: false,
+                desktop: false,
+                width: api::STRIP_UNITS,
+                layout: None,
+                inputs: HashMap::new(),
+                outputs: HashMap::new(),
+            });
+        }
+
+        buses.sort();
+    }
+
+    /// Where one port stands now.
+    fn port_order(global: &Global, id: PortId) -> u32 {
+        global.ports().borrow().get(&id).unwrap().order
+    }
+
+    /// The same for a bus.
+    fn bus_order(global: &Global, id: BusId) -> u32 {
+        global.buses().borrow().get(&id).unwrap().order
+    }
+
+    /// **A stored `ord` names a place, and everything stepped over is
+    /// renumbered.** The desk only moves a strip by a distance, so a raw row
+    /// giving an order has to be read as one and sent as the other — and the
+    /// run it counts within is one side of the graph, so the other side does
+    /// not move.
+    #[test]
+    fn a_stored_ord_puts_a_port_where_it_names() {
+        let global = global();
+
+        for (order, id) in [1u64, 2, 3].into_iter().enumerate() {
+            placed_port(&global, PortId::new(id), Direction::Input, order as u32);
+        }
+
+        placed_port(&global, PortId::new(4), Direction::Output, 0);
+
+        global.set_port_order(PortId::new(1), 2);
+
+        assert_eq!(port_order(&global, PortId::new(1)), 2);
+        assert_eq!(port_order(&global, PortId::new(2)), 0);
+        assert_eq!(port_order(&global, PortId::new(3)), 1);
+        assert_eq!(
+            port_order(&global, PortId::new(4)),
+            0,
+            "the other side of the graph is a run of its own"
+        );
+
+        global.set_port_order(PortId::new(1), 99);
+        assert_eq!(port_order(&global, PortId::new(1)), 2, "as far as it goes");
+
+        global.set_port_order(PortId::new(1), -4);
+        assert_eq!(port_order(&global, PortId::new(1)), 0, "and back again");
+    }
+
+    /// **A controller's port is not a place the order counts.** The mixer
+    /// leaves those out of the run it draws, so a strip's own stored order is
+    /// not where it stands in that run — and a row read as though it were
+    /// lands the strip somewhere other than where it says.
+    #[test]
+    fn a_stored_ord_counts_past_a_controllers_port() {
+        let global = global();
+
+        for (order, id) in [1u64, 2, 3].into_iter().enumerate() {
+            placed_port(&global, PortId::new(id), Direction::Input, order as u32);
+        }
+
+        {
+            let mut ports = global.ports().borrow_mut();
+            let owned = ports.get_mut(&PortId::new(1)).unwrap();
+            owned.controllers = vec![ControllerId::new(1)];
+        }
+
+        global.set_port_order(PortId::new(2), 1);
+
+        assert_eq!(port_order(&global, PortId::new(2)), 1);
+        assert_eq!(port_order(&global, PortId::new(3)), 0);
+        assert_eq!(
+            port_order(&global, PortId::new(1)),
+            0,
+            "a port the run leaves out is left where it stands"
+        );
+    }
+
+    /// A bus is ordered against every other bus, and reads its stored `ord`
+    /// the same way a port does.
+    #[test]
+    fn a_stored_ord_puts_a_bus_where_it_names() {
+        let global = global();
+
+        for (order, id) in [1u64, 2, 3].into_iter().enumerate() {
+            placed_bus(&global, BusId::new(id), order as u32);
+        }
+
+        global.set_bus_order(BusId::new(3), 0);
+
+        assert_eq!(bus_order(&global, BusId::new(3)), 0);
+        assert_eq!(bus_order(&global, BusId::new(1)), 1);
+        assert_eq!(bus_order(&global, BusId::new(2)), 2);
+    }
+
+    /// **Every keyed row a raw window offers on a port lands in this model
+    /// too.** The window writes through the same mutator the config dialog
+    /// does, so a field the desk stores and this side ignores is a strip that
+    /// disagrees with its own stored row until the page is thrown away.
+    #[test]
+    fn a_ports_keyed_rows_land_where_the_strip_reads_them() {
+        let global = global();
+        let id = PortId::new(1);
+        port(&global, id, false);
+
+        let mut ports = global.ports().borrow_mut();
+        let port = ports.get_mut(&id).unwrap();
+
+        let width = api::Value::i64(4);
+        assert!(port.set_config(ConfigField::Width.key(), &width));
+        assert_eq!(port.width, 4);
+
+        let controller = ControllerId::new(0x1f);
+        let named = api::value_of(&vec![controller.to_string()]).unwrap();
+
+        assert!(port.set_config(ConfigField::Controller.key(), &named));
+        assert_eq!(port.controllers, vec![controller]);
+
+        assert!(
+            !port.set_config(ConfigField::Controller.key(), &named),
+            "the same row again says nothing new"
+        );
+
+        let unreadable = api::Value::i64(0);
+        assert!(port.set_config(ConfigField::Controller.key(), &unreadable));
+        assert!(
+            port.controllers.is_empty(),
+            "a row this build cannot read leaves no controllers rather than half of them"
+        );
+    }
+
+    /// The same for a bus, which keeps its width and its layout the way a port
+    /// does and has no controller to keep.
+    #[test]
+    fn a_buses_keyed_rows_land_where_the_strip_reads_them() {
+        let global = global();
+        let id = BusId::new(1);
+        placed_bus(&global, id, 0);
+
+        let mut buses = global.buses().borrow_mut();
+        let bus = buses.get_mut(&id).unwrap();
+
+        assert!(bus.set_config(ConfigField::Width.key(), &api::Value::i64(4)));
+        assert_eq!(bus.width, 4);
     }
 }

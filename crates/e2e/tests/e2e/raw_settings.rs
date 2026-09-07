@@ -400,21 +400,38 @@ const BUS_MIDI_METER: &str = "strip[data-target-type='bus'] .meter.midi";
 const PORT_WINDOW: &str = "raw:port:";
 const BUS_WINDOW: &str = "raw:bus:";
 
-/// One part of the `midi-enabled` row inside the raw window aimed at `window`.
-fn midi_row(window: &str, part: &str) -> String {
+/// One part of the row keyed `key` inside the raw window aimed at `window`.
+fn raw_row(window: &str, key: &str, part: &str) -> String {
     format!(
         "//*[@data-window[starts-with(., '{window}')]]\
-         //div[@class='entity-row'][.//*[@data-test='raw-key'][text()='{MIDI_KEY}']]\
+         //div[@class='entity-row'][.//*[@data-test='raw-key'][text()='{key}']]\
          //*[@data-test='{part}']"
     )
 }
 
-/// Open one strip's stored row from its own menu.
-async fn open_strip_raw(driver: &TestDriver, menu: &str, window: &str) -> Result<()> {
-    driver.strip_menu(menu, 0, STRIP_RAW).await?;
+/// The same for the row every strip keeps its MIDI flag in.
+fn midi_row(window: &str, part: &str) -> String {
+    raw_row(window, MIDI_KEY, part)
+}
+
+/// Open one strip's stored rows from its own menu, waiting for the row keyed
+/// `key` to be listed in the window they open in.
+async fn open_strip_row(
+    driver: &TestDriver,
+    menu: &str,
+    index: usize,
+    window: &str,
+    key: &str,
+) -> Result<()> {
+    driver.strip_menu(menu, index, STRIP_RAW).await?;
     driver
-        .wait_count(By::XPath(&midi_row(window, "raw-value")), 1)
+        .wait_count(By::XPath(&raw_row(window, key, "raw-value")), 1)
         .await
+}
+
+/// Open the first strip's stored rows, which is where the MIDI flag is read.
+async fn open_strip_raw(driver: &TestDriver, menu: &str, window: &str) -> Result<()> {
+    open_strip_row(driver, menu, 0, window, MIDI_KEY).await
 }
 
 /// Shut the raw window aimed at `window`, so the next strip's menu is not
@@ -509,6 +526,264 @@ pub async fn the_midi_flag_is_stored_from_a_port_row_and_from_a_bus_row(
 
     ensure!(read_midi_flag(driver, PORT_STRIP_MENU, PORT_WINDOW).await? == "1");
     ensure!(read_midi_flag(driver, BUS_STRIP_MENU, BUS_WINDOW).await? == "1");
+
+    Ok(())
+}
+
+/// The stored keys a strip keeps its width, its place and its arrangement in.
+const WIDTH_KEY: &str = "width";
+const ORD_KEY: &str = "ord";
+const LAYOUT_KEY: &str = "strip-layout";
+
+/// The name band of every port strip and of every bus strip, in the order the
+/// mixer draws them — which is the order the stored `ord` decides.
+const PORT_STRIP_NAMES: &str = "strip[data-target-type='port'] > channel > span";
+const BUS_STRIP_NAMES: &str = "strip[data-target-type='bus'] > channel > span";
+
+/// The mute of every port strip, which the arrangement written below leaves off
+/// one of them.
+const PORT_STRIP_MUTES: &str = "strip[data-target-type='port'] [data-control$='/mute']";
+
+/// The edit lock, the press behind it that makes a bus, and every bus strip. A
+/// second bus is what gives the first one somewhere to be moved to.
+const MIX_EDIT: &str = "[data-test='mix-edit']";
+const ADD_BUS: &str = "[data-test='add-bus']";
+const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+
+/// The strip's own arrangement editor, reached from its menu, the press in it
+/// that gives the strip a row of its own — which is the whole of what puts a
+/// `strip-layout` row on the strip at all — and the way back out.
+const STRIP_CONFIG: &str = "config";
+const LAYOUT_EDITOR: &str = "[data-test='config-layout']";
+const LAYOUT_CLOSE: &str =
+    "//*[@data-window][.//*[@data-test='config-layout']]//*[@data-test='window-close']";
+
+/// An arrangement of one row holding one part, written the way the strip itself
+/// writes one. Unlike anything the editor leaves behind, so the strip obeying it
+/// proves the write.
+const ONE_ROW: &str = "{\"version\":1,\"rows\":[{\"cells\":[\"fader\"]}]}";
+
+/// Replace what a field holds, however long what is in it already is: the
+/// arrangement above stands in a field holding a whole document.
+fn rewrite(text: &str) -> String {
+    format!("\u{e010}{}{text}", "\u{e003}".repeat(400))
+}
+
+/// Put `payload` in one strip's row keyed `key` and store it, leaving the
+/// window shut behind it.
+async fn store_row(
+    driver: &TestDriver,
+    menu: &str,
+    index: usize,
+    window: &str,
+    key: &str,
+    payload: &str,
+) -> Result<()> {
+    open_strip_row(driver, menu, index, window, key).await?;
+
+    driver
+        .find_one_by_xpath(&raw_row(window, key, "raw-value"))
+        .await?
+        .send_keys(&rewrite(payload))
+        .await?;
+
+    driver.wait_count(INVALID, 0).await?;
+
+    driver
+        .find_one_by_xpath(&raw_row(window, key, "raw-save"))
+        .await?
+        .click()
+        .await?;
+
+    close_raw(driver, window).await
+}
+
+/// What one strip's row keyed `key` reads as, asked for again from the server.
+async fn read_row(
+    driver: &TestDriver,
+    menu: &str,
+    index: usize,
+    window: &str,
+    key: &str,
+) -> Result<String> {
+    open_strip_row(driver, menu, index, window, key).await?;
+
+    let value = raw_row(window, key, "raw-value");
+    let mut reading = String::new();
+
+    driver
+        .wait_until(format!("the stored {key} to be listed"), async || {
+            reading = driver.find_one_by_xpath(&value).await?.value().await?;
+            Ok(!reading.is_empty())
+        })
+        .await?;
+
+    close_raw(driver, window).await?;
+    Ok(reading)
+}
+
+/// Wait until the strips matching `selector` are named in `expected` order.
+async fn wait_order(driver: &TestDriver, selector: &str, expected: &[String]) -> Result<()> {
+    let seen = std::cell::RefCell::new(Vec::new());
+
+    let result = driver
+        .wait_until(format!("{selector} to read {expected:?}"), async || {
+            let names = driver.find_all_texts(selector).await?;
+            let matched = names == expected;
+            *seen.borrow_mut() = names;
+            Ok(matched)
+        })
+        .await;
+
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => Err(error.context(format!("last read {:?}", seen.into_inner()))),
+    }
+}
+
+/// The names of the strips matching `selector`, once `least` of them have
+/// arrived under a name each. A strip whose name has not landed yet is drawn
+/// under an empty band, and a run read then is not the run.
+async fn named(driver: &TestDriver, selector: &str, least: usize) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+
+    driver
+        .wait_until(format!("{least} of {selector} to be named"), async || {
+            names = driver.find_all_texts(selector).await?;
+            Ok(names.len() >= least && names.iter().all(|name| !name.is_empty()))
+        })
+        .await?;
+
+    Ok(names)
+}
+
+/// The same run with the strip standing at `from` carried to `to`.
+fn carried(names: &[String], from: usize, to: usize) -> Vec<String> {
+    let mut names = names.to_vec();
+    let moved = names.remove(from);
+    names.insert(to, moved);
+    names
+}
+
+/// **A strip's width and its place on the desk are written from its stored
+/// rows, on a bus exactly as on a port.** Both are listed in either window, so
+/// a window drawing them and refusing the write draws a row that is not one.
+///
+/// A width is a keyed setting like any other and goes the way the name and the
+/// colours go. A place is not: the desk moves a strip by a distance and
+/// renumbers everything the move steps over, so a row naming an order has to
+/// become that move, and the neighbours have to end up where a drag would have
+/// left them. That is why the whole run is read back rather than the one strip.
+///
+/// What was stored is then read back from the server rather than from the page
+/// that wrote it, by throwing the page away and asking again.
+#[tracing::instrument(skip_all)]
+pub async fn the_width_and_place_of_a_strip_are_stored_from_a_port_row_and_from_a_bus_row(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.find_one_by(ADD_BUS).await?.click().await?;
+    driver.wait_count(BUS_STRIPS, 2).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+
+    let ports = named(driver, PORT_STRIP_NAMES, 4).await?;
+    let buses = named(driver, BUS_STRIP_NAMES, 2).await?;
+
+    ensure!(
+        buses.len() == 2,
+        "the second bus to be the last of them: {buses:?}"
+    );
+
+    store_row(driver, PORT_STRIP_MENU, 0, PORT_WINDOW, WIDTH_KEY, "4").await?;
+
+    driver
+        .wait_count("strip[data-target-type='port'][data-units='4']", 1)
+        .await?;
+
+    store_row(driver, PORT_STRIP_MENU, 0, PORT_WINDOW, ORD_KEY, "2").await?;
+
+    let ports = carried(&ports, 0, 2);
+    wait_order(driver, PORT_STRIP_NAMES, &ports).await?;
+
+    store_row(driver, BUS_STRIP_MENU, 1, BUS_WINDOW, WIDTH_KEY, "3").await?;
+
+    driver
+        .wait_count("strip[data-target-type='bus'][data-units='3']", 1)
+        .await?;
+
+    store_row(driver, BUS_STRIP_MENU, 1, BUS_WINDOW, ORD_KEY, "0").await?;
+
+    let buses = carried(&buses, 1, 0);
+    wait_order(driver, BUS_STRIP_NAMES, &buses).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    wait_order(driver, PORT_STRIP_NAMES, &ports).await?;
+    wait_order(driver, BUS_STRIP_NAMES, &buses).await?;
+
+    driver
+        .wait_count("strip[data-target-type='port'][data-units='4']", 1)
+        .await?;
+    driver
+        .wait_count("strip[data-target-type='bus'][data-units='3']", 1)
+        .await?;
+
+    ensure!(read_row(driver, PORT_STRIP_MENU, 2, PORT_WINDOW, WIDTH_KEY).await? == "4");
+    ensure!(read_row(driver, PORT_STRIP_MENU, 2, PORT_WINDOW, ORD_KEY).await? == "2");
+    ensure!(read_row(driver, BUS_STRIP_MENU, 0, BUS_WINDOW, WIDTH_KEY).await? == "3");
+    ensure!(read_row(driver, BUS_STRIP_MENU, 0, BUS_WINDOW, ORD_KEY).await? == "0");
+
+    Ok(())
+}
+
+/// **A strip's arrangement is written from its stored row.** The row is only
+/// there once the strip says an arrangement of its own, so one is said from the
+/// editor first and then written over from the stored row, which is the door
+/// this is about.
+///
+/// What is written holds one row and one part, so the strip stops drawing
+/// everything else it was drawing. That is what somebody writing the row is
+/// after, so it is asserted rather than assumed, and read back from the server
+/// after the page that wrote it is thrown away.
+#[tracing::instrument(skip_all)]
+pub async fn the_arrangement_of_a_strip_is_stored_from_its_own_row(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let mutes = driver.find_all(By::Css(PORT_STRIP_MUTES)).await?.len();
+    ensure!(mutes > 1, "strips drawing a mute to take one off: {mutes}");
+
+    driver.strip_menu(PORT_STRIP_MENU, 0, STRIP_CONFIG).await?;
+
+    let cells = format!("{LAYOUT_EDITOR} [data-test='layout-cell']");
+    let before = driver.find_all(By::Css(cells.as_str())).await?.len();
+
+    driver
+        .press_nth(&format!("{LAYOUT_EDITOR} [data-test='layout-add-row']"), 0)
+        .await?;
+
+    driver.wait_count(cells.as_str(), before + 1).await?;
+    driver
+        .find_one_by_xpath(LAYOUT_CLOSE)
+        .await?
+        .click()
+        .await?;
+
+    store_row(driver, PORT_STRIP_MENU, 0, PORT_WINDOW, LAYOUT_KEY, ONE_ROW).await?;
+
+    driver.wait_count(PORT_STRIP_MUTES, mutes - 1).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(PORT_STRIP_MUTES, mutes - 1).await?;
+
+    ensure!(read_row(driver, PORT_STRIP_MENU, 0, PORT_WINDOW, LAYOUT_KEY).await? == ONE_ROW);
 
     Ok(())
 }

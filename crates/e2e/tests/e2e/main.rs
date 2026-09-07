@@ -216,6 +216,8 @@ e2e::harness! {
         a_stored_setting_can_be_forgotten,
         a_strips_stored_settings_are_reached_from_its_menu(desk),
         the_midi_flag_is_stored_from_a_port_row_and_from_a_bus_row(desk),
+        the_width_and_place_of_a_strip_are_stored_from_a_port_row_and_from_a_bus_row(desk),
+        the_arrangement_of_a_strip_is_stored_from_its_own_row(desk),
     },
     matrix::{
         a_device_is_wired_to_this_desk_from_the_matrix(graph),
