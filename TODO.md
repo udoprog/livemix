@@ -100,6 +100,56 @@ and `channel-surface` on the same day; both heads were already carried by `main`
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
+- [ ] **The Traffic window displays no traffic at all.** *Dispatched
+  2026-09-07 to the `traffic-window` worker.* User-reported 2026-09-07, and it
+  is not confined to one source: nothing appears for the
+  virtual instrument, for a physical device speaking MCU, or for one sending raw
+  MIDI, whether the window is opened plain or narrowed to a device from the
+  routing window. Treat it as one defect until a measurement splits it.
+
+  Nothing below is a finding; they are the cheapest checks, in order.
+
+  - **Is the desk writing anything down?** `note_midi` in `monitor.rs` returns
+    early unless `midi_logging()`, which reads the `MidiLog` config field and
+    defaults to true - but a stored `false` silences every subject at once,
+    which is the shape of what was reported. Read the field on the running desk
+    before anything else.
+  - **Is the tap reached at runtime?** The monitor's own unit tests call
+    `note_midi` and `midi_monitor` directly and are green, so they say nothing
+    about whether the backend calls `on_midi_message` in `shared/midi.rs` on a
+    live cycle. Instrument that call rather than reasoning about it. Note its
+    watched-port branch is gated on `!read`, so a port some controller already
+    reads is written down under `MidiSubject::Controller` and not under the
+    port - correct by design, and worth confirming rather than assuming when
+    the filter is a port.
+  - **Does the client keep what arrives?** The window polls on a 100ms ticker
+    and passes every response through `History` in `midi_monitor.rs`:
+    `request` refuses to issue while `pending` is set, `finish` drops any
+    response that does not match the outstanding request, and `admit` drops any
+    whose epoch has moved. A `pending` that is never cleared, or an epoch bumped
+    by `invalidate`/`buses_changed` on every state burst, would swallow every
+    response silently and look exactly like a dead window. The opening burst of
+    state is the thing to watch it against.
+
+  The virtual instrument may still have a second, narrower problem behind this
+  one: its strikes go into the inject queue in `virtual_note_with`
+  (`virtual_instrument.rs`) and are drained by the cycle, which is a different
+  path from the port read the tap sits on. Re-check that only once the window
+  shows a physical device, otherwise there is no baseline to compare against.
+  Needs a running desk, so it starts with the user or with an explicit
+  authorization to build and run one.
+- [ ] **Give the virtual instrument a MIDI channel to play on.** User-reported
+  2026-09-07: there is no way to set one. The Keyboard window offers octave and
+  velocity only, `api::VirtualNoteRequest` carries `note` and `velocity` and no
+  channel, and `virtual_note_with` builds the status bytes `0x90`/`0x80`, which
+  is MIDI channel 1 and nothing else. Decide where the control belongs - a
+  setting beside "Offer the instrument", or a field in the Keyboard window
+  beside velocity - and carry the channel through the request rather than
+  inferring it downstream. Note the synth is omni today, so a channel is only
+  audible once the filtering in the item above exists. If what was asked for is
+  instead the *mixer* channel it plays into, that already exists by naming the
+  device in routing, and this item should be closed rather than built; confirm
+  with the user before starting.
 
 ## UI fixes and investigations
 
@@ -117,6 +167,34 @@ overflow points. `TestDriver::set_style` pins a property inline to reach one
 anyway, as `the_glyph_bars_presses_share_width_and_wrap_when_narrow` does - a
 test using it proves the rule, not that any real window reaches it.
 
+- [ ] **Shorten the watch entries in the routing and strip menus.**
+  *Dispatched 2026-09-07 to the `traffic-window` worker.* User-reported
+  2026-09-07 as too wordy. `routing-watch-midi-on` reads "Watch
+  this device in the MIDI monitor" and `routing-watch-midi-off` "Stop watching
+  this device in the MIDI monitor", with `strip-watch-midi-on`/`-off` saying the
+  same about a channel. The window they point at is called Traffic
+  (`window-midi-monitor`), and the controller menu already says "In Traffic"
+  (`controller-menu-traffic`), so the long forms are wordier than the neighbours
+  they sit beside and name a window by a name it does not carry. Keep the
+  on/off states distinguishable at a glance.
+- [ ] **Make the Traffic window's filtered state read like routing's and the
+  mixer's.** *Dispatched 2026-09-07 to the `traffic-window` worker.*
+  User-reported 2026-09-07. The window is not missing the widget: its view
+  already renders `FilterBar` with the same `filter-bar` class that
+  `Rules::filter_bar` uses. What differs is the contents - filtered to a
+  controller it draws `controllers::ControllerName`, which carries its own
+  ground, text and glyphs, where routing and the mixer draw `chip(...)`.
+  Screenshot both before choosing between drawing a chip there and bringing the
+  two treatments together; the controller's own colour is used deliberately
+  elsewhere and may be worth keeping.
+
+  Narrowing to a device from the routing window reportedly leaves "a weird clear
+  button" and little else, which is the same bar with nothing legible inside it.
+  That is evidence for this item and possibly for the empty-window one above:
+  find out whether the chip is rendering blank or the subject it names is gone
+  before deciding which. The user's reading of it is that the window "is quite
+  confused what to do in that instance", so treat the narrowed-from-routing case
+  as its own state to get right, not as a styling detail.
 - [ ] **Unify pre/post-fader strength and add a non-hue cue.** The strip,
   chain-drop and routing-matrix treatments use different alpha/wash strengths;
   red/green alone distinguishes signal flow. Keep the matrix's existing
