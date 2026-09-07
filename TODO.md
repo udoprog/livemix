@@ -38,7 +38,7 @@ or live application run still needs explicit authorization.
 
 ## Routing, MIDI and DSP
 
-- [ ] **Measure Voice Alien/Underwater tails.** The shifting presets already
+- [ ] **Measure Voice Alien/Underwater tails.** _(dispatched: voice-tails worker)_ The shifting presets already
   have tail accounting; Alien/Underwater feedback and all-pass histories do not
   have a measured budget. Bound decay across sample rates and sweep positions
   before choosing one. Numeric decay can be measured in tests; the audible
