@@ -18,10 +18,10 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 - [ ] **Clear the last three red unit tests.** The workspace sweep is 2266
   passed / 4 failed and `cargo test -p e2e` is 401 passed / 1 failed. Both
   suites started 2026-09-07 at 2251 / 8 and 388 / 13; four unit tests and
-  twelve browser tests were fixed that day. The one browser failure left is a
-  real defect with its own item below - the `carries` reconciliation after a
-  retarget - so this item is now only about the three unit ones, and none of
-  them is an ordinary bug:
+  twelve browser tests were fixed that day, and the thirteenth on the same day
+  once the `aria-disabled` gap below was closed, so the browser suite should
+  now be clean. This item is only about the three unit ones, and none of them
+  is an ordinary bug:
 
   - `every_persisted_type_survives_its_column` and
     `the_editor_split_is_stored_and_keeps_both_halves_reachable` are one bug and
@@ -79,16 +79,6 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   up again, and it made clearing the pair on re-entry unnecessary, but it is
   an unconditional per-channel, per-sample cost in the harmonic modes that did
   not pay it before.
-- [ ] **Reconcile a port's `carries` after a track is retargeted onto it.**
-  `Tracks::point_has_audio` reads `port.carries.audio`, and after a track's tap
-  is moved onto a freshly added MIDI-only port that still reports audio, so the
-  tap point is never disabled. `Carries::configured` computes the right answer
-  when the port is created; whatever later reconciles `carries` against the
-  desk's actual routing - `SharedState::set_port_carries` - does not keep it
-  once the retarget happens. Found 2026-09-07 while fixing the browser suite;
-  it is the remaining half of
-  `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets`, whose
-  two test-level bugs are already fixed, so that test is a live reproducer.
 - [ ] **Audit every interactive element for `aria-disabled`.** A browser test
   reads a non-form element's disabled state only from `aria-disabled` - a
   greying CSS class is invisible to it - so an interactive element that carries
