@@ -3393,6 +3393,14 @@ not its one-shot graph or controller fixtures. Use it for Keyboard-to-input-mete
 tests and other internal signal transitions; native transport still needs its
 own backend test.
 
+`keyboard::virtual_instrument_reaches_a_regular_input_without_hardware` creates
+an ordinary input through the UI, chooses audio None and MIDI on, connects the
+Virtual Instrument in Routing, and observes the real meter while holding mouse
+and typing keys. It also checks note-off, decay and distinct notes after a server
+restart without recreating the route. It and the older input-routing regression
+passed on Chromium on 2026-09-07. Firefox crashed in its graphics process before
+returning a test result; that run is not a pass.
+
 **Two greyings that look alike and are not.** `!audio` used to mean *this is a
 channel of notes*; since `bb82db14` it also means *nothing reaches this yet*, and
 code that conflated them drew a MIDI voice readout on an unassigned DCA. Reach

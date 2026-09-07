@@ -5,31 +5,17 @@ settled design decisions are in `AGENTS.md`; completed work is in Git history.
 Prune an item when it lands or is rejected. Add tests with implementation,
 especially real processing-cycle tests for audio/MIDI behavior.
 
-Follow `AGENTS.md` for verification and coordination. Current verification:
-
-- **lead:** review, merge and run the requested keyboard-to-input-meter e2e test.
-- **channel_backend:** internal processing merged; targeted backend tests passed.
-- **channel_contract:** Keyboard-to-input-meter regression merged; assist with
-  any failures in the lead's integrated browser run.
-- **channel_surface:** Routing visibility fix merged; review the complete e2e
-  path and keep the dev instance alive.
-
-Open product choices were sent to the user on 2026-09-06. Do not implement their
-alternatives until answered. Builds/tests remain user-run; agents may compile
+Follow `AGENTS.md` for verification and coordination. Builds/tests remain
+user-run by default; agents may compile
 test targets with `cargo check` and must report that tests were not executed.
 Exception for the current verification: the user explicitly requested a running
 development version on 2026-09-07 and now explicitly requests an e2e regression.
 Its necessary targeted builds and execution are authorized, not releases or
-installation. The live browser check and real-daemon scheduling regression passed
-on `1b0514ca`: both clicked C4 and typed C3 moved the input's MIDI meter, without
-hardware routes.
+installation. The live browser check and both targeted keyboard e2e tests passed;
+their implementation and verification details are in Git history and `AGENTS.md`.
 
 ## Routing, MIDI and DSP
 
-- [ ] **Run the integrated Virtual Instrument e2e regression.** Internal-only
-  processing, source-only routing visibility and the browser test are merged.
-  Verify Keyboard → virtual device → ordinary input MIDI meter, release/decay
-  and saved routing after restart against the rebuilt frontend.
 - [ ] **Windows MIDI transport is missing.** Independent endpoints exist, but
   hardware MIDI and Virtual Instrument injection need a Windows event transport.
 - [ ] **Compile and verify the Windows backend after the endpoint changes.**
@@ -57,6 +43,9 @@ hardware routes.
 
 ## Tracks, persistence and regression coverage
 
+- [ ] **Bound browser startup and cleanup in the e2e harness.** They run outside
+  the per-test timeout. A Firefox graphics crash left WebDriver cleanup waiting
+  indefinitely; cleanup must still reap the test's browser and driver on failure.
 - [ ] **Retire MIDI takes when their last undo reference is evicted.**
   `report_forgotten` announces retirement, but its file task accepts only `.wav`
   and silently skips MIDI recordings. Cover the real file move and retirement
