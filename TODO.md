@@ -89,6 +89,18 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   it is the remaining half of
   `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets`, whose
   two test-level bugs are already fixed, so that test is a live reproducer.
+- [ ] **Audit every interactive element for `aria-disabled`.** A browser test
+  reads a non-form element's disabled state only from `aria-disabled` - a
+  greying CSS class is invisible to it - so an interactive element that carries
+  the class alone makes every `enabled()` assertion on it unfalsifiable and
+  every `!enabled()` one unsatisfiable. `Block::render` had exactly that gap
+  until 2026-09-07, which is why
+  `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets` could
+  not pass however correct the backend was. `Toggle` was already right. Check
+  the rest of the pressable components against both, and pin each with a unit
+  test on the rendered tag the way `block.rs` now does. The `unavailable`
+  classes in `strip.rs`'s readouts and `control.rs`'s `meters` are display-only
+  and out of scope - nothing presses a meter.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
