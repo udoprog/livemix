@@ -7162,6 +7162,203 @@ fn synthesized(rig: &mut Rig, notes: &[u8]) -> Vec<f32> {
     out
 }
 
+/// Hold `note` down and answer a long steady stretch of what came off the desk,
+/// with the opening cycles thrown away so the attack and the filter have
+/// settled and what is left is one pitch held at one level.
+fn sustained(rig: &mut Rig, note: u8) -> Vec<f32> {
+    rig.feed_midi(0, &[(0, &[0x90, note, 100])]);
+
+    let mut out = Vec::new();
+
+    for cycle in 0..128 {
+        rig.cycle().expect("cycle");
+
+        if cycle >= 16 {
+            out.extend_from_slice(rig.published(0, 0));
+        }
+    }
+
+    out
+}
+
+/// How much of one frequency a block carries, by transforming that one bin.
+///
+/// **Hann-windowed, because the thing being looked for is a hundredth of the
+/// thing beside it.** A rectangular window's skirts fall off far too slowly to
+/// tell a partial at a fiftieth of the fundamental from the fundamental leaking
+/// sideways, and every number this is asked for is that kind of number.
+fn magnitude(samples: &[f32], hz: f32, rate: f32) -> f32 {
+    let len = samples.len() as f64;
+    let step = f64::from(hz) * core::f64::consts::TAU / f64::from(rate);
+
+    let (mut re, mut im) = (0.0f64, 0.0f64);
+
+    for (at, &sample) in samples.iter().enumerate() {
+        let at = at as f64;
+        let window = 0.5 - 0.5 * (core::f64::consts::TAU * at / len).cos();
+        let value = f64::from(sample) * window;
+        let angle = step * at;
+
+        re += value * angle.cos();
+        im += value * angle.sin();
+    }
+
+    // Four over the length rather than two, because a Hann window gives back
+    // half of what it was handed.
+    ((re * re + im * im).sqrt() * 4.0 / len) as f32
+}
+
+/// Where a partial that will not fit lands once it has folded. Harmonic `at` of
+/// `hz` reflected back off the rate as many times as it takes.
+fn folded(hz: f32, at: u32, rate: f32) -> f32 {
+    let partial = hz * at as f32;
+    let wrapped = partial % rate;
+
+    if wrapped > rate * 0.5 {
+        rate - wrapped
+    } else {
+        wrapped
+    }
+}
+
+/// Hold one note on one waveform at a steady level, and answer how loud the
+/// worst partial that had to fold is next to the fundamental it came from.
+///
+/// The envelope is flattened out on purpose. A decay under way while this is
+/// measured would smear every partial across its neighbours, and what is being
+/// looked for here is smaller than that smearing.
+fn worst_fold(rate: u32, waveform: usize, note: u8) -> f32 {
+    let steady = &[
+        (dsp::synth::WAVEFORM, waveform as f32),
+        (dsp::synth::ATTACK, 0.0),
+        (dsp::synth::DECAY, 0.0),
+        (dsp::synth::SUSTAIN, 100.0),
+    ];
+
+    let out = sustained(&mut synth_bus(rate, steady), note);
+
+    let hz = dsp::synth::note_hz(f32::from(note));
+    let rate = rate as f32;
+    let root = magnitude(&out, hz, rate);
+
+    assert!(root > 0.0, "the note did not sound at all");
+
+    let mut worst = 0.0f32;
+
+    // Odd partials only, which is what a triangle and a square are made of, and
+    // far enough up that everything left has folded at least once.
+    for partial in (3u32..=31).step_by(2) {
+        let at = folded(hz, partial, rate);
+
+        // A partial that fits is not a fold, and asking about it would answer
+        // with the note itself.
+        if (at - hz * partial as f32).abs() < 1.0 {
+            continue;
+        }
+
+        worst = worst.max(magnitude(&out, at, rate));
+    }
+
+    worst / root
+}
+
+/// **A triangle no longer folds its corners back into the band.** A triangle is
+/// continuous, so it has no jump for `poly_blep` to correct; what it has is a
+/// corner, where the slope reverses, and until now nothing corrected that at any
+/// pitch. `poly_blamp` is the same correction integrated once, which is what
+/// turns a correction for a step into one for a corner.
+///
+/// Measured off the desk at note 108 - the top of a piano - with the worst
+/// partial that had to fold, against the fundamental:
+///
+/// - 44.1k: -33.8 dB before, **-48.8 dB after**, the fold landing at 14798 hz
+/// - 48k: -35.0 dB before, **-47.1 dB after**, the fold landing at 18698 hz
+/// - 96k: -52.5 dB before, **-76.0 dB after**
+///
+/// In every case it is the seventh partial, the first that will not fit, and
+/// before the change it measured 0.0204 of the fundamental against the 1/49 that
+/// a triangle's partials are supposed to fall to - which is the naive shape
+/// exactly, and is what says the harness is reading the right thing.
+///
+/// **Sine is measured beside it as the control.** It has no partials to fold, so
+/// anything the same harness reads at the same frequencies is the harness
+/// talking to itself; it comes back at -146 dB, which is nothing.
+#[test]
+fn a_triangle_no_longer_folds_its_corners_into_the_band() {
+    for rate in [44_100u32, 48_000] {
+        let triangle = worst_fold(rate, dsp::generator::TRIANGLE, 108);
+
+        assert!(
+            triangle < 0.008,
+            "at {rate} a triangle folded {triangle:.6} of its fundamental back \
+             into the band, where the naive corner put 0.0179 to 0.0204"
+        );
+
+        let sine = worst_fold(rate, dsp::generator::SINE, 108);
+
+        assert!(
+            sine < 1e-4,
+            "at {rate} a sine measured {sine:.8} at frequencies it has no \
+             partials for, so the harness is reading itself and not the wave"
+        );
+    }
+}
+
+/// **Only the triangle was touched.** The item was the one waveform with no
+/// correction at all, and saw and square were deliberately left as they are: a
+/// jump is what `poly_blep` is for and they already have it.
+///
+/// What pins that here is the gap. At note 108 the triangle now folds back
+/// 0.0036 of its fundamental at 44.1k and saw and square still fold back 0.0255,
+/// so the two answers stand seven times apart. Were saw and square band-limited
+/// further, or the triangle's correction dropped, this closes.
+///
+/// Confirmed the harder way at the time of the change: the samples off the desk
+/// for sine, saw and square are bit-identical before and after it, at 44.1k, 48k
+/// and 96k.
+#[test]
+fn band_limiting_the_triangle_left_saw_and_square_alone() {
+    let triangle = worst_fold(44_100, dsp::generator::TRIANGLE, 108);
+
+    for waveform in [dsp::generator::SAW, dsp::generator::SQUARE] {
+        let seen = worst_fold(44_100, waveform, 108);
+
+        assert!(
+            seen > triangle * 4.0,
+            "waveform {waveform} folded back {seen:.6}, next to the triangle's \
+             {triangle:.6} - which means one of the two moved"
+        );
+    }
+}
+
+/// **The two corners bend opposite ways, so the correction cancels and a
+/// band-limited triangle sits where the naive one sat.** The trough is at the
+/// wrap and the peak half a cycle from it: one gets the correction added and the
+/// other gets it taken off, in equal measure.
+///
+/// This is the assertion that catches a sign. Correct both corners the same way
+/// and the wave picks up an offset that grows with pitch - inaudible on its own,
+/// and a steady pull on everything downstream of it on the bus.
+#[test]
+fn a_band_limited_triangle_gains_no_offset() {
+    let steady = &[
+        (dsp::synth::WAVEFORM, dsp::generator::TRIANGLE as f32),
+        (dsp::synth::ATTACK, 0.0),
+        (dsp::synth::DECAY, 0.0),
+        (dsp::synth::SUSTAIN, 100.0),
+    ];
+
+    for note in [60u8, 96, 108] {
+        let out = sustained(&mut synth_bus(48_000, steady), note);
+        let mean = out.iter().map(|&s| f64::from(s)).sum::<f64>() / out.len() as f64;
+
+        assert!(
+            mean.abs() < 1e-3,
+            "note {note} left a standing offset of {mean:.6} on the bus"
+        );
+    }
+}
+
 /// **A note the sample rate cannot reproduce does not sound at all, and takes
 /// nothing from the notes that can.** A whole cycle and not a helper: real MIDI
 /// bytes into the desk, samples off the port the bus is sent to.

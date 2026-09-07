@@ -172,6 +172,51 @@ fn poly_blep(mut t: f32, increment: f32) -> f32 {
     }
 }
 
+/// The phase half a cycle from this one, which is where a waveform's second
+/// corner or second edge stands.
+#[inline]
+fn half_phase(phase: f32) -> f32 {
+    if phase < 0.5 {
+        phase + 0.5
+    } else {
+        phase - 0.5
+    }
+}
+
+/// **The same correction for a corner rather than a jump**, which is what a
+/// triangle has and what [`poly_blep`] is the wrong shape for. A saw and a
+/// square leave the value they were at; a triangle keeps its value and changes
+/// its slope, and a step correction applied to that would put a jump where
+/// there was none.
+///
+/// This is the integral of [`poly_blep`]'s residual, which is what turns a
+/// correction for a step into a correction for the ramp whose derivative that
+/// step is. One sample either side of the corner, as a distance `u` in samples,
+/// it comes to `(1 - |u|)^3 / 3` - zero at both ends and in slope at both ends,
+/// so it joins the uncorrected stretch without a seam of its own.
+///
+/// **What it costs is two comparisons on a sample nowhere near a corner**, and
+/// on the two that are, a divide and three multiplies. That is what a square
+/// already pays for its two [`poly_blep`] calls.
+#[inline]
+fn poly_blamp(t: f32, increment: f32) -> f32 {
+    if increment <= 0.0 {
+        return 0.0;
+    }
+
+    let u = if t < increment {
+        t / increment
+    } else if t > 1.0 - increment {
+        (t - 1.0) / increment
+    } else {
+        return 0.0;
+    };
+
+    let d = 1.0 - u.abs();
+
+    d * d * d * (1.0 / 3.0)
+}
+
 /// **One voice of the pool: a key somebody is holding, or the tail of one they
 /// let go of.** There are always [`param::MAX_VOICES`] of these and never more,
 /// which is the whole of how a chord is played without the audio thread
@@ -458,15 +503,25 @@ impl Synth {
         let phase = voice.phase;
 
         let out = match waveform {
-            wave::TRIANGLE => 4.0 * (phase - (phase + 0.5).floor()).abs() - 1.0,
+            // **The trough is at the wrap and the peak half a cycle from it**,
+            // and the two corners bend opposite ways: the correction is added
+            // at one and taken off at the other, which is why a triangle picks
+            // up no offset from being band-limited.
+            //
+            // Four increments is the slope the corner turns through, read per
+            // sample: the naive triangle runs at four units of amplitude per
+            // unit of phase and reverses, so eight over two.
+            wave::TRIANGLE => {
+                let naive = 4.0 * (phase - (phase + 0.5).floor()).abs() - 1.0;
+                let corner = 4.0 * increment;
+                let half = half_phase(phase);
+
+                naive + corner * (poly_blamp(phase, increment) - poly_blamp(half, increment))
+            }
             wave::SAW => (2.0 * phase - 1.0) - poly_blep(phase, increment),
             wave::SQUARE => {
                 let naive = if phase < 0.5 { 1.0 } else { -1.0 };
-                let half = if phase < 0.5 {
-                    phase + 0.5
-                } else {
-                    phase - 0.5
-                };
+                let half = half_phase(phase);
 
                 naive + poly_blep(phase, increment) - poly_blep(half, increment)
             }
@@ -1149,6 +1204,66 @@ mod tests {
             "a voice over the sample rate ran away to {peak}, which is not a \
              signal any strip can take"
         );
+    }
+
+    /// **The corner correction grows with pitch, so it is worth knowing where
+    /// it stops growing.** It comes to four increments of a third at the corner
+    /// itself, and the increment runs up to a half before the Nyquist rule
+    /// refuses the note outright - so there is a stretch near the top of the
+    /// range where the correction is a sizeable share of the wave, and the
+    /// question of whether it can push one out of the scale is a real one.
+    ///
+    /// Measured, and it cannot. At 44.1k the peak falls away as the pitch
+    /// climbs, from 0.983 at the bottom of the sweep to 0.288 at the last note
+    /// that sounds at all, and never reaches the top of the scale anywhere in
+    /// between. Which is what band-limiting should look like: the corner is what
+    /// the height was made of, and rounding it takes some of the height along.
+    ///
+    /// **The fall is not asserted step by step, because it is not monotone.**
+    /// Where the samples happen to land either side of a corner moves the peak
+    /// of a single block by a few thousandths, and one note in this sweep does
+    /// read higher than the note below it. What is asserted is the scale, and
+    /// the size of the drop across the range.
+    #[test]
+    fn a_band_limited_triangle_never_leaves_the_scale() {
+        for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+            let mut peaks = Vec::new();
+
+            for note in 60u8..=127 {
+                let (mut synth, ctx) = synth_at(
+                    rate,
+                    &[
+                        (param::WAVEFORM, wave::TRIANGLE as f32),
+                        (param::ATTACK, 0.0),
+                        (param::DECAY, 0.0),
+                        (param::SUSTAIN, 100.0),
+                        (param::LEVEL, 0.0),
+                        (param::OCTAVE, 1.0),
+                    ],
+                );
+
+                block(&mut synth, &ctx, &[(0, &[0x90, note, 127])]);
+
+                let seen = block(&mut synth, &ctx, &[]);
+
+                assert!(
+                    seen <= 1.0,
+                    "at {rate} note {note} reached {seen}, which is outside the \
+                     scale a strip can take"
+                );
+
+                peaks.push(seen);
+            }
+
+            let low = peaks.first().copied().unwrap_or_default();
+            let high = peaks.get(60).copied().unwrap_or_default();
+
+            assert!(
+                high < low * 0.75,
+                "at {rate} the top of the sweep peaked at {high} against {low} \
+                 at the bottom, so the corner is not being rounded off at all"
+            );
+        }
     }
 
     /// **A note the sample rate cannot reproduce does not sound at all.** Note
