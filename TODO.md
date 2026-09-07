@@ -109,6 +109,17 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
+- [ ] **Give the piano roll the requested scroll controls and timeline.**
+  User-requested: ordinary vertical scrolling zooms the piano roll (scrolling
+  out zooms out); horizontal scrolling pans along time; Ctrl + vertical scroll
+  pans up/down through note pitches. Update the existing wheel handling and
+  help text to match, and test that each gesture changes only its intended
+  axis or zoom without also scrolling the surrounding window.
+  Show an interactive timeline/ruler inside the piano-roll editor, with the
+  same playhead positioning and dragging behavior as the Tracks timeline.
+  Keep it aligned with the notes while zooming and panning. Reuse the Tracks
+  timeline's components and CSS where practical so ticks, labels, playhead,
+  sizing, and interaction states remain consistent, including at narrow widths.
 - [ ] **Make the piano-roll toolbar look and feel like the Tracks toolbar.**
   User-reported: Tracks shows text on its Drag/Paint buttons, while the roll
   shows icons alone; the roll's navigation buttons also use a different style
