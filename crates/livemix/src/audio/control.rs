@@ -2060,6 +2060,72 @@ mod tests {
         );
     }
 
+    /// **A watched port fed by the virtual instrument is written down.**
+    ///
+    /// This is the shape a reported silence was configured in: no controller on
+    /// the desk at all, two ports on the traffic window's list, and one of them
+    /// patched to `livemix.virtual-instrument` on a stereo strip's MIDI
+    /// channel. A watch is the only thing that opens an ear there, so the port
+    /// subject and the controller subject reach the window by different
+    /// readings and neither covers the other.
+    ///
+    /// `a_virtual_instrument_moves_the_input_meter_without_native_links`
+    /// establishes that a strike reaches the port. It stops at the meter.
+    #[test]
+    fn a_watched_port_fed_by_the_virtual_instrument_is_written_down() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let port = api::PortId::new(1);
+        let watch = api::MidiWatchTarget::Port { id: port };
+
+        state.add_port_with_id(port, api::Direction::Input, true);
+        state.set_port_kind(port, Kind::Stereo);
+        state.set_virtual_instrument(true);
+        state.add_graph_link(port, 2, crate::shared::virtual_instrument::rule());
+
+        if let Some(payload) = api::MidiWatch.encode() {
+            state.set_config(api::MidiWatch::key(watch), payload);
+        }
+
+        state.virtual_note(0, 60, 96);
+
+        let rx = state
+            .take_virtual_inject()
+            .expect("a strike queue to read from");
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .mixed_input(Kind::Stereo)
+            .build();
+
+        rig.inject(0, rx);
+        rig.set_ears(&state.control_ports());
+
+        assert_eq!(
+            state.control_ports(),
+            [port],
+            "a watch did not open the ear it is the only reason for"
+        );
+
+        let mut feedback = super::Feedback::default();
+
+        rig.cycle().expect("cycle");
+        super::deliver_controllers(&mut feedback, &mut rig.mixer, &state);
+
+        assert_eq!(
+            state
+                .midi_monitor(0)
+                .events
+                .into_iter()
+                .map(|event| (event.subject, event.port, event.data))
+                .collect::<Vec<_>>(),
+            [(watch.subject(), port, vec![0x90, 60, 96])],
+            "a strike on a watched port never reached the traffic window"
+        );
+    }
+
     /// **A knob on a controller moves a fader, with nobody watching.**
     #[test]
     fn a_knob_on_a_controller_moves_a_fader() {
