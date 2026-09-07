@@ -112,15 +112,21 @@ pub(crate) enum Tool {
 }
 
 /// **What a press on the roll means**, which is the pane's own answer and not
-/// the list's. [`Tool`] above is about takes - the brush there drags out a take
-/// to play into - and these two are about the notes inside one, so a hand that
-/// reaches for the brush to draw a note does not arm the brush that draws
-/// takes on the lanes above.
+/// the list's.
+///
+/// **The words are the list's own on purpose.** Drag selects and moves, and
+/// paint makes the thing the surface it is on is made of - a take on the
+/// lanes, a note in the roll. What a tool is about is the surface it stands
+/// over, so the same two words on two bars are two answers to one question
+/// rather than one answer serving two.
+///
+/// The field is still the pane's own: arming the brush to draw a note must not
+/// arm the brush that drags out takes on the lanes above. See [`Tool`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RollTool {
     #[default]
-    Notes,
-    Draw,
+    Drag,
+    Paint,
 }
 
 /// A lane being dragged up or down the column of heads.

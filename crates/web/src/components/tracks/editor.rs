@@ -172,13 +172,13 @@ impl Tracks {
             }
 
             match tool {
-                RollTool::Draw => Some(Msg::PaintNote(e.unchecked_into())),
-                RollTool::Notes => Some(Msg::PressNoteBand { snippet, event: e }),
+                RollTool::Paint => Some(Msg::PaintNote(e.unchecked_into())),
+                RollTool::Drag => Some(Msg::PressNoteBand { snippet, event: e }),
             }
         });
 
         let ondblclick = link.batch_callback(move |e: MouseEvent| {
-            matches!(tool, RollTool::Notes).then(|| Msg::PaintNote(e))
+            matches!(tool, RollTool::Drag).then(|| Msg::PaintNote(e))
         });
 
         html! {
@@ -288,21 +288,21 @@ impl Tracks {
         }
     }
 
-    /// **The roll's two tools.** Named for the notes rather than for the hand
-    /// holding them, because the list's picker a few inches above says drag,
-    /// cut and paint and means takes; a person has to be able to tell the two
-    /// rows apart at a glance.
+    /// **The roll's two tools**, which carry the list's own words: a tool is
+    /// about the surface it stands over, so paint here makes a note the way
+    /// paint above makes a take. The bar they stand on is what says which
+    /// surface, and the hints say it in words.
     fn roll_tools(&self, ctx: &Context<Self>) -> Html {
         let options = vec![
-            Choice::new(RollTool::Notes, self.l10n.text("tracks-roll-tool-notes"))
-                .key("notes")
-                .hint(self.l10n.text("tracks-roll-tool-notes-hint"))
+            Choice::new(RollTool::Drag, self.l10n.text("tracks-roll-tool-drag"))
+                .key("drag")
+                .hint(self.l10n.text("tracks-roll-tool-drag-hint"))
                 .glyph(html! {
                     <icon name="hand-raised" class="block-glyph" aria-hidden="true" />
                 }),
-            Choice::new(RollTool::Draw, self.l10n.text("tracks-roll-tool-draw"))
-                .key("draw")
-                .hint(self.l10n.text("tracks-roll-tool-draw-hint"))
+            Choice::new(RollTool::Paint, self.l10n.text("tracks-roll-tool-paint"))
+                .key("paint")
+                .hint(self.l10n.text("tracks-roll-tool-paint-hint"))
                 .glyph(html! {
                     <icon name="paint-brush" class="block-glyph" aria-hidden="true" />
                 }),

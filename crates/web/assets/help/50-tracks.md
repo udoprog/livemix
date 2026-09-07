@@ -75,7 +75,7 @@ Drag the divider to resize the editor. It shares the tracks' time axis.
 
 ### Select, draw and resize
 
-In the lower editor, select **Notes**:
+In the lower editor, select **Drag**:
 
 - Click a note to select it; hold Ctrl, Shift or Cmd to add to the selection.
 - Drag a note to change its time and pitch.
@@ -84,8 +84,8 @@ In the lower editor, select **Notes**:
 - Double-click empty space to add a note.
 - Press Delete or Backspace to remove selected notes.
 
-Select **Draw** to add notes with a single click. With a grid, dragging adds
-one note per step. Without a grid, only the initial note is drawn.
+Select **Paint** to add notes with a single click. With a grid, dragging adds
+one note per step. Without a grid, only the initial note is painted.
 
 The compact roll on a track supports the same edits, but plain dragging moves
 the take. Hold Alt to edit its notes; double-click to draw one.

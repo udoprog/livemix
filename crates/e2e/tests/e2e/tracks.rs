@@ -2696,7 +2696,7 @@ pub async fn the_editors_bar_answers_for_the_notes(
     Ok(())
 }
 
-/// **The roll's hand picks with a plain drag**, with nothing held. Over a lane
+/// **The roll's drag tool picks with a plain drag**, with nothing held. Over a lane
 /// the same drag is the take's own, which is why it wanted Alt there; the pane
 /// has no take drag to protect, so the sweep is the plain gesture and the six
 /// lines of menu text that said so are gone.
@@ -2764,8 +2764,8 @@ pub async fn the_brush_lays_a_run_of_notes_one_to_a_grid_step(
     let (_, grid) = scale(driver).await?;
     ensure!(grid > 0, "a grid step of no frames");
 
-    roll_tool(driver, "draw").await?;
-    driver.wait_texts(EDITOR_TOOL_LIT, ["Draw"]).await?;
+    roll_tool(driver, "paint").await?;
+    driver.wait_texts(EDITOR_TOOL_LIT, ["Paint"]).await?;
 
     let roll = driver.find_one_by(EDITOR_ROLL).await?;
     let over = roll.rect().await?;
@@ -2811,8 +2811,8 @@ pub async fn the_brush_lays_a_run_of_notes_one_to_a_grid_step(
 
     driver.snapshot("tracks-note-painted-run").await?;
 
-    roll_tool(driver, "notes").await?;
-    driver.wait_texts(EDITOR_TOOL_LIT, ["Notes"]).await?;
+    roll_tool(driver, "drag").await?;
+    driver.wait_texts(EDITOR_TOOL_LIT, ["Drag"]).await?;
 
     let held = editor_starts(driver).await?.len();
 
@@ -2823,7 +2823,7 @@ pub async fn the_brush_lays_a_run_of_notes_one_to_a_grid_step(
 
     ensure!(
         editor_starts(driver).await?.len() == held,
-        "a press under the hand drew a note anyway"
+        "a press under the drag tool painted a note anyway"
     );
 
     Ok(())
@@ -3488,10 +3488,22 @@ const EDITOR_KEYS: &str = "[data-test='note-key']";
 /// A key of it that is being held, which is what says the press landed at all.
 const EDITOR_KEY_HELD: &str = "[data-test='note-key'].held";
 
-/// Take the roll's own tool up. The pane's picker is a `ChoiceBar` like the
-/// list's, so it is pressed the way the list's tools are.
+/// **Take the roll's own tool up**, named inside the pane's own picker.
+///
+/// Not `TestDriver::choose`: that looks the answer up across the whole page and
+/// presses the first one it finds, and the two pickers now share the words
+/// drag and paint on purpose - so it would arm the list's brush, which drags
+/// out takes, and leave the roll's alone.
 async fn roll_tool(driver: &TestDriver, tool: &str) -> Result<()> {
-    driver.choose("note-editor-tools", tool).await
+    driver
+        .press_nth(
+            By::Css(format!(
+                "[data-test='note-editor-tools'] \
+                 [data-test='select-option'][data-choice='{tool}']"
+            )),
+            0,
+        )
+        .await
 }
 
 /// The lane menu's own route to the pane, which is what makes the double-click

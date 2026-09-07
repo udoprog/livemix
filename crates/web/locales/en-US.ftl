@@ -546,14 +546,15 @@ tracks-editor-quantize-all = Align all visible notes to the grid, keeping their 
 tracks-editor-quantize-picked = Align selected notes to the grid, keeping their lengths
 tracks-editor-quantize-no-grid = Choose a grid spacing in the transport bar first.
 
-# The editor's own bar. The bar above the list has tools too, and those move,
-# cut and paint whole takes; these two are about the notes inside one, so both
-# say the word notes and neither says take.
+# The editor's own bar. Its two tools carry the same words as the bar above the
+# list, because a tool is about whatever the surface it stands over is made of:
+# drag selects and moves either way, and paint makes a take up there and a note
+# down here. The hints are where that is said in words.
 tracks-roll-tool = Note editing tool
-tracks-roll-tool-notes = Notes
-tracks-roll-tool-notes-hint = Select, move and resize notes. Drag empty space to select; double-click to add a note.
-tracks-roll-tool-draw = Draw
-tracks-roll-tool-draw-hint = Click to draw a note. With a grid, drag to draw one per step.
+tracks-roll-tool-drag = Drag
+tracks-roll-tool-drag-hint = Select, move and resize notes. Drag empty space to select; double-click to add a note.
+tracks-roll-tool-paint = Paint
+tracks-roll-tool-paint-hint = Click to paint a note. With a grid, drag to paint one per step.
 tracks-roll-key = Hold to record a note at the playhead. The playhead must be inside a visible take.
 tracks-roll-out = Zoom out in pitch
 tracks-roll-in = Zoom in on pitch
