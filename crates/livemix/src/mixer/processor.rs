@@ -1077,11 +1077,24 @@ impl Processor {
     /// **A channel carries audio only where something can actually produce it.**
     /// That is a route handing it samples, a lane or a recording pointed at it,
     /// or an enabled plugin in its own chain that makes audio out of nothing.
-    /// So an empty audio bus carries nothing and its strip greys, which is the
-    /// honest reading: there is no signal there to fade, trim or analyze.
+    /// So an empty audio bus carries nothing, which is the honest reading: there
+    /// is no signal there to fade, trim or analyze.
     ///
-    /// A channel whose answer moved is written down so the surface can be told.
-    /// This is the only place that has routes, chains and formats all in view.
+    /// **A bus's messages are not masked the way its audio is.** The audio
+    /// answer is masked by the bus's own layout, but nothing masks the event
+    /// one, because the mixer is never told whether a bus is set up to take
+    /// messages at all: `attach_bus` copies the [`Kind`] and leaves the MIDI
+    /// flag on the desk. So a bus with MIDI support off claims events the moment
+    /// something routes them in, merges them, and delivers them to every
+    /// destination that has a message endpoint - the flag gates what is drawn,
+    /// not what moves. What the surface makes of that is the other half:
+    /// `StripTarget::watchable` follows the configured flag, so the traffic
+    /// window refuses a bus this pass says is carrying.
+    ///
+    /// A channel whose answer moved is written down so the surface can be told,
+    /// though only a window that reports what is arriving reads it: a strip is
+    /// drawn from `Carries::configured` instead. This is the only place that has
+    /// routes, chains and formats all in view.
     pub(crate) fn refresh_feeds(&mut self) {
         let Processor {
             inputs,
