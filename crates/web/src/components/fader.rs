@@ -522,12 +522,7 @@ impl Component for Fader {
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         let props = ctx.props();
 
-        if self.editing
-            && matches!(
-                msg,
-                Msg::Set(..) | Msg::Grab(..) | Msg::Drag(..) | Msg::Release | Msg::Reset
-            )
-        {
+        if !answers(&msg, props.disabled, self.editing) {
             return false;
         }
 
@@ -797,10 +792,41 @@ fn at_travel(at: f64) -> f64 {
     (TRAVEL_INSET + at * (1.0 - TRAVEL_INSET * 2.0)) * 100.0
 }
 
+/// Whether a fader in this state answers a message at all. A fader that is out
+/// of play answers nothing that would move it, whichever gesture asked: the
+/// handlers are built once and know none of this, so the refusal is here rather
+/// than in what is hung on the element, and a missing `tabindex` is then a
+/// courtesy to the keyboard rather than the whole of the guard.
+///
+/// A fader whose range is being edited refuses the same, save the wheel: while
+/// the range strip is open the wheel resizes the range instead of moving the
+/// fader, so it is not a gesture on the fader to refuse.
+fn answers(msg: &Msg, disabled: bool, editing: bool) -> bool {
+    match msg {
+        Msg::Set(..) | Msg::Grab(..) | Msg::Drag(..) | Msg::Release | Msg::Reset => {
+            !disabled && !editing
+        }
+        Msg::Nudge(..) => editing || !disabled,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Drawn, MINOR_RANK, Scale, at_db};
+    use super::{Drawn, MINOR_RANK, Msg, Scale, answers, at_db};
     use crate::gain;
+
+    /// Every gesture that asks the fader to move, whichever hand made it.
+    fn gestures() -> [Msg; 6] {
+        [
+            Msg::Set(0),
+            Msg::Grab(1, 0),
+            Msg::Drag(1, 0),
+            Msg::Release,
+            Msg::Reset,
+            Msg::Nudge(1),
+        ]
+    }
 
     /// A strip's fader, which is the size all of these are said against.
     const STRIP: (f64, f64) = (44.0, 400.0);
@@ -927,6 +953,56 @@ mod tests {
                 mark.at
             );
             assert!(mark.rank <= MINOR_RANK);
+        }
+    }
+
+    /// **A fader that is out of play refuses every gesture.** It used to refuse
+    /// only the pointer, the wheel and the double-click being left on the
+    /// element with nothing but a missing `tabindex` between them and the
+    /// value, so a greyed fader still turned under a wheel and still snapped
+    /// back to its detent under a double-click.
+    #[test]
+    fn a_greyed_fader_refuses_every_gesture() {
+        for msg in gestures() {
+            assert!(!answers(&msg, true, false));
+        }
+    }
+
+    /// **A live one answers all of them**, which is what says the refusal above
+    /// is the greying and not the guard swallowing the control whole.
+    #[test]
+    fn a_live_fader_answers_every_gesture() {
+        for msg in gestures() {
+            assert!(answers(&msg, false, false));
+        }
+    }
+
+    /// **A fader whose range is being edited answers only the wheel**, which is
+    /// the gesture that resizes the range rather than one aimed at the fader --
+    /// and it answers it greyed too, a range being the strip's to set whether
+    /// or not anything is reaching the control it belongs to.
+    #[test]
+    fn editing_a_range_leaves_the_wheel_to_the_range() {
+        for msg in gestures() {
+            let wheel = matches!(msg, Msg::Nudge(..));
+
+            assert_eq!(answers(&msg, false, true), wheel);
+            assert_eq!(answers(&msg, true, true), wheel);
+        }
+    }
+
+    /// **Nothing the desk tells the fader is refused**, however it is drawn: a
+    /// greyed fader still learns that it is being learned, still hears the
+    /// box it is in change size, and so is still drawn right when it comes
+    /// back into play.
+    #[test]
+    fn a_greyed_fader_is_still_told_what_it_is() {
+        for msg in [
+            Msg::LearnChanged,
+            Msg::EditingChanged,
+            Msg::Resize(1.0, 1.0),
+        ] {
+            assert!(answers(&msg, true, true));
         }
     }
 }

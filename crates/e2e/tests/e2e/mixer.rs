@@ -4255,6 +4255,12 @@ pub async fn a_tabs_close_button_is_inset_alike_on_every_side(
 /// per control, and still drawn rather than taken away, because a strip that
 /// drops a row drops it out of the middle and stands its mute and its solo out
 /// of line with its neighbours'.
+///
+/// A greyed fader refuses the wheel and the double-click as well as the
+/// pointer. Both handlers stay on the element whatever the fader is worth, so
+/// the only way to see the refusal is to make the gestures and read the
+/// position back, which is why that pair is asserted by a reading taken before
+/// and after rather than by anything on the element.
 #[tracing::instrument(skip_all)]
 pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
     driver: &mut TestDriver,
@@ -4376,6 +4382,28 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
     }
 
     driver.wait_count(&format!("{GREYED} .meter"), 0).await?;
+
+    const GREYED_FADER: &str = "[data-control$='/gain']";
+
+    let fader = driver
+        .find_one_by(&format!("{GREYED} {GREYED_FADER}"))
+        .await?;
+
+    let stood = fader.attr("aria-valuenow").await?;
+
+    driver.wheel(&fader, -120.0).await?;
+    fader.double_click().await?;
+
+    let after = driver
+        .find_one_by(&format!("{GREYED} {GREYED_FADER}"))
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    ensure!(
+        after == stood,
+        "a greyed fader went from {stood:?} to {after:?} under a wheel and a double-click"
+    );
 
     // The trim and the arm are behind the strip's own menu, and greyed there
     // too: what greys is drawn rather than taken away, wherever it is drawn.
