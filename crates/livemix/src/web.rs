@@ -3111,6 +3111,137 @@ mod tests {
         );
     }
 
+    /// **A razor cut leaves one physical note reachable from two parts, and an
+    /// edit made through the part that owns its onset is the same edit read
+    /// back through the part that only carries its continuation.**
+    ///
+    /// A cut keeps both halves on the same recording, so nothing needs to be
+    /// told to follow the moved onset across the seam - the tail's read is not
+    /// a cached copy of the note, it is the same file asked about a second
+    /// stretch. This is what the browser's two drawn elements coming back
+    /// equal after a quantize actually rests on; asserted here without a
+    /// browser, and without the timing a `SnippetNotesRequest`'s own cache
+    /// invalidation depends on.
+    #[tokio::test]
+    async fn a_razor_cuts_continuation_reads_back_the_owning_parts_edit() {
+        use crate::shared::Shared;
+        use crate::storage::Memory;
+        use crate::tracks::midi;
+
+        const RATE: u32 = 48_000;
+        const DIRECTORY: &str = "/takes";
+
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let memory = std::sync::Arc::new(Memory::new());
+        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
+
+        state.set_storage(storage);
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, RATE, api::Signal::Midi, 1, 0)
+            .expect("a take on the lane");
+
+        let stem = crate::tracks::file::stem(0, recording_id);
+        state.name_recording(recording_id, midi::name(&stem));
+
+        let path = midi::path(std::path::Path::new(DIRECTORY), &stem);
+        let mut writer = midi::create(&*memory, &path, RATE).expect("a take to write");
+
+        // A note that starts before the cut at 240 and ends after it: the
+        // razor-cut note the head owns and the tail only carries a
+        // continuation of.
+        writer.push(120, 2, &[0x90, 60, 100]).expect("a strike");
+        writer.push(360, 2, &[0x80, 60, 0]).expect("a release");
+        writer.finalize().expect("a take to finish");
+
+        state.extend_take(recording_id, snippet_id, 480, false);
+
+        let tail_id = state
+            .cut_snippet(snippet_id, 240)
+            .expect("a cut through the middle of the note");
+
+        let head_ask = api::SnippetNotesRequest {
+            snippet_id,
+            part: 0,
+            recording_id,
+            offset: 0,
+            len: 240,
+            from: 0,
+            to: 240,
+        };
+        let tail_ask = api::SnippetNotesRequest {
+            snippet_id: tail_id,
+            part: 0,
+            recording_id,
+            offset: 240,
+            len: 240,
+            from: 240,
+            to: 480,
+        };
+
+        let original = api::Note {
+            at: 120,
+            len: 240,
+            channel: 0,
+            note: 60,
+            velocity: 100,
+        };
+
+        assert_eq!(
+            super::snippet_notes(&state, &head_ask).await.notes,
+            [original],
+            "the head owns the note before the cut"
+        );
+        assert_eq!(
+            super::snippet_notes(&state, &tail_ask).await.notes,
+            [original],
+            "the tail reads the same note as a continuation"
+        );
+
+        let moved = api::Note { at: 80, ..original };
+
+        let taken = super::edit_notes(
+            &state,
+            &api::EditNotesRequest {
+                snippet_id,
+                part: 0,
+                remove: vec![original],
+                add: vec![moved],
+            },
+        )
+        .await;
+
+        assert!(taken.taken, "the head's edit was taken");
+
+        assert_eq!(
+            super::snippet_notes(&state, &head_ask).await.notes,
+            [moved],
+            "the head reads its own edit back"
+        );
+        assert_eq!(
+            super::snippet_notes(&state, &tail_ask).await.notes,
+            [moved],
+            "the tail's continuation followed the owning edit rather than \
+             reading back a stale second note"
+        );
+
+        assert!(state.undo().await, "one accepted edit is one undo step");
+
+        assert_eq!(
+            super::snippet_notes(&state, &tail_ask).await.notes,
+            [original],
+            "undo restores the one physical note on both sides of the cut"
+        );
+    }
+
     /// **A take drawn on an empty lane is a MIDI take the roll can write into,
     /// and one press of undo takes it off again.**
     ///

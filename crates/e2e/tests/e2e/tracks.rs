@@ -3691,22 +3691,45 @@ pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
     let continuation = format!("{EDITOR_NOTE}.piano-note-continuation");
     driver.wait_count(&continuation, 1).await?;
-    ensure!(driver.find_one_by(&continuation).await?.disabled().await?);
+    let cut_note = driver.find_one_by(&continuation).await?;
+    ensure!(cut_note.disabled().await?);
+
+    // The two elements of a razor-cut note are not necessarily adjacent in the
+    // DOM: a lane draws its takes in `lane::stack`'s packing order, and a cut
+    // gives the tail the same `ord` as the head, so ties break on `at` and the
+    // later-placed tail can render before the earlier head. Name the owning
+    // element by the pitch and channel the continuation carries rather than by
+    // position, so the comparison below is about the one physical note and not
+    // about where either half of it happens to be drawn.
+    let owning = format!(
+        "{EDITOR_NOTE}:not(.piano-note-continuation)[data-note='{}'][data-channel='{}']",
+        cut_note.attr("data-note").await?,
+        cut_note.attr("data-channel").await?,
+    );
+
     let before = editor_starts(driver).await?;
     driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
     driver
         .wait_until("the owning part to quantize the note", async || {
-            Ok(editor_starts(driver)
+            Ok(driver
+                .find_one_by(&owning)
                 .await?
-                .first()
-                .is_some_and(|at| at % grid == 0))
+                .attr("data-at")
+                .await?
+                .parse::<u64>()
+                .is_ok_and(|at| at % grid == 0))
         })
         .await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
-    let quantized = editor_starts(driver).await?;
+    let owning_at = driver.find_one_by(&owning).await?.attr("data-at").await?;
+    let continuation_at = driver
+        .find_one_by(&continuation)
+        .await?
+        .attr("data-at")
+        .await?;
     ensure!(
-        quantized[0] == quantized[1],
-        "the continuation became a second physical note: {quantized:?}"
+        owning_at == continuation_at,
+        "the continuation became a second physical note: owning {owning_at}, continuation {continuation_at}"
     );
     driver.find_one_by(UNDO).await?.click().await?;
     driver
@@ -3719,10 +3742,8 @@ pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
         .wait_count(&format!("{EDITOR_NOTE}.picked"), 0)
         .await?;
 
-    let first = driver
-        .find_one_by(&format!("{EDITOR_NOTE}:not(.piano-note-continuation)"))
-        .await?;
-    first.drag_by((across * 5.0) as i64, 0).await?;
+    let cut_half = driver.find_one_by(&owning).await?;
+    cut_half.drag_by((across * 5.0) as i64, 0).await?;
     driver.drop_held().await?;
     driver
         .wait_until("the onset to stop at its part boundary", async || {
