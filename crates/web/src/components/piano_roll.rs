@@ -49,11 +49,24 @@ pub(crate) fn is_black(pitch: u8) -> bool {
 /// would be exactly as wrong as one that had the colours backwards. So a pitch
 /// is placed here once and every drawing asks.
 pub(crate) fn row_of(low: u8, span: u8, pitch: u8) -> (f64, f64) {
-    let span = span.max(1);
-    let row = 100.0 / f64::from(span);
-    let high = low.saturating_add(span.saturating_sub(1));
+    (
+        row_top(low, span, f64::from(pitch)),
+        100.0 / f64::from(span.max(1)),
+    )
+}
 
-    (f64::from(high.saturating_sub(pitch)) * row, row)
+/// **How far down a lane a pitch falls**, as a percentage, for a pitch that need
+/// not be a whole semitone.
+///
+/// A sweep is drawn where the pointer was let go rather than snapped to a row,
+/// and [`row_of`] is this same placement asked about a whole pitch: a pitch's
+/// own row begins here and runs down to the semitone below it, which is what
+/// says that a reading of `60.5` is halfway through the row that 61 is drawn in.
+pub(crate) fn row_top(low: u8, span: u8, pitch: f64) -> f64 {
+    let span = span.max(1);
+    let high = f64::from(low.saturating_add(span.saturating_sub(1)));
+
+    (high - pitch) * (100.0 / f64::from(span))
 }
 
 /// What a pitch is called, name and octave, the way a keyboard is labelled.
@@ -184,6 +197,21 @@ pub(crate) const MIN_LEN: u64 = 1;
 /// The hardest a note can be struck.
 pub(crate) const MAX_VELOCITY: u8 = 127;
 
+/// **A sweep under way over one part's notes**, in the coordinates the roll
+/// already draws in: frames of the recording, as [`api::Note::at`] is, and
+/// pitch as the pointer read it rather than as a whole semitone.
+///
+/// The roll is asked for this rather than left to measure the page, so the
+/// rectangle is placed by the same arithmetic that placed the notes under it
+/// and cannot drift from them when the keyboard is zoomed or panned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RollBand {
+    pub(crate) from_at: f64,
+    pub(crate) to_at: f64,
+    pub(crate) from_pitch: f64,
+    pub(crate) to_pitch: f64,
+}
+
 pub(crate) struct PianoRoll;
 
 /// Derived for the builder alone; the comparison beneath it is the point of
@@ -198,6 +226,8 @@ pub(crate) struct PianoRollProps {
     pub(crate) span: u8,
     pub(crate) nudge: Nudge,
     pub(crate) lane: bool,
+    #[prop_or_default]
+    pub(crate) band: Option<RollBand>,
     pub(crate) press: Callback<(NoteKey, Grab, PointerEvent)>,
     pub(crate) continuation_title: AttrValue,
 }
@@ -211,6 +241,7 @@ impl PartialEq for PianoRollProps {
             || self.span != other.span
             || self.nudge != other.nudge
             || self.lane != other.lane
+            || self.band != other.band
             || self.press != other.press
             || self.continuation_title != other.continuation_title
         {
@@ -381,6 +412,7 @@ impl Component for PianoRoll {
                 >
                     {for rows}
                     {for notes}
+                    {band_mark(props, span)}
                 </span>
                 if props.lane {
                     <span class="piano-velocity" data-test="velocity-lane">
@@ -389,6 +421,40 @@ impl Component for PianoRoll {
                 }
             </>
         }
+    }
+}
+
+/// **The sweep, drawn.** It carries the list's own selection band rather than a
+/// second rectangle that looks like one, so a sweep over the notes and a sweep
+/// over the takes are the same mark.
+///
+/// The rectangle is the one the pointer swept and is not rounded to whole rows
+/// or whole frames: what it covers is what it picks, and a mark that stopped on
+/// a row's edge would be claiming a selection nobody made.
+fn band_mark(props: &PianoRollProps, span: u8) -> Html {
+    let Some(band) = props.band else {
+        return Html::default();
+    };
+
+    let len = props.len.max(1) as f64;
+    let offset = props.offset as f64;
+
+    let left = (band.from_at.min(band.to_at) - offset) / len * 100.0;
+    let right = (band.from_at.max(band.to_at) - offset) / len * 100.0;
+
+    let top = row_top(props.low, span, band.from_pitch.max(band.to_pitch));
+    let bottom = row_top(props.low, span, band.from_pitch.min(band.to_pitch));
+
+    html! {
+        <span
+            class="tracks-band"
+            data-test="note-band"
+            style={format!(
+                "left: {left:.4}%; width: {:.4}%; top: {top:.4}%; height: {:.4}%",
+                (right - left).max(0.0),
+                (bottom - top).max(0.0),
+            )}
+        />
     }
 }
 
@@ -894,6 +960,7 @@ mod tests {
             span: MAX_SPAN,
             nudge,
             lane: true,
+            band: None,
             press: Callback::noop(),
             continuation_title: AttrValue::default(),
         };

@@ -76,6 +76,24 @@ pub(crate) struct NoteBand {
     extend: bool,
 }
 
+impl NoteBand {
+    /// **The whole semitones the sweep covers**, low to high.
+    ///
+    /// A sweep is measured where the pointer is, and [`RollBox::pitch_at`]
+    /// reads a lane's top as the pitch drawn there: a pitch's own row runs from
+    /// that reading down to the semitone beneath it, so a reading of `60.5` is
+    /// halfway through the row 61 is drawn in. Taking the two readings as they
+    /// stand would ask for the pitches between them and cover nothing at all
+    /// until the sweep had crossed a whole row, which is a sweep that visibly
+    /// stands over a note and does not pick it.
+    fn pitches(&self) -> (f64, f64) {
+        (
+            self.from_pitch.min(self.to_pitch),
+            self.from_pitch.max(self.to_pitch) + 1.0,
+        )
+    }
+}
+
 /// **A paint drag under way**, and the cell it last laid a note in, so that
 /// carrying the pointer across one cell does not lay the same note twice.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -968,6 +986,31 @@ impl Tracks {
         true
     }
 
+    /// **The sweep a roll is to draw**, in that roll's own coordinates, and
+    /// `None` for every roll the sweep is not over.
+    ///
+    /// A sweep is held in transport frames, because that is what it is compared
+    /// against; a roll draws in frames of the recording it is showing. The list
+    /// and the pane draw the same take from the same call, so both get the mark
+    /// and neither has to measure the page to place it.
+    pub(crate) fn note_band_of(&self, snippet_id: SnippetId, part: usize) -> Option<RollBand> {
+        let band = self.note_band?;
+
+        if band.snippet != snippet_id || band.part != part {
+            return None;
+        }
+
+        let (start, offset, _) = self.part_place(snippet_id, part)?;
+        let at = |frames: u64| frames as f64 - start as f64 + offset as f64;
+
+        Some(RollBand {
+            from_at: at(band.from_at),
+            to_at: at(band.to_at),
+            from_pitch: band.from_pitch,
+            to_pitch: band.to_pitch,
+        })
+    }
+
     /// Which notes a sweep covers, added to whatever it began with.
     fn pick_swept(&mut self, band: NoteBand) {
         let Some(notes) = self.notes.get(&(band.snippet, band.part)) else {
@@ -980,10 +1023,7 @@ impl Tracks {
 
         let (from_at, to_at) = (band.from_at.min(band.to_at), band.from_at.max(band.to_at));
 
-        let (low, high) = (
-            band.from_pitch.min(band.to_pitch),
-            band.from_pitch.max(band.to_pitch),
-        );
+        let (low, high) = band.pitches();
 
         let mut picked = match (&self.roll, band.extend) {
             (Some(roll), true) => (*roll.picked).clone(),

@@ -97,6 +97,8 @@
     --link-color: #{lift($primary, 18%)};
     --link-hover-color: #{lift($primary, 45%)};
 
+    --take-color: #{color.mix($primary, $surface, 22%)};
+
     --danger-color: #{$danger};
     --warning-color: #{$warning};
     --success-color: #{$success};

@@ -135,6 +135,7 @@ impl Tracks {
                     span={pitch.span}
                     {nudge}
                     lane={velocity}
+                    band={self.note_band_of(snippet_id, at)}
                     continuation_title={self.l10n.text("tracks-note-continuation")}
                     press={self.note_press(ctx, snippet_id, at)} />
             };

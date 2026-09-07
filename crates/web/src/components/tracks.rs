@@ -13,8 +13,8 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch, Readout, Rotary,
-    Swatch, TextInput, TransportBar, Waveform, block_row, insertion_toggle, menu_row,
+    Block, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch, Readout, RollBand,
+    Rotary, Swatch, TextInput, TransportBar, Waveform, block_row, insertion_toggle, menu_row,
     menu_tap_glyph, tap_glyph, timecode,
 };
 use crate::ctx::link_ctx;
