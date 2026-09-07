@@ -15,18 +15,20 @@ Both can come from local hardware or [Peers](peers).
 
 1. Open an input strip's settings and enable **MIDI support**.
 2. In **Routing**, connect the keyboard's MIDI output to that input.
-3. Send the input to a bus with a synthesizer, or to a MIDI output feeding an
-   external instrument.
+3. Send the input to a bus with a synthesizer, add a synthesizer to the input's
+   own chain, or send it to a MIDI output feeding an external instrument.
 
 Audio channels and MIDI support are independent. Choose **None** for audio
 channels to make a MIDI-only port. The add menu's **MIDI** option creates this
 configuration directly.
 
 The MIDI meter is drawn because the switch is on, not because something arrived.
-A channel with no audio channels shows no audio bar, and channel effects do not
-receive MIDI.
+A channel with no audio channels shows no audio bar.
 
-Input and output effects process audio. To synthesize incoming MIDI, use a bus.
+An input channel's effects receive the notes it takes, so a synthesizer in that
+chain plays them, as long as the channel also has audio channels to sound
+through. Output channel effects receive audio only. A bus always hands its
+chain the notes sent to it.
 
 ### Virtual keyboard
 

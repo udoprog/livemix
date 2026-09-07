@@ -346,7 +346,7 @@ impl Component for PianoRoll {
                         data-test="stem"
                         data-note={drawn.note.to_string()}
                         data-channel={drawn.channel.to_string()}
-                        data-at={note.at.to_string()}
+                        data-at={drawn.at.to_string()}
                         data-velocity={drawn.velocity.to_string()}
                         title={said(&drawn)}
                         style={format!("left: {left:.4}%; height: {stem:.4}%")}
@@ -517,7 +517,14 @@ const ZOOM_STEP: f64 = 1.25;
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_SPAN, FIT_SPAN, MAX_PITCH, MAX_SPAN, MIN_SPAN, Nudge, Pitch};
+    use std::collections::HashSet;
+    use std::rc::Rc;
+
+    use yew::{AttrValue, Callback};
+
+    use super::{
+        DEFAULT_SPAN, FIT_SPAN, MAX_PITCH, MAX_SPAN, MIN_SPAN, Nudge, PianoRollProps, Pitch,
+    };
 
     /// **A fit shows every note and a little air**, and never less than an
     /// octave however few notes there are.
@@ -736,5 +743,72 @@ mod tests {
 
         assert_eq!(up.note, MAX_PITCH);
         assert_eq!(up.velocity, super::MAX_VELOCITY);
+    }
+
+    /// **A note under a drag is one note everywhere it is drawn.** `shown` is
+    /// what both the roll and the velocity lane below it draw from, and it
+    /// answers with the note the drag is making rather than the one on file.
+    /// Everything read off the element has to come from that one answer: the
+    /// stem is positioned from its onset, so a stem that named the stored onset
+    /// instead would stand at one place and say another, and disagree with the
+    /// note body above it, which names the drawn one.
+    #[test]
+    fn a_note_under_a_drag_is_drawn_and_named_from_the_same_note() {
+        let note = api::Note {
+            at: 1_000,
+            len: 100,
+            channel: 0,
+            note: 60,
+            velocity: 100,
+        };
+
+        let props = |nudge: Nudge, picked: bool| PianoRollProps {
+            notes: None,
+            picked: Rc::new(match picked {
+                true => HashSet::from([note.key()]),
+                false => HashSet::new(),
+            }),
+            offset: 0,
+            len: 10_000,
+            low: 0,
+            span: MAX_SPAN,
+            nudge,
+            lane: true,
+            press: Callback::noop(),
+            continuation_title: AttrValue::default(),
+        };
+
+        let moved = Nudge {
+            at: 400,
+            len: 0,
+            pitch: 0,
+            velocity: 0,
+        };
+
+        let high = MAX_PITCH;
+
+        let (_, picked, drawn) =
+            super::shown(&props(moved, true), high, &note).expect("the note is on the keyboard");
+
+        assert!(picked, "a drag draws the note it is holding");
+
+        assert_eq!(
+            drawn.at,
+            note.at + 400,
+            "the drawn note did not take the drag's onset"
+        );
+
+        assert_ne!(
+            drawn.at, note.at,
+            "the drawn onset and the stored one have to differ, or this proves nothing"
+        );
+
+        // A note nothing is dragging is itself, so the two readings agree and
+        // there is nothing to get wrong.
+        let (_, picked, still) =
+            super::shown(&props(Nudge::default(), false), high, &note).expect("still on it");
+
+        assert!(!picked);
+        assert_eq!(still.at, note.at);
     }
 }

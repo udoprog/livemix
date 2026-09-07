@@ -1135,8 +1135,16 @@ impl Processor {
 
             let events = events || fed_events;
 
+            // **A bus with no audio layout has no channels to sum into**, so
+            // nothing sent to it can make it carry audio however wide the
+            // source is - the same mask an output port puts on its own answer
+            // below, and one a bus needed the moment it could be made with no
+            // layout at all. Unmasked, the claim travelled: every port the bus
+            // fed inherited it, and both ends published audio the desk had
+            // already measured as silence.
             let carries = Carries {
-                audio: audio || fed_audio || bus.inserts.produces_audio(events),
+                audio: bus.kind.channels() != 0
+                    && (audio || fed_audio || bus.inserts.produces_audio(events)),
                 events,
             };
 

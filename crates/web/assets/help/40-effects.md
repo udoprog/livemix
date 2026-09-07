@@ -52,8 +52,12 @@ points.
 3. Add a synthesizer to the bus's chain.
 4. Route the bus to an audio output.
 
-The synthesizer combines its sound with other audio on the bus. A synthesizer
-on an input or output port does not receive MIDI and remains silent.
+The synthesizer combines its sound with other audio on the bus.
+
+An input channel plays its own notes the same way. Add a synthesizer to the
+chain of an input that has MIDI support and audio channels, and it sounds
+there with nothing routed in. On an output channel, or on a channel with no
+audio channels, a synthesizer stays silent.
 
 Set its waveform, voice count, envelope, filter, tuning and glide in the effect
 window. When all voices are occupied, a new note replaces the oldest voice.

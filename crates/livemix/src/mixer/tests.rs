@@ -8420,6 +8420,69 @@ fn a_tail_is_not_re_armed_while_it_is_running() {
     );
 }
 
+/// **A bus with no audio layout carries no audio, whatever is sent to it.**
+///
+/// A bus can now be made with no audio layout at all - that is what a bus of
+/// notes is - and such a bus has no channels to sum into. So a stereo channel
+/// routed to it delivers nothing, which is what the output measures, and the
+/// answer the desk publishes has to say the same.
+///
+/// **The claim travelled when it was wrong.** `refresh_feeds` hands a bus's
+/// answer on to every port the bus feeds, so an unmasked bus made both ends
+/// publish audio that had already been measured as silence - and the surface
+/// reads the published answer wherever it asks what actually reaches a strip.
+/// An output port has always masked its own answer by what it is set up to
+/// carry; this is that mask, one layer up.
+#[test]
+fn a_bus_with_no_audio_layout_carries_no_audio() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Stereo)
+        .bus(Kind::None)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.connected(0, true, false);
+    rig.feed(0, &[1.0; 64]);
+
+    for _ in 0..4 {
+        rig.cycle().expect("cycle");
+    }
+
+    assert!(
+        rig.mixer.inputs[0].carries.audio,
+        "the channel feeding the bus does not carry audio, so this proves nothing"
+    );
+
+    assert_eq!(
+        peak(rig.published(0, 0)),
+        0.0,
+        "a bus with no audio layout passed audio, which is the other bug"
+    );
+
+    assert!(
+        !rig.mixer.buses[0].carries.audio,
+        "a bus with no channels to sum into claimed to carry audio"
+    );
+
+    assert!(
+        !rig.mixer.outputs[0].carries.audio,
+        "the claim travelled to the port the bus feeds"
+    );
+
+    // The same bus given a layout carries what reaches it, so what the mask
+    // reads is the layout rather than an answer switched off for good.
+    rig.mixer.buses[0].kind = Kind::Stereo;
+    rig.mixer.refresh_feeds();
+
+    assert!(
+        rig.mixer.buses[0].carries.audio,
+        "a bus given a layout did not take up the audio already routed to it"
+    );
+}
+
 /// **A synthesizer makes a MIDI-enabled channel a source of its own.** A
 /// channel with an audio width has an audio chain, and its own MIDI endpoint is
 /// what hands that chain notes - so a synth standing in it carries audio, and

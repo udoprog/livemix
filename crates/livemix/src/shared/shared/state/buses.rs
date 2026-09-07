@@ -534,9 +534,14 @@ impl<'a> SharedState<'a> {
     /// so it holds samples and events side by side and takes whichever a source
     /// gives it. What each end is *configured* to carry only says how many
     /// endpoints there are to map between; it does not say what either end will
-    /// refuse. So both ends are counted the same way - the audio channels, and
-    /// one more where messages are enabled - and a bus of notes has the one
-    /// endpoint a port of notes has.
+    /// refuse. So both ends are counted the same way - the audio channels, or
+    /// the single endpoint messages alone leave where there are none - and a bus
+    /// of notes has the one endpoint a port of notes has.
+    ///
+    /// **It is a floor and not a sum.** A [`ChannelMap`] describes the audio
+    /// fold and nothing else, so adding the message endpoint to the count would
+    /// read a mono channel as two and fold it into a stereo bus one channel at a
+    /// time, leaving the other side of the mix silent.
     pub(crate) fn set_bus_input_channels(&self, bus_id: BusId, port: PortId, channels: ChannelMap) {
         let from = self
             .inner

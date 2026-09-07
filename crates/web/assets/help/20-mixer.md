@@ -20,8 +20,10 @@ Input and output ports have **None**, **Mono** or **Stereo** audio channels
 and an independent **MIDI support** switch. Configure these in the strip's
 settings.
 
-To turn MIDI notes into sound, send them to a bus with a synthesizer.
-A port's own effects chain does not receive MIDI. See [MIDI](midi).
+To turn MIDI notes into sound, add a synthesizer to a bus's chain and send the
+notes to that bus, or add one to an input channel that has both MIDI support
+and audio channels, where it plays the notes that channel takes. Output
+channels and channels with no audio channels stay silent. See [MIDI](midi).
 
 ## Sends and outputs
 
