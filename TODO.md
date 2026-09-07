@@ -108,6 +108,60 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   letting it fold down, and test at more than one sample rate, since where the
   limit falls moves with it - a note that is silent at 44.1k may sound at 96k
   and that is correct.
+- [ ] **A stale note fetch overwrites an edit that has already landed.**
+  User-reported 2026-09-07 as MIDI edits that "quickly snap" back. `Msg::Notes`
+  in `tracks.rs` does `self.notes.insert(key, ..)` unconditionally: it never
+  checks that the response is the one `asking_notes` is holding for that key.
+  `snippet_notes` hands back a request id and `want_notes` stores it, so the
+  check is available and simply not made. musli-web spawns a task per request,
+  so an older fetch issued before an edit can land after the edit's fetch and
+  put the pre-edit notes back. Worse than a flicker: `drawn_notes` already
+  records the newest ask, so `want_notes` will not ask again and the stale
+  notes can *stay* until something else moves.
+
+  Drop a response whose request is not the outstanding one, the way
+  `History::finish` in `midi_monitor.rs` already does for the traffic window -
+  the pattern is in the codebase, this call just does not use it. **A browser
+  test cannot see this**: e2e serves from a current_thread runtime, so
+  responses come back in order there. Pin it with a unit test that delivers two
+  responses out of order.
+
+  While in there, check whether an edit is shown before its round trip at all.
+  If it is not, some of the "snap" is the note only appearing once the server
+  answers, which is a different fix and worth separating from this one.
+- [ ] **Open the roll on one take.** User-reported 2026-09-07: right-clicking a
+  take should offer "Edit notes" for that take alone. Today the row is on the
+  *lane* menu and opens the whole track - `Msg::EditNotes(track_id)` and
+  `edit_notes` in `tracks/editor.rs` are keyed by track throughout, and
+  `Editing` holds a `track` and nothing narrower. The take menu already exists
+  (`take_menu` in `takes.rs`) and is where the row goes. Decide what the editor
+  shows when it is opened on a take - that take alone, or the track with that
+  take brought into view and the others dimmed - and say which in the help text,
+  because "edit notes" now means two things.
+- [ ] **Make the roll's gestures direct, and drop the tutorial from the menu.**
+  User-reported 2026-09-07: the lane menu carries an "INSANE amount of text"
+  under Edit notes. That is `NOTE_GESTURES` in `tracks.rs`, six lines rendered
+  into the menu, and its own comment says why they are there: "All but the
+  velocity lane's stems are held under `alt` or are a double-click, so a hand
+  that tries neither meets only the one; the lane's own menu is where they are
+  said."
+
+  So the text is a symptom. **Three of the things the user asked for already
+  exist and are only unreachable**: zooming out to the whole keyboard
+  (`MAX_SPAN` is 128, the full range) is Alt and scroll, sweeping a selection is
+  Alt and drag, and moving every picked note together is `send_nudge` and works
+  once they are picked. Give them affordances a hand finds - a plain drag on
+  empty roll to sweep, a visible zoom control or plain scroll to zoom - and the
+  six lines have nothing left to explain. Removing the text without that leaves
+  the features stranded, which is worse than the wall.
+- [ ] **A key on the roll's keyboard writes a note at the playhead.**
+  User-reported 2026-09-07. Pressing a piano key should add a note at the
+  playhead in the take being edited, not only sound the pitch. Decide how long
+  the note it writes is - the grid step where there is a grid is the obvious
+  answer, and there needs to be one when there is not - and what happens when
+  the playhead is outside the take being edited. This is a way of entering notes
+  rather than an audition, so it belongs with the drawing gestures and wants the
+  same undo.
 - [ ] **A MIDI take resizes freely.** User-reported 2026-09-07: dragging either
   edge of a MIDI take should just do what the drag says, with no constraint. It
   is clamped in two places today and both have to give.
