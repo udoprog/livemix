@@ -2616,7 +2616,13 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.resize_snippet(request.snippet_id, request.at, request.offset, request.len);
+                shared.resize_snippet(
+                    request.snippet_id,
+                    request.at,
+                    request.lead,
+                    request.offset,
+                    request.len,
+                );
                 outgoing.write(api::Empty);
             }
             api::Request::Undo => {
@@ -3571,7 +3577,7 @@ mod tests {
         .expect("a summary on the disk");
 
         let short = 6_400u64;
-        state.resize_snippet(snippet_id, 0, 0, short);
+        state.resize_snippet(snippet_id, 0, 0, 0, short);
 
         let grown = 12_800u64;
 

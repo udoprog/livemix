@@ -770,10 +770,19 @@ pub struct ReorderSnippetRequest {
 }
 
 /// Pull one edge of a take in or out.
+///
+/// `at` is where the take begins on the transport and `offset`/`len` are the
+/// stretch of the recording it plays. **`lead` is how far into the take that
+/// stretch begins**, which is what lets a take be longer than the material it
+/// holds: a MIDI take is a container of notes and the empty stretch before
+/// them is meaningful. It is `SnippetPart::start` and is zero for every take
+/// that begins where its material does.
 #[derive(Debug, Encode, Decode)]
 pub struct ResizeSnippetRequest {
     pub snippet_id: SnippetId,
     pub at: u64,
+    #[musli(default)]
+    pub lead: u64,
     pub offset: u64,
     pub len: u64,
 }

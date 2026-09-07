@@ -217,9 +217,10 @@ enum Gesture {
         snippet: SnippetId,
         right: bool,
         grab: u64,
-        at: u64,
-        offset: u64,
-        len: u64,
+        take: Stretch,
+        /// Whether this take may be longer than the material it holds, which
+        /// notes may be and audio may not; see [`resized`].
+        free: bool,
     },
     Pan {
         from: f64,
@@ -667,18 +668,91 @@ fn held_delta(delta: i64, earliest: u64) -> i64 {
 }
 
 /// Where a take's edge lands, as the three numbers that say so.
-fn resized(right: bool, delta: i64, at: u64, offset: u64, len: u64) -> (u64, u64, u64) {
+fn resized(right: bool, delta: i64, take: Stretch, free: bool) -> Stretch {
+    let Stretch {
+        at,
+        lead,
+        offset,
+        len,
+    } = take;
+
     if right {
-        return (at, offset, len.saturating_add_signed(delta).max(1));
+        return Stretch {
+            len: len.saturating_add_signed(delta).max(1),
+            ..take
+        };
     }
 
-    let delta = delta.max(-(offset as i64)).min(len as i64 - 1);
+    // The head cannot pass the tail, and a take cannot begin before the
+    // transport does.
+    let delta = delta.min(take.end() as i64 - 1).max(-(at as i64));
 
-    (
-        at.saturating_add_signed(delta),
-        offset.saturating_add_signed(delta),
-        len.saturating_add_signed(-delta),
-    )
+    // **A take that cannot be longer than its material stops where the
+    // material does**, which is the head's own version of the tail being
+    // clamped: there are no samples out there for the take to have.
+    let delta = match free {
+        true => delta,
+        false => delta.max(-(offset as i64)),
+    };
+
+    let (lead, offset, len) = if delta < 0 {
+        // **Growing leftwards walks into the material first.** There may be
+        // recording before the take's first frame, and revealing it is what a
+        // person means before they mean anything about empty stretch.
+        let grew = delta.unsigned_abs();
+        let into = grew.min(offset);
+
+        (
+            lead.saturating_add(grew - into),
+            offset - into,
+            len.saturating_add(into),
+        )
+    } else {
+        // **And shrinking eats the empty stretch first**, for the same reason
+        // read backwards: what was last added is what is first taken away.
+        let shrank = delta.unsigned_abs();
+        let off_lead = shrank.min(lead);
+        let rest = shrank - off_lead;
+
+        (
+            lead - off_lead,
+            offset.saturating_add(rest),
+            len.saturating_sub(rest).max(1),
+        )
+    };
+
+    Stretch {
+        at: at.saturating_add_signed(delta),
+        lead,
+        offset,
+        len,
+    }
+}
+
+/// **Where a take sits and what of its recording it plays.** `lead` is empty
+/// stretch before the material begins, so a take can be longer than what it
+/// holds; see [`api::ResizeSnippetRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stretch {
+    pub(crate) at: u64,
+    pub(crate) lead: u64,
+    pub(crate) offset: u64,
+    pub(crate) len: u64,
+}
+
+impl Stretch {
+    /// How long the take is, which is its material plus whatever empty stretch
+    /// stands before it.
+    #[inline]
+    pub(crate) fn span(&self) -> u64 {
+        self.lead.saturating_add(self.len)
+    }
+
+    /// Where it ends on the transport.
+    #[inline]
+    pub(crate) fn end(&self) -> u64 {
+        self.at.saturating_add(self.span())
+    }
 }
 
 /// One take as the surface is about to draw it.
@@ -1785,17 +1859,7 @@ impl Component for Tracks {
                 right,
                 grab,
             } => {
-                let Some((at, len)) = self.global.snippet_span(snippet) else {
-                    return false;
-                };
-
-                let Some(offset) = self
-                    .global
-                    .tracks()
-                    .borrow()
-                    .values()
-                    .find_map(|t| t.snippets.get(&snippet).map(|s| s.offset()))
-                else {
+                let Some(take) = self.stretch(snippet) else {
                     return false;
                 };
 
@@ -1808,9 +1872,8 @@ impl Component for Tracks {
                     snippet,
                     right,
                     grab: self.frames_of(grab),
-                    at,
-                    offset,
-                    len,
+                    take,
+                    free: self.plays_notes(snippet),
                 });
 
                 true
@@ -2131,23 +2194,20 @@ impl Component for Tracks {
                         snippet,
                         right,
                         grab,
-                        at: was_at,
-                        offset: was_offset,
-                        len: was_len,
+                        take,
+                        free,
                     }) => {
-                        let edge = if right {
-                            was_at.saturating_add(was_len)
-                        } else {
-                            was_at
-                        };
+                        let edge = if right { take.end() } else { take.at };
 
                         let want = edge.saturating_add_signed(to as i64 - grab as i64);
                         let landed = self.snap_point(want, Landing::Take).unwrap_or(want);
                         let delta = landed as i64 - edge as i64;
 
-                        let (at, offset, len) = resized(right, delta, was_at, was_offset, was_len);
-
-                        self.global.resize_snippet(snippet, at, offset, len, false);
+                        self.global.resize_snippet(
+                            snippet,
+                            resized(right, delta, take, free),
+                            false,
+                        );
                         true
                     }
                     Some(Gesture::Pan { from, start }) => {
@@ -2385,8 +2445,8 @@ impl Component for Tracks {
                 }
 
                 if let Some(Gesture::Edge { snippet, .. }) = pressed {
-                    if let Some((at, offset, len)) = self.stretch(snippet) {
-                        self.global.resize_snippet(snippet, at, offset, len, true);
+                    if let Some(take) = self.stretch(snippet) {
+                        self.global.resize_snippet(snippet, take, true);
                     }
 
                     self.want_peaks(ctx);
@@ -3267,9 +3327,13 @@ mod tests {
             snippet,
             right: true,
             grab: 0,
-            at: 0,
-            offset: 0,
-            len: 100,
+            take: super::Stretch {
+                at: 0,
+                lead: 0,
+                offset: 0,
+                len: 100,
+            },
+            free: false,
         });
         assert!(!cancel_take(&mut pressed, &mut drag));
         assert!(matches!(pressed, Some(Gesture::Edge { .. })));
@@ -3489,31 +3553,142 @@ mod tests {
     /// **Pulling an edge moves that edge and nothing else.**
     #[test]
     fn resizing_moves_only_the_edge_being_pulled() {
-        use super::resized;
+        use super::{Stretch, resized};
 
-        let (at, offset, len) = (1_000u64, 500u64, 1_000u64);
+        let take = Stretch {
+            at: 1_000,
+            lead: 0,
+            offset: 500,
+            len: 1_000,
+        };
 
-        let (a, o, l) = resized(false, 200, at, offset, len);
-        assert_eq!(a, 1_200, "the take now begins later");
-        assert_eq!(o, 700, "further into the recording, by the same amount");
-        assert_eq!(l, 800, "and is shorter, which is the whole point");
-        assert_eq!(a + l, at + len, "the far edge did not move");
+        let now = resized(false, 200, take, true);
+        assert_eq!(now.at, 1_200, "the take now begins later");
+        assert_eq!(
+            now.offset, 700,
+            "further into the recording, by the same amount"
+        );
+        assert_eq!(now.len, 800, "and is shorter, which is the whole point");
+        assert_eq!(now.end(), take.end(), "the far edge did not move");
 
-        let (a, o, l) = resized(false, -300, at, offset, len);
-        assert_eq!((a, o, l), (700, 200, 1_300));
-        assert_eq!(a + l, at + len, "and still the far edge did not move");
+        let now = resized(false, -300, take, true);
+        assert_eq!(
+            (now.at, now.lead, now.offset, now.len),
+            (700, 0, 200, 1_300)
+        );
+        assert_eq!(now.end(), take.end(), "and still the far edge did not move");
 
-        let (a, o, l) = resized(false, -9_000, at, offset, len);
-        assert_eq!(o, 0, "at the start of the recording");
-        assert_eq!(a, 500, "and the take begins where that puts it");
-        assert_eq!(a + l, at + len);
+        let now = resized(true, 400, take, true);
+        assert_eq!(
+            (now.at, now.lead, now.offset, now.len),
+            (1_000, 0, 500, 1_400)
+        );
 
-        let (a, o, l) = resized(true, 400, at, offset, len);
-        assert_eq!((a, o, l), (1_000, 500, 1_400));
+        let now = resized(true, -9_000, take, true);
+        assert_eq!(
+            (now.at, now.offset),
+            (1_000, 500),
+            "the near edge never moves"
+        );
+        assert_eq!(now.len, 1, "and a take is never pulled inside out");
+    }
 
-        let (a, o, l) = resized(true, -9_000, at, offset, len);
-        assert_eq!((a, o), (1_000, 500), "the near edge never moves");
-        assert_eq!(l, 1, "and a take is never pulled inside out");
+    /// **Growing a take leftwards walks into the recording first, and carries
+    /// on past it.** There may be material before the take's first frame, and
+    /// revealing it is what the drag means while there is any; once the take
+    /// begins at the recording's own first frame there is nothing further in,
+    /// and what the drag asks for after that is empty stretch in front.
+    ///
+    /// The three numbers a take was kept in could not say that - `at` and
+    /// `offset` moved together, so a take could not begin before its material
+    /// - which is why the take carries where its material sits inside it.
+    #[test]
+    fn a_take_grows_past_the_front_of_its_material() {
+        use super::{Stretch, resized};
+
+        let take = Stretch {
+            at: 1_000,
+            lead: 0,
+            offset: 500,
+            len: 1_000,
+        };
+
+        let now = resized(false, -900, take, true);
+        assert_eq!(now.at, 100, "the take begins where the drag put it");
+        assert_eq!(now.offset, 0, "at the recording's own first frame");
+        assert_eq!(now.lead, 400, "and the rest of the drag is empty stretch");
+        assert_eq!(
+            now.len, 1_500,
+            "which is not material, so the material grew by 500"
+        );
+        assert_eq!(now.span(), 1_900, "the take is as long as the drag asked");
+        assert_eq!(now.end(), take.end(), "and the far edge did not move");
+
+        assert_eq!(
+            resized(false, -1_000, take, true).at,
+            0,
+            "a take never begins before the transport does"
+        );
+
+        // **A take of audio stops where its material does.** There are no
+        // samples in front of the recording to play, so the head is held at
+        // them the way the tail is held to the end.
+        let held = resized(false, -900, take, false);
+        assert_eq!(
+            held.at, 500,
+            "the head stopped at the recording's first frame"
+        );
+        assert_eq!(
+            (held.lead, held.offset),
+            (0, 0),
+            "with nothing in front of it"
+        );
+        assert_eq!(held.len, 1_500, "and the whole recording behind it");
+        assert_eq!(held.end(), take.end(), "the far edge did not move");
+    }
+
+    /// **And shrinking it takes the empty stretch back before the material**,
+    /// which is the same gesture read backwards: what was last added is what
+    /// is first taken away, so a drag out and back leaves the take it started
+    /// as.
+    #[test]
+    fn shrinking_a_grown_take_eats_the_empty_stretch_first() {
+        use super::{Stretch, resized};
+
+        let take = Stretch {
+            at: 1_000,
+            lead: 400,
+            offset: 0,
+            len: 1_500,
+        };
+
+        let now = resized(false, 250, take, true);
+        assert_eq!(
+            (now.at, now.lead),
+            (1_250, 150),
+            "the empty stretch gave way"
+        );
+        assert_eq!(
+            (now.offset, now.len),
+            (0, 1_500),
+            "and the material was not touched at all"
+        );
+
+        let now = resized(false, 900, take, true);
+        assert_eq!(now.lead, 0, "the empty stretch is gone");
+        assert_eq!(
+            (now.offset, now.len),
+            (500, 1_000),
+            "and only then does the head walk into the material"
+        );
+        assert_eq!(now.at, 1_900, "and the head is where the drag put it");
+        assert_eq!(now.end(), take.end(), "the far edge never moved");
+
+        assert_eq!(
+            resized(false, 250, resized(false, -250, take, true), true),
+            take,
+            "out and back leaves the take it started as"
+        );
     }
 
     /// **Every reading is on a grid line, and there are never more than fit.**

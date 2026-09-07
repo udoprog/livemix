@@ -58,6 +58,24 @@ pub fn crossings(parts: &[SnippetPart]) -> impl Iterator<Item = (usize, u64, u64
     })
 }
 
+/// **Where a take's material sits inside it**, which a take of one part can
+/// say and a crossfade cannot: `lead` is empty stretch before the material
+/// begins, and the take is that much longer than what it plays.
+///
+/// A take of more than one part answers to [`set_stretch`] instead. Its parts
+/// already stand at their own offsets inside it, and a lead over the whole
+/// would have to decide what happened to every seam.
+pub fn set_placement(parts: &mut [SnippetPart], lead: u64, offset: u64, len: u64) {
+    let [only] = parts else {
+        set_stretch(parts, offset, len);
+        return;
+    };
+
+    only.start = lead;
+    only.offset = offset;
+    only.len = len;
+}
+
 /// **What the take plays, moved and trimmed as one.**
 pub fn set_stretch(parts: &mut [SnippetPart], offset: u64, len: u64) {
     let one = parts.len() == 1;

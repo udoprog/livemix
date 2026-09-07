@@ -2,13 +2,18 @@ use super::*;
 
 impl Tracks {
     /// Where a take begins and what stretch of its recording it plays.
-    pub(crate) fn stretch(&self, snippet_id: SnippetId) -> Option<(u64, u64, u64)> {
+    pub(crate) fn stretch(&self, snippet_id: SnippetId) -> Option<Stretch> {
         let tracks = self.global.tracks().borrow();
 
         tracks
             .values()
             .find_map(|t| t.snippets.get(&snippet_id))
-            .map(|s| (s.at, s.offset(), s.len()))
+            .map(|s| Stretch {
+                at: s.at,
+                lead: s.lead(),
+                offset: s.offset(),
+                len: s.played(),
+            })
     }
 
     /// A part's fade length at one end, read fresh off the model.

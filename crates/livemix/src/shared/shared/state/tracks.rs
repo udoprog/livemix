@@ -510,12 +510,26 @@ impl Snippet {
         api::parts::split(&mut self.parts, at)
     }
 
-    /// **What the take plays, moved and trimmed as one.** The head part gives up
-    /// or takes back frames of its own recording and the tail part's length
-    /// follows, so a crossfade in the middle keeps its overlap and the parts
-    /// stay in step with each other.
-    pub(crate) fn set_stretch(&mut self, offset: u64, len: u64) {
-        api::parts::set_stretch(&mut self.parts, offset, len);
+    /// **Where this take's material sits inside it, and what of it plays.** A
+    /// take of one part carries the lead; a crossfade answers to
+    /// [`api::parts::set_stretch`] instead, its head part giving up or taking
+    /// back frames of its own recording with the tail's length following, so
+    /// the overlap in the middle is kept.
+    pub(crate) fn set_placement(&mut self, lead: u64, offset: u64, len: u64) {
+        api::parts::set_placement(&mut self.parts, lead, offset, len);
+    }
+
+    /// **Empty stretch before the take's material begins**, which is what lets
+    /// a take of notes be longer than the notes it holds.
+    #[inline]
+    pub(crate) fn lead(&self) -> u64 {
+        self.parts.first().map(|p| p.start).unwrap_or(0)
+    }
+
+    /// How much of the take is material, which is all of it but the lead.
+    #[inline]
+    pub(crate) fn played(&self) -> u64 {
+        self.len().saturating_sub(self.lead())
     }
 }
 
@@ -1282,7 +1296,14 @@ impl<'a> SharedState<'a> {
     }
 
     /// Pull one edge of a take in or out.
-    pub(crate) fn resize_snippet(&self, snippet_id: SnippetId, at: u64, offset: u64, len: u64) {
+    pub(crate) fn resize_snippet(
+        &self,
+        snippet_id: SnippetId,
+        at: u64,
+        lead: u64,
+        offset: u64,
+        len: u64,
+    ) {
         let step = self.placed(snippet_id);
 
         {
@@ -1305,22 +1326,32 @@ impl<'a> SharedState<'a> {
 
             let recording_id = snippet.recording_id();
 
-            let (want_at, want_offset, want_len) = (at, offset, len);
+            let (want_at, want_lead, want_offset, want_len) = (at, lead, offset, len);
 
             drop(tracks);
 
-            let Some(frames) = self
+            let Some((frames, signal)) = self
                 .inner
                 .recordings
                 .lock()
                 .get(&recording_id)
-                .map(|r| r.frames)
+                .map(|r| (r.frames, r.signal))
             else {
                 return;
             };
 
-            let offset = want_offset.min(frames);
-            let len = want_len.min(frames.saturating_sub(offset));
+            // **A take of audio cannot be longer than what was recorded**;
+            // there are no samples out there to play, so an edge asking for
+            // them is held to the material. A take of notes is a container,
+            // and the empty stretch either side of them is meaningful - it is
+            // where more notes go - so its edges do what the drag said.
+            let (lead, offset, len) = match signal.is_midi() {
+                true => (want_lead, want_offset, want_len),
+                false => {
+                    let offset = want_offset.min(frames);
+                    (0, offset, want_len.min(frames.saturating_sub(offset)))
+                }
+            };
 
             if len == 0 {
                 return;
@@ -1335,12 +1366,17 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            if snippet.at == want_at && snippet.offset() == offset && snippet.len() == len {
+            let same = snippet.at == want_at
+                && snippet.lead() == lead
+                && snippet.offset() == offset
+                && snippet.played() == len;
+
+            if same {
                 return;
             }
 
             snippet.at = want_at;
-            snippet.set_stretch(offset, len);
+            snippet.set_placement(lead, offset, len);
         }
 
         if let Some(step) = step {
@@ -3213,6 +3249,63 @@ mod tests {
         );
         state.extend_take(recording, snippet, 480, false);
         (track, snippet, path)
+    }
+
+    /// **A take of notes may be longer than the notes it holds; a take of audio
+    /// may not.** A MIDI take is a container, and the empty stretch either side
+    /// of its notes is where more notes go - so an edge dragged out there is
+    /// asking for something the take can have. Audio has no samples out there
+    /// to play, so its edges are still held to what was recorded.
+    ///
+    /// Both edges are pulled at once, because they were wrong in different
+    /// ways: the tail was one length clamped to the material, and the head
+    /// could not move at all once the take began at the recording's own first
+    /// frame.
+    #[tokio::test]
+    async fn a_take_of_notes_resizes_past_its_material_and_a_take_of_audio_does_not() {
+        for signal in [api::Signal::Audio, api::Signal::Midi] {
+            let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+            let state = shared.shared();
+            let storage = Arc::new(Memory::new());
+            state.set_storage(storage.clone());
+            state.set_tracks_directory(PathBuf::from(DIRECTORY));
+
+            let (track, snippet, _) = retirement_take(&state, signal);
+            state.move_snippet(snippet, 480, None);
+
+            // The tail out past the material, and the head out in front of it:
+            // the take begins 480 frames earlier with its material where it is.
+            state.resize_snippet(snippet, 0, 480, 0, 960);
+
+            let tracks = state.tracks().lock();
+            let take = &tracks[&track].snippets[&snippet];
+
+            let notes = signal.is_midi();
+
+            assert_eq!(
+                take.lead(),
+                if notes { 480 } else { 0 },
+                "{signal:?}: the empty stretch in front of the material"
+            );
+
+            assert_eq!(
+                take.played(),
+                if notes { 960 } else { 480 },
+                "{signal:?}: how much of the take is material"
+            );
+
+            assert_eq!(
+                take.len(),
+                if notes { 1_440 } else { 480 },
+                "{signal:?}: how long the take is"
+            );
+
+            assert_eq!(
+                take.offset(),
+                0,
+                "{signal:?}: the material still begins at the recording's first frame"
+            );
+        }
     }
 
     #[tokio::test]

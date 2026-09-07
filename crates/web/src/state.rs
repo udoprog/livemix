@@ -5,7 +5,7 @@ use std::rc::{Rc, Weak};
 
 use yew::prelude::*;
 
-use crate::components::StripLayoutConfig;
+use crate::components::{Stretch, StripLayoutConfig};
 use crate::error::{Error, ErrorSink, Message};
 
 use api::{
@@ -373,6 +373,21 @@ impl Snippet {
     #[inline]
     pub(crate) fn offset(&self) -> u64 {
         api::parts::offset(&self.parts)
+    }
+
+    /// **Empty stretch before the take's material begins**, which is what lets
+    /// a take be longer than what it plays. Zero for every take that begins
+    /// where its material does, and for a crossfade, whose parts stand at
+    /// their own offsets inside it.
+    #[inline]
+    pub(crate) fn lead(&self) -> u64 {
+        self.parts.first().map(|p| p.start).unwrap_or(0)
+    }
+
+    /// How much of the take is material, which is all of it but the lead.
+    #[inline]
+    pub(crate) fn played(&self) -> u64 {
+        self.len().saturating_sub(self.lead())
     }
 
     /// **Whether this take is a crossfade**, which is what more than one part
@@ -3527,20 +3542,36 @@ impl Global {
     }
 
     /// Pull one edge of a take in or out.
-    pub(crate) fn resize_snippet(
-        &self,
-        snippet_id: SnippetId,
-        at: u64,
-        offset: u64,
-        len: u64,
-        send: bool,
-    ) {
+    /// **Where a take sits, and what of its recording it plays.**
+    ///
+    /// **A take may be longer than its material where the material is notes.**
+    /// Audio is clamped to what was recorded because there are no samples out
+    /// there to play; a MIDI take is a container, and the empty stretch either
+    /// side of the notes is meaningful - so `lead` and an over-long `len` are
+    /// taken as asked. The desk answers the same question the same way.
+    pub(crate) fn resize_snippet(&self, snippet_id: SnippetId, take: Stretch, send: bool) {
         let Some(recording) = self.recording_of(snippet_id) else {
             return;
         };
 
-        let offset = offset.min(recording.frames);
-        let len = len.min(recording.frames.saturating_sub(offset));
+        let Stretch {
+            at,
+            lead,
+            offset,
+            len,
+        } = match recording.signal.is_midi() {
+            true => take,
+            false => Stretch {
+                lead: 0,
+                offset: take.offset.min(recording.frames),
+                len: take.len.min(
+                    recording
+                        .frames
+                        .saturating_sub(take.offset.min(recording.frames)),
+                ),
+                ..take
+            },
+        };
 
         if len == 0 {
             return;
@@ -3553,12 +3584,15 @@ impl Global {
                 .get_mut(&track_id)
                 .and_then(|t| t.snippets.get_mut(&snippet_id))
                 .is_some_and(|s| {
-                    if s.recording || (s.at == at && s.offset() == offset && s.len() == len) {
+                    let same =
+                        s.at == at && s.lead() == lead && s.offset() == offset && s.played() == len;
+
+                    if s.recording || same {
                         return false;
                     }
 
                     s.at = at;
-                    api::parts::set_stretch(&mut s.parts, offset, len);
+                    api::parts::set_placement(&mut s.parts, lead, offset, len);
                     true
                 });
 
@@ -3573,6 +3607,7 @@ impl Global {
                 api::ResizeSnippetRequest {
                     snippet_id,
                     at,
+                    lead,
                     offset,
                     len,
                 },

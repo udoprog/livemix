@@ -1549,6 +1549,87 @@ async fn pull(driver: &e2e::TestDriver, edge: &str, dx: i64) -> Result<()> {
     Ok(())
 }
 
+/// **A MIDI take's edges do what the drag says, past the notes it holds.** A
+/// take of notes is a container and the empty stretch either side of them is
+/// where more notes go; audio has no samples out there, and its own edges are
+/// still held to the recording - which is what the audio tests above already
+/// say, so this one is about the take that is not.
+///
+/// The head is the half that could not move at all: the take's start and the
+/// material's start were one number, so once the take began at the recording's
+/// first frame the left edge was stuck. What is asserted is that both edges
+/// moved and the notes did not.
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_take_resizes_past_the_notes_it_holds(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    // **The take is imported at the playhead**, and it has to stand away from
+    // the start of the tape: a take never begins before the transport does, so
+    // one at zero has no room in front of it for the head to be pulled into.
+    one_lane(driver).await?;
+    driver.find_one_by(RULER).await?.click().await?;
+    import_midi_onto_lane(driver, session).await?;
+
+    let (left, width) = take_rect(driver).await?;
+
+    ensure!(
+        left > 20.0,
+        "the take stands at {left}px, with no room in front of it to grow into"
+    );
+
+    let played = starts(driver).await?;
+
+    pull(driver, TAKE_END, 60).await?;
+
+    driver
+        .wait_until("the tail to go out past the notes", async || {
+            Ok(take_rect(driver).await?.1 > width + 20.0)
+        })
+        .await?;
+
+    let (_, grown) = take_rect(driver).await?;
+
+    pull(driver, TAKE_START, -60).await?;
+
+    driver
+        .wait_until("the head to go out in front of them", async || {
+            Ok(take_rect(driver).await?.0 < left - 20.0)
+        })
+        .await?;
+
+    let (head, whole) = take_rect(driver).await?;
+
+    ensure!(
+        whole > grown + 20.0,
+        "the head moved without the take growing: {whole} against {grown}"
+    );
+
+    driver.wait_count(NOTE, SEEDED_NOTES).await?;
+
+    ensure!(
+        starts(driver).await? == played,
+        "the notes moved inside the take that grew around them"
+    );
+
+    driver
+        .snapshot("tracks-midi-take-resized-past-its-notes")
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    let (kept, kept_width) = take_rect(driver).await?;
+
+    ensure!(
+        (kept - head).abs() <= 1.0 && (kept_width - whole).abs() <= 1.0,
+        "the desk came back with the take at {kept} by {kept_width}, \
+         against {head} by {whole}"
+    );
+
+    Ok(())
+}
+
 /// **Both halves of a cut take draw their own waveform**, and go on drawing it
 /// when one of them is moved and then grown back towards the other.
 #[tracing::instrument(skip_all)]

@@ -275,7 +275,7 @@ mod session_config;
 pub(crate) use self::session_config::SessionConfig;
 
 mod tracks;
-pub(crate) use self::tracks::Tracks;
+pub(crate) use self::tracks::{Stretch, Tracks};
 
 mod transport;
 pub(crate) use self::transport::{TransportBar, timecode};

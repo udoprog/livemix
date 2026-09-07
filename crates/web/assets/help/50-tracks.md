@@ -50,6 +50,10 @@ A take whose format differs from its destination is marked:
 A paint click without a drag creates one grid step. Resize it by dragging its
 edges.
 
+A MIDI take can be longer than the notes it holds: dragging either edge out
+leaves empty space, which is where more notes go. An audio take cannot, because
+there are no samples out there to play, so its edges stop at the recording.
+
 Overlapping takes normally play only the topmost unmuted take. Use a crossfade
 to blend them instead.
 

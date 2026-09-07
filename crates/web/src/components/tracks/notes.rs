@@ -255,6 +255,18 @@ impl Tracks {
             .is_some_and(|recording| recording.signal.is_midi())
     }
 
+    /// **Whether a take plays notes**, named by its own id where the take
+    /// itself is not already in hand. It is what decides whether the take may
+    /// be longer than the material it holds; see [`super::resized`].
+    pub(crate) fn plays_notes(&self, snippet_id: SnippetId) -> bool {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|track| track.snippets.get(&snippet_id))
+            .is_some_and(|snippet| self.is_midi(snippet))
+    }
+
     /// Whether a lane holds any MIDI at all, which is what decides whether its
     /// menu has any notes to say anything about.
     pub(crate) fn lane_is_midi(&self, track: &Track) -> bool {
