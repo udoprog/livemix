@@ -98,6 +98,10 @@ text that appears once*.
 | `cli` | `livemixctl`: the desk from a terminal, over the same websocket the browser uses. |
 | `e2e` | Browser-driven tests. |
 
+**`crates/locales` stays, unused.** Settled by the user 2026-09-07. Nothing at
+runtime depends on the generated crate and the tools still write it; that is
+fine and it is not weight to drop. **Do not re-file removing it.**
+
 ## The model, and where each layer lives
 
 The same entities are restated at five layers. Changing one usually means
@@ -1789,8 +1793,14 @@ to the client that made it** — see *Changing something from the browser* above
 
 **Before adding a widget, look for the one that already does it.** The desk has
 a small vocabulary on purpose and a second spelling of an existing control is a
-cost paid by everyone who reads the page afterwards. Two rules that keep coming
-up because both have been broken more than once:
+cost paid by everyone who reads the page afterwards.
+
+**The short channel labels M, L and R are the same in every language.** Settled
+by the user 2026-09-07. They are near enough a standard on a mixing desk, and a
+translated letter would neither fit the space nor match the hardware beside it.
+The full words stay localized. **Do not re-file translating them.**
+
+Two rules that keep coming up because both have been broken more than once:
 
 - **A list that manages something is a tight table, not a run of form rows.**
   `.data-table.actionable` in `_data_table.scss`, coloured interaction buttons,

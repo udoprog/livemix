@@ -108,6 +108,13 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   letting it fold down, and test at more than one sample rate, since where the
   limit falls moves with it - a note that is silent at 44.1k may sound at 96k
   and that is correct.
+- [ ] **Say so when a drawn note is shortened at a take's right edge.**
+  User-decided 2026-09-07, over extending the take and over the silent clamp it
+  does today: the note is still cut to fit, and the page says it was. Extending
+  was rejected because drawing a note would quietly change the take's length. It
+  must not become an invisible note outside the requested part. Keep the message
+  proportionate - this happens often enough that a modal or anything that has to
+  be dismissed would be worse than the silence it replaces.
 - [ ] **Let quantize snap starts and lengths, chosen separately.** User-decided
   2026-09-07: two choices, not one. Snapping starts alone stays available and is
   what it does today; snapping lengths is new; both together is the two turned
@@ -367,14 +374,8 @@ These are not authorization to redesign the feature. Every one of them waits on
 the user's answer and no agent may settle one on its own; they are parked on
 feedback, and the work each gates cannot start before the answer.
 
-- **Drawing at a take's right edge:** keep silently shortening the new note,
-  explain the clamp, or extend the take? It must not become an invisible note
-  outside the requested part.
-- **Short channel labels:** should M/L/R be localized? Full words already are.
 - **Small panel text:** are the measured 11.52px chain-map/section labels too
   small? They were read as legible; this is not a demonstrated defect.
-- **Unused `crates/locales`:** remove the generated crate or retain it as an
-  artifact? No runtime crate depends on it, but tools still generate it.
 - **Lane ring memory:** measure combined capture/playback provisioning with many
   lanes before narrowing it. The old items quoted 256KB and 384KB for different
   paths, not a verified total. Capture selection must not disable playback of
@@ -383,8 +384,6 @@ feedback, and the work each gates cannot start before the answer.
   per-recording invalidation, which adds a lock-order edge.
 - **Plugin-editor meter overhead:** two chain-end scans also run when only the
   plugin editor is watched. Measure before adding a second watch protocol.
-- **Noise polyphony:** independent white/pink voices grow louder when summed.
-  Decide whether this is unwanted before changing the instrument's gain law.
 
 ## Reviews and external verification
 
