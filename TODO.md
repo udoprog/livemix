@@ -76,7 +76,7 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   `HERTZ`. The 2026-09-07 batch review traced it safe by hand, since the engine
   is the same and only the ratio formula differs, but it is untested and hand
   tracing is what measurement has overturned four times here.
-- [ ] **Audit every interactive element for `aria-disabled`.** A browser test
+- [ ] **Decide what a disabled `Rotary` is.** A browser test
   reads a non-form element's disabled state only from `aria-disabled` - a
   greying CSS class is invisible to it - so an interactive element that carries
   the class alone makes every `enabled()` assertion on it unfalsifiable and
@@ -167,8 +167,15 @@ feedback, and the work each gates cannot start before the answer.
 
 - [ ] **Review the unpushed batch against `AGENTS.md`.** Read both individual
   commits and their aggregate diff; rank concrete failures separately from
-  observations. The last full adversarial pass reached `3be66b0b`
-  (2026-09-06), before independent endpoints and recent reliability fixes.
+  observations. A pass on 2026-09-07 covered `9ca24d44..275534ab` - the 26
+  commits of that day, 36 files - across the ramp fix, the oversized-record
+  change, the pitch/voice swap rewrite, `track_width`, `Block`'s
+  `aria-disabled`, the e2e harness rework and `recording_references`. It found
+  no functional defect and one ASCII violation, since fixed, and confirmed six
+  of the seven areas by running something rather than by reading. What that
+  pass did **not** reach is everything before `9ca24d44`: the last full
+  adversarial pass reached `3be66b0b` (2026-09-06), before independent
+  endpoints and recent reliability fixes.
   The later solo-safe review covered only that removal's engine/persistence.
   Outstanding areas include pitch/shift DSP correctness and listening,
   `sweep/src/colours.rs`, tools, network/peer/spectrum, track peaks/import/export,
