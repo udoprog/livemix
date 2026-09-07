@@ -212,6 +212,32 @@ test using it proves the rule, not that any real window reaches it.
   before deciding which. The user's reading of it is that the window "is quite
   confused what to do in that instance", so treat the narrowed-from-routing case
   as its own state to get right, not as a styling detail.
+- [ ] **Drop the MIDI meter setting and draw the meter when MIDI is enabled.**
+  User-decided 2026-09-07: the option earns nothing on a strip. Today
+  `api::MidiMeter` is a three-way `Auto`/`On`/`Off` whose `draws(carries)`
+  answers `carries.events` on auto, so the meter follows what has recently
+  arrived rather than how the strip is configured. Make it follow
+  `ConfigField::MidiEnabled` instead, which is the flag that already decides
+  whether the strip presents a MIDI endpoint at all, and take the control out:
+  `midi_select.rs`, the `config-midi`, `config-midi-hint` and
+  `config-midi-auto`/`-on`/`-off` strings, and the `Midi` config field's reads
+  in `state.rs`, `config.rs` and `shared.rs`.
+
+  A meter that appears only once traffic has arrived is the behaviour being
+  removed, so a strip with MIDI enabled and nothing playing should now show an
+  idle band. That is the visible change to check, and it is what the setting's
+  own help text used to offer `On` for.
+
+  **A bus has no `MidiEnabled` to follow.** It carries `midi: MidiMeter` like a
+  strip but has no endpoint flag of its own - `buses.rs` reads a *port's*
+  `midi_enabled` when it needs one. So the bus half of this needs deciding
+  rather than deleting: leave it on the traffic-following behaviour, or derive
+  it from whether anything MIDI links into it. Settle that before touching the
+  enum, since removing `Auto` decides it by accident.
+
+  Existing desks have a stored value for the field. Ignoring it on read is
+  enough - `from_stored` already falls back - but say so, and do not leave a row
+  that no longer means anything being written back.
 - [ ] **A mapping's settings window jumps to the bottom when it is enabled or
   disabled.** User-reported 2026-09-07. The switch is `midi-config-enabled` in
   `midi_mapping_config.rs`, whose `SetEnabled` edits the mapping and lets the
