@@ -11,6 +11,16 @@ const MIDI_TABLE: &str = "[data-test='midi-table']";
 const MIDI_EMPTY: &str = "[data-test='midi-table'] .entity-empty";
 const MIDI_ROW: &str = "[data-test='midi-row']";
 
+/// What a row says its mapping listens for, drawn from the mapping the desk
+/// holds rather than from any field it was typed into.
+const MIDI_LISTENS: &str = "[data-test='midi-listens']";
+
+/// **The Enter key, spelled the way WebDriver spells it.** A bare `\n` in
+/// `send_keys` types the characters before it and then presses nothing: it is
+/// not the Enter key, and a test that ends its typing that way is asserting
+/// about a key nobody pressed.
+const ENTER: char = '\u{E007}';
+
 /// One mapping's own form, and the press on its row that opens it. The window
 /// is keyed by the mapping, so it is matched by the prefix rather than whole.
 const MIDI_CONFIGURE: &str = "[data-test='midi-configure']";
@@ -511,6 +521,16 @@ pub async fn a_mapping_that_can_never_fire_says_so(
 
 /// **A mapping can be told what to listen for, without the device in your
 /// hands.**
+///
+/// **What is asserted is the mapping, not the field.** The row a few inches
+/// away says what the desk holds - it is drawn from the stored mapping rather
+/// than from the input - so reading the number back off the input the number
+/// was typed into would assert only that an input holds what was typed into
+/// it. A reload afterwards says the desk kept it.
+///
+/// Both ways of finishing with a field are taken, because they are one act with
+/// two beginnings and either failing is the same defect: the channel is
+/// answered for with Enter, and the controller number by leaving the field.
 #[tracing::instrument(skip_all)]
 pub async fn a_mapping_is_told_what_to_listen_for(
     driver: &mut TestDriver,
@@ -523,6 +543,12 @@ pub async fn a_mapping_is_told_what_to_listen_for(
     driver.wait_count(MIDI_EMPTY, 0).await?;
     driver.wait_count(MIDI_ROW, 1).await?;
 
+    let seeded = driver.find_one_by(MIDI_LISTENS).await?.text().await?;
+    ensure!(
+        seeded == "controller 7 on channel 1",
+        "the seeded mapping listens for {seeded:?}"
+    );
+
     driver.press_nth(MIDI_CONFIGURE, 0).await?;
     driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
     driver.wait_count(MIDI_CONFIG, 1).await?;
@@ -532,17 +558,39 @@ pub async fn a_mapping_is_told_what_to_listen_for(
     ensure!(before == "1", "the seeded mapping read channel {before:?}");
 
     channel.clear().await?;
-    channel.send_keys("10\n").await?;
+    channel.send_keys(&format!("10{ENTER}")).await?;
 
     driver
-        .wait_until("the channel to take", async || {
-            let now = driver.find_one_by(TRIGGER_CHANNEL).await?.value().await?;
-            Ok(now == "10")
+        .wait_until("the mapping to listen on the channel typed", async || {
+            let now = driver.find_one_by(MIDI_LISTENS).await?.text().await?;
+            Ok(now == "controller 7 on channel 10")
         })
         .await?;
 
-    let number = driver.find_one_by(TRIGGER_NUMBER).await?.value().await?;
-    ensure!(number == "7", "the controller number moved to {number:?}");
+    let number = driver.find_one_by(TRIGGER_NUMBER).await?;
+    number.clear().await?;
+    number.send_keys("9").await?;
+    driver.find_one_by(TRIGGER_CHANNEL).await?.click().await?;
+
+    driver
+        .wait_until(
+            "the mapping to listen for the controller typed",
+            async || {
+                let now = driver.find_one_by(MIDI_LISTENS).await?.text().await?;
+                Ok(now == "controller 9 on channel 10")
+            },
+        )
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
+
+    let kept = driver.find_one_by(MIDI_LISTENS).await?.text().await?;
+    ensure!(
+        kept == "controller 9 on channel 10",
+        "the desk came back listening for {kept:?}"
+    );
 
     Ok(())
 }

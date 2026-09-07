@@ -99,6 +99,13 @@ impl<T: 'static> Number<T> {
     }
 }
 
+/// **Which key answers for a typed number.** Enter and nothing else: a field
+/// is left as often by tabbing on as by pressing anything, and a key that
+/// committed on the way past would commit half a number.
+fn commits(key: &str) -> bool {
+    key == "Enter"
+}
+
 fn text(value: impl Display) -> AttrValue {
     AttrValue::from(value.to_string())
 }
@@ -142,13 +149,15 @@ where
         })
     };
 
-    let onchange = {
+    // **Both ways of finishing with a field answer here.** A value that is
+    // typed and then left behind, and a value that is typed and answered for
+    // with Enter, are one act with one meaning; only what starts it differs.
+    let commit = {
         let typed = typed.clone();
         let number = number.clone();
         let on_commit = props.on_commit.clone();
 
-        Callback::from(move |e: Event| {
-            let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+        Callback::from(move |input: web_sys::HtmlInputElement| {
             let value = input.value();
 
             typed.set(AttrValue::from(value.clone()));
@@ -158,6 +167,24 @@ where
             }
         })
     };
+
+    let onchange = {
+        let commit = commit.clone();
+
+        Callback::from(move |e: Event| commit.emit(e.target_unchecked_into()))
+    };
+
+    // **Enter answers for the field where it stands.** Leaving it is the other
+    // way and still works; a number typed and answered for was finished with,
+    // and waiting for the hand to go somewhere else before it counts is a value
+    // a person believes they have set and has not.
+    let onkeydown = Callback::from(move |e: KeyboardEvent| {
+        if !commits(&e.key()) {
+            return;
+        }
+
+        commit.emit(e.target_unchecked_into());
+    });
 
     let unread = !typed.is_empty() && number.read(&typed).is_none();
 
@@ -173,6 +200,7 @@ where
             title={number.title.clone()}
             {oninput}
             {onchange}
+            {onkeydown}
         />
     };
 
@@ -192,7 +220,20 @@ where
 mod tests {
     use yew::AttrValue;
 
-    use super::Number;
+    use super::{Number, commits};
+
+    /// **Enter answers for the field, and nothing else does.** Tab leaves a
+    /// field as surely as Enter finishes with one, and a number half typed
+    /// when the hand moves on is not a number that was meant. The keypad's
+    /// Enter is the same key by name and so answers too.
+    #[test]
+    fn enter_answers_for_a_typed_number_and_no_other_key_does() {
+        assert!(commits("Enter"));
+
+        for key in ["Tab", "Escape", "ArrowUp", "ArrowDown", "e", " "] {
+            assert!(!commits(key), "{key} answered for the field");
+        }
+    }
 
     /// **A number outside the range is not a value at all.** The field is what
     /// stands between a typed depth and a plot drawn over a range nothing else
