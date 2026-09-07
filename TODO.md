@@ -127,19 +127,21 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   it asserts that an input holds what was typed into it and nothing about
   whether the mapping ever heard. Fix the test to blur first and assert the
   mapping, whichever way the commit question is settled.
-- [ ] **Say how far the synth's band-limiting actually gets.** The Nyquist item
-  covered the fundamental, which is what it was scoped to, and a saw or square
-  just *under* the limit is still mostly energy above it. `poly_blep` in
-  `synth.rs` corrects the discontinuity for saw and square only; **triangle is
-  naive and nothing band-limits it at any pitch**. Whether that is audible at a
-  playable note is unmeasured - measure before deciding it is a defect.
+- [ ] **Saw and square alias more than the triangle now does.** Measured at note
+  108 with `worst_fold` in `mixer/tests.rs` on 2026-09-07: saw and square read
+  -31.9 dB at 44.1k and -30.2 dB at 48k, against the corrected triangle's
+  -48.8 dB - and against the *naive* triangle's -33.8 dB. So the two waveforms
+  that have a correction are now the two worst, and the one that had none is the
+  cleanest. Partly fair, since their partials fall as 1/k where a triangle's
+  fall as 1/k squared, so there is more up there to fold. Whether the two-point
+  polyBLEP is worth extending is unmeasured, and extending it touches both
+  waveforms at once.
 
-  Two leads found beside it, neither diagnosed. The generator plugin has the
-  same shape of exposure but is bounded out of it: `ParamDesc::hz` caps `freq`
-  at 20000 and the wanted rate is 48000, so it can only exceed Nyquist on a
-  graph below 40k. And `pitch.rs` can shift a high input above Nyquist, up to
-  +12 semitones or +1000 Hz - a shifter's aliasing story is resampled input
-  rather than a generated waveform, so it is a different question from this one.
+  The leads found beside the Nyquist work are still open and still undiagnosed:
+  the generator plugin is bounded out of the same exposure by `ParamDesc::hz`
+  capping `freq` at 20000 against a wanted rate of 48000, and `pitch.rs` can
+  shift a high input above Nyquist - a shifter's aliasing story is resampled
+  input rather than a generated waveform, so it is a different question.
 - [ ] **A lane's tap points grey on configuration too.** *Waiting on
   `roll-editing-2` to land, which owns `tracks.rs` until it does; then dispatch
   fresh.* User-decided 2026-09-07: one rule
