@@ -145,7 +145,10 @@ impl Plugin for Pitch {
         // side of a swap counts, because the fall happens in `process` and the
         // answer here would otherwise be a block behind the path that holds the
         // audio.
-        self.tail = if param::is_harmonic(self.config.mode) || param::is_harmonic(self.playing) {
+        self.tail = if param::is_harmonic(self.config.mode)
+            || param::is_harmonic(self.playing)
+            || matches!(self.swap, Swap::Falling(mode) if param::is_harmonic(mode))
+        {
             self.shift.tail(ctx.rate)
         } else {
             0

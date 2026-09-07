@@ -7808,6 +7808,84 @@ fn a_reverb_tail_outlives_the_route_that_fed_it() {
     );
 }
 
+#[test]
+fn a_pending_harmonic_pitch_path_keeps_an_unrouted_bus_processing() {
+    use dsp::descriptor::pitch;
+
+    for rate in [48_000, 96_000, 192_000] {
+        let mut rig = Rig::builder()
+            .rate(rate)
+            .duration(64)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build();
+        rig.attach_builtin(
+            Target::Bus(0),
+            api::PluginKind::Pitch,
+            plugin_settings(&[("mode", pitch::FREQUENCY as f64), ("shift", 110.0)]),
+            Vec::new(),
+        );
+        let mut at = 0;
+        let feed = |rig: &mut Rig, at: &mut usize| {
+            let samples: Vec<_> = (*at..*at + 64)
+                .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate as f32).sin() * 0.5)
+                .collect();
+            *at += 64;
+            rig.feed(0, &samples);
+            rig.cycle().expect("cycle");
+        };
+        for _ in 0..rate / 64 / 10 {
+            feed(&mut rig, &mut at);
+        }
+        let plugin = api::PluginId::new(9_000);
+        assert!(rig.mixer.buses[0].inserts.set_setting(
+            plugin,
+            &"shift".parse().unwrap(),
+            &api::value_of(&120.0f32).unwrap(),
+        ));
+        feed(&mut rig, &mut at);
+        assert_eq!(rig.mixer.buses[0].inserts.tail(), 0);
+
+        let mode = "mode".parse().unwrap();
+        assert!(rig.mixer.buses[0].inserts.set_setting(
+            plugin,
+            &mode,
+            &api::value_of(&(pitch::HERTZ as i64)).unwrap(),
+        ));
+        feed(&mut rig, &mut at);
+        assert!(rig.mixer.buses[0].inserts.set_setting(
+            plugin,
+            &mode,
+            &api::value_of(&(pitch::FREQUENCY as i64)).unwrap(),
+        ));
+        feed(&mut rig, &mut at);
+        let declared = rig.mixer.buses[0].inserts.tail();
+        assert!(declared > 0, "the committed harmonic path is still pending");
+        rig.unroute(0, 0);
+        assert!(!rig.mixer.buses[0].carries.audio);
+        assert_eq!(rig.mixer.buses[0].tail, declared);
+        rig.mark_bus(0);
+        rig.cycle().expect("first unrouted cycle");
+        assert!(
+            rig.bus_walked(0),
+            "the pending transition was cut at {rate} Hz"
+        );
+        let output = rig.published(0, 0);
+        assert!(output.iter().all(|sample| sample.is_finite()));
+        assert!(peak(output) > 1e-4, "the fading source must still be heard");
+        for _ in 0..declared.div_ceil(64) {
+            rig.cycle().expect("tail cycle");
+        }
+        assert_eq!(rig.mixer.buses[0].tail, 0);
+        rig.mark_bus(0);
+        rig.cycle().expect("tail finished");
+        assert!(!rig.bus_walked(0), "the expired tail kept the bus alive");
+    }
+}
+
 /// **A chain with nothing to emit stops being walked at once**, which is the
 /// half of this the gate exists for. `Chain::is_active` is true for any enabled
 /// slot, so gating on that would keep every bus with an equalizer on it mixed
