@@ -1539,6 +1539,12 @@ impl TestDriver {
         self.focused_attr("data-test").await
     }
 
+    /// The same, for whatever control has the keyboard: a knob and a fader are
+    /// named by the control they stand for and by nothing else.
+    pub async fn focused_control(&self) -> Result<Option<String>> {
+        self.focused_attr("data-control").await
+    }
+
     async fn focused_attr(&self, name: &str) -> Result<Option<String>> {
         let found = self
             .inner

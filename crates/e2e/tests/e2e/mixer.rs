@@ -4390,6 +4390,13 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
         driver.wait_count(greyed, 1).await?;
     }
 
+    driver
+        .wait_count(
+            "[data-control$='/trim'][aria-disabled='true']:not([tabindex])",
+            1,
+        )
+        .await?;
+
     let why = driver
         .find_one_by(&format!("{GREYED} [data-control$='/analyze']"))
         .await?

@@ -10,7 +10,7 @@ use yew::prelude::*;
 
 use crate::ctx::link_ctx;
 use crate::error::ErrorSink;
-use crate::ui::{Help, PortalHost, popover};
+use crate::ui::{Help, PortalHost, is_typing, popover};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -68,7 +68,7 @@ impl Component for ContextMenu {
             let keydown = Closure::<dyn FnMut(KeyboardEvent)>::new(move |e: KeyboardEvent| {
                 let message = match e.key().as_str() {
                     "Escape" => Msg::Dismiss,
-                    _ if typing(&e) => return,
+                    _ if is_typing(e.target()) => return,
                     "ArrowDown" => Msg::Walk(1),
                     "ArrowUp" => Msg::Walk(-1),
                     _ => return,
@@ -294,13 +294,4 @@ impl ContextMenu {
 
 fn document() -> Option<web_sys::Document> {
     web_sys::window()?.document()
-}
-
-/// Whether the press landed in something a key is being typed into.
-fn typing(e: &KeyboardEvent) -> bool {
-    let Some(target) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
-        return false;
-    };
-
-    matches!(target.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
 }

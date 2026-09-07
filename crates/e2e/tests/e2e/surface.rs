@@ -732,6 +732,115 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
     Ok(())
 }
 
+/// **A knob is a slider that is drawn round.** It says so on the element -- the
+/// role, the ends of its travel, where it stands between them and what that
+/// reads as -- so what reads the desk aloud has the same knob to describe that
+/// the eye has. It takes the keyboard from the press that turns it, the pointer
+/// down having refused the default action that would otherwise have handed it
+/// over. And it answers the fader's own keys, so a knob reached by the keyboard
+/// is not a third control to learn.
+///
+/// How far a page key goes is the control's own notch, which this test has no
+/// business restating; that it goes further than an arrow does is the claim.
+///
+/// The bubble is read as text content rather than as displayed text: it is
+/// drawn only while the knob is being turned, and a reading nobody can see is
+/// exactly why the element has to say it.
+#[tracing::instrument(skip_all)]
+pub async fn a_knob_is_a_slider_that_is_drawn_round(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const TRIM: &str = ".rotary[data-control$='/trim']";
+    const BUBBLE: &str = ".rotary[data-control$='/trim'] .rotary-bubble";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    driver.context_press_nth(STRIP_MENU, 0).await?;
+    driver.wait_count(TRIM, 1).await?;
+
+    let trim = driver.find_one_by(TRIM).await?;
+
+    let role = trim.attr("role").await?;
+    ensure!(role == "slider", "a knob calls itself {role:?}");
+
+    let tabindex = trim.attr("tabindex").await?;
+    ensure!(tabindex == "0", "a live knob is at tabindex {tabindex:?}");
+
+    ensure!(
+        trim.attr("aria-disabled").await?.is_empty(),
+        "a live knob says it is out of play"
+    );
+
+    let min: i32 = trim.attr("aria-valuemin").await?.parse()?;
+    let max: i32 = trim.attr("aria-valuemax").await?.parse()?;
+    let at: i32 = trim.attr("aria-valuenow").await?.parse()?;
+
+    ensure!(
+        min < at && at < max,
+        "the trim starts at {at}, which is an end of {min}..{max} and not a middle"
+    );
+
+    let reading = driver
+        .find_one_by(BUBBLE)
+        .await?
+        .prop("textContent")
+        .await?;
+
+    let said = trim.attr("aria-valuetext").await?;
+
+    ensure!(
+        said == reading,
+        "the knob shows {reading:?} and says {said:?}"
+    );
+
+    trim.click().await?;
+
+    let address = trim.attr("data-control").await?;
+    let holding = driver.focused_control().await?;
+
+    ensure!(
+        holding.as_deref() == Some(address.as_str()),
+        "a press on the knob left the keyboard on {holding:?}"
+    );
+
+    driver.press_key(Key::Up).await?;
+
+    driver
+        .wait_count(&format!("{TRIM}[aria-valuenow='{}']", at + 1), 1)
+        .await?;
+
+    driver.press_key(Key::Home).await?;
+    driver
+        .wait_count(&format!("{TRIM}[aria-valuenow='{min}']"), 1)
+        .await?;
+
+    driver.press_key(Key::End).await?;
+    driver
+        .wait_count(&format!("{TRIM}[aria-valuenow='{max}']"), 1)
+        .await?;
+
+    driver.press_key(Key::PageDown).await?;
+
+    driver
+        .wait_until(
+            "a page key to move the knob further than an arrow",
+            async || {
+                let now = driver
+                    .find_one_by(TRIM)
+                    .await?
+                    .attr("aria-valuenow")
+                    .await?;
+                Ok(max - now.parse::<i32>()? > 1)
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// A right-click inside a menu that is *not* over a control leaves everything
 /// alone: the menu stands and nothing of ours opens in front of it.
 #[tracing::instrument(skip_all)]

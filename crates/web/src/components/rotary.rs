@@ -1,6 +1,6 @@
 //! A knob that is turned rather than slid.
 
-use web_sys::Element;
+use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
 use crate::Global;
@@ -12,7 +12,7 @@ use crate::l10n::{L10n, args};
 use crate::param;
 use crate::state::Listener;
 use crate::travel::Travel;
-use crate::ui::SizeWatch;
+use crate::ui::{SizeWatch, said};
 use crate::wheel::Notch;
 
 /// How far the pointer travels to sweep a knob from one end of its range to the
@@ -202,6 +202,7 @@ impl Component for Rotary {
                 }
 
                 event.prevent_default();
+                focus(&self.node);
 
                 self.drag = Some(Drag {
                     pointer: event.pointer_id(),
@@ -271,11 +272,16 @@ impl Component for Rotary {
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        let moved = self.knob.offer(ctx.props().value);
+        let props = ctx.props();
+        let moved = self.knob.offer(props.value);
 
-        let relearned = ctx.props().address != old.address && self.reread_learning(ctx);
+        let relearned = props.address != old.address && self.reread_learning(ctx);
 
-        moved || relearned || ctx.props().disabled != old.disabled || ctx.props().class != old.class
+        moved
+            || relearned
+            || props.disabled != old.disabled
+            || props.class != old.class
+            || (props.min, props.max) != (old.min, old.max)
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -314,6 +320,21 @@ impl Component for Rotary {
             })
         };
 
+        let live = !props.disabled && !self.editing;
+
+        let onkeydown = live.then(|| {
+            let notch = Notch::new(props.step);
+            let (min, max) = (props.min, props.max);
+
+            link.batch_callback(move |event: KeyboardEvent| {
+                let to = key_to(event.key().as_str(), value, notch, min, max)?;
+
+                event.prevent_default();
+
+                Some(Msg::Set(to))
+            })
+        });
+
         let travel = Travel::new(value, props.min, props.max, props.detent);
         let turn = turn_of(travel.at);
         let level = level_of(value, props.min, props.max, props.detent);
@@ -339,6 +360,14 @@ impl Component for Rotary {
                 data-test="rotary"
                 data-control={props.address.map(|a| a.to_string())}
                 data-learning={self.learning.then(|| "true".to_string())}
+                role="slider"
+                aria-orientation="vertical"
+                aria-valuemin={props.min.to_string()}
+                aria-valuemax={props.max.to_string()}
+                aria-valuenow={value.to_string()}
+                aria-valuetext={readout.clone()}
+                aria-disabled={props.disabled.then(|| said(true))}
+                tabindex={(!props.disabled).then_some("0")}
                 title={match props.title.clone() {
                     Some(title) => title,
                     None => AttrValue::from(self.l10n.msg(
@@ -355,6 +384,7 @@ impl Component for Rotary {
                 {onpointercancel}
                 {ondblclick}
                 {onwheel}
+                {onkeydown}
             >
                 <span
                     class="rotary-dial"
@@ -387,8 +417,6 @@ impl Component for Rotary {
 }
 
 impl Rotary {
-    /// Re-read whether this is the control being learned, reporting whether the
-    /// answer moved.
     /// Re-read whether this knob's range is being edited, reporting whether the
     /// answer moved.
     fn reread_editing(&mut self, ctx: &Context<Self>) -> bool {
@@ -402,6 +430,8 @@ impl Rotary {
         true
     }
 
+    /// Re-read whether this is the control being learned, reporting whether the
+    /// answer moved.
     fn reread_learning(&mut self, ctx: &Context<Self>) -> bool {
         let learning = learning(&self.global, ctx.props().address);
 
@@ -425,6 +455,37 @@ impl Rotary {
         props.onchange.emit(value);
         true
     }
+}
+
+/// Take the focus a press would otherwise have handed over. The pointer down
+/// calls `prevent_default` so a drag off the knob does not select the page
+/// around it, and that is the same default action that moves the focus, so a
+/// knob pressed by the hand would otherwise be a knob the keys cannot reach.
+fn focus(node: &NodeRef) {
+    let Some(element) = node.cast::<HtmlElement>() else {
+        return;
+    };
+
+    _ = element.focus();
+}
+
+/// Where a key press takes a knob, or `None` for a key the knob does not
+/// answer and leaves to whatever is around it. The arrows move a single step,
+/// the page keys a whole notch of the wheel's, and Home and End go to the ends:
+/// the vocabulary the fader and the slider already answer to, so a knob is not
+/// a third control to learn.
+fn key_to(key: &str, value: i32, notch: Notch, min: i32, max: i32) -> Option<i32> {
+    let step = match key {
+        "ArrowUp" | "ArrowRight" => 1,
+        "ArrowDown" | "ArrowLeft" => -1,
+        "PageUp" => notch.coarse(),
+        "PageDown" => -notch.coarse(),
+        "Home" => return Some(min),
+        "End" => return Some(max),
+        _ => return None,
+    };
+
+    Some(value.saturating_add(step).clamp(min, max))
 }
 
 /// How big a dial is drawn in a box of this size.
@@ -472,9 +533,10 @@ fn heat(level: f32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Readout, heat, level_of, stop_of, turn_of};
+    use super::{Readout, heat, key_to, level_of, stop_of, turn_of};
     use crate::gain;
     use crate::travel::Travel;
+    use crate::wheel::Notch;
 
     /// Where a value on this range points and sweeps to, the way the view
     /// reads it.
@@ -517,6 +579,62 @@ mod tests {
         assert_eq!(heat(0.0), "ok");
         assert_eq!(heat(0.7), "warn");
         assert_eq!(heat(1.0), "hot");
+    }
+
+    /// **A knob answers the keys a fader answers.** The arrows are a step, the
+    /// page keys a notch of the wheel's, and the ends are the ends -- reached
+    /// as themselves rather than by adding until the clamp catches, so a knob
+    /// with a thousand steps of travel is one press from either end.
+    #[test]
+    fn a_knob_takes_the_same_keys_a_fader_does() {
+        let notch = Notch::new(10);
+
+        for key in ["ArrowUp", "ArrowRight"] {
+            assert_eq!(key_to(key, 0, notch, -100, 100), Some(1), "{key}");
+        }
+
+        for key in ["ArrowDown", "ArrowLeft"] {
+            assert_eq!(key_to(key, 0, notch, -100, 100), Some(-1), "{key}");
+        }
+
+        assert_eq!(key_to("PageUp", 0, notch, -100, 100), Some(10));
+        assert_eq!(key_to("PageDown", 0, notch, -100, 100), Some(-10));
+        assert_eq!(key_to("Home", 0, notch, -100, 100), Some(-100));
+        assert_eq!(key_to("End", 0, notch, -100, 100), Some(100));
+    }
+
+    /// **A key the knob does not answer is left alone**, which is what lets a
+    /// knob standing in a menu be tabbed past and the menu still be dismissed
+    /// from on top of it.
+    #[test]
+    fn a_key_a_knob_does_not_turn_on_is_left_where_it_was() {
+        let notch = Notch::new(10);
+
+        for key in ["Enter", " ", "Escape", "Tab", "a", "Backspace", "Delete"] {
+            assert_eq!(key_to(key, 0, notch, -100, 100), None, "{key}");
+        }
+    }
+
+    /// **A key press never leaves the travel**, at either end, and does not
+    /// wrap around the far side of an integer getting there.
+    #[test]
+    fn a_key_press_stops_at_the_ends_of_the_travel() {
+        let notch = Notch::new(10);
+
+        assert_eq!(key_to("ArrowUp", 100, notch, -100, 100), Some(100));
+        assert_eq!(key_to("ArrowDown", -100, notch, -100, 100), Some(-100));
+        assert_eq!(key_to("PageUp", 95, notch, -100, 100), Some(100));
+        assert_eq!(key_to("PageDown", -95, notch, -100, 100), Some(-100));
+
+        let wide = Notch::new(i32::MAX);
+        assert_eq!(
+            key_to("PageUp", i32::MAX, wide, 0, i32::MAX),
+            Some(i32::MAX)
+        );
+        assert_eq!(
+            key_to("PageDown", i32::MIN, wide, i32::MIN, 0),
+            Some(i32::MIN)
+        );
     }
 
     #[test]
