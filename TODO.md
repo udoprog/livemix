@@ -140,8 +140,9 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   graph below 40k. And `pitch.rs` can shift a high input above Nyquist, up to
   +12 semitones or +1000 Hz - a shifter's aliasing story is resampled input
   rather than a generated waveform, so it is a different question from this one.
-- [ ] **A lane's tap points grey on configuration too.** *Dispatched
-  2026-09-07 to the `roll-editing` worker.* User-decided 2026-09-07: one rule
+- [ ] **A lane's tap points grey on configuration too.** *Waiting on
+  `roll-editing-2` to land, which owns `tracks.rs` until it does; then dispatch
+  fresh.* User-decided 2026-09-07: one rule
   everywhere. After `channel-carries`, `tracks.rs`'s `point_has_audio` is the
   only thing left on the browser side reading the `carries` the backend
   publishes, so a lane's meter and feed points still grey on what is arriving
