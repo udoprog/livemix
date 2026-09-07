@@ -1113,7 +1113,7 @@ async fn handler(
             bus_id,
             order: bus.order,
             kind: bus.kind,
-            signal: bus.signal,
+            midi_enabled: bus.midi_enabled,
             carries: bus.carries,
             gain: bus.state.gain,
             balance: bus.balance,
@@ -1620,7 +1620,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.add_bus(request.kind, request.signal);
+                shared.add_bus(request.kind, request.midi_enabled);
                 outgoing.write(api::Empty);
             }
             api::Request::SetBusConfig => {

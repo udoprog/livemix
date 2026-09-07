@@ -79,7 +79,6 @@ pub struct Port {
     /// and nothing else on the desk asks about it: the instrument is a device
     /// now, and a port is only ever somewhere one is named.
     pub(crate) virtual_instrument: bool,
-    pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
     pub(crate) layout: Option<Value>,
     pub(crate) outputs: HashMap<PortId, PortOutput>,
@@ -162,7 +161,6 @@ impl Port {
             desktop: false,
             device: false,
             virtual_instrument: false,
-            midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
             layout: None,
             outputs: HashMap::new(),
@@ -206,7 +204,6 @@ impl Port {
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
             ConfigField::Device => set_flag(&mut self.device, value),
             ConfigField::MidiEnabled => set_flag(&mut self.midi_enabled, value),
-            ConfigField::Midi => set_midi(&mut self.midi, value),
             ConfigField::Width => set_units(&mut self.width, value),
             ConfigField::StripLayout => set_layout(&mut self.layout, value),
             ConfigField::Controller => match read_controllers(value) {
@@ -248,7 +245,6 @@ impl Port {
             ConfigField::Desktop => return flag_config(self.desktop),
             ConfigField::Device => return flag_config(self.device),
             ConfigField::MidiEnabled => return flag_config(self.midi_enabled),
-            ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
             ConfigField::Width => return units_config(self.width),
             ConfigField::StripLayout => return self.layout.clone(),
             ConfigField::Controller => return controllers_config(&self.controllers),
@@ -881,7 +877,6 @@ mod tests {
             let ports = state.ports().lock();
             assert!(ports[&id].midi_enabled);
             assert_eq!(ports[&id].kind, Kind::Stereo);
-            assert_eq!(ports[&id].midi, MidiMeter::Auto);
         }
 
         let mut told = false;

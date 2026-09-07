@@ -949,7 +949,7 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        state.add_bus(api::Kind::Stereo, api::Signal::Audio);
+        state.add_bus(api::Kind::Stereo, false);
         let bus = *state.buses().lock().keys().next().unwrap();
         let target = ControlStrip::Bus { bus };
 
@@ -1257,7 +1257,7 @@ mod tests {
         state.add_port(api::Direction::Input, api::Kind::Stereo, false);
         let port = *state.ports().lock().keys().next().unwrap();
 
-        state.add_bus(api::Kind::Stereo, api::Signal::Audio);
+        state.add_bus(api::Kind::Stereo, false);
         let bus = *state.buses().lock().keys().next().unwrap();
 
         let at = ControlAddress::Route {

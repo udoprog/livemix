@@ -2,7 +2,7 @@
 
 use api::{
     BusId as ApiBusId, Carries, ChainHost, ChannelMap, Insertion, Kind, PortId as ApiPortId,
-    Signal, TrackTarget,
+    TrackTarget,
 };
 
 use crate::audio_math as math;
@@ -67,7 +67,6 @@ pub(crate) struct BusData {
     pub(crate) balance: Balance,
     pub(crate) analysis: Analysis,
     pub(crate) kind: Kind,
-    pub(crate) signal: Signal,
     pub(crate) carries: Carries,
     pub(crate) events: Events,
     pub(crate) released: Notes,

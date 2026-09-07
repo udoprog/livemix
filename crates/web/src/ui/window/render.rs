@@ -634,7 +634,7 @@ impl WindowManager {
 
                 Some((
                     Wired::Bus(bus_id),
-                    bus.carries,
+                    bus.capabilities(),
                     self.l10n.text("config-noun-bus"),
                 ))
             }

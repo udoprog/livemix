@@ -342,8 +342,7 @@ pub(crate) fn attach_bus(
                 balance: Balance::default(),
                 analysis: Analysis::default(),
                 kind: bus.kind,
-                signal: bus.signal,
-                carries: Carries::of(bus.signal),
+                carries: Carries::configured(bus.kind, bus.midi_enabled),
                 events: Events::default(),
                 released: Default::default(),
                 notes: Vec::new(),
@@ -373,8 +372,6 @@ pub(crate) fn attach_bus(
     d.inserts.attach_meters(&bus.chain_meters);
 
     d.kind = bus.kind;
-
-    d.signal = bus.signal;
 }
 
 /// Attach one route *into* a bus, at the slot the backend resolved for its port.

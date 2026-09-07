@@ -184,9 +184,6 @@ pub(crate) use self::analyzer_settings::AnalyzerSettings;
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;
 
-mod midi_select;
-pub(crate) use self::midi_select::MidiSelect;
-
 mod protocol_select;
 pub(crate) use self::protocol_select::ProtocolSelect;
 

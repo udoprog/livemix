@@ -317,7 +317,7 @@ mod tests {
             .keys()
             .copied()
             .collect::<std::collections::HashSet<_>>();
-        state.add_bus(api::Kind::Mono, api::Signal::Midi);
+        state.add_bus(api::Kind::None, true);
         *state
             .buses()
             .lock()

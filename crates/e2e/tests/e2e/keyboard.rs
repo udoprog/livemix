@@ -97,9 +97,6 @@ pub async fn virtual_instrument_reaches_a_regular_input_without_hardware(
 
     channel_menu(driver, "config").await?;
     driver.choose("kind", "none").await?;
-    driver
-        .wait_texts("[data-test='config-midi']", ["Auto"])
-        .await?;
     ensure!(
         !driver.find_one_by(MIDI_ENABLED).await?.pressed().await?,
         "a regular input starts with MIDI off"
@@ -184,15 +181,11 @@ pub async fn an_existing_audio_channel_can_take_the_virtual_instrument(
 
     channel_menu(driver, "config").await?;
     driver.choose("kind", "stereo").await?;
-    driver.choose("config-midi", "on").await?;
     driver.wait_count(MIDI_ENABLED, 1).await?;
     ensure!(!driver.find_one_by(MIDI_ENABLED).await?.pressed().await?);
     driver.press_nth(MIDI_ENABLED, 0).await?;
     driver
         .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='true']"), 1)
-        .await?;
-    driver
-        .wait_texts("[data-test='config-midi']", ["Always"])
         .await?;
 
     driver.open_window("toolbar-routing").await?;
@@ -233,9 +226,6 @@ pub async fn an_existing_audio_channel_can_take_the_virtual_instrument(
     driver.press_nth(MIDI_ENABLED, 0).await?;
     driver
         .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='false']"), 1)
-        .await?;
-    driver
-        .wait_texts("[data-test='config-midi']", ["Always"])
         .await?;
     driver.open_window("toolbar-routing").await?;
     driver.wait_count(INPUT_AUDIO, 1).await?;

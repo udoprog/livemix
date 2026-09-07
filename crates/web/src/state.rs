@@ -11,9 +11,9 @@ use crate::error::{Error, ErrorSink, Message};
 use api::{
     BusId, Carries, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey,
     ControlTarget, DcaId, DcaTarget, Direction, GlobalId, GraphLinkId, Insertion, Kind,
-    MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginLevels, PluginTap, Polarity,
-    PortId, RecordingId, Rule, SampleTarget, SessionId, Signal, SnippetId, Style, TrackId,
-    TrackTarget, TransportState, ValueExt,
+    MeterLevels, PluginId, PluginKey, PluginKind, PluginLevels, PluginTap, Polarity, PortId,
+    RecordingId, Rule, SampleTarget, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget,
+    TransportState, ValueExt,
 };
 use musli_web::web03::prelude::*;
 
@@ -183,10 +183,13 @@ pub(crate) struct Bus {
     pub(crate) name: String,
     pub(crate) style: Style,
     pub(crate) kind: Kind,
-    pub(crate) signal: Signal,
-    /// What actually reaches this bus, as the desk works it out. `signal` is
-    /// only what the bus was made as, so this is what decides what its strip
-    /// offers.
+    /// Whether this bus takes messages, beside whatever samples its [`Kind`]
+    /// says it takes. **A bus answers the same two questions a port does**, and
+    /// neither answer forces the other.
+    pub(crate) midi_enabled: bool,
+    /// What actually reaches this bus, as the desk works it out. Held so a
+    /// window that wants to say what is arriving can; a strip is drawn from
+    /// [`Bus::capabilities`] instead - see [`Carries`].
     pub(crate) carries: Carries,
     pub(crate) analyze: bool,
     pub(crate) meter: Insertion,
@@ -194,7 +197,6 @@ pub(crate) struct Bus {
     pub(crate) fader: Fader,
     pub(crate) record: bool,
     pub(crate) desktop: bool,
-    pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
     pub(crate) layout: Option<StripLayoutConfig>,
     pub(crate) inputs: HashMap<PortId, BusInput>,
@@ -212,11 +214,18 @@ impl Bus {
             ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
-            ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
+            ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.as_bool()),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             _ => false,
         }
+    }
+
+    /// **What this bus is set up to carry**, which is what its strip is drawn
+    /// from. The same question [`Port::capabilities`] answers, out of the same
+    /// two fields.
+    pub(crate) fn capabilities(&self) -> Carries {
+        Carries::configured(self.kind, self.midi_enabled)
     }
 
     /// The assignments an input link shows in the routing matrix: what it
@@ -527,7 +536,6 @@ pub(crate) struct Port {
     pub(crate) fader: Fader,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
-    pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
     pub(crate) layout: Option<StripLayoutConfig>,
     pub(crate) outputs: HashMap<PortId, PortOutput>,
@@ -582,7 +590,6 @@ impl Port {
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Device => set(&mut self.device, value.as_bool()),
             ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.as_bool()),
-            ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
             ConfigField::StripLayout => set(&mut self.layout, strip_layout(value)),
             _ => false,
@@ -3103,10 +3110,18 @@ impl Global {
         self.ports().borrow().values().any(|p| p.midi_enabled)
     }
 
-    /// Add a bus, likewise named by the server.
+    /// Add a bus, likewise named by the server. **A bus takes the same pair a
+    /// port takes** - an audio layout and a MIDI flag - so the one-of-two the
+    /// picker offers is turned into that pair here, exactly as `add_port` does.
     #[inline]
     pub(crate) fn add_bus(&self, kind: Kind, signal: Signal) {
-        self.send(Message::UpdatingMix, api::AddBusRequest { kind, signal });
+        self.send(
+            Message::UpdatingMix,
+            api::AddBusRequest {
+                kind: if signal.is_midi() { Kind::None } else { kind },
+                midi_enabled: signal.is_midi(),
+            },
+        );
     }
 
     /// Add a DCA, likewise named by the server. A DCA carries no signal, so
@@ -5279,9 +5294,7 @@ impl PartialEq<Global> for Global {
 
 #[cfg(test)]
 mod tests {
-    use api::{
-        Channel, DcaId, Direction, Insertion, Kind, MidiMeter, Polarity, PortId, Signal, Style,
-    };
+    use api::{Channel, DcaId, Direction, Insertion, Kind, Polarity, PortId, Signal, Style};
 
     use super::{Dca, Entry, Fader, Global, HashMap, Peaks, Port};
     use crate::error::ErrorSink;
@@ -5370,7 +5383,6 @@ mod tests {
                 record: false,
                 desktop: false,
                 device: false,
-                midi: MidiMeter::Auto,
                 width: api::STRIP_UNITS,
                 layout: None,
                 fader: Fader::default(),

@@ -7,9 +7,9 @@ use anyhow::Result;
 use api::{
     BusId, Carries, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey,
     ControlTarget, DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId,
-    Insertion, KeySource, Kind, MeterLevels, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap,
-    PluginWidth, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId, Signal, SnippetId,
-    Style, TapTarget, TrackId, TrackTarget, Value, ValueExt,
+    Insertion, KeySource, Kind, MeterLevels, PluginId, PluginKey, PluginKind, PluginTap,
+    PluginWidth, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId, SnippetId, Style,
+    TapTarget, TrackId, TrackTarget, Value, ValueExt,
 };
 use musli::{Decode, Encode};
 use musli_web::api::ChannelId;
@@ -1642,17 +1642,6 @@ impl AtomicChainMeters {
     }
 }
 
-/// Apply a stored on-or-off value, answering whether it moved.
-fn set_midi(current: &mut MidiMeter, value: &Value) -> bool {
-    match value.as_i64().map(MidiMeter::from_stored) {
-        Some(midi) if midi != *current => {
-            *current = midi;
-            true
-        }
-        _ => false,
-    }
-}
-
 fn set_flag(current: &mut bool, value: &Value) -> bool {
     match value.as_bool() {
         Some(flag) if flag != *current => {
@@ -3254,7 +3243,7 @@ mod plugin_levels_tests {
 
         let source = state.add_port(api::Direction::Input, api::Kind::Mono, false);
         let sink = state.add_port(api::Direction::Output, api::Kind::Mono, false);
-        state.add_bus(api::Kind::Mono, api::Signal::Audio);
+        state.add_bus(api::Kind::Mono, false);
 
         let bus = *state
             .buses()
@@ -3316,7 +3305,7 @@ mod plugin_levels_tests {
         state.add_port(api::Direction::Input, api::Kind::None, true);
         state.add_port(api::Direction::Output, api::Kind::Mono, false);
         state.add_port(api::Direction::Output, api::Kind::None, true);
-        state.add_bus(api::Kind::Mono, api::Signal::Midi);
+        state.add_bus(api::Kind::None, true);
 
         let port = |direction, signal: api::Signal| {
             state
@@ -3333,7 +3322,7 @@ mod plugin_levels_tests {
                 .buses()
                 .lock()
                 .iter()
-                .find(|(_, b)| b.signal == signal)
+                .find(|(_, b)| b.midi_enabled == signal.is_midi())
                 .map(|(id, _)| id)
                 .unwrap()
         };

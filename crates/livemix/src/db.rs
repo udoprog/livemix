@@ -14,9 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap,
-    Polarity, PortId, RecordingId, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget,
-    Value, ValueExt,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKey, PluginKind, PluginTap, Polarity,
+    PortId, RecordingId, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget, Value,
+    ValueExt,
 };
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
@@ -1934,10 +1934,19 @@ fn port_ops(p: &crate::shared::Port, ops: &mut Vec<Op>) {
 }
 
 /// The same for a bus. See [`port_ops`].
+///
+/// **The `signal` column is still written, and is no longer what the bus is.**
+/// A bus keeps a layout and a MIDI flag in its keyed rows now; this column is
+/// the one-of-two an older livemix would read, so it is written as the nearest
+/// answer to the pair rather than left to drift.
 fn bus_ops(b: &crate::shared::Bus, ops: &mut Vec<Op>) {
     ops.push(Op::UpsertBus {
         id: b.id,
-        signal: b.signal,
+        signal: if b.midi_enabled && b.kind.channels() == 0 {
+            Signal::Midi
+        } else {
+            Signal::Audio
+        },
     });
 
     for field in ConfigField::BUS_ROW {
@@ -2312,7 +2321,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
             monitor: false,
             desktop: false,
             device: false,
-            midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
             layout: None,
             outputs: BTreeMap::new(),
@@ -2407,6 +2415,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             Bus {
                 id,
                 signal,
+                midi_enabled: None,
                 name: String::new(),
                 style: Style::default(),
                 order: 0,
@@ -2418,7 +2427,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 meter: Insertion::Unknown,
                 analyze: false,
                 desktop: false,
-                midi: MidiMeter::Auto,
                 width: api::STRIP_UNITS,
                 layout: None,
                 inputs: BTreeMap::new(),

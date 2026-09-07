@@ -2985,24 +2985,26 @@ impl ::sqll::BindValue for Signal {
     }
 }
 
-/// **What actually reaches a strip, by kind.** A bus is not one kind or the
-/// other: it holds a sum of samples and a merge of messages side by side, takes
-/// whichever half a source gives it, and is walked by whichever of the two
-/// passes has anything to do. This says which.
+/// **Which halves of a channel are in play, samples and messages.** A bus is
+/// not one kind or the other: it holds a sum of samples and a merge of messages
+/// side by side, takes whichever half a source gives it, and is walked by
+/// whichever of the two passes has anything to do. This says which.
 ///
-/// **A strip carries audio only where something can actually produce it.** That
-/// is a route handing it samples, a lane or a recording pointed at it, or an
-/// enabled plugin in its own chain that makes audio out of nothing - a
-/// generator does, and `dsp::Source` is where a plugin says so. Nothing is a
-/// source merely by being declared audio, so a bus with nothing routed in
-/// carries nothing at all and its strip greys. That is the honest reading:
-/// there is no signal there to fade, to trim or to analyze.
+/// **Two different questions are answered in this shape, and the surface asks
+/// only the first.** [`Carries::configured`] is what a channel is *set up* to
+/// carry: its audio layout and its MIDI flag, the two things somebody chose in
+/// its settings. Ports and buses both answer it, and a strip is drawn from it -
+/// which meter bands it has, and which of its controls can mean anything. So a
+/// MIDI-enabled channel with nothing arriving still shows an idle band, and a
+/// channel keeps its shape while routing changes under it. A channel that is
+/// set up to carry nothing at all is the one that greys.
 ///
-/// The desk decides this and the surface reads it - `Processor::refresh_feeds`
-/// is the one place with routes, chains and negotiated formats all in view.
-/// What a strip offers follows what reaches it, and a control that cannot mean
-/// anything is drawn disabled rather than taken away. A meter is the exception
-/// and is simply not drawn.
+/// The desk publishes a second answer on every port and bus: what actually
+/// reaches it, worked out where routes, chains and negotiated formats are all
+/// in view. A channel carries audio there only where something can actually
+/// produce it - a route handing it samples, a lane or a recording pointed at
+/// it, or a generator plugin in its own chain. The mixer runs its passes off
+/// that reading, and nothing on screen greys because of it.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Carries {
     pub audio: bool,
@@ -3010,7 +3012,8 @@ pub struct Carries {
 }
 
 impl Carries {
-    /// What a port permits, before routing determines what actually reaches it.
+    /// **What a channel is set up to carry**, which is what its strip is drawn
+    /// from. A port and a bus each answer this out of their own two fields.
     #[inline]
     pub const fn configured(kind: Kind, midi_enabled: bool) -> Self {
         Self {
@@ -3034,7 +3037,7 @@ impl Carries {
         }
     }
 
-    /// Whether anything reaches this strip at all.
+    /// Whether this carries nothing at all: no samples and no messages.
     #[inline]
     pub const fn is_empty(self) -> bool {
         !self.audio && !self.events
@@ -3045,111 +3048,6 @@ impl Default for Carries {
     #[inline]
     fn default() -> Self {
         Self::of(Signal::Audio)
-    }
-}
-
-/// Whether a strip draws a MIDI meter beside its audio one.
-///
-/// This is a preference about the meter and never a statement about the
-/// channel. What a channel carries decides what its strip can do, and this
-/// decides nothing but which bands are drawn.
-///
-/// `Auto` follows [`Carries`], so a band appears wherever notes reach and not
-/// where they only might. The other two are worth keeping over it: `Off`
-/// suppresses a band where notes are incidental and the strip is narrow, and
-/// `On` pins one that would otherwise come and go as routing changes, which is
-/// worse to watch than one somebody asked for.
-#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum MidiMeter {
-    #[default]
-    #[musli(Text, name = "auto")]
-    Auto,
-    #[musli(Text, name = "on")]
-    On,
-    #[musli(Text, name = "off")]
-    Off,
-}
-
-impl MidiMeter {
-    /// Whether a strip that `carries` draws a MIDI meter under this setting.
-    #[inline]
-    pub fn draws(self, carries: Carries) -> bool {
-        match self {
-            MidiMeter::Auto => carries.events,
-            MidiMeter::On => true,
-            MidiMeter::Off => false,
-        }
-    }
-
-    /// A short, stable string for the setting.
-    #[inline]
-    pub fn short(self) -> &'static str {
-        match self {
-            MidiMeter::Auto => "auto",
-            MidiMeter::On => "on",
-            MidiMeter::Off => "off",
-        }
-    }
-
-    /// How this is stored, as an integer; see [`Insertion::to_stored`] for why
-    /// it is one conversion rather than one per home.
-    #[inline]
-    pub const fn to_stored(self) -> i64 {
-        match self {
-            MidiMeter::Auto => 0,
-            MidiMeter::On => 1,
-            MidiMeter::Off => 2,
-        }
-    }
-
-    /// And back. A future or corrupt discriminant decodes to `Auto` rather than
-    /// failing the load, which is the same answer an unwritten column gives.
-    #[inline]
-    pub const fn from_stored(value: i64) -> Self {
-        match value {
-            1 => MidiMeter::On,
-            2 => MidiMeter::Off,
-            _ => MidiMeter::Auto,
-        }
-    }
-}
-
-impl fmt::Display for MidiMeter {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.short())
-    }
-}
-
-impl FromStr for MidiMeter {
-    type Err = ();
-
-    #[inline]
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "auto" => Ok(MidiMeter::Auto),
-            "on" => Ok(MidiMeter::On),
-            "off" => Ok(MidiMeter::Off),
-            _ => Err(()),
-        }
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::FromColumn<'_> for MidiMeter {
-    type Type = ::sqll::ty::Integer;
-
-    #[inline]
-    fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
-        Ok(MidiMeter::from_stored(i64::from_column(stmt, index)?))
-    }
-}
-
-#[cfg(feature = "sqll")]
-impl ::sqll::BindValue for MidiMeter {
-    #[inline]
-    fn bind_value(&self, stmt: &mut ::sqll::Statement, index: ::sqll::Index) -> ::sqll::Result<()> {
-        self.to_stored().bind_value(stmt, index)
     }
 }
 
@@ -4415,10 +4313,9 @@ mod tests {
         AddGraphLinkRequest, AddPortRequest, BusId, Carries, Channel, ChannelMap, Color,
         ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId, GraphLinkUpdatedEvent,
         HealthEvent, Insertion, Kind, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage,
-        MidiMeter, MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId,
-        PortUpdatedEvent, RawId, Rule, SessionId, SessionItem, Signal, StateEvent, Style,
-        SurfaceId, TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket, peak_level,
-        spectrum_band, value_from_json,
+        MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, PortUpdatedEvent,
+        RawId, Rule, SessionId, SessionItem, Signal, StateEvent, Style, SurfaceId, TrackCapture,
+        TrackTarget, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
 
     #[test]
@@ -5448,38 +5345,6 @@ mod tests {
         assert!(Signal::from_str("control").is_err());
         assert!(Signal::Midi.is_midi());
         assert!(!Signal::Audio.is_midi());
-    }
-
-    /// **A band is drawn for notes that are there, not for notes a channel
-    /// could take.** An audio bus with a keyboard routed into it draws one
-    /// under *auto*, which is the whole reason this reads what reaches a strip
-    /// rather than what the strip was made as; before that, *always* was the
-    /// only way to see a keyboard that was plainly playing.
-    ///
-    /// **And the setting is not thereby redundant.** *Never* suppresses a band
-    /// where notes are incidental, and *always* pins one that would otherwise
-    /// appear and vanish as routing changes.
-    #[test]
-    fn a_midi_band_follows_what_reaches_the_strip() {
-        let notes = Carries::of(Signal::Midi);
-        let samples = Carries::of(Signal::Audio);
-
-        let both = Carries {
-            audio: true,
-            events: true,
-        };
-
-        assert!(MidiMeter::Auto.draws(notes));
-        assert!(!MidiMeter::Auto.draws(samples));
-        assert!(
-            MidiMeter::Auto.draws(both),
-            "a keyboard routed into an audio bus drew no band"
-        );
-
-        for carries in [notes, samples, both] {
-            assert!(MidiMeter::On.draws(carries));
-            assert!(!MidiMeter::Off.draws(carries));
-        }
     }
 
     #[test]

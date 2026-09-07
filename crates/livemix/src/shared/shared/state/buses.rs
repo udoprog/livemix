@@ -93,16 +93,20 @@ pub struct Bus {
     pub(crate) name: String,
     pub(crate) style: Style,
     pub(crate) kind: Kind,
-    pub(crate) signal: Signal,
+    /// Whether this bus takes messages, beside the samples its [`Kind`] says it
+    /// takes. **A bus answers the same two questions a port does**, and the two
+    /// are independent: a stereo bus may take notes as well, and a bus set to no
+    /// audio layout at all is a bus of notes.
+    pub(crate) midi_enabled: bool,
     /// What actually reaches this bus, as the mixer last worked it out. Held
-    /// here so the surface can be told; nothing on this side decides it.
+    /// here so the surface can be told; nothing on this side decides it, and
+    /// nothing on screen is drawn from it - see [`Carries`].
     pub(crate) carries: Carries,
     pub(crate) state: State,
     pub(crate) balance: f32,
     pub(crate) meter_insertion: Insertion,
     pub(crate) analyze: bool,
     pub(crate) desktop: bool,
-    pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
     pub(crate) layout: Option<Value>,
     pub(crate) inputs: HashMap<PortId, BusInput>,
@@ -117,13 +121,13 @@ pub struct Bus {
 
 impl Bus {
     #[inline]
-    fn new(id: BusId, order: u32, name: String, kind: Kind, signal: Signal) -> Self {
+    fn new(id: BusId, order: u32, name: String, kind: Kind, midi_enabled: bool) -> Self {
         Self::from_state(
             id,
             order,
             name,
             kind,
-            signal,
+            midi_enabled,
             Style::seeded(id.get()),
             State::default(),
             0.0,
@@ -149,7 +153,7 @@ impl Bus {
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
-            ConfigField::Midi => set_midi(&mut self.midi, value),
+            ConfigField::MidiEnabled => set_flag(&mut self.midi_enabled, value),
             ConfigField::Width => set_units(&mut self.width, value),
             ConfigField::StripLayout => set_layout(&mut self.layout, value),
             _ => false,
@@ -162,7 +166,7 @@ impl Bus {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             ConfigField::Desktop => return flag_config(self.desktop),
-            ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
+            ConfigField::MidiEnabled => return flag_config(self.midi_enabled),
             ConfigField::Width => return units_config(self.width),
             ConfigField::StripLayout => return self.layout.clone(),
             _ => return None,
@@ -177,7 +181,7 @@ impl Bus {
         order: u32,
         name: String,
         kind: Kind,
-        signal: Signal,
+        midi_enabled: bool,
         style: Style,
         state: State,
         balance: f32,
@@ -190,14 +194,13 @@ impl Bus {
             name,
             style,
             kind,
-            signal,
-            carries: Carries::of(signal),
+            midi_enabled,
+            carries: Carries::configured(kind, midi_enabled),
             state,
             balance,
             meter_insertion,
             analyze,
             desktop: false,
-            midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
             layout: None,
             record: false,
@@ -336,8 +339,14 @@ impl<'a> SharedState<'a> {
         self.mark_state_dirty();
     }
 
-    /// Set the volume for a port.
-    pub(crate) fn add_bus(&self, kind: Kind, signal: Signal) {
+    /// **Add a bus carrying what it was asked for.** A bus is given the two
+    /// facts a port is given - an audio layout, which may be `None`, and whether
+    /// it takes messages - rather than one of two signals, and neither answer
+    /// forces the other. A bus asked for neither is allowed and greys, the same
+    /// as a port asked for neither: what a strip is set up to carry is the
+    /// user's to change afterwards, and refusing it here would only mean making
+    /// a bus nobody wanted on the way to the one they did.
+    pub(crate) fn add_bus(&self, kind: Kind, midi_enabled: bool) {
         let mut buses = self.inner.buses.lock();
 
         let taken = buses
@@ -349,16 +358,7 @@ impl<'a> SharedState<'a> {
 
         let bus_id = BusId::random();
         let order = buses.len() as u32;
-        buses.insert(
-            bus_id,
-            Bus::new(
-                bus_id,
-                order,
-                name,
-                if signal.is_midi() { Kind::Mono } else { kind },
-                signal,
-            ),
-        );
+        buses.insert(bus_id, Bus::new(bus_id, order, name, kind, midi_enabled));
 
         drop(buses);
 
@@ -370,6 +370,11 @@ impl<'a> SharedState<'a> {
     }
 
     /// Store one of a bus's configuration values.
+    ///
+    /// **`MidiEnabled` is a column as well as a row.** It rides on
+    /// [`BusUpdatedEvent`](api::BusUpdatedEvent) so a bus arrives carrying it the
+    /// way a port does, and a surface that heard only the keyed row would
+    /// otherwise still be holding the old answer.
     pub(crate) fn set_bus_config(&self, bus_id: BusId, key: ConfigKey, value: Value) {
         {
             let mut buses = self.inner.buses.lock();
@@ -384,6 +389,10 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::BusConfigChanged(bus_id, key));
+
+        if ConfigField::from_key(&key) == Some(ConfigField::MidiEnabled) {
+            self.notify(ClientEvent::BusUpdated(bus_id));
+        }
     }
 
     /// Set a bus's channel layout: how wide the mix is.
@@ -523,8 +532,11 @@ impl<'a> SharedState<'a> {
     /// **A send crosses the signals**, and that is deliberate: a bus is
     /// livemix's own summing point rather than a wire with a negotiated format,
     /// so it holds samples and events side by side and takes whichever a source
-    /// gives it. The bus's own `signal` says what it was made as and what its
-    /// strip is drawn as; it does not say what it will refuse.
+    /// gives it. What each end is *configured* to carry only says how many
+    /// endpoints there are to map between; it does not say what either end will
+    /// refuse. So both ends are counted the same way - the audio channels, and
+    /// one more where messages are enabled - and a bus of notes has the one
+    /// endpoint a port of notes has.
     pub(crate) fn set_bus_input_channels(&self, bus_id: BusId, port: PortId, channels: ChannelMap) {
         let from = self
             .inner
@@ -538,7 +550,7 @@ impl<'a> SharedState<'a> {
             .buses
             .lock()
             .get(&bus_id)
-            .map_or(1, |b| b.kind.channels());
+            .map_or(1, |b| b.kind.channels().max(usize::from(b.midi_enabled)));
 
         self.update_bus_input(bus_id, port, |l| {
             l.channels = channels;
@@ -549,9 +561,10 @@ impl<'a> SharedState<'a> {
     /// Set which bus channels feed which channels of a destination port.
     ///
     /// **A bus output crosses the signals too**, for the other half of the same
-    /// reason: the destination port carries one kind, and what it takes from the
-    /// bus is the half of the bus that is that kind. Refusing here would let
-    /// MIDI into a bus and never out of one, which is not anywhere.
+    /// reason: what a destination port takes from the bus is whichever halves of
+    /// the bus that port is set up to take. Refusing here on what either end was
+    /// configured as would let MIDI into a bus and never out of one, which is
+    /// not anywhere.
     ///
     /// **A port that is not there is still refused.** `a12d8ec5` dropped the
     /// signal test and the existence test together, because `signals_agree`

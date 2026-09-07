@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use api::{
     BusId as ApiBusId, ChainHost, ChainPorts, ChannelMap, Direction, Insertion, Kind, MeterLevels,
-    PluginId, PluginKey, PluginKind, PluginTap, Polarity, PortId as ApiPortId, Signal, Value,
+    PluginId, PluginKey, PluginKind, PluginTap, Polarity, PortId as ApiPortId, Value,
 };
 
 use crate::plugins::ConfigKey;
@@ -1903,11 +1903,7 @@ impl Builder {
                 index,
                 id,
                 kind,
-                if self.midi_buses.contains(&index) {
-                    Signal::Midi
-                } else {
-                    Signal::Audio
-                },
+                self.midi_buses.contains(&index),
             );
             mixer.to_bus.insert(id, BusId(index));
             buses.push(controls);
@@ -2198,7 +2194,7 @@ fn attach_bus(
     index: usize,
     id: ApiBusId,
     kind: Kind,
-    signal: Signal,
+    midi_enabled: bool,
 ) -> Controls {
     let (state, trim, polarity, balance, meter, spectra) = cells();
 
@@ -2215,8 +2211,7 @@ fn attach_bus(
             balance: Balance::default(),
             analysis: Analysis::default(),
             kind,
-            signal,
-            carries: api::Carries::of(signal),
+            carries: api::Carries::configured(kind, midi_enabled),
             events: Events::default(),
             released: Default::default(),
             notes: Vec::new(),
@@ -2229,7 +2224,6 @@ fn attach_bus(
     let bus = &mut mixer.buses[index];
     bus.id = id;
     bus.kind = kind;
-    bus.signal = signal;
     bus.dynamics.attach(&state, State::default(), true);
     bus.balance.attach(&balance, 0.0, true);
     bus.analysis

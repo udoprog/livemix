@@ -742,7 +742,6 @@ impl Component for App {
                                     fader: Fader { gain, mute, solo },
                                     desktop: false,
                                     device: false,
-                                    midi: api::MidiMeter::Auto,
                                     width: api::STRIP_UNITS,
                                     layout: None,
                                     outputs: HashMap::new(),
@@ -760,7 +759,7 @@ impl Component for App {
                         bus_id,
                         order,
                         kind,
-                        signal,
+                        midi_enabled,
                         carries,
                         gain,
                         balance,
@@ -779,6 +778,7 @@ impl Component for App {
                                 if b.fader == (Fader { gain, mute, solo })
                                     && b.order == order
                                     && b.kind == kind
+                                    && b.midi_enabled == midi_enabled
                                     && b.carries == carries
                                     && b.balance == balance
                                     && b.meter == meter
@@ -791,6 +791,7 @@ impl Component for App {
                                 let moved = b.order != order;
 
                                 b.kind = kind;
+                                b.midi_enabled = midi_enabled;
                                 b.carries = carries;
                                 b.order = order;
                                 b.balance = balance;
@@ -807,7 +808,7 @@ impl Component for App {
                                     name: String::new(),
                                     style: api::Style::default(),
                                     kind,
-                                    signal,
+                                    midi_enabled,
                                     carries,
                                     meter,
                                     analyze,
@@ -816,7 +817,6 @@ impl Component for App {
                                     width: api::STRIP_UNITS,
                                     layout: None,
                                     desktop: false,
-                                    midi: api::MidiMeter::Auto,
                                     fader: Fader { gain, mute, solo },
                                     inputs: HashMap::new(),
                                     outputs: HashMap::new(),

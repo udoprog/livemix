@@ -1,6 +1,6 @@
 //! The menu that answers "which effect", and the gap that asks it.
 
-use api::{ChainHost, ChainPorts, Insertion, PluginKind, Signal, TapTarget, TrackTarget};
+use api::{ChainHost, ChainPorts, Insertion, PluginKind, TapTarget, TrackTarget};
 use yew::prelude::*;
 
 use crate::l10n::{L10n, args};
@@ -92,7 +92,7 @@ pub(super) fn sources_only(
     let Some(bus) = buses.get(&id) else {
         return false;
     };
-    if bus.signal != Signal::Midi {
+    if bus.kind.channels() != 0 || !bus.midi_enabled {
         return false;
     }
 
@@ -183,8 +183,8 @@ mod tests {
                 order: 0,
                 name: "Notes".into(),
                 style: Default::default(),
-                kind: Kind::Stereo,
-                signal: Signal::Midi,
+                kind: Kind::None,
+                midi_enabled: true,
                 carries: Default::default(),
                 analyze: false,
                 meter: Insertion::PreFader,
@@ -192,7 +192,6 @@ mod tests {
                 fader: Default::default(),
                 record: false,
                 desktop: false,
-                midi: Default::default(),
                 width: api::STRIP_UNITS,
                 layout: None,
                 inputs: [(
@@ -227,7 +226,6 @@ mod tests {
                 record: false,
                 desktop: false,
                 device: false,
-                midi: Default::default(),
                 width: api::STRIP_UNITS,
                 layout: None,
                 fader: Default::default(),
@@ -375,7 +373,7 @@ mod tests {
                 "map" => effect.ports.output_channels[0] = ChannelMap::NONE,
                 "width" => effect.width = api::PluginWidth::fixed(1),
                 "audio-bus" => {
-                    global.buses().borrow_mut().get_mut(&BUS).unwrap().signal = Signal::Audio
+                    global.buses().borrow_mut().get_mut(&BUS).unwrap().kind = Kind::Stereo
                 }
                 _ => unreachable!(),
             }

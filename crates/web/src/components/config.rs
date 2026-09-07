@@ -8,9 +8,9 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, LayoutEditor,
-    MidiSelect, Note, Number, NumberField, ProtocolSelect, SampleSource, Select, StripLayoutConfig,
-    TapSelect, TemplateView, Toggle, choices, controllers, form, nodes,
+    Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, LayoutEditor, Note,
+    Number, NumberField, ProtocolSelect, SampleSource, Select, StripLayoutConfig, TapSelect,
+    TemplateView, Toggle, choices, controllers, form, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -66,7 +66,6 @@ pub(crate) enum Msg {
     SetMonitor(bool),
     SetDesktop(bool),
     SetDevice(bool),
-    SetMidi(api::MidiMeter),
     ToggleMidiEnabled,
     SetProtocol(MidiProtocol),
     SetFeedback(bool),
@@ -300,16 +299,12 @@ impl Component for Config {
                 self.narrow = narrow;
                 true
             }
-            Msg::SetMidi(midi) => {
-                self.set_config_value(ctx, ConfigField::Midi, api::Value::i64(midi.to_stored()));
-                false
-            }
             Msg::ToggleMidiEnabled => {
-                if let Some(port) = self.identity(ctx).and_then(|id| id.port) {
+                if let Some(midi_enabled) = self.identity(ctx).and_then(|id| id.midi_enabled) {
                     self.set_config_value(
                         ctx,
                         ConfigField::MidiEnabled,
-                        api::Value::from(!port.midi_enabled),
+                        api::Value::from(!midi_enabled),
                     );
                 }
 
@@ -444,7 +439,7 @@ impl Component for Config {
                     &self.l10n,
                     "config-layout",
                     layout_hint,
-                    html! { <KindSelect value={kind} onchange={onkind} allow_none={id.port.is_some()} /> },
+                    html! { <KindSelect value={kind} onchange={onkind} allow_none=true /> },
                     None,
                 )
             });
@@ -498,15 +493,15 @@ impl Component for Config {
                 });
 
             let oncolor = ctx.link().callback(Msg::SetColor);
-            let midi_enabled = id.port.map(|port| {
+            let midi_enabled = id.midi_enabled.map(|enabled| {
                 form::setting(
                     &self.l10n,
                     "config-midi-enabled",
                     "config-midi-enabled-hint",
                     html! {
                         <Toggle
-                            active={port.midi_enabled}
-                            pressed={port.midi_enabled}
+                            active={enabled}
+                            pressed={enabled}
                             test="config-midi-enabled"
                             onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleMidiEnabled)}
                         >
@@ -896,17 +891,6 @@ impl Component for Config {
             }
         });
 
-        let midi_field = self.midi(ctx).map(|midi| {
-            let onchange = ctx.link().callback(Msg::SetMidi);
-
-            self.setting(
-                "config-midi",
-                self.l10n.text("config-midi-hint"),
-                html! { <MidiSelect value={midi} {onchange} /> },
-                ctx.link().callback(|()| Msg::SetMidi(api::MidiMeter::Auto)),
-            )
-        });
-
         let dcas_field = ctx.props().target.dca_target().map(|target| {
             html! {
                 <>
@@ -943,7 +927,6 @@ impl Component for Config {
                 {insertion_field}
                 {desktop_field}
                 {device_field}
-                {midi_field}
                 {connect_field}
                 {dcas_field}
 
@@ -968,6 +951,10 @@ impl Component for Config {
 struct Identity {
     name: String,
     kind: Option<Kind>,
+    /// Whether the target takes messages, for the targets that answer the
+    /// question at all. A port and a bus both do; a DCA, a controller and a
+    /// graph node have no endpoints of their own to enable.
+    midi_enabled: Option<bool>,
     style: Style,
     port: Option<PortIdentity>,
     noun: &'static str,
@@ -978,7 +965,6 @@ struct PortIdentity {
     channel: api::Channel,
     direction: Direction,
     monitor: bool,
-    midi_enabled: bool,
 }
 
 impl Config {
@@ -1026,12 +1012,12 @@ impl Config {
                 Some(Identity {
                     name: p.name.clone(),
                     kind: Some(p.kind),
+                    midi_enabled: Some(p.midi_enabled),
                     style: p.style,
                     port: Some(PortIdentity {
                         channel: p.channel,
                         direction: p.direction,
                         monitor: p.monitor,
-                        midi_enabled: p.midi_enabled,
                     }),
                     noun: "config-noun-port",
                 })
@@ -1043,6 +1029,7 @@ impl Config {
                 Some(Identity {
                     name: b.name.clone(),
                     kind: Some(b.kind),
+                    midi_enabled: Some(b.midi_enabled),
                     style: b.style,
                     port: None,
                     noun: "config-noun-bus",
@@ -1055,6 +1042,7 @@ impl Config {
                 Some(Identity {
                     name: d.name.clone(),
                     kind: None,
+                    midi_enabled: None,
                     style: d.style,
                     port: None,
                     noun: "config-noun-dca",
@@ -1066,6 +1054,7 @@ impl Config {
                 Some(Identity {
                     name: held.name.clone().unwrap_or_default(),
                     kind: None,
+                    midi_enabled: None,
                     style: held.style(),
                     port: None,
                     noun: "config-noun-controller",
@@ -1077,6 +1066,7 @@ impl Config {
                 Some(Identity {
                     name: held.name.clone().unwrap_or_default(),
                     kind: None,
+                    midi_enabled: None,
                     style: held.style(),
                     port: None,
                     noun: "config-noun-node",
@@ -1158,18 +1148,6 @@ impl Config {
         };
 
         Some(stored.unwrap_or_default())
-    }
-
-    /// Whether this strip draws a MIDI meter beside its audio one.
-    fn midi(&self, ctx: &Context<Self>) -> Option<api::MidiMeter> {
-        match ctx.props().target {
-            ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.midi),
-            ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.midi),
-            ConfigTarget::Dca(..)
-            | ConfigTarget::BusInput(..)
-            | ConfigTarget::Controller(..)
-            | ConfigTarget::Node(..) => None,
-        }
     }
 
     /// Store one configuration value against the target.

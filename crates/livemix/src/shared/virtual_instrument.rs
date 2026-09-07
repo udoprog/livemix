@@ -664,7 +664,6 @@ mod tests {
             desktop: false,
             device: false,
             virtual_instrument: true,
-            midi: api::MidiMeter::Auto,
             width: api::STRIP_UNITS,
             layout: None,
             outputs: std::collections::BTreeMap::new(),

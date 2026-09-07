@@ -188,17 +188,16 @@ impl StripTarget {
     /// **The channel the traffic window can be attached to**, or `None` for a
     /// strip there is nothing to listen to on.
     ///
-    /// A bus answers the question `carries` answers rather than the one its
-    /// signal answers: it is watchable because messages reach it, not because
-    /// it was made as one thing or another. See [`Carries`].
+    /// A bus answers this the way a port does, out of its own MIDI flag: it is
+    /// watchable because it is set up to take messages, so it can be pointed at
+    /// before anything is routed into it. See [`Carries`].
     fn watchable(self, global: &Global) -> Option<api::MidiWatchTarget> {
         if let StripTarget::Bus(id) = self {
             let buses = global.buses().borrow();
 
             return buses
                 .get(&id)?
-                .carries
-                .events
+                .midi_enabled
                 .then_some(api::MidiWatchTarget::Bus { id });
         }
 
@@ -493,26 +492,29 @@ pub(crate) struct Props {
 
 /// Everything a strip draws that it reads out of the model.
 ///
-/// `carries` says what actually reaches the channel, and that is what decides
-/// which of the strip's controls can mean anything. **What cannot is drawn and
-/// greyed rather than taken away.** A bus takes whichever half a source gives
-/// it, so a fader, a chain, a trim and an analyzer are all still there on a
-/// channel of notes, waiting for samples to reach it - and a strip that drops
-/// a row drops it out of the middle, which stands its mute and its solo out of
-/// line with its neighbours'.
+/// `carries` is what the channel is **configured** to carry - its audio layout
+/// and its MIDI flag, through [`api::Carries::configured`] - and not what
+/// routing happens to be delivering. A strip with no route into it is exactly
+/// the strip you set up before the route exists, so it stays configurable and
+/// keeps its shape while what feeds it changes.
 ///
-/// **It is read here and never worked out here.** A channel carries audio only
-/// where something can actually produce it, and one of the things that can is a
-/// generator in its own chain - so the answer does not follow from the kind the
-/// strip was made as, and a strip with nothing reaching it greys until
-/// something does. See [`api::Carries`]; the desk publishes it on every port
-/// and bus. A DCA is the one exception and holds no signal of its own, so
-/// `dca_carries` sums what its targets say.
+/// **A strip greys only where it carries nothing at all**: no audio layout and
+/// MIDI off. That greying is still per control and what cannot mean anything is
+/// drawn and greyed rather than taken away, because a strip that drops a row
+/// drops it out of the middle, which stands its mute and its solo out of line
+/// with its neighbours'.
 ///
-/// A meter is the exception and is simply not drawn, because a band for a
-/// signal that is not there says something false rather than nothing.
-/// `audio_meter` and `midi_meter` say which bands there are, and they are a
-/// preference as well as a fact: see [`api::MidiMeter`].
+/// A meter is the exception and is simply not drawn, because a band for
+/// something the channel does not carry says something false rather than
+/// nothing. `audio_meter` and `midi_meter` say which bands there are, and they
+/// are the same fact and no longer a preference: a MIDI band where MIDI is
+/// enabled, an audio band where there is an audio layout, and nothing to set.
+/// So a MIDI-enabled channel with nothing arriving shows an idle band.
+///
+/// **A DCA is the exception twice over.** It has no configuration of its own,
+/// so `dca_carries` sums what its targets carry - and it never greys whatever
+/// that sum says, because what a DCA rides can change at any moment and setting
+/// one up in advance is the point.
 #[derive(PartialEq)]
 struct Look {
     name: String,
@@ -564,10 +566,10 @@ struct Feeds {
 }
 
 /// **What a DCA's fader can mean, which is what its targets carry between
-/// them.** A DCA holds no signal of its own, so there is nothing for the desk
-/// to publish about it - but every input here is a fact the desk published
-/// about a port or a bus, so this is a sum of answers rather than one of its
-/// own. A DCA nothing is assigned to rides nothing and greys.
+/// them.** A DCA holds no configuration of its own, so this is a sum of the two
+/// answers a port and a bus each give about themselves rather than one of its
+/// own. It decides which meter bands a DCA is drawn with; it does not decide
+/// whether a DCA is usable, because a DCA never greys.
 pub(crate) fn dca_carries(global: &Global, dca: &state::Dca) -> Carries {
     let ports = global.ports().borrow();
     let buses = global.buses().borrow();
@@ -579,8 +581,8 @@ pub(crate) fn dca_carries(global: &Global, dca: &state::Dca) -> Carries {
 
     for target in dca.targets.iter() {
         let rides = match *target {
-            DcaTarget::Port { id } => ports.get(&id).map(|p| p.carries),
-            DcaTarget::Bus { id } => buses.get(&id).map(|b| b.carries),
+            DcaTarget::Port { id } => ports.get(&id).map(|p| p.capabilities()),
+            DcaTarget::Bus { id } => buses.get(&id).map(|b| b.capabilities()),
         };
 
         let Some(rides) = rides else {
@@ -632,7 +634,7 @@ impl Look {
                 let ports = global.ports().borrow();
                 let port = ports.get(&port_id)?;
 
-                let carries = port.carries;
+                let carries = port.capabilities();
 
                 Look {
                     name: port.name.clone(),
@@ -641,7 +643,7 @@ impl Look {
                     channels: port.kind.channels(),
                     carries,
                     audio_meter: carries.audio,
-                    midi_meter: port.midi.draws(carries),
+                    midi_meter: carries.events,
                     fader: Some(port.fader),
                     analyze: port.analyze,
                     meter: Some(port.meter),
@@ -681,7 +683,7 @@ impl Look {
                     Flow::Sends => (bus.name.clone(), bus.style, bus.width),
                 };
 
-                let source_carries = from.carries;
+                let source_carries = from.capabilities();
 
                 Look {
                     name,
@@ -693,7 +695,7 @@ impl Look {
                     channels: from.kind.channels(),
                     carries: source_carries,
                     audio_meter: source_carries.audio,
-                    midi_meter: from.midi.draws(source_carries),
+                    midi_meter: source_carries.events,
                     fader: Some(state.fader),
                     analyze: state.analyze,
                     meter: Some(state.meter),
@@ -721,14 +723,16 @@ impl Look {
                 let buses = global.buses().borrow();
                 let bus = buses.get(&bus_id)?;
 
+                let carries = bus.capabilities();
+
                 Look {
                     name: bus.name.clone(),
                     style: bus.style,
                     feeds: None,
                     channels: bus.kind.channels(),
-                    carries: bus.carries,
-                    audio_meter: bus.carries.audio,
-                    midi_meter: bus.midi.draws(bus.carries),
+                    carries,
+                    audio_meter: carries.audio,
+                    midi_meter: carries.events,
                     fader: Some(bus.fader),
                     analyze: bus.analyze,
                     meter: Some(bus.meter),
@@ -817,9 +821,9 @@ impl Look {
                     style,
                     feeds: None,
                     channels,
-                    carries: bus.carries,
-                    audio_meter: bus.carries.audio,
-                    midi_meter: bus.midi.draws(bus.carries),
+                    carries: bus.capabilities(),
+                    audio_meter: bus.capabilities().audio,
+                    midi_meter: bus.capabilities().events,
                     fader: Some(fader),
                     analyze: false,
                     meter: None,
@@ -856,7 +860,7 @@ impl Look {
                     Flow::Receives => from,
                 };
 
-                let far_carries = far.carries;
+                let far_carries = far.capabilities();
 
                 Look {
                     name: far.name.clone(),
@@ -865,7 +869,7 @@ impl Look {
                     channels: far.kind.channels(),
                     carries: far_carries,
                     audio_meter: far_carries.audio,
-                    midi_meter: far.midi.draws(far_carries),
+                    midi_meter: far_carries.events,
                     fader: Some(far.fader),
                     analyze: false,
                     meter: None,
@@ -1142,7 +1146,12 @@ impl Strip {
                 .borrow()
                 .get(&id)
                 .map(|port| port.capabilities()),
-            Wired::Bus(id) => self.global.buses().borrow().get(&id).map(|bus| bus.carries),
+            Wired::Bus(id) => self
+                .global
+                .buses()
+                .borrow()
+                .get(&id)
+                .map(|bus| bus.capabilities()),
         };
 
         Some(WindowKind::Routing(
@@ -1860,28 +1869,32 @@ impl Component for Strip {
         let target = ctx.props().target;
         let signal = target.signal();
 
-        // What reaches the strip decides which of its controls can mean
-        // anything. The ones that cannot are drawn and greyed, and say so when
-        // a pointer rests on them, so a strip keeps its shape while what is
-        // routed to it changes.
-        let audio = look.carries.audio;
-        let hosts_audio = look.channels != 0;
-        let notes_only = look.carries.events && !audio;
+        // A strip greys only where the channel is set up to carry nothing at
+        // all: no audio layout, and MIDI off. Anything it is set up to carry
+        // leaves every control usable, because configuring a channel is what
+        // you do before a route into it exists. The greying is still per
+        // control - what cannot mean anything is drawn and greyed rather than
+        // taken away - and a DCA never greys, because what it rides can change
+        // at any moment and setting one up in advance is the point.
+        let usable = !look.carries.is_empty() || matches!(target, StripTarget::Dca(_));
 
-        // A DCA holds no signal of its own, so what it waits for is a strip to
-        // ride it rather than a source to send it audio.
-        let nothing_reaches = self.l10n.text(match target {
-            StripTarget::Dca(_) => "strip-dca-empty",
-            _ => "strip-no-audio",
-        });
+        // A chain needs something to run on: audio channels, or - on a bus,
+        // which merges the events of everything sent to it - the notes it
+        // carries. That is `chain_carries_midi` in the routing matrix.
+        let hosts_chain = look.channels != 0
+            || matches!(target.host(), Some(ChainHost::Bus { .. })) && look.carries.events;
 
-        let tap_prompt = if audio {
+        let notes_only = look.carries.events && !look.carries.audio;
+
+        let nothing_reaches = self.l10n.text("strip-carries-nothing");
+
+        let tap_prompt = if usable {
             self.l10n.text("strip-meter-tap-title")
         } else {
             nothing_reaches.clone()
         };
 
-        let source_prompt = if audio {
+        let source_prompt = if usable {
             self.l10n.text("strip-source-tap-title")
         } else {
             nothing_reaches.clone()
@@ -2087,7 +2100,7 @@ impl Component for Strip {
         let plugins = target.host().map(|_| {
             let count = look.enabled_plugins;
 
-            let title = if hosts_audio {
+            let title = if hosts_chain {
                 AttrValue::from(self.l10n.msg("strip-fx", &args([("count", count)])))
             } else {
                 nothing_reaches.clone()
@@ -2100,8 +2113,8 @@ impl Component for Strip {
                         <span class="plugin-count">{count}</span>
                     </>
                 })
-                .pressed(look.plugins_open && hosts_audio)
-                .unavailable(!hosts_audio)
+                .pressed(look.plugins_open && hosts_chain)
+                .unavailable(!hosts_chain)
                 .onclick(presses.plugins.clone())
         });
 
@@ -2134,7 +2147,7 @@ impl Component for Strip {
         });
 
         let record = look.record.map(|record| {
-            let title = if audio {
+            let title = if usable {
                 self.l10n.text("strip-record")
             } else {
                 nothing_reaches.clone()
@@ -2142,8 +2155,8 @@ impl Component for Strip {
 
             Block::new("record", "record", title)
                 .icon("record-circle")
-                .pressed(record && audio)
-                .unavailable(!audio)
+                .pressed(record && usable)
+                .unavailable(!usable)
                 .address(
                     ControlAddress::Strip {
                         strip: target.strip(),
@@ -2155,9 +2168,9 @@ impl Component for Strip {
         });
 
         let analyze = {
-            let live = signal && audio;
+            let live = signal && usable;
 
-            let title = if audio {
+            let title = if usable {
                 self.l10n.text("strip-analyze")
             } else {
                 nothing_reaches.clone()
@@ -2189,7 +2202,7 @@ impl Component for Strip {
                     effects={look.meter_effects}
                     prompt={tap_prompt.clone()}
                     headed=false
-                    disabled={!audio}
+                    disabled={!usable}
                     address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                     test="meter-tap"
                     onchange={presses.set_meter.clone()} />
@@ -2202,7 +2215,7 @@ impl Component for Strip {
                     current={source}
                     prompt={source_prompt.clone()}
                     headed=false
-                    disabled={!audio}
+                    disabled={!usable}
                     test="source-tap"
                     onchange={presses.set_source.clone()} />
             }
@@ -2220,7 +2233,7 @@ impl Component for Strip {
                         } else {
                             "config-meter-hint"
                         })}
-                        disabled={!audio}
+                        disabled={!usable}
                         address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                         purpose="meter-tap"
                         onchange={presses.set_meter.clone()} />
@@ -2234,7 +2247,7 @@ impl Component for Strip {
                         current={source}
                         prompt={source_prompt.clone()}
                         help={self.l10n.text("strip-source-tap-hint")}
-                        disabled={!audio}
+                        disabled={!usable}
                         purpose="source-tap"
                         onchange={presses.set_source.clone()} />
                 </block-row>
@@ -2245,7 +2258,7 @@ impl Component for Strip {
             let carried = self.carry.get();
             let lifted = carried.filter(|c| c.from == host).map(|c| c.plugin_id);
 
-            let adding = (look.editing || look.plugins_open) && hosts_audio;
+            let adding = (look.editing || look.plugins_open) && hosts_chain;
 
             let slot = |plugin: &ChainSlot| {
                 let id = plugin.id;
@@ -2573,8 +2586,8 @@ impl Component for Strip {
                     min={gain::TRIM_MIN}
                     max={gain::TRIM_MAX}
                     step={10}
-                    disabled={ctx.props().disabled || !audio}
-                    title={(!audio).then(|| nothing_reaches.clone())}
+                    disabled={ctx.props().disabled || !usable}
+                    title={(!usable).then(|| nothing_reaches.clone())}
                     onchange={presses.trim.clone()} />
             }
         });
@@ -2589,8 +2602,8 @@ impl Component for Strip {
                     value={gain::balance_from_value(value)}
                     min={gain::BALANCE_MIN}
                     max={gain::BALANCE_MAX}
-                    disabled={ctx.props().disabled || !audio}
-                    title={(!audio).then(|| nothing_reaches.clone())}
+                    disabled={ctx.props().disabled || !usable}
+                    title={(!usable).then(|| nothing_reaches.clone())}
                     onchange={presses.balance.clone()} />
             }
         });
@@ -2630,7 +2643,7 @@ impl Component for Strip {
                     Block::new(
                         "polarity",
                         "polarity",
-                        if audio {
+                        if usable {
                             AttrValue::from(title)
                         } else {
                             why.clone()
@@ -2641,8 +2654,8 @@ impl Component for Strip {
                     } else {
                         "ellipsis-horizontal-circle"
                     })
-                    .pressed(inverted && audio)
-                    .unavailable(!audio)
+                    .pressed(inverted && usable)
+                    .unavailable(!usable)
                     .address(
                         ControlAddress::Strip {
                             strip: target.strip(),
@@ -2732,16 +2745,16 @@ impl Component for Strip {
             // The level is a setting and greys with the fader it belongs to;
             // the peak is a measurement and needs a signal to measure, which a
             // DCA does not have at all.
-            let unset = classes!((!audio).then_some("unavailable"));
-            let unread = classes!((!signal || !audio).then_some("unavailable"));
+            let unset = classes!((!usable).then_some("unavailable"));
+            let unread = classes!((!signal || !usable).then_some("unavailable"));
 
             Some(html! {
                 <column class="gap-none" data-test="readouts">
                     <ValueField<u32>
                         test="position"
                         class={unset}
-                        disabled={!audio}
-                        title={match audio {
+                        disabled={!usable}
+                        title={match usable {
                             true => self.l10n.text("strip-gain-unity"),
                             false => nothing_reaches.clone(),
                         }}
@@ -2793,8 +2806,8 @@ impl Component for Strip {
                         detent={gain::UNARY as i32}
                         scale={Scale::Fader}
                         notch={NOTCH}
-                        disabled={ctx.props().disabled || !audio}
-                        title={match audio {
+                        disabled={ctx.props().disabled || !usable}
+                        title={match usable {
                             true => AttrValue::default(),
                             false => nothing_reaches.clone(),
                         }}

@@ -114,7 +114,7 @@ pub struct BusUpdatedEvent {
     pub order: u32,
     pub kind: Kind,
     #[musli(default)]
-    pub signal: Signal,
+    pub midi_enabled: bool,
     #[musli(default)]
     pub carries: Carries,
     pub gain: f32,
@@ -579,7 +579,7 @@ pub struct ReorderPortRequest {
 pub struct AddBusRequest {
     pub kind: Kind,
     #[musli(default)]
-    pub signal: Signal,
+    pub midi_enabled: bool,
 }
 
 /// Remove a bus.

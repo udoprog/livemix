@@ -47,7 +47,6 @@ fields! {
     StripLayout = "strip-layout",
     StripTemplate = "strip-template",
     Device = "device",
-    Midi = "midi",
     MidiEnabled = "midi-enabled",
     Controller = "controller",
     Node = "node",
@@ -198,7 +197,7 @@ impl ConfigField {
     /// names and nothing else. `PortConfigChanged` is not filtered by the
     /// list, so a later edit still arrives; what is lost is the value a client
     /// starts from, and the strip draws its default in place of it.
-    pub const PORT: [ConfigField; 10] = [
+    pub const PORT: [ConfigField; 9] = [
         ConfigField::Controller,
         ConfigField::Name,
         ConfigField::Channel,
@@ -206,14 +205,13 @@ impl ConfigField {
         ConfigField::TextColor,
         ConfigField::Desktop,
         ConfigField::Device,
-        ConfigField::Midi,
         ConfigField::Width,
         ConfigField::StripLayout,
     ];
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 22] = [
+    pub const PORT_ROW: [ConfigField; 21] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Controller,
@@ -226,7 +224,6 @@ impl ConfigField {
         ConfigField::TextColor,
         ConfigField::Desktop,
         ConfigField::Device,
-        ConfigField::Midi,
         ConfigField::Trim,
         ConfigField::Polarity,
         ConfigField::Gain,
@@ -241,16 +238,24 @@ impl ConfigField {
     /// Everything one bus keeps in `bus_config`. A bus is a mix rather than a
     /// place in the graph, so it has no channel and no direction — which leaves
     /// its row as nothing but an identifier.
+    ///
+    /// **A bus keeps `MidiEnabled` here exactly as a port does**, because a bus
+    /// answers the same two questions a port does: an audio [`Kind`] that may be
+    /// `None`, and a MIDI flag beside it. The `signal` column on the `buses` row
+    /// is what an older desk wrote in place of the pair, and it is read once, to
+    /// seed them, where no `MidiEnabled` row is there to say otherwise.
+    ///
+    /// [`Kind`]: crate::Kind
     pub const BUS_ROW: [ConfigField; 15] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Ord,
         ConfigField::Kind,
+        ConfigField::MidiEnabled,
         ConfigField::Name,
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Desktop,
-        ConfigField::Midi,
         ConfigField::Gain,
         ConfigField::Mute,
         ConfigField::Solo,
@@ -287,12 +292,11 @@ impl ConfigField {
 
     /// The configuration a bus carries. A bus is a mix rather than a place in
     /// the graph, so it has no channel.
-    pub const BUS: [ConfigField; 7] = [
+    pub const BUS: [ConfigField; 6] = [
         ConfigField::Name,
         ConfigField::Color,
         ConfigField::TextColor,
         ConfigField::Desktop,
-        ConfigField::Midi,
         ConfigField::Width,
         ConfigField::StripLayout,
     ];
@@ -551,15 +555,19 @@ mod tests {
     use super::{ConfigField, UnknownConfigField, surface_key, surface_of, window_key, window_of};
     use crate::{ConfigKey, SurfaceId, WindowId};
 
+    /// **A bus keeps its MIDI flag the same way a port does.** The retired
+    /// `midi` key was the three-way meter setting, and nothing answers to it any
+    /// more: a stored row naming it is read as a field this desk does not have,
+    /// which is how it is meant to be ignored.
     #[test]
-    fn midi_support_is_a_port_setting_independent_of_its_meter() {
+    fn midi_support_is_a_channel_setting_ports_and_buses_both_keep() {
         assert_eq!("midi-enabled".parse(), Ok(ConfigField::MidiEnabled));
         assert_eq!(ConfigField::MidiEnabled.as_str(), "midi-enabled");
-        assert_ne!(ConfigField::MidiEnabled, ConfigField::Midi);
         assert!(ConfigField::PORT_ROW.contains(&ConfigField::MidiEnabled));
-        assert!(ConfigField::PORT_ROW.contains(&ConfigField::Midi));
-        assert!(!ConfigField::BUS_ROW.contains(&ConfigField::MidiEnabled));
+        assert!(ConfigField::BUS_ROW.contains(&ConfigField::MidiEnabled));
         assert!(!ConfigField::DCA_ROW.contains(&ConfigField::MidiEnabled));
+
+        assert_eq!("midi".parse::<ConfigField>(), Err(UnknownConfigField));
     }
 
     /// One window's key, and the only way it is read back. A second spelling

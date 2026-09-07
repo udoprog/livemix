@@ -1759,14 +1759,31 @@ impl Routing {
                 && props.filter_effect.is_none()
                 && end.allows(RoutingEnd::Bus(bus.id)))
             .then(|| {
-                self.channel_lines(
+                let mut lines = self.channel_lines(
                     host,
                     bus.kind,
-                    bus.signal,
+                    Signal::Audio,
                     false,
                     SampleSource::Bus(bus.id),
                     None,
-                )
+                );
+
+                if bus.midi_enabled {
+                    lines.push(Line {
+                        end: End::Bus(bus.id),
+                        side: None,
+                        controller: None,
+                        channel: Some(bus.kind.channels()),
+                        width: 1,
+                        signal: Signal::Midi,
+                        control: false,
+                        label: self.l10n.text("kind-midi").to_string(),
+                        source: SampleSource::Bus(bus.id),
+                        slot: None,
+                    });
+                }
+
+                lines
             });
 
             runs.extend(self.group(
@@ -3495,7 +3512,7 @@ mod tests {
 
     use api::{
         BusId, ChainHost, Channel, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort,
-        Insertion, Kind, MidiMeter, PluginId, Polarity, PortId, Props, Rule, Signal, Style,
+        Insertion, Kind, PluginId, Polarity, PortId, Props, Rule, Signal, Style,
     };
 
     use super::{
@@ -3532,7 +3549,6 @@ mod tests {
             record: false,
             desktop: false,
             device: false,
-            midi: MidiMeter::Auto,
             fader: Fader::default(),
             width: api::STRIP_UNITS,
             layout: None,

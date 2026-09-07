@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
     BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget,
-    Direction, GraphLinkId, Insertion, Kind, MidiMeter, PluginId, PluginKey, PluginKind, PluginTap,
-    Polarity, PortId, RecordingId, Rule, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget,
-    Value, ValueExt,
+    Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKey, PluginKind, PluginTap, Polarity,
+    PortId, RecordingId, Rule, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget, Value,
+    ValueExt,
 };
 
 use crate::shared;
@@ -65,6 +65,7 @@ impl Config {
             order: 0,
             kind: Kind::Stereo,
             signal: Signal::Audio,
+            midi_enabled: Some(false),
             gain: 1.0,
             balance: 0.0,
             mute: false,
@@ -72,7 +73,6 @@ impl Config {
             meter: Insertion::PostFaderEffects,
             analyze: false,
             desktop: true,
-            midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
             layout: None,
             inputs: BTreeMap::new(),
@@ -114,7 +114,6 @@ impl Config {
             desktop: false,
             device: false,
             virtual_instrument: false,
-            midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
             layout: None,
             outputs: BTreeMap::new(),
@@ -146,7 +145,6 @@ impl Config {
                 desktop: false,
                 device: false,
                 virtual_instrument: false,
-                midi: MidiMeter::Auto,
                 width: api::STRIP_UNITS,
                 layout: None,
                 outputs: BTreeMap::new(),
@@ -250,7 +248,6 @@ pub(crate) struct Port {
     pub(crate) desktop: bool,
     pub(crate) device: bool,
     pub(crate) virtual_instrument: bool,
-    pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
     pub(crate) layout: Option<Value>,
     pub(crate) outputs: BTreeMap<PortId, shared::PortOutput>,
@@ -285,11 +282,6 @@ impl Port {
             ConfigField::Desktop => {
                 if let Some(desktop) = value.as_bool() {
                     self.desktop = desktop;
-                }
-            }
-            ConfigField::Midi => {
-                if let Some(midi) = value.as_i64() {
-                    self.midi = MidiMeter::from_stored(midi);
                 }
             }
             ConfigField::MidiEnabled => {
@@ -414,7 +406,6 @@ impl Port {
         port.desktop = self.desktop;
         port.device = self.device;
         port.virtual_instrument = self.virtual_instrument;
-        port.midi = self.midi;
         port.width = self.width;
         port.layout = self.layout.clone();
         port
@@ -643,7 +634,15 @@ pub(crate) struct Bus {
     pub(crate) style: Style,
     pub(crate) order: u32,
     pub(crate) kind: Kind,
+    /// **What an older desk wrote instead of a layout and a MIDI flag**, and the
+    /// only thing the `buses` row itself holds. It is read once, by
+    /// [`Bus::to_shared`], where `midi_enabled` is `None` because no
+    /// `MidiEnabled` row was stored to say otherwise.
     pub(crate) signal: Signal,
+    /// Whether this bus takes messages. `None` where nothing was ever stored,
+    /// which is how a bus written before a bus had this field is told apart from
+    /// one that was deliberately given `false`.
+    pub(crate) midi_enabled: Option<bool>,
     pub(crate) gain: f32,
     pub(crate) balance: f32,
     pub(crate) mute: bool,
@@ -651,7 +650,6 @@ pub(crate) struct Bus {
     pub(crate) meter: Insertion,
     pub(crate) analyze: bool,
     pub(crate) desktop: bool,
-    pub(crate) midi: MidiMeter,
     pub(crate) width: u32,
     pub(crate) layout: Option<Value>,
     pub(crate) inputs: BTreeMap<PortId, BusInput>,
@@ -679,9 +677,9 @@ impl Bus {
                     self.desktop = desktop;
                 }
             }
-            ConfigField::Midi => {
-                if let Some(midi) = value.as_i64() {
-                    self.midi = MidiMeter::from_stored(midi);
+            ConfigField::MidiEnabled => {
+                if let Some(enabled) = value.as_bool() {
+                    self.midi_enabled = Some(enabled);
                 }
             }
             ConfigField::Width => {
@@ -737,13 +735,26 @@ impl Bus {
     }
 
     /// This bus as the running model holds it, without its links.
+    ///
+    /// **A bus stored before it had a layout and a MIDI flag is read through
+    /// its `signal`, once, and means what it meant.** A bus of notes was made
+    /// with `Kind::Mono` forced on it and carried messages and nothing else, so
+    /// it comes back as no audio layout with MIDI on; an audio bus comes back
+    /// as the layout it was stored with and MIDI off. A bus that stored the flag
+    /// is simply read, and its layout is its own.
     pub(crate) fn to_shared(&self) -> shared::Bus {
+        let (kind, midi_enabled) = match self.midi_enabled {
+            Some(midi_enabled) => (self.kind, midi_enabled),
+            None if self.signal.is_midi() => (Kind::None, true),
+            None => (self.kind, false),
+        };
+
         let mut bus = shared::Bus::from_state(
             self.id,
             self.order,
             self.name.clone(),
-            self.kind,
-            self.signal,
+            kind,
+            midi_enabled,
             self.style,
             shared::State {
                 gain: self.gain,
@@ -758,7 +769,6 @@ impl Bus {
         bus.desktop = self.desktop;
         bus.width = self.width;
         bus.layout = self.layout.clone();
-        bus.midi = self.midi;
         bus
     }
 }

@@ -591,12 +591,12 @@ fn route_buses(route: api::RouteAddress) -> Vec<BusId> {
 /// What one control is worth right now, and everything a widget needs to draw
 /// it. See [`ControlAddress::read`] for why it is one value.
 ///
-/// `midi` and `audio` say which meter bands there are, and they are a
-/// preference as well as a fact: what the desk says a strip *carries*, answered
-/// through [`api::MidiMeter`] exactly as `strip::Look` answers it, so a channel
-/// told to always draw a MIDI band gets it on a surface too. A DCA holds no
-/// signal of its own and is answered by `dca_carries` on both sides, so one
-/// riding nothing greys here as well as on its strip.
+/// `midi` and `audio` say which meter bands there are, and they follow what the
+/// channel is *configured* to carry, exactly as `strip::Look` answers it: a MIDI
+/// band where MIDI is enabled, an audio band where there is an audio layout, and
+/// no setting for either. So a band on a surface neither appears nor vanishes as
+/// routing changes. A DCA holds no configuration of its own and is answered by
+/// `dca_carries`, which sums what its targets are set up to carry.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Reading {
     pub(crate) position: i32,
@@ -729,10 +729,12 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 _ => return None,
             };
 
+            let carries = port.capabilities();
+
             Some(Reading {
                 channels: port.kind.channels(),
-                midi: port.midi.draws(port.carries),
-                audio: port.carries.audio,
+                midi: carries.events,
+                audio: carries.audio,
                 ..reading
             })
         }
@@ -756,10 +758,12 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 _ => return None,
             };
 
+            let carries = from.capabilities();
+
             Some(Reading {
                 channels: from.kind.channels(),
-                midi: from.midi.draws(from.carries),
-                audio: from.carries.audio,
+                midi: carries.events,
+                audio: carries.audio,
                 ..reading
             })
         }
@@ -779,10 +783,12 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 _ => return None,
             };
 
+            let carries = bus.capabilities();
+
             Some(Reading {
                 channels: bus.kind.channels(),
-                midi: bus.midi.draws(bus.carries),
-                audio: bus.carries.audio,
+                midi: carries.events,
+                audio: carries.audio,
                 ..reading
             })
         }

@@ -48,7 +48,7 @@ pub(crate) fn standing(global: &Global, text: &str) -> Standing {
 mod tests {
     use std::collections::HashMap;
 
-    use api::{Channel, Direction, Insertion, Kind, MidiMeter, Polarity, PortId, Signal, Style};
+    use api::{Channel, Direction, Insertion, Kind, Polarity, PortId, Signal, Style};
 
     use super::{Standing, controls, standing, step, strips};
     use crate::Global;
@@ -87,7 +87,6 @@ mod tests {
             record: false,
             desktop: false,
             device: false,
-            midi: MidiMeter::Auto,
             width: api::STRIP_UNITS,
             layout: None,
             fader: Fader::default(),
