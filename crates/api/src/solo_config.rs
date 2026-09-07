@@ -104,10 +104,7 @@ mod tests {
     use super::{SoloConfig, VERSION};
     use crate::{Insertion, Value};
 
-    /// A stored payload, as the column holds it. Written out as JSON here
-    /// because that is what an older livemix left behind and what this has to
-    /// go on reading — a `Stored` built in Rust would only ever test this build
-    /// against itself.
+    /// Literal column payloads catch decoder changes a paired encoder can hide.
     fn stored(json: &str) -> Value {
         crate::value_from_json(json).expect("a payload is JSON")
     }
@@ -139,10 +136,10 @@ mod tests {
 
     #[test]
     fn a_tap_payload_defaults_the_remaining_settings() {
-        let older = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
+        let payload = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
 
         assert_eq!(
-            SoloConfig::decode(&stored(&older)),
+            SoloConfig::decode(&stored(&payload)),
             Some(SoloConfig {
                 insertion: Insertion::PostFader,
                 ..SoloConfig::default()
@@ -150,13 +147,10 @@ mod tests {
         );
     }
 
-    /// The same, one test per field added since: a payload that says nothing
-    /// about a setting is a payload from before it existed, and reads as what
-    /// livemix did then.
     #[test]
-    fn a_payload_without_the_new_settings_reads_as_the_old_behaviour() {
-        let older = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
-        let read = SoloConfig::decode(&stored(&older)).unwrap();
+    fn absent_settings_use_listening_defaults() {
+        let payload = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
+        let read = SoloConfig::decode(&stored(&payload)).unwrap();
 
         assert!(!read.exclusive);
         assert_eq!(read.level_db, 0.0);

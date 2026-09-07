@@ -19,7 +19,6 @@ use super::{
 pub(crate) struct BusInputMix {
     pub(crate) port: ApiPortId,
     pub(crate) enabled: bool,
-    pub(crate) solo_open: bool,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
     pub(crate) dynamics: Dynamics,
@@ -161,32 +160,11 @@ impl BusData {
                 continue;
             };
 
-            if !input.active {
+            if !input.active || !link.enabled {
                 continue;
             }
 
             let source_channels = input.audio_channels();
-
-            if link.dynamics.cued() && solo.cues() {
-                let (link_start, link_end) = if solo.ignores_mute {
-                    link.dynamics.cue_ramp()
-                } else {
-                    link.dynamics.ramp()
-                };
-
-                for s in 0..source_channels {
-                    let Some((block, source_start, source_end)) =
-                        input.source_cue(link.insertion, s, solo.ignores_mute)
-                    else {
-                        continue;
-                    };
-
-                    let cue_start = source_start * solo.tap(link_start);
-                    let cue_end = source_end * solo.tap(link_end);
-
-                    solo.feed(s, source_channels, block, cue_start, cue_end);
-                }
-            }
 
             if input.dynamics.is_muted() {
                 continue;
@@ -220,6 +198,8 @@ impl BusData {
 
                 let start = gain_start * balance_start;
                 let end = gain_end * balance_end;
+                let cue_start = source_start * solo.tap(link_start * balance_start);
+                let cue_end = source_end * solo.tap(link_end * balance_end);
 
                 for s in (0..source_channels).filter(|&s| delivery.get(s, d)) {
                     let Some(block) = input.source_block(link.insertion, s) else {
@@ -227,6 +207,9 @@ impl BusData {
                     };
 
                     math::add_ramp(out, block, start, end);
+                    if link.dynamics.cued() {
+                        solo.feed(d, bus_channels, block, cue_start, cue_end);
+                    }
                 }
             }
         }
@@ -375,11 +358,6 @@ impl BusData {
     /// cycle and are timed apart; a note is never a sample and a sample is never
     /// a note. A bus routed both ways is walked by both, once each.
     ///
-    /// **`soloing` is the whole of what the two passes share.** A note has no
-    /// cue and no dim, so the event pass answers a solo the only way a stream
-    /// of messages can be answered: a path that is not open carries nothing,
-    /// and what it was holding is finished rather than cut off.
-    ///
     /// **It runs before [`BusData::mix`] so a synthesizer can read it.** A
     /// plugin that turns notes into samples is fed from this accumulator, so
     /// the merge has to be settled before the audio pass consumes it - which is
@@ -391,7 +369,6 @@ impl BusData {
         inputs: &[InputPort],
         captures: &mut Captures,
         playbacks: &mut Playbacks,
-        soloing: bool,
     ) {
         self.events.begin();
         self.released.release(&mut self.events);
@@ -417,8 +394,7 @@ impl BusData {
                     .get(slot)
                     .filter(|i| i.active && i.carries.events && !i.dynamics.mute);
 
-                let carrying =
-                    !muted && link.enabled && (!soloing || link.solo_open) && source.is_some();
+                let carrying = !muted && link.enabled && source.is_some();
 
                 if !carrying {
                     if muted {

@@ -635,6 +635,7 @@ mod tests {
                 until: now + MIDI_RETIREMENT_TIMEOUT,
             },
         );
+        rig.set_solo(crate::mixer::testing::Target::Input(0), 1.0, true);
         rig.feed_midi(0, &[(0, &[0x90, 72, 100])]);
         rig.cycle()
             .expect("only old note release remains deliverable");

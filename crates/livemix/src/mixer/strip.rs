@@ -58,9 +58,7 @@ pub(crate) fn event_message(kind: u32, data: &[u8]) -> api::MeterMessage {
 #[derive(Default, Clone)]
 pub(crate) struct Dynamics {
     pub(crate) gain: GainSmoother,
-    pub(crate) cue: GainSmoother,
     pending_gain: f32,
-    pending_cue: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
     pub(crate) control: Option<Arc<AtomicState>>,
@@ -71,7 +69,6 @@ pub(crate) struct Dynamics {
 /// values the rest of the cycle reads.
 struct Folded {
     gain: f32,
-    cue: f32,
     mute: bool,
     solo: bool,
 }
@@ -89,7 +86,6 @@ impl Dynamics {
     fn fold(&self, state: State) -> Folded {
         let mut folded = Folded {
             gain: Self::target(state.gain, state.mute),
-            cue: state.gain,
             mute: state.mute,
             solo: state.solo,
         };
@@ -97,7 +93,6 @@ impl Dynamics {
         for dca in &self.dcas {
             let d = dca.load();
             folded.gain *= Self::target(d.gain, d.mute);
-            folded.cue *= d.gain;
             folded.mute |= d.mute;
             folded.solo |= d.solo;
         }
@@ -115,7 +110,6 @@ impl Dynamics {
         let folded = self.fold(control.load());
 
         self.pending_gain = folded.gain;
-        self.pending_cue = folded.cue;
         self.mute = folded.mute;
         self.solo = folded.solo;
     }
@@ -129,15 +123,12 @@ impl Dynamics {
     /// Advance the smoothers by the wall-clock time of a single process cycle,
     /// towards the targets [`Dynamics::poll`] established.
     #[inline]
-    pub(crate) fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32, dim: f32) {
+    pub(crate) fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32) {
         if self.control.is_some() {
-            self.gain.set_target(self.pending_gain * dim);
-            self.cue.set_target(self.pending_cue);
+            self.gain.set_target(self.pending_gain);
         }
 
         self.gain
-            .advance_with_default_alpha(cycle_nanos, smoothing_alpha);
-        self.cue
             .advance_with_default_alpha(cycle_nanos, smoothing_alpha);
     }
 
@@ -161,12 +152,6 @@ impl Dynamics {
         (self.gain.previous(), self.gain.current())
     }
 
-    /// The same, for the solo cue: this fader's position with mute left out.
-    #[inline]
-    pub(crate) fn cue_ramp(&self) -> (f32, f32) {
-        (self.cue.previous(), self.cue.current())
-    }
-
     /// Whether this target is muted *and* has finished fading down to it.
     #[inline]
     pub(crate) fn is_muted(&self) -> bool {
@@ -180,15 +165,12 @@ impl Dynamics {
 
         if snap {
             self.gain.reset(folded.gain);
-            self.cue.reset(folded.cue);
         } else {
             self.gain.set_target(folded.gain);
-            self.cue.set_target(folded.cue);
         }
 
         self.control = Some(control.clone());
         self.pending_gain = folded.gain;
-        self.pending_cue = folded.cue;
         self.mute = folded.mute;
         self.solo = folded.solo;
     }

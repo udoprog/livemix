@@ -32,16 +32,8 @@ const _: () = assert!(
 /// The level, in decibels, at which a signal is treated as silence.
 pub const SILENCE_DB: f32 = -144.0;
 
-// The solo dim reaches "all the way down" by naming this floor, and the fader
-// reaches it by being drawn to it. Both live in `api`, which this crate is built
-// on and so cannot name from there. Asserted rather than commented, so moving
-// either is a compile error rather than a dim that leaves an inaudible trickle
-// where it promised silence — or a fader whose bottom inch is already zero.
-const _: () = assert!(
-    api::SoloConfig::MIN_DIM_DB == SILENCE_DB,
-    "api::SoloConfig::MIN_DIM_DB must be the level from_db yields exactly zero at"
-);
-
+// The fader floor lives in `api`, which cannot depend on this crate. Keep
+// its bottom at exact silence rather than an inaudible trickle.
 const _: () = assert!(
     api::fader::FADER_SILENCE_DB == SILENCE_DB,
     "api::fader::FADER_SILENCE_DB must be the level from_db yields exactly zero at"

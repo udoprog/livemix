@@ -135,7 +135,7 @@ fn finish_output(
         id,
         channels,
         ready,
-        monitor,
+        monitor: _,
         dynamics,
         balance,
         analysis,
@@ -180,12 +180,6 @@ fn finish_output(
 
     let host = ChainHost::Port { id: *id };
 
-    let dim = if *monitor && solo.cues() {
-        solo.in_place_dim()
-    } else {
-        1.0
-    };
-
     let tap = |analysis: &mut Analysis, channels: &[PortChannel], at| {
         if !analysis.taps(at) {
             return;
@@ -196,7 +190,7 @@ fn finish_output(
         }
     };
 
-    let soloed = dynamics.cued() && !*monitor;
+    let soloed = dynamics.cued();
 
     let cue = |solo: &mut SoloBus, channels: &[PortChannel], at| {
         if !soloed || !solo.taps(at) {
@@ -230,7 +224,7 @@ fn finish_output(
     tap(analysis, channels, Insertion::PreFaderEffects);
     cue(solo, channels, Insertion::PreFaderEffects);
     captures.capture_channels(track, channels, duration, Insertion::PreFaderEffects);
-    playbacks.play_channels(track, channels, Insertion::PreFaderEffects, dim);
+    playbacks.play_channels(track, channels, Insertion::PreFaderEffects, 1.0);
 
     let (fader_start, fader_end) = dynamics.ramp();
 
@@ -245,7 +239,7 @@ fn finish_output(
     tap(analysis, channels, Insertion::PostFader);
     cue(solo, channels, Insertion::PostFader);
     captures.capture_channels(track, channels, duration, Insertion::PostFader);
-    playbacks.play_channels(track, channels, Insertion::PostFader, dim);
+    playbacks.play_channels(track, channels, Insertion::PostFader, 1.0);
 
     if inserts.post.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
@@ -264,7 +258,7 @@ fn finish_output(
     tap(analysis, channels, Insertion::PostFaderEffects);
     cue(solo, channels, Insertion::PostFaderEffects);
     captures.capture_channels(track, channels, duration, Insertion::PostFaderEffects);
-    playbacks.play_channels(track, channels, Insertion::PostFaderEffects, dim);
+    playbacks.play_channels(track, channels, Insertion::PostFaderEffects, 1.0);
 
     if dynamics.is_muted() {
         for c in channels.iter_mut() {
@@ -469,7 +463,7 @@ impl Processor {
 
         for d in outputs.iter_mut() {
             d.dynamics.poll();
-            soloed |= d.dynamics.solo && !d.monitor;
+            soloed |= d.dynamics.solo && !d.retiring;
         }
 
         for bus in buses.iter_mut() {
@@ -489,31 +483,8 @@ impl Processor {
         solo.active = soloed;
         solo.begin(duration);
 
-        let dim = solo.in_place_dim();
-
         for d in inputs.iter_mut() {
-            d.solo_open = d.dynamics.cued();
-        }
-
-        for bus in buses.iter_mut() {
-            let bus_open = bus.dynamics.cued();
-
-            for &input_id in bus.input_slots.iter() {
-                let (Some(link), Some(input)) =
-                    (bus.inputs.get_mut(input_id), inputs.get_mut(input_id))
-                else {
-                    continue;
-                };
-
-                link.solo_open = bus_open || link.dynamics.cued() || input.dynamics.cued();
-                input.solo_open |= link.solo_open;
-            }
-        }
-
-        for d in inputs.iter_mut() {
-            let dim = if d.solo_open { 1.0 } else { dim };
-
-            d.dynamics.advance(cycle_nanos, smoothing_alpha, dim);
+            d.dynamics.advance(cycle_nanos, smoothing_alpha);
             d.trim.advance(cycle_nanos, smoothing_alpha);
             d.polarity.advance(cycle_nanos, smoothing_alpha);
             d.balance.advance(cycle_nanos, smoothing_alpha);
@@ -522,14 +493,14 @@ impl Processor {
         }
 
         for d in outputs.iter_mut() {
-            d.dynamics.advance(cycle_nanos, smoothing_alpha, 1.0);
+            d.dynamics.advance(cycle_nanos, smoothing_alpha);
             d.balance.advance(cycle_nanos, smoothing_alpha);
             d.analysis.decay(meter_decay);
             d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
         }
 
         for bus in buses.iter_mut() {
-            bus.dynamics.advance(cycle_nanos, smoothing_alpha, 1.0);
+            bus.dynamics.advance(cycle_nanos, smoothing_alpha);
             bus.balance.advance(cycle_nanos, smoothing_alpha);
             bus.analysis.decay(meter_decay);
             bus.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
@@ -539,19 +510,10 @@ impl Processor {
             }
 
             for &input_id in bus.input_slots.iter() {
-                let (Some(link), Some(input)) =
-                    (bus.inputs.get_mut(input_id), inputs.get(input_id))
-                else {
+                let Some(link) = bus.inputs.get_mut(input_id) else {
                     continue;
                 };
-
-                let dim = if link.solo_open || !input.solo_open {
-                    1.0
-                } else {
-                    dim
-                };
-
-                link.dynamics.advance(cycle_nanos, smoothing_alpha, dim);
+                link.dynamics.advance(cycle_nanos, smoothing_alpha);
                 link.balance.advance(cycle_nanos, smoothing_alpha);
             }
         }
@@ -961,11 +923,10 @@ impl Processor {
 
             for d in inputs.iter().filter(|d| d.active && d.dynamics.cued()) {
                 let count = d.audio_channels();
+                let (start, end) = d.source_ramp(insertion);
 
                 for channel in 0..count {
-                    let Some((block, start, end)) =
-                        d.source_cue(insertion, channel, solo.ignores_mute)
-                    else {
+                    let Some(block) = d.source_block(insertion, channel) else {
                         continue;
                     };
 
@@ -1454,11 +1415,8 @@ impl Processor {
             outputs,
             midi_panic,
             midi_pending,
-            solo,
             ..
         } = self;
-
-        let soloing = solo.gates_events();
 
         midi_pending.retain_mut(|(slot, port, notes)| {
             let Some(output) = outputs.get_mut(*slot).filter(|o| o.id == *port) else {
@@ -1514,17 +1472,12 @@ impl Processor {
                 outputs: directs,
                 dynamics,
                 active,
-                solo_open,
                 carries,
                 ..
             } = input;
 
             let src = channels.iter().find(|c| carries_events(c.format));
-            let carrying = *active
-                && carries.events
-                && src.is_some()
-                && !dynamics.mute
-                && (!soloing || *solo_open);
+            let carrying = *active && carries.events && src.is_some() && !dynamics.mute;
 
             for (slot, direct) in directs.iter_mut().enumerate() {
                 if !direct.routed {
@@ -1712,7 +1665,8 @@ impl Processor {
         }
 
         for d in outputs.iter_mut() {
-            d.ready = d.fed || d.channels.iter().any(|c| c.active);
+            d.ready =
+                d.fed || (!d.retiring && d.dynamics.cued()) || d.channels.iter().any(|c| c.active);
 
             if let Some((_, queued)) = told.iter_mut().find(|(port, _)| *port == d.id) {
                 if !d.retiring
@@ -1816,11 +1770,8 @@ impl Processor {
             buses,
             captures,
             playbacks,
-            solo,
             ..
         } = self;
-
-        let soloing = solo.gates_events();
 
         for bus in buses.iter_mut() {
             if !bus.carries.events
@@ -1834,7 +1785,7 @@ impl Processor {
                 continue;
             }
 
-            bus.merge_sources(inputs, captures, playbacks, soloing);
+            bus.merge_sources(inputs, captures, playbacks);
         }
     }
 
@@ -1882,17 +1833,7 @@ impl Processor {
             frames: duration,
         };
 
-        for d in outputs.iter_mut().filter(|d| !d.monitor) {
-            finish_output(
-                d, &ctx, keys, taps, bypass, spectrum, solo, captures, playbacks, duration,
-            );
-        }
-
-        for d in outputs.iter_mut().filter(|d| d.monitor) {
-            if d.ready && solo.cues() {
-                solo.deliver(&mut d.channels);
-            }
-
+        for d in outputs.iter_mut() {
             finish_output(
                 d, &ctx, keys, taps, bypass, spectrum, solo, captures, playbacks, duration,
             );
@@ -1908,6 +1849,7 @@ impl Processor {
                 continue;
             };
 
+            let count = d.audio_channels();
             let Some(c) = d.channels.get_mut(channel) else {
                 continue;
             };
@@ -1928,6 +1870,12 @@ impl Processor {
 
                 window.output_events_dropped += u64::from(c.events.take_dropped());
                 published.stalled
+            } else if solo.cues() && !d.retiring {
+                // Normal chains, captures and taps have all run exactly once.
+                // Listening substitutes only what leaves the device, never
+                // the normal graph buffers or the MIDI beside this channel.
+                let audible = !solo.has_monitor || d.monitor;
+                transport.publish(acquired, solo.deliver(channel, count, audible, duration))
             } else {
                 transport.publish(acquired, &c.buffer)
             };

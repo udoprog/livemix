@@ -31,7 +31,6 @@ pub(crate) struct InputPort {
     /// only a departure is reported to the surface.
     pub(crate) carries: Carries,
     pub(crate) active: bool,
-    pub(crate) solo_open: bool,
     pub(crate) dynamics: Dynamics,
     pub(crate) trim: Trim,
     pub(crate) polarity: Polarity,
@@ -89,36 +88,6 @@ impl InputPort {
         self.post_ready && insertion.tap_index() >= self.post_at.tap_index()
     }
 
-    /// The block the solo cue reads for one channel, and the ramp to apply.
-    /// Like [`InputPort::source_block`], this answers nothing for a channel
-    /// that carries events.
-    pub(crate) fn source_cue(
-        &self,
-        insertion: Insertion,
-        channel: usize,
-        ignores_mute: bool,
-    ) -> Option<(&[f32], f32, f32)> {
-        if carries_events(self.channels.get(channel)?.format) {
-            return None;
-        }
-
-        if !insertion.is_post_fader() {
-            return Some((self.source_block(insertion, channel)?, 1.0, 1.0));
-        }
-
-        if !ignores_mute {
-            let (start, end) = self.source_ramp(insertion);
-            return Some((self.source_block(insertion, channel)?, start, end));
-        }
-
-        if self.post_serves(insertion) && !self.dynamics.mute {
-            return Some((self.post.get(channel)?, 1.0, 1.0));
-        }
-
-        let (start, end) = self.dynamics.cue_ramp();
-        Some((self.channels.get(channel)?.buffer.as_slice(), start, end))
-    }
-
     /// The block a route reads for one source channel. A channel that
     /// carries events has no samples to give, whatever reads it.
     #[inline]
@@ -147,7 +116,6 @@ impl InputPort {
         };
         self.carries = Carries::default();
         self.active = false;
-        self.solo_open = false;
         self.dynamics = Dynamics::default();
         self.trim = Trim::default();
         self.polarity = Polarity::default();

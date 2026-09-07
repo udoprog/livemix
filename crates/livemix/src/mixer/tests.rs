@@ -1,7 +1,7 @@
 //! Cycle-level tests: a whole `process` call driven over a synthetic transport,
 //! asserting on the samples that actually come out.
 
-use api::{ChannelMap, Direction, Insertion, Kind, SoloRouting};
+use api::{ChannelMap, Direction, Insertion, Kind};
 
 use crate::shared::State;
 
@@ -1024,8 +1024,7 @@ fn engaging_a_plugin_crosses_rather_than_steps() {
     );
 }
 
-/// Solo is a cue, not a change to the mix: the monitor carries the soloed strip
-/// and everything else goes on exactly as it was.
+/// Listening changes external audio, not the shared bus or output buffers.
 #[test]
 fn a_solo_reaches_the_monitor_and_leaves_the_mix_alone() {
     let mut rig = Rig::builder()
@@ -1055,8 +1054,16 @@ fn a_solo_reaches_the_monitor_and_leaves_the_mix_alone() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
     assert_eq!(rig.published(1, 0), &a[..]);
+    assert_eq!(rig.normal_output(0, 0), vec![0.75f32; 64]);
+    assert_eq!(rig.normal_output(1, 0), vec![0.75f32; 64]);
+
+    rig.set_solo(Target::Output(0), 1.0, true);
+    rig.cycle().expect("sum input and shared-bus output taps");
+    assert_eq!(rig.published(1, 0), &[1.0; 64]);
+    assert_eq!(rig.normal_output(0, 0), &[0.75; 64]);
+    assert_eq!(rig.published(0, 0), &[0.0; 64]);
 }
 
 /// Two soloed strips are summed into the one cue, which is what makes solo a
@@ -1274,10 +1281,10 @@ fn soloing_a_dca_solos_what_it_rides() {
     );
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 
-    rig.set_solo_routing(api::SoloRouting::InPlace);
+    rig.set_monitor(1, false);
     settle(&mut rig);
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 
@@ -1310,10 +1317,9 @@ fn a_soloed_send_is_heard_as_the_send() {
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 }
 
-/// A monitor soloed into itself would be a feedback path rather than a cue, so
-/// it does not count as anything being soloed at all.
+/// A monitor contributes its normal tap before final listening substitution.
 #[test]
-fn a_soloed_monitor_does_not_engage_the_cue() {
+fn a_soloed_monitor_contributes_its_normal_signal_without_recursion() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1326,9 +1332,11 @@ fn a_soloed_monitor_does_not_engage_the_cue() {
     rig.set_monitor(0, true);
     rig.feed(0, &vec![0.5f32; 64]);
     rig.set_solo(Target::Output(0), 1.0, true);
+    rig.set_solo_level(0.5);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+    assert_eq!(rig.normal_output(0, 0), vec![0.5f32; 64]);
 }
 
 /// A mono strip soloed onto a stereo monitor reaches both sides, by the same
@@ -1634,10 +1642,9 @@ fn a_pre_fader_analyzer_survives_a_mute_and_a_post_fader_one_does_not() {
     );
 }
 
-/// A muted strip put on solo is heard on the monitor, and still contributes
-/// nothing to the mix.
+/// A pre-fader tap remains available while the normal post-fader mix is muted.
 #[test]
-fn a_muted_strip_on_solo_is_heard_on_the_monitor_but_not_in_the_mix() {
+fn a_muted_strip_pre_fader_tap_is_heard_without_unmuting_its_mix() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1650,7 +1657,7 @@ fn a_muted_strip_on_solo_is_heard_on_the_monitor_but_not_in_the_mix() {
         .build();
 
     rig.set_monitor(0, true);
-    rig.set_solo_insertion(Insertion::PostFader);
+    rig.set_solo_insertion(Insertion::PreFader);
 
     rig.feed(0, &vec![0.5f32; 64]);
 
@@ -1678,9 +1685,9 @@ fn a_muted_strip_on_solo_is_heard_on_the_monitor_but_not_in_the_mix() {
     assert!(mix < 1e-4, "a muted strip reached the mix after all: {mix}");
 }
 
-/// Told to follow the mute instead, the same cue goes quiet.
+/// The actual post-fader tap contains the mute, without a solo-only override.
 #[test]
-fn a_cue_told_to_follow_the_mute_does() {
+fn a_post_fader_cue_follows_the_actual_mute() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1692,7 +1699,6 @@ fn a_cue_told_to_follow_the_mute_does() {
 
     rig.set_monitor(0, true);
     rig.set_solo_insertion(Insertion::PostFader);
-    rig.set_solo_ignores_mute(false);
 
     rig.feed(0, &vec![0.5f32; 64]);
 
@@ -1718,10 +1724,9 @@ fn a_cue_told_to_follow_the_mute_does() {
     );
 }
 
-/// Solo in place, with no monitor anywhere: the soloed strip is heard in the
-/// mix and the one beside it is not.
+/// Without a monitor every ordinary audio output receives the listening sum.
 #[test]
-fn in_place_silences_what_was_not_soloed() {
+fn listening_falls_back_to_ordinary_outputs() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1732,8 +1737,6 @@ fn in_place_silences_what_was_not_soloed() {
         .route(1, 0)
         .send(0, 0)
         .build();
-
-    rig.set_solo_routing(SoloRouting::InPlace);
 
     rig.feed(0, &vec![0.25f32; 64]);
     rig.feed(1, &vec![0.5f32; 64]);
@@ -1747,9 +1750,9 @@ fn in_place_silences_what_was_not_soloed() {
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 }
 
-/// Only actual solos keep unrelated source paths open in place.
+/// Only selected taps contribute to the fallback listening sum.
 #[test]
-fn unrelated_strips_stay_out_of_an_in_place_solo_until_soloed() {
+fn unrelated_strips_stay_out_of_fallback_listening_until_soloed() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1762,8 +1765,6 @@ fn unrelated_strips_stay_out_of_an_in_place_solo_until_soloed() {
         .route(2, 0)
         .send(0, 0)
         .build();
-
-    rig.set_solo_routing(SoloRouting::InPlace);
 
     rig.feed(0, &vec![0.25f32; 64]);
     rig.feed(1, &vec![0.5f32; 64]);
@@ -1778,10 +1779,9 @@ fn unrelated_strips_stay_out_of_an_in_place_solo_until_soloed() {
     assert_eq!(rig.published(0, 0), &vec![0.375f32; 64][..]);
 }
 
-/// The dim is a level rather than a switch: told to drop the rest by half, an
-/// in-place solo leaves it audible underneath.
+/// The fallback sum excludes unrelated material entirely.
 #[test]
-fn the_dim_attenuates_rather_than_silencing() {
+fn fallback_listening_does_not_mix_in_unselected_audio() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1793,22 +1793,18 @@ fn the_dim_attenuates_rather_than_silencing() {
         .send(0, 0)
         .build();
 
-    rig.set_solo_routing(SoloRouting::InPlace);
-    rig.set_solo_dim(0.5);
-
     rig.feed(0, &vec![0.25f32; 64]);
     rig.feed(1, &vec![0.5f32; 64]);
 
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 }
 
-/// In place does not also hijack the monitors. Mode decides one thing or the
-/// other; doing both at once is not a coherent answer to "where do I hear it".
+/// An assigned audio monitor takes listening away from ordinary devices.
 #[test]
-fn in_place_leaves_a_monitor_carrying_its_own_mix() {
+fn a_configured_monitor_suppresses_ordinary_audio_deliveries() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1823,7 +1819,6 @@ fn in_place_leaves_a_monitor_carrying_its_own_mix() {
         .build();
 
     rig.set_monitor(1, true);
-    rig.set_solo_routing(SoloRouting::InPlace);
 
     rig.feed(0, &vec![0.25f32; 64]);
     rig.feed(1, &vec![0.5f32; 64]);
@@ -1831,7 +1826,7 @@ fn in_place_leaves_a_monitor_carrying_its_own_mix() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 }
 
@@ -1857,14 +1852,13 @@ fn the_cue_level_trims_what_a_monitor_hears() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 }
 
-/// A dim above silence leaves the monitor's own mix under the cue rather than
-/// replacing it outright, the other way a console offers to listen.
+/// The monitor's normal mix is not included underneath the selected tap.
 #[test]
-fn a_dimmed_monitor_keeps_its_mix_under_the_cue() {
+fn a_monitor_does_not_add_its_normal_mix_to_the_cue() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1878,7 +1872,6 @@ fn a_dimmed_monitor_keeps_its_mix_under_the_cue() {
 
     rig.set_monitor(0, true);
     rig.set_solo_insertion(Insertion::PreFader);
-    rig.set_solo_dim(0.5);
 
     rig.feed(0, &vec![0.25f32; 64]);
     rig.feed(1, &vec![0.5f32; 64]);
@@ -1886,7 +1879,7 @@ fn a_dimmed_monitor_keeps_its_mix_under_the_cue() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.625f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 }
 
 /// The cue contains the strips actually soloed, while the mix is unchanged.
@@ -1920,13 +1913,13 @@ fn unrelated_strips_stay_out_of_the_cue_until_soloed() {
     rig.set_solo(Target::Input(2), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.875f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.375f32; 64][..]);
 }
 
-/// Soloing a bus in place opens what feeds it, rather than silencing the lot.
+/// A selected bus contains its complete normal input mix.
 #[test]
-fn soloing_a_bus_in_place_keeps_what_feeds_it() {
+fn soloing_a_bus_keeps_what_feeds_it() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1940,8 +1933,6 @@ fn soloing_a_bus_in_place_keeps_what_feeds_it() {
         .send(1, 0)
         .build();
 
-    rig.set_solo_routing(SoloRouting::InPlace);
-
     rig.feed(0, &vec![0.25f32; 64]);
     rig.feed(1, &vec![0.5f32; 64]);
 
@@ -1951,10 +1942,9 @@ fn soloing_a_bus_in_place_keeps_what_feeds_it() {
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 }
 
-/// One input feeding two buses, soloed into one of them: it stays up, and is
-/// cut out of the bus it was not soloed into.
+/// Selecting a send leaves the other sends and both normal buses untouched.
 #[test]
-fn soloing_a_send_cuts_the_other_sends_from_the_same_source() {
+fn soloing_a_send_preserves_the_other_sends_from_the_same_source() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1967,9 +1957,6 @@ fn soloing_a_send_cuts_the_other_sends_from_the_same_source() {
         .send(0, 0)
         .send(1, 1)
         .build();
-
-    rig.set_solo_routing(SoloRouting::InPlace);
-    rig.set_solo_dim(0.5);
 
     rig.feed(0, &vec![0.5f32; 64]);
 
@@ -1984,7 +1971,388 @@ fn soloing_a_send_cuts_the_other_sends_from_the_same_source() {
     settle(&mut rig);
 
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
-    assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
+    assert_eq!(rig.published(1, 0), &vec![0.5f32; 64][..]);
+    for output in 0..2 {
+        assert_eq!(rig.normal_output(output, 0), vec![0.5f32; 64]);
+    }
+}
+
+#[test]
+fn listening_matches_every_actual_muted_tap_without_changing_processing_or_recording() {
+    for target in [Target::Input(0), Target::Bus(0), Target::Output(0)] {
+        for insertion in [
+            Insertion::PreFader,
+            Insertion::PreFaderEffects,
+            Insertion::PostFader,
+            Insertion::PostFaderEffects,
+        ] {
+            let build = || {
+                Rig::builder()
+                    .duration(64)
+                    .input(Kind::Mono)
+                    .bus(Kind::Mono)
+                    .output(Kind::Mono)
+                    .output(Kind::Mono)
+                    .route(0, 0)
+                    .send(0, 0)
+                    .send(0, 1)
+                    .builtin(target, Insertion::PreFaderEffects, api::PluginKind::Delay)
+                    .builtin(target, Insertion::PostFaderEffects, api::PluginKind::Delay)
+                    .build()
+            };
+            let mut normal = build();
+            let mut listening = build();
+            listening.set_monitor(1, true);
+            listening.set_solo_insertion(insertion);
+            let mut reference = normal.record(target, insertion);
+            let mut selected = listening.record(target, insertion);
+            for rig in [&mut normal, &mut listening] {
+                rig.set_transport(true, true);
+            }
+            let mut heard = false;
+            for cycle in 0..320 {
+                let muted = cycle >= 100;
+                normal.set_state(
+                    target,
+                    State {
+                        gain: 0.5,
+                        mute: muted,
+                        solo: false,
+                    },
+                );
+                listening.set_state(
+                    target,
+                    State {
+                        gain: 0.5,
+                        mute: muted,
+                        solo: cycle < 280,
+                    },
+                );
+                let block = if cycle < 240 {
+                    vec![0.25; 64]
+                } else {
+                    vec![0.0; 64]
+                };
+                normal.feed(0, &block);
+                listening.feed(0, &block);
+                normal.cycle().expect("normal graph");
+                listening.cycle().expect("listening graph");
+                let mut original = vec![0.0; 64];
+                let mut tapped = vec![0.0; 64];
+                assert_eq!(reference.drain(&mut original), 64);
+                assert_eq!(selected.drain(&mut tapped), 64);
+                assert_eq!(
+                    tapped, original,
+                    "recording changed at {target:?}/{insertion:?}/{cycle}"
+                );
+                if cycle < 280 {
+                    assert_eq!(
+                        listening.published(1, 0),
+                        tapped,
+                        "not the actual tap at {target:?}/{insertion:?}/{cycle}"
+                    );
+                    assert!(
+                        listening
+                            .published(0, 0)
+                            .iter()
+                            .all(|sample| *sample == 0.0)
+                    );
+                } else {
+                    for output in 0..2 {
+                        assert_eq!(
+                            listening.published(output, 0),
+                            normal.published(output, 0),
+                            "clearing solo changed the preserved effect state"
+                        );
+                    }
+                }
+                heard |= tapped.iter().any(|sample| sample.abs() > 1e-5);
+                for output in 0..2 {
+                    assert_eq!(
+                        listening.normal_output(output, 0),
+                        normal.normal_output(output, 0),
+                        "normal chain changed at {target:?}/{insertion:?}/{cycle}"
+                    );
+                }
+            }
+            assert!(heard, "vacuous silent fixture at {target:?}/{insertion:?}");
+        }
+    }
+}
+
+#[test]
+fn soloed_sends_use_their_map_and_actual_fader_balance_stage() {
+    let swapped = ChannelMap::NONE.with(0, 1, true).with(1, 0, true);
+    for map in [ChannelMap::AUTO, swapped, ChannelMap::NONE] {
+        for insertion in [Insertion::PreFader, Insertion::PostFader] {
+            for disabled in [false, true] {
+                for source_muted in [false, true] {
+                    let mut rig = Rig::builder()
+                        .duration(64)
+                        .input(Kind::Stereo)
+                        .input(Kind::Mono)
+                        .bus(Kind::Stereo)
+                        .output(Kind::Stereo)
+                        .output(Kind::Stereo)
+                        .route(0, 0)
+                        .send(0, 0)
+                        .build();
+                    rig.set_monitor(1, true);
+                    rig.set_solo_insertion(insertion);
+                    rig.set_send_solo(0, 0, 0.5, true);
+                    // Keeps listening active when removing the selected send.
+                    rig.set_solo(Target::Input(1), 1.0, true);
+                    rig.feed(1, &[0.0; 64]);
+                    rig.set_mute(Target::Input(0), 1.0, source_muted);
+                    let left = rig.input_port(0, 0);
+                    let right = rig.input_port(0, 1);
+                    rig.transport.feed(left, 0, &[0.25; 64]);
+                    rig.transport.feed(right, 0, &[0.75; 64]);
+                    let link = &mut rig.mixer.buses[0].inputs[left];
+                    link.channels = map;
+                    link.balance
+                        .control
+                        .as_ref()
+                        .expect("send balance")
+                        .store(1.0);
+                    if disabled {
+                        rig.unroute(0, 0);
+                    }
+                    settle(&mut rig);
+                    let mapped = if map == swapped {
+                        [0.75, 0.25]
+                    } else {
+                        [0.25, 0.75]
+                    };
+                    let expected = if disabled || source_muted || map == ChannelMap::NONE {
+                        [0.0, 0.0]
+                    } else if insertion.is_post_fader() {
+                        [0.0, mapped[1] * 0.5]
+                    } else {
+                        mapped
+                    };
+                    for channel in 0..2 {
+                        assert_eq!(
+                            rig.published(1, channel),
+                            &[expected[channel]; 64],
+                            "{map:?}/{insertion:?}/disabled={disabled}/muted={source_muted}"
+                        );
+                        if insertion.is_post_fader() {
+                            assert_eq!(
+                                rig.published(1, channel),
+                                rig.normal_output(0, channel),
+                                "send solo differs from its isolated normal contribution"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_solo_only_output_keeps_its_unfed_delay_running_without_a_native_receiver() {
+    let build = || {
+        Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .output(Kind::Mono)
+            .output(Kind::Mono)
+            .direct(0, 0)
+            .builtin(
+                Target::Output(0),
+                Insertion::PostFaderEffects,
+                api::PluginKind::Delay,
+            )
+            .build()
+    };
+    let mut reference = build();
+    let mut listening = build();
+    listening.set_monitor(1, true);
+    listening.set_solo(Target::Output(0), 1.0, true);
+    for rig in [&mut reference, &mut listening] {
+        rig.feed(0, &[0.5; 64]);
+        rig.cycle().expect("seed delay history");
+        rig.mixer.inputs[0].output_slots.clear();
+        rig.mixer.refresh_feeds();
+        assert!(
+            !rig.mixer.outputs[0].fed,
+            "the readiness fixture still has a feed"
+        );
+    }
+    listening.unlink(0);
+    let mut echo = false;
+    for _ in 0..400 {
+        reference
+            .cycle()
+            .expect("native receiver advances normal chain");
+        listening
+            .cycle()
+            .expect("solo alone advances the same chain");
+        assert!(listening.walked(0));
+        assert_eq!(
+            listening.published(1, 0),
+            reference.published(0, 0),
+            "delay advanced zero or multiple times for the selected output"
+        );
+        echo |= peak(listening.published(1, 0)) > 1e-4;
+    }
+    assert!(echo, "unfed selected output lost its delayed audio");
+}
+
+#[test]
+fn an_unconnected_soloed_output_renders_once_and_bypasses_destination_processing() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .compressor_with_makeup(Target::Output(1), Insertion::PostFaderEffects, 12.0)
+        .build();
+    rig.set_monitor(1, true);
+    rig.set_solo(Target::Output(0), 0.5, true);
+    rig.set_mute(Target::Output(1), 0.125, true);
+    let local = rig.output_port(0, 0);
+    rig.transport.set_peers(local, false);
+    rig.transport
+        .set_availability(local, Availability::Unnegotiated);
+    rig.feed(0, &[0.5; 64]);
+    settle(&mut rig);
+    assert_eq!(rig.normal_output(0, 0), &[0.25; 64]);
+    assert_eq!(
+        rig.published(1, 0),
+        &[0.25; 64],
+        "destination gain/mute/effects were applied again"
+    );
+}
+
+#[test]
+fn a_midi_only_monitor_does_not_disable_audio_fallback() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Mono)
+        .output(Kind::Mono)
+        .midi_output()
+        .direct(0, 0)
+        .direct(0, 1)
+        .build();
+    rig.set_monitor(1, true);
+    rig.set_solo(Target::Input(0), 1.0, true);
+    rig.feed(0, &[0.25; 64]);
+    rig.feed_midi(0, &[(3, &[0x90, 60, 96])]);
+    rig.cycle().expect("fallback beside MIDI monitor");
+    assert_eq!(rig.published(0, 0), &[0.25; 64]);
+    assert_eq!(rig.published_midi(1), [(3, vec![0x90, 60, 96])]);
+}
+
+#[test]
+fn plugin_only_output_and_bus_taps_are_available_to_listening() {
+    for bus_tap in [false, true] {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .output(Kind::Mono)
+            .send(0, 0)
+            .build();
+        if bus_tap {
+            rig.tap_builtin_into_bus(
+                Target::Input(0),
+                api::PluginKind::Reverb,
+                plugin_settings(&[("mix", 100.0)]),
+                dsp::OUTPUT_MAIN as u8,
+                [(dsp::OUTPUT_DRY as u8, 0, ChannelMap::AUTO)],
+            );
+        } else {
+            rig.tap_builtin(
+                Target::Input(0),
+                api::PluginKind::Reverb,
+                plugin_settings(&[("mix", 100.0)]),
+                dsp::OUTPUT_MAIN as u8,
+                [(dsp::OUTPUT_DRY as u8, 0, ChannelMap::AUTO)],
+            );
+        }
+        rig.set_monitor(1, true);
+        rig.set_solo(
+            if bus_tap {
+                Target::Bus(0)
+            } else {
+                Target::Output(0)
+            },
+            1.0,
+            true,
+        );
+        rig.feed(0, &[0.375; 64]);
+        rig.cycle().expect("same-cycle plugin-only listening");
+        assert_eq!(rig.published(1, 0), &[0.375; 64]);
+        assert_eq!(rig.normal_output(0, 0), &[0.375; 64]);
+        assert_eq!(rig.published(0, 0), &[0.0; 64]);
+    }
+}
+
+#[test]
+fn listening_to_an_external_synth_return_does_not_interrupt_its_midi_supply() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .midi_output()
+        .output(Kind::Mono)
+        .direct(0, 1)
+        .direct(1, 0)
+        .build();
+    rig.set_monitor(2, true);
+    rig.set_solo(Target::Input(1), 1.0, true);
+    rig.feed(1, &[0.5; 64]);
+    for data in [[0x90, 60, 100], [0x80, 60, 0]] {
+        rig.feed_midi(0, &[(3, &data)]);
+        rig.cycle().expect("external synth supply and return");
+        assert_eq!(rig.published_midi(1), [(3, data.to_vec())]);
+        assert_eq!(rig.published(2, 0), &[0.5; 64]);
+        assert_eq!(rig.published(0, 0), &[0.0; 64]);
+    }
+}
+
+#[test]
+fn listening_to_a_synth_bus_keeps_internal_and_external_midi_running() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .midi_output()
+        .route(0, 0)
+        .send(0, 0)
+        .direct(0, 2)
+        .builtin(
+            Target::Bus(0),
+            Insertion::PreFaderEffects,
+            api::PluginKind::Synth,
+        )
+        .build();
+    rig.set_monitor(1, true);
+    rig.set_solo(Target::Bus(0), 1.0, true);
+    rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("synth strike while listening");
+    assert_eq!(rig.published_midi(2), [(0, vec![0x90, 60, 100])]);
+    assert!(peak(rig.published(1, 0)) > 0.0);
+    assert_eq!(rig.published(1, 0), rig.normal_output(0, 0));
+    assert_eq!(rig.published(0, 0), &[0.0; 64]);
+    rig.feed_midi(0, &[]);
+    rig.set_solo(Target::Output(0), 1.0, true);
+    rig.set_solo(Target::Bus(0), 1.0, false);
+    rig.cycle()
+        .expect("listen downstream without releasing notes");
+    assert!(rig.published_midi(2).is_empty());
+    assert!(peak(rig.published(1, 0)) > 0.0);
+    rig.feed_midi(0, &[(0, &[0x80, 60, 0])]);
+    rig.cycle().expect("real note release");
+    assert_eq!(rig.published_midi(2), [(0, vec![0x80, 60, 0])]);
 }
 
 /// A settings map from descriptor keys, for the plugin tests below.
@@ -5158,11 +5526,9 @@ fn muting_a_midi_channel_finishes_the_notes_it_started() {
     assert!(rig.transport.published_events(0).is_empty());
 }
 
-/// **Soloing a MIDI strip means only that strip's notes leave the desk.** A
-/// note has no cue: there is nothing to copy a stream of messages into and no
-/// partial dim of a note, so the event pass answers the one way it can.
+/// Listening to one keyboard never prevents another synth from receiving notes.
 #[test]
-fn soloing_a_midi_strip_is_the_only_thing_that_leaves_the_desk() {
+fn soloing_a_midi_strip_preserves_all_external_notes() {
     let mut rig = Rig::builder()
         .duration(64)
         .midi_input()
@@ -5192,19 +5558,15 @@ fn soloing_a_midi_strip_is_the_only_thing_that_leaves_the_desk() {
         "the soloed keyboard stopped playing"
     );
 
-    assert!(
-        rig.published_midi(1).is_empty(),
-        "a keyboard nobody soloed went on reaching its synth"
+    assert_eq!(
+        rig.published_midi(1),
+        [(0, vec![0x90, 64, 100]), (32, vec![0x80, 64, 0])]
     );
 }
 
-/// **A note that solo takes away is finished, not cut off.** There is no decay
-/// on a MIDI note: a stream that stops mid-chord takes its own note-offs with
-/// it and the far synth sustains until something else releases it. This is the
-/// same hazard `muting_a_midi_channel_finishes_the_notes_it_started` pins, and
-/// solo has to answer it the same way.
+/// Existing notes and sustain are independent of listening selection.
 #[test]
-fn solo_finishes_the_notes_of_the_strip_it_takes_away() {
+fn solo_preserves_the_notes_and_pedal_of_unselected_strips() {
     let mut rig = Rig::builder()
         .duration(64)
         .midi_input()
@@ -5231,26 +5593,33 @@ fn solo_finishes_the_notes_of_the_strip_it_takes_away() {
     rig.set_solo(Target::Input(0), 1.0, true);
     rig.cycle().expect("cycle");
 
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "solo synthesized releases"
+    );
+
+    rig.cycle().expect("cycle");
+    assert!(rig.published_midi(1).is_empty(), "solo repeated a release");
+    rig.feed_midi(
+        1,
+        &[
+            (0, &[0x80, 60, 0]),
+            (8, &[0x80, 64, 0]),
+            (16, &[0xb0, 64, 0]),
+        ],
+    );
+    rig.cycle().expect("real releases");
     assert_eq!(
         rig.published_midi(1),
         [
             (0, vec![0x80, 60, 0]),
-            (0, vec![0x80, 64, 0]),
-            (0, vec![0xb0, 64, 0]),
-        ],
-        "the chord and the pedal were left sounding by the solo"
-    );
-
-    rig.cycle().expect("cycle");
-    assert!(
-        rig.published_midi(1).is_empty(),
-        "the solo went on finishing a chord it had already finished"
+            (8, vec![0x80, 64, 0]),
+            (16, vec![0xb0, 64, 0])
+        ]
     );
 }
 
-/// **Taking a solo off replays nothing.** What was silenced was never held
-/// anywhere to be given back, so the strip picks up from whatever it is
-/// playing now and says nothing about what it played while it was shut.
+/// Changing the listening selection neither repeats nor withholds notes.
 #[test]
 fn taking_a_solo_off_replays_nothing() {
     let mut rig = Rig::builder()
@@ -5266,7 +5635,7 @@ fn taking_a_solo_off_replays_nothing() {
     rig.set_solo(Target::Input(0), 1.0, true);
     rig.feed_midi(1, &[(0, &[0x90, 60, 100])]);
     rig.cycle().expect("cycle");
-    assert!(rig.published_midi(1).is_empty());
+    assert_eq!(rig.published_midi(1), [(0, vec![0x90, 60, 100])]);
 
     rig.feed_midi(1, &[]);
     rig.set_solo(Target::Input(0), 1.0, false);
@@ -5287,9 +5656,9 @@ fn taking_a_solo_off_replays_nothing() {
     );
 }
 
-/// A MIDI path needs its own solo to stay open beside another soloed path.
+/// Changing selected taps never changes MIDI path lifetime.
 #[test]
-fn removing_one_of_two_actual_solos_releases_only_its_midi_path() {
+fn removing_one_of_two_solos_preserves_both_midi_paths() {
     let mut rig = Rig::builder()
         .duration(64)
         .midi_input()
@@ -5319,10 +5688,9 @@ fn removing_one_of_two_actual_solos_releases_only_its_midi_path() {
     rig.set_solo(Target::Input(1), 1.0, false);
     rig.cycle().expect("cycle");
 
-    assert_eq!(
-        rig.published_midi(1),
-        [(0, vec![0x80, 64, 0])],
-        "removing the path's solo left the note sounding"
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "unselecting synthesized a note-off"
     );
     assert!(
         rig.published_midi(0).is_empty(),
@@ -5333,17 +5701,10 @@ fn removing_one_of_two_actual_solos_releases_only_its_midi_path() {
     rig.feed_midi(1, &[(0, &[0x90, 69, 100])]);
     rig.cycle().expect("cycle");
     assert_eq!(rig.published_midi(0), [(0, vec![0x90, 67, 100])]);
-    assert!(
-        rig.published_midi(1).is_empty(),
-        "the unrelated path remains closed"
-    );
+    assert_eq!(rig.published_midi(1), [(0, vec![0x90, 69, 100])]);
 }
 
-/// **A solo never lifts a mute off notes, whatever the cue is set to do.**
-/// `SoloBus::ignores_mute` is a question about where a *copy* is taken from -
-/// a muted channel can still be listened to on a monitor - and there is no
-/// copy of a note. The only stream is the one leaving the desk, and a muted
-/// strip may not put messages on it.
+/// Solo never lifts an ordinary MIDI mute.
 #[test]
 fn a_solo_never_lifts_a_mute_off_a_midi_strip() {
     let mut rig = Rig::builder()
@@ -5352,8 +5713,6 @@ fn a_solo_never_lifts_a_mute_off_a_midi_strip() {
         .midi_output()
         .direct(0, 0)
         .build();
-
-    rig.set_solo_ignores_mute(true);
 
     rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
     rig.cycle().expect("cycle");
@@ -5385,12 +5744,9 @@ fn a_solo_never_lifts_a_mute_off_a_midi_strip() {
     );
 }
 
-/// **A bus finishes what one source left sounding without cutting off the
-/// source that is still playing.** The bus tracks what it handed each
-/// destination, and that tracker cannot say which source started a note - so
-/// each source feeding the merge tracks its own, and releases into the merge.
+/// Listening selection leaves each source's held-note lifecycle alone.
 #[test]
-fn soloing_one_source_of_a_bus_finishes_only_its_own_notes() {
+fn soloing_one_source_of_a_bus_preserves_every_sources_notes() {
     let mut rig = Rig::builder()
         .duration(64)
         .midi_input()
@@ -5412,10 +5768,9 @@ fn soloing_one_source_of_a_bus_finishes_only_its_own_notes() {
     rig.set_solo(Target::Input(0), 1.0, true);
     rig.cycle().expect("cycle");
 
-    assert_eq!(
-        rig.published_midi(0),
-        [(0, vec![0x80, 64, 0])],
-        "the merge either left the shut source sounding or cut the soloed one off"
+    assert!(
+        rig.published_midi(0).is_empty(),
+        "selection changed the MIDI merge"
     );
 
     rig.cycle().expect("cycle");
@@ -5431,14 +5786,10 @@ fn soloing_one_source_of_a_bus_finishes_only_its_own_notes() {
     );
 }
 
-/// **A cue means nothing for notes, so a solo answers them the same either
-/// way.** Cue and in place differ over *where* the answer is delivered: a
-/// monitor carries a copy, or the mix itself moves. A MIDI output is never a
-/// monitor and a stream of messages cannot be summed into one, so the event
-/// pass reads only whether anything is soloed and never `SoloRouting`.
+/// Monitor assignment only chooses audio recipients, including on MIDI strips.
 #[test]
-fn a_note_has_no_cue_so_a_solo_answers_it_the_same_either_way() {
-    let gated = |routing| {
+fn midi_is_unchanged_with_or_without_a_monitor_assignment() {
+    let played = |monitor| {
         let mut rig = Rig::builder()
             .duration(64)
             .midi_input()
@@ -5449,7 +5800,7 @@ fn a_note_has_no_cue_so_a_solo_answers_it_the_same_either_way() {
             .direct(1, 1)
             .build();
 
-        rig.set_solo_routing(routing);
+        rig.set_monitor(1, monitor);
         rig.set_solo(Target::Input(0), 1.0, true);
 
         rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
@@ -5462,22 +5813,19 @@ fn a_note_has_no_cue_so_a_solo_answers_it_the_same_either_way() {
         )
     };
 
-    let cue = gated(SoloRouting::Cue);
+    let cue = played(true);
 
     assert_eq!(
         cue,
-        gated(SoloRouting::InPlace),
+        played(false),
         "the event pass read the cue setting, which says nothing about notes"
     );
 
     assert_eq!(cue.0, [(0, vec![0x90, 60, 100])]);
-    assert!(cue.1.is_empty());
+    assert_eq!(cue.1, [(0, vec![0x90, 64, 100])]);
 }
 
-/// **One bus carrying a microphone and a keyboard answers one solo in two
-/// passes.** The decision is made once, in `advance_dynamics`, as which paths
-/// are open; the audio pass folds it into a fader as a ramped dim and the
-/// event pass gates and finishes. Neither reaches into the other.
+/// Listening selects audio, while a mixed bus's MIDI merge continues normally.
 #[test]
 fn a_bus_carrying_both_answers_one_solo_in_two_passes() {
     let mut rig = Rig::builder()
@@ -5493,7 +5841,6 @@ fn a_bus_carrying_both_answers_one_solo_in_two_passes() {
         .send(0, 1)
         .build();
 
-    rig.set_solo_routing(SoloRouting::InPlace);
     rig.feed(0, &vec![1.0f32; 64]);
 
     rig.feed_midi(1, &[(0, &[0x90, 60, 100])]);
@@ -5525,10 +5872,9 @@ fn a_bus_carrying_both_answers_one_solo_in_two_passes() {
     rig.set_send_solo(0, 0, 1.0, true);
     rig.cycle().expect("cycle");
 
-    assert_eq!(
-        rig.published_midi(1),
-        [(0, vec![0x80, 60, 0]), (0, vec![0x80, 64, 0])],
-        "soloing the microphone's send left the keyboard's chord sounding"
+    assert!(
+        rig.published_midi(1).is_empty(),
+        "soloing an audio send released the keyboard chord"
     );
 
     settle(&mut rig);
@@ -7298,8 +7644,7 @@ fn a_release_takes_the_bus_back_to_silence() {
 }
 
 /// **Muting the keyboard's strip stops what it is playing.** A synthesizer is
-/// fed from the bus's merge, so everything the merge already answers - a mute,
-/// a solo that took the path away - it answers too, and the note it was holding
+/// fed from the bus's merge, so an ordinary mute reaches it and the note it held
 /// is finished rather than cut off.
 #[test]
 fn muting_the_keyboard_stops_what_the_synthesizer_is_playing() {

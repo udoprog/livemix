@@ -571,10 +571,11 @@ pub(crate) fn attach_plugins(
 /// Apply what solo means on this desk.
 pub(crate) fn apply_solo(mixer: &mut Processor, config: &api::SoloConfig) {
     mixer.solo.insertion = config.insertion;
-    mixer.solo.ignores_mute = config.ignores_mute;
-    mixer.solo.dim = dsp::from_db(config.dim_db);
     mixer.solo.level = dsp::from_db(config.level_db);
-    mixer.solo.routing = config.mode.resolve(mixer.outputs.iter().any(|d| d.monitor));
+    mixer.solo.has_monitor = mixer
+        .outputs
+        .iter()
+        .any(|d| d.monitor && !d.retiring && d.audio_channels() != 0);
 }
 
 /// Tell every strip and every bus which DCAs are riding it, again.
@@ -1398,6 +1399,53 @@ mod tests {
 
     /// Cycles to close one health window at a 64-frame quantum and 48 kHz.
     const WINDOW: usize = 800;
+
+    #[test]
+    fn listening_monitor_selection_tracks_real_audio_capability_and_retirement() {
+        use crate::mixer::testing::Target;
+        let mut rig = Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .output(Kind::Mono)
+            .output(Kind::Mono)
+            .midi_output()
+            .direct(0, 0)
+            .build();
+        rig.feed(0, &[0.25; 64]);
+        rig.set_solo(Target::Input(0), 1.0, true);
+        let midi_slot = rig
+            .mixer
+            .output_channels
+            .get(crate::mixer::PortIndex::new(rig.output_port(2, 0) as u32))
+            .unwrap()
+            .0;
+        let monitor_slot = rig
+            .mixer
+            .output_channels
+            .get(crate::mixer::PortIndex::new(rig.output_port(1, 0) as u32))
+            .unwrap()
+            .0;
+        rig.mixer.outputs[midi_slot].monitor = true;
+        super::apply_solo(&mut rig.mixer, &api::SoloConfig::default());
+        rig.cycle().expect("MIDI monitor leaves audio fallback");
+        assert_eq!(rig.published(0, 0), &[0.25; 64]);
+
+        rig.mixer.outputs[monitor_slot].monitor = true;
+        rig.unlink(1);
+        super::apply_solo(&mut rig.mixer, &api::SoloConfig::default());
+        rig.cycle()
+            .expect("configured disconnected audio monitor still owns listening");
+        assert_eq!(rig.published(0, 0), &[0.0; 64]);
+
+        super::retire_output(&mut rig.mixer, monitor_slot);
+        super::apply_solo(&mut rig.mixer, &api::SoloConfig::default());
+        rig.cycle().expect("retired monitor restores fallback");
+        assert_eq!(rig.published(0, 0), &[0.25; 64]);
+        super::remove_port(&mut rig.mixer, monitor_slot, api::Direction::Output);
+        super::apply_solo(&mut rig.mixer, &api::SoloConfig::default());
+        rig.cycle().expect("removed monitor leaves fallback");
+        assert_eq!(rig.published(0, 0), &[0.25; 64]);
+    }
 
     #[test]
     fn watched_bus_publication_cannot_evict_device_history_or_revive_a_removed_bus() {

@@ -2241,6 +2241,11 @@ fn load_all(r: &mut Read) -> Result<Config> {
             continue;
         };
 
+        if key == api::SoloConfig::KEY && api::SoloConfig::decode(&value).is_none() {
+            tracing::warn!(%key, "Skipping unsupported solo configuration; listening defaults restored");
+            continue;
+        }
+
         app_config.insert(key, value);
     }
 
@@ -3338,6 +3343,48 @@ mod tests {
             "and one that was written is what was written"
         );
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn retired_solo_settings_are_dropped_at_load_but_listening_settings_survive() -> Result<()>
+    {
+        let db = Db::open(memory_db())?.without_default_desk();
+        db.load().await?;
+        let expected = api::SoloConfig {
+            insertion: Insertion::PreFader,
+            exclusive: true,
+            level_db: -6.0,
+        };
+        for (payload, retained) in [
+            (
+                stored(r#"{"version":1,"mode":"in-place","dim-db":-20}"#),
+                false,
+            ),
+            (expected.encode().expect("listening configuration"), true),
+        ] {
+            {
+                let mut w = db.pool.clone().exclusive().await?;
+                apply_ops(
+                    &mut w,
+                    vec![Op::UpsertConfig {
+                        key: api::SoloConfig::KEY,
+                        value: payload,
+                    }],
+                )?;
+            }
+            let config = db.load().await?;
+            assert_eq!(config.config.contains_key(&api::SoloConfig::KEY), retained);
+            let shared = Shared::from_config(&config)?;
+            assert_eq!(
+                shared.shared().solo_config(),
+                if retained {
+                    expected
+                } else {
+                    api::SoloConfig::default()
+                }
+            );
+        }
         Ok(())
     }
 

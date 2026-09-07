@@ -406,7 +406,7 @@ impl EventSource for FakeEvents<'_> {
 }
 
 /// Which target a control call refers to.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum Target {
     Input(usize),
     Bus(usize),
@@ -1240,27 +1240,16 @@ impl Rig {
         if let Some(d) = self.mixer.outputs.get_mut(slot) {
             d.monitor = monitor;
         }
+        self.mixer.solo.has_monitor = self
+            .mixer
+            .outputs
+            .iter()
+            .any(|d| d.monitor && !d.retiring && d.audio_channels() != 0);
     }
 
     /// Where a soloed strip is tapped.
     pub fn set_solo_insertion(&mut self, insertion: Insertion) {
         self.mixer.solo.insertion = insertion;
-    }
-
-    /// Whether the cue is heard through a mute, as `SoloConfig` sets globally.
-    pub fn set_solo_ignores_mute(&mut self, ignores_mute: bool) {
-        self.mixer.solo.ignores_mute = ignores_mute;
-    }
-
-    /// What a solo does: hand the cue to the monitors, or move the mix.
-    pub fn set_solo_routing(&mut self, routing: api::SoloRouting) {
-        self.mixer.solo.routing = routing;
-    }
-
-    /// How far the material that was not soloed drops, as a linear gain. Zero,
-    /// which is what a bare solo has always done, is the default.
-    pub fn set_solo_dim(&mut self, dim: f32) {
-        self.mixer.solo.dim = dim;
     }
 
     /// The linear gain the cue is handed to a monitor at.
@@ -1564,6 +1553,10 @@ impl Rig {
     }
 
     /// The block last published for one channel of an output port.
+    pub fn normal_output(&self, index: usize, channel: usize) -> &[f32] {
+        &self.mixer.outputs[self.outputs[index].slot].channels[channel].buffer
+    }
+
     pub fn published(&self, index: usize, channel: usize) -> &[f32] {
         self.transport.published(self.output_port(index, channel))
     }
