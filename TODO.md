@@ -107,25 +107,13 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
-- [ ] **Keep piano-roll note labels legible at useful zoom levels.** _(dispatched: piano-keys worker)_
-  User-reported: the note names on the keys become unreadable when the keys
-  are narrow, and their colors are too muted. Hide labels when zooming out
-  leaves insufficient room rather than clipping or crowding them, and restore
-  them when they fit. Improve label contrast in both themes, consistent with
-  the shared piano-key color treatment below. Verify the visibility threshold
-  while zooming and resizing the editor.
-- [ ] **Align piano-roll row shading with the keyboard's black keys.** _(dispatched: piano-keys worker)_
-  User-reported: the darker pitch rows appear to correspond to white keys
-  rather than black keys, as though the shading is inverted. Check the pitch
-  mapping and row alignment before changing colors. Dark-key rows should align
-  with the matching black keys across octaves, zoom levels, and vertical pans;
-  cover this correspondence with a regression test.
-- [ ] **Brighten the virtual piano keys and share colors with the piano roll.** _(dispatched: piano-keys worker)_
-  User-reported: the virtual keyboard's keys look unnecessarily muted. Increase
-  their brightness and use the same key colors in the virtual piano view and
-  the piano-roll editor. Reuse shared CSS or color tokens so the two views stay
-  consistent. Check light and dark themes, keeping white/black keys and pressed
-  states clearly distinguishable.
+- [ ] **Decide the piano-roll label threshold with the user.** `9ce69991`
+  withholds a key's name once its row is shorter than `$piano-key-name-room`
+  (13px), measured by the stylesheet on the key it actually drew. At the
+  default two-octave zoom in a short pane that hides every name, which is what
+  the item asked for but may not be what the user wants. Confirm whether the
+  threshold should drop, and whether every white key should be named when
+  there is room rather than only the C at the foot of each octave.
 - [ ] **Decide whether a cancelled lane-height resize should commit.**
   `cancel_lane` still maps to `Msg::DropLane`, so a lane-height drag that loses
   the pointer stores whatever height it was passing through. `9a17fe8a` fixed
