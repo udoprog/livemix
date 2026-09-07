@@ -109,6 +109,13 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
+- [ ] **Make track-header resizing reliable alongside track reordering.**
+  User-reported: dragging to resize the track head is unreliable and appears
+  to trigger or compete with dragging to reorder tracks. Reproduce the gesture
+  conflict and check resize-handle hit testing, event propagation, and pointer
+  ownership before choosing a fix. A drag starting on the resize handle must
+  resize without reordering; dragging the reorder area must still reorder
+  normally. Add browser coverage for both gestures and cancellation.
 - [ ] **Make the piano-roll header reflect what is being edited.** The
   `.tracks-editor-head` section currently provides little useful information.
   When the editor focuses on one MIDI take, use it to show information about
