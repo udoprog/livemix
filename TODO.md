@@ -109,6 +109,16 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
+- [ ] **Audition pitches immediately from the piano-roll editor.** Pressing
+  a pitch in the editor should immediately send the matching MIDI note-on to
+  the playback feed of the track that owns the edited MIDI take. Use that
+  track's current playback destination, so the user hears the instrument the
+  take will actually play through. Send note-off when the press is released,
+  and release outstanding audition notes on cancellation, editor closure, or
+  a playback-feed change; a changed destination must not strand a note on the
+  previous one. Preserve the existing note-entry behavior while adding audible
+  feedback. Test pitch and destination through a real processing cycle, plus
+  release and cancellation behavior.
 - [ ] **Show a selection marquee in the piano roll.** User-reported: dragging
   a selection shows no selection box. Draw a visible rectangle while selecting
   notes so the drag's extent is clear, and keep it aligned during zoom and pan.
