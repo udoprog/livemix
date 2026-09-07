@@ -9,7 +9,8 @@ use dsp::Unit;
 use yew::prelude::*;
 
 use crate::components::{
-    Block, Fader, Meter, Readout, Rotary, Scale, Slider, StripTarget, dca_carries, tap_glyph,
+    Block, Choice, Face as SelectFace, Fader, Meter, Readout, Rotary, Scale, Select, Slider,
+    StripTarget, dca_carries, tap_glyph,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -33,6 +34,13 @@ const STEP_NOTCH: Notch = Notch::new(1);
 /// The ten is [`gain::TRIM_PER_DB`], which is a float and cannot be cast here.
 const TRIM_NOTCH: Notch = Notch::new(10);
 
+/// How many places a choice may hold and still be worth a press. A button
+/// cycles, so the last place costs a press for every place before it: six
+/// waveforms is a ride nobody counts, and the seventeen a MIDI channel holds -
+/// omni and the sixteen channels - is sixteen presses to the last of them. A
+/// longer choice is drawn as a menu instead.
+const CYCLED_PLACES: usize = 8;
+
 /// What a control is drawn as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Widget {
@@ -41,18 +49,20 @@ pub(crate) enum Widget {
     Knob,
     Toggle,
     Button,
+    Menu,
     Readout,
     Meter,
 }
 
 impl Widget {
     /// Every widget, in the order a menu offers them.
-    pub(crate) const ALL: [Widget; 7] = [
+    pub(crate) const ALL: [Widget; 8] = [
         Widget::Fader,
         Widget::Slider,
         Widget::Knob,
         Widget::Toggle,
         Widget::Button,
+        Widget::Menu,
         Widget::Readout,
         Widget::Meter,
     ];
@@ -65,6 +75,7 @@ impl Widget {
             Widget::Knob => "knob",
             Widget::Toggle => "toggle",
             Widget::Button => "button",
+            Widget::Menu => "menu",
             Widget::Readout => "readout",
             Widget::Meter => "meter",
         }
@@ -85,9 +96,12 @@ impl Widget {
         match self {
             Widget::Fader => (1, 2),
             Widget::Slider => (2, 1),
-            Widget::Knob | Widget::Toggle | Widget::Button | Widget::Readout | Widget::Meter => {
-                (1, 1)
-            }
+            Widget::Knob
+            | Widget::Toggle
+            | Widget::Button
+            | Widget::Menu
+            | Widget::Readout
+            | Widget::Meter => (1, 1),
         }
     }
 }
@@ -108,6 +122,11 @@ pub(crate) trait ControlAddressExt {
     /// The widgets this control can honestly wear, which is what the menu
     /// offers.
     fn widgets(self) -> &'static [Widget];
+
+    /// The places this control names, in the order it steps through them, or
+    /// `None` for a control whose travel has no names to list. What
+    /// [`Widget::Menu`] offers.
+    fn places(self) -> Option<&'static [&'static str]>;
 
     /// How far one notch of the wheel moves it.
     fn notch(self) -> Notch;
@@ -312,7 +331,10 @@ impl ControlAddressExt for ControlAddress {
             | ControlAddress::Route { .. } => Widget::Toggle,
             ControlAddress::Param { .. } => match self.unit() {
                 Some(Unit::Bool) => Widget::Toggle,
-                Some(Unit::Choice(_)) => Widget::Button,
+                Some(Unit::Choice(names)) => match names.len() > CYCLED_PLACES {
+                    true => Widget::Menu,
+                    false => Widget::Button,
+                },
                 _ => Widget::Knob,
             },
         }
@@ -341,6 +363,10 @@ impl ControlAddressExt for ControlAddress {
         /// Places with names rather than a travel, so no dial: a pointer aimed
         /// at "Pre-fader + FX" says less than the words already do.
         const NAMED: &[Widget] = &[Widget::Button, Widget::Readout];
+        /// The same, where the places are listed rather than ridden through.
+        /// The menu leads whatever the length, and the button stays on the list
+        /// for anyone who would rather press a short choice along.
+        const PICKING: &[Widget] = &[Widget::Menu, Widget::Button, Widget::Readout];
         /// A press with nothing to report back, so there is one honest way to
         /// draw it and the menu offers no choice at all.
         const PRESSING: &[Widget] = &[Widget::Button];
@@ -372,7 +398,7 @@ impl ControlAddressExt for ControlAddress {
             | ControlAddress::Route { .. } => SWITCHING,
             ControlAddress::Param { .. } => match self.unit() {
                 Some(Unit::Bool) => SWITCHING,
-                Some(Unit::Choice(_)) => NAMED,
+                Some(Unit::Choice(_)) => PICKING,
                 Some(Unit::Count) => STEPPING,
                 _ => SWEEPING_DRY,
             },
@@ -404,6 +430,15 @@ impl ControlAddressExt for ControlAddress {
                 Some(Unit::Bool | Unit::Choice(_) | Unit::Count) => STEP_NOTCH,
                 _ => FINE_NOTCH,
             },
+        }
+    }
+
+    /// The places this control names, which is a parameter's choices and
+    /// nothing else: every other control is either a travel or a switch.
+    fn places(self) -> Option<&'static [&'static str]> {
+        match self.unit() {
+            Some(Unit::Choice(names)) => Some(names),
+            _ => None,
         }
     }
 
@@ -1464,6 +1499,44 @@ impl Component for Control {
                     .onclick(presses.step.clone())
                     .render()
             }
+            Widget::Menu => match address.places() {
+                Some(names) => {
+                    let options = names
+                        .iter()
+                        .enumerate()
+                        .map(|(place, name)| {
+                            Choice::new(place as i32, AttrValue::from(*name)).key(*name)
+                        })
+                        .collect::<Vec<_>>();
+
+                    let title = reading(&look.label);
+                    let text = look.text.clone();
+                    let global = self.global.clone();
+
+                    let button = Callback::from(move |face: SelectFace| {
+                        Block::new("control-plain", "control-select", title.clone())
+                            .body(html! { <span class="control-value">{&text}</span> })
+                            .active(face.open)
+                            .unavailable(face.disabled)
+                            .anchor(face.anchor)
+                            .onclick(face.onclick)
+                            .address(address, &global)
+                            .render()
+                    });
+
+                    html! {
+                        <Select<i32>
+                            current={look.position}
+                            {options}
+                            {button}
+                            prompt={AttrValue::from(look.label.clone())}
+                            disabled={props.disabled}
+                            address={Some(address)}
+                            onchange={presses.set.clone()} />
+                    }
+                }
+                None => readout_of(look),
+            },
             Widget::Readout => readout_of(look),
             Widget::Meter => match address.strip() {
                 Some(target) => html! {
@@ -1661,6 +1734,33 @@ mod tests {
         }
 
         assert_eq!(Widget::from_name("holograph"), None);
+    }
+
+    /// **A choice is pressed round while that is a short ride, and picked from
+    /// a menu once it is not.** Six waveforms are five presses at worst; the
+    /// seventeen channels a synthesizer listens on are sixteen. Either way the
+    /// menu is on the list, so a short choice can still be given one.
+    #[test]
+    fn a_long_choice_is_drawn_as_a_menu_and_a_short_one_as_a_button() {
+        fn param(key: &str) -> ControlAddress {
+            ControlAddress::Param {
+                host: ChainHost::Port { id: PortId::new(1) },
+                plugin: PluginId::new(1),
+                key: key.parse().expect("every build has a synthesizer"),
+            }
+        }
+
+        let channel = param("midi-channel");
+        let waveform = param("waveform");
+
+        assert_eq!(channel.places().map(<[&str]>::len), Some(17));
+        assert_eq!(waveform.places().map(<[&str]>::len), Some(6));
+
+        assert_eq!(channel.default_widget(), Widget::Menu);
+        assert_eq!(waveform.default_widget(), Widget::Button);
+
+        assert!(channel.widgets().contains(&Widget::Menu));
+        assert!(waveform.widgets().contains(&Widget::Menu));
     }
 
     /// Whatever a control is drawn as, it must be something the control can

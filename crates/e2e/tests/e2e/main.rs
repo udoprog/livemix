@@ -360,6 +360,7 @@ e2e::harness! {
         a_right_click_over_nothing_offers_nothing,
         a_cell_and_the_control_it_names_are_one_control,
         a_cell_is_drawn_as_the_control_allows,
+        a_long_choice_is_picked_from_a_menu,
         a_borrowed_control_draws_the_bands_its_channel_carries,
         a_dcas_band_on_a_surface_is_what_it_rides,
         a_widget_is_the_surfaces_own,

@@ -432,6 +432,7 @@ control-widget-slider = Slider
 control-widget-knob = Knob
 control-widget-toggle = Switch
 control-widget-button = Button
+control-widget-menu = Menu
 control-widget-readout = Readout
 control-widget-meter = Meter
 

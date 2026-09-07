@@ -331,6 +331,76 @@ pub async fn a_cell_is_drawn_as_the_control_allows(
     Ok(())
 }
 
+/// **A choice with more places than a press is worth opens as a menu.** A
+/// button cycles, so the last of the seventeen MIDI channels a synthesizer
+/// listens on costs sixteen presses to reach; the menu reaches it in one. The
+/// parameter itself has to move and not only the cell drawing it, so the
+/// plugin's own row is read back afterwards.
+#[tracing::instrument(skip_all)]
+pub async fn a_long_choice_is_picked_from_a_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
+    const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+    const SYNTH_PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:synth']";
+    const SYNTH_SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:synth']";
+
+    /// The channel row in the plugin's own editor, its name and the picker on
+    /// it. A synthesizer's channel is the one choice long enough to be worth a
+    /// menu, and the editor has always drawn it as one: the row's value span is
+    /// left empty for a choice, so what it stands at is read off the picker.
+    ///
+    /// The row itself is `display: contents` and so has no box to press. What
+    /// carries the address is still the row, which is what the menu walks up to
+    /// find, so the right-click is aimed at the name in it.
+    const CHANNEL_ROW: &str =
+        "[data-test='plugin-editor'] .plugin-param[data-control$='/midi-channel']";
+    const CHANNEL_NAME: &str = "[data-test='plugin-editor'] \
+        .plugin-param[data-control$='/midi-channel'] .plugin-param-name";
+    const CHANNEL_PICK: &str = "[data-test='plugin-editor'] [data-test='midi-channel']";
+
+    /// The cell the channel lands in, the button it draws, and the last of the
+    /// channels behind that button.
+    const MENU_CELL: &str = "[data-test='control'][data-widget='menu']";
+    const SELECT: &str = "[data-test='control-select']";
+    const CHANNEL_16: &str = "[data-test='select-option'][data-choice='16']";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    driver.press_nth(PORT_FX, 0).await?;
+    driver.press_nth(GAP, 0).await?;
+    driver.wait_count(SYNTH_PICK, 1).await?;
+    driver.press_nth(SYNTH_PICK, 0).await?;
+    driver.wait_count(SYNTH_SLOT, 1).await?;
+    driver.press_nth(SYNTH_SLOT, 0).await?;
+
+    driver.wait_count(CHANNEL_ROW, 1).await?;
+    driver.wait_texts(CHANNEL_PICK, ["Omni"]).await?;
+
+    driver.context_press_nth(CHANNEL_NAME, 0).await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.press_nth(ADD_TO_NEW, 0).await?;
+    driver.wait_count(SURFACE_WINDOW, 1).await?;
+    driver.wait_count(CELL, 1).await?;
+
+    raise(driver, SURFACE_TAB).await?;
+    driver.wait_count(MENU_CELL, 1).await?;
+    driver.wait_texts(SELECT, ["Omni"]).await?;
+
+    driver.press_nth(SELECT, 0).await?;
+    driver.wait_count(OPTION, 17).await?;
+
+    driver.press_nth(CHANNEL_16, 0).await?;
+    driver.wait_count(OPTION, 0).await?;
+    driver.wait_texts(SELECT, ["16"]).await?;
+
+    raise(driver, MIX_TAB).await?;
+    driver.wait_texts(CHANNEL_PICK, ["16"]).await?;
+    Ok(())
+}
+
 /// **How a control is drawn belongs to the surface it is drawn on.** One
 /// control can sit on any number of surfaces, so the choice cannot be the
 /// control's: dressing the mute as a readout on one surface has to leave every

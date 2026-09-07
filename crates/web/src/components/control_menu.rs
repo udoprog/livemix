@@ -673,6 +673,7 @@ fn widget_key(widget: Widget) -> &'static str {
         Widget::Knob => "control-widget-knob",
         Widget::Toggle => "control-widget-toggle",
         Widget::Button => "control-widget-button",
+        Widget::Menu => "control-widget-menu",
         Widget::Readout => "control-widget-readout",
         Widget::Meter => "control-widget-meter",
     }
