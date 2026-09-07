@@ -1964,6 +1964,102 @@ mod tests {
         assert!(update.count > 0, "the rig's transport times every cycle");
         assert!(update.min <= update.max);
     }
+    /// **A message the transport delivered reaches the traffic window**, over
+    /// the ears the desk itself opens.
+    ///
+    /// The browser test injects at `SharedState::on_midi_message`, so it says
+    /// nothing about the span in front of one: the cycle copying MIDI into an
+    /// [`crate::mixer::ear::Ear`], the pass between cycles draining it, and
+    /// `SharedState::control_ports` deciding which ports get an ear at all.
+    /// The ears here are set from that reading rather than from the rig's own
+    /// list, because it is what `Bridge::reconcile_ears` restates every pass,
+    /// and a controller joined after startup gets its ear from the same place.
+    #[test]
+    fn a_message_from_the_transport_reaches_the_traffic_window() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let first = api::PortId::new(1);
+        let second = api::PortId::new(2);
+
+        state.add_port_with_id(first, api::Direction::Input, true);
+        let one =
+            crate::shared::midi_testing::own(&state, api::MidiProtocol::Raw, Some(first), None);
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .control_input()
+            .control_input()
+            .build();
+
+        rig.set_ears(&state.control_ports());
+
+        let mut feedback = super::Feedback::default();
+
+        let mut turn = |rig: &mut Rig, index: usize, events: &[(u32, &[u8])]| {
+            rig.feed_midi(0, &[]);
+            rig.feed_midi(1, &[]);
+            rig.feed_midi(index, events);
+            rig.cycle().expect("cycle");
+            super::deliver_controllers(&mut feedback, &mut rig.mixer, &state);
+        };
+
+        turn(&mut rig, 0, &[(0, &[0xb0, 7, 64]), (8, &[0x90, 60, 100])]);
+
+        let heard = |state: &crate::shared::SharedState<'_>| {
+            state
+                .midi_monitor(0)
+                .events
+                .into_iter()
+                .map(|event| (event.subject, event.port, event.data))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            heard(&state),
+            [
+                (
+                    api::MidiSubject::Controller { id: one },
+                    first,
+                    vec![0xb0, 7, 64]
+                ),
+                (
+                    api::MidiSubject::Controller { id: one },
+                    first,
+                    vec![0x90, 60, 100]
+                ),
+            ],
+            "the traffic window did not hear what the cycle delivered"
+        );
+
+        turn(&mut rig, 1, &[(0, &[0xb0, 7, 0])]);
+
+        assert_eq!(
+            heard(&state).len(),
+            2,
+            "a port no controller reads and nobody watches was written down"
+        );
+
+        // A controller joined after the desk started. Nothing reopens an ear
+        // but the pass that restates them.
+        let two =
+            crate::shared::midi_testing::own(&state, api::MidiProtocol::Raw, Some(second), None);
+        rig.set_ears(&state.control_ports());
+
+        turn(&mut rig, 1, &[(0, &[0xb0, 7, 0])]);
+
+        assert_eq!(
+            heard(&state).into_iter().skip(2).collect::<Vec<_>>(),
+            [(
+                api::MidiSubject::Controller { id: two },
+                second,
+                vec![0xb0, 7, 0]
+            )],
+            "a controller joined after startup was never heard"
+        );
+    }
+
     /// **A knob on a controller moves a fader, with nobody watching.**
     #[test]
     fn a_knob_on_a_controller_moves_a_fader() {
