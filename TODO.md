@@ -37,17 +37,30 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 
   - `an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee`
     came in with `8f47ad2c` *Share the expander gate knee with its optimized
-    boundary*. Narrowed: of the six levels it sweeps, only **-29.99 dB** fails,
-    and the published sample is exactly one ULP low - 1023520020 against the
-    1023520021 of its own input. -24 dB, the other level above the -30 dB
-    threshold, is bit-exact. So a gate is not fully open just above its
-    threshold, and only just above it. Note -29.99 sits *inside* the unity
-    region, since `FAST_PATH_GUARD_DB` is 0.001 dB and the safe edge is
-    -29.999 dB, so the bypass ought to have left the sample untouched - the
-    remaining question is why the unity path does not. Measure where the ULP
-    enters rather than reasoning it out; the neighbouring
-    `expander_identity_boundary_tracks_the_effective_knee_with_its_guard`
-    already pins `PreparedCurve::gain` itself as bit-exact, so it is not there.
+    boundary*. Measured, by replacing the assertion with a print and running
+    the sweep to the end rather than stopping at the first panic: **every**
+    level above the -30 dB threshold is one ULP low, at both knees and on all
+    64 samples of the block - -29.99 dB reads 1023520020 against its input's
+    1023520021, and -24 dB reads 1031878741 against 1031878742. It is a
+    uniform settled offset, not a knee or boundary artefact, and not a ramp
+    still in flight. The test only ever showed -29.99 because it panicked
+    there first.
+
+    The desk around it is not the cause: rerunning the same rig with `range`
+    set to 0, which puts the curve in `UnityRegion::All`, deviates on no
+    sample at all. So the ULP enters the expander itself once it has a range
+    to apply, somewhere between `PreparedCurve::gain` - which returns a
+    literal `1.0` on the unity path and is separately pinned bit-exact by
+    `expander_identity_boundary_tracks_the_effective_knee_with_its_guard` -
+    and the sample the plugin writes. `Ramp::step` is the obvious suspect but
+    reading it does not explain the result, because it snaps to the target
+    inside `RAMP_SETTLED` (1e-7) and one ULP below 1.0 is 5.96e-8. Somebody
+    should step through the gain the plugin actually applies rather than
+    reason about it further; two readings of that code have now been wrong.
+
+    Then decide the rule. A gate that rests a ULP below unity is inaudible,
+    so the choice is whether "fully open" means bit-exact - if it does not,
+    the assertion should say what it does mean instead of comparing bits.
   - `an_oversized_playback_record_does_not_block_later_notes` came in with
     `2194668f` *Retain MIDI release debt across bounded delivery buffers*.
   - Both swap tests came in with `8c55ea12` *Honor the latest pitch and voice
