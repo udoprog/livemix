@@ -15,11 +15,12 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority
 
-- [ ] **Attribute the seven red unit tests and thirteen red browser tests.**
+- [ ] **Attribute the seven red unit tests and twelve red browser tests.**
   Measured either side of the 2026-09-07 landings: the workspace sweep was
   2251 passed / 8 failed before the synth-MIDI-input work settled
   `what_a_port_started_carrying_is_written_down_for_the_mixer`, leaving seven,
-  and `cargo test -p e2e` is 388 passed / 13 failed. The seven are
+  and `cargo test -p e2e` was 388 passed / 13 failed, now twelve since
+  `midi::a_bridged_keyboard_is_offered_by_its_own_name` was fixed. The seven are
   `an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee`,
   `an_oversized_playback_record_does_not_block_later_notes`,
   `requests_during_either_half_of_a_pitch_swap_reach_the_requested_sound` and its
@@ -90,11 +91,11 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
   not against `main`.
 
   What is left is deciding each one's fate, which is work rather than triage,
-  and the thirteen browser failures, which are still unattributed. They are
+  and the browser failures, which are otherwise still unattributed. They are
   stable: a full run measured 387/14, and `--last-session` re-ran the fourteen
   and left the same thirteen, so `tracks::a_lane_draws_a_take_of_each_kind` is a
   startup flake under build load ("nothing has claimed the page yet") rather
-  than a fourteenth defect. The thirteen are
+  than a fourteenth defect. The twelve remaining are
   `buses::a_bus_of_notes_keeps_the_controls_it_cannot_use`,
   `dynamics::a_narrow_plugin_keeps_its_controls_inside_the_panel`,
   `faders::input_trim_fills_from_unity_without_changing_unipolar_settings`,
@@ -106,9 +107,7 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
   `settings::the_settings_pages_stand_open_when_there_is_room`,
   `tracks::a_lane_names_its_channel_in_the_channels_colour`,
   `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets`,
-  `tracks::a_razor_cut_note_has_one_editable_onset_and_quantizes_once` and
-  `midi::a_bridged_keyboard_is_offered_by_its_own_name` - which is the second
-  MIDI bridge item under Routing, MIDI and DSP, already filed.
+  and `tracks::a_razor_cut_note_has_one_editable_onset_and_quantizes_once`.
   `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
   appears only under a parallel sweep and passes in isolation, so it is a
   load-sensitive flake rather than a regression.
