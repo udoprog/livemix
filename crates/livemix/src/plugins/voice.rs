@@ -341,6 +341,7 @@ impl Voice {
         let shifted = if param::shifts(voice) {
             self.shift.process(channel, dry, ratio, window)
         } else {
+            self.shift.hold(channel, dry);
             dry
         };
 
@@ -507,7 +508,6 @@ impl Plugin for Voice {
                         self.fade = 0.0;
                         self.playing = voice;
                         self.swap = Swap::Rising;
-                        self.shift.clear_lines();
 
                         for channel in &mut self.channels {
                             channel.clear();
@@ -1376,6 +1376,136 @@ mod tests {
                 flanges[index],
                 "a flanger reallocated"
             );
+        }
+    }
+
+    /// **A swap onto a shifting voice does not step once the dip is over.**
+    ///
+    /// The dip is 12 ms down and 12 ms back, so anything the swap does after
+    /// about 25 ms is out in the open with nothing fading over it. A voice
+    /// swap used to put a step there: the landing wiped the shifter's delay
+    /// lines, and the second of the two taps sits half a window behind the
+    /// write head, so it read the hole that left until the write head lapped
+    /// it -- and crossed from silence to full-scale audio in one sample.
+    ///
+    /// **Measured before the lines were kept warm**, on a 220 Hz tone at
+    /// `amount` 50: every swap landing on a chipmunk stepped 0.219 at 34.73 ms,
+    /// on a giant 0.164 at 36.25 ms, and on a demon 0.103 at 35.46 ms -- the
+    /// same to five decimals from all six other voices, because what the lap
+    /// depends on is the window and the destination's ratio and neither is a
+    /// property of where the swap came from. The arrival time held to 0.01 ms
+    /// from 44.1 kHz to 192 kHz; only the size moved, with where the tone
+    /// happened to be when the tap crossed. Against the 0.023 the settled
+    /// chipmunk slews on its own that is sixteen times over.
+    ///
+    /// The reading is against a plugin left on the destination throughout
+    /// rather than against a fixed number, because what a voice slews on its
+    /// own is the only thing a step has to be judged by, and a sweeping voice
+    /// does not slew the same at every point of its sweep.
+    #[test]
+    fn a_voice_swap_onto_a_shifting_voice_does_not_step_once_the_dip_is_over() {
+        const BLOCK: usize = 512;
+        const SETTLE: f32 = 0.20;
+        const AFTER_DIP: f32 = 0.030;
+
+        for rate in [44_100.0f32, 48_000.0, 96_000.0, 192_000.0] {
+            for (from, to) in [
+                (param::ROBOT, param::CHIPMUNK),
+                (param::CHIPMUNK, param::GIANT),
+                (param::GIANT, param::DEMON),
+                (param::RADIO, param::CHIPMUNK),
+            ] {
+                let control = Ctx { rate, frames: 0 };
+                let pick = |voice: usize| settings(&[(param::VOICE, voice as f32)]);
+
+                let mut plugin = Voice::default();
+                let mut reference = Voice::default();
+                plugin.reconfigure(&pick(from), &control);
+                reference.reconfigure(&pick(to), &control);
+
+                let mut at = 0usize;
+                let mut heard = Vec::new();
+                let mut settled = Vec::new();
+
+                let mut cycles = |plugin: &mut Voice,
+                                  reference: &mut Voice,
+                                  heard: &mut Vec<f32>,
+                                  settled: &mut Vec<f32>,
+                                  at: &mut usize,
+                                  blocks: usize| {
+                    for _ in 0..blocks {
+                        let source: Vec<_> = (*at..*at + BLOCK)
+                            .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                            .collect();
+
+                        *at += BLOCK;
+
+                        let mut swapped = source.clone();
+                        let mut reference_block = source;
+                        run_at(plugin, &mut swapped, rate);
+                        run_at(reference, &mut reference_block, rate);
+
+                        assert!(
+                            swapped.iter().all(|sample| sample.is_finite()),
+                            "a swap from {from} to {to} at {rate} Hz left the numbers behind"
+                        );
+
+                        heard.extend_from_slice(&swapped);
+                        settled.extend_from_slice(&reference_block);
+                    }
+                };
+
+                let blocks = (rate * SETTLE / BLOCK as f32) as usize;
+                cycles(
+                    &mut plugin,
+                    &mut reference,
+                    &mut heard,
+                    &mut settled,
+                    &mut at,
+                    blocks,
+                );
+
+                let requested = heard.len();
+                plugin.reconfigure(&pick(to), &control);
+                cycles(
+                    &mut plugin,
+                    &mut reference,
+                    &mut heard,
+                    &mut settled,
+                    &mut at,
+                    blocks,
+                );
+
+                assert_eq!(
+                    plugin.playing, to,
+                    "at {rate} Hz the swap from {from} never arrived"
+                );
+                assert_eq!(plugin.swap, super::Swap::Settled);
+
+                let open = requested + (rate * AFTER_DIP) as usize;
+
+                let step = |block: &[f32]| {
+                    block
+                        .windows(2)
+                        .fold(0.0f32, |worst, pair| worst.max((pair[1] - pair[0]).abs()))
+                };
+
+                let across = step(&heard[open..]);
+                let alone = step(&settled[open..]);
+
+                assert!(
+                    alone > 0.0,
+                    "at {rate} Hz a settled {to} slews nothing, so there is \
+                     nothing to judge the swap against"
+                );
+
+                assert!(
+                    across < alone * 1.5,
+                    "at {rate} Hz the swap from {from} to {to} stepped {across} \
+                     with the dip long over, against the {alone} that voice \
+                     slews on its own"
+                );
+            }
         }
     }
 

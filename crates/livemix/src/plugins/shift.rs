@@ -310,6 +310,30 @@ impl Shifter {
         self.window = 0.0;
     }
 
+    /// **Take one sample into the line without reading it**, which is what a
+    /// plugin whose other path is being heard owes the shifter.
+    ///
+    /// The line holds the signal that arrived, not anything a path made of it,
+    /// so what is in it is the same whichever path is running and there is
+    /// never a reason to throw it away. A line left to go stale instead --
+    /// written only while the shifter was heard -- is read as a splice when the
+    /// shifter is taken up again, and one cleared to make room is read as
+    /// silence until the write head laps the second tap, which is half a window
+    /// later and long after any crossfade covering the change has finished.
+    fn hold(&mut self, input: f32) {
+        let len = self.buffer.len();
+
+        if len == 0 {
+            return;
+        }
+
+        if let Some(slot) = self.buffer.get_mut(self.write) {
+            *slot = input;
+        }
+
+        self.write = (self.write + 1) % len;
+    }
+
     /// One sample in, one out, at `ratio` times the pitch. `wanted` is the
     /// window the lock asks for, in samples; it never exceeds half the buffer,
     /// which is what keeps the read behind the write.
@@ -317,6 +341,7 @@ impl Shifter {
         let len = self.buffer.len();
 
         if len == 0 || wanted < 1.0 {
+            self.hold(input);
             return input;
         }
 
@@ -422,17 +447,12 @@ impl Default for Shift {
 }
 
 impl Shift {
-    /// Forget the history and the delay lines, leaving the search with nothing
-    /// found.
+    /// Forget the history and the delay lines, which is what a plugin handed a
+    /// different signal wants. A plugin that only took up a different path over
+    /// the same signal wants neither: see [`Shift::hold`].
     pub(crate) fn clear(&mut self) {
         self.pitch.clear();
-        self.clear_lines();
-    }
 
-    /// Forget the delay lines alone, which is what swapping between two signal
-    /// paths wants: the period is a property of what is going through and has
-    /// not changed because the plugin took up a different path over it.
-    pub(crate) fn clear_lines(&mut self) {
         for channel in &mut self.channels {
             channel.clear();
         }
@@ -530,6 +550,16 @@ impl Shift {
         match self.channels.get_mut(channel) {
             Some(shifter) => shifter.process(input, ratio, window),
             None => input,
+        }
+    }
+
+    /// **Keep one channel's line current while the shifter is not being heard**,
+    /// so that taking it up again reads the signal's own recent history rather
+    /// than a hole. See [`Shifter::hold`] for what a hole costs.
+    #[inline]
+    pub(crate) fn hold(&mut self, channel: usize, input: f32) {
+        if let Some(shifter) = self.channels.get_mut(channel) {
+            shifter.hold(input);
         }
     }
 }

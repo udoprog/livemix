@@ -259,13 +259,6 @@ impl Plugin for Pitch {
                         self.fade = 0.0;
                         self.playing = mode;
                         self.swap = Swap::Rising;
-                        self.shift.clear_lines();
-
-                        // The Hilbert pair is not cleared here: it is fed on
-                        // every frame regardless of which path is heard (see
-                        // below), so it is already carrying the dry signal's
-                        // own recent history rather than something stale to
-                        // throw away.
                     }
                 }
                 Swap::Rising => {
@@ -313,6 +306,8 @@ impl Plugin for Pitch {
                 let wet = if harmonic {
                     self.shift.process(channel, dry, ratio, window)
                 } else {
+                    self.shift.hold(channel, dry);
+
                     match shifted {
                         // The analytic signal against a complex exponential:
                         // one sideband survives and the other cancels, which is
@@ -972,9 +967,9 @@ mod tests {
     ///
     /// **Measured, the detour leaves no trace.** The tail is what a plugin
     /// asked for [`param::HERTZ`] straight out of [`param::TWELVE_TET`] puts
-    /// out, to a flat zero at every rate: the abandoned fall never reached
-    /// `clear_lines`, and `fade` multiplies the output rather than feeding back
-    /// into it. Against a plugin left in [`param::TWELVE_TET`] the two are a
+    /// out, to a flat zero at every rate: the delay line carries the signal that
+    /// arrived rather than anything a mode made of it, and `fade` multiplies the
+    /// output rather than feeding back into it. Against a plugin left in [`param::TWELVE_TET`] the two are a
     /// whole amplitude apart, which is what says the comparison has anything to
     /// hold.
     #[test]
@@ -1124,6 +1119,130 @@ mod tests {
             );
         }
     }
+    /// **A swap onto the delay line does not step once the dip is over.**
+    ///
+    /// The mirror of the redirect above, and the direction nothing else here
+    /// takes. A change between the two harmonic modes never dips at all --
+    /// `follow_config` takes the other one up outright, since both read the
+    /// same line -- so the only swap this plugin makes is across the boundary
+    /// to [`param::FREQUENCY`], and the tests either side of this one land on
+    /// the inharmonic side, where the line is not read and a hole in it cannot
+    /// be heard. Landing on the harmonic side is what exposes it.
+    ///
+    /// **Measured before the line was kept warm**, on a 220 Hz tone at 48 kHz:
+    /// [`param::FREQUENCY`] to [`param::TWELVE_TET`] stepped 0.208 at 36.27 ms
+    /// after the request and to [`param::HERTZ`] 0.183 at 30.17 ms, against the
+    /// 0.029 a settled shift slews on its own. The dip is 24 ms, so both are
+    /// out in the open. The reverse direction never stepped past 1.3 times the
+    /// settled slew, which is why keeping to it hid this.
+    #[test]
+    fn a_pitch_swap_onto_the_delay_line_does_not_step_once_the_dip_is_over() {
+        const BLOCK: usize = 512;
+        const SETTLE: f32 = 0.20;
+        const AFTER_DIP: f32 = 0.030;
+
+        for rate in [44_100.0f32, 48_000.0, 96_000.0, 192_000.0] {
+            for to in [param::TWELVE_TET, param::HERTZ] {
+                let control = Ctx { rate, frames: 0 };
+                let mode = |mode: usize| {
+                    settings(&[
+                        (param::MODE, mode as f32),
+                        (param::NOTES, 7.0),
+                        (param::SHIFT, 220.0),
+                    ])
+                };
+
+                let mut plugin = Pitch::default();
+                let mut reference = Pitch::default();
+                plugin.reconfigure(&mode(param::FREQUENCY), &control);
+                reference.reconfigure(&mode(to), &control);
+
+                let mut at = 0usize;
+                let mut heard = Vec::new();
+                let mut settled = Vec::new();
+
+                let mut cycles = |plugin: &mut Pitch,
+                                  reference: &mut Pitch,
+                                  heard: &mut Vec<f32>,
+                                  settled: &mut Vec<f32>,
+                                  at: &mut usize,
+                                  blocks: usize| {
+                    for _ in 0..blocks {
+                        let source: Vec<_> = (*at..*at + BLOCK)
+                            .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                            .collect();
+
+                        *at += BLOCK;
+
+                        let mut swapped = source.clone();
+                        let mut reference_block = source;
+                        run_at(plugin, &mut swapped, rate);
+                        run_at(reference, &mut reference_block, rate);
+
+                        assert!(
+                            swapped.iter().all(|sample| sample.is_finite()),
+                            "a swap onto mode {to} at {rate} Hz left the numbers behind"
+                        );
+
+                        heard.extend_from_slice(&swapped);
+                        settled.extend_from_slice(&reference_block);
+                    }
+                };
+
+                let blocks = (rate * SETTLE / BLOCK as f32) as usize;
+                cycles(
+                    &mut plugin,
+                    &mut reference,
+                    &mut heard,
+                    &mut settled,
+                    &mut at,
+                    blocks,
+                );
+
+                let requested = heard.len();
+                plugin.reconfigure(&mode(to), &control);
+                cycles(
+                    &mut plugin,
+                    &mut reference,
+                    &mut heard,
+                    &mut settled,
+                    &mut at,
+                    blocks,
+                );
+
+                assert_eq!(
+                    plugin.playing, to,
+                    "at {rate} Hz the swap onto mode {to} never arrived"
+                );
+                assert_eq!(plugin.swap, Swap::Settled);
+
+                let open = requested + (rate * AFTER_DIP) as usize;
+
+                let step = |block: &[f32]| {
+                    block
+                        .windows(2)
+                        .fold(0.0f32, |worst, pair| worst.max((pair[1] - pair[0]).abs()))
+                };
+
+                let across = step(&heard[open..]);
+                let alone = step(&settled[open..]);
+
+                assert!(
+                    alone > 0.0,
+                    "at {rate} Hz a settled mode {to} slews nothing, so there is \
+                     nothing to judge the swap against"
+                );
+
+                assert!(
+                    across < alone * 1.5,
+                    "at {rate} Hz the swap onto mode {to} stepped {across} with \
+                     the dip long over, against the {alone} that mode slews on \
+                     its own"
+                );
+            }
+        }
+    }
+
     #[test]
     fn requests_during_either_half_of_a_pitch_swap_reach_the_requested_sound() {
         for rate in [48_000.0, 96_000.0, 192_000.0] {
