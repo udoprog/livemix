@@ -10,71 +10,55 @@ Prefer this file.
 commands; `check` is fine.** Report what you changed and let them verify. An
 explicit instruction from the user overrides this.
 
-## Claude.md
+## Documentation style
 
-**There is no line budget.** There was one — 1200 lines — and it bought nothing:
-what it actually pressured was the *reasons*, which are the only thing here a
-`grep` cannot recover, while the restatements it was meant to squeeze out are
-cheap to spot on their own terms. Length is not the problem; a paragraph that
-says what the code says is, at any length.
+There is no line limit for this file. Preserve the rationale for non-obvious
+decisions. Remove repetition and descriptions that simply restate the code;
+do not remove useful explanations to meet a length target.
 
-**Lose wording before reasons.** What is worth keeping here is the *why* behind a
-non-obvious decision — the thing a `grep` cannot answer. A restatement of what
-the code plainly says is the first thing to go.
+Use ordinary engineering language. Name the component, action, and consequence
+directly. For example, use "older format" for stored-data versions and "return
+value" for a function result. Distinguish a button from a click or pointer-down
+event. Avoid metaphors, rhetorical headings, and personifying the code.
+Keep actual API names, domain terms, and user-visible labels unchanged.
 
-**Do not document fields and variants.** Document the *type* that carries them,
-briefly and to the point. How a field is used is answerable by reading its call
-sites, and that answer is better than a doc comment because it cannot go stale.
-A doc on every field of a three-field struct is the shape to watch for.
+Document types and functions concisely. Do not add a comment to every field or
+enum variant when its meaning is clear from its name and uses.
 
-The exception is a field whose meaning is genuinely not recoverable from its
-name and its uses — a unit, a sentinel, an invariant another field depends on.
-That is rare; treat reaching for it as a signal the name is wrong.
+An exception is a field with a non-obvious unit, sentinel, or invariant that
+cannot be inferred from its uses. First consider whether a better name would
+make the comment unnecessary.
 
 ## Workflow
 
-Implement tasks logically one by one, and where applicable add a test -
-especially e2e tests. When done run targeted tests to save on resources and when
-they pass, add a simple commit describing what was added. Don't add a
-Co-Authored-By, do not link to a Claude-Session. Once an element is done and
-commited (or rejected by you) check it off the list. Do not stash to investigate
-if something has changed, instead assume I've edited it in place.
+Complete tasks one at a time and add appropriate tests, especially e2e tests.
+Run targeted tests when authorized, then make a concise commit describing the
+change and validation. Do not add a Co-Authored-By trailer or a Claude-Session
+link. Remove completed or rejected tasks from the backlog. Do not stash changes
+to investigate an unexpected edit; assume the user may have edited the file.
 
-**Overhauling is allowed, destructively, data models included.** From the
-user: this project is in development, so do not contort a design to preserve a
-stored shape or an existing seam - if the right answer is a different model,
-change the model. Two things that does *not* excuse: leaving the tree
-half-converted, and being surprised by the tests. There are a great many of them
-and a model change means fixing them, which is part of the work rather than an
-obstacle to it.
+Data models and internal interfaces may be redesigned, including changes that
+discard stored data. The project is still in development; do not preserve an
+unsuitable design solely for compatibility. Complete the conversion across all
+layers and update the affected tests in the same change.
 
-**So backwards compatibility is not a goal, and nothing has to read what an
-older build wrote.** Restated by the user 2026-09-03, and it is the same
-decision as *stored setups are dropped, not migrated*: a version bumps and old
-rows read as nothing. This desk has cost its user their mappings three times and
-that is accepted rather than regretted - **the shape being right is worth more
-than the rows being kept** while the project is in progress.
+Backward compatibility with older stored configurations is not required
+(user decision, 2026-09-03). Increment the format version and ignore unsupported
+configurations rather than maintaining a migration path. The user accepts losing
+saved mappings during development in exchange for a better data model.
 
-What that permits, and what it does not:
+Apply that policy as follows:
 
-- **A version envelope is how a shape is dropped**, not how one is kept. Bump
-  it, let the old row read as nothing, and say in the commit what stopped
-  reading. An additive field that defaults is ordinary and costs nothing.
-- **A design bent to fit a row that was already written is the thing to undo.**
-  A field stored inverted, a parser carrying a second spelling, a fixture that
-  exists so a test can write a retired vintage - each of those is weight, and
-  the kanban board's *Compatibility weight to drop* is where they are being
-  taken off.
-- **Silence is the failure to avoid.** Where an old row cannot be read, it must
-  fail loudly enough to be seen at load rather than one row at a time; that is
-  what the version check buys and why it is preferred to reading both spellings.
-- **A default for a missing field is not weight, and stays.** Settled by the
-  user 2026-09-03, over the six in `api` that let a setting written by an older
-  build still load - a port with no `midi_enabled` has MIDI off, a peer row
-  written before there was an address to store, and four more. A missing field
-  wanting an answer is ordinary and twists nothing; it is a different thing from
-  a design bent to fit a row already written, which is what the list above is
-  for. **Do not re-file them.**
+- Use a versioned envelope to reject an unsupported configuration as a whole.
+  State in the commit which older formats are no longer read.
+- Remove compatibility code that distorts the current model, such as inverted
+  stored fields, alternate parser syntax, or fixtures used only to produce
+  obsolete formats. Track this cleanup on the kanban board.
+- Report unsupported data at load time. Avoid silent, individual row failures.
+- Keep ordinary defaults for missing fields. The user explicitly retained the
+  six defaults in `api` on 2026-09-03, including MIDI disabled for a port without
+  `midi_enabled` and the default for a peer row without an address. These do not
+  distort the model and must not be proposed for removal again.
 
 **Edit source with the editing tools, not with inline scripts.** A `sed` over a
 source file is how a splice lands on the wrong match; see *Anchor a splice on
@@ -85,7 +69,7 @@ text that appears once*.
 | Crate | What it is |
 | --- | --- |
 | `api` | The wire contract: endpoints via `musli_web::api::define!`, plus shared value types (`PortId`, `BusId`, `Kind`, `Insertion`, `ChannelMap`, `Channel`, `Direction`, `Color`) and their `sqll` column impls. |
-| `midi` | What a MIDI message says, and what a controller means by it: the MIDI 1.0 reader, the Mackie Control note table, and what a mixer does with the number. `api` restates all of it, so `api::McuControl` and the rest still resolve. |
+| `midi` | MIDI 1.0 parsing, Mackie Control note definitions, and controller-value interpretation. `api` re-exports these types, including `api::McuControl`. |
 | `livemix` | The server: audio backend, shared state, persistence, websocket handler. |
 | `web` | The Yew SPA. |
 | `client`, `protocol`, `pod`, `pod-macros`, `system`, `zerocopy` | PipeWire protocol, POD encoding, polling. Foundational; rarely touched. |
@@ -96,16 +80,16 @@ text that appears once*.
 | `browser` | Opening the web UI. |
 | `realtime` | Raising the audio thread out of ordinary scheduling, per platform. |
 | `blocking` | A named `spawn_blocking`, plus the shutdown deadline. |
-| `cli` | `livemixctl`: the desk from a terminal, over the same websocket the browser uses. |
+| `cli` | `livemixctl`: terminal control of the mixer through the same websocket API as the browser. |
 | `e2e` | Browser-driven tests. |
 
-**`crates/locales` stays, unused.** Settled by the user 2026-09-07. Nothing at
-runtime depends on the generated crate and the tools still write it; that is
-fine and it is not weight to drop. **Do not re-file removing it.**
+Keep `crates/locales`, even though runtime code does not depend on it. The
+tools still generate it, and the user chose to retain it on 2026-09-07. Do not
+propose removing it again.
 
-## The model, and where each layer lives
+## Data model and code locations
 
-The same entities are restated at five layers. Changing one usually means
+The same entities are represented in five layers. Changing one usually means
 changing all five, in this order:
 
 1. `crates/livemix/migrations/0000-00-00-00-initial.sql` — the schema.
@@ -121,7 +105,7 @@ send), **bus output links**, **direct outs** (`port_output_links`), **DCAs**,
 **graph links**, **plugins** (`port_plugins` / `bus_plugins`), **plugin keys**,
 **plugin taps**, **tracks**, **snippets**, **sessions**.
 
-### A strip is a row and a keyed table
+### Strip identity and keyed configuration
 
 `ports`, `buses` and `dcas` carry no settings. A `ports` row is `(id,
 direction)`; the others are an identifier alone. Everything a strip *is* — order,
@@ -145,7 +129,7 @@ Four rules follow:
   and the lock-free mirror.
 - **`restate_mixer` writes `ConfigField::KNOB_ROW`**, not the whole strip.
 
-Same shape elsewhere: a **track** row is its two targets (`id, kind, port_id,
+The same storage pattern applies elsewhere: a **track** row is its two targets (`id, kind, port_id,
 bus_id, feed_*`) with the rest in `track_config` (`TRACK_ROW`); a **take** row
 is `(id, track_id, recording_id)` with `at`, `offset`, `len`, `ord`, `mute` in
 `snippet_config` (`SNIPPET_ROW`); a **plugin** row is `(id, host, kind)` with
@@ -154,7 +138,7 @@ Targets, foreign keys and `kind` stay columned because a half-load would be
 wrong rather than merely defaulted — a take on the wrong lane, not a take at
 nothing — and because the indexes are on them.
 
-**A link is the two things it joins**, and the rest is keyed beside it:
+**A link row stores its two endpoints**, with settings in adjacent keyed tables:
 `bus_input_link_config` (`SEND_ROW` — a send carries a strip's worth, because a
 send *is* a fader), `bus_output_link_config` (`BUS_OUTPUT_ROW`, the map alone)
 and `port_output_link_config` (`DIRECT_OUT_ROW`, the map and a tap point). The
@@ -164,20 +148,19 @@ keyed table carries the pair and cascades from it. **A missing `channels` key is
 
 **A graph link has no table**: it is `graph-link[0x1f]` in `port_config`
 (`api::graph_link_key`/`graph_link_of`), holding a whole `api::GraphLinkConfig`
-as one JSON object — which is what a keyed value being JSON buys, since the rule
-is a tree and stays one. The port's own cascade takes its links with it, and
+as one JSON object, preserving the rule's tree structure. The port's own cascade takes its links with it, and
 `Key::GraphLink` carries the port because a removal has to name the row after
 the link is gone from shared state. `ClientEvent::GraphLink{Updated,Removed}`
 carry it for the same reason. It is also the one keyed row anything *deletes*
 (`Op::RemovePortConfig`): every other key is written rather than removed.
 **A rule writes its empty list.** `Rule::always()` is `{"type":"all","rules":[]}`
-and there is one spelling of it. It used to be `{"type":"all"}`, because the old
+and it has one representation. It used to be `{"type":"all"}`, because the old
 `graph_links.rules` column was serde's and serde left an empty list out, so
 `All` and `Any` carried `#[musli(Text, default, skip_encoding_if = is_default)]`
 to keep writing what serde had written. That is gone with the column.
 
-**The hazard it left is worth keeping, because it is about musli rather than
-about rules.** Those attributes were qualified `Text` for a reason: unqualified,
+**Scope serialization attributes to the intended format.** Those attributes
+were qualified `Text` because, when unqualified,
 they took the field out of the *binary* encoding too, and a variant of a tagged
 enum whose every field is skipped is one the descriptive decoder reads off the
 end of. Every request carrying an empty rule was then refused by the server
@@ -186,7 +169,7 @@ without a word - and `AddGraphLink` sends `Rule::never()` and nothing else, so
 other is the shape to be careful with.
 `api::tests::a_rule_survives_the_wire` guards both directions.
 
-**A recording goes furthest: its row is an identifier alone** and everything
+**A recording row stores only its identifier** and everything
 about it — `file`, `rate`, `channels`, `format`, `frames`, `started` — is in
 `recording_config` (`RECORDING_ROW`). It is the one row here holding no foreign
 key and queried by nothing, so there is nothing a half-load could misplace; a
@@ -204,21 +187,20 @@ written with. `cache` is the exception and stays `ANY`: it holds one
 `SampleFormat::to_stored`/`from_stored` are the one conversion each.
 
 **A keyed value is `api::Value`** — an alias for `musli::value::Value<Global>`,
-because the allocator is pinned everywhere one is held and spelling it in every
-signature is one decision restated a couple of hundred times (`api::ValueExt`
-for the readings, `api::value_from_json` for the way back). Three rules follow,
-and two of them have already cost a debugging session:
+because the allocator is fixed everywhere the value is used; the alias avoids
+repeating it in each signature (`api::ValueExt`
+for the readings, `api::value_from_json` for the way back). The serialization requirements are:
 
-- **An identifier is written as what it is called.** The `id!` macro's types
+- **Serialize text identifiers using their displayed representation.** The `id!` macro's types
   encode by hand over any mode, testing `TypeId::of::<M>() == TypeId::of::<Text>()`
   the way musli tests its own: binary carries the `u64`, and anything textual —
   the stored JSON — carries the URL-safe base64 a log line, a filename and a
   surface's token all use. Transparent over the `u64` it was a bare number, which
   is not what an identifier is named by anywhere else.
-- **A stored value is read by decoding it.** `ValueExt::decode::<T>()` is the one
-  door — `as_i64`/`as_f64`/`as_bool`/`as_string` are it with the type filled in,
+- **Decode stored values through the type's implementation.** `ValueExt::decode::<T>()` is the common
+  entry point — `as_i64`/`as_f64`/`as_bool`/`as_string` are it with the type filled in,
   and a structure (`GraphLinkConfig`, every versioned settings envelope) comes
-  back the same way. So **a type says once how it is written down**, in its own
+  back the same way. Define each type's text representation in its
   `Decode<Text>` impl, rather than in a helper per reader: `Channel` and `Color`
   had one apiece and now have none. `api::value_of` is the way back, and is a
   free function because there is no value to call it on yet. The integer-stored
@@ -245,7 +227,7 @@ and two of them have already cost a debugging session:
     (`ws::Handle::format`, the server's answer rather than the request), and says
     it only when it is not the default — a diagnostic left switched on is
     otherwise invisible.
-- **What survives is the reading, not the storage class.** JSON cannot tell
+- **Compare numeric meaning, not the decoded storage type.** JSON cannot tell
   `120` from `120.0`, so a real written whole reads back as an integer.
   `ValueExt::as_f64` widens an integer and `as_i64` truncates a real for exactly
   that reason; **never compare two `Value`s for equality** — musli-json picks
@@ -307,7 +289,7 @@ What reaches a channel is transient. Carries changes notify surfaces through
 their own client events, not the configuration-update events: reusing the latter
 made every graph flap rewrite the strip and its settings in the database.
 
-**A release is owed until the next accumulator accepts it.** All 2048 keys and
+**Retain pending note releases until the next accumulator accepts them.** All 2048 keys and
 16 sustain pedals exceed one event buffer, even before carried transport data
 takes space. Route and playback note trackers retain rejected releases in fixed
 bitmaps, and admit old offs before new strikes; a channel-wide panic would also
@@ -379,7 +361,7 @@ the user's decision on 2026-09-06: no strip exempts itself from this selection.
 Its removal drops old MIDI mappings and saved control surfaces as whole setups
 (versions 5 and 2), because their control definitions could name the removed
 operation. The dated migration deletes those old rows and obsolete strip keys;
-there is no compatibility spelling of the control.
+there is no legacy encoding of the control.
 
 Listening replaces only final device audio publication. Every normal output
 chain and capture runs once before substitution; separate preallocated scratch
@@ -404,7 +386,7 @@ level form one global setting; there is no compatibility path for retired modes.
 (`SharedState::update_state`) and client-side (`Global::update_state`), because
 the coalesced re-broadcast is attributed and dropped by whoever asked.
 
-### A plugin's parameters
+### Plugin parameters
 
 The picker restricts simple MIDI-preset bus chains to sound sources until the
 chosen gap follows an enabled synth or generator that feeds the chain. The
@@ -424,79 +406,66 @@ every stored key is parsed against. Without it `Plugin::from_state` panics on
 `descriptor parameter key must be valid` the moment a plugin of that kind is
 loaded — at runtime, on a real database, in `shared.rs`.
 
-**A parameter is what the audio thread is handed, not a question it answers.**
-Where two of them resolve to one number, the resolving is a function in the
-parameter's own module and every end calls it (`expander::ratio_of`): the shaper
-is configured with it, the browser plots the same curve with it, and the reading
-under the control is that number through `format_value`. Two of those agreeing
-and the third not is a picture of a processor that is not the one running.
+Resolve related parameters in the parameter's module and use that function in
+the DSP, browser plot, and displayed value. For example, `expander::ratio_of`
+configures the shaper, defines the plotted curve, and supplies
+`format_value`. Separate calculations can make the UI describe a processor
+that differs from the one actually running.
 
-**A switch beside a slider rather than the end of its travel.** An expander's
-infinite ratio is where it stops being one and is a gate — an answer somebody
-wants outright, not by aiming — and a travel that had to reach it would spend its
-useful half (1:1 to 6:1) in its first inch. So `ratio` keeps 1..20 and `gate` is
-a `.chip` in the ratio row's own cell (`plugins::Extra`), which takes the reading
-over (`∞:1`) and puts the slider out of play still holding the ratio that comes
-back. The same reading at the other end: a `range` at `-SILENCE_DB` is the depth
-`from_db` gives exactly zero at, so it reads `∞ dB` — the gate shuts rather than
-leaving a trickle, which `144.0 dB` does not say.
+Gate mode uses an infinite expansion ratio. Keep it as a separate `gate`
+`.chip` in the ratio row (`plugins::Extra`), while `ratio` retains its
+1..20 range. Mapping infinity onto the slider would compress the useful 1:1 to
+6:1 range into too little space. When gate mode is on, display `∞:1` and
+disable the slider without losing the ratio to restore when gate mode is off.
+A `range` of `-SILENCE_DB` maps to exactly zero through `from_db`, so
+display `∞ dB` rather than `144.0 dB`: it means complete attenuation.
 
-**A hold is a time and hysteresis is a level, so neither stands in for the
-other.** `hold` keeps a detector open for a fixed span after the level drops;
-a level parked *on* the threshold outlasts every span there is, and only a
-second, lower threshold gets it back off. So `hysteresis` is how far under
-`threshold` the level must fall before the detector lets go, resolved by
-`expander::threshold_of` the way the ratio is by `ratio_of`: the shaper picks a
-curve with it and the detector picks a threshold with it, and they are the same
-number because they are the same call. At zero it is one threshold both ways,
-which is the expander that had no such control. The shaper keeps `open` per
-channel — the state that makes this a Schmitt trigger rather than a wider
-threshold — and `Shaper::compute` keeps its stateless fast path for the case
-where there is neither a hold to run down nor a second threshold to fall past.
+`hold` keeps the detector open for a fixed time after the level drops.
+`hysteresis` sets a lower closing threshold to prevent repeated switching
+near the opening threshold; a hold timer alone cannot solve that problem.
+Resolve the closing threshold through `expander::threshold_of`, shared by
+the shaper and detector, just as they share `ratio_of`. Zero hysteresis uses
+one threshold in both directions. The shaper stores `open` per channel for
+the Schmitt-trigger behavior. `Shaper::compute` retains its stateless fast
+path when neither hold nor hysteresis requires state.
 
-**A key filter is on the detector, not on the signal.** `key_low_cut` and
-`key_high_cut` are what the detector listens through, so a gate on a vocal is
-opened by the vocal and not by the kick in the room with it; what comes out is
-untouched. Both park at the ends of an `hz` control's travel (`MIN_HZ`,
-`MAX_HZ`), where `KeyBand` designs no section at all and the detector costs what
-it did before the control existed. It is filtered per channel *before* the
-stereo fold, because the fold rectifies and a filter after it would be a filter
-on the envelope rather than on the signal that made it.
+`key_low_cut` and `key_high_cut` filter the detector input without changing
+the processed signal. For example, they can prevent low-frequency kick leakage
+from opening a vocal gate. At `MIN_HZ` and `MAX_HZ`, `KeyBand` creates
+no filter section, avoiding extra detector cost. Filter each channel before
+the stereo fold: the fold rectifies the signal, so filtering afterward would
+filter the envelope instead of the source audio.
 
-### Two plugins shift pitch, and one of them shifts frequency
+### Pitch shifting and frequency shifting
 
 `plugins/shift.rs` is the delay-line shifter and the period search that locks its
 window, and both the voice changer and the pitch shifter run on it. The shifter
 used to be a *voice* — `voice::PITCH`, with a `cents` control the editor showed
-and hid by which voice was picked, which is a second plugin wearing the first
-one's face. It is `PluginKind::Pitch` now, and the voice changer has neither.
+and hid by which voice was picked, which combined two distinct plugins under one interface. It is `PluginKind::Pitch` now, and the voice changer has neither.
 
-**An interval and a frequency shift are not the same operation.** `12-TET` and
-`Hertz` multiply every partial by one ratio, which is the delay line; they are
-one question asked two ways, an interval or a number of hertz against whatever
-is playing, and `pitch::ratio_of` / `ratio_from_hz` are where the two spellings
-become one number. `Frequency` *adds* the same hertz to every partial instead,
-which takes them off the harmonic series and is a different construction — a
-pair of all-pass chains standing a quarter cycle apart, mixed against a
-quadrature oscillator. Three modes over one output, so the editor offers
-whichever controls the mode reads, and crossing between the two *paths* dips
-while moving between the two spellings does not (`pitch::is_harmonic`).
+`12-TET` and `Hertz` both use the delay-line pitch shifter and multiply
+every partial by a single ratio. They specify that ratio differently;
+`pitch::ratio_of` and `ratio_from_hz` perform the conversion.
+`Frequency` adds a fixed frequency to every partial, which changes the
+harmonic relationships. It uses two all-pass chains in quadrature and a
+quadrature oscillator. The editor shows only controls used by the selected
+mode. Switching processing paths fades the wet signal down and back up;
+switching between the two harmonic modes does not (`pitch::is_harmonic`).
 
-**The search takes the shortest period, not the best-correlating one.** Every
-whole multiple of a period correlates about as well as the period itself, so
-which one wins is decided by noise — and the window is indifferent, since a
-multiple is still a whole number of periods. `Hertz` is not: locking an octave
-low reads the note an octave low and asks for twice the ratio. So `OCTAVE_MARGIN`
-takes the lowest lag scoring within a margin of the best, and the refinement
-reaches three decimated steps rather than one, because at the slow end the coarse
-search holds barely two periods and can sit that far short.
+Choose the shortest period whose correlation is within `OCTAVE_MARGIN` of
+the best score. Integer multiples of a period can correlate just as well,
+making the highest score sensitive to noise. A delay window can tolerate a
+multiple of the true period, but `Hertz` mode cannot: detecting an octave
+too low produces an incorrect pitch ratio. Refinement spans three decimated
+steps because the low-frequency coarse search contains barely two periods
+and can miss the optimum by that much.
 
-**The eight all-pass coefficients were found by search and are checked by
-measurement**, not by reading them. Where the two chains are not a quarter cycle
-apart the unwanted sideband survives, and a frequency shifter leaking its mirror
-image is a ring modulator. `the_analytic_pair_is_equal_and_square` and
-`the_two_chains_stand_ninety_degrees_apart` are what say the numbers are worth
-anything; a set recalled from somewhere and pasted in measured 13 degrees out.
+The eight all-pass coefficients were obtained by search and verified by
+measurement. Phase error between the chains leaks the unwanted sideband.
+`the_analytic_pair_is_equal_and_square` and
+`the_two_chains_stand_ninety_degrees_apart` check the response. A previously
+copied coefficient set was 13 degrees off; validate replacements numerically
+rather than relying on their source.
 
 **A plugin that swaps between two signal paths reads which path per sample.**
 Both of these dip the wet path to silence, adopt the other path and rise again,
@@ -536,8 +505,7 @@ chain runs through is `api::ChainPorts`, below. `shared::keyable` refuses a key
 from the strip the plugin runs on; `shared::tappable` refuses a tap into the port
 it runs on (a real feedback path).
 
-**A bus is reachable from an input port's chain and nowhere else, and the cycle
-is why.** The order is `read_inputs` → `mix_buses` → `merge_buses` →
+**Only input-port chains can send plugin taps to a bus, because of cycle order.** The order is `read_inputs` → `mix_buses` → `merge_buses` →
 `deliver_taps` → `write_outputs`. An input port's chain runs inside
 `read_inputs`, so its taps are rendered before any bus takes its sources and can
 reach one in the same cycle — which is why the bus half of the delivery is
@@ -561,18 +529,16 @@ a test that settles first.
 **Beware the name**: `api::PluginTap` of output `0` is also called a direct out
 in places, and it is the opposite of the direct out below.
 
-**An output nothing asks for is not rendered**, and its meter honestly reads
-silence — so a UI drawing a plugin's output meters *asks*
-(`api::SetPluginOutViewRequest` / `RemovePluginOutViewRequest`, the analyzer
-views' transient shape: keyed `(client, view)`, purged on disconnect, replayed
-to a fresh backend by `initialize`). `Processor::refresh_taps` folds watched
-plugins' outputs into the rendered set beside what the chains and taps already
-need, so the rendering costs exactly as long as a bar is on a screen. The main
-output is in that set: what the chain carries away is a *sum* now, so the block
-the plugin worked in place is no longer the main output's own reading. The
-frontend's one door is `components::PluginOutsWatch`.
+Plugin outputs render only when a chain, tap, or visible meter needs them.
+Otherwise their meters read silence. The frontend uses
+`components::PluginOutsWatch` with `api::SetPluginOutViewRequest` and
+`RemovePluginOutViewRequest`. Watches are keyed by `(client, view)`,
+removed on disconnect, and replayed by `initialize` after a backend restart.
+`Processor::refresh_taps` adds watched outputs to the rendered set.
+Include the main output: the chain may sum multiple outputs, so its in-place
+buffer is not necessarily the main output's meter source.
 
-**A port is a port, so both sides carry a meter** — `api::SampleTarget::PluginIn`
+**Plugin inputs and outputs both have meters** — `api::SampleTarget::PluginIn`
 beside `PluginOut`, a bank per side in `AtomicPluginMeters`, and the editor draws
 each through the same `Channel` every other port on the desk is drawn through.
 **The two sides are gated differently, and the reason is which readings already
@@ -608,36 +574,35 @@ words in both places).
 `ChainPorts::trim` cuts a stored mask back to what the plugin actually
 declares, so a mask kept against one kind cannot join a port of another.
 
-**A port taken off the chain is wired from the routing window instead.** Every
-input a plugin declares can be keyed off a strip (`api::PluginKey` — an input
-index and a `KeySource`; `port_plugin_keys` / `bus_plugin_keys`,
-`api::SetPluginKeyRequest`), and every output stands on the source axis with its
-taps.
+Plugin ports disconnected from the chain can be routed explicitly. Each input
+can use a strip as its key source (`api::PluginKey`, an input index and a
+`KeySource`; `port_plugin_keys` / `bus_plugin_keys`,
+`api::SetPluginKeyRequest`). Outputs appear on the routing matrix's source
+axis with their taps.
 
-**A press on a port opens the matrix aimed at it** (`RoutingFilter::effect_port`):
-the strip the plugin runs on pinned to the axis that port stands on — an output
-is a source, so the rows; an input is a destination, so the columns — with the
-plugin's ports opened out there and the other axis left whole, because that is
-where the thing to wire it to has to be. `Routing::showing_effects` reads the
-pinning: a window narrowed to one effect with neither axis pinned shows its
-ports on both, which is what the line menu's *only this effect* opens.
+`RoutingFilter::effect_port` opens the matrix with the plugin's host strip
+pinned on the relevant axis: rows for an output/source, columns for an
+input/destination. Expand the plugin's ports on that axis and leave the other
+axis available for choosing a connection. `Routing::showing_effects` uses
+the pinning state; filtering to an effect without pinning either axis shows
+its ports on both axes, as the line menu's *only this effect* action requires.
 
-The *source* of a key is made and broken on the matrix; the *tap point* on that
-source is a property of the key rather than a crossing, so it is chosen on the
-input's own row in the effect's window (`plugin-key-tap`), and only once there
-is a key to carry it. **Keying an input takes it off the chain in the same move**, and clearing
-the key puts it back: the chain wins wherever it is joined, so a key that
-changed nothing would be one decision asking for two presses. An input that is
-neither joined nor keyed reads silence (`Aux::silent`, `Blocks::silence`).
+Choose or remove a key's source in the routing matrix. Choose its tap point
+on the input row in the plugin editor (`plugin-key-tap`), available once the
+key exists. Assigning a key disconnects the input from the chain; clearing
+the key reconnects it. This must be one operation because the chain takes
+precedence when connected, so assigning a key alone would have no effect.
+An input with neither a chain connection nor a key reads silence
+(`Aux::silent`, `Blocks::silence`).
 
-### A plugin's own width, and the chain as a route
+### Plugin channel width and chain routing
 
-**A plugin is not the strip's width unless it says so.** `api::PluginWidth` is
-either `FOLLOW` — as wide as the strip it stands in, which is what a plugin
-dropped on a mono channel and on a stereo one should each do without being told
-— or a count it keeps wherever it is moved
-(`ConfigField::PluginWidth`, `api::SetPluginWidthRequest`, `fx-width` in the
-editor's routing section).
+`api::PluginWidth` is either `FOLLOW`, matching the host strip's width,
+or an explicit channel count retained when the plugin moves. Following the
+host gives the expected mono/stereo behavior without manual configuration.
+The setting uses `ConfigField::PluginWidth`,
+`api::SetPluginWidthRequest`, and `fx-width` in the editor's routing
+section.
 
 **So the chain is a route like any other, and carries a `ChannelMap`.** One per
 port per side, in `ChainPorts` beside the joined mask; unset is the natural fold
@@ -646,45 +611,39 @@ sides' maps are stored packed into one row each — `ConfigField::ChainInChannel
 / `ChainOutChannels`, one port per sixteen bits, `ChainPorts::channel_bits` —
 because a map per port is five rows on every plugin otherwise.
 
-**The plugin works a scratch of its own width**, not the strip's block, and
-`Chain::process` maps the strip into it and each joined output back out. The one
-exception is the `straight` case — same width, fed by the chain, main output
-alone, both maps unset — which is almost every plugin on almost every desk and
-is worth the branch: it is one block rather than two and a copy each way. The
-scratch is a field of the `Slot`, provisioned on the control plane, because the
-audio thread cannot allocate one.
+`Chain::process` maps the strip into a scratch buffer at the plugin's width
+and maps connected outputs back into the strip. The `straight` fast path
+processes in place when widths match, the chain feeds the plugin, only its
+main output is connected, and both maps are unset. This common case avoids a
+second buffer and copies in both directions. Each `Slot` owns its scratch
+buffer, provisioned on the control plane to avoid realtime allocation.
 
-**The chain stands on the routing matrix as an end of its own**: `End::Chain`,
-`Cell::Chain`, `api::RouteAddress::Chain`, drawn as an *In chain* line at the
-strip's width and opened out per channel like anything else. One line per host
-per axis rather than one per effect — it is the same chain every effect in the
-strip is standing in — and it is a source on one axis and a destination on the
-other, because a plugin input is fed by it and a plugin output feeds it.
-`Crossing::of` gives it the ports of the effects in *that* host and voids
-everything else: it is the strip's own signal where the effect sits, not
-somewhere to send anything.
+The routing matrix represents the chain with `End::Chain`, `Cell::Chain`,
+and `api::RouteAddress::Chain`. Its *In chain* row uses the strip's width
+and can expand into individual channels. There is one chain endpoint per host
+per axis, shared by all plugins on that host. It is a source for plugin inputs
+and a destination for plugin outputs. `Crossing::of` permits connections
+only to plugins on that host; the endpoint represents the local signal at each
+plugin's position, not a general routing destination.
 
-**Whether the chain runs through a port and which channels it crosses on are one
-fact.** A crossing pressed to nothing takes the port off the chain and one
-pressed back on puts it there (`set_plugin_chain_crossing`), the same move a tap
-makes when its map empties — so the switch on the port's row and the crossings on
-the matrix cannot disagree.
+`set_plugin_chain_crossing` updates both channel mapping and connection
+state. Clearing the last crossing disconnects the port; enabling a crossing
+reconnects it, just as an empty tap map disables that route. The port-row switch
+and matrix cells must reflect the same state.
 
-**The editor wires a port the way the matrix does, because it is the same
-press.** `plugins::chain_map` draws a little grid of the matrix's own
-`LinkToggle` under the port's row — channels down the side and across the top,
-`plus` for an offered crossing and the link glyph for a made one — rather than
-inventing a second vocabulary for the same decision. It is drawn only where
-there *is* a decision: a plugin as wide as the strip and wired the natural way
-has one crossing per channel and no choice in them, so the port keeps to its one
-row and `keys.rs` can still read that row as the port's name.
+`plugins::chain_map` renders a grid of the matrix's `LinkToggle` controls
+under a plugin port row. It uses the same channel layout, `plus` for an
+available crossing, and link glyph for a connected crossing. Show the grid
+only when mapping choices exist. A plugin at the strip's width with natural
+one-to-one wiring needs only its port row; `keys.rs` can still identify
+that row by the port name.
 
-**A plugin can be called something** (`ConfigField::Name`,
-`api::SetPluginNameRequest`, `plugin-name` in the editor). `Plugin::tag` is the
-name or the kind's short tag and is what a chain slot on the mixer strip wears;
-`Plugin::title` is the name or the kind's whole label and is what a window title
-and a confirmation say. Two compressors on one strip were the same three letters
-twice.
+Plugins support custom names through `ConfigField::Name`,
+`api::SetPluginNameRequest`, and `plugin-name` in the editor.
+`Plugin::tag` displays the custom name or the kind's short tag on the mixer
+strip. `Plugin::title` uses the custom name or full kind label in window
+titles and confirmations. This distinguishes multiple instances of the same
+plugin on one strip.
 
 ### Buses, direct outs, sessions
 
@@ -698,7 +657,7 @@ A bus is a *mix*: sources summed at the bus's width, one master strip (pre-chain
 → fader+balance → post-chain), then handed to each destination. Both sides carry
 a `ChannelMap`.
 
-**A direct out is that delivery with the bus taken out** (`port_output_links`,
+**A direct out routes between ports without a bus** (`port_output_links`,
 `shared::Port::outputs`, `api::PortOutputUpdatedEvent`,
 `SetPortOutputChannelsRequest`). Row per pairing, both ends cascading, empty map
 = unwired; no enabled flag, no removal request. It has **no fader** — the source
@@ -729,26 +688,24 @@ so a
 session removed between the press and the write must not take the arrangement
 with it.
 
-### What a database with nothing in it comes up with
+### Default mixer configuration
 
-`Db::load` seeds only when `ports`, `buses` *and* `dcas` are all empty, and what
-it writes is `Config::default_desk`: four **stereo** channels `Ch 1`–`Ch 4` (a
-desktop source is two channels — a browser, a player, a game — so a mono channel
-would fold what arrives, and narrowing one afterwards is a press where widening
-it is a thing you first have to know about), each in
-its own `CHANNEL_STYLES` colour, every one of them a **send into the `main` bus**
-(not a direct out — a direct out has no fader and no place in the mix), and that
-bus delivered to a stereo `main` **output port**. `Config::new` is the same thing
-with nothing arranged on it: the session and the bus alone.
+`Db::load` initializes defaults only when `ports`, `buses`, and
+`dcas` are all empty. `Config::default_desk` creates four stereo input
+channels, `Ch 1` through `Ch 4`, with `CHANNEL_STYLES` colors and
+sends into the `main` bus. The bus routes to a stereo `main` output port.
+Stereo defaults preserve common desktop sources without requiring the user
+to discover the width setting first. Sends provide faders and a visible place
+in the mix, unlike direct outs. `Config::new` creates only the session and
+bus, with no input/output arrangement.
 
-**A mixer with nothing in it cannot be learned from** — a send, a bus and an
-output are each something you would otherwise have to know the name of before you
-could make one.
+The default mixer demonstrates sends, buses, and outputs so a new user can
+understand the routing before learning how to create those entities.
 
-`Db::persist_initial` is the **only place a configuration is written whole**, so
-anything added to either constructor has to be stated there too; it is why that
-function writes bus links and direct outs at all. `Db::without_default_desk`
-takes the desk back off, which is the browser suite's (see **Browser tests**).
+`Db::persist_initial` is the only full-configuration persistence path.
+Update it whenever either constructor adds an entity or route, including bus
+links and direct outs. Browser fixtures use `Db::without_default_desk`
+to skip the default arrangement (see **Browser tests**).
 
 ## Recording tracks
 
@@ -761,7 +718,7 @@ both sides of the wire. The two rings are built to two widths
 (`api::Fold`, default `Fold::Refuse`); `Fold::Natural` folds on the disk side
 (`file::fold_block`). No resampler.
 
-**A lane says which kinds it takes off its tap** - `api::TrackCapture`, stored
+**A lane selects which signal types it captures from its tap** - `api::TrackCapture`, stored
 as `ConfigField::Capture` in `TRACK_ROW`: both, audio, or notes. The choice can
 only ever **narrow** what the point actually offers, and `TrackTarget::offers`
 is the one place that is decided, so the desk and a browser reach the same
@@ -785,23 +742,20 @@ other's restart. On the audio thread `Playback::sums` is the sample half and
 `Playback::sends` the note half: one readiness for the two would let the samples
 answer for the messages.
 
-**What the tap offers is decided per signal, not per lane.** The picker draws
+**Determine capture availability separately for audio and MIDI.** The picker draws
 all three answers and greys the ones the point cannot give, and **what is lit is
 what would be recorded now rather than what is stored** - a lane left at both on
 an audio channel reads audio, because saying "both" there would be the setting
 reading itself back rather than an answer.
 
-**Three ways a take comes into being, and only two of them are a history
-step.** Recording one and `tracks::import` place a take without remembering
-anything; `DrawTake` remembers `Undo::DropSnippet`, because a stretch dragged
-out on a lane is a gesture like every other edit to a take and has to come off
-with one press. The empty editor uses the same request with its first note:
-creating a take and writing that note must be one undo step, not two requests
-with a shell left behind if the second fails. All three go through
-`place_recording`, and in all three **the file goes down before any row names
-it**: a recording naming a `.lmid` that is not there reads as an empty take and
-refuses every edit, where a file nothing names is collected by the reaping
-pass.
+Recording and `tracks::import` place takes without adding undo entries.
+`DrawTake` records `Undo::DropSnippet`, since drawing a take is an
+editable gesture that should undo in one step. The empty editor uses the same
+request to create a take with its first note; separate requests could leave
+an empty take if the note write fails. All paths use `place_recording` and
+write the file before the database row. A row referencing a missing `.lmid`
+would create an empty, uneditable take, while an unreferenced file can be
+handled by the reaping pass.
 
 **Editing is non-destructive**: a move writes `at`, a cut leaves two rows over
 one file at different `offset`s, and a file is *set aside* once nothing names it
@@ -814,27 +768,22 @@ reaping pass may do with audio: move it to `<tracks>/removed/` and write a
 page (`SettingsTab::RetiredTakes`, `api::RemoveRetiredTake`/`RemoveRetiredTakes`)
 deletes for real, on a press.
 
-**A retired take says what set it aside, not why.** `RetiredReason` was an enum
-of one variant drawn as a column that always read the same sentence, which is
-`RetiredPass` written a second time in a weaker form; the *why* does not vary
-and is said once, in the hint above the list. Give it back a field only when
-there is a second answer the pass cannot express - a take replaced by a
-re-record, say - and not to satisfy a doc comment that promised a list.
+`RetiredPass` identifies which operation set a recording aside. The removed
+`RetiredReason` enum had one variant and duplicated that information in a
+column whose text never varied; the common explanation belongs above the list.
+Add another reason field only if a distinct case cannot be expressed by the
+pass, such as replacement by a new recording.
 
-**A set-aside take is named by the `removed/` list and by nothing else** - not
-by a reference count, not by the undo step that could restore it - so its
-lifetime is not a history depth. Every path that sets one aside puts it in the
-list, undo eviction included, and the two ways out are back onto a lane or off
-the disk on the person's say-so. The leak this closed is the general lesson:
-*who still names this recording?* was asked in three places and answered three
-different ways, and the worst of them was silent, because `History::recordings`
-read a snippet's **first part** and so the audio under a crossfade looked
-unreferenced. **One question wants one answer**; where the same question is
-asked twice, expect the two answers to have drifted.
-Undo eviction and history protection share `Undo::recordings`, including whole
-deleted lanes and every part of a deleted take. Deduplicate recordings before
-retiring them: several snippets can name one file. MIDI files are retired with
-the same metadata as audio, but do not own an audio peak file with the same stem.
+The `removed/` list controls retention of recordings set aside by any path,
+including undo eviction. Retain them until the user restores them to a lane or
+deletes them explicitly; their lifetime is not the undo-history depth.
+Use one implementation to enumerate recording references.
+`History::recordings` once checked only a snippet's first part, incorrectly
+treating crossfade material as unreferenced. Undo eviction and history
+protection now share `Undo::recordings`, including deleted lanes and all
+parts of deleted takes. Deduplicate recordings before retiring them because
+multiple snippets may reference one file. MIDI recordings use the same
+retirement metadata as audio but have no associated audio peak file.
 
 Takes were vanishing with nothing to read afterwards; **a new way to lose one
 must add a `RetiredPass`, never a `Storage::remove`.**
@@ -891,19 +840,15 @@ changes discard that partial cursor with the old read-ahead. This guarantees
 disk-ring progress without duplicates; it does not make an oversized frame
 sample-accurate or remove the realtime accumulator's own limits.
 
-**Every edit to a take goes out as that take's own event**
-(`ClientEvent::Snippet{Updated,Removed}`), and there is no other way to say one.
-Three things hang off it and none of them hangs off the lane's:
-`restate_arrangement` recomputes what the lane plays, the drain keys it
-`Key::Snippet` so the row is written, and `SnippetUpdatedEvent` is the only wire
-form carrying `at`, `offset`, `len` and `ord`. `TrackUpdatedEvent` carries no
-takes at all, so a restack announced as `TrackUpdated` — which is what
-`reorder_snippet` did until 2026-08-26 — reached no other browser, stored
-nothing, and left the disk side playing the stack it had already read ahead, for
-ever rather than for the read-ahead: `lane.played` still matched a hash nothing
-had recomputed. **A lane the take has *left* has to be restated by name**
-(`restate_lane`), since the funnel resolves a take's lane by looking it up and
-can only answer the one it is in now; `move_snippet` is where that is done.
+Publish take edits as `ClientEvent::Snippet{Updated,Removed}`.
+These events trigger `restate_arrangement`, persistence under
+`Key::Snippet`, and `SnippetUpdatedEvent` with `at`, `offset`,
+`len`, and `ord`. `TrackUpdatedEvent` carries no takes. Using it for
+`reorder_snippet` previously skipped persistence and browser updates and
+left read-ahead playback permanently stale because `lane.played` still
+matched the old arrangement hash. When a take moves between lanes,
+`move_snippet` must also call `restate_lane` for the old lane: resolving
+the take after the move finds only its new lane.
 
 **A take is one contiguous stretch of the transport**, so a seek ends it exactly
 as disarming does (`Recording::generation` against the transport's, in
@@ -949,7 +894,7 @@ names which of the two post-fader points the scratch stands for, and
 `post_serves` is the single comparison the block and ramp readers make
 (`source_block`, `source_ramp`), including when solo reads the actual tap.
 
-**A route hears a take played in at or before its own tap, and not after** —
+**A route receives playback injected at or before its source tap** —
 the same rule a post-fader *chain* follows. This is the shape of the one report
 that has looked like a routing fault: a take played into a strip at
 `PostFaderEffects` while a send off that strip reads `PostFader` leaves the bus
@@ -983,7 +928,7 @@ drops the block and says so** — `Producer::write` / `Consumer::read` answer
 IO** (`Store::play` copies out from under the lock first). All disk work goes
 through `blocking::spawn`.
 
-### Where a take actually goes
+### Recording storage
 
 `crates/livemix/src/storage.rs`. **Four operations and no more** — `open`,
 `create`, `list`, `remove` — with `read`/`write` provided on top of them, so
@@ -1023,19 +968,16 @@ than being quadratic, `to` stops a long take being sent whole. `Ask` in
 is not repeated. A take not on screen is not drawn (`percent_of` is unclamped and
 the timeline clips).
 
-**A summary and the take it is of drift apart in one direction, and three places
-guard it.** A reply describes the stretch that was asked for, and the take can be
-cut or pulled in under one already on the wire. So: only a take that *grew at its
-far end* is a continuation (`tracks::continues` — the head of a cut matches on
-every other count, and read as one it asked for a tail it already held, decided
-there was nothing to fetch, and never asked again); a reply is appended only
-where the audio it names actually ends (`Peaks::absorb` compares `origin` as well
-as the bucket index, because a re-cut take renumbers its buckets and an answer
-about elsewhere can land on the index that is free); and the drawing shows only
-the buckets the take plays (`waveform::drawn_buckets`). The last is not belt and
-braces: `per_column` is asked how many buckets there *are*, so extra ones are not
-merely clipped by the box — they decide the resolution the whole shape is drawn
-at, which is why cutting a take changed nothing on screen.
+A waveform response describes the requested range, but the take may have
+changed before it arrives. Three checks are required:
+- `tracks::continues` treats only growth at the end as a continuation.
+  A shortened take can otherwise appear to need no fetch and remain stale.
+- `Peaks::absorb` checks both `origin` and bucket index before appending.
+  A cut can renumber buckets, allowing an old response to match a free index
+  for the wrong audio.
+- `waveform::drawn_buckets` includes only buckets within the take's range.
+  Extra buckets change the resolution chosen by `per_column`; clipping
+  them visually is insufficient.
 
 While a take is being written its **finest level only** lives in shared state,
 published as appends (the in-progress bucket is never published, so nothing is
@@ -1044,14 +986,12 @@ replaced); coarse levels are folded on demand over complete groups
 is a sidecar file, written once; a missing or undecodable sidecar is rebuilt by
 reading the WAV.
 
-**An answer that carries no samples says whether it is one.**
-`SnippetPeaksResponse::answered` is false where the desk had nothing to read
-from - no tracks directory yet, no such take, a summary it could not open -
-because all of those otherwise come back as a bucket, an origin and no samples,
-which is exactly what a take that is genuinely silent over the stretch answers
-with. A lane absorbed the first as the second, drew flat, and never asked again.
-`Tracks::resolved` reads the field; the retry cap behind it is only a backstop
-for a take nothing can ever be read for.
+`SnippetPeaksResponse::answered` is false when no data source was available,
+such as a missing tracks directory, missing take, or unreadable summary.
+Without it, those cases are indistinguishable from a valid silent range:
+both return a bucket, origin, and no samples. Treating an unavailable response
+as silence prevented further requests. `Tracks::resolved` checks the flag;
+the retry cap handles takes whose waveform remains permanently unavailable.
 
 `api::SampleFormat` / `recordings.format` **describes** a file and is read-only —
 nothing sets it. `Float32` is `0` and the safe answer. Import is `POST
@@ -1065,20 +1005,16 @@ by `SampleFormat::scale`, the magnitude of the *negative* rail.
 `SharedState` mutators push `ClientEvent`s (`shared/client.rs`); the audio
 backend, each websocket and persistence all drain the same queue.
 
-**Every walk of the client set goes through `Inner::live_clients`, which gives
-the lock back before the handles it upgraded are dropped.** The slab holds
-`Weak`s and `client::Inner::drop` calls `remove_client`, which takes that same
-lock — so a walk that upgraded in place and let the handle go inside the lock was
-one drop away from a non-reentrant `parking_lot::Mutex` deadlocking on itself,
-holding `clients` forever. Every other thread that touched shared state then
-wedged behind it: **the whole control plane, and the web server with it, because
-`serve` is an arm of `Application::run`'s `select!` rather than a task of its
-own.** The audio thread reads lock-free mirrors, so the desk went on playing —
-which is what the report looks like from outside. It needs a race to happen at
-all (`upgrade` succeeds only while somebody else holds a strong reference), and
-the thing that supplied one was `livemixctl`: a browser holds its client for as
-long as the tab is open, where the tool connects, reads the burst and closes.
-`shared::tests::a_client_may_be_dropped_by_whoever_is_walking_it` is the guard.
+Iterate clients through `Inner::live_clients`, which releases the clients
+lock before dropping upgraded handles. The collection stores `Weak`
+references, and `client::Inner::drop` calls `remove_client`, which takes
+the same non-reentrant `parking_lot::Mutex`. Dropping the last strong
+reference under that lock can deadlock the control plane. The web server also
+stalls because `serve` runs in `Application::run`'s `select!`; audio
+can continue from lock-free state, making the failure appear limited to the
+UI. Short-lived `livemixctl` connections exposed the race more readily
+than persistent browser connections. The regression is
+`shared::tests::a_client_may_be_dropped_by_whoever_is_walking_it`.
 
 **Adding a field to a persisted entity means touching:** `api`, `config.rs`,
 `shared.rs`, `db.rs` (for ports/buses/DCAs just the `ConfigField` — see above;
@@ -1105,24 +1041,17 @@ that asked, and the re-sync is reported through the same `Reporting`, so the
 browser that moved the fader drops it. Without that, a drag fights the pointer.
 Two contributing channels collapse to `ChannelId::NONE`.
 
-**And that is why an answer the asker could not predict has to come back
-unattributed.** A browser drops any event stamped with its own channel, because
-it has already drawn what it asked for - so where one request makes the desk
-decide something *else*, reporting that as the asker's own doing sends it to
-every browser except the one that pressed the button. The virtual instrument is
-where this was found, 2026-09-06: pressing the switch published a graph node and
-a port, attributed to the presser, so the browser that asked got no keys, nothing
-in the device picker, and a switch that did not move - while every other browser
-saw it correctly. Six of seven browser keyboard tests failed on it, and only
-because the guard drives its request through a channel; every other test here
-asks as nobody, which is exactly why nothing had caught it.
+Clients discard events attributed to their own channel because they have
+already applied the requested change locally. Any additional server-derived
+change must therefore be unattributed. Enabling the virtual instrument once
+attributed its new graph node and port to the requesting client, so that client
+never displayed them even though other browsers did. Test such requests with a
+real client channel; unattributed test requests cannot expose the bug.
 
-`SharedState::as_desk` is the way to say it: the same state reporting as the desk
-rather than as whoever asked. **Reach for it whenever a request makes the desk
-mint, publish or retire something the caller did not name** - a browser presses a
-switch and expects a switch to move, and does not draw a node into its own
-patchbay to meet the answer.
-`a_browser_that_asks_for_the_device_is_told_about_it` is the guard.
+Use `SharedState::as_desk` when a request creates, publishes, or removes an
+entity the caller did not identify or construct locally. It reports the change
+as server-generated, allowing the requesting browser to receive it.
+`a_browser_that_asks_for_the_device_is_told_about_it` covers this behavior.
 
 ## Audio backend
 
@@ -1168,15 +1097,14 @@ installed daemon — check `pw-cli info 0` when a difference could matter.
   the removal never reaches — it keeps a link the server no longer has, offers it
   for editing, and every edit lands on a mutator that finds nothing and reports
   nothing.
-- **A link livemix made is livemix's to keep.** `pw-link -d`, a patchbay, and
+- **Recreate managed links when they disappear while their rule remains active.** `pw-link -d`, a patchbay, and
   the server tearing one down because an endpoint blinked are one event
   (`StreamEvent::GraphLinkRemoved`), and none of them says the *rule* — or the
   device switch — has changed. `Bridge::note_graph_link_removed` forgets the
   handle and marks the reconciler dirty; the next pass finds the slot empty and
   asks again. It has to look in **two** places: a rule's links live in
   `graph.created`/`by_object`, a device's internal wiring in `Device::links`.
-- **A link the daemon *refused* is a link that never was**, and nothing else says
-  so: a removal reaches the bridge through the registry losing a global, and a
+- **Handle link-creation failures explicitly.** a removal reaches the bridge through the registry losing a global, and a
   link that never bound has none to lose. The slot stayed occupied, every later
   pass saw a link it believed it had made, and the rule stayed unapplied for the
   life of the process — restarts included, since the belief is rebuilt the same
@@ -1188,8 +1116,7 @@ installed daemon — check `pw-cli info 0` when a difference could matter.
   `api::ReapplyGraphLinkRequest` — the button beside each rule, and the same
   tear-down without the removal. Deleting the rule and writing it out again was
   the only gesture that cleared `created`.
-- **A link somebody else made is a third answer, and livemix adopts it rather
-  than ignoring it.** Three words, and they are three things: a **graph link**
+- **Discover and support adoption of links created by other clients.** Three words, and they are three things: a **graph link**
   is a *rule*; a link livemix made for one is its own, held by handle
   (`GraphLinkObjectId`) and known by global through `Stream::is_own_graph_link`;
   a **foreign link** (`api::ForeignLink`) is a real PipeWire link onto a livemix
@@ -1222,13 +1149,13 @@ installed daemon — check `pw-cli info 0` when a difference could matter.
     which a link livemix never created has none of. Nothing is forgotten on the
     way out: what says the link is gone is the registry saying so, and a refusal
     (no permission over that global) arrives as nothing at all.
-- **Not there and not yet are different answers** (`Endpoint::Absent` /
+- **Distinguish absent endpoints from pending endpoints** (`Endpoint::Absent` /
   `Pending`, from `Bridge::strip_endpoint`). A channel a rule names that the port
   no longer has is settled and its links come down; an id the registry has not
   handed over is no answer at all and the links stand. Read as one `None`, a rule
   reconciled a moment too early took its own links down and — the pass having
   just cleared `dirty` — never put them back. Anything pending re-dirties.
-- **A silence that dropped nothing is not an xrun**, on either side. The way out
+- **Do not classify expected startup silence as an xrun.** The way out
   has always said so (`Acquire::Unnegotiated` → `output_inactive`); the way in
   now does too (`Delivery::Inactive` → `input_inactive`). A mix is listed from
   the moment `port_set_io` maps its IO area — before `use_buffers` has given it
@@ -1250,8 +1177,7 @@ installed daemon — check `pw-cli info 0` when a difference could matter.
     only have moved it. `output_inactive` *is* counted, and the asymmetry is
     real: a silent output leaves its peers re-reading the block they have, which
     is audible; a silent input leaves silence, which is what the source gave.
-- **An empty sequence is not a small publish, and publishing one wedged the
-  output pool.** A MIDI port's ordinary state is that nobody has pressed
+- **Do not publish empty MIDI sequences; they can exhaust the output buffer pool.** A MIDI port's ordinary state is that nobody has pressed
   anything, and `write_outputs` used to publish a zero-control
   `SPA_TYPE_Sequence` anyway, once per cycle, forever. PipeWire's **control**
   mixer — which is what an `application/control` input port gets, where audio
@@ -1294,7 +1220,7 @@ installed daemon — check `pw-cli info 0` when a difference could matter.
   `Stream::force_graph_quantum` writes `clock.force-quantum`. Enforcement is
   driven by `StreamEvent::GraphSettingsChanged`, not a timer.
 
-### Ports that are their own nodes
+### Separate PipeWire device nodes
 
 A port can stand in the graph as a node of its own (`api::ConfigField::Device`).
 A **media class is carried by a node**, so a channel the desktop can pick has to
@@ -1419,8 +1345,7 @@ be one: a livemix *input* publishes `Audio/Sink`, an *output* `Audio/Source`
 - A keyed config value the graph reads is translated into a port update at the
   head of `update_from_client`'s drain — `Device`, `Name` and `Channel` only.
 
-**Advertising `EnumPortConfig` is a promise, and the answer it wants is new
-ports.** WirePlumber configures every `Audio/Sink`/`Audio/Source`
+**Advertising `EnumPortConfig` requires implementing port reconfiguration.** WirePlumber configures every `Audio/Sink`/`Audio/Source`
 (`item.node.type = device`, which no property opts out of): it reads
 `EnumFormat`, suspends the node, writes `PortConfig` — and then *waits*, and what
 it waits for is the node's **ports changing**, not a param being restated
@@ -1472,9 +1397,9 @@ say it moved: `Parameters::set` toggles `SPA_PARAM_INFO_SERIAL`;
 `Parameters::accept` (the server's own `SetParam`) deliberately does not.
 Following the fader is a poll (`Bridge::sync_device_props`), not an event.
 
-### A MIDI device is not a node
+### MIDI device and node identity
 
-**What the graph offers is a port**, and only sometimes a node. PipeWire's ALSA
+**Identify MIDI devices by ports rather than assuming one device per node.** PipeWire's ALSA
 sequencer bridge publishes **one** node called `Midi-Bridge` and hangs every MIDI
 device on the machine off it as port pairs — a keyboard, the MIDI socket on an
 interface, the kernel's own through-port — told apart by `port.group` (one value
@@ -1495,7 +1420,7 @@ finds its controls, and the same one written on the output finds its feedbacks.
 port pair per sequencer client — `client_14` for the kernel's through-port and
 `client_24` for an interface's MIDI socket — with `port.group` holding that
 client number, one `port.alias` shared by both directions, and `object.path` of
-`alsa:seq:default:client_NN:{playback,capture}_0`, which spells the transient
+`alsa:seq:default:client_NN:{playback,capture}_0`, which contains the transient
 number again and so is no better an identity. No node on the machine carried
 `node.group` or `driver.group` apart from the daemon's own dummy and freewheel
 drivers.
@@ -1516,7 +1441,7 @@ Related: **what reaches the browser's graph model at all** is `is_signal`, not
 as "is it audio", every keyboard was filtered out of the one window that exists
 to find them in, so a MIDI channel could be made and never wired.
 
-### What a backend can be asked for, and what the page calls it
+### Backend configuration and UI terminology
 
 `api::BackendCapabilities`, answered per `AudioBackendKind` and **about the stack
 rather than the machine** — whether PipeWire shares its quantum is true before
@@ -1558,7 +1483,7 @@ a machine will actually run is **warned about and never corrected**
 backend that will not start keeps its stored name — a setting made on one desk
 has to survive being read on another.
 
-**Apply carries the size and the rate together** (`ForceQuantumRequest`, one
+**Apply buffer size and sample rate in one request** (`ForceQuantumRequest`, one
 `ClientEvent::ForceQuantum`): each metadata write re-drives every driver in the
 graph, so sending them apart is two re-drives for one press with a moment in
 between where half of what was asked for is in force. `enforce` covers both. On
@@ -1566,7 +1491,7 @@ WASAPI the rate is `MATCH_FORMAT` — it moves the shared-mode *engine*, so ther
 is no resampler at all — and is refused outright while another application holds
 the engine, which is an ordinary answer and reported as one.
 
-### What a WASAPI stream asks for
+### WASAPI stream negotiation
 
 `audio/platform/windows/stream.rs`. **Shared mode is not a latency floor, it is a
 default nobody chose.** The engine's own period is 10 ms and a stream that says
@@ -1603,7 +1528,7 @@ application's answer, with the period it is actually running at from
 `GetCurrentSharedModeEnginePeriod` — because otherwise it reads in the log as a
 device refusing a period it takes perfectly well.
 
-**A desk runs one cycle and its endpoints have periods of their own.** The cycle
+**The mixer cycle size and endpoint periods are independent.** The cycle
 is a *setting*; every endpoint resolves its own period against its own `Periods
 { default, fundamental, min, max }`, and nothing makes any of them agree. So a
 FIFO is filled in lumps of one and drained in lumps of the other, and its fill
@@ -1635,7 +1560,7 @@ is not like the other two:
   fault was a deck set smaller than its playback device. `RENDER_LEAD` cycles or
   one whole packet plus a block, whichever is larger.
 
-**The clock endpoint is not exempt from any of this**, and was until `074a75b`
+**The clock endpoint follows the same buffering rules**, and was until `074a75b`
 made the block size a setting rather than that device's answer. Anything reading
 `Output::packet` as "the cycle, here" is reading a coupling that is gone.
 
@@ -1648,14 +1573,14 @@ its own floor. Note that `Auto` on this backend is **not** "leave the device
 alone": it is `LOW_LATENCY_MS`, and the settings page says so
 (`clock-auto-hint-device`).
 
-## The audio thread, realtime, shutdown
+## Realtime scheduling and shutdown
 
-**The backend owns a thread, not a task** — `Application::run` spawns it with
+**The audio backend runs on a dedicated thread** — `Application::run` spawns it with
 `thread::Builder::new().name(AUDIO_THREAD)` and hears back over two `oneshot`s.
 A blocking task is a borrowed thread, which is not something to hand a scheduling
 policy to.
 
-**A daemon going away is not livemix going away.** A PipeWire restart ends the
+**Restart the audio backend after a PipeWire disconnect.** A PipeWire restart ends the
 connection the backend is built on and the thread comes back with an error; the
 desk is still here, so another thread is started (`start_audio`, `AudioRestart`)
 on a doubling backoff — 250ms to 8s, eight attempts, and then livemix stops
@@ -1669,7 +1594,7 @@ look identical from the control plane. A new thread is a new tid, so
 of the graph went with the connection that could see it — and the pass that
 publishes it diffs against a snapshot the new backend has not got.
 
-**Resolving the setting is the control plane's; doing it may not be.** The thread
+**Resolve scheduling policy on the control plane and apply it on the appropriate thread.** The thread
 reports a `realtime::Thread` (its tid); `sync_realtime` in `application.rs`
 resolves `GraphConfig::realtime` against the launch default — only it knows how
 the process was started, which is what an unset value defers to — and publishes
@@ -1682,8 +1607,7 @@ answers `Granted`/`Denied`. `--no-realtime` is the launch default;
 `GraphConfig::realtime` is an `Option<bool>` overruling it, reported as
 `realtime_wanted` / `realtime` / `realtime_supported`.
 
-**Where `realtime::SELF_MANAGED`, `sync_realtime` publishes the question and
-stops.** On Windows the answer for an audio thread is MMCSS (`realtime::ProAudio`,
+**With `realtime::SELF_MANAGED`, `sync_realtime` only publishes the requested policy.** On Windows the answer for an audio thread is MMCSS (`realtime::ProAudio`,
 the `Pro Audio` task at `AVRT_PRIORITY_CRITICAL`), which registers whoever *calls*
 it and reverts on whoever holds the handle — so neither half can be done to a
 thread from elsewhere, and `SetThreadPriority` on a thread MMCSS is managing
@@ -1703,44 +1627,39 @@ returns so `block_on` hands the thread back; (3) `main` calls
 through `blocking::spawn(name, …)`** — a raw one is invisible and hangs the exit
 silently. `open-browser` is the usual suspect.
 
-## How a control address is spelled
+## Control address syntax
 
-`api::ControlAddress` has one text form, and it is the one thing that survives
-into stored mappings, stored surface cells, `data-control` in the DOM, and a
-person's clipboard. **Every word of it is spelled out**, since 2026-08-31:
+`api::ControlAddress` has one text format, used in stored mappings, saved surface cells,
+`data-control` attributes and clipboard text. Use these prefixes and targets:
 
-| what | spelled |
-|---|---|
-| an input / output port | `in:` / `out:` |
-| a bus, a DCA, a send | `bus:` / `dca:` / `send:{bus}:{port}` |
-| a track, the desk itself, a crossing | `track:` / `global/` / `route/` |
-| an effect's parameter / switch | `fx:{host}:{plugin}/` / `fxs:{host}:{plugin}/` |
-| a chain host, inside those | `port:` / `bus:` |
-| the target after the `/` | `gain`, `mute`, `solo`, `trim`, `balance`, `polarity:{channel}`, `analyze`, `tap`, `monitor`, `record` |
+| Entity | Syntax |
+| --- | --- |
+| Input or output port | `in:` / `out:` |
+| Bus, DCA or send | `bus:` / `dca:` / `send:{bus}:{port}` |
+| Track, global controls or crossing | `track:` / `global/` / `route/` |
+| Effect parameter or switch | `fx:{host}:{plugin}/` / `fxs:{host}:{plugin}/` |
+| Chain host within an effect address | `port:` / `bus:` |
+| Target after the `/` | `gain`, `mute`, `solo`, `trim`, `balance`, `polarity:{channel}`, `analyze`, `tap`, `monitor`, `record` |
 
-It was abbreviated (`pi:`, `po:`, `b:`, `d:`, `s:`, `t:`, `g/`, `r/`, `pol:`,
-`bal`, `safe`) and the change was a **hard break**, chosen with the cost stated:
-nothing reads the old spellings, so a mapping or surface written by an older
-build no longer resolves. `control::tests::an_address_is_spelled_in_words` holds
-the vocabulary and also asserts the old forms *fail*, so the break stays a break.
+The 2026-08-31 change deliberately removed the abbreviated forms
+(`pi:`, `po:`, `b:`, `d:`, `s:`, `t:`, `g/`, `r/`, `pol:`,
+`bal`, `safe`). Older mappings and surfaces using them no longer resolve.
+`control::tests::an_address_is_spelled_in_words` checks both the supported
+syntax and rejection of the old forms.
 
-**Two things spell a strip, and they must agree.** `ControlStrip`'s `Display`
-is one; `mix_view::StripKey::to_token` is the other, and its own doc says the
-spelling is shared deliberately -- "a second spelling of a port id in a stored
-payload is a second thing to keep in step with the tables". Nothing checked
-that, and they silently disagreed the moment `api` was renamed, putting two
-spellings of one port into one stored payload.
+Keep `ControlStrip`'s `Display` implementation and
+`mix_view::StripKey::to_token` consistent. They encode the same strip identity
+in stored payloads. They previously diverged after an API rename;
 `mix_view::tests::a_strip_token_is_spelled_as_an_address_spells_it` now derives
-the expected word from `ControlAddress` rather than hardcoding it.
+its expected text from `ControlAddress` instead of duplicating a constant.
 
-**An identifier prints as base64, not decimal.** `in:AAAAAAAAAAc/gain` is port
-7. `FromStr` accepts decimal too, which is why hand-written test fixtures work,
-but anything *matching* on a printed address has to expect base64 — a
-completing field that filtered on the printed form alone would complete for
-nobody who did not already have the address on their clipboard, which is why
-`components::address_field` matches the control's **name** as well.
+Identifiers display as base64: `in:AAAAAAAAAAc/gain` refers to port 7.
+`FromStr` also accepts decimal, which supports hand-written fixtures.
+Code matching displayed addresses must account for base64.
+`components::address_field` also matches control names so users can find
+controls without knowing their encoded address.
 
-## Changing something from the browser
+## Client-side state updates
 
 **The server never reports a change back to the client that made it.** Reports
 are stamped with the causing channel and `Msg::StateUpdate` drops its own. This
@@ -1773,7 +1692,7 @@ per-entity.
   gap must be resolved against the run — which is why an add inserts rather than
   appends.
 
-### The same mistake one layer down
+### Component change detection
 
 **Never hand-write a list of the props worth redrawing for** in `changed()` — a
 prop added later is simply absent from it. `Strip` uses a `Look`: everything it
@@ -1788,332 +1707,239 @@ the change against itself first.
 every surface is built from.
 
 The one rule worth carrying everywhere: **the server never reports a change back
-to the client that made it** — see *Changing something from the browser* above.
+to the client that made it** — see *Client-side state updates* above.
 
-### Keep to the widget and form language already here
+### Reuse existing widgets and form components
 
-**Before adding a widget, look for the one that already does it.** The desk has
-a small vocabulary on purpose and a second spelling of an existing control is a
-cost paid by everyone who reads the page afterwards.
+Reuse existing widgets before adding new ones. Shared controls make interaction
+consistent and avoid duplicate implementations.
 
-**A bus answers the two questions a port answers.** An audio `Kind`, which may
-be `None`, and a `MidiEnabled` beside it; neither forces the other, and either
-may be absent. A bus set up to carry nothing is allowed and greys - refusing it
-would only mean making a bus nobody wanted on the way to the one they did.
-Where a rule used to test what a bus "was made as", express it as what each end
-is configured to carry: audio channels, plus one endpoint where messages are
-enabled.
+Buses and ports independently configure audio `Kind` (including `None`)
+and `MidiEnabled`. A channel with both disabled is valid. Use
+`Carries::configured` for control availability and meter bands; use the
+backend's published `carries` for actual signal activity. Disable individual
+controls that do not apply rather than removing them. Omit unavailable meter
+bands. DCAs remain configurable.
 
-**A strip greys only where its channel is set up to carry nothing.** Not on what
-routing delivers - configuring a channel is what you do before the route exists.
-`Carries::configured` is the surface's reading; the `carries` the desk publishes
-is the mixer's. The greying stays per control and is drawn rather than taken
-away, a meter band is the one thing simply not drawn, and a DCA never greys at
-all.
+The user retained the 11.52px chain-map and section labels as legible
+(2026-09-07). Do not propose enlarging them again as a defect.
 
-**The 11.52px chain-map and section labels stay.** Settled by the user
-2026-09-07; they were read as legible and this is not a defect. **Do not
-re-file them.**
+`NumberSelect` displays help only with `headed=true`; its default is false.
+Pass `headed` when supplying help that must be visible. The virtual
+keyboard's velocity hint was previously hidden because this prop was missing.
 
-**A `NumberSelect` shows its help only when it is `headed`.** The prop defaults
-to false, so a `help` passed to one without it is never displayed anywhere - the
-keyboard's velocity hint was unreachable for exactly that reason until the
-channel picker beside it was added on 2026-09-07. Pass `headed` whenever the
-picker carries help worth reading.
+Do not label a MIDI-channel picker `Ch`, which already identifies mixer
+channels such as `Ch 1`. The keyboard uses a number on the picker and a
+full description in its menu. Keep short channel labels M, L, and R unchanged
+across languages; the full names remain localized (user decision, 2026-09-07).
 
-**Do not label a picker's face `Ch`.** It already means a mixer channel here -
-the default ports are `Ch 1` to `Ch 4` - so a MIDI channel spelled that way
-reads as the wrong thing. The keyboard's channel picker shows a bare number and
-says which channel it is in the menu that opens.
+Use compact entity tables for editable lists, with consistent row actions and
+visible drag handles. Reuse the applicable styles rather than inventing a grip
+class. `.tracks-grip` and `.tracks-head-grip` are defined in
+`_tracks.scss`; the removed `.plugin-grip` had no styling. Controller
+handles use the same row-action sizing, padding, and hover treatment as their
+neighboring controls. Put explanations in `<Help>` or `<Note>` details
+instead of inserting long paragraphs among controls.
 
-**The short channel labels M, L and R are the same in every language.** Settled
-by the user 2026-09-07. They are near enough a standard on a mixing desk, and a
-translated letter would neither fit the space nor match the hardware beside it.
-The full words stay localized. **Do not re-file translating them.**
+### Menu rows with `ui::MenuItem`
 
-Two rules that keep coming up because both have been broken more than once:
+Build menu rows through `ui::MenuItem`, which renders `<menu-item>`.
+Unlike a native button, this custom element requires explicit focus, keyboard,
+disabled-state, and interaction behavior. The component supplies:
 
-- **A list that manages something is a tight table, not a run of form rows.**
-  `.data-table.actionable` in `_data_table.scss`, coloured interaction buttons,
-  and a marked grip where a row can be dragged. Look for the existing class
-  before writing a new one. **Take the grip from `_tracks.scss`**
-  (`.tracks-grip`, `.tracks-head-grip`). This rule used to name `.plugin-grip`,
-  which styled nothing and is gone: a controller's handle takes the row-action
-  rule its neighbours already use, which carries the icon height along with the
-  padding and the hover.
-- **Long prose does not belong on the page.** A label is a few words and the
-  explanation hangs off a `<Help>` beside it, or off a `<Note>`'s detail. A
-  paragraph standing where rows go is read once and then in the way for ever.
+- `tabindex="0"` for focus and `ContextMenu::walk` navigation.
+- Enter and space activation through `onkeydown`.
+- A `disabled` class and removal of `onclick` when disabled.
+- The `menu-item` interaction styles.
 
-### A menu row is `ui::MenuItem`, and it is not a button
+`ContextMenu::walk` selects
+`button:not([disabled]), [tabindex]:not(.disabled)`. Preserve that contract;
+a `[disabled]` attribute alone does not disable a custom element.
+Use `strip::MenuRow` for strip-menu rows with an icon, label, and test ID.
+`select::choices` also uses `MenuItem`.
 
-A row in a menu renders as `<menu-item>`, an element of the page's own
-vocabulary, so its text sizes against the menu rather than fixing itself. Always
-build one through `ui::MenuItem`; never hand-roll the element. A `<button>` was
-carrying four things for free that a plain element does not, and the component is
-where they now live:
+### Form toggles and routing toggles
 
-- `tabindex="0"`, so the row is a focus stop and `ContextMenu::walk` has
-  something to move between. `walk`'s selector is
-  `button:not([disabled]), [tabindex]:not(.disabled)` — a row that stops being
-  focusable, or a disabled state spelled as an attribute rather than the class,
-  silently kills arrow-key navigation and no test would notice.
-- An `onkeydown` that clicks the row on Enter or space.
-- `disabled` as a **class**, which also drops `onclick`. The `[disabled]`
-  attribute does nothing on a custom element, so do not reach for it.
-- The press treatment, via `menu-item`'s own rule.
+`components::Toggle` renders `<toggle>` for form controls.
+`ui::pressable` provides shared activation behavior.
 
-`strip::MenuRow` is a builder over the same component for the strip's menu, and
-is still the thing to copy for a row with an icon, a label and a test id. A
-select's answers are rows too — `select::choices` renders `MenuItem`, because a
-`<menu>` is where they stand.
+- Include `@include center`: custom elements do not center their children
+  like native buttons.
+- `LinkToggle` renders the routing matrix's `div.link-toggle` connection
+  cell. It is a different control; its CSS class is also used by e2e selectors.
+- Toolbar actions that open or clear a view may use `<toggle>` without
+  `pressed`. Reserve `pressed` for controls with an actual on/off state.
+  Examples include `logs-folder`, `midi-monitor-all`, and
+  `midi-monitor-clear`.
+- Use `InlineToggle` and `<inline-toggle>` outside forms, including
+  matrix corners and window titlebars. It shares `press`/`said` behavior
+  without inheriting form styles such as minimum height. Do not reproduce it
+  by undoing `<toggle>` styles property by property. `ControllerName`
+  is one example, using `toggle.controller-name-press`.
 
-### A form toggle is `<toggle>`, and `Toggle` is not `LinkToggle`
+### Spacing and padding
 
-The press in a form that says whether something is on is a `<toggle>` element
-built by `components::Toggle`, which carries the same four button behaviours
-`MenuItem` does (`ui::pressable` holds the two both need). Two things to know:
+Use parent `gap` from the `$padding-*` scale for spacing between siblings,
+not padding or margin on individual children. The scale starts at
+`$padding-xxs` (1px).
 
-- **The element needs `@include center`.** A `<button>` centred its own children;
-  an element of ours does not, and a toggle holding a glyph and a word will lay
-  them out inline and touching without it.
-- **`LinkToggle` is the routing matrix's connection cell**, a `div.link-toggle`,
-  and has nothing to do with `<toggle>`. It was called `Toggle` until the form
-  one needed the name. Its class is pinned by around ten e2e selectors in
-  `routing.rs`; the Rust name is not.
-- **The bar idiom is a `<toggle>` whose press opens or clears, and never
-  carries `pressed`.** `logs-folder` (`Logs::folder`) and
-  `midi-monitor-all`/`midi-monitor-clear` (in `MidiMonitor::view`'s bar) are
-  this shape. A press that changes what the window shows is not automatically
-  a state-carrying one - only a press that can itself be *on* takes `pressed`.
-- **`InlineToggle` is `<toggle>`'s sibling for a press standing outside a
-  form** - matrix corners, window titlebars, a name that is sometimes pressed
-  (`ControllerName`, undone with `toggle.controller-name-press` rather than a
-  class on `<toggle>` itself). It shares `press`/`said` from `ui::pressable`
-  on an element the form skin never claims, since undoing that skin
-  (`min-height` especially) property by property does not fully undo it.
-  `<inline-toggle>`, not a modifier on `<toggle>`.
+Use one padding value for equal insets or two for block/inline insets.
+Text boxes commonly use `$padding-xs $padding-sm` because equal insets can
+look too narrow at the sides. Do not use three- or four-value shorthand; name
+intentional asymmetry with properties such as `padding-block` and
+`padding-inline-start`.
 
-### Space between things is `gap`; padding is the element's own inset
+Fixed-height controls (`toggle`, `.btn`, `block`, `.input-text`)
+use `control-height` and `padding: 0 $padding-lg`. Additional vertical
+padding can break that sizing.
 
-- **Never space siblings with padding or margin on the siblings.** The parent
-  says `gap`, from `$padding-*`. A `gap` off the scale is a bug: the scale
-  starts at `$padding-xxs` (1px) precisely so a hairline row separation has a
-  name.
-- **Padding is one value, or two.** One when the inset is the same all round;
-  two when a box holds text, because a line of text is optically taller than
-  its glyphs and equal insets read as pinched at the sides — `$padding-xs
-  $padding-sm` is the house idiom for that. **Three and four values are always
-  wrong**; if two sides genuinely differ, say which with `padding-block` and
-  `padding-inline-start`, so the asymmetry is a statement rather than a
-  position in a list.
-- **A fixed-height control has no vertical padding to give.** `toggle`, `.btn`,
-  `block` and `.input-text` take their height from `control-height`, so they
-  are `padding: 0 $padding-lg` and uniform padding on them is not merely
-  undesirable, it does nothing or breaks the height.
-- **Some padding is alignment, not rhythm.** `help-body`'s `padding-right`
-  reserves the scrollbar; `.rules-marker`'s inset matches a bordered field
-  beside it; `.matrix`'s `padding-inline-start` reserves a column. These are
-  structural and single-axis on purpose. Leave them, and say why on the rule.
+Keep structural padding where it reserves space or aligns elements:
+`help-body` reserves its scrollbar, `.rules-marker` aligns with a bordered
+field, and `.matrix` reserves a column. Document those non-obvious cases.
 
-### A context menu belongs to something, and says so
+### Context-menu ownership and labels
 
-- **The icon is the thing, never an ellipsis.** Three dots say only that a menu
-  exists. A strip's menu wears `StripTarget::icon`, a routing line's wears
-  `End::icon`. Add an `icon()` to whatever the menu hangs off rather than
-  reaching for `ellipsis-horizontal`.
-- **A menu that belongs to one thing opens on that thing.** A strip has no menu
-  button: right-clicking its name band opens it, and the band keeps
-  `data-test="strip-menu"` so selectors still resolve. Browser tests reach these
-  with `TestDriver::context_press_nth`, which `strip_menu` uses.
-- **A section heading is not repeated inside what it opens.** `Select` takes
-  `headed`; pass `headed=false` where a `menu-label` above the button has
-  already said what the menu is, and put the `<Help>` on the heading.
-- **Group openers by the window they open, not by subject.** The strip menu's
-  rows once ran unheaded, and "Route in" and what is now *Feeds* both read as
-  *what feeds this*. Wiring goes to the matrix, Mixers opens a desk, and the
-  rows say *links* where they mean the matrix.
+Use the subject's icon, such as `StripTarget::icon` or `End::icon`, rather
+than an ellipsis as the menu's identifying icon. Add an `icon()` method to
+the subject when needed.
 
-### `ContextMenu` reveals itself on a props change, and nothing else
+Open an entity's context menu on that entity. Strip menus open by right-clicking
+the name band, which retains `data-test="strip-menu"`. Browser tests use
+`TestDriver::context_press_nth` through `strip_menu`.
 
-`ContextMenu::rendered()` measures its anchor and takes the popover from
-`visibility: hidden` to visible, and Yew calls `rendered()` again only when the
-component's props compare unequal to the last render. **The first measurement of
-a freshly mounted popover can legitimately come back `None`** - the anchor's own
-ref is not linked into the DOM yet - and nothing in `ContextMenu` schedules a
-retry. What retries is the parent handing it different-looking props next
-render, which a plain `Callback::from` supplies for free by being rebuilt every
-time.
+Do not repeat a section heading inside the menu it opens. Use
+`headed=false` when a `menu-label` already supplies the heading, and put
+`<Help>` beside that heading.
 
-So **memoizing a callback that ends up as a `ContextMenu` or `Confirm` prop can
-remove the only retry there is**, and the popover then stays invisible for good.
-That is why `on_forget` and `on_forget_cancel` in `main.rs` are deliberately not
-memoized and carry a comment saying so - they gate a rare confirm dialog, not a
-hot path, so stable identity buys nothing there. Either leave such callbacks
-unmemoized, or make sure something else still varies until the popover has
-actually been revealed.
+Group navigation rows by destination window. Wiring actions open the matrix;
+Mixers actions open a mixer view. Use *links* where the action concerns matrix
+connections to avoid confusing it with the mixer’s *Feeds* view.
 
-This was measured rather than reasoned: a probe in `rendered()` showed exactly
-one call for the mounted `Confirm`, reporting no anchor, and no second call ever
-came. It is the second way the memoization work bit - the first being that
-`VNode`'s `PartialEq` walks into a `NodeRef`, so anything carrying
-`children: Html` compares unequal every render whatever you do to its callbacks.
+### `ContextMenu` positioning and render retries
 
-### A field holds what is typed into it, not what it was handed
+`ContextMenu::rendered()` measures its anchor and changes the popover from
+`visibility: hidden` to visible. The first measurement may return `None`
+because the anchor reference is not yet attached. The component does not
+schedule its own retry; a subsequent props change causes another render.
 
-Yew writes a value it is handed straight into an `<input>` whenever the two
-disagree - `Value::apply_diff` reads the live DOM value back and sets it - so a
-**controlled field is retyped from its props on every render its component
-makes**. In a window that repaints on its own that is not a rare race but the
-normal case: the analyzer repaints every frame it is fed, and each repaint took
-back the keystroke that had just arrived, which is why a range could be chosen
-from the list and never typed.
+Memoizing a `ContextMenu` or `Confirm` callback can accidentally remove
+that retry and leave the popover invisible. Keep `on_forget` and
+`on_forget_cancel` in `main.rs` unmemoized unless another mechanism
+guarantees a retry until positioning succeeds. These dialogs are not hot paths.
+This failure was measured as one `rendered()` call with no anchor and no
+later call.
 
-So a field that is typed into keeps what is typed in state of its own, seeded
-from the value beside it and resynced only when *that* changes
-(`components::NumberField`). Everything else about a typed number - the range it
-is held to, the unit it reads in, what the number means as a value - is
-`components::Number`, which is what `Select`'s `custom` takes: the tail of a set
-that is only nearly closed, drawn as a field under the answers and named after
-the picker above it (`analyzer-range` gives `analyzer-range-custom`). A number
-typed straight into a form row is the same `Number` with no picker over it.
+Also account for `VNode::PartialEq` comparing `NodeRef` values:
+`children: Html` may compare unequal every render even when callbacks are
+stable.
 
-**A field says what it is read in.** `Number::unit` puts the unit beside the
-field (`unit-db`, `unit-hz`, `unit-frames`, `unit-seconds`, `unit-units`), so
-nobody types 66 into a box and has to guess whether the answer is in decibels or
-in frames. The tooltip is then free to say what the field is *for* rather than
-what it counts in.
+### Editable fields and local draft state
 
-### How tall a glyph stands is the container's business
+Yew's `Value::apply_diff` compares a controlled input's live DOM value with
+its prop and rewrites it when they differ. A component repainting on meter
+frames can therefore erase each keystroke if it passes only the model value.
 
-A menu draws the same tap picture at 1.1em in its header and 1.5em in a choice
-row. Rather than select the glyph through its ancestor, **the container sets
-`--menu-glyph` and the glyph reads it** (`.menu-glyph`, `.menu-tap`). Reach for
-this whenever a shared child needs a different size in two places — it is
-inheritance, so it survives the child moving, which a descendant selector does
-not. `--lead-edge` on `toggle.segmented-row` does the same job for a colour.
+Keep a local draft in `components::NumberField`. Initialize it from the
+model and resynchronize only when that model value changes.
+`components::Number` defines range, units, and conversion. It is shared by
+standalone numeric form fields and `Select`'s `custom` option. A custom
+field derives its test ID from its picker, such as
+`analyzer-range-custom` from `analyzer-range`.
 
-### An icon is an element that names its glyph
+Display `Number::unit` beside the field using `unit-db`, `unit-hz`,
+`unit-frames`, `unit-seconds`, or `unit-units`. The tooltip can then
+explain the field's purpose instead of compensating for a missing unit.
 
-A glyph is not a span wearing classes. The markup writes `<icon name="check">`,
-and the stylesheets pick the glyph with `icon[name="check"]` (`_icons.scss`) -
-attribute selectors over the generated heroicon names - rather than class rules;
-`<flag code="US">` and `_flags.scss` do the same with country codes. **Every
-modifier class stays a class** - `menu-glyph`, `danger`, `chain-add` and their
-kind are unchanged - and a button that wants the glyph look holds an icon child
-rather than wearing `icon` itself. The class audit counts `icon` unaccounted-for
-now the class rules are gone, so `class="icon"` in the markup is a red test,
-which is the failure it exists for.
+### Container-controlled icon sizing
 
-`icon` is `height: 100%` with `aspect-ratio: 1`, so **a glyph takes its box from
-its container and has none without one**. An icon inside an element that carries
-no rule resolves to no height and vanishes - not drawn small, drawn not at all.
+Set `--menu-glyph` on the container and read it from `.menu-glyph` or
+`.menu-tap`. The same glyph can then use 1.1em in a header and 1.5em in a
+choice row without an ancestor selector that breaks when it moves.
+`--lead-edge` on `toggle.segmented-row` uses the same inheritance pattern
+for color.
 
-A controller's drag handle was unhittable for exactly this reason: the handle's
-class was never styled, so the `bars-3` inside it collapsed and there was nothing
-to grab, while the row's own `ondragover`/`ondrop` kept working, so a controller
-could be dropped but never picked up and no test went red. The audit that found
-it read the glyph as empty; it was not, and the missing rule was on the parent.
-**When a glyph is missing, suspect its container before the glyph.** The fix was
-`@include row-action`, which the sibling controls in that row already use and
-which carries an explicit `icon { height: 0.9em }`.
+### Icon and flag elements
 
-### Seven elements set a font size; everything else names a ratio
+Use `<icon name="check">` with `icon[name="check"]` rules in
+`_icons.scss`. Flags use `<flag code="US">` and `_flags.scss`.
+Keep modifier classes such as `menu-glyph`, `danger`, and `chain-add`.
+A button contains an icon child; it does not take a `class="icon"`.
+The class audit rejects that obsolete class.
 
-`body`, `menu`, `strip`, `.matrix`, `.rotary`, `help-body` and
-`.form-help-bubble` name an absolute `$font-size*` in pixels. **Everything
-standing inside one of them names a ratio instead**, so text follows the box it
-is in rather than fixing itself. There are seven ratios and no others:
+Icons use `height: 100%` and `aspect-ratio: 1`, so their container must
+provide a height. If an icon disappears, inspect the container before replacing
+the glyph. A controller handle once had an unstyled class, causing its
+`bars-3` icon and drag target to collapse while dropping still worked.
+The existing `@include row-action`, including
+`icon { height: 0.9em }`, supplied the missing sizing.
+
+### Font-size scales and inheritance
+
+Only `body`, `menu`, `strip`, `.matrix`, `.rotary`,
+`help-body`, and `.form-help-bubble` set absolute `$font-size*` values.
+Descendants use these relative tokens:
 
     $text-xs .5   $text-sm .7    $text-detail .8
     $text-row .9  $text-base 1   $text-lg 1.25    $text-xl 1.6
 
-Every step is a multiple of 0.05. **Never write a bare `em` in a `font-size`** —
-if none of the seven fits, the answer is to pick the nearest, not to invent an
-eighth. A `grep` for `font-size:` should turn up only these, `inherit`, the
+Do not introduce arbitrary `em` font sizes or additional scale steps.
+Use the nearest token. Other accepted declarations are `inherit`, the
 reset's `100%`, and the strip-name `clamp`.
 
-**`$text-note` was the eighth and was dropped 2026-09-06.** At `.85` it sat 6%
-from `$text-detail` below it and 6% from `$text-row` above, where the closest
-pair left in the scale — `$text-row` and `$text-base` — is 11% apart, and it
-never shared a container with either neighbour, so it named a difference nothing
-on the page could show. Its five uses went to `$text-detail`, except
-`.window-title`, which reads as a title and took `$text-row`. **The test for a
-new step is whether two of them can be seen side by side**, not whether the
-number is free.
+The removed `$text-note` value of .85 was only 6% from either neighbor,
+and its uses never appeared beside those neighbors. Most moved to
+`$text-detail`; `.window-title` uses `$text-row`. A new scale step
+requires a visible distinction in the same context.
 
-Two things to get right when adding one:
+`em` resolves against the parent's font size, not another rule on the same
+element. An override of `.entity-heading` at `$text-sm` uses
+`$text-base` to restore the parent size, not `1.5em`.
 
-- **`em` resolves against the parent, not against the other rule on the same
-  element.** `.entity-heading` at `$text-sm` with `.entity-heading.midi-group`
-  overriding it needs `$text-base` to mean "the base", not `1.5em` to mean "undo
-  the 0.7".
-- **A leaf whose container is not the base picks the step that lands nearest
-  against that container**, so it keeps its size rather than compounding down.
-  `.filter-bar`, `.plugin-editor` and `menu-item` each establish a relative
-  text base. Matrix filter names inherit the bar, not the matrix. The Gate chip
-  explicitly overrides the later generic `.chip` reduction so its text matches
-  the parameter beside it; `1em` is not redundant when it overrides another rule.
-  Menu hints deliberately use a further `.9` of their row as subordinate text.
-  Trace the parent and cascade before changing a ratio.
+Trace inheritance and cascade before changing a ratio. `.filter-bar`,
+`.plugin-editor`, and `menu-item` establish relative bases; matrix filter
+labels inherit from the bar. The Gate chip must override the later generic
+`.chip` reduction. An explicit `1em` is needed when it overrides a
+different rule. Menu hints use a further .9 of their row size.
 
-### Sends and Feeds, and the word that changed direction
+### Sends and Feeds terminology
 
-*Sends* is what a strip feeds; *Feeds* is what feeds it. **`Feeds` therefore
-means the opposite of what it meant before**, so any screenshot or note predating
-that reads backwards. `Flow::Sends` / `Flow::Receives` deliberately keep their
-names: the enum names a direction of audio flow, which does not change when a
-label does, and renaming it would only trade a known mismatch for the next one.
+*Sends* are a strip's outgoing routes; *Feeds* are incoming routes.
+Older screenshots used *Feeds* for the opposite direction.
+Keep `Flow::Sends` and `Flow::Receives`: they describe signal direction
+independently of the displayed labels.
 
-A mixer is given over to routes **in place** rather than opening a window of its
-own, so two mixers can each be aimed somewhere different. The bar across the top
-is permanent and hideable, and it draws even when hidden and locked, because
-while a mixer is given over that bar is the only way out.
+A mixer switches to its routes view in place, allowing separate mixers to show
+different routes. Keep the top bar available while that view is active, even
+when the normal bar is hidden and the mixer is locked, because it provides
+the way back.
 
-### Four mechanisms that each cost a day
+### Frontend event and layout pitfalls
 
-- **A captured pointer retargets the compatibility mouse events.** `click` and
-  `dblclick` go to the capture target, so a double-click handler on the element
-  that was pressed never fires - the piano roll's stems lost exactly this on
-  2026-09-07. Resolve the element under the pointer with `elementFromPoint`
-  instead of trusting the event's target.
-- **`pointer-events: none` on decoration is silent when the decoration becomes a
-  control.** No press arrives, nothing errors, and the handler looks wrong. The
-  editor pane's keyboard was unreachable for this reason and nothing said so.
-- **A press on something that cannot take focus raises no `blur`.** A range strip
-  is focused as it is armed, so losing focus is the way out of the edit - but a
-  press on an element that cannot hold focus moves no focus at all, and nothing
-  disarms. `range_strip.rs` holds a document `pointerdown` listener while an edit
-  is open, the way `control_menu.rs` does, and tests containment with
-  `Node::contains` on its own `NodeRef` rather than with a selector: focusing an
-  *ancestor* is leaving the strip, not staying in it, which is the question
-  `query_selector` gets wrong.
-- **A flex row does not need `flex-shrink: 0` to keep its height.** A flex item's
-  automatic `min-height: auto` already floors it at its content height while
-  `overflow` stays `visible`. The session picker's rows were argued to squash on
-  the grounds that `min-width: 0` guards the wrong axis and no `flex-shrink`
-  exists in `_context_menu.scss` - all true, and it does not matter. Measured,
-  every one of twelve rows holds its height with the picker genuinely
-  overflowing.
-- **Before blaming a value for being too large, check whether the smallest
-  instance fails too.** A reading clipping in a narrow panel looked like a type
-  scale compounding against its container; the plain `.form-value` beside it, no
-  size override, overflowed in exactly the same way. **A size cannot explain a
-  failure that happens at every size.** What was missing was `overflow-wrap`,
-  and it was missing everywhere `.form-value` is used, which is why the fix
-  belongs on the shared rule.
-- **A row is written on a session change, not on every context update.** Joining
-  a session with a mixer already open left that session's windows menu empty: a
-  window's key does not change across a join, so Yew keeps the component alive
-  and `create`'s one call to `ensure` never runs again. The obvious fix
-  over-corrects - calling `ensure` on every `SetMixView` also fires when a mixer
-  is *moved out* of a session and writes its row straight back - so the write is
-  gated on the session id actually changing. **Two symptoms, one cause, and they
-  looked unrelated**: a correct title beside an empty menu is what a missing row
-  looks like from outside, because `name_of` defaults a missing view to the empty
-  name while `listed()` returns only rows that exist.
+- Pointer capture retargets compatibility `click` and `dblclick` events to
+  the capture target. Use `elementFromPoint` when the operation needs the
+  element under the pointer. This affected piano-roll velocity resets.
+- Remove `pointer-events: none` when decorative content becomes interactive.
+  It prevented the editor keyboard from receiving any events.
+- Clicking a non-focusable element does not necessarily blur an input.
+  `range_strip.rs` uses a document `pointerdown` listener during editing
+  and checks `Node::contains` against its `NodeRef`, as
+  `control_menu.rs` does. A selector matching an ancestor would incorrectly
+  treat focus outside the strip as still inside.
+- Flex items with `min-height: auto` and visible overflow retain their
+  content height. The absence of `flex-shrink: 0` alone does not prove that
+  rows collapse. The overflowing session picker was measured and its rows kept
+  their height.
+- Compare a failing layout with its smallest instance before blaming font
+  scale. `.form-value` overflowed even without a size override; the shared
+  fix was `overflow-wrap`.
+- Call a view's `ensure` when its session ID changes, not on every context
+  update. Yew retains a window across session changes, so `create` alone
+  misses registration in the new session. Calling `ensure` for every
+  `SetMixView` instead recreates rows deliberately moved out. Missing rows
+  can produce a correct default title through `name_of` but no entry in
+  `listed()`.
 
-### A view is called far more often than it is written
+### Render-path performance
 
 `view` is on the meter frame, on every pointer event of a drag, and on every
 state change a component listens for. A desk with thirty strips metering at
@@ -2143,7 +1969,7 @@ Amortize to the greatest degree possible. What that means in practice:
   clear it, or precompute it in `update` where the change that invalidates it
   arrives.
 - **Iterate into the markup rather than collecting first.** `html!` takes an
-  iterator; `collect::<Vec<_>>()` in front of one buys nothing and costs a
+  iterator; an intermediate `collect::<Vec<_>>()` adds an unnecessary
   heap allocation.
 - **In a function component, memoize what a struct component would have built
   in `create`.** `Callback::from` in a function body allocates a fresh `Rc`
@@ -2174,8 +2000,7 @@ Amortize to the greatest degree possible. What that means in practice:
   what crosses it in its own protocol. Ask the port, never scan the controllers.
   A controller supplied at startup (only tests do this) has its ports made for it
   by `Application::with_controller_ports`; a desk's own come back from the
-  database already saying so. See *A controller, its protocol, and the ports
-  that name it*.
+  database already saying so. See *Controllers, protocols, and associated ports*.
 - **The playhead rides on the samples packet, so a window that draws it redraws
   on the meter frame by construction.** `SamplesBody` carries `transport`
   alongside the levels, and `app.rs` absorbs it into `GlobalTransport` **without**
@@ -2200,7 +2025,7 @@ Amortize to the greatest degree possible. What that means in practice:
   as correct because every other way out of that menu sets `false` rather than
   toggling, so only the one press was dead.
 
-  **The handle is only the loudest case; the rule is every captured value.** A
+  **This applies to every captured value, not just context handles.** A
   memoized closure freezes *everything* it captures at the deps it was built
   with, so a plain `let empty = props.value == Color::EMPTY;` computed in the
   body goes stale in exactly the same way. `color_input.rs` puts `empty` and
@@ -2263,14 +2088,14 @@ Amortize to the greatest degree possible. What that means in practice:
   top-level because of how they are indented), inside an `if let`, and **after
   an early return**. That last one is not a style question: a render that takes
   the early return registers fewer hooks than one that does not, which is the
-  abort described under *A diagnostic that says nothing*. `help.rs` is the file
+  abort described under *Actionable test diagnostics*. `help.rs` is the file
   to leave alone - its two are below the return.
 
 The measurement, when it is not obvious which of these is costing: the frame is
 the budget, and a view that cannot be read in a profile is one that should have
 been split.
 
-### Where a `>` is right and where it is a trap
+### Direct-child selectors
 
 `crates/web/style` went from 140 child selectors to 116 and the twenty-seven
 that reached a shared glyph are gone. The distinction is worth keeping, because
@@ -2285,7 +2110,7 @@ most of the remainder should stay:
   The day somebody nests it one deeper the rule stops matching and nothing goes
   red.
 
-**`_glyphs.scss` is the answer and it already exists.** It is used after
+**Use the existing `_glyphs.scss` overrides.** It is used after
 `_icons.scss` and `_taps.scss` precisely so a one-class glyph rule wins on
 source order, and its own comment says so. Read it before inventing a mechanism.
 Two things that bite beside the cascade trap recorded above: **`--icon-color`
@@ -2299,7 +2124,7 @@ and two containers set it.
 matched nothing at all - the only icon near a form label is the `Help` glyph and
 that sits inside `.form-help` - and was deleted rather than converted.
 
-### What sizes a glyph, and what an edge answers to
+### Icon sizing and layout alignment
 
 Three rules from one commit's fallout, `4af3dbb3`, which cost six reports.
 
@@ -2307,8 +2132,8 @@ Three rules from one commit's fallout, `4af3dbb3`, which cost six reports.
 `border` to `@include ring(...)` it becomes a box-shadow, and every `border: 0`
 and `border-color` written to undo or recolour that edge stops working in
 silence. A box-shadow answers to `box-shadow: none` and to nothing else -
-`.chip-dashed` already spells it that way. That commit converted eight rules and
-left `toggle.toolbar-item` wearing the edge it had spent a line removing. **Grep
+`.chip-dashed` already uses this approach. That commit converted eight rules and
+left `toggle.toolbar-item` with the border the change was meant to remove. **Grep
 for `border` overrides on the same selector family before converting one.**
 
 **An icon fills its container, so a control's vertical inset sizes its glyph.**
@@ -2329,7 +2154,7 @@ empty or hidden `<span>` keeps a control its natural width. But **a text node
 has no selector**, so `<button class="btn"><icon/>{"Text"}</button>` would be
 squared over its label. Wrap a label in a `<span>`.
 
-### The piano roll has no editing mode and should not grow one
+### Piano-roll editing gestures
 
 The roll is drawn live in the lane, and the larger editor is another view of
 the same gestures, not a mode that makes a take editable. Double-clicking any
@@ -2376,7 +2201,7 @@ outcomes are reported in Logs, not through a separate attention notification.
 What a modeless roll costs is discoverability, and that is what the velocity
 lane and the `tracks-notes-gesture-*` lines on the lane's own menu are for.
 
-### Splitting a file that has grown too big
+### Splitting large modules
 
 Three of these have been done - `shared.rs` 7475 to 2705, `window.rs` 7122 to
 about 4000, `tracks.rs` 5245 to 2764 - and what they have in common is worth
@@ -2395,11 +2220,11 @@ more than any of the three.
   items and put nine back once their callers moved into the same file; another
   widened 44 and put back **zero**, because `impl Component for Tracks` never
   moved and the four seams call each other constantly. **The seams were
-  independent of the component, not of each other**, and the honest report is
+  independent of the component, not of each other**, and the accurate description is
   the one that says so rather than finding a number to put back. The answer
   differing is the information.
 
-## Reaching the desktop
+## Desktop integration
 
 The tray, `livemix --install`, one instance per session, the D-Bus bindings all
 three share, and starting with the session are in
@@ -2407,7 +2232,7 @@ three share, and starting with the session are in
 `crates/instance`, `crates/autostart`, `crates/browser` and
 `crates/livemix/src/install.rs`.
 
-## Where livemix listens
+## Network listeners
 
 `api::ServerConfig`, the `server` config row, `ConfigScope::Global`. `bind` is an
 `Option` whose `None` means "however the process was started".
@@ -2447,7 +2272,7 @@ port the settings window suggests). The tool is a lib and a thin binary, so its
 own tests reach a real livemix started in-process on a database in memory,
 exactly as `crates/e2e` does.
 
-## The log
+## Logging
 
 `crates/livemix/src/logging.rs`. Every run writes a file, whatever the platform
 and whether or not there is a terminal to print to — a desktop launch has none —
@@ -2455,14 +2280,14 @@ one file per run, with the last few pushed down beside it. `RUST_LOG` names
 targets, and **a target named without a level is an *addition* to the default
 rather than a replacement for it**.
 
-**And the tail of it without a filesystem.** The last `KEEP_LINES` lines are also
+**Keep recent log lines in memory for the UI.** The last `KEEP_LINES` lines are also
 kept in memory by a `Layer` under that same filter, which the `Logs` window
 reads: on Windows the file is a path nobody has seen, and over the network it is
 on the wrong machine entirely. Same events and same filter, so the ring is the
 file's tail rather than a second log, and `api::LogsResponse::missed` says how
 much of the run has already rolled out of it.
 
-**It is asked for, never pushed** (`api::LogsRequest`, polled once a second by
+**Retrieve logs by polling rather than broadcasting them** (`api::LogsRequest`, polled once a second by
 the one window showing it), and not only because nobody is reading it most of the
 time: **a broadcast log can feed itself**, since a failed send is something
 livemix logs. A poll's own lines land in the ring for the *next* poll, which
@@ -2472,7 +2297,7 @@ There is one subscriber per process, so the ring is the process's — which is w
 the browser suite installs `logging::collector()` beside its own formatter, and
 what lets a test log a line and watch it arrive in the window.
 
-## Panicking is banned
+## Avoid panics in production code
 
 **No `unwrap`, no `expect`, and no panicking operation of any kind in code that
 ships.** Not on the audio thread, not in the server, not in the browser, not in
@@ -2483,7 +2308,7 @@ to be better than "it cannot happen here".
 The reason it is a ban rather than a style note is what a panic costs in each
 of the three places livemix runs:
 
-- **On the audio thread it takes the desk down mid-cycle.** There is no
+- **On the audio thread, a panic interrupts processing mid-cycle.** There is no
   unwinding back to a good state from half a rendered buffer; the process dies
   with a live signal on it, and whatever was being recorded stops there.
 - **In the server it takes every connected browser with it**, and the thing
@@ -2566,180 +2391,130 @@ the next time a count in a document is used to size a job.**
 
 ## Conventions
 
-**The sparse-comment policy below is for this application's own crates. It does
-not apply to `dsp`, `midi` or `realtime`**, which are reusable libraries meant to
-be published and read by people outside this repository. Those get proper public
-documentation: every public item documented, what it is for and what it assumes,
-not just the decisions a colleague would otherwise re-litigate. The reasoning
-that justifies terseness here - that the reader has the rest of the tree to hand -
-is exactly what a published crate's reader does not have.
+The sparse-comment policy applies to application code. The reusable `dsp`,
+`midi` and `realtime` crates need documentation for every public item,
+including its purpose and assumptions: their readers may not have the rest of
+this repository. These crates may be edited; only the documentation standard
+differs.
 
-Editing those crates is allowed. It is the documentation standard that differs,
-not the permission.
+- Document types and functions rather than individual fields, variants or
+  statements. The rare exceptions described in *Documentation style* still
+  apply. Prefer a descriptive binding or helper function over an inline
+  explanation of a step.
+- Keep comments brief and use plain language. Give a type a paragraph when its
+  purpose or constraints require one.
+- Refer to functions by name rather than line number, which changes during
+  unrelated edits. For structural counts, parse the source rather than relying
+  on text matches: handle complete `#[cfg(test)]` items and nested SCSS
+  `&-suffix` selectors.
+- Use ASCII in comments and commit messages.
+- Never delete a doctest while shortening documentation. Its fenced block is
+  executable test coverage.
+- Use `expect` rather than `allow` for dead-code allowances so an obsolete
+  allowance produces a warning. An item used only by its own tests is an
+  exception: `expect` would be unfulfilled in the test build. Such items,
+  including `set_smoothing_nanos` in `gain_smoother.rs`, use `allow` with a
+  reason.
+- Do not use `unwrap`, `expect` or other panicking operations outside tests.
+  Indexing, slicing and division by a configured count can also panic. See
+  *Avoid panics in production code*.
+- Prefer `ctx.link().callback(...)` over `Callback::from(...)`, and shorthand
+  props such as `{onclick}` when the local name matches.
+- A `thread_local!` declaration inside a generic function does not create a
+  separate slot for each type. Referencing `T` fails to compile; omitting it
+  creates one shared slot. Use a type-erased
+  `HashMap<TypeId, Box<dyn Any>>` for per-type caches, as `web::ctx` does.
+- Construct stable render data once and clone it in `view`. Meter frames and
+  pointer events can render repeatedly. Examples include `strip::Presses` in
+  `create`, meter classes, callbacks cached by matrix cell, and window keys
+  cached by kind. See *Render-path performance*.
+- Event messages identify the target and operation, not a value calculated
+  from an earlier render: send `Msg::ToggleMute`, then read the current model
+  in `update`, rather than sending `Msg::SetMute(!mute)`.
+- `l10n.text` resolves once per language into `Inner::resolved` and returns an
+  `AttrValue::clone`. `l10n.msg` runs Fluent formatting and allocates a
+  `String` on every call because its arguments can vary. Avoid repeatedly
+  formatting unchanged messages in `view`.
 
-- **Only types and functions carry comments.** Not fields, not enum variants,
-  and not statements inside a function body. The code already says what it is
-  doing, so a comment restating it is a cost paid on every read.
-- **`.fill` only works inside a row.** It is `flex: 1` with a `flex-basis` of
-  0, so it grows along whatever the parent's main axis is - the width, in a
-  row. Dropped straight into a bare `<menu-group>`, which is a column, the
-  basis becomes vertical instead and the button collapses to its own line
-  height - 25px where its siblings are 32px. That was a real defect that
-  shipped. Two producers hold this today: `block_row([...])` (`components::block`,
-  a fused run of `<block>`s - it was `row([...])` until `<row>` itself became
-  the generic layout primitive) and the new `<row>`/`<column>` elements
-  (`components::layout`), which carry the same rule. Put a filling button in
-  one of those, the way every other one already is.
-- **`<row>`/`<column>` are the gap-based layout primitive**, introduced
-  2026-09-03: `display: flex; gap: $padding`, row across or column down,
-  `.gap-sm`/`.gap-lg`/`.gap-none` for a gap other than the default,
-  `.center` for `align-items: center` instead of stretch, `.wrap` on a row.
-  **Those five modifiers are the whole vocabulary and it is closed.** A gap
-  outside them - `$padding-xxs`, or the em-based `$text-gap-*` family - stays
-  a scoped override on the element's own class, which outranks the bare
-  `row {}` it sits on; it does not become a sixth modifier. Nine families
-  adopted it in one wave the same day and `_flow.scss`'s older
-  `.rows`/`.columns` retired into it. **When a wrapper takes the element its
-  class gives up what the primitive now provides**, and is deleted outright
-  when nothing else is left - a class still declaring `display: flex` beside a
-  `<row>` is the duplication this replaced. What stays out: the routing matrix
-  (`UI_COMPONENTS.md` §7), grid layouts, single-child `@include center`,
-  `.segmented`'s fused edges, and classes which must supply their own display
-  context. The settings page chooser has its own class; it shares the
-  `page-selector` visual mixin with tabs, not their draggable `.tab` identity.
-- **`expect` over `allow` for a dead-code allowance**, because `expect` goes red
-  once the allowance stops being needed and `allow` sits there for ever after
-  the thing it excused has gone. **The exception is an item used only by its own
-  tests**: the lint fires in a normal build and not in a test build, so `expect`
-  is unfulfilled under `cargo test` and warns - `set_smoothing_nanos` in
-  `gain_smoother.rs` is that case and keeps `allow` with a reason. An allowance
-  that has gone stale is not a small thing: two of three items once listed as
-  having no caller had five and one respectively, and had they been `expect`
-  they would have said so the day it stopped being true.
-- **Short and to the point.** One line for most things. A type that genuinely
-  needs a paragraph gets a paragraph, and that is the exception, not the house
-  style.
-- **No narration inside a function.** If a step needs explaining, the
-  explanation goes on the function - and usually the step wants a name rather
-  than a comment, so pull it into a named binding or a small function and let
-  the name carry it.
-- **Write comments in plain language.** Say what you mean the way you would say
-  it out loud. Skip the ornate phrasing, the rhetorical questions, the bolded
-  pronouncements and the aphorisms; they read as clever the day they are written
-  and as noise afterwards.
-- **Name a function rather than cite a line.** A merge that adds or removes a
-  `use` shifts every number below it; one sweep did that across 63 files at once
-  and made every line number in the item list wrong on a single afternoon. The
-  same goes for counting: **count by parsing, not by grepping** - skipping whole
-  `#[cfg(test)]` items rather than stopping at the first one, and resolving SCSS
-  `&-suffix` nesting, changed two answers of one survey materially.
-- **ASCII only in comments and commit messages.** No em dashes, curly quotes or
-  other high unicode. Use `-` or a comma, and `"` for quotes.
-- **Never delete a doctest.** A fenced block in a doc comment is compiled and
-  run. Trimming the prose around one is fine; removing the fence is not.
-- **An assertion has to be able to go red against the fault it names.** Check
-  that what it reads actually varies with the bug. Three ways this fails
-  quietly: `opacity` does not inherit, so asking a child for its opacity reads 1
-  whether or not an ancestor is fading it; an uncoloured session leaves the
-  `--port-*` properties unsaid, so every colour comparison holds trivially; and
-  **a bare word in a selector is an element name, not a role** - `status .icon`
-  matches an element called `status`, and the page renders
-  `<span role="status">`, so the selector matches nothing and the count-zero
-  check under it passes for ever. That last one was guarding the only signal on
-  the page that a request had been refused. All three shipped as green tests
-  that named a fault they could not see.
-- **`@use` order in `style.scss` decides ties.** A rule answering another file's
-  class is written one class deeper on purpose - `_sessions` is used before
-  `_context_menu`, so a rule of equal rank there loses on source order alone.
-- **Stylesheets get essentially no comments.** SCSS carries a note only where
-  something is genuinely hard to see from the declarations - a rule that looks
-  like a mistake and would get "fixed", or one whose effect is somewhere else.
-  Two or three lines, on the rule. Nothing on the ordinary ones.
-- Prefer `ctx.link().callback(...)` over `Callback::from(...)`.
-- Shorthand props (`{onclick}`) when the local name matches.
-- **A `thread_local!` inside a generic function cannot be keyed by the type
-  parameter.** Either it fails to compile, or - worse - if the declaration does
-  not mention `T` it silently becomes one shared slot for every `T`. A per-type
-  cache has to be type-erased: `HashMap<TypeId, Box<dyn Any>>`, as
-  `web::ctx` does for its context fallbacks. Found while memoizing those.
-- **`view` is not where things are built.** A render is paid on every pointer
-  event of a drag and every meter frame, so anything not varying with what is
-  drawn is made once and cloned: `strip::Presses` in `create`, a meter's class
-  list, a matrix cell's press memoised by cell, a window's key by kind. See
-  *A view is called far more often than it is written* for what to amortize and
-  how.
-- **No `unwrap`, `expect`, or any other panicking operation outside tests.**
-  Indexing, slicing and division by a configured count are panicking operations
-  too. See *Panicking is banned* above.
-- **A press carries what it is *on*, never what it would set** —
-  `Msg::ToggleMute`, not `Msg::SetMute(!mute)`. Read the model in `update`.
-- **In a strip's menu, a press that *opens* something is a row; a control that
-  *sets* something stays a block.** The openers at the top — what the strip is,
-  the two wiring presses, its rules, what is stored, the pair saying what is on
-  the other end — are `menu-item` rows built by `strip::MenuRow`. Polarity,
-  trim and balance and the two tap points are the widgets the rail carries given
-  more room and their names, and they are deliberately not rows. Recorded so a
-  later sweep does not "finish" the conversion.
-- **`l10n.text` is interned** (a lookup is a pointer clone); `l10n.msg` is not.
-  Verified 2026-09-02: `text` resolves once per language into `Inner::resolved`
-  and returns `AttrValue::clone` thereafter, so its ~890 call sites are nearly
-  free. `msg` runs Fluent formatting and allocates a fresh `String` on **every**
-  call, because a message with placeables cannot be cached under its key alone -
-  so a `msg` in a `view` is paid on every frame. See *A view is called far more
-  often than it is written*.
-- Use explicit enums over sentinel values.
-- `musli`: enums are usually `#[musli(Text, tag = "type")]` with explicit
-  `name = "..."` per variant.
-- Integer-stored values reserve `0` as an "unknown/never written" sentinel
-  decoding to a safe behaviour. `Kind` and `Insertion` do this: both have an
-  `Unknown` variant first, so a zero decodes to it rather than to the `#[default]`
-  (`Kind::Mono`, `Insertion::PostFaderEffects`).
-- **`Direction` is the exception, and it is deliberate.** It has no `Unknown`,
-  binds as **1 for input and 2 for output** so that zero is not a valid value at
-  all, and its `from_column` falls back `_ => Direction::Input`. That fallback is
-  *not* safe and is not meant to be reachable: the schema says so where the table
-  is defined - "a keyed row that failed to load would leave a port an *input* by
-  accident, and an input is on the other side of the machine rather than
-  differently configured." That is why `ports.direction` is a `NOT NULL` column
-  rather than a keyed row, and why `port_plugins.kind` is a `TEXT` column read by
-  the loader for the same reason. Do not "tidy" `Direction` into the pattern
-  above, and do not move it into keyed configuration; the whole point is that it
-  cannot be absent. MIDI support has a safe default and belongs in keyed
-  configuration: an unwritten switch is off.
+Layout and stylesheet conventions:
 
-## Who is working on this
+- Use `.fill` in a row layout. Its `flex: 1` has a zero flex basis, so placing
+  it directly in a column such as `<menu-group>` can collapse a button's height
+  to 25px while its siblings remain 32px. Use `block_row([...])` from
+  `components::block` for joined blocks, or the appropriate `<row>` layout
+  from `components::layout`.
+- `<row>` and `<column>` provide flex layout with `gap: $padding`. Their
+  complete modifier set is `.gap-sm`, `.gap-lg`, `.gap-none`, `.center`
+  and `.wrap` (for rows). Other gaps, including `$padding-xxs` and
+  `$text-gap-*`, use a scoped class override; do not add generic modifiers.
+  Remove declarations and empty classes made redundant by the layout element.
+- Keep routing matrices (`UI_COMPONENTS.md` §7), grid layouts, single-child
+  `@include center`, fused `.segmented` controls, and classes that require
+  their own display context outside this conversion. Settings page selectors
+  share the `page-selector` visual mixin with tabs, but not the draggable
+  `.tab` class.
+- `@use` order in `style.scss` resolves equal-specificity rules. A component
+  override may need an extra class: `_sessions` loads before `_context_menu`
+  and therefore loses a tie.
+- Add SCSS comments only for a non-obvious constraint or an effect elsewhere
+  that would otherwise invite an incorrect change. Keep them on the relevant
+  rule and within two or three lines.
+- In strip menus, use `menu-item` rows built by `strip::MenuRow` to open
+  views, including strip details, routing, rules, stored settings and connected
+  endpoints. Keep polarity, trim, balance and tap-point editors as value-editing
+  blocks with labels.
 
-livemix is usually worked by several sessions at once: **one lead in the main
-checkout, and a configurable number of workers, each on a worktree of its own**
-under `.claude/worktrees/`. `.claude/skills/livemix-team/` holds the whole of it
-— run `/livemix-team`; `git worktree list` says where everyone is.
+Assertions must be able to detect the fault they describe. For example,
+`opacity` does not inherit, so a child's computed opacity does not reveal
+fading on its parent. An uncolored session leaves `--port-*` properties unset
+and cannot verify color propagation. A bare selector names an element, not a
+role: `status .icon` does not match `<span role="status">`. A zero-count
+assertion against an incorrect selector can pass while the defect remains.
 
-Two facts from it are worth knowing wherever you are, because they decide what
-you are allowed to do rather than merely how the team is arranged:
+Serialization conventions:
 
-- **Only the lead writes AGENTS.md and only the lead merges to main.** Not a
-  convention: a worktree-isolated session's writes to the shared checkout are
-  refused, and its git operations against it are too. A worker sends the lead
-  the text and the lead writes it in. Open work is tracked on the Hermes
-  kanban board (`hermes kanban`, board `livemix`), not in a file in the repo.
-- **Ownership is by worker, not by branch.** Each open item on the kanban
-  board names the worker that owns it; claim an unowned item by naming yourself
-  on it before starting. Which branch a worker is on is live state and is
-  deliberately not recorded - read it off `git worktree list`. A branch name
-  appears on the list only as part of a finished item's history, beside the SHA
-  that landed.
-- **Two files take one writer at a time**, and this constrains who can work on
-  what more than difficulty does: `crates/web/src/components/tracks.rs`, and
-  `crates/web/locales/en-US.ftl` - `git commit -- <path>` takes the working-tree
-  version, so it arbitrates nothing. Everything else is free.
-- **Whole-project runs are the lead's** — `cargo test --workspace` and an
-  unfiltered `cargo test -p e2e`. The sessions share one target directory and
-  one lock, so a sweep launched from a worktree fights every other worker's
-  build. Workers run `cargo test -p <crate> <filter>`, `cargo test -p web`, and
-  filtered e2e runs for their own item.
+- Prefer explicit enums to sentinel values in application models.
+- `musli` enums usually use `#[musli(Text, tag = "type")]` and an explicit
+  `name = "..."` on each variant.
+- Integer storage reserves `0` for unknown or unwritten values with safe
+  behavior. `Kind` and `Insertion` decode it as `Unknown`, not their
+  `#[default]` variants (`Kind::Mono` and `Insertion::PostFaderEffects`).
+- `Direction` deliberately has no `Unknown`: input is 1 and output is 2.
+  Its `from_column` fallback to `Direction::Input` is not a safe default and
+  should be unreachable. A missing direction could turn an output into an
+  input, so `ports.direction` must remain a `NOT NULL` column. For the same
+  reason, `port_plugins.kind` remains a `TEXT` column read by the loader.
+  MIDI support does have a safe default, off, and belongs in keyed
+  configuration.
 
-If you are a single session working alone, none of this constrains you; it is
-here so that a session that *is* one of several does not have to discover it.
+## Multi-session coordination
+
+For coordinated work, use one lead in the main checkout and a separate worktree
+for each worker under `.claude/worktrees/`. The workflow is documented in
+`.claude/skills/livemix-team/` and invoked with `/livemix-team`.
+Use `git worktree list` to inspect current worktrees and branches.
+
+- Only the lead writes `AGENTS.md`, updates the Hermes kanban board
+  (`hermes kanban`, board `livemix`), and merges into main. Worktree-isolated
+  sessions cannot write or run Git operations in the shared checkout.
+  Workers send proposed documentation and backlog updates to the lead.
+- Assign each open card to its worker before work starts. Ownership follows
+  the worker, not the branch. Read current branches from `git worktree list`
+  rather than duplicating them on the board. A completed item's history may
+  identify the branch and commit that landed.
+- Coordinate a single writer at a time for
+  `crates/web/src/components/tracks.rs` and
+  `crates/web/locales/en-US.ftl`. In particular, `git commit -- <path>`
+  commits the working-tree contents; it does not separate concurrent edits.
+  Other files have no additional single-writer restriction.
+- When test execution is authorized, the lead owns whole-project runs such as
+  `cargo test --workspace` and unfiltered `cargo test -p e2e`. Shared target
+  directories and locks make concurrent runs compete for resources. Workers
+  use scoped checks such as `cargo test -p <crate> <filter>`,
+  `cargo test -p web`, or filtered e2e runs for their assigned work.
+
+These coordination rules apply when several sessions are working together.
+They do not authorize builds or tests beyond the user's existing instructions.
 
 ## Building and running
 
@@ -2806,7 +2581,7 @@ For reference only — **the user runs these**:
 copy. It is a fact about how the process was started: nothing stores it and
 `autostart_args` does not repeat it.
 
-### Releasing is installing locally
+### Local release installation
 
 There is no artefact and no publish step. A release is the three installs:
 
@@ -2819,104 +2594,73 @@ written, from a worktree as from the checkout.
 The cli crate's binary is **`livemixctl`**, not `livemix-cli` — the name to
 check for if you are confirming an install landed.
 
-## Everything gets a test, and the processing stage most of all
+## Behavioral and processing-cycle tests
 
-**The user asked for this outright on 2026-09-06.** A change lands with a test
-for each behaviour it introduces, and the bar rises with how far the code is
-from anything a person can see.
+The user requested a test for each new behavior on 2026-09-06. Write coverage
+at the layer where the behavior occurs, especially when failures are not visible
+in the UI. Follow the execution restrictions elsewhere in this file.
 
-**In `crates/livemix/src/mixer/` it is not enough to unit-test a helper.** The
-processing stage is where a fault is silent by construction: nothing on screen
-says a cycle summed the wrong buffer, released the wrong note or spun a thread,
-and most browser fixtures run `without_audio` and cannot see it. Drive
-real cycles through the rig — `mixer/tests.rs` and the `Rig` in
-`mixer/testing.rs` — and assert what came out.
+Changes in `crates/livemix/src/mixer/` need processing-cycle coverage, not
+only helper tests. Drive real cycles using `mixer/tests.rs` and the `Rig`
+in `mixer/testing.rs`, then assert their output. Most browser fixtures use
+`without_audio` and cannot detect incorrect buffer sums, note releases or
+processing activity.
 
-**The tests to write are the ones a helper cannot prove.** Not "the flag is
-set", but "a note held on a strip that solo took away was released rather than
-truncated"; not "the gate returns false", but "the cycle did not visit the pass".
-A branch whose interesting case is argued in a doc comment while the tests cover
-the easy half is not finished.
+Test observable results, such as a required note release reaching its receiver
+or a cycle skipping an inactive pass. Checking only a flag or helper return
+value does not establish those results. Cover the difficult branch as well as
+the common case.
 
-**Where a behaviour genuinely cannot be reached, say so and say what would be
-needed.** That is a useful answer and it goes on the kanban board; leaving it
-uncovered quietly is not. `Setup::internal_audio` exercises the real mixer without hardware,
-but cannot prove PipeWire scheduling or native transport. Those need the opt-in
-real-daemon probes in `audio/platform/pipewire/probe.rs`. The virtual-instrument
-probe needs a daemon, not an audio device or an ALSA sequencer.
+If the available test setup cannot exercise a behavior, record the coverage gap
+and required setup on the kanban board. `Setup::internal_audio` runs the real
+mixer without hardware, but does not verify PipeWire scheduling or native
+transport. Those require the opt-in real-daemon probes in
+`audio/platform/pipewire/probe.rs`. The virtual-instrument probe requires a
+daemon, but neither an audio device nor an ALSA sequencer.
 
-## Summarize. Do not explain at length
+## User-facing summaries
 
-**The user does not read long explanations, and asked for this outright on
-2026-09-06.** Report what changed, what it cost, and anything they have to
-decide. Stop there.
+The user requested concise summaries on 2026-09-06. Lead with the result and
+report the changes, relevant costs or limitations, and any decision needed.
+Keep individual findings to one or two sentences.
 
-- **Lead with the answer**, not the reasoning that reached it.
-- **A finding is one or two sentences.** The evidence, the traces and the
-  alternatives that were weighed go in `AGENTS.md`, the kanban board, or the
-  commit message — all three are read on purpose, by somebody looking for them.
-- **A decision they have to make is stated as a decision**, not buried in prose.
-- **They will ask if they want more.** Volunteering it costs them the time the
-  summary was meant to save.
+Put detailed evidence, traces and technical rationale in the appropriate
+project guidance, kanban card or commit message. State decisions for the user
+explicitly. Keep worker reports detailed enough for the lead to review the
+work and preserve its reasoning.
 
-This applies to what the lead writes back to the user. It does **not** loosen
-what a worker reports to the lead, or what goes into the files above: those are
-records, and a record that omits its reasoning is worth less than one that keeps
-it.
+## Maintaining project guidance and the backlog
 
-## The lead keeps this file and the kanban board current
+Only the lead writes `AGENTS.md` and updates the kanban board. Workers report
+proposed text and the lead applies it to avoid concurrent edits.
+TODO.md was retired on 2026-09-07 (`542d7598`). Track open work with
+`hermes kanban`, board `livemix`.
 
-**Only the lead writes `AGENTS.md` and the kanban board**, and the obligation
-that comes with that is upkeep rather than authorship. The user asked for it
-directly on 2026-09-06, after a day in which six branches landed and the list
-said nothing about most of them. TODO.md was retired on 2026-09-07
-(`542d7598`); the kanban board (`hermes kanban`, board `livemix`) is where open
-work lives now.
+Create a card and name its owner when work is assigned. Remove completed cards
+promptly, including their scoping text; Git history records completed work.
+Do not leave a completed item's body written as an outstanding task.
 
-**Write an item down when it is dispatched, not when it lands.** A worker that
-is running owns a card with its name on it. Otherwise what is in flight lives
-in the lead's head, and a lead's head is not readable by the user, by the next
-lead, or by the worker that has to be told what it already owns.
+Check cards against the commits that actually landed. In this project's local
+workflow, where commits are not pushed, `git log --oneline origin/main..main`
+helps identify changes that the board may not yet reflect. Do not assume an
+item is complete simply because it was assigned.
 
-**Prune a card the moment it is done** - not ticked and kept. What landed is
-`git log`, and a board that keeps everything stops being a list of what to do
-next. **Close the body, not just the header**: a card whose scoping prose
-survives its own completion reads as an open queue and gets redone by somebody.
+Keep settled rules, models and lasting rationale in `AGENTS.md`. Use the
+kanban board for remaining actions, open questions and decisions needed from the
+user. Each card should state the remaining action, scope and evidence needed
+to proceed. Remove closed investigations, obsolete worker status, test totals
+and repeated warnings. Keep unresolved choices separate from implementation
+tasks, and move useful settled rationale here.
 
-**Prune against what the commits actually say, not against what you remember
-asking for.** The check that catches a stale list is `git log --oneline
-origin/main..main` read against the open cards - nothing here is ever pushed,
-so that range is exactly what has landed and nobody outside this machine has
-seen. Ten commits landed on 2026-09-05 and not one of them touched the list;
-it still asked for work that was finished, and the next session started by
-re-deriving it.
+Two settled decisions remain relevant:
 
-**A decision belongs here, an open question belongs there.** `AGENTS.md` holds
-what has been settled - the rules, the models, the reasons that outlive any one
-item. The kanban board holds what is still to do, what is still a question, and
-what is the user's to answer. When a worker reports something worth keeping,
-decide which of the two it is rather than putting it in whichever is already
-open.
+- The plugin rail uses spare strip height. The fader already has a preferred
+  height; changing flex priorities to favor it was tried and reverted. The
+  rail also provides the effect drop target and alignment across strip types.
+- The user chose to leave build performance alone. Historical timing results
+  do not authorize build-profile changes.
 
-**A worker never writes either.** It reports the prose and the lead writes it
-in. That is what keeps two sessions from fighting over the same paragraph, and
-it is why a worker's report should say what belongs in them rather than
-assuming the lead will infer it.
-
-Write cards in plain language: the remaining action, its scope, and any
-evidence needed to act safely. Do not retain closed investigations, old worker
-status, test totals, or repeated warnings as backlog. Keep unresolved choices
-separate from implementation tasks. Useful settled reasons belong here, not in
-a permanent "not a work item" section of the board.
-
-Two settled review boundaries remain relevant after pruning the old reports.
-The plugin rail takes spare strip height; the fader already has a preferred
-height, and changing the flex priorities to favor it was tried and reverted.
-The rail is also the effect drop target and alignment space across strip kinds.
-Separately, the user chose to leave build performance alone; old timing tables
-are not authorization to change build profiles.
-
-## A window's filter lives or dies in StoredWindow
+## Persisting window filters
 
 **A `WindowKind` variant carrying an id that the stored form has no field for is
 erased on the next render**, not on reload. `LayoutState::set_layout` rebuilds
@@ -2948,7 +2692,7 @@ instrument, select the bus or strip producing audio. Solo does not manufacture
 note releases; ordinary mute, unrouting and removal still owe releases for every
 note and pedal they stop carrying.
 
-## A ring with two ends can say whether the other one is still there
+## Ring-buffer endpoint lifetime
 
 `Sender::has_reader` counts the `Arc`, and it exists because **a sender whose
 receiver has been dropped goes on accepting every byte written into it** - so
@@ -2962,7 +2706,7 @@ single reading end has to be able to ask whether it still exists**, and whatever
 re-mints has to notify the backend to come and take the new one - the notify is
 the mechanism, not a courtesy.
 
-## The reading on a MIDI strip is the last voice message
+## MIDI strip readouts
 
 **And that filter is on the audio thread on purpose.** A desk taking MIDI clock
 is sent one several times a block and nobody played any of them, so a reading
@@ -2976,7 +2720,7 @@ has no velocity to mark and is still the last thing that was played, which is
 why a released key reads as off rather than leaving the strip naming a key
 nobody is holding.
 
-## A missing row on a strip moves the rows above it, not below
+## Strip-row alignment
 
 The shipped layout is `Link, Taps, Chain, Switches, Fader, Analyze`, and
 **`Chain` is the row that grows** - so a row absent *below* `Switches` is
@@ -2993,7 +2737,7 @@ them back left 38px of the 38px still there.
 nothing audio reaches rather than dropped, and the two mutes line up.
 `a_channel_of_notes_stands_its_rows_where_its_neighbours_do` measures it.
 
-## What a strip offers follows what it is configured to carry
+## Configured strip capabilities
 
 **A control that cannot mean anything is drawn and greyed, not taken away. A
 meter band for a signal that is not there is not drawn at all.** Settled by the
@@ -3022,8 +2766,7 @@ nothing and greys entire; either half alone leaves it usable. A port and a bus
 answer this the same way, since `88417c55` gave a bus the same two fields a port
 has in place of the single `Signal` it was made as.
 
-**What reaches a channel is a different answer, and the surface is not drawn
-from it.** The desk still works it out - `Processor::refresh_feeds`, out of
+**Published signal activity is separate from configured UI capabilities.** The desk still works it out - `Processor::refresh_feeds`, out of
 routes, chains and negotiated formats - and publishes it into `Port::carries`
 and `Bus::carries`, where a window that wants to say what is *arriving* can read
 it, and where it decides which passes the engine runs. It does not decide what a
@@ -3031,7 +2774,7 @@ strip offers. A control that comes and goes as sources are patched in and out is
 the thing the greying was chosen to avoid, so answering the strip's question
 from a live arrival would put back what this rule takes away.
 
-## A meter band is a fact, not a preference
+## Meter bands follow configured capabilities
 
 **A strip's meter bands say what its channel is configured to carry and nothing
 else.** `audio_meter` is `carries.audio` and `midi_meter` is `carries.events`:
@@ -3067,7 +2810,7 @@ the fader threw them away with it.
 follows `notes_only` - `carries.events` without `carries.audio` - which is also
 what sets `data-signal` on the strip.
 
-## A reading you can type into
+## Editable numeric readouts
 
 **Clicking away takes the value; Escape puts it back.** Settled by the user
 2026-09-06. A field that can be read commits on blur, and only text the
@@ -3089,7 +2832,7 @@ tests hold them. **Two props decide which door a reading has**: handing over
 it, leaving `menu` as the only way in; passing neither leaves the field on the
 press, which is what a plugin's reading wants.
 
-**On a mixer strip the door is a right-click, and the reason is worth keeping.**
+**Use right-click to edit a mixer strip's numeric gain.**
 A single press on the gain readout snaps the fader to unity, so typing cannot
 have it. A double-click was tried and withdrawn on 2026-09-06: a double-click
 always fires a single click first and nothing at that moment says whether a
@@ -3102,17 +2845,16 @@ the target readout, not `current_target`: Yew delegates that to its event root.
 The plugin panel keeps its single click, because nothing there competes for the
 press.
 
-**Nothing on screen says a reading is typeable before you try, and that is
-settled.** Answered by the user 2026-09-06 against giving typeable readings a
+**Do not add a permanent edit indicator to numeric readouts.** Answered by the user 2026-09-06 against giving typeable readings a
 cue: the desk's standard is non-intrusive, and a mark on every readout is a
 thing a person has to learn to ignore. The plate `@include reading` draws means
 *a reading*, not *a reading you can type into* - `strip > column > readout`
-wears it and is typeable through the context menu, and so does
+uses it and can be edited through the context menu, and so does
 `input.transport-clock`, which is why the two looking alike is correct rather
 than the confusion it was once filed as. **Do not re-file the clock's dressing
 as a defect**, and do not add a hover cue without asking again.
 
-## What a port's dialog may honestly offer
+## Port-dialog capabilities
 
 Audio layout and MIDI support are independent choices, settled by the user
 2026-09-06. Every port can expose zero, one or two audio endpoints and one MIDI
@@ -3125,7 +2867,7 @@ controls the meter preference. An own-device node exposes the audio endpoints;
 the MIDI endpoint remains on the mixer node. A stored device preference may stay
 on while audio is None, so restoring audio also restores the device.
 
-## At an infinite ratio an expander has no knee
+## Expander gate mode and knee behavior
 
 A gate steps, and a step has no arc to round off — all a knee could do is move
 the switching point by half its width, which the threshold already says. So
@@ -3142,7 +2884,7 @@ controls their mode does not read.
 **The compressor is a different case and keeps its knee at every ratio**: it has
 no early return, so its soft-knee arm still applies however high the ratio goes.
 
-## A bus is not a signal kind
+## Independent audio and MIDI bus processing
 
 A bus holds samples and events side by side. It takes whichever half a source
 gives it and hands a destination the half that destination supports. The user's
@@ -3170,13 +2912,12 @@ seeded from `Carries::configured` and then recomputed on the control plane by
 `Processor::refresh_feeds` from what actually reaches the bus: the enabled input
 links' source formats, a lane, an armed recording, a plugin tap.
 
-**So the passes ask `carries` and nothing else.** `mix_buses` asks
+**Use `carries` to determine which signal-processing passes are required.** `mix_buses` asks
 `carries.audio` and `merge_buses` asks `carries.events`, and a bus that carries
 both is visited by both. A bus that carries neither costs each pass what an idle
 bus always cost.
 
-**But what a bus carries and which buses the audio pass walks are two questions,
-and they part company on a tail.** Unrouting the last source from a bus with a
+**Effect tails can require audio processing after incoming signal activity stops.** Unrouting the last source from a bus with a
 reverb on it leaves a bus nothing reaches - so it carries nothing and its strip
 is right to grey - and seconds of audio still to come out of its chain. Gating
 the pass on `carries.audio` alone cut that dead mid-cycle; gating it on
@@ -3237,7 +2978,7 @@ timed under their own names, which they were not until the same day - all three
 event phases had been logging under `deliver_direct`, so `timings` published
 their sum.
 
-## A synthesizer converts a kind, and a bus is still the adapter
+## Synthesizer audio and MIDI processing
 
 A synthesizer in a bus chain reads its event merge and adds samples to its audio
 sum. The event and audio passes stay separate.
@@ -3258,7 +2999,7 @@ to a bus is now one way to do it rather than the only one.
 **The two ends are not symmetric.** An input port asks
 `Inserts::produces_audio` with whether it has a MIDI endpoint at all, linked or
 not, because a strike, a lane or the virtual instrument arrives on that
-endpoint - so the carry is honest before anything is patched in. An output port
+endpoint - so the published capability is correct before anything is connected. An output port
 asks with `false` and its chain is still handed no messages: its event endpoint
 is a *destination*, filled after the chain has run, so a synth there would be
 rendering the cycle before. An audio width of `None` is the case that stays
@@ -3305,8 +3046,7 @@ from. `deliver_events` keeps its old place after the direct-out deliveries, so
 what an output port publishes is in the order it always was - moving it would
 swap a bus event against a direct event at the same offset.
 
-**A synthesizer's tail is what its voices are holding, not what its settings
-say.** A tail is what a chain still owes from input it has already had, and a
+**Derive synthesizer tail duration from active voices.** A tail is what a chain still owes from input it has already had, and a
 synth's input it has already had is *the notes that are down*: nothing sounding
 owes nothing, a chord owes its release the way a reverb owes its RT60. So
 `Synth::tail` asks the voice pool, and **floors at one frame** - the note-offs a
@@ -3331,7 +3071,7 @@ counts reads an `f64` back as no answer and falls to its default** - so a voice
 count set that way looks set and behaves unset. `encoded_settings` goes through
 the descriptor. Reach for it wherever a test sets a counted parameter.
 
-## The icons and flags are in the tree
+## Bundled icons and flags
 
 Everything livemix draws is in the tree and needs nothing fetched.
 
@@ -3407,7 +3147,7 @@ Also worth comparing the binary's mtime against the commit you meant to ship,
 and saying both timestamps when reporting an install. "Installed" and
 "installed the thing you asked for" are different claims.
 
-### A worktree is not the checkout the build expects
+### Build paths in worktrees
 
 This one bites in a worktree and nowhere else, and it fails in a way that looks
 like something other than what it is:
@@ -3455,7 +3195,7 @@ these state indicators steady.
 `crates/e2e` drives a real Firefox through geckodriver; everything about
 running it is written down in this section.
 
-### Run it incrementally, which is how it is meant to be run
+### Incremental browser-test runs
 
 **One e2e runner per project, across all its worktrees.** The runner holds
 `livemix-e2e.lock` in Git's common directory before reading a saved session,
@@ -3484,7 +3224,7 @@ cargo test -p e2e -- --last-session --list # what it would run
 E2E_SHOTS=1 cargo test -p e2e -- faders::  # and keep what it saw
 ```
 
-**`E2E_SHOTS` is a directory, and it reads like a flag**, so a relative one is
+**Treat `E2E_SHOTS` as a directory even when its value resembles a flag**, so a relative one is
 taken under `target/e2e-shots`. `E2E_SHOTS=1` is what a hand types when it means
 *yes*; before that resolution it made a directory called `1` in the test
 process's working directory, which is `crates/e2e` — screenshots in the checkout
@@ -3569,14 +3309,14 @@ restart without recreating the route. It and the older input-routing regression
 passed on Chromium on 2026-09-07. Firefox crashed in its graphics process before
 returning a test result; that run is not a pass.
 
-**Two greyings that look alike and are not.** `!audio` used to mean *this is a
+**Distinguish MIDI-only channels from channels with no signal.** `!audio` used to mean *this is a
 channel of notes*; since `bb82db14` it also means *nothing reaches this yet*, and
 code that conflated them drew a MIDI voice readout on an unassigned DCA. Reach
 for `notes_only` (`carries.events && !audio`) where the question is really "is
 this a channel of notes". And split a setting from a measurement: a **level**
 greys with its fader, a **peak** greys wherever there is no signal to measure.
 
-## The browser suite cannot see an ordering bug
+## Browser-test concurrency limitations
 
 **`crates/e2e` runs the desk on a `new_current_thread` runtime** (`harness.rs`),
 where spawned tasks are polled in the order they were spawned. The shipped
@@ -3594,7 +3334,7 @@ peaks request read the take's placement before the resize beside it had been
 applied. Three fixes were written and validated against a suite that could not
 exhibit it.
 
-- **Do not trust the browser suite about anything ordering-shaped.** It is
+- **Do not use browser-test results as evidence of concurrency correctness.** It is
   evidence about markup and about arithmetic, not about concurrency.
 - **A request that reads mutable desk state is a request that may read it from
   before the edit it followed.** Put what the answer is *about* into the
@@ -3603,7 +3343,7 @@ exhibit it.
 - Factoring a handler arm into a plain `async fn` is what lets a test state this
   without needing the race; see `web::snippet_peaks` and its test.
 
-## A tolerance wider than the fault is a test that cannot fail
+## Choosing meaningful test tolerances
 
 The waveform shortfall (`78944c15`) survived two rounds of "covered and not
 reproduced" because every gate aimed at it was blunter than the thing it was
@@ -3622,7 +3362,7 @@ aimed at:
 be and compare it against the slack.** And pass the values a caller actually
 sends: a sentinel that disables the branch under test is not coverage of it.
 
-## Testing a path that has a fallback
+## Testing optimized paths and fallbacks
 
 **On any path with a fallback, a test that asserts the work got done cannot
 tell the fast path from the slow one, and will pass against an implementation
@@ -3643,7 +3383,7 @@ exactly, proves the test can fail. This has caught a worthless test twice —
 once where the assertion could not distinguish the paths, and once where the
 revert was not a revert.
 
-## Measure before you fix, when the fix is large
+## Measure before making large changes
 
 **A chain of true premises can still end in a false conclusion, and re-reading
 will not find it.** MIDI input was diagnosed as a UMP encoding problem on five
@@ -3662,7 +3402,7 @@ distinguishes it from its neighbours first.** The cost of the measurement is
 always smaller than the cost of the work it authorises, and reasoning is at its
 most convincing exactly when every step of it is sound.
 
-## A diagnostic that says nothing
+## Actionable test diagnostics
 
 **Check the diagnostic before theorising about the silence.** Seventeen help
 tests once died on a wasm trap with no panic message, and the chase spent a
@@ -3687,7 +3427,7 @@ The same lesson applied within the hour to `wait_texts`, which reported what it
 expected and never what it read, so an empty list and a wrong name failed
 identically. It says `last read [...]` now.
 
-## A test that passes alone and fails in company
+## Tests that fail only in parallel
 
 **Not automatically the test's fault.** The reflex is "flaky, or pollution",
 and it can be wrong in a way that hides a real bug: what ran before may have
@@ -3709,7 +3449,7 @@ the coverage is kept and the dependence on ordering is not.
 A full sweep is the only place tests meet each other. A worker running one
 filter sees its test in an empty world.
 
-## Lessons a suite taught, kept because each cost a round
+## Regression-testing pitfalls
 
 The work that produced these is `git log`'s to record; what outlived it is the
 rule.
@@ -3766,7 +3506,7 @@ rule.
   a `data-test` are spelled alike**, which is how one selector naming an l10n
   key and no element at all survived a reading pass. And **a mechanical audit
   cannot see a pairing written on a neighbouring selector** - four of eleven
-  "zero-only" names are honest absence checks whose positive half is asserted
+  "zero-only" names are valid absence checks whose positive half is asserted
   three lines away on a different selector. That is the one thing a script gets
   wrong and a reader gets right.
 - **A state a browser cannot reach can be seeded.** The retired-takes rows need
@@ -3778,7 +3518,7 @@ rule.
   which passed every test that counted rows and failed the first one that read
   the file.
 
-## Cancelling a task is asking, not telling
+## Cancellation and task completion
 
 `JoinHandle::abort` requests cancellation; it does not wait for it. Anything the
 task holds — a bound socket above all — comes back when the task actually
@@ -3786,7 +3526,7 @@ stops, not when `abort` returns. Binding a replacement into that gap is a race,
 and it looks like the resource being spuriously unavailable. Await the handle
 when what it holds is what you are about to take.
 
-## What livemix holds in memory
+## Memory allocation and retention
 
 Almost everything is bounded by the model. The exceptions:
 
@@ -3803,7 +3543,7 @@ Almost everything is bounded by the model. The exceptions:
 - **An export is not bounded, and that is known.** `tracks::export` renders each
   lane to a WAV in memory; bounding it means streaming the response.
 
-## The cache
+## Cache storage
 
 `cache` is `key TEXT, value ANY`, and it is **not** configuration: nothing in it
 was chosen, so losing the table costs a restart its history and nothing else.
@@ -3829,7 +3569,7 @@ it is empty on PipeWire, which has one clock for the whole of itself.
 
 ## Migrations
 
-**The base schema is always complete.** `0000-00-00-00-initial.sql` spells out
+**The base schema is always complete.** `0000-00-00-00-initial.sql` defines
 what livemix stores *now*, not what it stored at the start, because
 `db::do_migrations` picks between two routes:
 
@@ -3849,15 +3589,13 @@ never what is recorded. `db.rs` has a test that a fresh open succeeds and
 produces the complete schema.
 
 
-# Working notes carried over from CLAUDE.md
+# Additional engineering notes
 
-Written in a session that did not know this file existed, so read the overlap
-against what is above rather than beside it. **One claim in it was wrong and is
-not reproduced here**: it said livemix publishes exactly one node, and concluded
-that MIDI could never have a quantum of its own. See "Ports that are their own
-nodes" above, which had it right the whole time -- `Bridge::open_device` stands
-a port on a `client-node` of its own, and what refuses that to a MIDI port is a
-media-class policy rather than the architecture.
+These notes overlap with earlier sections. One incorrect claim has been removed:
+livemix is not limited to publishing a single node. As described in *Separate
+PipeWire device nodes*, `Bridge::open_device` creates a port's own `client-node`.
+The restriction on separate MIDI-port quanta comes from media-class policy,
+not the node architecture.
 
 A live mixing desk: a PipeWire client that draws itself in a browser.
 
@@ -3866,7 +3604,7 @@ kanban`, board `livemix`) is what is still to be done, still a question, or
 still the user's to settle. Read this one for why something is the way it is,
 and the board for what to pick up.
 
-## Moving a worktree, and how git lies while you do
+## Moving and removing worktrees
 
 Moved here from the team skill on 2026-09-02, when that file was cut back to
 role definitions. None of this is recoverable by reasoning; all of it cost time
@@ -3902,7 +3640,7 @@ target it says "is the current working directory". Only a third location
 satisfies both. Step 1 alone strands the session, which is what made this look
 unrecoverable and cost a worker most of an afternoon.
 
-### Git lies while a worktree is being moved
+### Misleading Git status during worktree moves
 
 The worst of it, because every false answer points the same alarming way. Run
 from a worktree mid-move, git does not fail - it silently reports a **clean
@@ -3984,7 +3722,7 @@ defence against a bug that had cost the day. The cheapest guard is five seconds
 - `git diff --stat main...HEAD` and read the *file list*; a file nobody meant to
 touch is the tell.
 
-## Comments, and why there are few of them
+## Comment scope and rationale
 
 On 2026-08-31 roughly 23,000 lines of comment were removed from `api`, `web`,
 `livemix`, `e2e` and the small crates. The instruction was to be aggressive: the
@@ -4013,7 +3751,7 @@ The test a comment has to pass: it records a decision somebody would otherwise
 re-litigate, or it points at a test. A comment that describes mechanics fails it
 and should not be written.
 
-## Read a comment as a claim, not as a finding
+## Verify claims in comments
 
 What comments survive say **why**, not what, which is what makes them worth
 reading at all. It is also the one thing to be careful of: **seven of them
@@ -4057,7 +3795,7 @@ claim as a lead, not a fact - and when the answer decides what you do, the
 cheap move
 is to grep for the thing it names before believing it.
 
-### A conflict-free rebase is not evidence that it compiles
+### Validation after a rebase
 
 Two workers rebased onto each other's landed work on 2026-08-29 and one of the
 merges was textually clean and **did not build**: each had added an identical
@@ -4084,7 +3822,7 @@ could have added would have surfaced it. Only compiling the two together does,
 which makes this structurally the integrator's to catch rather than an omission
 by whoever wrote it.
 
-### Two habits that separate a green run from evidence
+### Validating regression tests
 
 Both come from the same observation: a suite reports on the checks it contains
 and on the code as it stands, so neither says anything about whether a new check
@@ -4113,7 +3851,7 @@ is worth having.
   on `From`. Both reasons would otherwise have been reconstructed by whoever hit
   them next.
 
-### Nothing gates what a stylesheet means
+### Stylesheet validation limits
 
 Sass compiles, `cargo test -p web` passes and the e2e suite passes whether or
 not a rule matches anything. Two shapes of silent failure have each cost a
@@ -4160,7 +3898,7 @@ rule - a walk that counts them tears
 interpolation, and both halves are nonsense; interpolations are masked before
 the walk and then expanded against the maps their own file defines.
 
-**The allowance list is the thing to watch.** It holds two kinds of entry - a
+**Keep the stylesheet-audit allowance list small.** It holds two kinds of entry - a
 test hook, and an element's only class - and it is useful only while it stays
 short. Adding to it is the last resort, after a rule and after deletion. Note
 the kind that bites: **a class with no rule can still be doing work as a
@@ -4172,7 +3910,7 @@ The scan still cannot prove that a selector matches the live DOM, including a
 `:has()` reaching through a portal. It recognizes simple generated class
 templates, not arbitrary runtime construction. Those cases need DOM assertions.
 
-### "Patchbay" in `_matrix.scss` does not mean dead
+### Verify stylesheet usage before removing rules
 
 The patchbay was folded into the routing matrix, and `_matrix.scss` still
 carries prose from before that. **The prose went stale; the rules mostly did
@@ -4191,7 +3929,7 @@ which is why this needs checking rather than a rule of thumb.
   as "used in the patchbay matrices"; it is used in every routing cell.
 - `.matrix` — set in exactly one place, `routing.rs:1252`. So the comment
   heading `.graph-node`, "the patchbay is a `.matrix` like every other",
-  describes a plurality that no longer exists. See "One drawing, two matrices",
+  describes a plurality that no longer exists. See "Consistent routing and patchbay matrices",
   which is the section that explains what did.
 - `.matrix-end` — **the one that really was dead.** Three sites, no `.rs`
   setter, no e2e selector, orphaned since the fold.
@@ -4199,7 +3937,7 @@ which is why this needs checking rather than a rule of thumb.
 So: **grep for a `.rs` setter and an e2e selector before believing any of it.**
 Three live rules and one dead one all wore the same word.
 
-## The audio path does not have the bug two audits went looking for
+## Scope of the audio indexing audit
 
 Recorded 2026-09-02 after two audits of the audio path, because a disconfirmed
 hypothesis is worth as much as a confirmed one here and would otherwise be
@@ -4239,14 +3977,14 @@ range.
 thread, or a new site that indexes off a count it did not compute itself. If you
 add one of those, the discipline above is what to follow.
 
-## The audio thread may not take a lock
+## Keep model locks off the audio thread
 
 This shapes the whole control path and is the constraint behind most of its
 apparent indirection.
 
-- The cycle **hears** and may lock nothing: it copies into `mixer::Ear` and
+- The processing cycle copies incoming messages without taking locks: it copies into `mixer::Ear` and
   returns.
-- `audio::control::deliver_controllers` **decides**, between cycles, where it can
+- `audio::control::deliver_controllers` interprets them between cycles, where it can
   read the model — which mappings answer to a message, what a control is worth,
   whether a learn is armed.
 - Levels reach a browser the same way: the cycle writes a lock-free cell
@@ -4255,7 +3993,7 @@ apparent indirection.
 Anything that moves a decision into the cycle is a priority inversion waiting
 for a busy desk.
 
-## The lock order, which holds today and is guarded by nothing
+## Lock ordering
 
 Audited 2026-09-02 by reading every function in `crates/livemix/src` that takes
 more than one lock, counting a lock as *held* only where its guard is bound
@@ -4311,7 +4049,7 @@ holds none of them - every one is a statement temporary, deliberately - which is
 why a function touching that much state is not the hazard it looks like. And
 most callers take one lock, do the work, and drop it before taking the next.
 
-## MIDI traffic reaches the monitor by explicit observation
+## MIDI traffic monitoring
 
 - **A control port** — a MIDI *input* some controller is joined to. The cycle
   copies what arrives into `mixer::Ear` as well as metering it, and the pass
@@ -4332,7 +4070,7 @@ have disappeared while it was offline. Polls carry both request ownership and
 an epoch: an obsolete callback cannot restore a deleted bus, release a newer
 request, or roll the displayed history back.
 
-## What a mapping can name, and what draws it
+## MIDI mapping targets and UI integration
 
 *From the session that built it; see `worktree-midi-learn` in the log.*
 
@@ -4356,7 +4094,7 @@ Two rules that were paid for:
   document and walks up with `closest("[data-control]")`, so making something
   learnable is putting its address in the DOM and nothing else — `Block::address`,
   `Slider`/`Rotary`'s `address` prop, or a bare attribute.
-- **A crossing is named by what it joins, not by the link it made.** A
+- **Address a crossing by its endpoints rather than a generated link ID.** A
   `GraphLinkId` is minted per link and would not survive the link being remade,
   so `RouteAddress::Link` holds the end out in the graph, this desk's port and
   the channel — the same three things the cell under the pointer covers.
@@ -4369,7 +4107,7 @@ got cheaper: narrowing to a controller is one press from three windows now, so a
 window reopening narrowed to whatever was read an hour ago would be more
 surprising than useful.
 
-### Two pieces of arithmetic moved into `api`, and why
+### Shared crossing and channel-map operations
 
 A mapping can name a routing crossing, and the server has to be able to work one
 with no browser connected. Both were the browser's; `web::components::graph` is
@@ -4384,7 +4122,7 @@ now a thin adapter over the first.
   crossing. `Routing::Msg::Toggle` goes through `routing::write_route`, which is
   what a learned mapping goes through too, so a press and a mapping cannot drift.
 
-**The one thing a mapping cannot do that a press can, and it is deliberate.** A
+**A MIDI mapping cannot open a rules window to edit a broader rule.** A
 crossing held by a rule *wider than itself* is not unticked; the matrix takes it
 to the rules window, opened on the rule that answers for it. A mapping has no
 window to open, so a mapping aimed at such a crossing does nothing at all.
@@ -4393,7 +4131,7 @@ the caller decides. **This is a non-behaviour, not a bug** — if it should do
 something, the answer is probably that it narrows the rule rather than presses
 the crossing, which is a decision rather than an implementation.
 
-### A mapping's range, and the strip that draws it
+### MIDI mapping ranges
 
 `api::MidiRange` is how much of a control's travel one mapping reaches, held in
 the control's own integer positions and applied where the span is fetched
@@ -4408,14 +4146,14 @@ the control's own integer positions and applied where the span is fetched
 - **A shift is clamped as a window, not end by end.** Clamping the ends
   separately squeezes the range flat against the end of the travel and there is
   nothing left to open it back up with. Tested both ways.
-- **The strip is a reading until it is asked for.** It lies along a fader, so one
+- **The range strip is read-only until editing is activated.** It lies along a fader, so one
   that answered the wheel on the way past would turn a scroll over a mixer into a
   range nobody meant to change. *Edit range* on the control's menu hands it over.
 - **It draws nothing where nothing is mapped**, which is what makes it affordable
   on every fader, knob and plugin parameter on the desk. That cheap half is the
   one that silently stops being true, so there is a browser test on both halves.
 
-### `.midi-*` is two windows sharing a stylesheet
+### Shared MIDI-window styles
 
 A `.midi-control` class already belonged to the traffic window, which is why the
 mapping row's name and address are `.midi-subject-name` /
@@ -4424,10 +4162,9 @@ mapping row's name and address are `.midi-subject-name` /
 **A mapping stores `enabled` as `enabled`.** It used to be written inverted, as
 `muted`, so that a row from before the switch existed would read as a mapping
 that works rather than one gone silent; the version went to 4 and the inversion
-went with it. There is one spelling now, and nothing to hold in your head at the
-call site.
+went with it. There is one representation, so callers do not need to translate between them.
 
-## What the manual's own tests pin
+## Manual-content test requirements
 
 *From the session that rewrote it.* The help suite asserts things the prose must
 keep, and they are invisible from the prose itself:
@@ -4442,7 +4179,7 @@ keep, and they are invisible from the prose itself:
   `the_manual_is_a_rail_of_pages_that_link_to_each_other`. Moving a link between
   pages moves that test with it.
 
-## A controller, its protocol, and the ports that name it
+## Controllers, protocols, and associated ports
 
 **This retired three whole layers, so anything written before it that mentions
 an ear's own port, a device row, a `control` flag on a port, or a `Connection`
@@ -4451,7 +4188,7 @@ longer carries `control`/`mouth` at all - a port carries `controllers`, and
 every question that used to be a scan over every controller asking *"is this
 port one of yours?"* is a field read on the port.
 
-**The cardinality is the part that got specified wrong, twice.** It was written
+**A port may be associated with multiple controllers.** It was written
 as `controller: Option<ControllerId>` on the port, and a first attempt reverted
 on discovering that a port may be read by **many** controllers - which is
 written down and tested in `shared/monitor.rs`, and is why the MIDI log's
@@ -4513,8 +4250,7 @@ There are two links, not three:
   middle are not things anybody makes or joins by hand.
 - **`Connection` is gone**, and with it a port joined to a controller by hand. A
   controller still *has* a control port, and a mouth exactly when `feedback` is
-  on; what changed is who says so. See *A controller, its protocol, and the
-  ports that name it*, which is the authoritative statement.
+  on; what changed is who says so. See *Controllers, protocols, and associated ports*, which is the authoritative statement.
 - **The server owns the lifecycle**, the way `Bridge::reconcile_ears` restates
   the ears: `SharedState::reconcile_controller_ports` makes sure every
   controller has its control port, has a mouth exactly when it asks for one, and
@@ -4644,11 +4380,11 @@ Other things worth knowing about the path:
   published to" no longer distinguishes a message from a silence. Anything
   asking whether the desk spoke has to read the *events*.
 
-## House vocabulary for tables, adds and removals
+## Tables and add/remove controls
 
 Three rules that hold everywhere, not only where they were last applied:
 
-- **`.data-table` is a *reading*** — a column of names beside a column of
+- **Use `.data-table` for read-only name/value tables** — a column of names beside a column of
   values, only read (`_data_table.scss`, `inspector`). A list where rows are
   edited, acted on, and added to is an **entity table**
   (`_entity_table.scss`): `.entity-table` (columns from `--entity-columns`),
@@ -4668,11 +4404,11 @@ Three rules that hold everywhere, not only where they were last applied:
   `banner`, both introduced 2026-09-03. `FilterBar` draws `.phrase` (the
   label and a `filter_bar::chip` naming what it is narrowed to, reading as
   one sentence) beside `.actions` (the way out, and any extra press a view
-  offers only while narrowed); a chip wears the same colour the thing it
+  offers only while narrowed); a chip uses the same color as the item it
   names is drawn with everywhere else. `Banner` is `Note`'s louder twin - same
   parts, `.banner.banner-warning`, said before the fields it is about rather
   than beside one.
-- **An add is a ghost where the thing goes, and it is a bare `+`.** Never a
+- **Use a `+` placeholder at the insertion location for add controls.** Never a
   button labelled "+ Add" in a heading. At the foot of a table that is
   `.entity-ghost`; in a matrix it is a **ghost line in the grid**
   (`.matrix-ghost`) on the axis this desk owns — both axes of the routing
@@ -4680,7 +4416,7 @@ Three rules that hold everywhere, not only where they were last applied:
   somebody else's hardware. Where more than one kind of thing can be made, the
   press opens a **menu** rather than growing into a row of buttons
   (`Routing::add_menu`, `GraphLinks::add_menu`).
-- **A destructive press goes through `<Confirm>`**, which says what the act
+- **Destructive actions use `<Confirm>`**, which says what the act
   *costs* rather than asking whether you are sure, and opens against the button
   that armed it.
 - **A new entity with a colour gets one from `Style::seeded`** — a random hue at
@@ -4690,14 +4426,14 @@ Three rules that hold everywhere, not only where they were last applied:
   controller off its own in `controllers::add`, and the four channels a fresh
   desk ships with are seeds 0 to 3 (`config::CHANNELS`).
 
-## The routing bar's three runs, and the one that overlaps on purpose
+## Routing filter groups and overlap
 
 Each side of the bar carries three runs: **who made the end** (`RoutingOrigin` -
 internal or external), **what it carries** (`RoutingSignal`), and **what kind of
 thing it is** (`RoutingKind`). They are separate runs because they are separate
 questions, and a person reaches for them at different times.
 
-**`api::is_synthetic` is the whole of the first one's reading.** It lives beside
+**Use `api::is_synthetic` to classify internal nodes.** It lives beside
 `SYNTHETIC_BIT` and `REMOTE_BIT` in `api`, because the two constants partition
 one id space and the surface and the daemon must not spell that bit test twice;
 `network::remote` imports it rather than keeping its own.
@@ -4708,8 +4444,7 @@ fact livemix sets when it publishes a node, where the other would be a guess off
 a port's properties - and a filter that guesses is a filter that is sometimes
 wrong about your own gear.
 
-**The overlap with the kind run is real, was left standing, and is drawn rather
-than hidden.** Every kind but *Devices* is livemix's own, so turning *external*
+**Show when origin and kind filters overlap.** Every kind but *Devices* is livemix's own, so turning *external*
 off and turning *Devices* off narrow the same rows. Reconciling them would have
 meant narrowing only the device run, which contradicts the rule that the toggle
 narrows the whole side and would make *internal* mean one thing for a device and
@@ -4721,7 +4456,7 @@ turning the origin back on brings back exactly what was there. **A control that
 is on and doing nothing has to say so; that is the rule, not this instance of
 it.**
 
-## One drawing, two matrices
+## Consistent routing and patchbay matrices
 
 The routing matrix and the patchbay are the same grid with different meanings in
 the cells, and the user's rule for them is that they stay that way: *"It is very
@@ -4729,8 +4464,7 @@ important that the matrices are styled similarly and uses the same classes even
 though they offer slightly different functionality."* Three things follow, and
 each of them was two answers before.
 
-- **A narrowing is per axis, and a head press narrows the axis that head
-  stands on.** `RoutingFilter` is
+- **Filtering is per axis; clicking a header filters that header's axis.** `RoutingFilter` is
   `{ from: RoutingEnd, to: RoutingEnd, effect, seed }` (`ui::window`), where
   `RoutingEnd` is `All | Port | Bus | Device`. It was two
   `PortId`s plus a `bus` and a `device` answering for *both* axes, so pressing a
@@ -4782,7 +4516,7 @@ each of them was two answers before.
     what feeds it gets the audio half of the machine. Only a control port is
     always MIDI, which is why the controllers page is the one caller that names
     a signal outright.
-  - **Every strip carries the pair** — `routes-in` and `routes-out`, wearing the
+  - **Every strip carries the pair** — `routes-in` and `routes-out`, using the
     two arrows a controller's own presses wear. A controller keeps one press per
     port, and that is not an inconsistency: the control rule voids everything a
     control port meets except the machine, so each of its two ports has exactly
@@ -4803,8 +4537,7 @@ each of them was two answers before.
     the state where neither had been switched off, which two toggles say by both
     being on. A filter that can empty a view has to survive emptying it, which
     is why the run is drawn in the empty state too.
-- **The presses that open a run out stand in a band of their own, against the
-  ticks** (`.matrix-acts`, `.matrix-acts-col` turned): the column between the
+- **Place expand controls in a separate band aligned with matrix cells** (`.matrix-acts`, `.matrix-acts-col` turned): the column between the
   names and the grid down the side, the row between the column names and the
   grid across the top. A press *inside* a name cell is placed by whatever the
   thing is called, so a run of them scatters — which the patchbay settled for
@@ -4816,7 +4549,7 @@ each of them was two answers before.
     control is dropped from hit-testing, so the sentence explaining why it is
     inert is the one thing a hand cannot reach.
   - It offers to open, never to close. A run with nothing in it can arrive
-    *open*, and a greyed press wearing the close glyph reads as a way back that
+    *open*, and a disabled button with the close icon suggests a way back that
     has been taken away.
 - **An axis label reads the way its axis does.** `To` is turned
   (`.matrix-axis.turned`) and stands in the band at the head of the run of
@@ -4835,7 +4568,7 @@ filled:** no browser test covers the disabled switch.
 known and accepted: on a desk with nothing plugged in, the filter is
 unreachable.
 
-## What is stored, and how
+## Stored settings and serialization
 
 - One keyed table of `key -> JSON`, `Global` or `Session` scope. **An id lives
   inside its key** (`controller[<id>]`), which is what makes stored ids stable
@@ -4849,7 +4582,7 @@ unreachable.
   | internally tagged, **named** fields | yes | yes |
   | internally tagged, **tuple** payload | **no** | no |
 
-- **A stored key survives a rename of everything around it.** The bar along the
+- **Preserve stored keys when renaming UI concepts.** The bar along the
   top was renamed from status bar to toolbar on 2026-09-06 - the module, the
   types, the props, the messages, the tests, the `data-test` marks and seventeen
   l10n keys - and `api::ConfigField::StatusBar = "status-bar"` **stayed exactly
@@ -4866,93 +4599,76 @@ unreachable.
   rather than an inherited one. An address is a path, it round-trips through its
   own `FromStr` and `Display`, and it is **typed by hand** in the mapping field -
   so text is the form it already exists in everywhere else. Storing it
-  structurally would mean a second spelling of the same thing.
+  structurally would duplicate the same information.
 
-## Nothing runs but the commands you type
+## Build and validation tools
 
-There is **no CI, no git hook, no `justfile` or `Makefile`, and no pre-commit
-config** in this repository, and nothing is ever pushed, so adding a workflow
-would not change that. `crates/tools` is a code generator, not a gate. The gates
-are `cargo fmt`, `cargo check`, `cargo test` and the SCSS compile, and they run
-because somebody typed them.
+This repository has no CI, Git hooks, `justfile`, `Makefile` or pre-commit
+configuration. Commits are not pushed. `crates/tools` generates code; it does
+not automatically validate changes. Validation commands such as `cargo fmt`,
+`cargo check`, `cargo test` and the SCSS compiler run only when explicitly
+invoked. Follow the user's restrictions on running them.
 
-**`cargo clippy` is run nowhere at all** - not in a document, a manifest or a
-script. This has one consequence worth knowing before you try to enforce a rule:
-a `[workspace.lints.clippy]` entry does nothing here. `clippy::` lints are tool
-lints, which rustc accepts and ignores, so they never fire under `check`,
-`build` or `test`. Writing `unwrap_used = "deny"` into the root manifest would
-look like a guard and be inert.
+`cargo clippy` is not part of the validation workflow. A
+`[workspace.lints.clippy]` entry therefore does not enforce a rule here:
+rustc accepts and ignores `clippy::` tool lints during `check`, `build`
+and `test`. For example, adding `unwrap_used = "deny"` alone would not
+prevent panicking calls.
 
-**So a rule that has to be enforced is enforced by a test**, because tests are
-the only thing that runs. `l10n::tests::every_key_is_one_something_asks_for` is
-the house pattern: it walks the crate's own `src` at test time and asserts a
-property over the sources themselves. It also carries the guard such a test
-needs - `assert!(count > 100, "the scan found N, which means it stopped working
-rather than that the application stopped having any")` - so that the check fails
-loudly when its own walk breaks instead of passing over an empty scan. Copy that
-assertion along with the shape; a source-scanning test without it is a test that
-quietly stops testing.
+Use tests for automated repository-rule checks.
+`l10n::tests::every_key_is_one_something_asks_for` scans the crate's `src`
+and asserts properties of those sources. A source-scanning test also needs a
+guard against an empty or incomplete scan, such as its `assert!(count > 100)`.
+Otherwise a broken scan can make every check pass without examining anything.
 
-**The two sweeps that walk the most are `crates/sweep`**, which `crates/web`
-takes as a dev-dependency and `tools` calls as `check-classes` and `check-l10n`
-- the same reading, once with an assertion behind it and once with somewhere to
-print. The guards went into the crate rather than staying in the tests, so both
-callers get them. It is a shared crate and not a shell-out to `tools` because
-what makes `cargo test -p web` the gate to reach for is that it needs no wasm
-target, and `tools` would put `reqwest` and `image` in front
-of it.
+`crates/sweep` provides the shared class and localization scans. It is a
+dev-dependency of `crates/web` and is also called by `tools` as
+`check-classes` and `check-l10n`. Scan guards live in the shared crate so
+both callers use them. Keeping this code separate from `tools` allows
+`cargo test -p web` to run without a WASM target or the additional
+`reqwest` and `image` dependencies.
 
 ## Testing
 
-**Run targeted suites only, while anybody else is working.** From the user, and
-it is a standing instruction rather than advice: there is no value in running
-anything wider than the tests covering the change in hand. Several sessions
-share one checkout, one target directory and one build lock, so a broad run
-costs everybody else their build and buys the runner nothing they did not
-already know. `cargo test -p <crate> <filter>` and `cargo test -p e2e -- <name>`
-are the shapes to reach for; a full sweep is the co-ordinator's to ask for, when
-the work is done and the tree is quiet. **After a fix, the browser suite is
-`cargo test -p e2e -- --last-session`**, which runs what the last run left
-rather than all of it.
+When test execution is authorized and other sessions are working, run only
+suites covering the current change. Sessions share target directories and build
+locks, so broad runs delay other work. Use `cargo test -p <crate> <filter>`
+or `cargo test -p e2e -- <name>`. After fixing browser-test failures, use
+`cargo test -p e2e -- --last-session` to run the cases left by the previous
+run.
 
-Two corollaries worth stating, because both have cost real time here:
+The coordinating session owns `cargo test --workspace` and unfiltered e2e
+runs, and schedules them when work is complete and the tree is quiet.
+The e2e suite requires a Trunk-built `crates/web/dist`. When a full sweep is
+requested, the complete pair of commands is
+`cargo test --workspace -j 4 --no-fail-fast && cargo test -p e2e --lib`.
 
-- **Do not re-run a suite to feel better about a commit.** A targeted run that
-  passed is the evidence; running it again after deleting an unrelated test is
-  ceremony, and on a shared machine it is somebody else's compile.
-- **A failing build is not automatically yours.** In a shared tree the crate you
-  depend on may be mid-edit by another session — `cargo test -p e2e` failing
-  inside `crates/api` is theirs to fix, not a thing to work around. Check `git
-  status` before debugging.
-
-- **`cargo test --workspace` and unfiltered e2e belong to whoever is
-  co-ordinating.** They share one target directory and one lock, and the e2e
-  suite wants a Trunk-built `crates/web/dist`.
-- The cheapest complete sweep is two commands, not three:
-  `cargo test --workspace -j 4 --no-fail-fast && cargo test -p e2e --lib`.
-- **Default e2e fixtures do not process signals.** Twelve `midi::` tests once
-  stayed green while MIDI input was dead. Use `Setup::internal_audio` for actual
-  internal delivery, and a native-backend probe for transport and scheduling.
-- Fixtures exist for what a browser cannot press: `Setup::graph`,
-  `Setup::timings`, `Setup::midi`, `Setup::mapped`, and `Session::send_midi`
-  for an arrival *while the run is going*. To test meter levels, run the internal
-  engine and play through the UI into the port the browser created.
-- **A crash during boot reports nothing but a timeout** (`e2e/src/lib.rs`). An
-  application that dies while being restored takes the watcher with it, so the
-  most explanation-worthy failure has the least to say. The comment recording
-  that this cost an afternoon of bisecting is kept deliberately.
-- **The DSP chart is not drawn at all in a narrow dock**, and it needs the
-  `timings` fixture; without either, a check on it passes by finding nothing.
-- **A suite is blind to its own erosion.** A deleted assertion, a weakened rig,
-  an added `#[ignore]` all sweep *green*. When a diff removes lines from a test,
-  say why before it lands.
-- **`cargo test -p web` runs the l10n suite**, which scans every key: one bad or
-  unasked-for string turns it red. It also enforces prose rules — an em dash in
-  a string that is read on screen is rejected as "a clause wanting a conjunction".
+- Do not repeat a passing targeted suite without a relevant change or
+  unresolved concern.
+- Check `git status` before investigating an unexpected build failure.
+  Another session may be editing a dependency; coordinate with its owner
+  rather than working around an incomplete change.
+- Default e2e fixtures do not process signals. Use `Setup::internal_audio`
+  for internal signal delivery and native-backend probes for transport and
+  scheduling. Browser checks alone previously missed broken MIDI input.
+- Use `Setup::graph`, `Setup::timings`, `Setup::midi`, `Setup::mapped`
+  and `Session::send_midi` to arrange conditions that browser interactions
+  cannot provide. The last can inject MIDI during a run. To test meter levels,
+  run the internal engine and play through the UI into the browser-created port.
+- A crash during startup can appear only as a timeout in `e2e/src/lib.rs`:
+  application restoration can fail before its watcher can report the cause.
+  Preserve the explanatory comment about this diagnostic limitation.
+- The DSP chart requires the `timings` fixture and a sufficiently wide dock.
+  Verify it is rendered before asserting its behavior.
+- Passing tests do not establish that coverage was preserved. Explain removed
+  assertions, weaker fixtures or added `#[ignore]` attributes in the change.
+- `cargo test -p web` includes the localization scan. Invalid or unused keys
+  fail it. It also enforces UI prose rules, including rejecting em dashes used
+  to join clauses.
 
 ## Do not run livemix instances
 
-Not to reproduce something, not on a scratch database and a spare port. Write a
-test and probe through that. Probing what the *platform* does is different and
-encouraged — two `TcpListener`s settling a question in five lines is not
-standing up a mixer.
+Do not launch livemix to reproduce an issue, including with a temporary database
+or alternate port. Exercise the behavior through a test. Small probes of
+platform behavior are allowed; for example, using two `TcpListener` instances
+to check socket behavior does not require starting the mixer.
