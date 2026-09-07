@@ -212,32 +212,41 @@ test using it proves the rule, not that any real window reaches it.
   before deciding which. The user's reading of it is that the window "is quite
   confused what to do in that instance", so treat the narrowed-from-routing case
   as its own state to get right, not as a styling detail.
-- [ ] **Drop the MIDI meter setting and draw the meter when MIDI is enabled.**
-  User-decided 2026-09-07: the option earns nothing on a strip. Today
-  `api::MidiMeter` is a three-way `Auto`/`On`/`Off` whose `draws(carries)`
-  answers `carries.events` on auto, so the meter follows what has recently
-  arrived rather than how the strip is configured. Make it follow
-  `ConfigField::MidiEnabled` instead, which is the flag that already decides
-  whether the strip presents a MIDI endpoint at all, and take the control out:
-  `midi_select.rs`, the `config-midi`, `config-midi-hint` and
-  `config-midi-auto`/`-on`/`-off` strings, and the `Midi` config field's reads
-  in `state.rs`, `config.rs` and `shared.rs`.
+- [ ] **Meters follow what the channel is configured to carry.** User-decided
+  2026-09-07, about the "MIDI meter" row in a strip's settings window and its
+  `auto` option. The rule is one sentence and applies both ways: a MIDI band is
+  drawn when MIDI is enabled on the channel, an audio band when the channel has
+  audio, and there is no setting for either.
 
-  A meter that appears only once traffic has arrived is the behaviour being
-  removed, so a strip with MIDI enabled and nothing playing should now show an
-  idle band. That is the visible change to check, and it is what the setting's
-  own help text used to offer `On` for.
+  The audio half nearly does this already - `control.rs` fills a strip's
+  `Reading` with `audio: port.carries.audio`. The MIDI half is the odd one out:
+  `midi: port.midi.draws(port.carries)`, where `api::MidiMeter` is a three-way
+  `Auto`/`On`/`Off`. Answer both from `Carries::configured(kind, midi_enabled)`,
+  which is already exactly this rule - `audio: kind.channels() != 0`,
+  `events: midi_enabled` - and take the setting out: `midi_select.rs`, the
+  `config-midi`, `config-midi-hint` and `config-midi-auto`/`-on`/`-off` strings,
+  the row in `config.rs` (the `config-midi-enabled` row above it stays; that is
+  the endpoint flag and it is what the meter now follows), the `Midi` field's
+  reads in `state.rs`, `config.rs` and `shared.rs`, and the `MidiMeter` enum
+  with the doc comment that argues for keeping it.
+
+  **This is a real behaviour change, not only a removal.** A port's `carries` is
+  seeded from the configuration but then overwritten by the backend through
+  `set_port_carries`, so today a band tracks what routing actually delivers -
+  "wherever notes reach and not where they only might", as `MidiMeter`'s own
+  comment puts it. Afterwards it tracks how the channel is set up: a MIDI-enabled
+  channel with nothing arriving shows an idle band, and a band no longer comes
+  and goes as routing changes. That is the intent; it is also the thing to look
+  at first when it lands, and what the tests should pin.
 
   **A bus has no `MidiEnabled` to follow.** It carries `midi: MidiMeter` like a
   strip but has no endpoint flag of its own - `buses.rs` reads a *port's*
-  `midi_enabled` when it needs one. So the bus half of this needs deciding
-  rather than deleting: leave it on the traffic-following behaviour, or derive
-  it from whether anything MIDI links into it. Settle that before touching the
-  enum, since removing `Auto` decides it by accident.
+  `midi_enabled` when it needs one. Settle the bus half deliberately rather than
+  letting the removal of `Auto` decide it.
 
   Existing desks have a stored value for the field. Ignoring it on read is
-  enough - `from_stored` already falls back - but say so, and do not leave a row
-  that no longer means anything being written back.
+  enough, but say so, and do not keep writing back a row that means nothing.
+
 - [ ] **A mapping's settings window jumps to the bottom when it is enabled or
   disabled.** User-reported 2026-09-07. The switch is `midi-config-enabled` in
   `midi_mapping_config.rs`, whose `SetEnabled` edits the mapping and lets the
