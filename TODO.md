@@ -191,12 +191,22 @@ or live application run still needs explicit authorization.
   Keep the two tool selections independent; this is presentation consistency,
   not a change to what the tools operate on. Verify both bars together at normal
   and narrow widths, including navigation controls and active/disabled states.
-- [ ] **Finish Rotary's disabled and keyboard behavior.** _(dispatched: rotary worker)_ `Block` is fixed;
-  the component sweep found `Toggle`, `InlineToggle`, `MenuItem` and
-  `Switch` already expose disabled state. `Rotary` still gates drag/set/reset
-  messages but renders only `unavailable`, without `aria-disabled`, keyboard
-  handling or tabindex. Decide its interaction as a whole and test the rendered
-  semantics. Display-only readouts and meters are outside this task.
+- [ ] **Give both Fader and Rotary a keyboard route back to the detent.**
+  Neither offers one: a double-click is the only way back, so a control reached
+  by keyboard cannot be returned to its detent at all. `b5f10547` deliberately
+  did not invent a binding for the knob alone, since any candidate
+  (`Backspace`, `Delete`, `Escape` - which a menu already owns) would exist
+  nowhere else in the desk. Decide it once for both controls.
+- [ ] **Stop Fader's wheel and double-click firing while it is disabled.**
+  `Fader` leaves `onwheel` and `ondblclick` attached and relies only on a
+  missing `tabindex`, so a disabled fader still answers a wheel. `Rotary` gates
+  the messages in `update` and genuinely refuses; make the fader match.
+- [ ] **Compare all of `Rotary`'s props in `changed`.** `title`, `detent` and
+  `readout` are still not compared, so a change to one of them alone leaves the
+  knob stale. Pre-existing, and `b5f10547` added `min`/`max` only because they
+  now appear in the DOM. `Slider` uses `props != old`, which here would redraw
+  on every parent frame where a call site rebuilds its `onchange`; decide which
+  answer this control wants.
 - [ ] **Unify pre/post-fader strength and add a non-hue cue.** Strip,
   chain-drop and matrix rules still use different washes. Preserve the
   matrix's connected/off/impossible glyph distinctions.
