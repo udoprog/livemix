@@ -2052,6 +2052,14 @@ while a mixer is given over that bar is the only way out.
 
 ### Four mechanisms that each cost a day
 
+- **A captured pointer retargets the compatibility mouse events.** `click` and
+  `dblclick` go to the capture target, so a double-click handler on the element
+  that was pressed never fires - the piano roll's stems lost exactly this on
+  2026-09-07. Resolve the element under the pointer with `elementFromPoint`
+  instead of trusting the event's target.
+- **`pointer-events: none` on decoration is silent when the decoration becomes a
+  control.** No press arrives, nothing errors, and the handler looks wrong. The
+  editor pane's keyboard was unreachable for this reason and nothing said so.
 - **A press on something that cannot take focus raises no `blur`.** A range strip
   is focused as it is armed, so losing focus is the way out of the edit - but a
   press on an element that cannot hold focus moves no focus at all, and nothing
