@@ -114,14 +114,19 @@ and `channel-surface` on the same day; both heads were already carried by `main`
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
-- [ ] **Silence synth pitches above Nyquist.** *Dispatched 2026-09-07 to the `synth-nyquist` worker.* User-decided 2026-09-07, out of
-  keeping the aliasing or clamping to the top playable note: a note the sample
-  rate cannot reproduce does not sound at all. Clamping was rejected because it
-  mistunes, and aliasing because it is audibly wrong. The runaway oscillator
-  magnitude was already fixed and is not this. Silence the voice rather than
-  letting it fold down, and test at more than one sample rate, since where the
-  limit falls moves with it - a note that is silent at 44.1k may sound at 96k
-  and that is correct.
+- [ ] **Say how far the synth's band-limiting actually gets.** The Nyquist item
+  covered the fundamental, which is what it was scoped to, and a saw or square
+  just *under* the limit is still mostly energy above it. `poly_blep` in
+  `synth.rs` corrects the discontinuity for saw and square only; **triangle is
+  naive and nothing band-limits it at any pitch**. Whether that is audible at a
+  playable note is unmeasured - measure before deciding it is a defect.
+
+  Two leads found beside it, neither diagnosed. The generator plugin has the
+  same shape of exposure but is bounded out of it: `ParamDesc::hz` caps `freq`
+  at 20000 and the wanted rate is 48000, so it can only exceed Nyquist on a
+  graph below 40k. And `pitch.rs` can shift a high input above Nyquist, up to
+  +12 semitones or +1000 Hz - a shifter's aliasing story is resampled input
+  rather than a generated waveform, so it is a different question from this one.
 - [ ] **A stale note fetch overwrites an edit that has already landed.** *Dispatched 2026-09-07 to the `roll-editing` worker.*
   User-reported 2026-09-07 as MIDI edits that "quickly snap" back. `Msg::Notes`
   in `tracks.rs` does `self.notes.insert(key, ..)` unconditionally: it never
