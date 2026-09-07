@@ -8,7 +8,7 @@ musli-web = { version = "0.4.9", default-features = false, features = ["web03", 
 api = { path = "../api", default-features = false, features = ["yew"] }
 # Every stored setting is a versioned envelope decoded straight out of the value
 # the row holds; see `crate::stored`.
-musli = { version = "0.1.5", default-features = false, features = ["alloc", "std", "value", "json"] }
+musli = { version = "0.1.6", default-features = false, features = ["alloc", "std", "value", "json"] }
 # The same coefficients and curves the audio backend runs, so a plugin's
 # visualization is derived from the DSP rather than restating it.
 dsp = { path = "../dsp" }

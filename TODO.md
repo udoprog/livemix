@@ -28,10 +28,11 @@ passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority
 
-Both suites are green apart from one upstream defect. On 2026-09-07 the
-workspace sweep went from 2251 passed / 8 failed to **2271 passed / 2 failed**,
-and `cargo test -p e2e` from 388 / 13 to **402 passed / 0 failed**. The two
-remaining are one bug in a dependency, parked below.
+Both suites are green. On 2026-09-07 the workspace sweep went from 2251 passed
+/ 8 failed to **2271 passed / 2 failed**, and `cargo test -p e2e` from 388 / 13
+to **402 passed / 0 failed**. The last two were one upstream defect and are
+green as of musli 0.1.6, below; the sweep has not been re-run since, so 2273 is
+an expectation and not a measurement.
 
 **The finding worth keeping from that triage.** Every one of the original eight
 red unit tests, and all thirteen red browser tests, arrived red with the very
@@ -534,18 +535,6 @@ Each item below is blocked by something no agent in this checkout can supply.
 The rationale is part of the item: unpark it when the stated blocker lifts, and
 do not re-file it as ordinary work in the meantime.
 
-- **A `TracksConfig` float does not survive its own JSON column.**
-  `every_persisted_type_survives_its_column` and
-  `the_editor_split_is_stored_and_keeps_both_halves_reachable` are one bug and
-  it is not livemix's. A config written as `"editor-split":0.6` decodes as
-  `0.6000000000000001`, and `0.35` as `0.35000000000000003`. The serialized
-  text is right, so the loss is on the way in, and both values are exactly what
-  `6.0 * 0.1` and `35.0 * 0.01` give in `f64` while `6.0 / 10.0` and
-  `35.0 / 100.0` give the literals back - musli's JSON number parser is scaling
-  by a power of ten instead of dividing by one. *Parked on an external
-  dependency:* `musli` is a registry crate at 0.1.5, not vendored here, so the
-  fix is upstream and submitting it is the user's call. These are the only two
-  red tests in the workspace.
 - **Windows MIDI transport is missing.** Independent endpoints exist, but
   hardware MIDI and Virtual Instrument injection need a Windows event transport.
   *Parked on environment:* there is no Windows host reachable from here, and the
