@@ -276,29 +276,32 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   MIDI, whether the window is opened plain or narrowed to a device from the
   routing window. Treat it as one defect until a measurement splits it.
 
-  Nothing below is a finding; they are the cheapest checks, in order.
+  **Measured 2026-09-07 and landed on main.**
+  `midi::a_message_sent_while_the_window_is_up_arrives_in_it` opens the window
+  on a quiet desk, sends on two ports with it up, and sees both lines - run
+  against the frontend as it stood before the branch touched it. So everything
+  downstream of `Shared::on_midi_message` is in the clear: the ring, the wire,
+  the poll cursor and the client gate. It is also the first test anywhere that
+  covers traffic arriving *while* the window is open; every other one is handed
+  a log seeded before it opened.
 
-  - **Is the desk writing anything down?** `note_midi` in `monitor.rs` returns
-    early unless `midi_logging()`, which reads the `MidiLog` config field and
-    defaults to true - but a stored `false` silences every subject at once,
-    which is the shape of what was reported. Read the field on the running desk
-    before anything else.
-  - **Is the tap reached at runtime?** The monitor's own unit tests call
-    `note_midi` and `midi_monitor` directly and are green, so they say nothing
-    about whether the backend calls `on_midi_message` in `shared/midi.rs` on a
-    live cycle. Instrument that call rather than reasoning about it. Note its
-    watched-port branch is gated on `!read`, so a port some controller already
-    reads is written down under `MidiSubject::Controller` and not under the
-    port - correct by design, and worth confirming rather than assuming when
-    the filter is a port.
-  - **Does the client keep what arrives?** The window polls on a 100ms ticker
-    and passes every response through `History` in `midi_monitor.rs`:
-    `request` refuses to issue while `pending` is set, `finish` drops any
-    response that does not match the outstanding request, and `admit` drops any
-    whose epoch has moved. A `pending` that is never cleared, or an epoch bumped
-    by `invalidate`/`buses_changed` on every state burst, would swallow every
-    response silently and look exactly like a dead window. The opening burst of
-    state is the thing to watch it against.
+  **What is left is one segment no test reaches.** e2e injects live MIDI by
+  calling `on_midi_message` directly from `Application::run`'s `midi_live` task,
+  so `Processor::drain_ears` and `control::deliver_controllers` are never
+  exercised. That is where this now sits. On the running desk, in order:
+
+  - **Read the window's "Listening to" list.** "Nothing to listen to yet" means
+    no ear is open and nothing downstream can help: `SharedState::control_ports`
+    opens one only for a desk *input* port with a controller joined to it, or
+    one explicitly watched.
+  - **Read the `Logging` toggle in the same bar.** `midi-log` stored as `0`
+    silences every subject at `note_midi`, which is the exact shape of the
+    report, and the e2e desk has no such row so no test can see it.
+  - **Then instrument `deliver_controllers`** in `audio/control.rs` with a count
+    of what `mixer.drain_ears` hands out per cycle.
+  - `set_ears` is called from `reconcile_ears` inside a reconcile pass. A
+    controller joined to a port *after* startup with no reconcile following
+    would leave the ear closed.
 
   The virtual instrument may still have a second, narrower problem behind this
   one: its strikes go into the inject queue in `virtual_note_with`
@@ -351,34 +354,6 @@ overflow points. `TestDriver::set_style` pins a property inline to reach one
 anyway, as `the_glyph_bars_presses_share_width_and_wrap_when_narrow` does - a
 test using it proves the rule, not that any real window reaches it.
 
-- [ ] **Shorten the watch entries in the routing and strip menus.**
-  *Dispatched 2026-09-07 to the `traffic-window` worker.* User-reported
-  2026-09-07 as too wordy. `routing-watch-midi-on` reads "Watch
-  this device in the MIDI monitor" and `routing-watch-midi-off` "Stop watching
-  this device in the MIDI monitor", with `strip-watch-midi-on`/`-off` saying the
-  same about a channel. The window they point at is called Traffic
-  (`window-midi-monitor`), and the controller menu already says "In Traffic"
-  (`controller-menu-traffic`), so the long forms are wordier than the neighbours
-  they sit beside and name a window by a name it does not carry. Keep the
-  on/off states distinguishable at a glance.
-- [ ] **Make the Traffic window's filtered state read like routing's and the
-  mixer's.** *Dispatched 2026-09-07 to the `traffic-window` worker.*
-  User-reported 2026-09-07. The window is not missing the widget: its view
-  already renders `FilterBar` with the same `filter-bar` class that
-  `Rules::filter_bar` uses. What differs is the contents - filtered to a
-  controller it draws `controllers::ControllerName`, which carries its own
-  ground, text and glyphs, where routing and the mixer draw `chip(...)`.
-  Screenshot both before choosing between drawing a chip there and bringing the
-  two treatments together; the controller's own colour is used deliberately
-  elsewhere and may be worth keeping.
-
-  Narrowing to a device from the routing window reportedly leaves "a weird clear
-  button" and little else, which is the same bar with nothing legible inside it.
-  That is evidence for this item and possibly for the empty-window one above:
-  find out whether the chip is rendering blank or the subject it names is gone
-  before deciding which. The user's reading of it is that the window "is quite
-  confused what to do in that instance", so treat the narrowed-from-routing case
-  as its own state to get right, not as a styling detail.
 - [ ] **A strip greys only when it carries nothing by configuration.** *Dispatched 2026-09-07 to the `channel-carries` worker.*
   User-decided 2026-09-07: a strip with no active route must stay configurable,
   because configuring it is what you do *before* the route exists. The selective
