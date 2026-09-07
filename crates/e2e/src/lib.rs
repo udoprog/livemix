@@ -744,7 +744,7 @@ impl TestDriver {
     }
 
     /// **Force one inline CSS property on an element**, the same lever a
-    /// hand-typed `style=""` pulls — for a size no real window is narrow
+    /// hand-typed `style=""` pulls, for a size no real window is narrow
     /// enough to produce on its own, such as a popover's own row.
     pub async fn set_style(
         &self,
