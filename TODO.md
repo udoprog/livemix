@@ -21,7 +21,17 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
   to audio effect inputs. Follow the endpoint through the contract, routing UI
   and actual delivery; do not offer a silent route. `codex/virtual-routing-visibility`,
   `codex/notes-only-plugin-picker` and `codex/dormant-midi-rule-label` hold
-  neighbouring attempts worth reading before editing.
+  neighbouring attempts worth reading before editing. Its branch was rebased onto
+  `main` on 2026-09-07, resolving one `Chain::produces_audio` doc conflict toward
+  main's rule; the commit's claim that a port's chain is handed no messages is
+  stale. `what_a_port_started_carrying_is_written_down_for_the_mixer` belongs to
+  this item, below.
+- [ ] **Settle what a MIDI-only port carries.**
+  `what_a_port_started_carrying_is_written_down_for_the_mixer` has been red since
+  `d104257a` made `midi_input()` build a `Kind::None` port, which makes
+  `carries_audio()` false against the `audio: true` that `bb82db14` asserted for
+  `midi_input()` plus a Generator. Fixing it means choosing a semantics, so it
+  rides with the synth-MIDI-input item that owns the area.
 - [ ] **Deliver MIDI track playback to a pre-fader channel tap.**
   **channel_backend, dispatched 2026-09-07 on `codex/midi-track-playback-tap`.
   Re-scoped 2026-09-07:**
@@ -32,35 +42,86 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
   consistent copy of the production database at `~/.config/livemix/livemix.db`,
   which is present. Never edit the original. Trace playback through the selected
   tap into the channel and synth, with processing regressions and browser
-  coverage where practical.
+  coverage where practical. `refresh_tracks` is the first place to look: its
+  `track_width` drops a width of zero, so a MIDI-only strip yields no
+  `WantedPlayback` at all and the mixer rig cannot see it, because
+  `Rig::restate_tracks` builds `WantedPlayback` directly.
 
-## Checkpoints awaiting lead merge
+- [ ] **Attribute the eight red unit tests and thirteen red browser tests.**
+  Measured either side of the 2026-09-07 landing and unchanged by it: the
+  workspace sweep is 2251 passed / 8 failed, and `cargo test -p e2e` is 388
+  passed / 13 failed. The eight are
+  `an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee`,
+  `an_oversized_playback_record_does_not_block_later_notes`,
+  `what_a_port_started_carrying_is_written_down_for_the_mixer`,
+  `requests_during_either_half_of_a_pitch_swap_reach_the_requested_sound` and its
+  voice twin, `every_persisted_type_survives_its_column`,
+  `the_editor_split_is_stored_and_keeps_both_halves_reachable` and
+  `every_styled_rule_is_written_or_accounted_for`. The two swap tests are *not*
+  answered by the landed low-note period search, which only touched
+  `history_len` and `shortest_peak`; they fail on mode changeover with "latest
+  mode differs from the running frequency shifter". At twenty-one red the suite
+  can no longer say whether a landing broke something without diffing two full
+  runs, which is why these numbers are written here.
 
-Reviewed 2026-09-07. Each branch is one clean commit in its worktree with
-nothing uncommitted, and each satisfies a numbered item below rather than
-standing on its own. None has been verified by the lead yet, so a merge still
-needs the targeted tests and the incremental browser suite the landing calls for.
+  Every one of the eight is now attributed, and seven of the eight to the commit
+  that introduced the test itself, each of which is already on `main`:
 
-- `codex/protect-recording-references` @ ebc6b4a3 in `channel-backend`, one
-  commit over `state/tracks.rs`. Adds `recording_references`, widens
-  `snippet_files` and `orphaned_recordings` past the first crossfade part, and
-  carries three async regressions for reaping, placed parts across history and an
-  evicted note claim. Satisfies *Protect every recording still needed by a take
-  or active undo*.
-- `codex/e2e-browser-deadlines` @ c30e266d in `channel-contract`, one commit over
-  `crates/e2e`. Bounds session creation, quit and reaping in `driver.rs`, adds
-  `worker_with`, and carries twelve harness regressions for timeouts, protocol
-  errors, hung quits, crashes and cancellation. Satisfies *Bound browser startup
-  and cleanup in the e2e harness*.
-- `codex/pitch-voice-transition-fixes` @ ec6a9493 in `channel-surface`, one
-  commit over `plugins/pitch.rs` and `plugins/shift.rs`. Scales the decimated and
-  full-rate search histories with the rate via `history_len`, adds
-  `shortest_peak`, and covers 70/110 Hz at 48/96/192 kHz. Satisfies the
-  low-note half of *Finish the pitch/voice source-review findings* and chooses no
-  Nyquist policy.
+  - `an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee`
+    came in with `8f47ad2c` *Share the expander gate knee with its optimized
+    boundary*. It compares two ways of reaching the same gain as raw bits and
+    they differ by one ULP - 1023520020 against 1023520021.
+  - `an_oversized_playback_record_does_not_block_later_notes` came in with
+    `2194668f` *Retain MIDI release debt across bounded delivery buffers*.
+  - Both swap tests came in with `8c55ea12` *Honor the latest pitch and voice
+    request after an active transition*.
+  - `what_a_port_started_carrying_is_written_down_for_the_mixer` is the
+    `midi_input()` / `Kind::None` question, which has its own item above.
 
-The stale `keyboard-investigation` worktree and branch were pruned on 2026-09-07;
-its head was already an ancestor of `main`.
+  So these are not decayed tests: each arrived red with the work it was written
+  for, and nothing since has touched them. Treat that as the finding - the gap
+  is a landing that does not run a branch's own new test names, which cost two
+  more repairs during this landing.
+
+  The remaining two, `every_persisted_type_survives_its_column`
+  and `the_editor_split_is_stored_and_keeps_both_halves_reachable`, are one bug
+  and it is not livemix's: a `TracksConfig` written as `"editor-split":0.6`
+  decodes as `0.6000000000000001`, and `0.35` as `0.35000000000000003`. The
+  serialized text is right, so the loss is on the way in. Both values are
+  exactly what `6.0 * 0.1` and `35.0 * 0.01` give in `f64`, while `6.0 / 10.0`
+  and `35.0 / 100.0` give the literals back, so musli's JSON number parser is
+  scaling by a power of ten instead of dividing by one and lands a ULP high.
+  `musli` is a registry dependency at 0.1.5, not vendored here, so the fix is
+  upstream and the user's call; nothing in this repo made these red. No branch
+  carries a fix for any of the eight - checked against each branch's own base,
+  not against `main`.
+
+  What is left is deciding each one's fate, which is work rather than triage,
+  and the thirteen browser failures, which are still unattributed. They are
+  stable: a full run measured 387/14, and `--last-session` re-ran the fourteen
+  and left the same thirteen, so `tracks::a_lane_draws_a_take_of_each_kind` is a
+  startup flake under build load ("nothing has claimed the page yet") rather
+  than a fourteenth defect. The thirteen are
+  `buses::a_bus_of_notes_keeps_the_controls_it_cannot_use`,
+  `dynamics::a_narrow_plugin_keeps_its_controls_inside_the_panel`,
+  `faders::input_trim_fills_from_unity_without_changing_unipolar_settings`,
+  `faders::short_strips_keep_a_usable_plugin_rail`,
+  `faders::very_short_strips_scroll_to_optional_bottom_controls`,
+  `mixer::a_fader_reads_out_its_position_and_its_peak`,
+  `raw_settings::long_raw_keys_leave_room_to_read_and_edit_values`,
+  `settings::solo_listening_settings_persist_without_retired_modes`,
+  `settings::the_settings_pages_stand_open_when_there_is_room`,
+  `tracks::a_lane_names_its_channel_in_the_channels_colour`,
+  `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets`,
+  `tracks::a_razor_cut_note_has_one_editable_onset_and_quantizes_once` and
+  `midi::a_bridged_keyboard_is_offered_by_its_own_name` - which is the second
+  MIDI bridge item above, already filed.
+  `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
+  appears only under a parallel sweep and passes in isolation, so it is a
+  load-sensitive flake rather than a regression.
+
+The stale `keyboard-investigation` worktree and branch were pruned on 2026-09-07,
+and `channel-surface` on the same day; both heads were already carried by `main`.
 
 ## Routing, MIDI and DSP
 
@@ -68,9 +129,6 @@ its head was already an ancestor of `main`.
   remain outside the shifting presets' tail fix. Bound audible decay across
   sample rates and sweep positions before choosing a budget. The numeric decay
   is measurable here; the audible half needs the user.
-- [ ] **Finish the pitch/voice source-review findings.** The low-note
-  period-search coverage at 96/192 kHz sits on `codex/pitch-voice-transition-fixes`
-  above and is unmerged. Do not choose the separate high-pitch policy.
 - [ ] **Gate an idle port chain the way a bus tail is gated.** A port carrying a
   synthesizer or a generator is `active` in `Processor::read_inputs` every cycle
   forever, so its chain is walked with no notes down and nothing decaying.
@@ -86,18 +144,6 @@ its head was already an ancestor of `main`.
   `web::components::midi_devices::offers` handles it correctly as one device, but
   the prose and the fixtures assumed a single bridge node, so check the list, the
   written rule and `probe.rs` against two of them.
-
-## Tracks, persistence and regression coverage
-
-- [ ] **Bound browser startup and cleanup in the e2e harness.** They run outside
-  the per-test timeout. A Firefox graphics crash left WebDriver cleanup waiting
-  indefinitely; cleanup must still reap the test's browser and driver on failure.
-  Implemented on `codex/e2e-browser-deadlines` above and unmerged.
-- [ ] **Protect every recording still needed by a take or active undo.**
-  `snippet_files` and `orphaned_recordings` still read only the first crossfade
-  part; reaping must preserve all live parts. Active note undo and saved placement
-  steps must also protect the recordings their file work or restored parts need.
-  Implemented on `codex/protect-recording-references` above and unmerged.
 
 ## UI fixes and investigations
 
