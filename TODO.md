@@ -109,6 +109,13 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
+- [ ] **Make the piano-roll header reflect what is being edited.** The
+  `.tracks-editor-head` section currently provides little useful information.
+  When the editor focuses on one MIDI take, use it to show information about
+  that take. When the editor shows the whole track, use it for the track's
+  controls. Reuse the existing take information and track-control components
+  and styling where practical, and keep the header synchronized when the
+  editing scope or the underlying take/track changes.
 - [ ] **Audition pitches immediately from the piano-roll editor.** Pressing
   a pitch in the editor should immediately send the matching MIDI note-on to
   the playback feed of the track that owns the edited MIDI take. Use that
