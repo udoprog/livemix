@@ -21,10 +21,24 @@ use crate::components::{Choice, ChoiceBar, MIN_LEN, is_black, pitch_name};
 
 /// The open track and the in-flight seam drag. Settled sizing belongs to the
 /// tracks settings, so closing the pane does not discard it.
+///
+/// `take` is the one take the pane was opened on, where it was opened from a
+/// take's own menu rather than the lane's. The pane then shows that take alone
+/// - the take is what was asked about, and the others would be there to be
+/// edited by accident.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Editing {
     pub(crate) track: TrackId,
+    pub(crate) take: Option<SnippetId>,
     pub(crate) at: Option<f64>,
+}
+
+impl Editing {
+    /// Whether the pane is showing a take, which is every take of the track
+    /// unless it was opened on one.
+    pub(crate) fn shows(&self, snippet: SnippetId) -> bool {
+        self.take.is_none_or(|take| take == snippet)
+    }
 }
 
 impl Tracks {
@@ -44,14 +58,31 @@ impl Tracks {
         }
     }
 
-    /// Open the editor, including on an empty or audio-only lane: drawing the
-    /// first MIDI take must not require importing one first.
+    /// Open the editor on a whole track, including on an empty or audio-only
+    /// lane: drawing the first MIDI take must not require importing one first.
     pub(crate) fn edit_notes(&mut self, track_id: TrackId) -> bool {
         self.menu_lane = None;
+        self.open_editor(track_id, None)
+    }
 
+    /// **Open the editor on one take**, which is what the take's own menu asks
+    /// for. The pane then draws that take and nothing else of the lane.
+    pub(crate) fn edit_take_notes(&mut self, snippet_id: SnippetId) -> bool {
+        self.menu = None;
+
+        let Some(track_id) = self.global.track_of(snippet_id) else {
+            return false;
+        };
+
+        self.open_editor(track_id, Some(snippet_id))
+    }
+
+    /// Open the pane on what was asked about, or shut it where that is what is
+    /// already open: the row that opened it is the row that closes it again.
+    fn open_editor(&mut self, track_id: TrackId, take: Option<SnippetId>) -> bool {
         if self
             .editing
-            .is_some_and(|editing| editing.track == track_id)
+            .is_some_and(|editing| editing.track == track_id && editing.take == take)
         {
             self.editing = None;
             return true;
@@ -63,6 +94,7 @@ impl Tracks {
 
         self.editing = Some(Editing {
             track: track_id,
+            take,
             at: None,
         });
 
@@ -117,7 +149,7 @@ impl Tracks {
         let link = ctx.link();
         let pitch = self.pitch_of(track);
         let lanes = self.lanes.clone();
-        let takes = self.editor_takes(ctx, &tracks, track, pitch);
+        let takes = self.editor_takes(ctx, &tracks, track, pitch, editing);
         let tool = self.roll_tool;
 
         let onpointerdown = link.batch_callback(move |e: PointerEvent| {
@@ -393,7 +425,11 @@ impl Tracks {
             track
                 .snippets
                 .values()
-                .filter(|snippet| self.is_midi(snippet) && self.shows(placed_at(snippet)))
+                .filter(|snippet| {
+                    editing.shows(snippet.id)
+                        && self.is_midi(snippet)
+                        && self.shows(placed_at(snippet))
+                })
                 .flat_map(|snippet| {
                     snippet
                         .parts
@@ -570,6 +606,7 @@ impl Tracks {
         tracks: &ById<TrackId, Track>,
         track: &Track,
         pitch: Pitch,
+        editing: Editing,
     ) -> Vec<Html> {
         let Some(lane) = tracks
             .values()
@@ -580,7 +617,11 @@ impl Tracks {
         self.arranged(tracks, track, lane)
             .0
             .into_iter()
-            .filter(|(placed, _)| self.is_midi(placed.snippet) && self.shows(*placed))
+            .filter(|(placed, _)| {
+                editing.shows(placed.snippet.id)
+                    && self.is_midi(placed.snippet)
+                    && self.shows(*placed)
+            })
             .map(|(placed, _)| {
                 let snippet = placed.snippet;
                 let (from, to) = placed.span();

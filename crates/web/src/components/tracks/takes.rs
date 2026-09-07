@@ -555,6 +555,15 @@ impl Tracks {
 
                 if self.is_midi(snippet) {
                     <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
+                    {block_row([menu_block(
+                        "source",
+                        "take-edit-notes",
+                        self.l10n.text("tracks-take-edit-notes").to_string(),
+                        self.l10n.text("tracks-take-edit-notes-label").to_string(),
+                        icon("pencil-square"),
+                        None,
+                        link.callback(move |_: MouseEvent| Msg::EditTakeNotes(snippet_id)),
+                    )])}
                     {block_row([
                         menu_block(
                             "source",

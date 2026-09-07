@@ -79,9 +79,10 @@ How a MIDI channel is made, and what it can be wired to, is on [MIDI](midi).
 
 The roll on a lane is always live: there is no mode to enter and nothing to
 open. A take drawn out with the paint tool is empty, and double-clicking
-anywhere in it puts the first note there. **Edit notes**, on the lane's menu,
-opens the same roll in a pane under the list with room to work in and a bar of
-its own.
+anywhere in it puts the first note there. **Edit notes** opens the same roll
+in a pane under the list, with room to work in and a bar of its own: on the
+lane's menu it opens every take on that track, and on a take's own menu it
+opens that take alone.
 
 ### What the roll shows
 

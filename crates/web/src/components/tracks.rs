@@ -856,6 +856,7 @@ pub(crate) enum Msg {
         pan: bool,
     },
     EditNotes(TrackId),
+    EditTakeNotes(SnippetId),
     EditorSeam(Seamed),
     Quantize,
     RemoveNotes,
@@ -1117,11 +1118,9 @@ impl Component for Tracks {
                     // asks only whether it is open - so the lanes stay pinned
                     // at half height over a blank pane with no close button on
                     // screen and no gesture that gives the room back.
-                    if self
-                        .editing
-                        .as_ref()
-                        .is_some_and(|e| tracks.get(&e.track).is_none())
-                    {
+                    if self.editing.as_ref().is_some_and(|e| {
+                        tracks.get(&e.track).is_none() || e.take.is_some_and(|id| !alive(&id))
+                    }) {
                         self.editing = None;
                     }
 
@@ -2303,6 +2302,7 @@ impl Component for Tracks {
                 self.fit_pitch(track_id)
             }
             Msg::EditNotes(track_id) => self.edit_notes(track_id),
+            Msg::EditTakeNotes(snippet_id) => self.edit_take_notes(snippet_id),
             Msg::EditorSeam(seamed) => self.editor_seam(seamed),
             Msg::Quantize => self.quantize(ctx),
             Msg::RemoveNotes => {

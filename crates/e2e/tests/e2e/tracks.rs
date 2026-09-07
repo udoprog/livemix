@@ -2875,6 +2875,67 @@ pub async fn the_bar_shows_more_of_the_keyboard_and_fits_it_back(
     Ok(())
 }
 
+/// **A take's own menu opens the pane on that take**, and leaves the rest of
+/// the lane out of it. Edit notes means two things by design - the lane's row
+/// opens the whole track - so the take is cut in two first and the count is
+/// what says which of the two happened.
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_menu_opens_the_editor_on_that_take_alone(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    let (across, _) = scale(driver).await?;
+
+    take_up(driver, "cut").await?;
+
+    let take = driver.find_one_by(TAKE).await?;
+    let rect = take.rect().await?;
+
+    take.click_by(
+        (across * 1.25 - rect.width / 2.0).round() as i64,
+        -(rect.height / 2.0) as i64 + 2,
+    )
+    .await?;
+
+    driver.wait_count(TAKE, 2).await?;
+    take_up(driver, "hand").await?;
+
+    driver
+        .find_all(By::Css(TAKE))
+        .await?
+        .first()
+        .context("the cut left no first take")?
+        .context_click()
+        .await?;
+
+    driver.find_one_by(TAKE_EDIT_NOTES).await?.click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+
+    driver.wait_count(EDITOR_TAKE, 1).await?;
+
+    let alone = driver.find_all(By::Css(EDITOR_NOTE)).await?.len();
+
+    ensure!(
+        alone > 0,
+        "the pane opened on a take drew none of its notes"
+    );
+
+    driver.snapshot("tracks-note-editor-one-take").await?;
+
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(EDITOR_TAKE, 2).await?;
+
+    ensure!(
+        driver.find_all(By::Css(EDITOR_NOTE)).await?.len() > alone,
+        "the lane's own row drew no more notes than the one take did"
+    );
+
+    Ok(())
+}
+
 /// **What one second of the timeline is worth in pixels, and one grid step in
 /// frames**, both read off the seeded take rather than assumed: a note sounds
 /// for half the gap between two of them, and the gap is
@@ -3247,6 +3308,14 @@ const EDITOR_TOOL_LIT: &str = "[data-test='note-editor-tools'] [data-test='selec
 const EDITOR_PITCH_OUT: &str = "[data-test='note-editor-pitch-out']";
 const EDITOR_PITCH_FIT: &str = "[data-test='note-editor-pitch-fit']";
 const EDITOR_PICKED_NOTE: &str = "[data-test='note-editor'] [data-test='note'].picked";
+
+/// The take's own route into the pane, which opens it on that take alone. The
+/// lane's row a few lines up opens the whole track.
+const TAKE_EDIT_NOTES: &str = "[data-test='take-edit-notes']";
+
+/// One take as the pane draws it, which is what says whether the pane was
+/// opened on a take or on the track it belongs to.
+const EDITOR_TAKE: &str = "[data-test='editor-take']";
 
 /// Take the roll's own tool up. The pane's picker is a `ChoiceBar` like the
 /// list's, so it is pressed the way the list's tools are.

@@ -528,7 +528,9 @@ tracks-notes-fit-name = Fit the notes
 # The editor: the same roll given a pane of its own under the list, where there
 # is room to work. Double-clicking a track opens it, and the line between the
 # list and the pane is dragged to divide the window between them.
-tracks-editor-open = Open the notes on this track in the editor below the list
+tracks-editor-open = Open every take on this track in the note editor below the list
+tracks-take-edit-notes = Open this take alone in the note editor below the list, leaving the rest of the track out of it
+tracks-take-edit-notes-label = Edit notes
 tracks-editor-open-label = Edit notes
 tracks-editor-close = Close the note editor
 tracks-editor-seam = Drag to divide the window between the list and the editor, or double-click to halve it
@@ -540,7 +542,7 @@ tracks-note-continuation = This note starts in another part. Edit it where it st
 # each line - a note that was already on a line is left exactly where it was
 # played, so pressing twice is pressing once.
 tracks-editor-quantize-label = Quantize
-tracks-editor-quantize-all = Move every note on this track onto the grid. A note already on a line stays exactly where it was played, and how long each note is held is left alone
+tracks-editor-quantize-all = Move every note the editor is showing onto the grid. A note already on a line stays exactly where it was played, and how long each note is held is left alone
 tracks-editor-quantize-picked = Move the picked notes onto the grid. A note already on a line stays exactly where it was played, and how long each note is held is left alone
 tracks-editor-quantize-no-grid = There is no grid to move the notes onto. Set one from the transport bar above first
 
