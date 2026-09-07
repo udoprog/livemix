@@ -422,6 +422,7 @@ e2e::harness! {
         a_selection_of_notes_moves_in_time_as_one,
         a_notes_head_is_dragged_without_moving_its_end,
         a_double_click_on_empty_roll_draws_a_note,
+        a_note_drawn_over_the_end_of_a_take_is_cut_and_said_so,
         note_edits_land_on_the_grid_when_snapping_is_on,
         the_lane_menu_drops_the_wall_of_gesture_text,
         the_editors_bar_answers_for_the_notes,

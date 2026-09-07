@@ -13,9 +13,9 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, ControlAddress, Grab, GridMenu, NoteKey, PianoRoll, Pitch, Readout, Rotary, Swatch,
-    TextInput, TransportBar, Waveform, block_row, insertion_toggle, menu_row, menu_tap_glyph,
-    tap_glyph, timecode,
+    Block, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch, Readout, Rotary,
+    Swatch, TextInput, TransportBar, Waveform, block_row, insertion_toggle, menu_row,
+    menu_tap_glyph, tap_glyph, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -975,6 +975,11 @@ pub(crate) struct Tracks {
     /// did both would be a press nobody could ask for half of.
     quantize_starts: bool,
     quantize_lengths: bool,
+    /// **Whether the last note drawn was cut to fit the take it landed on.**
+    /// Said on the bar while it stands, and taken away by the next note that
+    /// fits: it happens often enough that anything which had to be dismissed
+    /// would be worse than the silence it replaces.
+    shortened: bool,
     note_paint: Option<notes::NotePaint>,
     key_note: Option<notes::KeyNote>,
     selected: HashSet<SnippetId>,
@@ -1083,6 +1088,7 @@ impl Component for Tracks {
             roll_tool: RollTool::default(),
             quantize_starts: true,
             quantize_lengths: false,
+            shortened: false,
             note_paint: None,
             key_note: None,
             selected: HashSet::new(),

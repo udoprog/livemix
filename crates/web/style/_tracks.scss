@@ -23,6 +23,13 @@
     margin-left: auto;
 }
 
+.tracks-said {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .tracks-span {
     @include reading;
     @include control-height;

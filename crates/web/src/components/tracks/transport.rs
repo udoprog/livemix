@@ -265,6 +265,13 @@ impl Tracks {
                 {export}
                 {tools}
                 {block_row([snap, grid])}
+                if self.shortened {
+                    <Note
+                        text={self.l10n.text("tracks-note-shortened")}
+                        test="tracks-note-shortened"
+                        class="tracks-said"
+                    />
+                }
                 {self.snap_menu(ctx)}
                 <section class="tracks-zoom">{zoom}</section>
                 {self.zoom_menu(ctx)}

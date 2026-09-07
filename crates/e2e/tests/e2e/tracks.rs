@@ -3329,6 +3329,63 @@ async fn ends(driver: &TestDriver) -> Result<Vec<u64>> {
         .collect())
 }
 
+/// The line the bar says while the last note drawn was cut to fit its take.
+const SHORTENED: &str = "[data-test='tracks-note-shortened']";
+
+/// **A note drawn over the end of its take is cut to fit, and the page says
+/// so.** The take is not grown to hold it - drawing a note would then quietly
+/// be a take edit too - and the note is not left reaching past the take, where
+/// nothing could be aimed at it. What is left is being told, on the bar where
+/// the drawing tools are.
+///
+/// The line is taken away by the next note that fits rather than by being
+/// dismissed: drawing over the end happens often enough that a press to get rid
+/// of it would be worse than the silence it replaces.
+#[tracing::instrument(skip_all)]
+pub async fn a_note_drawn_over_the_end_of_a_take_is_cut_and_said_so(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+    fit(driver).await?;
+
+    driver.wait_count(SHORTENED, 0).await?;
+
+    let (across, _) = scale(driver).await?;
+
+    let roll = driver.find_one_by(ROLL).await?;
+    let over = roll.rect().await?;
+
+    // A quarter of a second inside the take's right edge: clear of the grip
+    // that resizes it, and nowhere near the room a note one whole grid step
+    // long would need.
+    roll.double_click_by(
+        (over.width / 2.0 - across * 0.25) as i64,
+        -(over.height * 0.3) as i64,
+    )
+    .await?;
+
+    driver.wait_count(NOTE, SEEDED_NOTES + 1).await?;
+    driver.wait_count(SHORTENED, 1).await?;
+
+    let said = driver.find_one_by(SHORTENED).await?.text().await?;
+    ensure!(
+        said.trim().len() > 20,
+        "the bar said {said:?}, which explains nothing"
+    );
+
+    driver.snapshot("tracks-note-shortened").await?;
+
+    // And a note with room takes the line away again, with nothing pressed.
+    roll.double_click_by(-(over.width / 4.0) as i64, -(over.height * 0.4) as i64)
+        .await?;
+
+    driver.wait_count(NOTE, SEEDED_NOTES + 2).await?;
+    driver.wait_count(SHORTENED, 0).await?;
+
+    Ok(())
+}
+
 /// **A double-click on empty roll draws a note there**, which is the one
 /// gesture creation had no press for. It is aimed above every note the take
 /// carries, so a note arriving at a pitch none of them has is one the gesture

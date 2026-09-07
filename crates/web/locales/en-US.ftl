@@ -536,6 +536,7 @@ tracks-editor-close = Close the note editor
 tracks-editor-seam = Drag to resize the note editor; double-click for equal heights
 tracks-editor-empty = Double-click to draw a note, or scroll to an existing take.
 tracks-note-continuation = This note starts in another part. Edit it where it starts.
+tracks-note-shortened = That note was cut to fit the end of its take. Drag the take's end out to make room.
 
 # Quantize. What is selected is what it aligns, so that is what the press says.
 # Where a note begins and how long it is held are two things about it, and the

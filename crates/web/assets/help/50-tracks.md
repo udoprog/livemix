@@ -86,6 +86,9 @@ In the lower editor, select **Drag**:
 - Drag either edge to change its start or end.
 - Drag empty space to select a group.
 - Double-click empty space to add a note.
+- A note drawn over the end of its take is cut to fit, and the transport bar
+  says so until the next note that fits. Drag the take's end out first to
+  make room.
 - Press Delete or Backspace to remove selected notes.
 
 Select **Paint** to add notes with a single click. With a grid, dragging adds

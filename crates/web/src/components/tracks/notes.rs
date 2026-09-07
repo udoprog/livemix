@@ -421,7 +421,9 @@ impl Tracks {
         let len = (seconds * self.rate()).round() as u64;
 
         let last = offset.saturating_add(span);
-        let len = len.min(last.saturating_sub(held.at)).max(MIN_LEN);
+        let (len, cut) = fitted(held.at, len, last);
+
+        self.shortened = cut;
 
         let note = api::Note {
             at: held.at,
@@ -1083,7 +1085,9 @@ impl Tracks {
             .at
             .clamp(offset, last.saturating_sub(MIN_LEN).max(offset));
 
-        let len = note.len.min(last.saturating_sub(at)).max(MIN_LEN);
+        let (len, cut) = fitted(at, note.len, last);
+
+        self.shortened = cut;
 
         let note = api::Note { at, len, ..note };
 
@@ -1162,7 +1166,9 @@ impl Tracks {
             .at
             .clamp(offset, last.saturating_sub(MIN_LEN).max(offset));
 
-        let len = note.len.min(last.saturating_sub(at)).max(MIN_LEN);
+        let (len, cut) = fitted(at, note.len, last);
+
+        self.shortened = cut;
 
         let note = api::Note { at, len, ..note };
 
@@ -1333,6 +1339,19 @@ pub(crate) fn pitch_wheel(link: &html::Scope<Tracks>, track_id: TrackId) -> Call
     })
 }
 
+/// **How long a note drawn onto a take is left**, and whether that is shorter
+/// than it was drawn.
+///
+/// **A note is cut to fit rather than growing the take under it.** Drawing a
+/// note is about the notes; a take that quietly got longer because one was
+/// drawn near its end would be a second edit nobody asked for. What it costs
+/// is being told, which is what the second half of this answers.
+fn fitted(at: u64, len: u64, last: u64) -> (u64, bool) {
+    let held = len.min(last.saturating_sub(at)).max(MIN_LEN);
+
+    (held, held < len)
+}
+
 /// One of an element's numbers, where a `data-` attribute is how the element
 /// says which note it draws.
 fn said_as<T: std::str::FromStr>(element: &web_sys::Element, name: &str) -> Option<T> {
@@ -1429,9 +1448,9 @@ mod tests {
     use api::{RecordingId, SnippetId};
     use musli_web::web03::prelude::ws;
 
-    use crate::components::MAX_VELOCITY;
+    use crate::components::{MAX_VELOCITY, MIN_LEN};
 
-    use super::{Asks, NotesAsk, VELOCITY_PIXELS, edited, velocity_steps};
+    use super::{Asks, NotesAsk, VELOCITY_PIXELS, edited, fitted, velocity_steps};
 
     /// **The velocity lane's whole range is inside the lane.** However short the
     /// strip is drawn, a drag from its floor to its ceiling is a note going from
@@ -1548,6 +1567,43 @@ mod tests {
             note: pitch,
             velocity: 100,
         }
+    }
+
+    /// **A note drawn past the end of its take is cut to fit, and says so.**
+    ///
+    /// The take is not grown to hold it: drawing a note is about the notes, and
+    /// a take that quietly got longer would be a second edit nobody asked for.
+    /// Nor is the note left reaching past the take, where it would be a note
+    /// nothing on screen could be aimed at.
+    ///
+    /// [`MIN_LEN`] is the floor, because a note of no length is a note that was
+    /// not drawn at all.
+    #[test]
+    fn a_note_drawn_past_the_end_of_a_take_is_cut_to_fit() {
+        assert_eq!(fitted(0, 100, 1_000), (100, false), "a note well inside");
+        assert_eq!(
+            fitted(900, 100, 1_000),
+            (100, false),
+            "and one that just fits"
+        );
+
+        assert_eq!(
+            fitted(950, 100, 1_000),
+            (50, true),
+            "a note drawn over the end is cut to the room there is"
+        );
+
+        assert_eq!(
+            fitted(1_000, 100, 1_000),
+            (MIN_LEN, true),
+            "and one drawn at the very end is as short as a note can be"
+        );
+
+        assert_eq!(
+            fitted(2_000, 100, 1_000),
+            (MIN_LEN, true),
+            "as is one drawn past it altogether"
+        );
     }
 
     /// **A gesture is on screen before the desk has answered for it**, and the
