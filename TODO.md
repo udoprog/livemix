@@ -127,6 +127,46 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   it asserts that an input holds what was typed into it and nothing about
   whether the mapping ever heard. Fix the test to blur first and assert the
   mapping, whichever way the commit question is settled.
+- [ ] **Decide what a MIDI bus is, now that a bus has two settings.** Two
+  measurements from the 2026-09-07 review, and they are one question.
+
+  **A keyboard playing into an audio bus draws no MIDI band any more.** Measured:
+  a MIDI input sent to a `Kind::Mono` bus publishes `carries {audio: false,
+  events: true}` while `Carries::configured` answers `{audio: true, events:
+  false}` - exact opposites, and the strip draws the configured one. `AGENTS.md`
+  records the opposite as settled on 2026-09-06: *"`Auto` reads `Carries`, not
+  the signal... before it, *always* was the only way to see a keyboard plainly
+  playing into an audio bus."* That case is broken again, and the `always`
+  escape went with `MidiMeter` in the same landing. `strip.rs::watchable`
+  follows, so the bus cannot be watched in Traffic either. The workaround is to
+  switch MIDI support on for the bus, which may be the intended model - but it
+  reverses a settled decision, so it is the user's to make. Related and probably
+  part of the same answer: `refresh_feeds` masks a bus's `events` by nothing, so
+  `midi_enabled` on a bus is presentational rather than a gate.
+
+  **And the red test is the same question in test form.**
+  `mixer::tests::what_a_bus_started_carrying_is_written_down_for_the_mixer`
+  fails because `testing.rs::attach_bus` now seeds from
+  `Carries::configured(kind, midi_enabled)` while `Builder::midi_bus()` still
+  pushes `Kind::Mono`, so a "MIDI bus" seeds `{audio: true, events: true}` and
+  the departure never happens. The obvious repair - `midi_bus()` builds
+  `Kind::None` - was tried and backed out: it turns one failure into two,
+  because `a_pass_visits_a_bus_only_where_something_of_its_kind_reaches_it`
+  asserts that a MIDI bus a microphone reaches was summed, which a bus of notes
+  cannot do under the new model. Both tests encode what a MIDI bus *is*.
+  Answer the question above and both fall out; repair either test alone and the
+  answer gets decided by accident.
+- [ ] **`raw.rs` cannot write the bus row it now shows.** `MidiEnabled` joined
+  `ConfigField::BUS_ROW`, so `crates/livemix/src/raw.rs` lists a `midi-enabled`
+  row for every bus while `crates/web/src/components/raw.rs`'s `bus` has no arm
+  for it and silently returns false. Ports have had the same gap all along, so
+  it is not new - only newly reachable. Found by the 2026-09-07 review.
+- [ ] **One synth test now passes vacuously.**
+  `synth.rs::a_voice_above_the_sample_rate_stays_bounded` measures a flat zero,
+  because the strike it fires is refused before it reaches the pool. The bound
+  it asserts holds without proving anything. The author documented that honestly
+  in its doc comment rather than leaving it quiet; decide whether it wants a
+  reachable pitch or retiring.
 - [ ] **A bus no longer says what a microphone reaching it made it carry.**
   *Dispatched 2026-09-07 to the `bus-carries-regression` worker.* Red on main
   since the `channel-carries` landing:
