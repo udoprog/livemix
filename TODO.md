@@ -138,18 +138,35 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   shows a physical device, otherwise there is no baseline to compare against.
   Needs a running desk, so it starts with the user or with an explicit
   authorization to build and run one.
-- [ ] **Give the virtual instrument a MIDI channel to play on.** User-reported
-  2026-09-07: there is no way to set one. The Keyboard window offers octave and
-  velocity only, `api::VirtualNoteRequest` carries `note` and `velocity` and no
-  channel, and `virtual_note_with` builds the status bytes `0x90`/`0x80`, which
-  is MIDI channel 1 and nothing else. Decide where the control belongs - a
-  setting beside "Offer the instrument", or a field in the Keyboard window
-  beside velocity - and carry the channel through the request rather than
-  inferring it downstream. Note the synth is omni today, so a channel is only
-  audible once the filtering in the item above exists. If what was asked for is
-  instead the *mixer* channel it plays into, that already exists by naming the
-  device in routing, and this item should be closed rather than built; confirm
-  with the user before starting.
+- [ ] **Let the keyboard choose the MIDI channel it generates events on.**
+  User-reported 2026-09-07 and confirmed as the MIDI channel of the generated
+  events, not the mixer channel the device is named on. There is no control for
+  it anywhere today: the Keyboard window offers octave and velocity only,
+  `api::VirtualNoteRequest` carries `note` and `velocity` and no channel, and
+  `virtual_note_with` in `virtual_instrument.rs` builds the status bytes
+  `0x90`/`0x80`, which is channel 1 and nothing else. Carry the channel through
+  the request rather than inferring it anywhere downstream.
+
+  Two things to get right, and one to decide.
+
+  - **A release has to go out on the channel its strike used.** `release` and
+    `silence` in `keyboard.rs` send velocity zero with a pitch alone, and `held`
+    is a set of pitches. Changing channel with keys down would otherwise leave
+    every one of them hung on the old channel. Either `held` carries the channel
+    each note struck on, or the window silences what is down before it switches;
+    the second is simpler and is a real behaviour, so test it either way.
+  - **Nothing downstream filters on channel yet.** The synth is omni - see the
+    MIDI expression item above - so a chosen channel changes what the traffic
+    window shows and what a mapping can match, and changes nothing audible until
+    that filtering exists. Say so in the help text rather than implying it
+    routes something.
+  - **Decide whether the setting persists.** Octave and velocity are component
+    state reset to `OPENS_ON` and `VELOCITY` every time the window opens. A
+    channel could follow them, or be a stored field the way the instrument's own
+    enabled flag is. Persisting is the better guess for something a mixer sets
+    once to match a synth, but it is the user's call and worth asking before
+    building.
+
 
 ## UI fixes and investigations
 
