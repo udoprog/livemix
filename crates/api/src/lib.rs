@@ -511,6 +511,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type AuditionNote;
+    impl Endpoint for AuditionNote {
+        impl Request for AuditionNoteRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetMidiLearn;
     impl Endpoint for SetMidiLearn {
         impl Request for SetMidiLearnRequest;

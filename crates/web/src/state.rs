@@ -4950,6 +4950,24 @@ impl Global {
         );
     }
 
+    /// One pitch pressed in the piano roll, heard where the lane it belongs to
+    /// plays back. A velocity of zero is the release of the note it names.
+    ///
+    /// Where it is heard is not said here: the lane is named and the desk
+    /// answers for its feed, so a release cannot be sent somewhere the strike
+    /// never reached. See [`api::AuditionNoteRequest`].
+    #[inline]
+    pub(crate) fn audition_note(&self, track_id: api::TrackId, note: u8, velocity: u8) {
+        self.send(
+            Message::PlayingNote,
+            api::AuditionNoteRequest {
+                track_id,
+                note,
+                velocity,
+            },
+        );
+    }
+
     /// Ask the server to stop and start again from the executable on disk.
     #[inline]
     pub(crate) fn restart(&self) {

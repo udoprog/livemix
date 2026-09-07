@@ -1533,6 +1533,23 @@ pub struct VirtualNoteRequest {
     pub velocity: u8,
 }
 
+/// One pitch pressed in the piano roll, heard where the lane it belongs to
+/// plays back. The server synthesizes the MIDI 1.0 bytes: `velocity` other than
+/// zero is a note on, zero the release of the note it names.
+///
+/// **The destination is not carried.** A press names the lane and nothing else,
+/// because where a lane plays back is the desk's answer and it can move between
+/// a strike and its release; naming it here would let the two disagree, and a
+/// release sent where the strike never reached leaves a note down. The channel
+/// is left out for a similar reason: the roll writes its notes on channel zero,
+/// and an audition is the note it is about to write.
+#[derive(Debug, Encode, Decode)]
+pub struct AuditionNoteRequest {
+    pub track_id: TrackId,
+    pub note: u8,
+    pub velocity: u8,
+}
+
 /// Stop this server and start it again from the executable on disk.
 #[derive(Debug, Encode, Decode)]
 pub struct RestartRequest;

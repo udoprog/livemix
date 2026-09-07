@@ -1,5 +1,10 @@
 use super::super::*;
 
+/// How many pitches the piano roll may have waiting for one audio pass. Far
+/// past any chord a hand plays between two passes; see
+/// [`SharedState::audition_note`].
+const AUDITIONS: usize = 256;
+
 /// The three things about a track the audio thread has to know, together.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TrackState {
@@ -888,6 +893,42 @@ impl<'a> SharedState<'a> {
                 self.sync_strip_record(target);
             }
         }
+    }
+
+    /// **One pitch pressed in the piano roll, or released.** A velocity of zero
+    /// is the release of the note it names, as it is on the wire.
+    ///
+    /// **Queued rather than sent.** Where a lane plays back is the audio pass's
+    /// answer and not this one's, and a press is a gesture whose order is part
+    /// of what it means, so the messages are kept as they arrive and the pass
+    /// takes them. It is woken for the same reason the feature exists: a pitch
+    /// is meant to sound while the key is going down, not whenever the graph
+    /// next has something else to do.
+    ///
+    /// A queue that has reached [`AUDITIONS`] is one nothing is draining, so
+    /// what overruns it is dropped where it stands. Nothing is left sounding by
+    /// that: a press no pass will play is a press nothing can hear.
+    pub(crate) fn audition_note(&self, track_id: TrackId, note: u8, velocity: u8) {
+        if !self.inner.tracks.lock().contains_key(&track_id) {
+            return;
+        }
+
+        {
+            let mut queued = self.inner.auditions.lock();
+
+            if queued.len() >= AUDITIONS {
+                return;
+            }
+
+            queued.push((track_id, note, velocity));
+        }
+
+        self.notify(ClientEvent::AuditionReady);
+    }
+
+    /// Take everything the piano roll has played since the last pass.
+    pub(crate) fn take_auditions(&self, out: &mut Vec<(TrackId, u8, u8)>) {
+        out.append(&mut self.inner.auditions.lock());
     }
 
     /// Point a track's playback somewhere other than the strip it taps.

@@ -690,8 +690,20 @@ impl Rig {
 
     /// Play messages back into a MIDI `target` at `at`.
     pub fn play_events(&mut self, target: Target, at: Insertion) -> crate::tracks::EventProducer {
-        let track = self.track_target(target);
         let id = api::TrackId::new(self.tracks as u64 + 1);
+        self.play_events_as(id, target, at)
+    }
+
+    /// The same, under an identifier the caller already has. For a test that
+    /// has to name the same lane on both sides of the websocket, where the
+    /// desk minted the identifier and the rig has to agree with it.
+    pub fn play_events_as(
+        &mut self,
+        id: api::TrackId,
+        target: Target,
+        at: Insertion,
+    ) -> crate::tracks::EventProducer {
+        let track = self.track_target(target);
         self.tracks += 1;
 
         let (tx, rx) = crate::tracks::EventRing::with_bytes(crate::tracks::EVENT_RING_BYTES);

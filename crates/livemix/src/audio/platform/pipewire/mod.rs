@@ -143,6 +143,16 @@ impl<'a> AudioBackend<'a> {
         let mut report_at = Instant::now();
 
         loop {
+            // Before the cycles rather than after them, which is the other way
+            // round from `deliver_controllers`: that acts on what a cycle
+            // heard, and this puts a pitch somewhere for the next cycle to
+            // play. Behind `run_stream` a press would wait out the quantum it
+            // arrived in.
+            {
+                let shared = self.client.shared();
+                control::deliver_auditions(&mut self.inner, &shared);
+            }
+
             self.run_stream(&mut alloc)?;
 
             if let Some(node) = self.current_node {

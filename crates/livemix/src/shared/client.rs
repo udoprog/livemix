@@ -95,6 +95,11 @@ pub enum ClientEvent {
     GraphPortUpdated(api::GraphPort),
     GraphPortRemoved(GlobalId),
     VirtualInstrumentReady,
+    /// A pitch was pressed or released in the piano roll and is waiting for the
+    /// audio pass. Carried as an event only to wake that pass: an audition is
+    /// meant to be heard the moment the key goes down, and a quiet graph would
+    /// otherwise hold it until something else happened.
+    AuditionReady,
     ForeignLinksChanged,
     SharedDevicesChanged,
     PluginsChanged(ChainHost),

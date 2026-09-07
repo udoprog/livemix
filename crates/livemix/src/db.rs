@@ -652,6 +652,7 @@ impl Pending {
                 | ClientEvent::GraphPortUpdated(_)
                 | ClientEvent::GraphPortRemoved(_)
                 | ClientEvent::VirtualInstrumentReady
+                | ClientEvent::AuditionReady
                 | ClientEvent::GraphLinkReapplied(_)
                 | ClientEvent::ForeignLinksChanged
                 | ClientEvent::SharedDevicesChanged

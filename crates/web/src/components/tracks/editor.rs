@@ -81,6 +81,12 @@ impl Tracks {
     /// Open the pane on what was asked about, or shut it where that is what is
     /// already open: the row that opened it is the row that closes it again.
     fn open_editor(&mut self, track_id: TrackId, take: Option<SnippetId>) -> bool {
+        // The keyboard goes with the pane, whichever way this call moves it. A
+        // key held while the pane shuts, or while it is opened on another lane,
+        // never gets its pointer release, and the pitch would be left sounding
+        // with nothing on screen holding it. Nothing held makes this nothing.
+        self.release_audition();
+
         if self
             .editing
             .is_some_and(|editing| editing.track == track_id && editing.take == take)

@@ -11,8 +11,8 @@ use crate::shared::AtomicTrack;
 use crate::tracks::{Consumer, EVENT_RING_BYTES, EventConsumer};
 
 use super::buffers::{PortChannel, Scratch};
-use super::events::Events;
-use super::notes::Notes;
+use super::events::{Event, Events};
+use super::notes::{MIDI_1_0, Notes};
 
 /// One track's playback, as the audio thread holds it.
 pub(crate) struct Playback {
@@ -242,6 +242,62 @@ pub(crate) struct Playbacks {
     /// carried with the notes for the same reason the port is there: they are
     /// owed to the destination that was told about them.
     owed: Vec<(TrackTarget, Notes)>,
+    /// Pitches the piano roll is holding, one entry per lane being played by
+    /// hand. See [`Audition`].
+    auditions: Vec<Audition>,
+}
+
+/// **A pitch pressed in the piano roll, sounding where its lane plays back.**
+///
+/// Beside the lanes rather than on one, because an audition is not the take
+/// being read back and does not answer to the same things: it sounds with the
+/// transport stopped, it survives the arrangement moving under it, and a lane
+/// with no take provisioned still has a destination to be heard at. Sharing
+/// [`Playback::sounding`] would have made a press and a playhead argue over
+/// what is down.
+///
+/// It reaches the destination through the same [`Notes`] as everything else
+/// here, which is what makes a release that the destination could not take this
+/// cycle a debt rather than a stuck note.
+struct Audition {
+    track: TrackId,
+    /// Where the strike went. Held rather than looked up again, because a
+    /// release belongs to the destination that was told about the strike and
+    /// the lane may have been pointed elsewhere since.
+    target: TrackTarget,
+    sounding: Notes,
+    /// Whole MIDI 1.0 messages waiting for a cycle at `target`. A press is a
+    /// gesture, so these are queued rather than folded: a trill is notes, not a
+    /// final position.
+    pending: Vec<[u8; 3]>,
+}
+
+impl Audition {
+    /// Whether this is still worth keeping: something to say, or something
+    /// still down to be finished.
+    #[inline]
+    fn live(&self) -> bool {
+        !self.pending.is_empty() || !self.sounding.is_empty() || self.sounding.pending()
+    }
+
+    /// Hand what the press has queued to the destination, in the order
+    /// [`Playback::inject_events`] uses: what is owed goes out in front of what
+    /// is new, so a release the destination could not take last cycle is not
+    /// overtaken by the strike that follows it.
+    fn inject(&mut self, out: &mut Events) {
+        self.sounding.flush(out);
+
+        for data in self.pending.drain(..) {
+            self.sounding.forward(
+                Event {
+                    offset: 0,
+                    kind: MIDI_1_0,
+                    data: &data,
+                },
+                out,
+            );
+        }
+    }
 }
 
 impl Playbacks {
@@ -337,6 +393,79 @@ impl Playbacks {
         }
 
         self.tracks = kept;
+
+        // **A press does not follow its lane.** A lane repointed, stopped from
+        // taking messages, or deleted while a pitch is held owes that pitch to
+        // where it was struck -- the same debt a lane's own notes take, for the
+        // same reason. What is not done is restriking it at the new
+        // destination: the hand is holding a key, not asking for whatever the
+        // feed becomes next.
+        let Playbacks {
+            tracks,
+            owed,
+            auditions,
+            ..
+        } = self;
+
+        auditions.retain_mut(|audition| {
+            let now = tracks
+                .iter()
+                .find(|p| p.id == audition.track && p.notes)
+                .map(|p| p.target);
+
+            if now == Some(audition.target) {
+                return true;
+            }
+
+            if !audition.sounding.is_empty() {
+                owed.push((audition.target, core::mem::take(&mut audition.sounding)));
+            }
+
+            false
+        });
+    }
+
+    /// **Play one pitch where a lane plays back, or release one.** A velocity
+    /// of zero is the release of the note it names, as it is on the wire.
+    ///
+    /// **The destination is read here rather than carried in.** A press and its
+    /// release have to reach the same place, and what the editor knew about the
+    /// feed is already old by the time the release crosses; so a strike takes
+    /// the lane's destination as it stands now, and the release follows the
+    /// strike. Only a strike opens an audition -- a release with nothing
+    /// holding it is a release of nothing -- and only a lane whose destination
+    /// takes messages has anywhere to be heard.
+    pub(crate) fn audition(&mut self, track: TrackId, note: u8, velocity: u8) {
+        let note = note & 0x7f;
+
+        let data = match velocity {
+            0 => [0x80, note, 0],
+            velocity => [0x90, note, velocity.min(127)],
+        };
+
+        let at = match self.auditions.iter().position(|a| a.track == track) {
+            Some(at) => at,
+            None => {
+                if velocity == 0 {
+                    return;
+                }
+
+                let Some(playback) = self.tracks.iter().find(|p| p.id == track && p.notes) else {
+                    return;
+                };
+
+                self.auditions.push(Audition {
+                    track,
+                    target: playback.target,
+                    sounding: Notes::default(),
+                    pending: Vec::new(),
+                });
+
+                self.auditions.len() - 1
+            }
+        };
+
+        self.auditions[at].pending.push(data);
     }
 
     /// Read every control cell, take this cycle's block from each ring, and
@@ -513,6 +642,18 @@ impl Playbacks {
         {
             playback.inject_events(out);
         }
+
+        // A press is put in after the lanes, so that a pitch played by hand
+        // lands over what the take is already saying rather than under it.
+        // Emptied entries are reaped here because this is where one is finished
+        // with: a release delivered leaves nothing else to hold on to.
+        self.auditions.retain_mut(|audition| {
+            if audition.target == target {
+                audition.inject(out);
+            }
+
+            audition.live()
+        });
     }
 
     /// Whether any MIDI lane has something to play into `target` this cycle.
@@ -520,6 +661,10 @@ impl Playbacks {
     pub(crate) fn plays_events_into(&self, target: TrackTarget) -> bool {
         self.tracks.iter().any(|p| p.sends() && p.target == target)
             || self.owed.iter().any(|(owed, _)| *owed == target)
+            || self
+                .auditions
+                .iter()
+                .any(|a| a.target == target && a.live())
     }
 
     /// Sum every track playing into the bus at one point.

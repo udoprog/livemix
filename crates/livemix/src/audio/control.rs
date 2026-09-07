@@ -632,6 +632,28 @@ pub(crate) fn deliver_controllers(
     });
 }
 
+/// **Play everything the piano roll has pressed since the last pass**, where
+/// each of those lanes plays back.
+///
+/// Kept apart from [`deliver_controllers`] because it is the other direction: a
+/// controller is something the desk heard and has to act on, an audition is
+/// something a person asked for and the desk has to play. What resolves the
+/// destination is `Playbacks::audition`, which is where a lane's feed is
+/// already known.
+#[cfg_attr(
+    not(any(unix, test, feature = "bench")),
+    allow(dead_code, reason = "only a graph has anywhere to play a pitch")
+)]
+pub(crate) fn deliver_auditions(mixer: &mut Processor, shared: &SharedState<'_>) {
+    let mut queued = Vec::new();
+
+    shared.take_auditions(&mut queued);
+
+    for (track, note, velocity) in queued {
+        mixer.playbacks.audition(track, note, velocity);
+    }
+}
+
 /// What each mapping's control was last reported to its controller as.
 #[derive(Default)]
 pub(crate) struct Feedback {
@@ -1964,6 +1986,207 @@ mod tests {
         assert!(update.count > 0, "the rig's transport times every cycle");
         assert!(update.min <= update.max);
     }
+    /// **A pitch pressed in the piano roll is heard where its lane plays
+    /// back**, and released when the key is let go.
+    ///
+    /// The destination is the lane's own feed rather than anything the press
+    /// carried, so the second output here is the control: a desk with two
+    /// places a note could come out of has to put it in exactly one of them.
+    #[test]
+    fn an_auditioned_pitch_is_heard_where_its_lane_plays_back() {
+        use crate::mixer::testing::Target;
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .midi_output()
+            .midi_output()
+            .build();
+
+        let _feed = rig.play_events(Target::Output(1), api::Insertion::PostFader);
+        let track = api::TrackId::new(1);
+
+        rig.mixer.playbacks.audition(track, 60, 100);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.published_midi(1),
+            [(0, vec![0x90, 60, 100])],
+            "the pitch was not heard where the lane plays back"
+        );
+
+        assert!(
+            rig.published_midi(0).is_empty(),
+            "the pitch was heard somewhere the lane does not play back"
+        );
+
+        rig.mixer.playbacks.audition(track, 60, 0);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.published_midi(1),
+            [(0, vec![0x80, 60, 0])],
+            "letting the key go did not release the pitch"
+        );
+
+        rig.cycle().expect("cycle");
+
+        assert!(
+            rig.published_midi(1).is_empty(),
+            "a finished audition went on saying something"
+        );
+    }
+
+    /// **A press with nowhere to go opens nothing.** A release nothing was
+    /// holding, a lane that is not there, and a lane playing back somewhere
+    /// that takes no messages are the three ways one arrives, and none of them
+    /// may leave a note the desk then has to remember to close.
+    #[test]
+    fn an_audition_with_nowhere_to_go_is_not_opened() {
+        use crate::mixer::testing::Target;
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .midi_output()
+            .output(Kind::Mono)
+            .build();
+
+        let _feed = rig.play_events(Target::Output(0), api::Insertion::PostFader);
+
+        rig.mixer.playbacks.audition(api::TrackId::new(1), 60, 0);
+        rig.cycle().expect("cycle");
+
+        assert!(
+            rig.published_midi(0).is_empty(),
+            "a release nothing was holding was sent anyway"
+        );
+
+        rig.mixer.playbacks.audition(api::TrackId::new(9), 60, 100);
+        rig.cycle().expect("cycle");
+
+        assert!(
+            rig.published_midi(0).is_empty(),
+            "a lane that is not there was auditioned"
+        );
+
+        // The second lane plays audio into an audio port, so there is no
+        // message endpoint anywhere on its way.
+        let _audio = rig.play(Target::Output(1), api::Insertion::PostFader);
+
+        rig.mixer.playbacks.audition(api::TrackId::new(2), 60, 100);
+        rig.cycle().expect("cycle");
+
+        assert!(
+            rig.published_midi(0).is_empty(),
+            "a lane that plays no messages was auditioned"
+        );
+    }
+
+    /// **A press does not follow its lane.** Repointing a lane's feed while a
+    /// pitch is held owes the release to where the strike went, and says
+    /// nothing at all to where the lane has since been pointed: the hand is
+    /// holding a key, not asking for whatever the feed becomes next.
+    #[test]
+    fn a_repointed_lane_releases_what_it_was_holding_where_it_struck_it() {
+        use crate::mixer::testing::Target;
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .midi_output()
+            .midi_output()
+            .build();
+
+        let _feed = rig.play_events(Target::Output(0), api::Insertion::PostFader);
+        let track = api::TrackId::new(1);
+
+        rig.mixer.playbacks.audition(track, 64, 100);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(rig.published_midi(0), [(0, vec![0x90, 64, 100])]);
+
+        let _moved = rig.refeed_events(0, Target::Output(1), api::Insertion::PostFader);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.published_midi(0),
+            [(0, vec![0x80, 64, 0])],
+            "the pitch was left sounding on the destination it was struck at"
+        );
+
+        assert!(
+            rig.published_midi(1).is_empty(),
+            "the press followed the feed instead of ending with it"
+        );
+    }
+
+    /// The other way a held pitch loses the destination it was struck at.
+    #[test]
+    fn a_deleted_lane_releases_the_pitch_it_was_holding() {
+        use crate::mixer::testing::Target;
+
+        let mut rig = Rig::builder().duration(64).midi_output().build();
+
+        let _feed = rig.play_events(Target::Output(0), api::Insertion::PostFader);
+
+        rig.mixer.playbacks.audition(api::TrackId::new(1), 67, 100);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(rig.published_midi(0), [(0, vec![0x90, 67, 100])]);
+
+        rig.drop_lane(0);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.published_midi(0),
+            [(0, vec![0x80, 67, 0])],
+            "a deleted lane left its audition sounding"
+        );
+    }
+
+    /// **The whole crossing, from what the roll sends to the bytes a port
+    /// publishes.** The two halves name the same lane by identifier and by
+    /// nothing else, which is the one thing a browser and a cycle have to agree
+    /// about here.
+    #[test]
+    fn a_pressed_pitch_crosses_from_the_desk_into_a_cycle() {
+        use crate::mixer::testing::Target;
+
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let track = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane with nothing tapped");
+
+        let mut rig = Rig::builder().duration(64).midi_output().build();
+
+        let _feed = rig.play_events_as(track, Target::Output(0), api::Insertion::PostFader);
+
+        state.audition_note(track, 62, 100);
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.published_midi(0),
+            [(0, vec![0x90, 62, 100])],
+            "a press on the desk never reached a cycle"
+        );
+
+        state.audition_note(track, 62, 0);
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(rig.published_midi(0), [(0, vec![0x80, 62, 0])]);
+
+        // A lane nothing knows about is refused before it is ever queued, so a
+        // browser holding a stale identifier cannot open a note here.
+        state.audition_note(api::TrackId::random(), 62, 100);
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        assert!(rig.published_midi(0).is_empty());
+    }
+
     /// **A message the transport delivered reaches the traffic window**, over
     /// the ears the desk itself opens.
     ///

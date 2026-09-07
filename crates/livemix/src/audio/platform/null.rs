@@ -100,6 +100,10 @@ impl<'a> AudioBackend<'a> {
 
     fn cycle(&mut self, alloc: &mut bumpalo::Bump) -> Result<()> {
         alloc.reset();
+        {
+            let shared = self.client.shared();
+            control::deliver_auditions(&mut self.inner, &shared);
+        }
         self.inner.process(alloc, &mut self.transport)?;
         let shared = self.client.shared();
         control::deliver_controllers(&mut self.control.feedback, &mut self.inner, &shared);

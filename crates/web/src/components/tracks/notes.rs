@@ -110,8 +110,13 @@ pub(crate) struct NotePaint {
 /// the transport is stopped, and a note of no length is not what a held key
 /// means. While the transport is rolling the two agree, since a second of wall
 /// clock is a second of tape.
+///
+/// `track` is carried even though the pane is open on one lane, because the
+/// release of a pitch belongs to the lane it was struck on: the pane can be
+/// closed, or opened on another lane, between the two halves of one press.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct KeyNote {
+    track: TrackId,
     snippet: SnippetId,
     part: usize,
     at: u64,
@@ -390,6 +395,13 @@ impl Tracks {
     /// **Outside every take there is nothing to write into and nothing is
     /// opened.** A note has to belong to a take, and growing one to reach the
     /// playhead is a take edit that pressing a key did not ask for.
+    ///
+    /// **It is heard exactly where it is opened**, through the lane's own
+    /// playback feed, so that what a pitch sounds like is the instrument the
+    /// note being written will play through. A press that opens nothing makes
+    /// no sound either: the key does not draw itself held, nothing is being
+    /// written, and a pitch sounding with no gesture on screen holding it would
+    /// be the odd one out.
     pub(crate) fn key_down(&mut self, pitch: u8) -> bool {
         if self.key_note.is_some() {
             return false;
@@ -406,6 +418,7 @@ impl Tracks {
         };
 
         self.key_note = Some(KeyNote {
+            track: editing.track,
             snippet,
             part,
             at: offset,
@@ -413,7 +426,26 @@ impl Tracks {
             held_from: now_ms(),
         });
 
+        self.global
+            .audition_note(editing.track, pitch, DRAWN_VELOCITY);
+
         true
+    }
+
+    /// **Let go of whatever pitch the keyboard is sounding, writing nothing.**
+    ///
+    /// The half of [`Tracks::key_up`] that is only about the sound, for the
+    /// times a press ends without being let go of: the pane closing under it,
+    /// the pane being opened on another lane, or the lane it was struck on
+    /// going away. What it does *not* do is write the note, because none of
+    /// those is a hand deciding a note is long enough - and the take it would
+    /// be written into is the thing that just left.
+    pub(crate) fn release_audition(&mut self) {
+        let Some(held) = self.key_note.take() else {
+            return;
+        };
+
+        self.global.audition_note(held.track, held.pitch, 0);
     }
 
     /// Whether a key of the pane's keyboard is being held, which is how it is
@@ -426,10 +458,19 @@ impl Tracks {
     /// **Let the key go, which is what says how long the note is.** A press and
     /// a release that the clock cannot tell apart still writes a note, because
     /// a key that was struck was struck; [`MIN_LEN`] is what it lasts.
+    ///
+    /// **The pitch stops sounding before any of that is worked out**, because
+    /// every way out of here below this point is one where the note is not
+    /// written - and a release that only happened on the paths that succeeded
+    /// would leave the note down on exactly the presses that went wrong. This
+    /// is also what a cancelled press comes through: a pointer taken away
+    /// mid-press is a release of the key, whatever it does about the note.
     pub(crate) fn key_up(&mut self, ctx: &Context<Self>) -> bool {
         let Some(held) = self.key_note.take() else {
             return false;
         };
+
+        self.global.audition_note(held.track, held.pitch, 0);
 
         let Some((_, offset, span)) = self.part_place(held.snippet, held.part) else {
             return false;

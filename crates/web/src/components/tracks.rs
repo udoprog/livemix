@@ -1226,6 +1226,8 @@ impl Component for Tracks {
                 true
             }
             Msg::Changed => {
+                let mut shut = false;
+
                 {
                     let tracks = self.global.tracks().borrow();
 
@@ -1261,6 +1263,7 @@ impl Component for Tracks {
                         tracks.get(&e.track).is_none() || e.take.is_some_and(|id| !alive(&id))
                     }) {
                         self.editing = None;
+                        shut = true;
                     }
 
                     if self.menu.as_ref().is_some_and(|m| !alive(&m.at)) {
@@ -1294,6 +1297,13 @@ impl Component for Tracks {
                     self.lane_presses
                         .borrow_mut()
                         .retain(|id, _| tracks.get(id).is_some());
+                }
+
+                // Out here because the lanes are no longer being read: a key
+                // held as the pane shuts under it never gets its pointer
+                // release, and the pitch would be left sounding.
+                if shut {
+                    self.release_audition();
                 }
 
                 self.want_peaks(ctx);

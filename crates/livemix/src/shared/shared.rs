@@ -229,6 +229,7 @@ impl Shared {
                 told: Mutex::new(Vec::new()),
                 monitor: Mutex::new(super::Monitor::new()),
                 virtual_inject: Mutex::new(super::virtual_instrument::Inject::default()),
+                auditions: Mutex::new(Vec::new()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
                 config_seq: Mutex::new(HashMap::new()),
@@ -1259,6 +1260,10 @@ pub(super) struct Inner {
     told: Mutex<Vec<(api::ControllerId, Vec<u8>)>>,
     monitor: Mutex<super::Monitor>,
     virtual_inject: Mutex<super::virtual_instrument::Inject>,
+    /// Pitches pressed in the piano roll, waiting for the audio pass to play
+    /// them where their lane plays back: a lane, a pitch and a velocity, in the
+    /// order the hand played them. See [`SharedState::audition_note`].
+    auditions: Mutex<Vec<(TrackId, u8, u8)>>,
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
     analyzer_views: Mutex<HashMap<(usize, u32), AnalyzerView>>,
     config_seq: Mutex<HashMap<(usize, api::ConfigScope, ConfigKey), u64>>,

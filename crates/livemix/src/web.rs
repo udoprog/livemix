@@ -819,7 +819,9 @@ async fn handler(
                         api::GraphLinkRemovedEvent { id },
                     ))?;
                 }
-                ClientEvent::GraphLinkReapplied(_) | ClientEvent::VirtualInstrumentReady => {}
+                ClientEvent::GraphLinkReapplied(_)
+                | ClientEvent::VirtualInstrumentReady
+                | ClientEvent::AuditionReady => {}
                 ClientEvent::GraphNodeUpdated(node) => {
                     server.broadcast(api::StateEvent::GraphNodeUpdated(node))?;
                 }
@@ -2213,6 +2215,14 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.virtual_note(request.channel, request.note, request.velocity);
+                outgoing.write(api::Empty);
+            }
+            api::Request::AuditionNote => {
+                let Some(request) = incoming.read::<api::AuditionNoteRequest>() else {
+                    return Ok(());
+                };
+
+                shared.audition_note(request.track_id, request.note, request.velocity);
                 outgoing.write(api::Empty);
             }
             api::Request::SetMidiLearn => {
