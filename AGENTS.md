@@ -3192,8 +3192,25 @@ and the shifting Voice presets the widest `Shift` window at the current rate.
 Voice includes the path a pending swap will adopt as well as the current one;
 a second configuration can arrive before the first swap has finished.
 `only_a_delay_line_holds_audio_worth_ringing_out` forces a new plugin to make
-that choice. Ordinary sample shapers declare no audible tail. The nonshifting
-Voice presets with feedback still need a measured budget, tracked in `TODO.md`.
+that choice. Ordinary sample shapers declare no audible tail.
+
+The two nonshifting Voice presets with feedback declare a measured one: how
+many passes round the loop it takes to reach `SILENT`, times how long one pass
+is. One pass is the flanger's longest delay for the alien, and the group delay
+of four all-passes at the bottom of the sweep for the underwater, so both come
+off the constants the processing itself uses and a changed sweep range or
+feedback gain carries the budget with it. Measured against a full-scale tone,
+worst over sweep position, sweep speed and rate, they fall 60 dB in 92 ms and
+120 ms, inside the 123 ms and 132 ms they are bounded at. **Neither moves with
+the sample rate** - under a millisecond between 8 kHz and 192 kHz - which is
+why the budget is worked out in seconds and converted with `tail_frames`. The
+tail is asked per voice rather than per plugin, so a swap under way covers the
+loop it is leaving as well as the one it is adopting.
+
+`SILENT` is that 60 dB as an amplitude, and it lives in `plugins::mod` because
+two plugins now budget against it. **It is shared, so moving it moves the
+echo's tail too**, and a longer tail is a bus with nothing routed to it going
+on being mixed for that much longer.
 
 **And `Carries` is published.** It rides on `BusUpdatedEvent`. `refresh_feeds`
 writes down the buses whose answer *moved* and `audio::control::publish_carries`

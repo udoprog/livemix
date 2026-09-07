@@ -38,11 +38,14 @@ or live application run still needs explicit authorization.
 
 ## Routing, MIDI and DSP
 
-- [ ] **Measure Voice Alien/Underwater tails.** _(dispatched: voice-tails worker)_ The shifting presets already
-  have tail accounting; Alien/Underwater feedback and all-pass histories do not
-  have a measured budget. Bound decay across sample rates and sweep positions
-  before choosing one. Numeric decay can be measured in tests; the audible
-  threshold needs the user.
+- [ ] **Confirm the 60 dB tail threshold with the user.** `15a47de8` budgets
+  the Alien and Underwater feedback tails against `SILENT`, an amplitude of
+  0.001, because that is what `delay.rs` already counted echo repeats down to
+  and what `reverb.rs`'s RT60 assumes. At -80 dB the budgets become 162 ms and
+  171 ms, at -100 dB 200 ms and 211 ms. `SILENT` is shared, so a quieter floor
+  lengthens the echo's tail as well, and a longer tail keeps an unrouted bus
+  mixed for that much longer. Per-plugin thresholds are possible but give up
+  the single-threshold story.
 - [ ] **Measure idle port-chain cost before adding a tail gate.**
   `Processor::read_inputs` keeps an audio-width port active when its chain
   produces audio, including an idle synth with MIDI support. Buses already
