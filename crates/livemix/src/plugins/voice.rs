@@ -692,6 +692,188 @@ mod tests {
         );
     }
 
+    /// **A dip aimed at a third voice while it is still falling**, which is the
+    /// voice reading of the pitch shifter's redirect next door and the mirror
+    /// of the swap test below: that one leaves a shifting voice for another
+    /// shifting one and lands on a voice that shifts nothing, this one falls
+    /// toward the voice that shifts nothing and is pulled back onto the
+    /// shifting path before it arrives.
+    ///
+    /// Which direction it goes matters, because `shifts` gates the pitch search
+    /// and the window in both [`Voice::reconfigure`] and `process`: a redirect
+    /// that put the shifting path back has to have the search running for it by
+    /// the time the fall lands, and there is nowhere to read that from but a
+    /// cycle that actually ran.
+    ///
+    /// **A voice has no side to be on**, so unlike a mode this cannot reverse:
+    /// every voice is a crossing, and the fall already under way is simply
+    /// re-aimed. What that costs is nothing at all - measured, the run is
+    /// sample-for-sample what a plugin asked for the third voice at the top of
+    /// the same fall puts out, because a destination is not read until `fade`
+    /// reaches zero and this one never was.
+    ///
+    /// **Four plugins take the same tone in step**: the one under test, one
+    /// aimed at [`param::GIANT`] from the top of the same fall rather than
+    /// part-way down it, and one settled on each of [`param::GIANT`] and
+    /// [`param::CHIPMUNK`] throughout. The second says the redirect cost
+    /// nothing, and the last two are the sound it has to arrive at and the
+    /// sound it has to stop making.
+    ///
+    /// Where it landed is read off the zero crossings of those last two rather
+    /// than off their samples: a shifted tone is still a tone, so how often it
+    /// crosses zero going up is its pitch, and the pitch is the whole of what
+    /// separates one shifting voice from another. The samples themselves cannot
+    /// answer it, because where a delay line is read from depends on how it was
+    /// got to and two plugins on the same voice settle a phase apart.
+    ///
+    /// The blocks are 512 frames rather than the whole stretch at once: the
+    /// pitch search runs once a block, so a swap driven by one enormous block
+    /// reads a window found before it started and measures an artefact of the
+    /// test rather than the plugin.
+    #[test]
+    fn a_voice_swap_redirected_to_a_third_voice_costs_nothing() {
+        const BLOCK: usize = 512;
+
+        for rate in [48_000.0f32, 96_000.0, 192_000.0] {
+            let control = Ctx { rate, frames: 0 };
+            let pick = |voice: usize| settings(&[(param::VOICE, voice as f32)]);
+
+            let mut plugins = [
+                Voice::default(),
+                Voice::default(),
+                Voice::default(),
+                Voice::default(),
+            ];
+
+            for (plugin, voice) in plugins.iter_mut().zip([
+                param::CHIPMUNK,
+                param::CHIPMUNK,
+                param::GIANT,
+                param::CHIPMUNK,
+            ]) {
+                plugin.reconfigure(&pick(voice), &control);
+            }
+
+            let mut heard = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+            let mut at = 0usize;
+
+            let cycles = |plugins: &mut [Voice; 4],
+                          heard: &mut [Vec<f32>; 4],
+                          at: &mut usize,
+                          blocks: usize| {
+                for _ in 0..blocks {
+                    let source: Vec<_> = (*at..*at + BLOCK)
+                        .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                        .collect();
+
+                    *at += BLOCK;
+
+                    for (plugin, heard) in plugins.iter_mut().zip(heard.iter_mut()) {
+                        let mut block = source.clone();
+                        run_at(plugin, &mut block, rate);
+
+                        assert!(
+                            block.iter().all(|sample| sample.is_finite()),
+                            "a swap at {rate} Hz left the numbers behind"
+                        );
+
+                        heard.extend_from_slice(&block);
+                    }
+                }
+            };
+
+            cycles(
+                &mut plugins,
+                &mut heard,
+                &mut at,
+                (rate * 0.06 / BLOCK as f32) as usize,
+            );
+
+            plugins[0].reconfigure(&pick(param::ROBOT), &control);
+            plugins[1].reconfigure(&pick(param::GIANT), &control);
+
+            assert_eq!(
+                plugins[0].swap,
+                super::Swap::Falling(param::ROBOT),
+                "at {rate} Hz asking for a robot did not start a swap"
+            );
+
+            cycles(&mut plugins, &mut heard, &mut at, 1);
+
+            let fade = plugins[0].fade;
+
+            assert!(
+                matches!(plugins[0].swap, super::Swap::Falling(param::ROBOT))
+                    && fade > 0.0
+                    && fade < 1.0,
+                "at {rate} Hz the swap was not still falling toward a robot at {fade}"
+            );
+
+            plugins[0].reconfigure(&pick(param::GIANT), &control);
+
+            assert_eq!(
+                plugins[0].swap,
+                super::Swap::Falling(param::GIANT),
+                "at {rate} Hz the third voice did not take over the fall"
+            );
+
+            assert_eq!(
+                plugins[0].playing,
+                param::CHIPMUNK,
+                "at {rate} Hz a fall still running had already changed the sound"
+            );
+
+            assert_eq!(
+                plugins[0].fade, fade,
+                "at {rate} Hz the dip restarted rather than carrying on from \
+                 where it stood"
+            );
+
+            assert!(
+                plugins[0].tail() > 0,
+                "at {rate} Hz a redirect back onto the shifting path declared \
+                 no window for it"
+            );
+
+            cycles(
+                &mut plugins,
+                &mut heard,
+                &mut at,
+                (rate * 0.30 / BLOCK as f32) as usize,
+            );
+
+            assert_eq!(plugins[0].playing, param::GIANT);
+            assert_eq!(plugins[0].swap, super::Swap::Settled);
+
+            let drift = heard[0]
+                .iter()
+                .zip(&heard[1])
+                .fold(0.0f32, |worst, (a, b)| worst.max((a - b).abs()));
+
+            assert!(
+                drift < 1e-6,
+                "at {rate} Hz the redirected swap is {drift} away from one \
+                 aimed at the same voice from the top of the fall"
+            );
+
+            let tail = heard[0].len() - 4096;
+            let landed = crossings(&heard[0][tail..]);
+            let wanted = crossings(&heard[2][tail..]);
+            let left = crossings(&heard[3][tail..]);
+
+            assert!(
+                landed.abs_diff(wanted) <= 1,
+                "at {rate} Hz the redirect settled on {landed} crossings against \
+                 the {wanted} a giant makes"
+            );
+
+            assert!(
+                landed.abs_diff(left) > 1,
+                "at {rate} Hz a giant and a chipmunk both read {landed} \
+                 crossings, so the tail says nothing about where it landed"
+            );
+        }
+    }
     #[test]
     fn requests_during_either_half_of_a_voice_swap_reach_the_requested_sound() {
         for rate in [48_000.0, 96_000.0, 192_000.0] {

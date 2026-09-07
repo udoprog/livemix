@@ -947,6 +947,183 @@ mod tests {
         assert_eq!(plugin.tail(), 0, "an all-pass pair declared a window");
     }
 
+    /// **A cross abandoned part-way for a mode on the side it started from.**
+    /// The swap tests either side of this one ask for the mode already playing
+    /// or for the one the dip is already headed at; this asks for a third,
+    /// which is where `follow_config` has to choose between finishing a trip
+    /// nothing wants and reversing out of it.
+    ///
+    /// [`param::TWELVE_TET`] toward [`param::FREQUENCY`], redirected mid-fall
+    /// to [`param::HERTZ`]. The destination is inharmonic and the redirect is
+    /// harmonic, so what is asked for is on the side the fall started from:
+    /// there is nothing left to cross to, and the dip reverses into a rise from
+    /// wherever it got to rather than running out and refilling.
+    ///
+    /// Only the mode differs between the three settings, so the shifter is
+    /// handed the same interval throughout and the reading is the redirect
+    /// rather than an interval that moved underneath it.
+    ///
+    /// **Three plugins take the same tone in step**: the one under test, one
+    /// asked for [`param::HERTZ`] at the moment of the redirect and never sent
+    /// on the detour at all, and one left in [`param::TWELVE_TET`]. The second
+    /// is the sound the redirect has to arrive at and the third is the sound it
+    /// has to stop making, so the two of them together say where it landed
+    /// rather than only that it moved.
+    ///
+    /// **Measured, the detour leaves no trace.** The tail is what a plugin
+    /// asked for [`param::HERTZ`] straight out of [`param::TWELVE_TET`] puts
+    /// out, to a flat zero at every rate: the abandoned fall never reached
+    /// `clear_lines`, and `fade` multiplies the output rather than feeding back
+    /// into it. Against a plugin left in [`param::TWELVE_TET`] the two are a
+    /// whole amplitude apart, which is what says the comparison has anything to
+    /// hold.
+    #[test]
+    fn a_pitch_swap_redirected_to_a_third_mode_reverses_into_it() {
+        const BLOCK: usize = 512;
+
+        for rate in [48_000.0f32, 96_000.0, 192_000.0] {
+            let control = Ctx { rate, frames: 0 };
+
+            let mode = |mode: usize| {
+                settings(&[
+                    (param::MODE, mode as f32),
+                    (param::NOTES, 7.0),
+                    (param::SHIFT, 220.0),
+                ])
+            };
+
+            let mut plugins = [Pitch::default(), Pitch::default(), Pitch::default()];
+
+            for plugin in &mut plugins {
+                plugin.reconfigure(&mode(param::TWELVE_TET), &control);
+            }
+
+            let mut heard = [Vec::new(), Vec::new(), Vec::new()];
+            let mut at = 0usize;
+
+            let cycles = |plugins: &mut [Pitch; 3],
+                          heard: &mut [Vec<f32>; 3],
+                          at: &mut usize,
+                          blocks: usize| {
+                for _ in 0..blocks {
+                    let source: Vec<_> = (*at..*at + BLOCK)
+                        .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                        .collect();
+
+                    *at += BLOCK;
+
+                    for (plugin, heard) in plugins.iter_mut().zip(heard.iter_mut()) {
+                        let mut block = source.clone();
+                        run_at(plugin, &mut block, rate);
+
+                        assert!(
+                            block.iter().all(|sample| sample.is_finite()),
+                            "a swap at {rate} Hz left the numbers behind"
+                        );
+
+                        heard.extend_from_slice(&block);
+                    }
+                }
+            };
+
+            cycles(
+                &mut plugins,
+                &mut heard,
+                &mut at,
+                (rate * 0.06 / BLOCK as f32) as usize,
+            );
+
+            plugins[0].reconfigure(&mode(param::FREQUENCY), &control);
+
+            assert_eq!(
+                plugins[0].swap,
+                Swap::Falling(param::FREQUENCY),
+                "at {rate} Hz asking for a frequency shift did not start a cross"
+            );
+
+            cycles(&mut plugins, &mut heard, &mut at, 1);
+
+            let fade = plugins[0].fade;
+
+            assert!(
+                matches!(plugins[0].swap, Swap::Falling(_)) && fade > 0.0 && fade < 1.0,
+                "at {rate} Hz the cross was not still falling at {fade}"
+            );
+
+            let mark = heard[0].len();
+
+            plugins[0].reconfigure(&mode(param::HERTZ), &control);
+            plugins[1].reconfigure(&mode(param::HERTZ), &control);
+
+            assert_eq!(
+                plugins[0].playing,
+                param::HERTZ,
+                "at {rate} Hz the third mode was queued behind the cross \
+                 instead of taken up"
+            );
+
+            assert_eq!(
+                plugins[0].swap,
+                Swap::Rising,
+                "at {rate} Hz the fall did not reverse for a mode on its own side"
+            );
+
+            assert_eq!(
+                plugins[0].fade, fade,
+                "at {rate} Hz the dip restarted rather than recovering from \
+                 where it stood"
+            );
+
+            cycles(
+                &mut plugins,
+                &mut heard,
+                &mut at,
+                (rate * 0.10 / BLOCK as f32) as usize,
+            );
+
+            assert_eq!(plugins[0].playing, param::HERTZ);
+            assert_eq!(plugins[0].swap, Swap::Settled);
+
+            let tail = heard[0].len() - 4096;
+
+            let drift = heard[0][tail..]
+                .iter()
+                .zip(&heard[1][tail..])
+                .fold(0.0f32, |worst, (a, b)| worst.max((a - b).abs()));
+
+            assert!(
+                drift < 1e-6,
+                "at {rate} Hz the redirected shifter is {drift} away from one \
+                 asked for the same mode without the detour"
+            );
+
+            let apart = heard[0][tail..]
+                .iter()
+                .zip(&heard[2][tail..])
+                .fold(0.0f32, |worst, (a, b)| worst.max((a - b).abs()));
+
+            assert!(
+                apart > 0.5,
+                "at {rate} Hz the redirect is only {apart} away from the mode \
+                 it left, so the tail says nothing about where it landed"
+            );
+
+            let step = |block: &[f32]| {
+                block
+                    .windows(2)
+                    .fold(0.0f32, |worst, pair| worst.max((pair[1] - pair[0]).abs()))
+            };
+
+            let across = step(&heard[0][mark - 256..mark + (rate * 0.05) as usize]);
+            let settled = step(&heard[0][tail..]);
+
+            assert!(
+                across < settled * 1.05,
+                "at {rate} Hz the redirect stepped {across} against the {settled} \
+                 the settled shift steps on its own, which is a click"
+            );
+        }
+    }
     #[test]
     fn requests_during_either_half_of_a_pitch_swap_reach_the_requested_sound() {
         for rate in [48_000.0, 96_000.0, 192_000.0] {
