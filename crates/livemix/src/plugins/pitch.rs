@@ -96,6 +96,19 @@ impl Default for Pitch {
 }
 
 impl Pitch {
+    /// Finish a dip before following the latest request. Reconfiguration may
+    /// arrive during either half, without another update after it settles.
+    fn follow_config(&mut self) {
+        let mode = self.config.mode;
+        if mode != self.playing && self.swap == Swap::Settled {
+            if param::is_harmonic(mode) == param::is_harmonic(self.playing) {
+                self.playing = mode;
+            } else {
+                self.swap = Swap::Falling(mode);
+            }
+        }
+    }
+
     /// **The ratio the delay line is handed**, which the two harmonic modes
     /// spell differently and resolve to the same number. `playing` rather than
     /// the configured mode, because a swap takes the other one up part-way
@@ -125,16 +138,7 @@ impl Plugin for Pitch {
             gain: dsp::from_db(get(param::OUTPUT_GAIN)),
         };
 
-        if mode != self.playing && self.swap == Swap::Settled {
-            if param::is_harmonic(mode) == param::is_harmonic(self.playing) {
-                // The same signal path, so there is nothing to cross between and
-                // nothing to dip for: the delay line goes on running and is
-                // handed a ratio arrived at another way.
-                self.playing = mode;
-            } else {
-                self.swap = Swap::Falling(mode);
-            }
-        }
+        self.follow_config();
 
         // Only the harmonic modes read the delay line; a frequency shift is a
         // pair of all-pass chains and keeps nothing worth waiting for. Either
@@ -170,6 +174,7 @@ impl Plugin for Pitch {
         // takes up the other one part-way through a block, and a path latched
         // for the whole of it would splice at the boundary.
         let searching = param::is_harmonic(self.playing)
+            || param::is_harmonic(self.config.mode)
             || matches!(self.swap, Swap::Falling(mode) if param::is_harmonic(mode));
 
         if searching {
@@ -210,6 +215,7 @@ impl Plugin for Pitch {
                 self.phase += 1.0;
             }
 
+            self.follow_config();
             match self.swap {
                 Swap::Settled => {}
                 Swap::Falling(mode) => {
@@ -454,8 +460,12 @@ mod tests {
     }
 
     fn run(plugin: &mut Pitch, mono: &mut [f32]) {
+        run_at(plugin, mono, RATE);
+    }
+
+    fn run_at(plugin: &mut Pitch, mono: &mut [f32], rate: f32) {
         let ctx = Ctx {
-            rate: RATE,
+            rate,
             frames: mono.len(),
         };
 
@@ -893,5 +903,55 @@ mod tests {
         plugin.reconfigure(&frequency, &control());
 
         assert_eq!(plugin.tail(), 0, "an all-pass pair declared a window");
+    }
+
+    #[test]
+    fn requests_during_either_half_of_a_pitch_swap_reach_the_requested_sound() {
+        for rate in [48_000.0, 96_000.0, 192_000.0] {
+            for elapsed in [0.003, 0.015] {
+                let control = Ctx { rate, frames: 0 };
+                let frequency = settings(&[
+                    (param::MODE, param::FREQUENCY as f32),
+                    (param::SHIFT, 110.0),
+                ]);
+                let mut plugin = Pitch::default();
+                let mut reference = Pitch::default();
+                plugin.reconfigure(&frequency, &control);
+                reference.reconfigure(&frequency, &control);
+                let mut at = 0;
+                let mut process = |plugin: &mut Pitch, reference: &mut Pitch, frames| {
+                    let source: Vec<_> = (at..at + frames)
+                        .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                        .collect();
+                    at += frames;
+                    let mut actual = source.clone();
+                    let mut expected = source;
+                    run_at(plugin, &mut actual, rate);
+                    run_at(reference, &mut expected, rate);
+                    assert!(actual.iter().all(|sample| sample.is_finite()));
+                    (actual, expected)
+                };
+                process(&mut plugin, &mut reference, (rate * 0.06) as usize);
+                plugin.reconfigure(
+                    &settings(&[(param::MODE, param::HERTZ as f32), (param::SHIFT, 110.0)]),
+                    &control,
+                );
+                process(&mut plugin, &mut reference, (rate * elapsed) as usize);
+                assert_eq!(matches!(plugin.swap, Swap::Falling(_)), elapsed < 0.012);
+                plugin.reconfigure(&frequency, &control);
+                let (actual, expected) =
+                    process(&mut plugin, &mut reference, (rate * 0.10) as usize);
+                assert_eq!(plugin.playing, param::FREQUENCY);
+                assert_eq!(plugin.swap, Swap::Settled);
+                let tail = actual.len() - 1024;
+                assert!(expected[tail..].iter().any(|sample| sample.abs() > 0.1));
+                for (&actual, &expected) in actual[tail..].iter().zip(&expected[tail..]) {
+                    assert!(
+                        (actual - expected).abs() < 1e-4,
+                        "latest mode differs from the running frequency shifter at {rate} Hz after {elapsed}s"
+                    );
+                }
+            }
+        }
     }
 }

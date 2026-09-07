@@ -222,6 +222,14 @@ impl Default for Voice {
 }
 
 impl Voice {
+    /// A request during the dip must survive until that transition settles,
+    /// even when the controller sends no subsequent parameter update.
+    fn follow_config(&mut self) {
+        if self.config.voice != self.playing && self.swap == Swap::Settled {
+            self.swap = Swap::Falling(self.config.voice);
+        }
+    }
+
     /// The pitch a voice asks for, where it asks for one at all.
     fn ratio(&self) -> f32 {
         let amount = self.config.amount;
@@ -337,9 +345,7 @@ impl Plugin for Voice {
             gain: dsp::from_db(get(param::OUTPUT_GAIN)),
         };
 
-        if voice != self.playing && self.swap == Swap::Settled {
-            self.swap = Swap::Falling(voice);
-        }
+        self.follow_config();
 
         self.tail = if param::shifts(self.playing)
             || param::shifts(voice)
@@ -371,7 +377,10 @@ impl Plugin for Voice {
         // once a sample, and only for a voice that reads it. The window is
         // answered whatever the voice is, because a swap can take up a shifting
         // voice part-way through this block.
-        if param::shifts(self.playing) {
+        if param::shifts(self.playing)
+            || param::shifts(self.config.voice)
+            || matches!(self.swap, Swap::Falling(next) if param::shifts(next))
+        {
             self.shift.search(rate);
         }
 
@@ -412,6 +421,7 @@ impl Plugin for Voice {
                 self.sweep -= 1.0;
             }
 
+            self.follow_config();
             match self.swap {
                 Swap::Settled => {}
                 Swap::Falling(voice) => {
@@ -624,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pending_swap_keeps_its_tail_when_another_voice_is_requested() {
+    fn a_pending_swap_keeps_its_tail_until_the_latest_voice_takes_over() {
         let robot = settings(&[(param::VOICE, param::ROBOT as f32)]);
         let mut plugin = configured(&[(param::VOICE, param::ROBOT as f32)]);
         run(&mut plugin, &mut tone(220.0, 4096));
@@ -642,13 +652,64 @@ mod tests {
         let declared = plugin.tail();
         assert!(declared > 0, "the pending shifter still has to be adopted");
         run(&mut plugin, &mut tone(220.0, 4096));
-        assert_eq!(plugin.playing, param::CHIPMUNK);
-        let mut silence = vec![0.0; declared * 2];
-        run(&mut plugin, &mut silence);
-        assert!(
-            silence.iter().any(|sample| sample.abs() > 1e-4),
-            "the pending path held real audio"
+        assert_eq!(plugin.playing, param::RADIO);
+        assert_eq!(plugin.swap, super::Swap::Settled);
+        plugin.reconfigure(
+            &settings(&[(param::VOICE, param::RADIO as f32)]),
+            &control(),
         );
+        assert_eq!(
+            plugin.tail(),
+            0,
+            "the superseded shifter no longer holds audio"
+        );
+    }
+
+    #[test]
+    fn requests_during_either_half_of_a_voice_swap_reach_the_requested_sound() {
+        for rate in [48_000.0, 96_000.0, 192_000.0] {
+            for elapsed in [0.003, 0.015] {
+                let control = Ctx { rate, frames: 0 };
+                let mut plugin = Voice::default();
+                plugin.reconfigure(&settings(&[]), &control);
+                let robot = settings(&[(param::VOICE, param::ROBOT as f32)]);
+                let mut reference = Voice::default();
+                reference.reconfigure(&robot, &control);
+                let mut at = 0;
+                let mut process = |plugin: &mut Voice, reference: &mut Voice, frames| {
+                    let source: Vec<_> = (at..at + frames)
+                        .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                        .collect();
+                    at += frames;
+                    let mut actual = source.clone();
+                    let mut expected = source;
+                    run_at(plugin, &mut actual, rate);
+                    run_at(reference, &mut expected, rate);
+                    assert!(actual.iter().all(|sample| sample.is_finite()));
+                    (actual, expected)
+                };
+                process(&mut plugin, &mut reference, (rate * 0.06) as usize);
+                plugin.reconfigure(&settings(&[(param::VOICE, param::GIANT as f32)]), &control);
+                process(&mut plugin, &mut reference, (rate * elapsed) as usize);
+                assert_eq!(
+                    matches!(plugin.swap, super::Swap::Falling(_)),
+                    elapsed < 0.012
+                );
+                plugin.reconfigure(&robot, &control);
+                let (actual, expected) =
+                    process(&mut plugin, &mut reference, (rate * 0.06) as usize);
+                assert_eq!(plugin.playing, param::ROBOT);
+                assert_eq!(plugin.swap, super::Swap::Settled);
+                let tail = actual.len() - 1024;
+                assert!(expected[tail..].iter().any(|sample| sample.abs() > 0.1));
+                for (&actual, &expected) in actual[tail..].iter().zip(&expected[tail..]) {
+                    assert!(
+                        (actual - expected).abs() < 1e-6,
+                        "latest voice differs from the running robot at {rate} Hz after {elapsed}s"
+                    );
+                }
+            }
+        }
     }
 
     /// **A tone at `hz`, long enough to slice into blocks.** Sliced rather than
