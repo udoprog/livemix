@@ -109,6 +109,21 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
+- [ ] **Let Quantize choose a time interval or a musical subdivision.**
+  Reuse the grid settings interface and terminology for two timing modes:
+  **Time** uses a fixed interval in seconds or milliseconds; **Tempo** uses
+  beats per minute (BPM) and a **note value**. When the grid is tempo-based,
+  make the quantization note value selectable: whole notes, half notes,
+  quarter notes (1/4), eighth notes (1/8), sixteenth notes (1/16), and finer
+  supported divisions. Offer **Straight** and **Triplet** subdivisions, with
+  musician-facing labels such as "1/8 note" and "1/8-note triplet". A triplet
+  interval is two-thirds of the corresponding straight note value: three
+  eighth-note triplets occupy one quarter-note beat. Keep the timing controls'
+  layout and styling consistent with grid configuration, and make clear which
+  interval Quantize will apply rather than requiring the user to infer it from
+  the visible grid. Preserve the existing independent **Starts** and **Lengths**
+  choices. Test clock-time intervals, BPM conversion, straight and triplet
+  values, and length quantization that never deletes a short note.
 - [ ] **Give the piano roll the requested scroll controls and timeline.**
   User-requested: ordinary vertical scrolling zooms the piano roll (scrolling
   out zooms out); horizontal scrolling pans along time; Ctrl + vertical scroll
