@@ -127,6 +127,24 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   it asserts that an input holds what was typed into it and nothing about
   whether the mapping ever heard. Fix the test to blur first and assert the
   mapping, whichever way the commit question is settled.
+- [ ] **A bus no longer says what a microphone reaching it made it carry.**
+  *Dispatched 2026-09-07 to the `bus-carries-regression` worker.* Red on main
+  since the `channel-carries` landing:
+  `mixer::tests::what_a_bus_started_carrying_is_written_down_for_the_mixer`
+  expects `[(bus, Carries { audio: true, events: true })]` and gets `[]`.
+
+  **Attribution is established, so do not spend anything re-establishing it.**
+  The test is old - `git log -S` puts it at `e5125c58` - and no commit of that
+  branch touched `crates/livemix/src/mixer/tests.rs`, so it is a behaviour
+  change. It was **green at `64d36556`**, the main that branch was cut from, and
+  is red at `5b8a8884`.
+
+  The shape to think about is the distinction that branch drew: `carries` seeded
+  from `Carries::configured` where the mixer previously learned it from what
+  routing delivered. A bus a microphone reaches has audio delivered to it that
+  its configuration does not claim. This test may be the case that says the
+  mixer's own bookkeeping and the surface must not be given the same answer -
+  which would make it a boundary the change did not draw rather than a slip.
 - [ ] **Saw and square alias more than the triangle now does.** Measured at note
   108 with `worst_fold` in `mixer/tests.rs` on 2026-09-07: saw and square read
   -31.9 dB at 44.1k and -30.2 dB at 48k, against the corrected triangle's
