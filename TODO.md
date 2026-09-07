@@ -35,11 +35,9 @@ Current batch (2026-09-07), in separate worktrees:
 - [ ] **Measure Voice Alien/Underwater tails.** Their feedback/all-pass histories
   remain outside the shifting presets' tail fix. Bound audible decay across
   sample rates and sweep positions before choosing a budget.
-- [ ] **Finish the pitch/voice source-review findings.** Verify and fix lost mode
-  changes during an active transition, Pitch's omitted pending harmonic tail,
-  and low-note period-search coverage at 96/192 kHz. The existing Voice test
-  currently expects the stale intermediate target. Add regressions rather than
-  changing those expectations alone; do not choose the separate high-pitch policy.
+- [ ] **Finish the pitch/voice source-review findings.** Fix Pitch's omitted
+  pending harmonic tail and low-note period-search coverage at 96/192 kHz.
+  Do not choose the separate high-pitch policy.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.

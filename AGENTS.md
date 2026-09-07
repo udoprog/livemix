@@ -503,6 +503,11 @@ block is the expensive part, the period search; the window it produces is
 answered whatever the path, because the other one may be taken up before the
 block ends.
 
+A mode requested during a dip remains the latest request. Finish the current
+transition safely, then follow that request from the sample loop; waiting for
+another control update loses the last selection. Period search must include a
+requested or pending shifter, since either can start part-way through the block.
+
 ### Keys and taps
 
 - A **key** (`api::PluginKey`, one row per *input*) says which strip that input
