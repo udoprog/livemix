@@ -3,127 +3,80 @@ title: Peers
 kind: reference
 version: 0.0.0
 
-Two copies of livemix on the same network can be joined together, so that one
-carries signal to the other - MIDI, and audio too under the right conditions.
-Once joined, the other machine simply shows up in your routing matrix as a
-device with ports on it, wired exactly like anything else.
+Peers connect livemix instances on a local network. They can exchange MIDI,
+audio and shared controllers.
 
-## Making one
+## Connect two machines
 
-A link is set up from **one** side only. On the machine you want to reach,
-open **Settings**, then **Network**, and copy its key. Back on this machine,
-add a peer: its address, that key, and optionally a name to call it here.
+1. On the remote machine, open **Settings > Address** and choose a fixed port
+   reachable from your audio network.
+2. Copy its key from **Settings > Network**.
+3. On this machine, add a peer with the remote host, port and key.
+4. Optionally enter a local display name.
 
-The address is a host and a port, the same thing that other machine's
-**Address** page is about. Set a fixed port there first - a port livemix was
-handed by the operating system is a different number every time it starts, so
-a peer written against one breaks on the very next restart.
+Configure the connection on one side only. Once connected, both machines can
+route signal to each other. The side that initiated it retries dropped
+connections.
 
-Once the link is up, both ends are equal. The only difference between them is
-that the side that dialled is the side that keeps retrying if it drops.
+## Network access
 
-## What the key is for, and what it is not
+Peer keys prevent accidental or unauthorized connections. They do not encrypt
+the connection: the key and signal travel in clear text.
 
-The key exists to stop the wrong mixer joining by accident, and to stop a
-stray process on the network from feeding this one signal it never asked for.
+Use a trusted local network and keep keys private. Browser access has no
+authentication; anyone who can reach that address can operate the mixer.
 
-It does **not** make the link private. It travels in the clear, and so does
-everything sent after it, so anything watching the network can read what
-crosses a link. livemix is built for a local network that is already
-trusted - a stage, a studio, a rack - and not for the open internet.
+## Connection status
 
-Each machine has one key, generated the first time livemix runs. Give it to
-whoever is joining, and keep it off anything public.
+| Status | Meaning |
+| --- | --- |
+| Connecting | Establishing a connection. |
+| Connected | Ready to route signal. |
+| Not reachable | The remote machine or network is unavailable. Retrying automatically. |
+| Refused | Check the key and whether both builds use a compatible protocol. |
 
-## What a link says about itself
+Routes are kept while a peer is offline and restored when it returns.
 
-Everywhere a peer is named, it says where it stands in one of four words:
+## Route signal
 
-- **Connecting.** Trying, and it may yet work.
-- **Connected.** Up, and both ends agree what they speak.
-- **Not reachable.** Nothing answered. The far end is off or the network is out.
-  It comes back on its own.
-- **Refused.** The far end answered and turned this one away, because the key is
-  wrong or the two are running versions that cannot talk to each other. Waiting
-  will not fix it, which is why it is a different word.
+A connected peer appears as a device in **Routing**. Its sending ports are
+sources; its receiving ports are destinations. Connect them like local devices.
 
-A link that goes down takes nothing with it. Whatever was routed across it stays
-routed, drawn as unavailable, since what is stored is the name and not the
-connection.
+MIDI endpoints are offered independently of audio. Audio endpoints appear only
+when both machines use the same sample rate; peer audio is not resampled.
+Connections are saved as rules and survive restarts.
 
-## Wiring one
+Separate device clocks can drift even at the same nominal sample rate.
+Eventually this can cause dropped audio blocks. Use a shared clock where
+possible and check audio health during monitoring.
 
-A joined machine is a device in the **routing matrix**, wired with the same
-ticks as an audio interface. It has a port for each MIDI channel on the desk at
-the far end, named the way that desk names it.
+For hardware mappings across machines, share the controller rather than only
+routing its MIDI. See [MIDI](midi).
 
-The ports are drawn from this side. What that machine *sends* is a source, so it
-appears where inputs are patched from; what it will *accept* is a destination,
-so it appears where outputs are patched to. Either is one tick.
+## UDP and buffering
 
-Nothing is set up at the other end. A machine offers the ports it has and waits
-to see what gets wired to them, the same way a keyboard does.
+The default signal transport is WebSocket. It delivers reliably, but a lost
+packet delays later packets, which can increase monitoring latency.
 
-Audio channels are offered too, on one condition: both machines must run at the
-same sample rate. There is no resampler on a link, and audio taken at one rate
-and played at another is the same audio slightly flat and slowly falling behind.
-A channel at a rate this machine is not running is not drawn at all, which is
-easier to act on than a port that is drawn and sounds wrong.
+Enable **UDP** on the receiving machine's Network page for a lower-latency
+transport. Allow the displayed UDP port through that machine's firewall.
 
-The wire is stored as a rule, like every other patch, so it comes back when the
-peer does and survives a restart of either machine.
+UDP can lose or reorder packets. If no packets arrive, the peer falls back to
+WebSocket; the **Datagrams** indicator disappears. The log records the fallback.
 
+Set **Jitter buffer** to wait for a chosen number of late blocks. More buffering
+tolerates jitter but adds latency. Start with None on a stable local connection
+and increase it if late blocks are being lost.
 
-## Audio, and what a link cannot fix
+The loss counter separates missing, late and locally dropped blocks. It resets
+on reconnection.
 
-Two machines keep their own time, so audio across a link drifts. One produces
-blocks slightly faster than the other plays them, and sooner or later a block
-has to give. livemix lets it, and the gap shows up in the health reading like
-any other dropout.
+UDP address and port changes apply immediately. If the socket cannot open,
+the settings page reports it and peers continue over WebSocket.
 
-How often that happens depends on how far apart the two clocks are, which is a
-property of the machines rather than of livemix. On a link being monitored
-through, wire both machines to the same clock where possible.
+## Satellite mode
 
-## A machine that only carries
+Enable **Settings > Address > Satellite mode** for a machine mainly used to
+share connected devices. After restart, it opens on Routing instead of a mixer.
 
-**Settings**, then **Address**, then **Carry to another mixer** makes this
-machine a satellite. It opens on the wiring rather than on a mixer, since a
-machine whose job is to carry what is plugged into it has no mix of its own to
-make.
-
-It is the same livemix either way. Nothing is turned off and the toolbar still
-opens a mixer on request; only what is shown first changes. Like the address on
-the same page, it takes effect when livemix restarts.
-
-## The slow path and the fast one
-
-By default a link runs over the same connection the browser uses, which is
-reliable rather than fast. A packet lost anywhere holds up everything behind it,
-so the delay is set by the network's worst moment rather than its usual one.
-That is fine for MIDI. It is not a monitoring path.
-
-**Enable UDP**, on the Network page, adds a second route. Signal then goes
-straight to this machine, which is faster and can lose the odd block. For
-something being listened to that is the better trade: a lost block is a gap,
-rather than everything behind it waiting.
-
-It is switched on where datagrams *arrive*, since that is the machine whose
-firewall has to be opened, and the page shows the port to open. A peer cannot
-ask for it remotely, and only peers already joined with the key can send
-anything at all.
-
-If nothing arrives, whether because no firewall rule was opened or because the
-network drops them, the link falls back to the ordinary path on its own and
-stops showing **Datagrams** beside the peer. It keeps working throughout; only
-the speed changes.
-
-**Wait for late blocks**, beside it, is the other half of that trade. Datagrams
-can arrive out of order, and a block that took a different way round has arrived
-perfectly well, just late. Waiting puts it back in place; not waiting throws it
-away.
-
-Waiting costs that delay whether or not the block turns up. None is right on a
-single switch, where nothing reorders; a little is right across a building. It
-is offered only where datagrams are, since nothing arrives out of order on the
-ordinary path.
+All mixing features remain available from the windows menu.

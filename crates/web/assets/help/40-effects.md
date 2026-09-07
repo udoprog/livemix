@@ -3,86 +3,77 @@ title: Effects
 kind: reference
 version: 0.0.0
 
-An effect changes the signal on its way through a strip: a compressor evens it
-out, an equaliser reshapes its tone, and so on. Every channel and every bus has
-a **chain**: the effects running on it, in the order the signal reaches them.
+A strip's effects chain processes its signal in order. Effects can change level
+or tone; generators and synthesizers can produce audio.
 
-Here is one, on a channel that only exists on this page. Drag a slot to reorder
-it, press one to open it, or bypass one with its power button.
+## Add and arrange effects
 
-```livemix
-effects
-```
+Use **+** in the chain to add an effect at that position. Click a slot to edit
+it, drag to reorder it, or use its power button to bypass it.
 
-## Which side of the fader
+The fader divides the chain into pre-fader and post-fader processing. Drag an
+effect across the fader to change which side processes it.
 
-A chain is a single run in signal order, with the fader sitting in the middle
-of it. An effect goes either **before the fader** or **after** it, and that is
-the only thing its position on the chain decides. Dragging a slot across the
-fader moves it to the other side.
+Bypassed effects keep their settings and position. Remove an effect to delete
+it from the chain.
 
-An effect can be **bypassed** instead of removed. It keeps its settings and its
-place in the chain, and the signal simply passes it by until it is switched
-back on.
+## Edit parameters
 
-## Opening one
+The effect window shows its parameters and, where available, a response plot.
+Click a value to type it. Enter applies the value; Escape cancels.
 
-Press a slot to open it. Inside are its parameters and, where the effect has
-one, a picture of what those parameters add up to. This is the compressor from
-the chain above:
+Try this compressor without changing your running mix. The plot maps input
+level to output level. Change threshold and ratio to see how it reduces loud
+signals.
 
 ```livemix
 compressor
 ```
 
-The curve maps input level to output level. The straight part is where the
-compressor is doing nothing at all, and the bend is the threshold where it
-starts working. Moving the ratio or the threshold reshapes the curve to match.
+An expander's **Gate** switch uses an infinite ratio. **Hold** delays closing;
+**Hysteresis** sets how far below the opening threshold the signal must fall
+before it closes. Key filters change the detector signal without filtering
+the audible output.
 
-## What a detector listens to
+## Use another signal as a detector key
 
-Some effects watch a level rather than only shaping one - the compressor, the
-expander and the gate all work this way. Each of these has a **detector**, and
-what it hears is not always the same signal the effect is processing.
+Compressors and expanders normally detect their own input level.
+Route another strip to the effect's detector input to make that signal control
+the processing. For example, a vocal can reduce the level of background music.
 
-By default a detector hears **its own input**, the same signal the effect is
-sitting on. **Key from** points it at another strip instead, which is how one
-channel is made to duck under another, and **Tapped at** says exactly where on
-that other strip it listens, in the same terms as any other meter tap.
+Choose the source tap to decide which processing on the key source is included.
+The detector is a destination in **Routing**. See [The mixer](mixer) for tap
+points.
 
-A detector is a destination on the routing matrix, so a key can be made there
-too. See [The mixer](mixer).
+## Play a synthesizer
 
-## An effect that plays notes
+1. Connect a keyboard to a MIDI input.
+2. Send that input to a bus.
+3. Add a synthesizer to the bus's chain.
+4. Route the bus to an audio output.
 
-Most effects change a sound that is already there. The **synthesizer** makes
-one: notes go in, and sound comes out. It has a waveform, a number of voices -
-how many keys it can hold down at once - controls for how each note starts and
-stops, a filter, tuning, and a glide from one note to the next.
+The synthesizer combines its sound with other audio on the bus. A synthesizer
+on an input or output port does not receive MIDI and remains silent.
 
-It needs notes to reach it, and the place notes and sound meet is a **bus**.
-Send a keyboard to a bus, put a synthesizer in that bus's chain, and the bus
-plays what is played on the keyboard. A synthesizer on a channel has nothing to
-play from and stays quiet.
+Set its waveform, voice count, envelope, filter, tuning and glide in the effect
+window. When all voices are occupied, a new note replaces the oldest voice.
 
-What it plays is added to whatever else the bus is carrying, so one bus can have
-a microphone and a synthesizer on it at the same time.
+## Route inputs and outputs
 
-Playing more notes at once than there are voices takes the oldest note away to
-make room for the newest, so nothing that is played is ever simply dropped.
+An effect can follow its strip's audio width or use its own mono or stereo
+setting. Its Routing section maps individual channels.
 
-## Outputs
+**In the chain** connects an effect input or output to the host strip.
+Enabled outputs are summed into the chain. Other inputs and outputs can be
+routed separately.
 
-Some effects produce one signal, and some produce several. Where there are
-several, two separate questions get asked:
+An output **tap** sends an effect's output to another destination independently
+of whether the chain carries it. For example, send a reverb's wet output to a
+separate output. Effect outputs appear as sources in Routing and have their
+own meters.
 
-- **Chain carries** decides which output the rest of the strip reads. It is the
-  one that reaches the fader and everything after it.
-- A **tap** sends an output to a port of its own, whether or not the chain
-  carries it. A detector's sidechain, or the wet half of a reverb, can be sent
-  somewhere else this way without disturbing the strip the effect lives on.
+## Pitch and frequency shifting
 
-Each output is metered right where it is drawn, so what it produces can be read
-before anything is wired to it. On the routing matrix an effect's outputs stand
-as sources of their own, which is where a tap is made.
-
+The pitch shifter's **12-TET** and **Hertz** modes shift harmonically, preserving
+the ratios between partials. **Frequency** adds the same frequency offset to
+every partial and can produce inharmonic sounds.

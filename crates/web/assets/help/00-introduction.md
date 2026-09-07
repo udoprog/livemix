@@ -3,51 +3,39 @@ title: Welcome to livemix
 kind: tutorial
 version: 0.0.0
 
-livemix is a mixing desk. It sits inside PipeWire, the sound system your
-desktop already runs, and gives you real faders, buses and effects for
-everything that plays through it.
+livemix mixes audio from devices and applications. Use channels to adjust
+individual sources, buses to combine them, and outputs to send the mix to
+speakers, headphones or another application.
 
-![The four channels, the main bus, and the output they leave
-by](signal-path.svg)
+![Four input channels feed the main bus, which feeds main out.](signal-path.svg)
 
-Every desk, including the one already open behind this page, is built from three
-things:
+A new mixer has four inputs, **Ch 1** to **Ch 4**, feeding the **main** bus.
+That bus feeds **main out**. Connect a source and an output device to hear it.
 
-- A **channel** is where sound comes in. There are four to start with, named `Ch
-  1` to `Ch 4`, each with its own colour, fader, mute and solo.
-- A **bus** sums channels together into a mix. All four channels already feed
-  the one bus, called `main`.
-- An **output** is where a complete mix leaves the deck. `main out` is the one
-  everything else on the machine can hear.
+## Connect your first source
 
-Sound flows one way through that: in on a channel, through the bus, out. Most
-of what livemix does is a variation on that same idea.
+1. Open **Routing** from the toolbar's windows menu.
+2. Find your microphone or application in the source rows.
+3. Find **Ch 1** in the destination columns and click their intersection.
+4. Connect **main out** to your speakers or headphones in the same way.
+5. Adjust Ch 1's fader. **Mute** silences it; **Solo** lets you listen to it.
 
-## Plug something in
+Use the matrix filters if a source or destination is hidden.
 
-Nothing is connected to anything yet. To change that, open **Routing** from the
-toolbar. Everything currently playing on this machine is listed down the left,
-and the four channels are listed across the top. Press the square where a source
-and a channel meet, and that source starts arriving on that channel.
+## Configure the mixer
 
-## Make changes to the desk itself
+Right-click a strip's name to open its menu. Choose **Settings** to change
+its name, colour, audio channels and MIDI support.
 
-Press the pencil on the mixer's titlebar to unlock it. Unlocked, channels, buses
-and DCAs can be edited. Lock it again once you are happy, so an accidental press
-cannot reshape a mix in progress.
+Unlock the mixer with the pencil button to add, remove or hide strips.
+Lock it again when you finish arranging it.
 
-Each strip also has a small menu marked with an ellipsis. That is where its
-name, its colours, what it sends to, and where its meter reads from all live -
-what a strip *is*, kept apart from how it is being mixed right now.
+## Find more help
 
-## Where to go next
+- [Concepts](concepts): signal flow and mixer terminology.
+- [The mixer](mixer): sends, DCAs, solo and tap points.
+- [Tracks](tracks): record, edit and play back audio or MIDI.
+- [Running livemix](running): startup, storage and network access.
 
-- [Concepts](concepts) puts a name to everything above, and to the rest of
-  what a desk can do.
-- **Settings** covers meters, solo, the graph clock and the address livemix
-  listens on.
-- [Tracks](tracks) records anything passing through a channel and plays it
-  back in at the same point.
-
-Closing this browser tab changes nothing. The desk lives on the machine
-running livemix, and this page is only a window looking at it.
+Closing the browser leaves audio processing running. Mixer changes are saved
+automatically.

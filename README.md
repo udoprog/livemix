@@ -1,15 +1,18 @@
 # livemix
 
-Live mixing application and possibly a future break out pure-rust pipewire
-client.
+A low-latency audio and MIDI mixer with a Rust audio engine and a browser
+interface. Connect devices and applications, mix with buses and effects, record
+tracks, and map hardware controllers.
+
+Open **Help** in the toolbar's windows menu for the
+[getting-started guide](crates/web/assets/help/00-introduction.md) and manual.
 
 ## Development
 
 The server and the web frontend run as two processes. In separate terminals:
 
 ```
-# The backend. `--bind` is needed here and only here: livemix listens on a port
-# the system picks unless it is told otherwise, and Trunk proxies to a fixed one.
+# Backend: use the fixed address expected by Trunk's proxy.
 cargo run -p livemix -- --bind localhost:8140
 
 # The frontend: serves the UI and proxies `/ws` to the backend (see Trunk.toml).
@@ -19,10 +22,9 @@ trunk serve
 Then open the URL Trunk prints. The dev build does not embed the frontend, so no
 `trunk build` is needed first; edit and reload.
 
-Only one livemix runs per desktop session: a second `cargo run` hands over to the
-first and opens its UI instead of starting beside it. Pass `--no-single-instance`
-to run two deliberately, and give them separate `--db` files while you are at
-it.
+Only one livemix runs per desktop session. A second launch opens the existing
+instance. To run multiple instances, pass `--no-single-instance` and use
+separate `--db` files.
 
 ## Shipping a single binary
 
@@ -35,37 +37,36 @@ trunk build --release
 cargo build -p livemix --release --features bundle
 ```
 
-The resulting binary serves both the UI and `/ws` on the bind address, which
-defaults to `localhost` on a port the system picks; the address it settled on is
-in the first line it logs. `livemix --install` puts it in the desktop's menu and
-registers it for D-Bus activation, after which the launcher, the tray icon and
-running `livemix` again all open the UI without anybody having to know the port.
-Where it listens can be set from the settings window, which is also where a fixed
-port is chosen.
+The binary serves the UI and `/ws` on localhost at an automatically selected
+port, logged at startup. Change it in **Settings > Address**.
+
+On Linux, `livemix --install` installs the desktop launcher and D-Bus
+activation files. The launcher, tray icon and subsequent `livemix` commands
+open the running interface.
 
 ## Documentation
 
-The manual is **in livemix**, behind Help in the status bar's windows menu. It
-lives in [crates/web/assets/help/](crates/web/assets/help/), one markdown file
-per page, embedded into the frontend and read where the desk it describes is —
-which is the only place a reader has both of them at once. Adding a page is
-adding a file; the filename's number is where it sits in the contents.
+The manual lives in [crates/web/assets/help/](crates/web/assets/help/), with one
+Markdown file per page. It is embedded in the frontend. Add a file to add a page;
+the filename's numeric prefix determines its position in the contents.
 
-It was an mdbook under `docs/`, built and read separately.
+Write labels as short names or actions. Use hints to explain the choice or next
+step, and the manual for procedures and reference material. Keep UI terms
+consistent across all three.
 
 ## Examples
 
 * [capture_sine](crates/livemix/examples/capture_sine.rs) sets up an input port
   and a timer which writes the captured data to a wav file.
 
-## Testing
+## Timing diagnostics
 
-Logging timings:
+To include detailed timing logs:
 
 ```
 cargo run --bin livemix --features timings --release
 ```
 
-## Misc
+## Project history
 
 * [First ever recorded sample](docs/sample.ogg).

@@ -285,6 +285,7 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use api::{TutorialConfig, Version};
+    use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 
     use super::{Kind, Page, base64, image, owed, page, pages, read_everything, search, shipped};
 
@@ -324,6 +325,43 @@ mod tests {
             assert_eq!(page(&entry.id), Some(entry), "{} is not findable", entry.id);
             seen.push(entry.id.as_str());
         }
+    }
+
+    #[test]
+    fn every_manual_demo_has_a_component() {
+        let mut found = 0;
+
+        for entry in pages() {
+            let mut name = None;
+
+            for event in Parser::new(&entry.body) {
+                match event {
+                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
+                        if lang.as_ref() == "livemix" =>
+                    {
+                        name = Some(String::new());
+                    }
+                    Event::Text(text) => {
+                        if let Some(name) = &mut name {
+                            name.push_str(&text);
+                        }
+                    }
+                    Event::End(TagEnd::CodeBlock) => {
+                        if let Some(name) = name.take() {
+                            found += 1;
+                            assert!(
+                                crate::components::demo(name.trim()).is_some(),
+                                "{} names an unavailable demo: {name}",
+                                entry.id
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        assert!(found > 0, "the manual must contain interactive examples");
     }
 
     #[test]

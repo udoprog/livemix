@@ -5,32 +5,32 @@
 
 toolbar-connected = Connected
 toolbar-disconnected = Disconnected
-toolbar-format = This browser asked the server for the { $format } format, which it is speaking instead of the usual one. Set in the address (?format=json) and gone the moment it is taken back out.
+toolbar-format = Connection format: { $format }. Remove ?format=json from the browser address to use the default.
 # Shown in place of the workspace until the server has stated both the machine
 # and the session this browser is looking through.
 loading = Loading...
-toolbar-dsp-open = DSP cycle times and health. Click for details.
-toolbar-dsp-tight = The slowest recent cycle used { $percent }% of the { $budget } a cycle has. There is almost no headroom left, so the next scheduling hiccup will drop audio. Click for details.
-toolbar-dsp-over = The slowest recent cycle used { $percent }% of the { $budget } a cycle has: the DSP cannot finish inside the graph's cycle, and audio that is not finished in time does not arrive. Raise the buffer size, or take load off. Click for details.
+toolbar-dsp-open = Audio processing times and health
+toolbar-dsp-tight = Slowest recent cycle: { $percent }% of { $budget }. Little headroom remains. Click for details.
+toolbar-dsp-over = Slowest recent cycle: { $percent }% of { $budget }. Processing missed its deadline. Increase the buffer size or reduce the processing load.
 toolbar-dsp-glitches = { $count } cycles dropped in the last minute. Click for details.
-toolbar-mixers = Every mixer there is, open or not: show one, recolour it, unmake it, or make another
-toolbar-add-mix = Make a mixer showing everything, to narrow into a tab of its own
-toolbar-settings = Settings: everything about livemix that is set rather than mixed
-toolbar-routing = Routing: how the ports and buses are wired to each other through buses
-toolbar-rules = Rules: what each channel of each port asks the machine for, which is what puts a device on the matrix
+toolbar-mixers = Open and manage mixers
+toolbar-add-mix = Add a mixer showing all strips
+toolbar-settings = Open settings
+toolbar-routing = Connect devices, channels, buses and effects
+toolbar-rules = Edit automatic device connections
 
 # The one menu the windows above are opened from. The names here are what is
 # opened; the hints beside them (the `toolbar-*` lines) are what it is for.
 windows-open = Open a window
 windows-prompt = Windows
-windows-hint = Everything livemix shows is a window. A strip opens its own effects and its own routes, and the analyzer follows what is being analyzed; these are the ones with nowhere else to be asked for.
+windows-hint = Open mixers, routing, controllers and diagnostics.
 # The five headings. Each one says what its rows have in common, which is the
 # job a heading does: the run of them used to be a heading over the desk, a
 # heading over a single row, and a heading over everything else there was.
-windows-desk = The desk
+windows-desk = Mixing
 windows-routing = Routing
 windows-control = Controllers
-windows-underneath = Underneath
+windows-underneath = Diagnostics
 windows-about = livemix
 # **Neither of these opens a window.** A mixer and a surface are things somebody
 # made and that outlive the windows they are drawn in, so each row leads into the
@@ -52,65 +52,65 @@ toolbar-surfaces-back = Back to the surfaces
 # arrangement and nothing else: a mixer says which strips it shows, a surface
 # says which controls are on it, and the strips and the controls are the one
 # desk everybody is already sharing.
-send-hint = Which session it goes to. A copy leaves this one where it is; a move takes it off this session.
-send-help = A mixer and a surface belong to the session they were made in, so this is how one gets to another session. Only the arrangement travels: the strips it shows and the controls on it are the same desk, whichever session is looking at it.
-send-copy = Copy it into { $session }, and keep it here
+send-hint = Choose a destination session.
+send-help = Copy keeps this arrangement in both sessions. Move removes it from this session. Mixer values remain shared.
+send-copy = Copy to { $session }
 send-copied = Copied into { $session }
-send-move = Move it into { $session }, so it is no longer here
-send-none = The only session there is. Make another from the toolbar's picker.
+send-move = Move to { $session }
+send-none = No other sessions. Add one from the session menu.
 # The one row in this menu that is not a window: the introduction is drawn over
 # the workspace, so there is nothing to toggle and nothing to mark as open.
 windows-help = Help
-toolbar-help = livemix's introduction and the manual behind it
-toolbar-clock = Buffer size: click to pick one, which is applied to the graph straight away
-toolbar-clock-at = Buffer size, currently { $frames }; click to pick another, which is applied to the graph straight away
+toolbar-help = Getting started and the manual
+toolbar-clock = Change the buffer size
+toolbar-clock-at = Buffer size: { $frames }. Click to change it.
 
 ## Sessions (session_selector.rs, session_config.rs)
 
 session-prompt = Session
-session-select-hint = Which saved session this browser is looking through. Everyone shares one mixer; a session only remembers how it is being looked at.
+session-select-hint = Switch saved layouts. All sessions share the same audio mix.
 session-unnamed = Unnamed
-session-name-reset = Give the name up, so this session is listed as unnamed again
+session-name-reset = Clear the session name
 session-people = { $count ->
         [one] { $count } person here
        *[other] { $count } people here
     }
 session-people-label = In this session
-session-people-hint = How many browsers are looking through this session right now. Counted from the connections themselves, so it is what is open, not what has ever been open.
+session-people-hint = Browsers currently connected to this session.
 session-add = New session
-session-add-hint = Make a session and join it. It starts on an empty mixer.
+session-add-hint = Create and join a session with an empty mixer.
 session-configure-hint = Settings for { $name }
-session-empty = Press the button beside a session in the picker to name it here.
-session-hint = A session remembers which windows are open and which strips are on show.
-session-hint-detail = Nothing here changes the mix: everyone is working on the same one.
-session-colour-hint = How this session is picked out in the session menu. Cleared, it is drawn without a swatch.
-session-colour-title = The colour this session is picked out in
-session-text-colour-hint = What colour this session's name is written in. Cleared, it keeps the colour it would otherwise have had.
-session-text-colour-title = The colour this session's name is written in
+session-empty = Choose a session's settings from the session menu.
+session-hint = Sessions save window layouts and visible strips.
+session-hint-detail = Mixer values are shared across all sessions.
+session-colour-hint = Identify this session by colour. Clear to remove the swatch.
+session-colour-title = Session colour
+session-text-colour-hint = Colour of the session name. Clear to use the default.
+session-text-colour-title = Session text colour
 session-remove-heading = Session
 session-remove-prompt = Remove?
-session-remove-hint = Remove this session (requires confirmation)
-session-remove-cascade = Removing a session takes its layout and what it was showing with it. Anyone in it is moved to the default session, which cannot be removed.
+session-remove-hint = Remove this session
+session-remove-cascade = This deletes the session's layout and moves its connected browsers to the default session.
 
 ## DSP health (dsp.rs)
 
-dsp-unknown = Not known yet
+dsp-unknown = Waiting for measurements
 dsp-percent = { $percent }%
 dsp-headroom = Headroom
-dsp-headroom-hint = What is left of a graph cycle once the DSP has run, taken from the slowest cycle recently measured. The graph waits for nobody: work that has not finished when the next cycle begins is audio that never arrives.
+dsp-headroom-hint = Processing time remaining before the audio deadline, based on the slowest recent cycle.
 dsp-headroom-over = The slowest recent cycle used { $percent }% of the { $budget } it had, so it did not finish in time.
-dsp-headroom-over-detail = Raise the buffer size to give each cycle more time, or take load off by removing plugins or turning off analyzers.
-dsp-headroom-unknown = Waiting for the graph to report its size and rate, and for a cycle to be timed.
-dsp-headroom-unknown-detail = Until the buffer size, the sample rate and one timed cycle are all known, a cycle time is not a share of anything.
+dsp-headroom-over-detail = Increase the buffer size, remove plugins or turn off analyzers.
+dsp-headroom-unknown = Waiting for buffer size, sample rate and cycle timing.
+dsp-headroom-unknown-detail = Headroom is calculated once all three are available.
 dsp-budget = Cycle budget
 dsp-budget-value = { $time }: { $frames } frames at { $rate } Hz
 dsp-min = Fastest cycle
 dsp-avg = Average cycle
 dsp-max = Slowest cycle
 dsp-deviation = Cycle spread
-dsp-chart = Cycle times over time, newest at the right. Each column spans its fastest cycle to its slowest, the box is one standard deviation either side of the average, and the line across it is the average. The dashed rule is the deadline. Standing behind a column, a red bar counts everything that went wrong under it, the mix and every device together, against the worst column on the chart. Zooming merges columns exactly, so a single slow cycle stays visible as the top of the column that holds it, and what went wrong under it is still counted.
-dsp-chart-hint = Drag across the chart to zoom into a stretch of it.
-dsp-chart-hint-detail = Everything below reads whichever column the pointer is on, or the whole chart when it is on none. Double-click to go back to the last minute.
+dsp-chart = Cycle times, newest at right. Columns show the fastest and slowest cycles; boxes show one standard deviation around the average. The dashed line marks the deadline. Red bars show faults.
+dsp-chart-hint = Drag to zoom into a time range.
+dsp-chart-hint-detail = Hover a column to inspect it. Move away for the whole range. Double-click to return to the last minute.
 dsp-zoom = Zoom
 dsp-zoom-1m = 1m
 dsp-zoom-5m = 5m
@@ -118,7 +118,7 @@ dsp-zoom-15m = 15m
 dsp-zoom-30m = 30m
 dsp-zoom-60m = 1h
 dsp-zoom-live = Live
-dsp-zoom-live-hint = Follow the newest window again, instead of staying on the stretch that was zoomed into
+dsp-zoom-live-hint = Follow the latest measurements
 # The condensed chart under the cycle plot, on the very same columns: how much
 # trouble each stretch held, and which part of the machine it belonged to.
 dsp-health-summary = { $total ->
@@ -132,79 +132,79 @@ dsp-family-transient = Starting up
 # The four cycle figures, folded away until they are asked for. The chart above
 # has already drawn the shape of them.
 dsp-cycles-section = Cycle times
-dsp-cycles-section-hint = What the cycles under this stretch actually came to. The chart above draws them; these are the figures behind it, and the share of a cycle each one is.
+dsp-cycles-section-hint = Processing times for the selected range.
 dsp-cycles-summary = { $min } to { $max } over { $count } cycles
 dsp-device-summary = { $running }, { $slack } spare, { $faults ->
     [0] no faults
    *[other] { $faults } faults
 }
-dsp-device-configure = Change what this device is running at
+dsp-device-configure = Configure this device
 dsp-region = Showing
-dsp-region-hint = What everything below is a reading of. With the pointer off the chart it is the whole of what the chart is showing; with the pointer on a column it is that column alone. Merging is exact, so a column standing for a minute reports the true average and the true spread of that minute, and the slowest cycle in it survives as its own.
+dsp-region-hint = Hover a column to inspect its measurements. Otherwise, values cover the visible time range.
 dsp-region-empty = Nothing was measured here. livemix or the graph was not running.
 dsp-span = { $from } to { $to }
 dsp-span-now = now
 dsp-span-ago = { $time } ago
 dsp-cycles = Cycles measured
 dsp-recent = Glitches, last minute
-dsp-recent-hint = Cycles dropped over the last minute: the same figure the toolbar badge and the system tray are showing, worked out once by the server so that all three agree. It falls back to zero on its own once the machine settles, which is why there is nothing here to dismiss. The counters further down break the same kind of fault out by cause, but over the stretch of the chart rather than over the last minute.
+dsp-recent-hint = Dropped cycles in the last minute. Older faults expire automatically.
 dsp-health = Health
-dsp-health-hint = What went wrong over the stretch the chart is showing, drawn on the same columns as the cycle times above so that reading straight down a column is reading one moment. The bars are banded by what kind of trouble it was (the mix, the clocks or the disk), which is the question that decides where to go and look. Open it for which counter moved, and when.
+dsp-health-hint = Faults over the displayed time range, grouped by mixer, clock and disk. Expand for individual counters.
 dsp-health-input-xruns = Input xruns
-dsp-health-input-xruns-hint = A connected source that had already been delivering had no audio ready when the cycle ran, so silence was mixed in its place. Usually a source that stalled or fell behind. A source that has not started yet is counted as input inactive instead.
+dsp-health-input-xruns-hint = An active source had no audio ready. Silence was mixed instead.
 dsp-health-output-xruns = Output xruns
-dsp-health-output-xruns-hint = The desk had nothing to give a playback device when it asked. On a graph that is an output port with no free buffer when the cycle ran, often a slow downstream sink. On a backend that opens its own devices it is the buffer in front of one running dry, which is the fault you actually hear: what the device played instead is whatever its driver leaves in an unfilled buffer.
+dsp-health-output-xruns-hint = An output could not receive audio in time. On PipeWire, no output buffer was free; on device backends, playback ran dry.
 dsp-health-input-inactive = Input inactive
-dsp-health-input-inactive-hint = A connected source took no part in the cycle and had none to take: its buffers were not negotiated yet, it had never delivered a block, or the block it handed over was empty. Expected for a few cycles every time something starts playing, since a link is silent by construction until both ends have run. Sustained counts mean a source that never finished negotiating, or one still linked that has stopped producing.
+dsp-health-input-inactive-hint = A source has not started delivering audio or is still negotiating buffers. Brief counts at startup are expected.
 dsp-health-input-size = Input size mismatch
-dsp-health-input-size-hint = A source delivered a block that was not exactly one cycle long, so audio was truncated or padded with silence. Points at a rate or quantum disagreement: a source running through an adaptive resampler delivers one sample either side of the quantum in alternation.
+dsp-health-input-size-hint = A source block differed from the cycle length and was truncated or padded. Check sample rates and buffer sizes.
 dsp-health-output-size = Output size mismatch
-dsp-health-output-size-hint = An output buffer was too small to hold a whole cycle, so the tail of the block was dropped. Points at a negotiated buffer size below the graph quantum.
+dsp-health-output-size-hint = An output buffer could not hold a full cycle. The remaining audio was dropped.
 dsp-health-output-stalled = Peer stalled
-dsp-health-output-stalled-hint = A downstream sink had not read the block it was handed before the next one overwrote it, so a whole cycle was dropped unread. The pool never runs dry and no buffer goes missing, so this is the only counter that moves. Usually a sink that cannot keep pace with the graph, such as bluetooth.
+dsp-health-output-stalled-hint = A downstream receiver did not read audio before it was overwritten. Check whether the receiver can keep up.
 dsp-health-track-overruns = Recording dropped
-dsp-health-track-overruns-hint = A block of a recording was dropped because the buffer between the audio thread and the disk filled up: the writer has not run in the couple of seconds it holds, so there is a hole in the take. The mix is unaffected, because the audio thread never waits on a disk. Sustained counts mean the storage is too slow, or too busy, for the number of tracks being recorded.
+dsp-health-track-overruns-hint = Recording data was dropped because disk writing fell behind. The live mix continues; check storage speed and load.
 dsp-health-track-underruns = Playback starved
-dsp-health-track-underruns-hint = A block of playback was not ready when the cycle wanted it, so the track contributed silence. A few immediately after a seek are expected, which is what a seek sounds like; sustained counts mean the storage is not keeping up with what is being played back.
+dsp-health-track-underruns-hint = Recorded audio was not ready, so playback used silence. Brief counts after seeking are expected; sustained counts suggest slow storage.
 dsp-health-drift-dropped = Clock ahead
-dsp-health-drift-dropped-hint = Frames thrown away because a capture device's clock ran ahead of the one livemix paces against, and the buffer between them filled. Only a backend that opens devices itself can see this: two cards nominally at the same rate are not, and livemix reads each capture endpoint at a ratio that holds its buffer near a target fill. That loop absorbs real drift, which is parts per million, so a count here means something else: a device that stopped, or a wake that never came.
+dsp-health-drift-dropped-hint = Capture frames discarded because a device ran ahead and filled its buffer. Sustained counts suggest a device or scheduling problem.
 dsp-health-drift-starved = Clock behind
-dsp-health-drift-starved-hint = Frames invented because a capture device's clock ran behind the one livemix paces against, and the buffer between them ran dry. The same fault as the one above seen from the other side; read together, one of them climbing says which way the clocks are apart and both climbing says the wakes are not arriving at all. Both are about devices audio comes *from*: the same trouble on a playback device is counted as an output xrun.
+dsp-health-drift-starved-hint = Capture frames missing because a device fell behind. Sustained counts suggest a device or scheduling problem.
 # The per-device breakdown, on a backend that opens its own devices. The
 # counters above are the desk's; these say which endpoint produced them, which is
 # the only form of the reading somebody can act on when every device has a buffer
 # size of its own.
 dsp-devices = Devices
-dsp-devices-hint = What each device livemix has open has had to put up with, and put the desk through, since it was opened. Counted from zero each time a device is opened, which is what changing its buffer size does, so these are what the size in force has cost so far. A device with a size that suits it sits at zero across the board however long it runs.
+dsp-devices-hint = Device counters since each device was opened. Changing its buffer size resets them.
 dsp-device-slack = Closest to empty
-dsp-device-slack-hint = The least this device has had left at any point since it was opened: what it still had to play, or what was waiting beyond the block the cycle took. The one reading here that answers before anything has gone wrong: a device that has run for minutes and never dropped below a few milliseconds has room to spare, and one that has touched zero is a single late wake away from every counter below it moving. Set the buffer size by this rather than by waiting for the faults.
+dsp-device-slack-hint = Lowest buffered duration since opening this device. A value near zero suggests increasing its buffer.
 dsp-device-short = Not fed in time
-dsp-device-short-hint = Frames this playback device was going to be missing by the time it next asked for audio, because livemix had not produced them yet. The mixer is not keeping up with the device: give it a larger block size on the desk, or less work per cycle. Its own buffer size is not what is wrong.
+dsp-device-short-hint = Playback frames the mixer could not produce in time. Increase the mixer's block size or reduce processing load.
 dsp-device-late = Ran empty
-dsp-device-late-hint = Times this playback device had already played everything it held before livemix got back to it, so what came out in between was whatever was left in its buffer. This is not the mixer being slow. It is this thread not being scheduled inside the device's own period, so the remedy is a larger buffer on this device. A machine that does this at 3 ms and not at 10 ms is telling you what it can be asked for.
+dsp-device-late-hint = Times playback ran empty before its thread was scheduled. Increase this device's buffer size.
 dsp-device-discontinuities = Read too late
-dsp-device-discontinuities-hint = Times this capture device reported that frames were lost before livemix read them. Windows keeps one buffer per device and writes over it whether or not anybody has read it, so a wake that arrives after it has wrapped loses what was in it, and the device saying so is the only record that anything went missing. A larger buffer on this device is the remedy.
+dsp-device-discontinuities-hint = Capture overruns reported by the device. Increase this device's buffer size.
 dsp-device-missed = Missed cycles
-dsp-device-missed-hint = Cycles this capture device had no whole block ready for, so it contributed silence to the mix. The frames it did have are kept and go out on the next cycle, so what is heard is a gap and then the audio continuing. This is the device holding the desk up rather than the desk failing it: a larger buffer on it, or a smaller block size on the desk, brings the two back into step.
+dsp-device-missed-hint = Cycles with insufficient capture data. Increase the device buffer or reduce the mixer's block size.
 dsp-device-dropped = Overran
-dsp-device-dropped-hint = Frames livemix threw away because the buffering in front of this device filled: it is delivering faster than the desk is consuming, and what is discarded is the oldest, since what you want after a stall is the present rather than a faithful replay of the past.
+dsp-device-dropped-hint = Old capture frames discarded when the device buffer filled.
 dsp-device-starved = Underran
-dsp-device-starved-hint = Frames livemix invented because the buffering in front of this device ran dry. A few of these is drift between two crystals being corrected; a stream of them is a device that has stopped delivering, or wakes that are not arriving.
+dsp-device-starved-hint = Missing capture frames. Sustained counts suggest a stalled device or missed wakeups.
 dsp-health-output-inactive = Output inactive
 dsp-health-cycles-skipped = Cycles skipped
-dsp-health-cycles-skipped-hint = The graph asked for a cycle livemix cannot run and the cycle was skipped whole: either its clock had not been reported yet, which is a not-yet rather than a fault, or its quantum is past the limit livemix advertises its buffers against. The second means the daemon is configured with a larger clock.quantum-limit than this build was made for; lower the buffer size, or the daemon's limit. It clears itself the moment the graph comes back inside it.
-dsp-health-output-inactive-hint = An output port took no part in the cycle because its format was not negotiated or it had no buffers yet, so its peers re-read the previous block. Expected briefly while a link is being set up; sustained counts mean a port never finished negotiating.
+dsp-health-cycles-skipped-hint = Cycles skipped because the clock was unavailable or the graph's buffer size exceeded livemix's limit.
+dsp-health-output-inactive-hint = Output format or buffers are not ready. Brief counts during connection are expected.
 mix-add-signal = Signal
 mix-add-signal-audio = Audio
 mix-add-signal-midi = MIDI
-transport-panic-hint = Tell every MIDI destination to stop: all notes off, all sound off, and the sustain pedal released, on every channel. For a note left sounding by something livemix cannot see, such as a device unplugged part-way through one.
+transport-panic-hint = Stop all MIDI notes and release sustain. Use for stuck notes.
 dsp-health-output-events-dropped = MIDI dropped
-dsp-health-output-events-dropped-hint = A MIDI message reached an output port and did not leave it. Messages that merely do not fit a cycle are carried into the next one and are not counted here, so this only moves for a message too large to ever send, or one arriving at a port already holding all it can. A single oversized message is nearly always a system-exclusive dump from a device asked for its patches.
+dsp-health-output-events-dropped-hint = MIDI messages lost at an output because they were too large or its pending queue was full.
 
 ## Mixer (mix.rs, including its toolbar)
 
-mix-edit-hint = Unlock the mixer: name this view, add, remove and hide strips
-mix-editing-hint = Lock the mixer again
+mix-edit-hint = Unlock to add, remove and hide strips
+mix-editing-hint = Lock the mixer
 mix-page-hint = Show strips { $from } to { $to }
 # Appended to the above, like strip-name-drag: a strip can be dragged into place
 # whether or not the mixer is unlocked.
@@ -212,12 +212,12 @@ mix-page-drop = { " " }(drop a strip here to put it last on this page)
 # How many strips a group shows, on the edit bar. It was `mixer-page-size-*`,
 # named after the Mixer settings *page*, which is gone: what a mixer shows is the
 # mixer's own and is set on its bar.
-mix-page-size-hint = How many strips a group shows at a time. Turning to another page leaves every other group where it is.
+mix-page-size-hint = Strips shown per page in each group.
 mix-page-all = All
 mix-group-inputs = Inputs
 mix-group-outputs = Outputs
 mix-group-buses = Buses
-mix-group-connect = What { $dca } connects to
+mix-group-connect = Assigned to { $dca }
 # Said once, at the top of a mixer whose inputs section has been given over to
 # one of these, rather than repeated in the group's own title below it: this is
 # the "you are here" line the filter bar carries, and the clear button beside
@@ -229,24 +229,24 @@ mix-showing-connects = Connections for
 # take one. Worded and styled like the routing matrix's own filters, since it
 # is the same question - which strips are on show - asked over a smaller run.
 mix-showing-all-name = All
-mix-showing-all-hint = Show every strip on the far side, not just the ones already routed
+mix-showing-all-hint = Include strips without a route
 # The bar itself: shown by default, hideable while unlocked. Hiding it falls
 # back to offering it only while unlocked, same as before this control
 # existed - except while the inputs section is given over to something else,
 # which the bar is the only way back from, so that always stands.
 mix-bar-name = Toolbar
-mix-bar-hint = Keep this bar up once the mixer is locked again
-mix-name-hint = What this mixer is called, which is what tells one tab from another
-mix-name-reset = Give the name up, so the tab is called after nothing but its colour again
+mix-bar-hint = Show this toolbar while the mixer is locked
+mix-name-hint = Mixer name, shown on its tab
+mix-name-reset = Clear the mixer name
 mix-settings-hint = Open this mixer's settings
 mix-group-dcas = DCAs
 # The control ports and the feedback ports, in one run and folded away unless
 # somebody unfolds it. Named for what is on the other end rather than for the
 # ports, since that is what a person is looking for.
 mix-add = Add
-mix-add-port-hint = Add an { $direction } port: name, layout and colour are set from its own strip
-mix-add-bus-hint = Add a stereo bus: its name and layout are set from its own strip
-mix-add-dca-hint = Add a DCA: a fader that carries no signal, only the strips assigned to it
+mix-add-port-hint = Add an { $direction } port
+mix-add-bus-hint = Add a stereo bus
+mix-add-dca-hint = Add a DCA to control several strips together
 # What a mixer nobody has named is called. Not numbered: an identifier is drawn
 # rather than counted, so there is no order to number by that would not rename a
 # tab because a different one was opened.
@@ -256,30 +256,30 @@ mix-untitled = Mixer
 # the windows menu is legible before anybody has named anything, which is the
 # case that was broken. Clearing it puts it back to that one rather than to no
 # colour at all. Same argument, same wording, as `surface-color`.
-mix-color = What colour this mixer is drawn in wherever it is named
+mix-color = Mixer colour
 
 # The windows menu's run of mixers. A mixer outlives the window it is drawn in,
 # so this is where a closed one is opened again and where one is unmade for good.
 mixers-title = Mixers
-mixers-hint = Every mixer in this session. Closing the window one is drawn in leaves the mixer itself alone, so this is where it is found again.
-mixers-none = No mixers yet. Make one here.
+mixers-hint = Mixers in this session, including closed windows.
+mixers-none = No mixers. Use + to add one.
 mixers-open-hint = Show this mixer
-mixers-configure-hint = Name and colour this mixer
-mixers-send-hint = Put this mixer in another session
+mixers-configure-hint = Edit name and colour
+mixers-send-hint = Copy or move to another session
 mixers-send-title = Send: { $name }
-mixers-forget-hint = Unmake this mixer (requires confirmation)
+mixers-forget-hint = Remove this mixer
 mixers-forget-prompt = Remove?
 # What it costs, which is what makes the question worth asking. Nothing on the
 # desk moves: a mixer is a *view* of the one mix everybody is sharing, so what
 # goes is the arrangement and not a strip, a route or a level.
-mixers-forget-cascade = Unmaking a mixer takes its name, its colour and the arrangement it holds: which strips it shows, which it hides, and how many at a time. The strips themselves are untouched: every other mixer still shows them, and nothing about the mix changes.
+mixers-forget-cascade = This deletes the mixer's name, colour and strip arrangement. Channels, routes and levels are kept.
 mixers-add-action = Add a mixer
 # A mixer opened onto one strip's routes, or one DCA's assignments, which is a
 # panel beside the mixer rather than another view of it. Titled with the word
 # on the button that opened it; see `mix-showing-sends`.
 window-mix-sends = Sends: { $name }
 window-mix-receives = Feeds: { $name }
-window-mix-connect = Connect: { $name }
+window-mix-connect = Assignments: { $name }
 window-mix-settings = Mixer settings
 window-mix-settings-target = Mixer settings: { $name }
 
@@ -291,28 +291,28 @@ window-surface = Surface
 window-surface-settings = Surface settings
 window-surface-settings-target = Surface settings: { $name }
 surface-untitled = Surface
-toolbar-surfaces = Every control surface there is, open or not: show one, recolour it, unmake it, or make another
-toolbar-add-surface = Make a control surface: a grid you build by right-clicking controls
+toolbar-surfaces = Open and manage control surfaces
+toolbar-add-surface = Add a grid of mixer controls
 surface-edit-hint = Unlock the surface: move, resize and remove controls
-surface-editing-hint = Lock the surface again, so its controls can be worked
+surface-editing-hint = Lock to use the controls
 # What a greyed control on a surface says in place of its own reading. A control
 # here is borrowed from somewhere else, so the reason it cannot be worked is
 # never something the control itself knows.
-surface-arranging = The surface is unlocked. Lock it again to work this control.
-surface-waiting = Waiting for the desk. This control has nothing to work on until it answers.
-control-dca-unmetered = A DCA carries no signal of its own. What rides it is metered on the strips assigned to it.
+surface-arranging = Lock the surface to use this control.
+surface-waiting = Waiting for the server.
+control-dca-unmetered = DCAs have no signal to meter. Read the meters on their assigned strips.
 surface-settings-hint = Open this surface's settings
-surface-name-hint = What this surface is called, which is what tells one tab from another
-surface-empty = Right-click any control, anywhere, to put it here
-surface-resize = Drag to resize, a square at a time
-surface-remove = Take this control off the surface
+surface-name-hint = Surface name, shown on its tab
+surface-empty = Right-click a control to add it here.
+surface-resize = Drag to resize
+surface-remove = Remove this control from the surface
 # **What tells two untitled surfaces apart.** Every surface has a colour from the
 # moment it is made, worked out from its own identifier — so the run of them in
 # the control menu is legible before anybody has named anything, which is the
 # case that was broken. Clearing it puts it back to that one rather than to no
 # colour at all.
-surface-color = What colour this surface is drawn in wherever it is named
-surface-name-reset = Give the name up, so the surface is told apart by its colour again
+surface-color = Surface colour
+surface-name-reset = Clear the surface name
 surface-columns = Columns
 surface-rows = Rows
 
@@ -323,15 +323,15 @@ surface-rows = Rows
 # made things belong beside each other in the menu both are opened from rather
 # than one in a menu and one behind a settings tab.
 surfaces-title = Surfaces
-surfaces-hint = Every control surface in this session. Closing the window one is drawn in leaves the surface itself alone, so this is where it is found again.
-surfaces-none = No surfaces yet. Make one here, or right-click any control.
+surfaces-hint = Control surfaces in this session, including closed windows.
+surfaces-none = No surfaces. Use + or right-click a control to add one.
 surfaces-open-hint = Show this surface
-surfaces-configure-hint = Name and colour this surface
-surfaces-send-hint = Put this surface in another session
+surfaces-configure-hint = Edit name and colour
+surfaces-send-hint = Copy or move to another session
 surfaces-send-title = Send: { $name }
-surfaces-forget-hint = Unmake this surface (requires confirmation)
+surfaces-forget-hint = Remove this surface
 surfaces-forget-prompt = Remove?
-surfaces-forget-cascade = Unmaking a surface takes its grid and every control on it. The controls themselves are untouched: a cell is a reference to a fader, not a copy of one.
+surfaces-forget-cascade = This deletes the surface's grid. The controls it displayed are kept.
 surfaces-add-action = Add a surface
 
 # The menu a right-click on any control opens. Pressing right-click a second time
@@ -353,79 +353,79 @@ control-record = Record arm
 control-polarity = Polarity of { $channel }
 # And what each one does, for the mark beside the menu's heading. Only written
 # here where the strip had no sentence of its own to lend.
-control-mute-hint = Whether this strip is heard. A mute is the fader's target rather than a switch in the path, so it arrives over a few milliseconds instead of as a click.
-control-solo-hint = Add this strip's audio to solo listening at the chosen tap point. Normal processing and recording continue, and MIDI is unchanged. MIDI-only sources contribute no audio themselves; to hear their instrument, solo the bus or strip where the synth produces audio. Configured monitor outputs hear the solo sum and other audio outputs are quiet; without monitors, all normal audio outputs hear it.
-control-polarity-hint = Whether this channel is inverted on its way in, ahead of the meter and the fader. What it is for is a pair of microphones on one source arriving out of phase with each other.
-control-tap-hint = Where this strip's meter and analyzer read: either side of its fader, and either side of the effects around it. It moves the reading, never the audio.
-control-source-tap-hint = Where this route is taken from: either side of the source strip's fader, and either side of the effects around it. This one does move audio: a send taken from before a take is played in carries the strip without it.
-control-record-hint = Whether this strip is armed for recording. It has no state of its own: it stands for the lanes tapping this strip, and pressing it arms every one of them.
-control-param-hint = A parameter of an effect in this strip's chain. What its travel means is the plugin's, and is read from the live plugin rather than from a copy, since two plugins spell a key the same and mean different ranges by it.
+control-mute-hint = Silence this strip after its fader.
+control-solo-hint = Listen to this strip at the solo tap. Processing, recording and MIDI continue. Solo uses monitors, or all audio outputs if no monitor is configured.
+control-polarity-hint = Invert this input channel's polarity, for example to correct opposing microphone polarity.
+control-tap-hint = Choose where the meter and analyzer read the signal.
+control-source-tap-hint = Choose where this route reads its source. Later effects and playback are excluded.
+control-record-hint = Arm or disarm all tracks recording this strip.
+control-param-hint = Adjust this effect parameter.
 control-add-to = Add to { $name }
 control-add-to-new = Add to a new surface
-control-add-to-new-hint = Make a surface and put this control on it.
+control-add-to-new-hint = Create a surface with this control.
 control-remove-from = Remove from { $name }
 control-reset = Reset to default
-control-reset-hint = Put this control back where it starts.
+control-reset-hint = Restore this control's default value.
 control-copy-address = Copy address
 # Arming, and the same button once it is armed. Learning waits for a controller
 # to send something and binds that to this control; it times out on its
 # own, so "cancel" is a way to stop early rather than the only way out.
 # The panic, as the control menu heads it. The bar's own hint says the same
 # thing at length; this is the one line a menu has room for.
-control-midi-panic-hint = Tells every MIDI destination to stop. It is a control like any other, so it can go on a surface or under a button on a controller, which is where a panic is most use.
+control-midi-panic-hint = Stop notes and release sustain on all MIDI destinations.
 # The transport, as the control menu heads each of its buttons. Play and stop
 # report which of the two the desk is in, so a button on a controller can be lit
 # by it; a rewind is a press and has nothing to report.
-control-play-hint = Starts the transport rolling. It reports whether the desk is rolling, so a lit button on a controller says so.
-control-stop-hint = Stops the transport, and returns to where the pass began when that is switched on.
-control-transport-record-hint = Arms the next pass as a take. A mode rather than a press: it stays armed across a stop, and switching it while rolling punches in or out.
-control-rewind-hint = Sends the playhead back to the start.
-control-return-on-stop-hint = Whether stopping comes back to where the pass began. Switched as often as the transport is worked, which is why it is a button and not only a setting.
+control-play-hint = Start playback.
+control-stop-hint = Stop playback. Return to the starting position if Return on stop is enabled.
+control-transport-record-hint = Enable recording. During playback, switch on to punch in or off to punch out.
+control-rewind-hint = Return to the start.
+control-return-on-stop-hint = Return to the playback start position when stopped.
 # One lane of the track editor. The lane's own mute and solo are about the takes
 # on it and reach no strip.
 control-track-arm = Arm
 control-track-mute = Mute
 control-track-solo = Solo
 control-track-gain = Level
-control-track-hint = A control of one lane of the track editor. Its mute and solo are the lane's own and are about the takes, not about the strip it taps.
+control-track-hint = Control this track's takes. Track mute and solo do not affect live input.
 # An effect's power switch, wherever it is drawn: the strip's chain rail, the
 # effects editor, and the effect's own line on the routing matrix.
-control-effect-enabled = Engaged
-control-effect-enabled-hint = Whether the effect is in the signal or bypassed. The same switch wherever it is drawn.
+control-effect-enabled = Enabled
+control-effect-enabled-hint = Enable or bypass this effect.
 # One crossing of the routing matrix. Named by what it joins rather than by a
 # word, since that is the only thing that tells one crossing from the next.
 control-crossing = Crossing
-control-crossing-hint = One crossing of the routing matrix, which is on or off. A crossing held by a rule wider than itself is changed in the rules window rather than here.
+control-crossing-hint = Connect or disconnect this route. Connections shared by a broader rule must be edited in Rules.
 # On a control that already answers to something. The count is the point of the
 # row: two knobs bound to one fader is what somebody opens the window to find.
 # Handing the range strip over to be edited, and giving it back. A range is only
 # offered where the control has a travel and something is mapped to it.
-control-midi-range = Range
-control-midi-range-hint = Choose how much of this control a mapping reaches, on the strip beside it.
+control-midi-range = Edit range
+control-midi-range-hint = Adjust the mapping's range beside this control.
 control-midi-range-done = Done
-control-midi-range-done-hint = Stop editing the range and give the wheel back to the control.
+control-midi-range-done-hint = Finish editing the range.
 control-midi-range-reading = { $mapping } reaches { $low } to { $high }.
-control-midi-mapping-open-hint = Open this mapping and everything it is set to.
-control-midi-controller-hint = Open the mappings window, narrowed to this controller.
-control-midi-mapping-clear-hint = Remove this mapping from this control.
-control-midi-mapping-orphan = A controller that is gone
+control-midi-mapping-open-hint = Edit this mapping.
+control-midi-controller-hint = Show this controller's mappings.
+control-midi-mapping-clear-hint = Remove this mapping.
+control-midi-mapping-orphan = Removed controller
 # The strip itself, in the two states it has.
-midi-range-hint = How much of this control a MIDI mapping reaches. Right-click the control and choose Edit range to change it.
-midi-range-editing-hint = Scroll to open or close the range, drag to slide it along the travel, and click anywhere else when you are done.
+midi-range-hint = Mapping range. Right-click the control and choose Edit range to adjust it.
+midi-range-editing-hint = Scroll to resize the range; drag to move it. Click elsewhere to finish.
 control-midi-mappings = MIDI mappings
 control-midi-learn = Learn
-control-midi-learn-hint = Wait for a controller to send something, and bind whatever arrives to this control.
-control-midi-learn-cancel = Stop
-control-midi-learn-cancel-hint = Stop waiting, and leave this control bound to whatever it was.
+control-midi-learn-hint = Move a hardware control to map it here.
+control-midi-learn-cancel = Cancel
+control-midi-learn-cancel-hint = Cancel learning and keep the existing mapping.
 # The heading the MIDI rows sit under, which is what lets each of them drop the
 # word from its own label.
 control-midi = MIDI
-control-midi-clear-prompt = Forget this mapping?
-control-midi-clear-cost = This control stops answering it.
-control-midi-clear-action = Clear
+control-midi-clear-prompt = Remove this mapping?
+control-midi-clear-cost = This mapping will no longer control the mixer.
+control-midi-clear-action = Remove
 # What a cell draws the control as. "Default" is not a kind of its own: it clears
 # the cell's own choice, so the control goes back to answering for itself.
-control-widget = Drawn as
+control-widget = Display as
 control-widget-default = Default
 control-widget-fader = Fader
 control-widget-slider = Slider
@@ -442,7 +442,7 @@ strip-name-drag = { " " }(drag to reorder)
 # The menu holding everything about a strip that is set once and left, so that
 # what stands in the column itself is what a hand goes to while a mix is
 # running.
-strip-menu = { " " }(right-click for everything else)
+strip-menu = { " " }(right-click for settings)
 # Its headed sections, in the order they are read. Settings stands alone and
 # unheaded directly under the strip's own name, being the one row about the strip
 # itself. Then the openers, grouped by the window each opens, because two of them
@@ -469,20 +469,20 @@ strip-inspect-title = Inspect
 # since a bus has a balance and no head at all. They are split by the kind of
 # answer each gives: a polarity is a switch, and a trim and a balance are levels.
 strip-record-title = Record
-strip-resize = { $units } units wide. Pull to make it wider or narrower.
+strip-resize = Width: { $units } units. Drag to resize.
 strip-polarity-title = Polarity
 # Holds whichever of the two the strip has: an input port is trimmed, a stereo
 # one is balanced, a stereo bus is balanced and not trimmed. So not "Trim and
 # balance" — and not a restatement of the labels on the knobs themselves.
 strip-levels-title = Levels
-strip-config = Configure metering & routing
+strip-config = Settings
 # Where this is wired, asked as the two questions the matrix answers on its two
 # axes. Worded the way the controllers page words its own pair, since it is the
 # same press: the thing is pinned on one axis and what it can meet stands on the
 # other.
-strip-routes-in = Show what feeds this, as links in the routing matrix
+strip-routes-in = Show incoming connections in Routing
 strip-routes-in-name = Links in
-strip-routes-out = Show what this feeds, as links in the routing matrix
+strip-routes-out = Show outgoing connections in Routing
 strip-routes-out-name = Links out
 # The other half of that question, on the row under it: what the port is wired to
 # now, and what it asks to be wired to. A rule outlives the device it names, so
@@ -496,9 +496,9 @@ strip-routes-out-name = Links out
 # they share, which is what the words below have to say without turning into a
 # lecture: the menu that makes one is on the takes, and the menu that shapes one
 # is on the crossfade itself.
-tracks-join = Join these two into one take, crossfading where they overlap
+tracks-join = Crossfade the two overlapping takes
 tracks-join-label = Crossfade
-tracks-part = Take this crossfade apart, leaving a take where each part played
+tracks-part = Separate this crossfade into its original parts
 tracks-part-label = Separate
 tracks-crossing = Crossfade
 tracks-crossing-shape = Shape
@@ -514,27 +514,27 @@ tracks-shape-s-curve = S-curve
 # waveform, and these are the presses that reach what a pointer gesture also
 # reaches: they exist so that nothing here needs a modifier to be found.
 tracks-notes = Notes
-tracks-notes-all = Pick every note in this take
+tracks-notes-all = Select all notes in this take
 tracks-notes-all-label = Select all
-tracks-notes-remove = Remove the notes that are picked
+tracks-notes-remove = Delete selected notes
 tracks-notes-remove-label = Delete
-tracks-notes-louder = Play the picked notes harder
+tracks-notes-louder = Increase selected notes' velocity
 tracks-notes-louder-label = Louder
-tracks-notes-softer = Play the picked notes more softly
+tracks-notes-softer = Decrease selected notes' velocity
 tracks-notes-softer-label = Softer
-tracks-notes-fit = Show the whole range of notes on this lane again
-tracks-notes-fit-name = Fit the notes
+tracks-notes-fit = Fit the view to this track's note range
+tracks-notes-fit-name = Fit notes
 
 # The editor: the same roll given a pane of its own under the list, where there
 # is room to work. Double-clicking a track opens it, and the line between the
 # list and the pane is dragged to divide the window between them.
-tracks-editor-open = Open every take on this track in the note editor below the list
-tracks-take-edit-notes = Open this take alone in the note editor below the list, leaving the rest of the track out of it
+tracks-editor-open = Edit this track's MIDI takes
+tracks-take-edit-notes = Edit this take's notes
 tracks-take-edit-notes-label = Edit notes
 tracks-editor-open-label = Edit notes
 tracks-editor-close = Close the note editor
-tracks-editor-seam = Drag to divide the window between the list and the editor, or double-click to halve it
-tracks-editor-empty = Double-click here to draw a note, or move the view to bring an existing take into the editor.
+tracks-editor-seam = Drag to resize the note editor; double-click for equal heights
+tracks-editor-empty = Double-click to draw a note, or scroll to an existing take.
 tracks-note-continuation = This note starts in another part. Edit it where it starts.
 
 # Quantize. What a person picks is which notes it moves, so that is what the
@@ -542,41 +542,41 @@ tracks-note-continuation = This note starts in another part. Edit it where it st
 # each line - a note that was already on a line is left exactly where it was
 # played, so pressing twice is pressing once.
 tracks-editor-quantize-label = Quantize
-tracks-editor-quantize-all = Move every note the editor is showing onto the grid. A note already on a line stays exactly where it was played, and how long each note is held is left alone
-tracks-editor-quantize-picked = Move the picked notes onto the grid. A note already on a line stays exactly where it was played, and how long each note is held is left alone
-tracks-editor-quantize-no-grid = There is no grid to move the notes onto. Set one from the transport bar above first
+tracks-editor-quantize-all = Align all visible notes to the grid, keeping their lengths
+tracks-editor-quantize-picked = Align selected notes to the grid, keeping their lengths
+tracks-editor-quantize-no-grid = Choose a grid spacing in the transport bar first.
 
 # The editor's own bar. The bar above the list has tools too, and those move,
 # cut and paint whole takes; these two are about the notes inside one, so both
 # say the word notes and neither says take.
-tracks-roll-tool = What a press on the notes does
+tracks-roll-tool = Note editing tool
 tracks-roll-tool-notes = Notes
-tracks-roll-tool-notes-hint = Move, stretch and pick notes. Drag across empty space to pick everything you cover, and double-click empty space to draw a note
+tracks-roll-tool-notes-hint = Select, move and resize notes. Drag empty space to select; double-click to add a note.
 tracks-roll-tool-draw = Draw
-tracks-roll-tool-draw-hint = Draw a note wherever you press, and drag on to lay a run of them, one to a grid step. Without a grid the press draws the one note and the drag adds nothing
-tracks-roll-key = Hold this key to write a note at the playhead, for as long as you hold it. The playhead has to be inside a take the editor is showing
-tracks-roll-out = Show more of the keyboard
-tracks-roll-in = Show fewer notes, larger
-tracks-roll-up = Move the keyboard up to higher notes
-tracks-roll-down = Move the keyboard down to lower notes
+tracks-roll-tool-draw-hint = Click to draw a note. With a grid, drag to draw one per step.
+tracks-roll-key = Hold to record a note at the playhead. The playhead must be inside a visible take.
+tracks-roll-out = Zoom out in pitch
+tracks-roll-in = Zoom in on pitch
+tracks-roll-up = Scroll to higher notes
+tracks-roll-down = Scroll to lower notes
 
 # Stepping back and forward through take edits. The history is the desk's own
 # and covers every edit to a take, notes included, so one press walks back
 # through a note that was moved and a take that was moved alike.
-tracks-undo = Take back the last edit
-tracks-redo = Do the last edit again
+tracks-undo = Undo the last edit
+tracks-redo = Redo the last edit
 
-strip-watch-midi = Watch what this channel sends in the Traffic window
+strip-watch-midi = Show this channel's MIDI messages in Traffic
 strip-watch-midi-on = Watch in Traffic
 strip-watch-midi-off = Stop watching
 
-strip-rules = Show the rules behind this channel's links
+strip-rules = Edit this channel's connection rules
 strip-rules-name = Rules
-strip-raw = Show what livemix has actually stored about this strip
+strip-raw = Inspect this strip's stored settings
 strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the desk
-strip-remove-cascade = Removing { $name } takes its routes and its plugin chain with it.
+strip-remove-cascade = This also removes { $name }'s routes and effects.
 # The two directions a strip is looked along: what feeds it, named Feeds, and
 # what it sends, named Sends. Not one question worded twice any longer — each
 # is its own word, chosen to read on its own rather than paired against the
@@ -585,17 +585,17 @@ strip-remove-cascade = Removing { $name } takes its routes and its plugin chain 
 # bus.
 strip-receives-name = Feeds
 strip-sends-name = Sends
-strip-connect-name = Connect
+strip-connect-name = Assignments
 strip-receives-show = Open a mixer of the strips that feed this one
 strip-sends-show = Open a mixer of the strips this one sends to
-strip-connect-show = Open a mixer of the strips this DCA connects to
+strip-connect-show = Open a mixer of this DCA's assigned strips
 # The same three where that side has nothing on it, drawn and not pressable so
 # that every strip is the same shape. What is on the far side there is the
 # graph, which the patchbay shows — said the same way round as the pair above,
 # so the two refusals read as one rule seen from either end.
-strip-receives-none = Nothing inside livemix feeds an input; what feeds this one is in the patchbay
-strip-sends-none = An output sends nothing inside livemix; what this one sends is in the patchbay
-strip-sends-none-dca = A DCA feeds nothing: what it has is the strips it connects to
+strip-receives-none = Input feeds come from devices. View them in Routing.
+strip-sends-none = Outputs send to devices. View them in Routing.
+strip-sends-none-dca = A DCA has assignments, not sends.
 strip-fx = Plugin chain: { $count ->
         [one] { $count } enabled effect
        *[other] { $count } enabled effects
@@ -624,15 +624,12 @@ strip-solo-label = S
 strip-analyze = Toggle realtime analyzer (RTA)
 strip-record = Arm this channel for recording
 strip-record-label = R
-# What every control on a strip says while the channel is set up to carry
-# nothing at all: no audio channels, and MIDI support switched off. They are
-# drawn and greyed rather than taken away, so the strip keeps its shape and
-# stays there to be set up - and a strip that dropped these rows would stand its
-# mute and solo out of line with its neighbours'.
-strip-carries-nothing = This channel is not set up to carry anything. Give it audio channels or switch MIDI support on, and this control has something to work on.
-# The same, on a lane's meter and feed points, where the question is whether
-# there is audio at that point of the lane to read or to send.
-strip-no-audio = Nothing is sending audio here. This control has nothing to work on until something does.
+# What a strip's controls say while the channel carries nothing at all: no audio
+# channels, and MIDI support off. They are greyed rather than taken away, so the
+# strip keeps its shape and stays there to be set up.
+strip-carries-nothing = This channel is not set up to carry anything. Give it audio channels or switch MIDI support on.
+# The same, on a lane's meter and feed points.
+strip-no-audio = Nothing is sending audio here.
 # The heading of the section holding the meter's tap, and the button in it. One
 # key for both: the section and the menu the button opens are the same question
 # asked twice, and two spellings of it would be two things to keep in step.
@@ -641,27 +638,27 @@ strip-no-audio = Nothing is sending audio here. This control has nothing to work
 # pair reads as a sentence — *metered from post-fader* — and it lines up with the
 # route's tap below it, which is the same shape asked about something else. It
 # said "Read from" over both of them, which named neither and covered both.
-strip-meter-tap-title = Metered from
+strip-meter-tap-title = Meter tap
 # The other tap on a route strip, and its own section. A different question from
 # the meter's and worth its own heading: that one is where this strip's level is
 # *read*, this one is which point of the source strip actually travels — which is
 # to say whether the far end hears anything at all. Under one heading with the
 # meter's they were two identical buttons with nothing saying which was which.
-strip-source-tap-heading = Taken from
-strip-source-tap-title = Where this route is taken
-strip-source-tap-hint = Which of the source strip's four points travels down this route: relative to its fader, and to the effects on that side of it. Anything reaching the strip after this point does not travel, whether it is a plugin or a take played in.
+strip-source-tap-heading = Source tap
+strip-source-tap-title = Source tap
+strip-source-tap-hint = Read the source at this point. Later effects and playback are excluded.
 # The two readings on one line under the switches: where the fader has been
 # pushed, and how loud that came out. Neither says dB — the fader's own scale
 # does, an inch below — so these are what say which is which.
-strip-gain-unity = Fader position in dB. Click to return it to unity, or right-click to type a level instead.
+strip-gain-unity = Fader level in dB. Click for 0 dB; right-click to enter a level.
 strip-gain-type = Type a level
-strip-peak = The loudest this has been in dB, which is where the marker floating in the meter is. Press to clear it
+strip-peak = Peak level in dB. Click to clear.
 # What a channel of notes shows where a channel of samples shows its fader
 # position and its peak: the last thing that was played on it, and how much of
 # it there was. It stands in the same two rows so that everything below lines up
 # across the desk.
-strip-midi-last = The last thing played on this channel
-strip-midi-amount = How hard it was played, or the value it carried
+strip-midi-last = Last MIDI message
+strip-midi-amount = Last velocity or controller value
 strip-midi-idle = -
 strip-midi-off = off
 strip-midi-touch = Touch { $note }
@@ -669,23 +666,23 @@ strip-midi-control = CC { $number }
 strip-midi-bend = Bend
 strip-midi-program = Program
 strip-midi-pressure = Pressure
-strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the mixer is unlocked.
+strip-hide-hint = Hide in this mixer. Unlock the mixer to show it again.
 strip-show-hint = Show this strip in this mixer again
 # Wiring one of the routes in a run, said in the run's own words: this is the
 # button that makes what "Sends" and "Feeds" list.
-strip-link-hint = Feed this into the bus, wired straight across: left to left, right to right, mono to both sides
-strip-unlink-hint = Stop feeding this into the bus
+strip-link-hint = Feed this bus using the default channel map
+strip-unlink-hint = Stop feeding this bus
 
 
 
 ## DCAs (dcas.rs)
 
 dca-none = No DCAs yet. Unlock the mixer to add one.
-dca-unassigned = Under no DCA. Press the plus to put this strip under one.
-dca-connect-none = Connected to nothing yet. Add this DCA from a port, an output or a bus.
-dca-unassign = Stop riding { $name }
-dca-assign = Put under a DCA
-dca-assign-hint = Put this strip under another DCA
+dca-unassigned = No DCA assigned. Use + to assign one.
+dca-connect-none = No strips assigned. Add this DCA in a strip's settings.
+dca-unassign = Remove { $name } assignment
+dca-assign = Assign to DCA
+dca-assign-hint = Assign this strip to a DCA
 
 ## Rotary knobs (rotary.rs)
 
@@ -700,7 +697,7 @@ kind-stereo = Stereo
 # carries events rather than a count of audio channels, so naming it Mono
 # answered a question nobody asked of it.
 kind-midi = MIDI
-kind-hint = Mono is one channel; stereo is two, with one fader and a meter each.
+kind-hint = None disables audio. Mono has one audio channel; Stereo has two.
 channel-back = Back
 channel-aux = Aux:
 channel-cat-front = Front
@@ -722,33 +719,33 @@ peak-hold-medium = Medium
 peak-hold-long = Long
 meters-title = Meters
 meters-attack = Attack
-meters-attack-hint = How quickly a meter rises to a louder signal. Fast shows the peak as it arrives; slower averages transients away.
+meters-attack-hint = How quickly the meter rises. Faster settings show more transients.
 meters-release = Release
-meters-release-hint = How long a meter takes to fall the length of its scale once the signal drops.
+meters-release-hint = Time for the meter to fall through its full scale.
 meters-peak = Peak hold
-meters-peak-hint = How long the peak marker stays at the loudest level seen before it falls back to the bar.
+meters-peak-hint = How long the peak marker holds before falling.
 meters-headroom = Headroom
-meters-headroom-hint = How much room under full scale a mix is worked with. Every meter turns amber here, the peak readouts band themselves by it, and the analyzer's colours turn on it.
+meters-headroom-hint = Level below full scale where meters and analyzers turn amber.
 meters-silence = Floor
-meters-silence-hint = The quietest level a meter draws. Below it nothing moves a meter, so cutting it off gives the length back to the range being mixed in. The fader's own travel still reaches silence.
-meters-global-hint = These settings apply to every meter in the mixer, so meters can be read against each other.
+meters-silence-hint = Lowest displayed level. Raise it to give louder signals more meter space.
+meters-global-hint = Applies to all mixer meters.
 
 ## Analyzer settings (rta.rs, settings.rs)
 
 analyzer-title = Analyzer
-analyzer-global-hint = These settings apply to every analyzer in the mixer, so one plot can be read against another.
-analyzer-global-hint-detail = A single analyzer window can be expanded on its own from the range beside its plot.
+analyzer-global-hint = Applies to all analyzers.
+analyzer-global-hint-detail = Each analyzer window can override its display range.
 analyzer-range = Range
-analyzer-range-hint = How far below full scale a plot reads. Expanding it brings up the quiet end of the picture, at the cost of spending less of the height on the levels a mix is worked at. The offered ranges are the ones a spectrum is usually read over; any depth between 30 and 144 dB can be typed.
+analyzer-range-hint = Display depth below full scale, from 30 to 144 dB. A larger range reveals quieter signals.
 analyzer-scheme = Colours
-analyzer-scheme-hint = What the levels on a plot are coloured on. Every scheme turns where the headroom is set, so a colour still says when a signal is getting loud.
+analyzer-scheme-hint = Plot colours. Each scheme uses the meter headroom threshold.
 analyzer-scheme-level = Level
 analyzer-scheme-heat = Heat
 analyzer-scheme-mono = Mono
 analyzer-attack = Attack
-analyzer-attack-hint = How quickly a band rises to a louder signal. Fast shows the peak as it arrives; slower averages transients away. Measured as time to cross the whole plot, so it means the same thing whatever range the plot is read over.
+analyzer-attack-hint = Time for a band to rise through the plot's full range. Faster settings show more transients.
 analyzer-release = Release
-analyzer-release-hint = How long a band takes to fall the length of the plot once the signal drops. Slower is easier to read a shape from; faster follows what is happening now.
+analyzer-release-hint = Time for a band to fall through the plot's full range.
 
 ## Buffers (clock.rs, settings.rs)
 #
@@ -763,8 +760,8 @@ clock-title-device = Device buffer
 # And under a backend with no device at all, where there is a clock but nothing
 # whose buffer could be set.
 clock-title-fixed = Audio clock
-clock-fixed-hint = This backend runs the desk on a clock of its own and throws the audio away, so there is no size to set.
-clock-fixed-hint-detail = The mixer still runs: strips meter, plugins process, tracks record. Choose another backend above to send the sound somewhere.
+clock-fixed-hint = This backend processes audio without playing it to a device.
+clock-fixed-hint-detail = Metering, effects and recording still work. Select another backend for device output.
 clock-unknown = Not known yet
 clock-quantum = Quantum
 # The same reading where there is no graph: the number of frames the desk mixes
@@ -791,45 +788,45 @@ clock-hz = { $rate } Hz
 clock-wanted = Buffer size
 # Said for both backends, so it cannot name a graph: on one that opens its own
 # devices there is none, and the latency is no less real for that.
-clock-wanted-hint = { $frames } frames is { $ms } ms of latency each way, at the current rate.
-clock-wanted-hint-no-rate = Applied once the graph reports the rate it is running at.
+clock-wanted-hint = { $frames } frames at the current rate adds { $ms } ms per buffer.
+clock-wanted-hint-no-rate = Waiting for the sample rate.
 clock-wanted-rate = Sample rate
-clock-wanted-rate-hint = The rate livemix asks the machine to run at. The two families are not interchangeable: 44100 and its multiples are what most music is, 48000 and its multiples are what video and desktop audio default to, and running one while your material is the other resamples everything. Auto takes whatever the machine has already settled on, which is what you want unless you know your material is the other family.
+clock-wanted-rate-hint = Requested sample rate. Auto uses the system rate. Matching your source material avoids rate conversion.
 clock-rate-refused = Running at { $running } Hz rather than { $rate }.
-clock-rate-refused-detail = The graph settles its own rate and something else on the machine may be holding it. The setting is kept, and applying it again once whatever wants { $running } has finished will take.
+clock-rate-refused-detail = Another application may be holding the graph at { $running } Hz. The setting is saved; try applying it after that application stops.
 # The same under a backend that opens its own devices, where the refusal has a
 # specific and common cause worth naming.
 clock-rate-refused-device = Running at { $running } Hz rather than { $rate }: another application holds the engine.
-clock-rate-refused-device-detail = Windows only lets the shared audio engine move while no other application is using it, so the ask was refused and the engine is converting instead. The setting is kept: close whatever else is playing and it will take.
+clock-rate-refused-device-detail = Close other applications using the Windows audio engine to allow the rate to change. The setting is saved.
 clock-auto = Auto
-clock-auto-hint = Take whatever quantum the graph negotiates. Applying this releases the graph, and enforcing it keeps the graph released.
+clock-auto-hint = Let the graph negotiate its buffer size. Apply to release a forced size.
 # The same choice under a backend that opens its own devices, where it is not
 # "leave it alone" at all: livemix asks each device for the smallest period it
 # will take that is still a few milliseconds long.
-clock-auto-hint-device = Let livemix pick: the shortest period each device will take that is still safe on a general-purpose machine. Not the same as leaving a device at its own default, which is usually much longer. Set a size below for that.
+clock-auto-hint-device = Let livemix choose a short period supported by each device.
 # Said only where rounding is what actually happened — the size asked for is one
 # the device counts past rather than lands on. A size that is a multiple of the
 # unit and still not running is clock-device-refused below, which is a different
 # thing to have gone wrong.
 clock-rounded = Running at { $running } frames rather than { $frames }: rounded to a multiple of { $fundamental }.
-clock-rounded-detail = This device counts in multiples of { $fundamental } and rounds down to the one below. Ask for a multiple of { $fundamental } to get exactly what you set.
+clock-rounded-detail = Choose a multiple of { $fundamental } frames to avoid rounding down.
 # The other way a device ends up somewhere it was not asked for: the size is one
 # it takes, and it is not the one in force. The engine's period belongs to
 # whoever opened the device first, exactly as its rate does above.
 clock-device-refused = Running at { $running } frames rather than { $frames }: another application holds the device.
-clock-device-refused-detail = { $frames } is a size this device takes, but Windows only lets a device's period move while no other application is using it, so the ask was refused and it stayed where it was. The setting is kept: close whatever else is playing through it and livemix will take the size next time it opens the device.
+clock-device-refused-detail = Close other applications using this device. The saved size of { $frames } frames is used when livemix next opens it.
 clock-out-of-range = { $frames } frames is outside what this machine will run ({ $min } to { $max }).
-clock-out-of-range-detail = The setting is kept: the nearest size that works is used meanwhile, and this one takes over if it ever becomes reachable.
-clock-custom = A size that is not on the list, in frames. The list is powers of two because that is what most devices and applications think in; a device that counts in something else will run at the nearest size it takes.
+clock-out-of-range-detail = The nearest supported size is used. Your requested size remains saved.
+clock-custom = Enter a buffer size in frames. Devices may round it to a supported size.
 # The devices, under everything that is the desk's, on a backend that opens its
 # own. A picker rather than a row per device: a machine has as many endpoints as
 # it has, and the form is one control per row.
 clock-devices = Devices
-clock-devices-hint = What one device is running at, and what it can be asked for. Every device answers for itself, with its own rate and its own range of sizes, so the readings below are about whichever one is named above them and about no other.
+clock-devices-hint = View and set buffer sizes for individual devices.
 clock-device = Device
-clock-device-hint = Which device the rows below are about. Sizes are per device because devices differ: a microphone that will not go below 480 frames beside an interface that will take 144 is an ordinary laptop. One you have not given a size of its own runs at the desk's.
+clock-device-hint = Select the device to inspect. Devices without an override use the mixer's buffer setting.
 clock-device-pick = Choose a device
-clock-device-none = No devices yet. The audio thread has not started, or there is no sound card here.
+clock-device-none = No audio devices available.
 # What this device was actually granted when livemix opened it, which is not
 # necessarily what it was asked for: see clock-rounded.
 clock-device-running = Running at
@@ -846,7 +843,7 @@ clock-device-channels = Channels
 clock-device-channels-value = { $channels }
 clock-device-default = Device default
 clock-device-out-of-range = { $frames } frames is outside what this device will run ({ $min } to { $max }).
-clock-device-out-of-range-detail = The setting is kept: it is opened at the nearest size it takes, and this one takes over if the device ever reports that it will.
+clock-device-out-of-range-detail = The nearest supported size is used. Your requested size remains saved.
 # Which way audio goes through a device, in the picker. A sound card is
 # published twice — once to play into and once to read from — and Windows gives
 # both the same friendly name, so the list has the same row twice without this.
@@ -855,36 +852,36 @@ clock-device-capture = { $device } (capture)
 # The size shown on a device's row in the picker, where it has one of its own.
 clock-device-at = { $device } ({ $frames } frames)
 clock-device-size = Buffer size
-clock-device-size-hint = What livemix opens { $device } at, instead of the desk's size. Smaller is less delay through this device and less time for the machine to answer each of its wakeups before it drops audio; larger is the reverse. Only sizes it will actually run are offered, which is why most round numbers are missing. Leave it on the desk's size unless this one needs something different.
-clock-device-desk = The desk's buffer size
+clock-device-size-hint = Buffer size for { $device }. Smaller buffers reduce latency; larger buffers allow more time to process audio.
+clock-device-desk = Mixer buffer size
 # The range this device reports it will run, in the unit it counts in. This
 # device's own answer, asked of it by name — every device on the machine has one
 # and they routinely differ.
 clock-device-range = Period range
 clock-enforce = Enforce while running
-clock-enforce-hint = Put the size back whenever anything else moves the graph off it, and on every startup. With this off it is applied only when you ask, with Apply once below or by picking a size from the toolbar.
+clock-enforce-hint = Reapply this size at startup and whenever another application changes it.
 clock-apply = Apply once
-clock-apply-hint = Set the graph to this buffer size now, and leave whatever changes it afterwards alone. With Auto this releases the graph, so it negotiates its own size again.
-clock-global-hint = How many frames the desk mixes at a time. On { $backend } it is not livemix's to keep.
-clock-global-hint-detail = The whole graph runs at one size, so everything else sharing it moves when this moves, and any of them can move it back, which is what the switch to hold it and the button to apply it are for. A size forced here outlives livemix; pick Auto and apply to hand the graph back.
+clock-apply-hint = Apply this buffer size now. Auto releases the graph to negotiate its own size.
+clock-global-hint = On { $backend }, all applications share the graph's buffer size.
+clock-global-hint-detail = Smaller buffers reduce latency but leave less processing time. Other applications can change this size. A forced size remains after livemix exits; apply Auto to release it.
 # The same page under a backend that opens its own devices. There is no graph to
 # share, so none of what the line above warns about can happen — and the two
 # controls it justifies are off, each saying so beside itself.
-clock-own-hint = How many frames the desk mixes at a time. On { $backend } the size is livemix's own.
-clock-own-hint-detail = Every meter, plugin and recording works a block at a time, and the mixer has one block's worth of time to finish each one, so a smaller size is less delay from input to output, and less room for the machine to be late before you hear it. Larger is the reverse. Changing it reopens every device livemix has open. Nothing else on the machine runs at this size, and nothing else can move it.
+clock-own-hint = On { $backend }, livemix sets its own processing block size.
+clock-own-hint-detail = Smaller blocks reduce latency but leave less processing time. Changing this size reopens connected audio devices.
 # Before any backend has reported. The page is drawn in the graph's vocabulary
 # meanwhile, which is what livemix ships expecting, so it says so rather than
 # letting the reader take it for an answer.
-clock-backend-pending-hint = No audio backend has reported yet, so this page is drawn as a graph's until one does.
-clock-backend-pending-hint-detail = What these settings mean depends on which one runs. Pick it above, or wait for this line to say which started.
-clock-unavailable = The graph's settings cannot be written from here, so no size can be applied.
-clock-unavailable-detail = Either the daemon exposes no settings metadata, or this client is not permitted to change it. The size above is still stored, and enforcing it will impose it if the daemon ever allows it.
-clock-enforce-unavailable = Nothing to hold the size against.
-clock-enforce-unavailable-detail = { $backend } opens its own devices and no other application can move them off the size livemix asked for. The size above is the whole of the setting.
-clock-apply-unavailable = Nothing to apply it to.
-clock-apply-unavailable-detail = { $backend } takes the size when it opens a device, so changing the size above reopens them at it. There is no separate step.
+clock-backend-pending-hint = Waiting for the audio backend.
+clock-backend-pending-hint-detail = Buffer controls will update when the backend reports its capabilities.
+clock-unavailable = Cannot change the graph's buffer size.
+clock-unavailable-detail = The daemon provides no writable settings. Your requested size is saved and can be enforced when access becomes available.
+clock-enforce-unavailable = Enforcement is not needed on this backend.
+clock-enforce-unavailable-detail = { $backend } applies buffer settings when it opens each device.
+clock-apply-unavailable = Changes apply automatically.
+clock-apply-unavailable-detail = { $backend } reopens devices when their buffer settings change.
 clock-realtime = Realtime audio thread
-clock-realtime-hint = Ask the system to let livemix's audio thread interrupt other work so that a cycle meets its deadline even while the machine is busy. Turn it off to give up that guarantee in exchange for staying out of everything else's way, which is worth doing where the audio matters less than what the machine is otherwise doing. Whether it can be granted at all depends on how the system is set up.
+clock-realtime-hint = Request higher scheduling priority to reduce audio dropouts while the system is busy. Availability depends on system permissions.
 clock-realtime-state = Scheduling
 clock-realtime-normal = Ordinary priority
 clock-realtime-direct = Realtime priority
@@ -893,18 +890,17 @@ clock-realtime-rtkit = Realtime priority, granted by rtkit
 # serve the thread a share of each scheduling period rather than merely putting
 # it at the front of a queue.
 clock-realtime-pro-audio = Scheduled as Pro Audio by MMCSS
-clock-realtime-denied = Ordinary priority: realtime was refused
-clock-realtime-denied = Nothing on this system would grant realtime scheduling, so cycles may be late while the machine is busy.
-clock-realtime-denied-detail = On Linux this usually means the account has no realtime priority limit and rtkit is not running: installing PipeWire's own limits configuration, or joining a group that has one, is what grants it.
+clock-realtime-denied = Ordinary priority: realtime request denied
+clock-realtime-denied-detail = On Linux, check your account's realtime priority limit and whether rtkit is running.
 
 clock-backend = Audio backend
-clock-backend-hint = Which audio system livemix runs on. Every backend livemix knows is listed, including any this copy was not built with, so a choice made on one machine still says what it meant on another. Changing this restarts the audio thread; the desk, its routing and anything recording are all kept across the gap.
+clock-backend-hint = Audio system used by livemix. Changing it restarts audio processing; mixer settings and routes are kept.
 clock-backend-state = Running
-clock-backend-none = Nothing is running
+clock-backend-none = No backend running
 clock-backend-absent = This copy of livemix was not built with the { $backend } backend.
-clock-backend-absent-detail = It cannot be started here. The setting is kept as it is: run a build that has it, or choose one of the others.
+clock-backend-absent-detail = Choose another backend or install a build that includes it.
 clock-backend-unavailable = The { $backend } backend is not running.
-clock-backend-unavailable-detail = The setting is kept as it is, so if whatever it needs comes back, whether a daemon being started or a device being plugged in, livemix will use it again.
+clock-backend-unavailable-detail = The setting is saved. livemix retries when the required service or device becomes available.
 clock-backend-null = None
 clock-backend-pipewire = PipeWire
 clock-backend-wasapi = WASAPI
@@ -916,36 +912,36 @@ clock-backend-wasapi = WASAPI
 # they are read together rather than a tab apart.
 
 audio-title = Audio
-backend-hint = Which audio system livemix runs on, and what this machine can do with each.
-backend-hint-detail = It is the setting everything below depends on: how the block size is arrived at, whether there are devices to set one on, and whether a strip can be published as a device of its own, are the chosen backend's answers rather than livemix's.
-backend-unknown = livemix has not said yet which audio backends this machine has.
-backend-unknown-detail = It arrives with the rest of the state. If this does not clear, the server is not answering.
+backend-hint = Select an audio backend and configure its buffers.
+backend-hint-detail = The backend determines which device and buffer controls are available.
+backend-unknown = Waiting for available audio backends.
+backend-unknown-detail = If this persists, check the server connection.
 
 ## Startup (settings.rs)
 
 keyboard-off = The virtual instrument is turned off.
-keyboard-off-detail = Turn it on under Audio in the settings and its keys appear here. It plays into whichever channel you have named it on, the same as anything else that is plugged in.
-keyboard-keys = Two octaves from C{ $octave }. The letters play, Z and X move the octave, and a note sounds for as long as it is held.
+keyboard-off-detail = Enable it in Settings > Audio, then connect Virtual Instrument to a MIDI input in Routing.
+keyboard-keys = Two octaves from C{ $octave }. Play with the shown keys or mouse. Z/X change octave.
 keyboard-lower = Down an octave
 keyboard-raise = Up an octave
 keyboard-channel = Channel
-keyboard-channel-hint = Which of the sixteen MIDI channels the keys send on, from 1 to 16. It comes back the next time you open this window. Nothing on the desk listens to one channel over another yet, so this changes what you see in the traffic window and what a mapping can be told to match, and not what you hear.
+keyboard-channel-hint = MIDI channel sent by the keyboard, from 1 to 16. Saved for this window.
 keyboard-velocity = Velocity
-keyboard-velocity-hint = How hard the keys strike, from 1 to 127. A key played with the mouse or a letter strikes at this; playing softly is what a device with weighted keys is for.
+keyboard-velocity-hint = Note velocity for mouse and keyboard input, from 1 to 127.
 
 virtual-instrument = Virtual instrument
-virtual-instrument-hint = A keyboard on the screen, played like an instrument that is plugged in.
-virtual-instrument-hint-detail = It is offered wherever a real one is offered, so it can be named on a channel, routed anywhere from there, recorded onto a lane, and watched in the traffic window. Nothing downstream is told the notes came from the screen.
-virtual-instrument-enabled = Offer the instrument
-virtual-instrument-enabled-hint = Offers a device called Virtual Instrument, which the Keyboard window plays. It makes no sound until you name it on an input channel, the same as a keyboard you have just plugged in. Turning it off takes the device away again and leaves the channel standing.
+virtual-instrument-hint = Play MIDI notes with the on-screen keyboard.
+virtual-instrument-hint-detail = Route, record and monitor it like a connected MIDI keyboard.
+virtual-instrument-enabled = Enabled
+virtual-instrument-enabled-hint = Make Virtual Instrument available in Routing. Connect it to a MIDI input, then send that input to a bus with a synthesizer.
 
 startup-title = Startup
 startup-enabled = Start when you log in
-startup-enabled-hint = Installs livemix into your desktop's startup applications, launching it with the same address and database this server is using. Turning it off removes the entry again.
-startup-hint = This setting belongs to your desktop rather than to livemix.
-startup-hint-detail = Your session's own startup settings can change it too; whichever of the two you use, this shows what is actually installed.
-startup-unsupported = livemix cannot install itself to start with the session here.
-startup-unsupported-detail = This system has no mechanism livemix knows how to write to, so starting with the session can only be set up by hand.
+startup-enabled-hint = Start livemix at login with this server's address and database.
+startup-hint = Manage livemix in your desktop's startup applications.
+startup-hint-detail = Changes made in your desktop's startup settings appear here too.
+startup-unsupported = Automatic startup is unavailable on this system.
+startup-unsupported-detail = Configure it through your desktop's startup settings.
 
 ## Network (settings.rs)
 
@@ -955,29 +951,29 @@ startup-unsupported-detail = This system has no mechanism livemix knows how to w
 # looking for a list of machines. The keys below stay spelled `peers-` because
 # that is still what each one of them is about.
 network-title = Network
-peers-hint = Other livemix instances this one is joined to.
-peers-hint-detail = A link is one link and it is set up from one side: type the other machine's address and paste its key, and once it is up both ends can route to each other. The far end needs no entry for this one.
+peers-hint = Connect to other livemix instances.
+peers-hint-detail = Add the remote address and key on either machine. One connection allows routing in both directions.
 # Said on the page rather than only in the manual. A credential trusted for more
 # than it is worth is worse than none: nobody puts a lock on a door they know is
 # open, and nobody leaves one open they think is locked.
-peers-trust = A key keeps the wrong mixer out. It does not make the link private.
-peers-trust-detail = It stops another livemix joining by accident and stops a stray process on the network feeding you signal. It travels in the clear, so anything that can watch the network can read what crosses the link. livemix is built for a local network you trust, such as a stage or a studio, and not for the open internet.
+peers-trust = Peer connections are not encrypted.
+peers-trust-detail = Keys prevent accidental or unauthorized connections but travel in clear text, as does the signal. Use peers only on a trusted local network.
 # The fast path, switched on where datagrams arrive.
 # The jitter buffer, which only does anything where datagrams are, and so is
 # disabled rather than hidden while UDP is off.
-peers-jitter = Wait for late blocks
-peers-jitter-hint = How many blocks out of order a link will wait through before giving up on one. Waiting costs that much delay whether or not the block turns up; not waiting loses it when it was merely late and took a different way round the network. None is right on one switch; a little is right across a building.
+peers-jitter = Jitter buffer
+peers-jitter-hint = Blocks to wait for late UDP packets. More buffering tolerates network jitter at the cost of latency.
 peers-jitter-none = None
 peers-fast = Datagrams
-peers-fast-hint = Signal is going straight to this peer rather than over the connection the browser uses. A link that asked for this and found nothing arriving goes back to the ordinary path on its own, and this stops being shown.
+peers-fast-hint = Signal uses UDP. If no packets arrive, the connection falls back to WebSocket.
 peers-faults = { $count } lost
-peers-faults-hint = Signal this link did not carry since it connected. { $lost } never arrived, { $late } arrived after something later had already played, and { $dropped } arrived but were never played, because this machine did not keep up with them. Anything at all here on the ordinary path means the network is in trouble; over datagrams a few is the weather, and a lot means the jitter setting is worth raising. This clears when the link reconnects.
+peers-faults-hint = Since connection: { $lost } missing, { $late } late, { $dropped } dropped locally. Frequent UDP losses may need a larger jitter buffer.
 peers-udp = Enable UDP
-peers-udp-hint = Let peers send signal straight to this machine over UDP instead of over the connection the browser uses. It is faster and it can lose the odd block, which is the trade: a lost one is a dropped block rather than everything behind it waiting. Only peers already joined with your key can send anything, and a link that finds nothing arriving goes back to the ordinary path and says so in the log.
+peers-udp-hint = Use UDP for lower latency. Lost packets can cause gaps; if UDP is unreachable, peers fall back to WebSocket.
 peers-udp-host = UDP address
-peers-udp-host-hint = Which of this machine's addresses signal arrives on. All interfaces is right almost always, because a peer reaches this machine at whatever address it already dialled, and pinning one refuses the others for no reason this end knows. Pin one where this machine is on two networks and only one of them is where a mix should be arriving, such as a stage LAN beside a house wifi. It is picked from the same menu the Address page uses. It comes into force as soon as it is set, and links already up are told where to send.
+peers-udp-host-hint = Network interface accepting UDP signal. Use All interfaces, or select the interface for your audio network. Applies immediately.
 peers-udp-port = UDP port
-peers-udp-port-hint = Which port signal arrives on. Open this one in the firewall on this machine. The default sits next to the port livemix serves browsers on so the two read as one machine's pair; change it if something here has that number already. It is shown while UDP is off so you can see what would be opened, and it can only be set while it is on. It comes into force as soon as it is set, and links already up are told where to send.
+peers-udp-port-hint = Port accepting UDP signal. Allow it through the firewall. Changes apply immediately while UDP is enabled.
 # There was a line here saying the address and port came into force at the next
 # start. It was true when the socket was bound once as livemix started and it is
 # not any more: the setting applies as it is set. What replaces it is the one
@@ -985,24 +981,24 @@ peers-udp-port-hint = Which port signal arrives on. Open this one in the firewal
 # the setting is, so an address this machine does not have stops datagrams
 # rather than waiting for a restart, and without this the page would look
 # exactly like a machine that is working.
-peers-udp-unbound = UDP is on, but livemix is not taking datagrams.
-peers-udp-unbound-detail = The address or the port could not be opened: either this machine has no such address, or something else is already on that port. Nothing is lost while this stands. Links carry over the connection the browser uses, which is what they do whenever UDP is off, and they move back on their own once this is set to something that works. The log says which of the two it was.
+peers-udp-unbound = UDP could not open the selected address and port.
+peers-udp-unbound-detail = Check for an unavailable interface or a port already in use. Peers use WebSocket until UDP is available. See Log for details.
 peers-own-key = This machine's key
-peers-own-key-hint = What another livemix has to present to join this one. Copy it and paste it into that machine's peer list, beside this machine's address.
+peers-own-key-hint = Copy this key to the other machine's peer settings.
 peers-copy-key = Copy
-peers-joined = Joined to
-peers-remove = Stop being joined to this one
+peers-joined = Connected peers
+peers-remove = Remove this peer
 peers-add-address = Address
-peers-add-address-hint = Where the other livemix is listening, as host and port, such as mixer:8140. It is the address shown on that machine's own Address page.
-peers-add-key = Its key
-peers-add-key-hint = The other machine's key, copied from its own peer page.
-peers-add-name = What to call it
-peers-add-name-hint = What this desk calls it, or leave it empty to use whatever it calls itself. Two names for one link is ordinary: "the stage box" is what it is from here.
+peers-add-address-hint = Remote host and port, for example mixer:8140. Find it in that machine's Address settings.
+peers-add-key = Key
+peers-add-key-hint = Key from the remote machine's Network settings.
+peers-add-name = Name
+peers-add-name-hint = Optional local name. Leave empty to use the remote machine's name.
 peers-add = Add a peer
-peers-add-cancel = Leave it unadded
-peers-none = Not joined to anything yet.
-peers-remove-prompt = Stop being joined to this one?
-peers-remove-cost = The address and the key go with the row, so joining again means being given both a second time.
+peers-add-cancel = Cancel
+peers-none = No peers configured.
+peers-remove-prompt = Remove this peer?
+peers-remove-cost = This disconnects the peer and removes its saved address and key. Both are needed to reconnect.
 peers-remove-action = Remove
 # Where one link stands. Four words, and the same four wherever a peer is named:
 # a matrix that drew a peer as live while this page knew it was down would be a
@@ -1018,10 +1014,10 @@ peer-refused = Refused
 ## Server address (settings.rs)
 
 server-title = Address
-server-hint = Where livemix listens for browsers. It moves as soon as you set it.
-server-hint-detail = Moving it does not disturb anything already connected, including this page: a listening address is only how a browser arrived, not what its connection is made of, so what is open stays open on the address it came in on. What changes is where the next browser has to look. If the new address cannot be opened, livemix stays on the one it was already serving and the row above says the change has not taken.
+server-hint = Address for browser and peer connections. Changes apply immediately.
+server-hint-detail = Existing connections stay open. New connections use the new address. If it cannot be opened, livemix keeps the current address.
 server-address = Listen on
-server-address-hint = Which of this machine's interfaces livemix accepts connections on. Only this machine keeps it off the network entirely; all interfaces makes it reachable from anywhere that can route here. Double-click to store nothing at all, which leaves whatever address livemix was started with.
+server-address-hint = Network interfaces accepting connections. Double-click to restore the startup address.
 # The address menu (address_menu.rs), which is shared: the same list is what
 # picks the address browsers reach livemix at and the address UDP arrives on, so
 # these are not spelled `server-`.
@@ -1029,26 +1025,26 @@ address-local = Only this machine
 address-any = All interfaces
 address-custom = Custom
 server-port = Port
-server-port-hint = Chosen automatically means the system picks a free port each time livemix starts, so nothing else on the machine can collide with it; and nothing can be bookmarked either, since the number is different every run. Set a fixed port to have an address that stays put.
+server-port-hint = Auto selects a free port at startup. Choose Fixed for an address you can bookmark.
 server-port-auto = Chosen automatically
 server-port-fixed = Fixed
 server-remote-warning = livemix has no authentication. Only use this address on a network you trust.
 server-remote-warning-detail = There is no password of any kind. On this address, anything that can reach this machine can mix, mute and reconfigure your audio.
 server-bound = Listening on
-server-unset = Nothing is stored, so livemix is listening wherever it was started.
-server-unset-detail = Changing anything above stores an address of livemix's own, which it uses from then on.
+server-unset = Using the address supplied at startup.
+server-unset-detail = Changing these fields saves an address for future starts.
 server-logs = Log folder
-server-logs-hint = Where livemix writes an account of each run. The run in progress is livemix.log and the previous few are kept beside it, so the run that just went wrong is still there after a restart. Opening it opens it on the machine livemix is running on, which is not this one unless you are sitting at it.
+server-logs-hint = Open log files on the server's machine. The current run is in livemix.log; previous logs are kept beside it.
 server-logs-open = Open
 # The one setting that changes what somebody opening this machine is shown.
-server-satellite = Carry to another mixer
-server-satellite-hint = Make this machine a satellite: it carries what is plugged into it to another livemix, and opens on the wiring rather than on a mixer. It is the same server either way and nothing is turned off, there is simply no mix to make here. Takes effect when livemix restarts.
+server-satellite = Satellite mode
+server-satellite-hint = Open on Routing to share this machine's devices with another livemix. Takes effect after restart.
 server-pending = Not yet applied
-server-pending-hint = What is stored above is not what this server is running, and only a restart can close the gap. Restarting interrupts the audio for about a second and puts everything back as it was.
+server-pending-hint = Restart to apply the saved settings. Audio is briefly interrupted.
 server-apply = Apply and restart
 server-follow = livemix will restart, and this page will follow it to { $url }.
-server-follow-random = livemix will restart on a port chosen for it, which nothing can know in advance, so this page cannot follow. Open it again from the tray icon, or by running livemix.
-server-follow-command-line = livemix will restart on whatever address it was started with, which this page has no way of knowing. Open it again from the tray icon, or by running livemix.
+server-follow-random = Restarting on an automatically selected port. Reopen from the tray icon or run livemix.
+server-follow-command-line = Restarting with the startup address. Reopen from the tray icon or run livemix.
 server-restarting = Waiting for livemix at { $url }...
 server-restarting-lost = livemix is restarting. Open it again from the tray icon, or by running livemix.
 
@@ -1056,71 +1052,71 @@ server-restarting-lost = livemix is restarting. Open it again from the tray icon
 
 solo-title = Solo
 solo-hint = Solo sums selected audio for listening, without changing the running mix.
-solo-hint-detail = Normal processing and recording continue, and MIDI is unchanged. While anything is soloed, configured monitors hear the solo sum and other audio outputs are quiet. Without monitors, all normal audio outputs hear the solo sum. Clearing solo restores their normal feeds. The source tap decides which effects are included; listening outputs do not process the sum again.
+solo-hint-detail = Normal processing and recording continue, and MIDI is unchanged. Monitors play the solo signal while other audio outputs are quiet. Without monitors, all audio outputs play it. Clear solo restores normal output audio.
 solo-exclusive = Exclusive solo
-solo-exclusive-hint = Whether a new solo joins the ones already up or cancels them. Adding lets two channels be held against each other; one at a time is quicker for walking a desk looking for something.
+solo-exclusive-hint = Selecting a new solo clears the previous selection.
 solo-level = Listening level
-solo-level-hint = Adjust the solo sum before it reaches the listening outputs. Several soloed strips can add up louder than one. This level applies with dedicated monitors and with the normal-output fallback; it does not change the source strips or recordings.
-solo-tap = Heard from
-solo-tap-hint = Listen to the actual signal at this point on each selected strip. Only processing before that source tap is included, so this decides which effects you hear. Before the fader (PFL), a muted Voice can still reveal its input; after the fader (AFL), you hear its actual muted signal. The listening output does not apply its own fader or effects to the sum.
+solo-level-hint = Level of the combined solo signal at the listening outputs. Does not change source levels or recordings.
+solo-tap = Source tap
+solo-tap-hint = Hear the actual signal at this tap, including earlier effects. Pre-fader excludes mute; post-fader includes mute.
 solo-monitors = Monitors
-solo-monitors-hint = Audio outputs designated for solo listening. Open an output strip's settings and turn on Monitor. Without a monitor, solo is heard on all normal audio outputs instead.
+solo-monitors-hint = Set Monitor in an output's settings to use it for solo listening. Otherwise, solo plays through all audio outputs.
 solo-monitor-listening = Configured monitors hear solo; other audio outputs are quiet.
 solo-no-monitors = No audio monitor is configured; solo is heard on all normal audio outputs.
-solo-no-monitors-detail = To use dedicated listening outputs, open an output strip's settings and turn on Monitor. While solo is active, other audio outputs are quiet. MIDI continues normally.
+solo-no-monitors-detail = To use dedicated outputs for solo, enable Monitor in their settings. MIDI continues normally.
 
 ## Layout (settings.rs)
 
 layout-title = Layout
-layout-hint = How the workspace is arranged is set by moving the windows themselves, and is remembered per session.
-layout-hint-detail = Which windows are open, where they are docked and how big they are all follow the windows. The one thing that cannot be done by moving them is to give the whole arrangement up at once.
-layout-reset = Reset the layout
-layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
+layout-hint = Window positions and sizes are saved in this session.
+layout-hint-detail = Move and resize windows to change the layout, or reset it below.
+layout-reset = Reset layout
+layout-reset-hint = Close all windows and restore default dock sizes.
 layout-reset-action = Reset
 
 toolbar-title = Toolbar
-toolbar-hint = What the bar along the top of the screen shows.
-toolbar-hint-detail = The toolbar is where the desk says how it is doing: whether it is connected, what its buffers are set to, whether the audio is keeping up, and what is being recorded. Anything you do not need is taken off it here, and the room goes to what is left. The windows button and the warning mark stay whatever you choose: a menu you cannot reach and a fault nobody is told about are worse than a crowded bar. Taking the transport off hides the buttons only, so the keys that play and stop still work.
+toolbar-hint = Choose which controls appear in the toolbar.
+toolbar-hint-detail = The windows menu and warnings remain visible. Hiding transport buttons leaves keyboard shortcuts active.
 toolbar-item-connection = Connection
-toolbar-item-connection-hint = Whether this screen is talking to the server, and which format it asked for.
+toolbar-item-connection-hint = Server connection status and message format.
 toolbar-item-clock = Buffer size
-toolbar-item-clock-hint = What the graph's buffer is set to, and the sizes it can be moved to.
+toolbar-item-clock-hint = Current buffer size and quick selection.
 toolbar-item-dsp = Audio health
-toolbar-item-dsp-hint = How much of each cycle the audio is taking, and how many it has dropped in the last minute.
+toolbar-item-dsp-hint = Processing load and recent audio dropouts.
 toolbar-item-transport = Transport
-toolbar-item-transport-hint = Play, stop, rewind and record, with the clock beside them. The keys keep working when the buttons are off.
+toolbar-item-transport-hint = Playback, recording and playhead position.
 toolbar-item-solo = Clear solo
-toolbar-item-solo-hint = The button that appears while something is soloed, which takes everything back out of solo.
+toolbar-item-solo-hint = Show Clear solo while any strip is soloed.
 toolbar-item-session = Session
-toolbar-item-session-hint = Which session this screen is looking through, and the ones it can be moved to.
+toolbar-item-session-hint = Current session and session picker.
 toolbar-item-language = Language
-toolbar-item-language-hint = Which language the desk is read in.
+toolbar-item-language-hint = Interface language.
 
 # Which desk the workspace is read on. Beside the arrangement rather than on a page
 # of its own: both are what the workspace looks like and both are the session's.
 theme = Appearance
-theme-hint = Which desk this screen reads. Stored against the session, so two people on one livemix can be in different rooms; the mixer itself is the same either way.
+theme-hint = Colour theme for this session.
 theme-default = System
 theme-dark = Dark
 theme-light = Light
 
 ## Stored settings (raw.rs)
 
-raw-global-hint = Settings for this machine, exactly as they are stored: the key each one is keyed by, and the payload kept against it. Shared by everyone connected, whichever session they are in.
-raw-session-hint = Settings for the session this browser is looking through, exactly as they are stored.
-raw-session-hint-detail = Everyone else in it sees these; everyone in another session has their own.
-raw-thing-hint = What livemix has written down about this, key by key.
-raw-thing-hint-detail = A setting is stored here and read from here, so this is what to look at when what is on the screen and what livemix is doing appear to disagree. What is typed is sent the same way the control that owns it sends it, and the row then shows what came of it.
+raw-global-hint = Stored machine settings in JSON. Shared across all sessions.
+raw-session-hint = Stored settings for this session.
+raw-session-hint-detail = Shared by everyone connected to this session.
+raw-thing-hint = Stored settings in JSON.
+raw-thing-hint-detail = Edit a value and save its row to apply it.
 raw-empty = Nothing stored.
-raw-gone = That is no longer there.
+raw-gone = This item has been removed.
 raw-save-hint = Store { $key }
-raw-remove-hint = Forget { $key } entirely
-raw-invalid = Not JSON, so it would be refused
-raw-expand-hint = Show the payload laid out over several lines
-raw-collapse-hint = Show the payload as the single line it is stored as
-raw-conflict = This setting was changed elsewhere while you were editing it. Take what arrived and lose your edit, or keep yours and store it over theirs.
-raw-accept-hint = Take what arrived and give up this edit
-raw-override-hint = Keep this edit and store it over what arrived
+raw-remove-hint = Delete { $key }
+raw-invalid = Enter valid JSON.
+raw-expand-hint = Expand JSON
+raw-collapse-hint = Collapse JSON
+raw-conflict = Changed elsewhere. Accept the new value or overwrite it with your edit.
+raw-accept-hint = Discard your edit and use the new value
+raw-override-hint = Overwrite with your edit
 
 ## Realtime analyzer (rta.rs)
 
@@ -1133,14 +1129,14 @@ rta-unnamed-port = Channel
 rta-unnamed-bus = Bus
 rta-unnamed-plugin = Effect
 rta-hover = Hover a band for levels
-rta-view = Reading
+rta-view = Display
 rta-view-bars = Bars
 rta-view-spectrogram = Spectrogram
-rta-view-only = The plot has to show one of the two
+rta-view-only = Keep at least one plot visible
 rta-settings = Analyzer settings
-rta-settings-hint = How every analyzer on the desk is read. They are set here so the effect is visible on the plot while it is being made, and they are the same settings the Analyzer page holds: one answer, wherever it is set from.
+rta-settings-hint = Change the shared analyzer settings.
 rta-settings-summary = { $range }, { $scheme }
-rta-split = Drag to divide the plot; double-click to even it up
+rta-split = Drag to resize the plots; double-click for equal heights
 rta-now = now
 
 ## Strip settings window (config.rs)
@@ -1153,90 +1149,90 @@ config-noun-controller = controller
 # it is called here is an opinion about somebody else's thing, which is why the
 # field is an override rather than a name.
 config-noun-node = device
-config-node-name-hint = What to call this device on this desk. Left empty it answers to the name it publishes, which is what every other machine calls it.
+config-node-name-hint = Local display name. Leave empty to use the device's published name.
 config-route-name = { $from } to { $to }
-config-empty = Press the cog on a strip to edit it here.
+config-empty = Right-click a strip's name and choose Settings.
 config-name = Name
 config-layout = Audio channels
 config-layout-hint-port = Audio channels this port presents. None removes its audio endpoints; MIDI support is independent.
 config-midi-enabled = MIDI support
-config-midi-enabled-hint = Present a MIDI endpoint in Routing, alongside any audio channels. Connect a MIDI device or the virtual instrument to feed notes into this channel. The strip draws a MIDI meter while this is on, whether or not anything is playing yet.
-config-layout-hint-bus = How wide the mix is. Every route in and out of the bus follows it unless it maps its channels explicitly. None leaves the bus with no audio at all, which is what a bus of nothing but notes is; MIDI support is independent.
+config-midi-enabled-hint = Add a MIDI endpoint in Routing alongside the audio channels. The strip draws a MIDI meter while this is on.
+config-layout-hint-bus = How wide the mix is. Every route in and out of the bus follows it unless it maps its channels explicitly. None leaves a bus carrying only notes.
 config-channel = Channel
-config-channel-hint = The position this port carries, as the graph sees it.
+config-channel-hint = Channel position reported to the audio system.
 config-colour = Colour
-config-colour-title = The band this { $noun } is drawn with
-config-colour-hint = How this { $noun } is banded wherever it is drawn. Cleared, it is drawn without a band.
+config-colour-title = Colour for this { $noun }
+config-colour-hint = Colour band for this { $noun }. Clear to remove the band.
 config-text-colour = Text colour
-config-text-colour-title = The colour this { $noun }'s name is written in
-config-text-colour-hint = What colour this { $noun }'s name is written in. Cleared, it keeps the colour it would otherwise have had.
+config-text-colour-title = Text colour for this { $noun }
+config-text-colour-hint = Name colour for this { $noun }. Clear to use the default.
 config-protocol = Protocol
-config-protocol-hint = How what arrives on this controller is read, and how what goes back out is written. A controller speaks one language, so this is asked of the controller and not of each of its ports.
+config-protocol-hint = Protocol used to read controls and send feedback.
 config-feedback = Feedback
 config-feedback-on = Control and feedback
 config-feedback-off = Control only
-config-feedback-hint = Whether livemix tells this controller where its controls are, which is what a motorised fader or a lit button needs. Switching it on is what gives the controller an output port; the desk makes it.
+config-feedback-hint = Send mixer values back to motorised faders and button lights. Enabling this adds a feedback output.
 config-advertise = Sharing
-config-advertise-on = Offered to other machines
+config-advertise-on = Shared with peers
 config-advertise-off = This machine only
-config-advertise-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
+config-advertise-hint = Make this controller available to connected peers for mapping.
 config-controller-connections = Connections
 config-controller-control = Control from
-config-controller-control-hint = The device this controller's knobs, faders and buttons arrive from. It is one of livemix's input ports, and what feeds it is the hardware's MIDI output.
+config-controller-control-hint = MIDI input receiving the hardware's knobs, faders and buttons.
 config-controller-feedback = Feedback to
-config-controller-feedback-hint = The device livemix tells where its controls are, which is what a motorised fader or a lit button needs. It is one of livemix's output ports, and it feeds the hardware's MIDI input. It exists only while feedback is on.
+config-controller-feedback-hint = MIDI output sending values to the hardware's motors and lights. Requires Feedback.
 config-controller-no-port = None
-config-meter = Metering
-config-meter-hint = Where the level meter and the spectrum analyzer read this strip. It moves the reading, never the audio. Ahead of the fader the reading stays put as the fader moves, so it shows the level arriving. After the fader the reading follows the fader, so it shows the level the mix is given.
-config-meter-hint-effects = Where the level meter and the spectrum analyzer read this strip. It moves the reading, never the audio. Ahead of the fader the reading stays put as the fader moves, so it shows the level arriving; after the fader it follows the fader, so it shows the level the mix is given. Ahead of the effects the reading is the signal a compressor or a gate is set against; after them it is what those effects left behind.
+config-meter = Meter tap
+config-meter-hint = Where the meter and analyzer read the signal. Before the fader shows input level; after it follows level and mute.
+config-meter-hint-effects = Where the meter and analyzer read the signal. Only processing before the selected tap is included.
 config-trim = Input trim
 config-trim-hint = Correction applied at the head of the strip, ahead of the meter, the fader and every route.
-config-insertion = Routing insertion
-config-insertion-hint = Where this route reads the source: ahead of its fader or after it, and ahead of that side's effects or after them.
+config-insertion = Source tap
+config-insertion-hint = Where this route reads the source relative to its fader and effects.
 config-monitor = Monitor
-config-monitor-hint = Designate this output for solo listening when it has audio channels. While anything is soloed, monitors hear the solo sum and other audio outputs are quiet. Without audio-capable monitors, all normal audio outputs hear the sum instead. Normal processing, recording and MIDI continue unchanged.
+config-monitor-hint = Use this output for solo listening. While solo is active, other audio outputs are quiet. Requires audio channels.
 config-monitor-on = Dedicated monitor
 config-monitor-off = Normal output
-config-strip-title = On the strip
-config-strip-hint = How wide this strip stands, and what it is built out of.
-config-strip-hint-detail = A strip is a stack of rows under its name, and each row can be split into columns. Every part of a strip goes in one of those cells - the fader, the meter, the mute and solo, the arm, the trim, the balance, the analyzer - and anything you leave out is still in the strip's own menu, which a right-click on the name reaches. A part this strip has nothing for is simply not drawn, so one layout suits a channel, a bus and a group alike. Width is counted in units: two is what a strip has always been, and a wider one gives the name and the meters more room without changing anything else about it.
+config-strip-title = Strip layout
+config-strip-hint = Set the strip's width and control arrangement.
+config-strip-hint-detail = Arrange controls in rows and columns. Omitted controls remain available by right-clicking the strip's name.
 config-width = Width
-config-width-hint = How many units wide the strip stands. Two is the usual. A strip can also be pulled wider by its edge while the mixer is being edited.
+config-width-hint = Strip width in units; the default is two. You can also drag its edge while the mixer is unlocked.
 config-layout-source = Layout
-config-layout-source-hint = Whether this strip is built out of its own rows or borrows a template. A template is a layout the whole desk shares, so changing one changes every strip that borrows it; its own rows are this strip's alone. Templates are made under Strip layouts in the settings. Width is never part of a template - a strip keeps its own whichever way this is set.
-config-layout-own = Its own rows
+config-layout-source-hint = Use a shared template or this strip's own arrangement. Template edits affect every strip using it; width stays independent.
+config-layout-own = Custom
 config-desktop = Desktop control
-config-desktop-hint = Whether the desktop offers this strip as a volume control: a slider in the panel with the mute and the solo beside it. Meant for the handful of things you think of as "the sound" (a microphone, the speakers, a group) rather than for every channel on the desk, since a panel holding thirty sliders is no longer a panel.
+config-desktop-hint = Show volume, mute and solo controls for this strip in the desktop panel.
 config-desktop-on = In the panel
 config-desktop-off = Not in the panel
-config-device = Own device
-config-device-hint = Whether this port stands in the graph as a node of its own rather than as a pair of ports on the livemix node. A node is what an application picks from its output list and what the system can make a default, so this is what turns a channel into something a browser or a call can be pointed at by name; without it the port is still there to be patched, just not to be chosen. Costs one graph hop, so it is worth setting on the few channels other applications reach for rather than on all of them.
-config-device-on = Its own device
+config-device = Separate device
+config-device-hint = Publish this port as a device applications can select by name. Adds one graph hop of latency.
+config-device-on = Separate device
 config-device-off = On the livemix node
-config-device-unsupported-hint = { $backend } opens the machine's own devices rather than standing in a graph, so a port cannot be offered as a device somebody picks by name. The setting is kept and comes back if livemix is run on a backend that can publish one; the port is still there to be patched either way.
+config-device-unsupported-hint = { $backend } cannot publish virtual devices. This setting is saved for backends that support them.
 config-dcas = DCAs
-config-dcas-hint = The DCAs this strip is under. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's. Press the cross on a row to take this strip back out, and the plus to put it under another one.
-config-dca-connect = Connected
-config-dca-connect-hint = The strips this DCA is connected to. Click one to take it back out; adding one is done from that strip's own settings.
+config-dcas-hint = DCAs controlling this strip's level, mute and solo. Use + to assign one or x to remove an assignment.
+config-dca-connect = Assignments
+config-dca-connect-hint = Strips controlled by this DCA. Click to unassign; add assignments in each strip's settings.
 # The pair the strip's own menu carries, asked of whatever the edit window is
 # aimed at: one question per axis of the matrix.
 config-routes-in-hint = See what feeds this { $noun }
 config-routes-out-hint = See what this { $noun } feeds
 config-remove = Remove
 config-remove-prompt = Remove?
-config-remove-hint = Remove this { $noun } (requires confirmation)
-config-remove-cascade = Removing a { $noun } takes its routes and its plugin chain with it.
+config-remove-hint = Remove this { $noun }
+config-remove-cascade = This also removes the { $noun }'s routes and effects.
 config-trim-reset = Click to reset to 0 dB
 colour-none = No colour to clear
 colour-clear = Clear this colour
-colour-random = Draw a colour at random
+colour-random = Choose a random colour
 # The button joined to a text field that has a default (`components::TextInput`),
 # said for the fields whose default needs no explaining of its own.
-input-reset-none = Nothing to give up: this is already at its default
-input-reset = Give this up and go back to the default
+input-reset-none = Already at the default
+input-reset = Restore the default
 # The field beside the offered numbers in a `NumberSelect`, for the one that is
 # not on the list.
-number-custom = Or type one
+number-custom = Custom value
 # What a typed number is read in, said beside the field it is typed into so that
 # a number is never entered into a field that does not say what it means. A
 # symbol reads the same in every language; a word does not, which is why these
@@ -1256,27 +1252,27 @@ fx-bypass = Bypass
 fx-engage = Engage
 fx-slot-menu = Effect
 fx-remove-prompt = Remove this effect?
-fx-remove-cost = { $effect } comes out of the chain for good.
+fx-remove-cost = This removes { $effect } and its settings from the chain.
 fx-remove = Remove
 # The reading beside a slider, which opens as a field when it is clicked.
-fx-value-type = Click to type an exact value. Enter takes it, Escape puts it back.
+fx-value-type = Click to enter a value. Enter applies; Escape cancels.
 # The press beside an expander's ratio, which takes the slope away and leaves a
 # gate. It says the ratio it becomes, because the reading beside it is a ratio.
 fx-gate = ∞:1
-fx-gate-hint = Gate: shut all the way under the threshold, rather than a slope down to it. The ratio comes back when this is off.
+fx-gate-hint = Use an infinite ratio for gating. Switch off to restore the ratio setting.
 fx-voice-amount = Amount
 fx-voice-shift = Shift
 fx-voice-carrier = Carrier
 fx-voice-drive = Drive
 fx-voice-sweep = Sweep
-fx-key-tap = Tapped at
+fx-key-tap = Source tap
 fx-key-tap-hint = Where on the source strip this input reads
 fx-name = Name
-fx-name-hint = What to call this one. It is shown on the strip in place of the short tag, which is what tells two of the same effect apart.
+fx-name-hint = Custom label shown on the strip.
 fx-routing = Routing
-fx-routing-hint = How many channels this effect runs, every port it has, and how each is wired.
+fx-routing-hint = Configure this effect's channels and connections.
 fx-width = Channels
-fx-width-hint = How many channels this effect runs. Following the strip is what you want almost always; a count of its own is for an effect that has to work in mono on a stereo channel, or the other way about.
+fx-width-hint = Follow the strip's width, or process this effect in mono or stereo.
 # The answer that follows whatever the strip is, saying what that is right now
 # so the choice does not have to be read against the strip's own settings.
 fx-width-follow = Follow the strip ({ $channels })
@@ -1285,11 +1281,11 @@ fx-width-stereo = Stereo
 # One crossing between the strip and one of this effect's ports, named by the
 # two channels it joins.
 fx-chain-cross = { $from } into { $to }
-fx-chain-map-hint = How the strip and this port are wired, channel by channel. Down the side is what the signal comes from and across the top is what it reaches; these are the same crossings the routing window draws against the chain.
+fx-chain-map-hint = Connect individual channels. Sources are rows; destinations are columns.
 fx-ins = Inputs
-fx-ins-hint = What feeds each input, and whether the strip does
+fx-ins-hint = Sources feeding each input
 fx-outs = Outputs
-fx-outs-hint = What each output is producing, and where it goes
+fx-outs-hint = Destinations for each output
 fx-out-tap-missing = Port unavailable
 eq-highpass = High pass
 eq-lowpass = Low pass
@@ -1309,10 +1305,10 @@ window-tracks = Tracks
 toolbar-tracks = Show the recording tracks
 tracks-source-none = No tap
 toolbar-clear-solo = Clear solo
-toolbar-clear-solo-hint = Something is soloed, so this is not the whole mix. Press to take everything out of solo.
+toolbar-clear-solo-hint = Clear all solo selections
 
 # The tracks window: the transport across the top, then a lane per track.
-tracks-empty = Nothing is being recorded. Arm a channel on the mixer.
+tracks-empty = No tracks. Arm a mixer strip to add one.
 tracks-play = Play
 tracks-stop = Stop
 tracks-record = Record
@@ -1322,33 +1318,33 @@ tracks-tool = Tool
 tracks-tool-drag = Drag
 tracks-tool-drag-hint = Select and move takes
 tracks-tool-cut = Cut
-tracks-tool-cut-hint = Cut whatever is under the pointer, and put the playhead there
+tracks-tool-cut-hint = Split a take at the pointer and move the playhead there
 tracks-tool-paint = Paint
-tracks-tool-paint-hint = Drag out an empty take to play notes into
-tracks-paint-refused = The lane could not take it. Check that there is somewhere to keep recordings.
+tracks-tool-paint-hint = Drag to create an empty MIDI take
+tracks-paint-refused = Could not create a take. Check the recording directory in Settings > Tracks.
 tracks-remove = Remove the selected take
 tracks-remove-track = Remove this track and every take on it
 tracks-remove-track-label = Remove
 tracks-remove-track-prompt = Remove { $name }?
 tracks-remove-track-cascade = { $count ->
-        [0] The lane holds no takes, so this is a row going away.
-        [one] The take on it goes with it, and the audio with that if nothing else plays it.
-       *[other] All { $count } takes on it go with it, and the audio of any that nothing else plays.
+        [0] This removes the empty track.
+        [one] This also removes its take. Unused recordings are kept in Removed takes once undo history releases them.
+       *[other] This also removes its { $count } takes. Unused recordings are kept in Removed takes once undo history releases them.
     }
 tracks-remove-takes-prompt = { $count ->
         [one] Remove this take?
        *[other] Remove { $count } takes?
     }
 tracks-remove-takes-cascade = { $count ->
-        [0] Every one of them shares its recording with another take, so the audio stays where it is.
-        [one] One of them is the only take on its recording, so removing it deletes the audio as well.
-       *[other] { $count } of them are the only take on their recording, so removing them deletes that audio as well.
+        [0] Recordings stay available through undo history or Removed takes.
+        [one] One selected take uses an unshared recording. The file stays available through undo history or Removed takes.
+       *[other] { $count } selected takes use unshared recordings. The files stay available through undo history or Removed takes.
     }
-tracks-name = What this track is called. Left empty it is named after whatever it records
-tracks-name-reset = Give the name up, so the track is called after whatever it records
-tracks-export = Export the selected tracks, rendered whole
-tracks-export-takes = Export the selected takes on their own
-tracks-raise = Bring the selected takes forward. Where takes overlap, the one in front is the one you hear
+tracks-name = Track name. Leave empty to use the source channel's name.
+tracks-name-reset = Use the source channel's name
+tracks-export = Export tracks
+tracks-export-takes = Export takes
+tracks-raise = Bring selected takes forward to play above overlapping takes
 tracks-raise-label = Forward
 tracks-lower = Send the selected takes back
 tracks-lower-label = Back
@@ -1359,11 +1355,11 @@ tracks-arm = Arm this track
 # so that the button on a lane head cannot be read as the mixer's.
 tracks-mute = Silence this track's playback
 tracks-solo = Listen to this track alone, silencing the other tracks
-tracks-take-mute = Silence this take, so the lane plays what is under it
+tracks-take-mute = Mute this take and play any take beneath it
 tracks-add = Add a track
 tracks-gain = Playback level
 tracks-gain-label = LVL
-tracks-tap = Where this track taps
+tracks-tap = Recording tap
 tracks-tap-prompt = Record and play back at
 
 # What a track records off the channel it taps. A channel carries one or the
@@ -1371,12 +1367,12 @@ tracks-tap-prompt = Record and play back at
 # track on one can take a recording of each. The one that is lit is what would
 # be recorded now, so a track set to both on a channel that only has audio shows
 # audio.
-tracks-capture-prompt = What to record from there
-tracks-capture-both = Record the audio and the MIDI, as two takes side by side on this track
+tracks-capture-prompt = Record
+tracks-capture-both = Record audio and MIDI as separate takes
 tracks-capture-both-label = Both
-tracks-capture-audio = Record the audio and leave the MIDI
+tracks-capture-audio = Record audio only
 tracks-capture-audio-label = Audio
-tracks-capture-notes = Record the MIDI and leave the audio
+tracks-capture-notes = Record MIDI only
 tracks-capture-notes-label = MIDI
 
 tracks-move-up = Move this track up
@@ -1389,74 +1385,74 @@ tracks-take-title = { $track } at { $at }, { $len } long
 # The two directions through a lane, headed as the one pair they are: what it
 # records, and what it plays. They were "Records" and "Playback", a verb and a
 # noun for two halves of one question.
-tracks-menu-tap = Records
-tracks-menu-lane = This track
-tracks-menu-heard = Heard
+tracks-menu-tap = Recording
+tracks-menu-lane = Track
+tracks-menu-heard = Playback
 tracks-menu-playhead = Playhead
 tracks-menu-stack = Stack
-tracks-menu-feed = Plays
+tracks-menu-feed = Playback destination
 
 # Where a lane is heard, as opposed to where it records from. The two are the
 # same until you say otherwise, which is what the first of these says.
-tracks-feed-tap = Back where it is recorded
-tracks-feed-prompt = Which channel this track plays into
+tracks-feed-tap = Recording source
+tracks-feed-prompt = Playback channel
 tracks-feed-prompt-at = Play back at
-tracks-feed-at = Where on that channel it plays in
+tracks-feed-at = Playback insertion point
 
 # A take that cannot be played where its lane is heard, and the two ways out.
 tracks-take-mismatch = Recorded with { $take } channels, played into { $name } with { $feed }
-tracks-take-rate-mismatch = Recorded at { $take } Hz, and the graph is running at { $graph }. It is drawn but not played: livemix does not resample.
+tracks-take-rate-mismatch = Recorded at { $take } Hz; playback is { $graph } Hz. This take is silent because livemix does not resample recordings.
 tracks-take-users-hint = { $count ->
-        [one] Only this take plays this recording, so removing it removes the audio too.
-       *[other] { $count } takes play this recording: a cut leaves two over one file and a copy makes a third. Removing this one leaves the audio, since the others still name it.
+        [one] Only this take uses the recording. After removal and undo history expiry, the file moves to Removed takes.
+       *[other] { $count } takes use this recording. Removing this take keeps the file.
     }
-tracks-take-copy-path = Copy where this recording is on the machine livemix is running on
-tracks-import = Bring a WAV in from somewhere else and put it on this lane at the playhead. Nothing is converted: what the file holds is recorded against it.
+tracks-take-copy-path = Copy recording path on the server
+tracks-import = Import a WAV at the playhead. Sample rate and format are preserved.
 tracks-import-label = Import
-tracks-fold-refuse = Leave it silent. A take read into the wrong number of channels is not a mix of it: the samples are interleaved, so it comes out garbled and at the wrong speed
+tracks-fold-refuse = Keep this take silent while the channel count differs
 tracks-fold-refuse-label = Don't play
-tracks-fold-down = Sum the extra channels together, so all of the take is heard through the narrower channel
+tracks-fold-down = Sum channels to fit the narrower destination
 tracks-fold-down-label = Sum down
-tracks-fold-up = Repeat the take across the wider channel, so it is heard on all of it
+tracks-fold-up = Repeat channels to fill the wider destination
 tracks-fold-up-label = Spread across
 
 # The settings page: where recordings are written.
 tracks-title = Tracks
 tracks-directory-hint = Where recordings are written.
-tracks-directory-hint-detail = Takes are raw 32-bit float WAV at whatever rate the graph is running, one file each, named after the moment they started.
+tracks-directory-hint-detail = Audio is recorded as 32-bit float WAV at the current sample rate. MIDI recordings store events separately.
 tracks-directory = Directory
-tracks-directory-detail = Leave empty to let livemix pick. The button beside the field gives a chosen directory up.
+tracks-directory-detail = Leave empty to use the default directory.
 tracks-directory-default = Chosen by livemix
-tracks-directory-reset = Give the directory up, so livemix picks one for this machine again
+tracks-directory-reset = Use the default recording directory
 tracks-directory-in-use = In use
-tracks-directory-in-use-hint = Where the server actually resolved it to. Only the server can say: an unset directory depends on the machine it is running on.
+tracks-directory-in-use-hint = Recording directory on the server.
 tracks-directory-none = Unavailable: this machine has no data directory
 # The zoom menu, opened by right-clicking the reading that says how much of the
 # timeline is on screen. The zoom itself stays continuous — the wheel moves it by
 # a proportion per notch — and these are the handful worth being able to *ask*
 # for by name, since spinning from a take to a set is a dozen notches.
 tracks-zoom = Zoom
-tracks-zoom-hint = How much of the timeline is on screen. Scroll over a lane to zoom; right-click for the usual spans.
+tracks-zoom-hint = Visible time span. Scroll to zoom; right-click for presets.
 tracks-zoom-span = Show
-tracks-zoom-fit = Everything recorded
+tracks-zoom-fit = Fit all takes
 tracks-zoom-focus = Zoom around
-tracks-zoom-focus-hint = What stays where it is when the timeline is zoomed. Everything else grows or shrinks around it.
+tracks-zoom-focus-hint = Point that stays fixed while zooming.
 tracks-zoom-focus-playhead = The playhead
 tracks-zoom-focus-pointer = The pointer
-tracks-return-toggle = On stop, go back to where the pass began
+tracks-return-toggle = Return to the playback start position on stop
 tracks-return = Return on stop
-tracks-return-hint = Where the playhead goes when you stop. Back to where the pass began is what you want when rehearsing the same passage; leaving it where it stopped is what you want when you are stopping in order to find a moment.
-toolbar-dsp-window = Show how the audio is doing: cycle times, what has been dropped, and what caused it
-toolbar-inspector = Show what the graph publishes: every node, its ports, and their properties
-toolbar-raw = Show what livemix has actually stored, key by key
-toolbar-logs = Show what the server has been logging, as it logs it
-toolbar-keyboard = Open a keyboard you can play, which the desk hears as an instrument
-toolbar-midi = Show every MIDI mapping: which knob moves which control
-toolbar-midi-monitor = Show what the controllers are actually sending, as they send it
-toolbar-controllers = Set up the controllers this desk answers to
+tracks-return-hint = Return to where playback began when stopped.
+toolbar-dsp-window = Inspect audio timing and dropouts
+toolbar-inspector = Inspect devices, ports and properties
+toolbar-raw = Inspect stored settings
+toolbar-logs = View server logs
+toolbar-keyboard = Play the virtual MIDI keyboard
+toolbar-midi = View and edit MIDI mappings
+toolbar-midi-monitor = View incoming MIDI messages
+toolbar-controllers = Set up MIDI controllers
 # The mapping window. What a row says, and the two fields it lets you correct.
-midi-add-hint = Build a mapping by hand, for a control that is awkward to right-click or a knob that is not to hand. It moves nothing until it is told what to move.
-midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MIDI learn, then move the knob you want it on.
+midi-add-hint = Add a MIDI mapping manually.
+midi-mappings-empty = No mappings. Right-click a mixer control, choose Learn, then move a hardware control.
 # A person's channel numbers start at one. Livemix's start at zero, because that
 # is what is on the wire; this is the one place the two are reconciled, and it is
 # reconciled towards the manual on somebody's desk.
@@ -1471,12 +1467,12 @@ midi-reads-note = note { $number } on channel { $channel }
 # this is for a manual, or for fixing one that answers to the wrong thing.
 midi-trigger-note = Note
 midi-trigger-controller = Control change
-midi-trigger-note-hint = Whether this listens for a key being played or for a control being moved. It decides what the field beside it asks for, since the same seven bits are a pitch under one and a control number under the other.
-midi-trigger-channel-hint = The MIDI channel to listen on, counted from one the way a controller's manual counts them.
+midi-trigger-note-hint = Match a note or a control-change message.
+midi-trigger-channel-hint = MIDI channel to match, from 1 to 16.
 midi-trigger-number-hint = The control number this listens for.
-midi-trigger-note-number-hint = Which note this listens for, by name. Middle C is C4 here, which is what the MIDI specification calls it; a good deal of hardware calls the same note C3, so a number read off a manual may sit an octave away. Press a key on the controller and it lights up in the list.
+midi-trigger-note-number-hint = Note to match. Middle C (60) is labelled C4 here; some devices call it C3. Playing a key highlights it.
 
-midi-mode = How the message is read
+midi-mode = Value mode
 midi-mode-absolute = Position
 midi-mode-relative-twos = Encoder (two's complement)
 midi-mode-relative-signed = Encoder (sign and magnitude)
@@ -1488,42 +1484,42 @@ midi-mode-momentary = Momentary
 # manufacturer calls it and not what a person can see: somebody mapping a knob
 # knows which knob it is, not which of three ways its maker spells a step. So
 # these say what to look for and how to tell the three encoder dialects apart.
-midi-mode-absolute-hint = The value the control sends is the value the mix takes. Right for anything with a fixed travel, which is most faders and most knobs.
-midi-mode-toggle-hint = A press flips the control over and a release does nothing, so one press is one change. Right for a button that springs back.
-midi-mode-momentary-hint = The control is on while the button is held down and off the moment it is let go.
-midi-mode-relative-twos-hint = For a knob that turns forever. Turning up counts from 1 and turning down counts back from 127, so a turn down sends the highest numbers. Try this first, and if a slow turn down races the value to the bottom then it is sign and magnitude instead.
-midi-mode-relative-signed-hint = For a knob that turns forever. Turning up counts from 1 and turning down counts from 65, so both directions send small numbers and only the half tells them apart.
-midi-mode-relative-offset-hint = For a knob that turns forever. It rests at 64 and sends above that turning up and below it turning down, so a still knob sends the middle of the range.
+midi-mode-absolute-hint = Use the hardware's position as the mixer value. For faders and knobs with fixed travel.
+midi-mode-toggle-hint = Each press switches the control on or off. Releases are ignored.
+midi-mode-momentary-hint = On while held; off when released.
+midi-mode-relative-twos-hint = Endless encoder: +1 sends 1; -1 sends 127. Match the hardware's encoding.
+midi-mode-relative-signed-hint = Endless encoder: +1 sends 1; -1 sends 65. Match the hardware's encoding.
+midi-mode-relative-offset-hint = Endless encoder: 64 is neutral; higher values increase and lower values decrease.
 # Only offered where the control has a travel to catch up across. Both of these
 # are answers to the same question: the controller and the mix disagree about where
 # the control is, and something has to give.
 midi-takeover = Takeover
-midi-takeover-hint = What happens when the fader on the controller and the level in the mix disagree, which they do the moment a mapping is made or a mix is loaded.
-midi-takeover-now = Take over now, so the mix jumps to where the fader is
-midi-takeover-pickup = Wait to catch up, so the fader does nothing until it passes the mix
-midi-takeover-scale = Close the gap, so the two move together until they meet
-midi-clear = Clear
-midi-clear-hint = Forget this mapping. The control stays where it is; nothing on the controller moves it any more.
-midi-clear-prompt = Forget this mapping?
-midi-clear-cost-of = Nothing on the controller moves { $control } after this, and the mapping comes back only by learning it again.
-midi-clear-action = Forget it
+midi-takeover-hint = How the hardware catches up when its position differs from the mixer value.
+midi-takeover-now = Jump to hardware position
+midi-takeover-pickup = Wait until positions match
+midi-takeover-scale = Move gradually toward hardware position
+midi-clear = Remove
+midi-clear-hint = Remove this mapping. The mixer value stays unchanged.
+midi-clear-prompt = Remove this mapping?
+midi-clear-cost-of = This mapping will no longer control { $control }. To restore it, learn or create it again.
+midi-clear-action = Remove
 # The same cost said without naming the control, for the window that is already
 # headed by it.
-midi-clear-cost = Nothing on the controller moves this control after this, and the mapping comes back only by learning it again.
+midi-clear-cost = This mapping will no longer control the mixer. To restore it, learn or create it again.
 # The switch on a mapping's row. A mapping fighting another one is a thing to
 # try rather than a thing to commit to by deleting the work it took to make.
-midi-enabled-hint = Whether this mapping answers at all. A mapping switched off is kept and stops moving anything.
+midi-enabled-hint = Enable this mapping. Disabled mappings keep their settings.
 # The press that opens one mapping's own form.
 midi-configure-hint = Open this mapping's settings.
 # Shown on a row whose mapping reaches only part of its control's travel. The
 # two numbers are on the control's own scale, which is what the strip under the
 # control is drawn against.
 midi-narrowed = { $low } to { $high }
-midi-narrowed-hint = This mapping reaches only part of the control's travel. The blue strip on the control itself is the same range, and can be scrolled to change it.
+midi-narrowed-hint = Limited control range. Right-click the control and choose Edit range to adjust it.
 midi-orphaned = { $count } mappings to a device that is no longer here ({ $device })
-midi-orphaned-hint = Some mappings name a device this desk no longer has.
-midi-orphaned-hint-detail = These were made before removing a device kept its row, so the record of which hardware they meant is gone and the desk cannot work it out. Point each group at the device it used to be and they work again. This cannot happen to new mappings: removing a device now keeps it, and restoring one brings its mappings back with it.
-midi-reattach = Point these at
+midi-orphaned-hint = Some mappings refer to a missing controller.
+midi-orphaned-hint-detail = Choose a replacement controller for each group to reconnect its mappings.
+midi-reattach = Assign to
 # One question asked both ways round, so it is worded both ways round: the same
 # verb every route in livemix is described with, ends swapped.
 window-routing-port = Routing: { $direction } { $name }
@@ -1553,18 +1549,18 @@ window-midi = Mappings
 window-midi-mapping = MIDI mapping
 window-midi-monitor = Traffic
 window-controllers = Controllers
-controllers-local = On this desk
-controllers-local-hint = Add a controller, name it, and join MIDI ports to its two sides. A controller can be set up before its hardware is plugged in, since it is named rather than found.
+controllers-local = Local controllers
+controllers-local-hint = Create controllers and connect their MIDI input and feedback ports.
 controllers-remote = Shared by other machines
-controllers-remote-hint = A controller another machine is sharing, taken up here. It works exactly as one of your own from that point on, and it cannot be given local ports because what feeds it arrives over the link.
-controllers-add-hint = Make a controller. It starts empty, so you can name it before joining any ports to it.
+controllers-remote-hint = Use controllers shared by connected peers. Their MIDI arrives over the network.
+controllers-add-hint = Add a controller, then configure its MIDI connections.
 controllers-none = No controllers yet.
-controllers-none-remote = No machine you are joined to is sharing one.
+controllers-none-remote = No shared controllers available.
 # The row's own name, which is a press rather than a field: a controller is
 # renamed where everything else about it is set, and named here only to be
 # picked out and gone to.
 controllers-narrow-hint = Show this controller on its own. Press again to show all of them.
-controllers-color = The colour this controller is drawn in, wherever it is named
+controllers-color = Controller colour
 # The menu a controller opens wherever it is named: the controllers page, the
 # mappings window's group headings, and the traffic window's list and log. Four
 # ways in and nothing else: every row is somewhere to go, and what changes a
@@ -1576,25 +1572,25 @@ controller-menu-config = Settings
 controller-menu-mappings = In Mappings
 controller-menu-traffic = In Traffic
 controller-menu-open = Open this controller's menu
-controllers-share-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
+controllers-share-hint = Make this controller available to connected peers.
 controllers-mappings-hint = Show what answers to this controller, in the Mappings window.
-controllers-config-hint = Open this controller's settings, where each of them is named
+controllers-config-hint = Edit this controller's settings
 # The two presses that open the matrix with one of a controller's ports already
 # pinned, so the only thing left to pick is the device on the other axis. Named
 # for what the reader is setting, not for which way the desk hears it.
 controllers-set-control-device = Set control device
 controllers-set-feedback-device = Set feedback device
-controllers-remove-hint = Unmake this controller and its ports
+controllers-remove-hint = Remove this controller and its ports
 controllers-remove = Remove
 controllers-remove-prompt = Remove this controller?
-controllers-remove-cost = Its ports go with it, and { $mappings } mappings learned against it are left naming a controller that is not there. They are offered a new one in the mappings window.
-controllers-reorder-hint = Drag to put this controller somewhere else in the list
-controllers-feedback-on = Feedback is enabled on this controller, giving it an output port
-controllers-feedback-off = Feedback is disabled on this controller
+controllers-remove-cost = This removes its ports. Its { $mappings } mappings need a replacement controller in Mappings.
+controllers-reorder-hint = Drag to reorder
+controllers-feedback-on = Feedback enabled
+controllers-feedback-off = Feedback disabled
 controllers-from = From { $machine }
-controllers-listen-hint = Take this controller up. It joins the list above with its name still on it, so it can be mapped here exactly as if it were plugged in.
-controllers-drive-hint = Also tell this controller where the controls it drives actually are, so its motorised faders follow this mix. Only one machine can, because two mixes feeding one controller make its faders fight.
-controllers-drive-taken = Another machine is driving this controller. Only one can.
+controllers-listen-hint = Add this shared controller for use in local mappings.
+controllers-drive-hint = Send feedback to this controller's motors and lights. Only one machine can send feedback at a time.
+controllers-drive-taken = Another machine is sending feedback to this controller.
 window-session = Session
 window-session-target = Session: { $name }
 window-fx-plugin = { $kind }: { $name }
@@ -1603,14 +1599,14 @@ window-clear-filter = Show everything
 window-dock = Dock
 window-float = Pop out
 window-maximize = Fill the workspace
-window-restore = Put it back where it was
-window-restore-layout = Put this window back where it opens
+window-restore = Restore window size
+window-restore-layout = Restore default window position
 window-close = Close
 window-resize-dock = Resize dock
 # The divider between two boxes down one side of the workspace. What it moves is
 # the seam the two of them share, so it is described as dividing rather than as
 # resizing either one.
-window-resize-stack = Drag to divide the dock between these panels
+window-resize-stack = Drag to resize these panels
 
 ## Routing and graph windows (routing.rs, graph_links.rs)
 
@@ -1626,26 +1622,26 @@ matrix-from = From
 matrix-to = To
 # The press on a run's name that opens it out into its channels. Collapsed, a
 # tick routes the whole thing the obvious way.
-routing-open = Route each channel of this on its own
-routing-close = Route this as one thing again
+routing-open = Show individual channels
+routing-close = Collapse channels
 # And the same press with nothing behind it, which the patchbay draws greyed
 # rather than leaving out: a mono channel, or a device publishing one port, is
 # already the whole of what a row stands for.
-routing-open-none = Nothing to open: this is one channel on its own
+routing-open-none = Only one channel
 # And the press beside it that reveals the effects running on that channel,
 # which are drawn as the strip's own effects rail draws them.
 routing-show-fx = Show the effects on this channel
 routing-hide-fx = Hide the effects on this channel
 # A crosspoint where there is no route to be made. The first is the general
 # case; the other two are the two the model refuses outright.
-routing-void = No route joins these. An input feeds a bus, an output or a detector; a bus and an effect's output reach an output port.
-routing-void-signal = One of these carries audio and the other carries MIDI. There is nothing that turns a note into a block of samples, so they do not join.
+routing-void = These endpoints cannot be connected.
+routing-void-signal = Audio and MIDI cannot connect here. Use a bus with a synthesizer to turn MIDI into audio.
 # One mark with one meaning: nothing will ever arrive on this mapping. The
 # three reasons differ; what to do about them does not.
-midi-deaf-gone = The controller this listens to has been removed, so nothing will ever arrive here. Open the controllers to make one, then re-attach these below.
-midi-deaf-unjoined = This controller is joined to no MIDI input, so nothing will ever arrive here. Open the controllers to join one.
-midi-deaf-protocol = This controller has no connection left that speaks the protocol this mapping is written in, so nothing will ever arrive here. Open the controllers to join one.
-midi-monitor-clear-state-hint = Forget where this controller's controls are. Every message it sent stays in the log, which is a different question and used to be cleared with it.
+midi-deaf-gone = Controller removed. Create or select a replacement in Controllers, then reassign these mappings.
+midi-deaf-unjoined = No MIDI input connected. Connect one in Controllers.
+midi-deaf-protocol = No connection uses this mapping's protocol. Check the controller's settings.
+midi-monitor-clear-state-hint = Clear remembered control positions. Logged messages are kept.
 # The Mackie Control vocabulary, named for a person. The controller's own names
 # rather than tidier ones: whoever is reading this has the controller in front
 # of them, and a key called something livemix invented is one they cannot find.
@@ -1739,21 +1735,21 @@ midi-mcu-master-strip = Master
 # The picker beside the address field, which walks the address a component at a
 # time: which strip, then which of its controls.
 address-field-pick = Pick a control
-address-field-strip = Which strip
-address-field-control = Which control
-address-field-hint = The control this moves. Type or paste an address, or pick one from the list; an address that names nothing on this desk is marked.
+address-field-strip = Strip
+address-field-control = Control
+address-field-hint = Enter a control address or choose a control from the list.
 midi-trigger-mode = Protocol
 # What a connection or a trigger speaks. Shared by the controllers page and
 # the mapping form, so one protocol is spelled one way.
 midi-protocol-raw = Raw MIDI
-midi-protocol-mcu = MCU Message
-midi-trigger-mode-hint = Whether this mapping listens for a named MCU control or for a raw MIDI message. Both are remembered, so switching between them and back loses nothing.
-midi-trigger-mcu-group = Block
-midi-trigger-mcu-group-hint = Which part of the controller this listens to: the strips, the transport, or the keys beside them.
+midi-protocol-mcu = Mackie Control
+midi-trigger-mode-hint = Match a named Mackie Control message or raw MIDI. Switching preserves both configurations.
+midi-trigger-mcu-group = Section
+midi-trigger-mcu-group-hint = Hardware section containing the control.
 midi-trigger-mcu-kind = MCU control
-midi-trigger-mcu-kind-hint = Which control on that part of the controller. Named rather than numbered, because on an MCU controller the assignment is the protocol's.
-midi-trigger-mcu-strip = Which strip it is on
-routing-add = What goes here
+midi-trigger-mcu-kind-hint = Named control within the selected section.
+midi-trigger-mcu-strip = Strip
+routing-add = Add
 routing-add-input = Input
 routing-add-output = Output
 routing-add-midi = MIDI
@@ -1761,37 +1757,37 @@ routing-add-bus = Bus
 routing-add-midi-bus = MIDI bus
 # A crosspoint between a port and a controller, which is a connection rather than a
 # route: what it holds is which protocol the controller reads that port as.
-routing-void-control = One of these is a control port. What arrives on one moves mappings rather than being mixed, so there is no route to make here.
+routing-void-control = Control ports drive mappings and cannot carry a mixer route.
 # The crossings the machine takes no part in. A device is not a channel of this
 # desk, so what is refused is the pairing rather than the route: there is no
 # route here to be refused.
-routing-void-devices = Both of these are out in the graph. livemix wires what the machine publishes to its own ports, and two of the machine's own ports are wired to each other somewhere else.
-routing-void-device = Only one of livemix's own ports meets the machine. A bus, a detector and an effect's output are all inside this desk, and what leaves it does so through a port.
-routing-void-capture = This is an output of livemix, so nothing arrives on it. What the machine publishes is captured on an input.
-routing-void-playback = This is an input of livemix, so nothing leaves by it. What this desk sends to the machine leaves through an output.
-routing-void-side = A port is a source on one side of this matrix and a destination on the other, and this is the side it does not route from.
-routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
-routing-void-notes-key = An instrument takes its notes from the chain it stands in, not straight from a keyboard. Join its notes endpoint to that chain, or send this MIDI channel to a bus and put the instrument there instead.
-routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
+routing-void-devices = Connect external devices through a livemix input and output, or use another patchbay.
+routing-void-device = Devices connect through livemix input and output ports.
+routing-void-capture = Use a livemix input to receive device audio or MIDI.
+routing-void-playback = Use a livemix output to send audio or MIDI to a device.
+routing-void-side = This port routes in the opposite direction.
+routing-void-key = This detector already reads its strip by default.
+routing-void-notes-key = Feed the instrument through its chain. Send a MIDI input to a bus with a synthesizer.
+routing-void-tap = Routing this effect back to its host would create feedback.
 # A bus takes its sources part-way through the cycle, and only the input
 # channels have been read by then.
-routing-void-tap-bus = Only an effect on an input channel can feed a bus. A bus is mixed after the input channels are read and before everything else, so an effect anywhere later would not reach it.
+routing-void-tap-bus = Only effects on input channels can feed a bus.
 routing-only-effect = Only this effect
 routing-line-config = Settings
 # On this desk's own port, the rules written on it. On a device, every rule that
 # catches it, which may be written on any number of ports.
 routing-line-rules = Rules on this port
 routing-line-rules-device = Rules on device
-routing-watch-midi = Watch what this device sends in the Traffic window
+routing-watch-midi = Show this device's MIDI messages in Traffic
 routing-watch-midi-on = Watch in Traffic
 routing-watch-midi-off = Stop watching
 routing-line-inspect = Inspect device
 routing-line-remove = Remove
 # Asked before a line is unmade, which cannot be pressed again to undo.
 routing-line-remove-prompt = Remove `{ $name }`?
-routing-line-remove-cost = Every route it carries goes with it, and it cannot be brought back.
+routing-line-remove-cost = This also removes all its routes. It cannot be undone.
 # A bus stands on both axes, so unmaking one takes a row and a column.
-routing-line-remove-bus-cost = Every route it carries goes with it, on both axes, and it cannot be brought back.
+routing-line-remove-bus-cost = This also removes all routes into and out of the bus. It cannot be undone.
 # The one kind on the bar that is not this desk: what the machine publishes,
 # which is where a signal enters livemix and where it leaves. Two words rather
 # than one, because a device is a source on the way in and a destination on the
@@ -1801,7 +1797,7 @@ routing-show-sinks = Devices this desk feeds
 routing-show-inputs = Inputs
 routing-show-outputs = Outputs
 routing-show-control = Controls
-routing-show-feedback = Feedbacks
+routing-show-feedback = Feedback
 routing-show-buses = Buses
 # What the same switch is *written* as. It stands in the corner of the matrix,
 # in the block of channel names and no wider: a filter that pushes the names
@@ -1821,31 +1817,31 @@ routing-show-devices-short = Dev
 # it could make -- and the switch is disabled saying this rather than vanishing,
 # since a bar that changes shape under the hand is harder to read than one with a
 # dead control on it.
-routing-unreachable = Nothing the rows are showing can reach these
+routing-unreachable = No connections possible from the visible rows
 # Who made the thing, which is a third question after what kind of thing it is
 # and what it carries. Everything livemix provides is one side of this: the desk
 # itself, and the instruments the program supplies. Anything the machine offers
 # from outside -- a keyboard on a cable, another program's ports, another
 # machine's -- is the other.
-routing-show-internal = This desk and the instruments livemix supplies
-routing-show-external = Devices that come from outside livemix
+routing-show-internal = Mixer and built-in instruments
+routing-show-external = External devices
 routing-show-internal-short = Int
 routing-show-external-short = Ext
 # What stands on a kind switch that is on but has nothing left to show, because
 # everything of that kind is livemix's own and the side is set to hide it. The
 # switch keeps its setting so that turning the origin back on brings back exactly
 # what was there.
-routing-origin-hidden = Hidden while this side is not showing what livemix supplies
+routing-origin-hidden = Hidden by the internal-device filter
 # What one effect is called where it is named away from the channel it runs on,
 # which is the menu alone: on an axis the head above it already says the strip.
 routing-effect = { $kind } on { $host }
 routing-in-chain = In the chain
-routing-in-chain-hint = Whether the strip runs through this port. An input in the chain is fed by the strip; an output in the chain is what the strip carries on with, and where more than one is, they are added together. A port out of the chain is wired here instead.
+routing-in-chain-hint = Connect this effect port to its host strip. Enabled outputs are summed into the chain.
 # The chain itself, standing on an axis of the matrix so that a port can be
 # joined to it the way it is joined to anything else. It carries whatever the
 # strip carries, so it is as wide as the strip is.
 routing-chain = In chain
-routing-void-chain = The chain of a strip only reaches the effects standing in that strip. It is the signal running through them, not somewhere to send anything.
+routing-void-chain = A strip's chain connects only to effects on that strip.
 # The way from a row of the patchbay to what the device behind it actually says
 # about itself. It opens the inspector already narrowed to that device, by a
 # rule naming it, which is the rule a link to it would be made of.
@@ -1859,23 +1855,23 @@ graph-signals-midi = MIDI
 graph-signals-audio-short = Audio
 graph-signals-midi-short = MIDI
 
-graph-inspect = What this device publishes, and a rule that names it
+graph-inspect = Inspect device properties
 
 ## Link rules (rules.rs)
 
-rules-add-hint = Add a rule to this channel. It starts matching nothing until you write one.
-rules-none = Nothing is wired to this channel.
-rules-channel-absent = Not on the port right now. These rules are kept for when it comes back.
-rules-no-port = This port is gone. Pick another from a links window.
+rules-add-hint = Add an empty connection rule.
+rules-none = No connection rules.
+rules-channel-absent = Channel unavailable. Its rules are kept until it returns.
+rules-no-port = Port removed. Choose another port in Routing.
 rules-narrowed-none = No rules match this. Clear the filter above to see them all.
 rules-empty = Write a rule, for example: node.name = "Scarlett 2i2" and port.name ~ "^capture_"
-rules-enabled-hint = Whether this rule is wired. Turned off, the rule is kept but nothing is connected.
-rules-disabled = Turned off, so nothing here is connected.
-rules-reapply-hint = Wire this rule again. Takes down every link it made and asks for them afresh, which is what to press when a rule reaches a port below and the patchbay shows no link for it.
+rules-enabled-hint = Connect matching ports. Disable to keep the rule without its connections.
+rules-disabled = Disabled. No connections are made.
+rules-reapply-hint = Recreate this rule's connections
 rules-remove-hint = Remove this rule, and every link it made
 rules-matches = Matches now ({ $count })
-rules-matches-hint = The ports this rule reaches in the graph as it stands, worked out here exactly as the server works it out, with everything each of them publishes. Press the + beside a property to narrow the rule by it. A rule can name something that is not plugged in, which is the point of writing one: an empty list is not necessarily a mistake.
-rules-matches-none = Nothing in the graph matches this right now.
+rules-matches-hint = Currently matching ports. Use + beside a property to narrow the rule. Unplugged devices can still have saved rules.
+rules-matches-none = No ports match this rule.
 rules-direction-input = Input: wired from graph outputs
 rules-direction-output = Output: wired to graph inputs
 rules-filter-port = Show only this port's rules
@@ -1885,57 +1881,57 @@ rules-showing-link = One rule on
 
 ## Graph inspector (inspector.rs)
 
-inspector-hint = Every node livemix can see, the ports on it, and what each says about itself.
+inspector-hint = Devices, ports and their published properties.
 inspector-hint-detail = These are the properties a rule can name.
 inspector-empty = Nothing is in the graph yet.
-inspector-open-hint = Open to see what this publishes
+inspector-open-hint = Show properties and ports
 inspector-properties = Properties
 inspector-ports = Ports
-inspector-no-ports = No audio ports.
+inspector-no-ports = No ports.
 inspector-add-condition = Narrow the rule by this property
-inspector-whole-hint = Show this in the inspector, with everything around it
+inspector-whole-hint = Show this device in Inspector
 inspector-node-aside = id { $id }, { $ports } ports
 inspector-port-aside = id { $id }, { $direction }
 
 inspector-filter = Matching
-inspector-filter-hint = Write a rule and the list narrows to what it catches, worked out here exactly as the server works it out. It is the same rule a link is made of, so what you try out is what would be stored.
+inspector-filter-hint = Filter devices and ports with a connection rule.
 inspector-filter-placeholder = node.name = "Scarlett 2i2"
 inspector-filter-none = Nothing in the graph matches this rule.
 # Giving that rule to a channel, which is what keeping one means: the rule is
 # tried out here and lives on a channel, so the press that moves it there is
 # joined to the field it was written in.
-inspector-wire = Wire this rule to a channel
-inspector-wire-prompt = Which channel this rule wires into
-inspector-wire-hint = The channel picked here gets this rule, exactly as if it had been written in the rules window. Whatever the rule catches is connected to that channel, and stays connected as devices come and go.
-inspector-wire-side = Which side of { $name }
-inspector-wire-back = Back to the channels
+inspector-wire = Add this rule to a channel
+inspector-wire-prompt = Destination channel
+inspector-wire-hint = Save this rule on the chosen channel. Matching devices connect automatically when available.
+inspector-wire-side = Channel on { $name }
+inspector-wire-back = Back to channels
 
 inspector-bookkeeping = Identifiers
-inspector-bookkeeping-hint = The properties that say which object this is to the audio server rather than anything about what it is: object.serial, object.path, factory.id, client.id, node.id and port.id. Every one of them is on a node and on each of its ports, so they push what actually tells two ports apart down under four lines that are the same everywhere. A rule can still be written against them, which is why they are hidden rather than gone.
+inspector-bookkeeping-hint = Show internal object identifiers, which can also be used in rules.
 
 ## Expandable sections (expander.rs)
 
-expander-open = Show the detail behind this
-expander-close = Put the detail away
+expander-open = Show details
+expander-close = Hide details
 
 ## Server log (logs.rs)
 
-logs-empty = Nothing at this level, and nothing matching the search.
+logs-empty = No log entries match the level and search.
 logs-count = Showing { $shown } of { $kept } lines
 logs-missed = { $missed } earlier lines are no longer kept here. They are in the files.
 logs-level = Level
-logs-level-hint = How much the server writes down, and how much of it is shown. Each level also takes everything more serious than itself, so Error is only what went wrong and Trace is everything there is. It takes effect at once, it is remembered, and it is the machine's rather than this window's: everybody watching this server sees the same log. Turning it down does not unsay lines already written, so they stop being shown and come back if you turn it up again.
-logs-level-cost = Below Info the audio thread writes lines too, which can cost the mixer cycles.
-logs-level-cost-detail = Writing a line allocates and takes a lock, and those are the two things an audio thread must not do if it is to make every deadline. At Info and above it never reaches that code at all, which is why a normal run pays nothing for any of this. Debug and Trace are worth it while you are chasing a fault and worth turning back down afterwards, especially on a machine that is playing to an audience.
+logs-level-hint = Minimum log severity. Applies immediately to the server and all connected browsers.
+logs-level-cost = Debug and Trace logging can cause audio dropouts.
+logs-level-cost-detail = These levels log from the audio thread. Use them briefly for troubleshooting, then return to Info or above.
 logs-level-error = Error
 logs-level-warn = Warning
 logs-level-info = Info
 logs-level-debug = Debug
 logs-level-trace = Trace
 logs-search = Search
-logs-search-hint = Only the lines holding this, in the message or in the part of livemix that wrote it
+logs-search-hint = Filter by message or component name
 logs-follow = Follow
-logs-follow-hint = Stay at the foot of the log as lines arrive. Scrolling away stops it; scrolling back to the bottom starts it again.
+logs-follow-hint = Scroll with new entries. Scrolling up pauses; returning to the bottom resumes.
 logs-folder = Open folder
 logs-folder-hint = Show the log files in a file browser, on the machine the server is running on
 
@@ -1949,8 +1945,8 @@ logs-folder-hint = Show the log files in a file browser, on the machine the serv
 # traffic window. A press that opens a menu rather than a run of rows with a
 # button on each: the list is as long as the machine has hardware.
 midi-add-device = Add device
-midi-add-device-hint = Name a device this machine is offering, and the rule that reaches it is written here.
-midi-add-device-none = Everything this machine offers is already named here. A device that is not listed can still be reached by writing the rule yourself.
+midi-add-device-hint = Add a device and create its connection rule.
+midi-add-device-none = All available devices are listed. Use a rule to match another device.
 # The two headings the list is separated under, drawn only when there is
 # something on both sides of the line: a machine with nothing but hardware to
 # offer reads better as one list than as one list under a heading.
@@ -1960,14 +1956,14 @@ midi-add-device-hardware = Hardware
 # What this window is listening to, which is now two things: the ports
 # controllers own, and the channels somebody attached from a strip.
 midi-devices-title = Listening to
-midi-devices-none = Nothing to listen to yet. Join a MIDI input to a controller, or watch a MIDI channel from its strip.
+midi-devices-none = No sources. Connect a controller or choose Watch in Traffic on a MIDI strip.
 midi-devices-detach-hint = Stop watching this channel
 midi-devices-listening = Listening
 midi-devices-unplugged = Not plugged in
-midi-devices-linked = Fed from another machine over a link
+midi-devices-linked = Connected through a peer
 
-midi-monitor-no-controls = Heard from, but nothing that names a control.
-midi-monitor-empty = Nothing heard from this one yet.
+midi-monitor-no-controls = Messages received, but no control values.
+midi-monitor-empty = No messages from this source yet.
 midi-monitor-empty-all = No events.
 midi-monitor-count = Showing { $shown } of { $kept } events
 midi-monitor-missed = Some earlier messages are no longer kept.
@@ -1976,18 +1972,18 @@ midi-monitor-only-hint = Show only this one. Press again to show everything.
 midi-monitor-clear = Clear log
 midi-monitor-clear-hint = Clear all events from the log.
 midi-monitor-all = Everything
-midi-monitor-all-hint = Show every device and channel again, not only the one this is narrowed to
+midi-monitor-all-hint = Show all devices and channels
 # On a log line, naming what the desk did with the message.
-midi-answered-hint = This message moved this control. Press to open the mapping.
-midi-answered-off-hint = This mapping listens for this message and is switched off, so nothing moved. Press to open it.
+midi-answered-hint = This message changed the control. Click to open its mapping.
+midi-answered-off-hint = This mapping is disabled. Click to edit it.
 midi-monitor-logging = Logging
-midi-monitor-logging-hint = Whether the desk writes down what crosses its control ports at all. Switched off, this window stays empty and nothing is kept, on this machine and in every window watching it. Follow beside it is a different question: that one only stops the list scrolling.
+midi-monitor-logging-hint = Record incoming MIDI messages in the log. Applies to all connected browsers.
 midi-monitor-follow = Follow
-midi-monitor-follow-hint = Stay at the foot of the list as messages arrive. Scrolling away stops it; scrolling back to the bottom starts it again.
+midi-monitor-follow-hint = Scroll with new messages. Scrolling up pauses; returning to the bottom resumes.
 midi-monitor-system = System message { $status }
 midi-monitor-unreadable = Not MIDI 1.0
 midi-monitor-raw = Raw MIDI
-midi-monitor-raw-hint = Read every message as plain MIDI, even from a controller that speaks Mackie Control. What arrived is unchanged either way, and the bytes are shown either way.
+midi-monitor-raw-hint = Display Mackie Control messages as raw MIDI. Message bytes are always shown.
 
 # How one control is named: the channel as a person's manual counts it, then
 # what the control is.
@@ -2001,7 +1997,7 @@ midi-control-program = Ch { $channel }, Program
 ## Patchbay toggles (toggle.rs)
 
 toggle-by-rule = Connected by a rule that names other ports too. Open the rules to change it.
-toggle-unadopted = Connected by something other than livemix, so it will not be put back once this device goes. Click to write the rule that makes it livemix's.
+toggle-unadopted = External connection. Click to save a rule that restores it when the device reconnects.
 toggle-connected = Connected: click to disconnect
 toggle-disconnected = Not connected: click to connect
 
@@ -2009,7 +2005,7 @@ toggle-disconnected = Not connected: click to connect
 
 toolbar-error = Error
 dismiss = Dismiss
-confirm-hint = This cannot be pressed again to undo it. Press anywhere else to leave it alone.
+confirm-hint = Click outside to cancel.
 settings-reset-hint = Double-click to restore the default
 
 # What some audio is, wherever it is shown: a take's file, and the signal a lane
@@ -2057,17 +2053,17 @@ err-reading-logs = Reading the log
 err-reading-retired = Reading the set-aside takes
 err-playing-note = Playing a note
 err-reading-midi = Reading MIDI traffic
-tracks-snap = Land on the playhead, on takes, and on the grid
+tracks-snap = Snap to grid lines, take edges and the playhead
 tracks-grid = Grid
-tracks-grid-none-hint = Nothing to land on but the playhead and other takes
+tracks-grid-none-hint = Snap to take edges and the playhead only
 tracks-grid-off = No grid
 tracks-grid-seconds = Clock time
 # The one button the spacings are behind, and what it is called when nothing has
 # been chosen. It reads the spacing in force — `250ms`, `1s` — and a spacing is a
 # number with a unit on it, which is the same in every language, so what is
 # translated is only the question.
-tracks-grid-spacing = Every
-tracks-grid-spacing-hint = How far apart the lines are. The stops are the ones worth reaching for; anything else is typed into the field under them, and three quarters of a second is an ordinary thing to place against.
+tracks-grid-spacing = Spacing
+tracks-grid-spacing-hint = Time or beat interval between grid lines.
 # The field under the stops, which is a tooltip now rather than a label: it
 # stands in the menu the stops are in, under a heading that already asks the
 # question, and the field says the unit beside itself.
@@ -2081,12 +2077,12 @@ tracks-playhead-to-start = Put the playhead where this take begins
 tracks-playhead-to-start-label = Start
 tracks-playhead-to-end = Put the playhead where this take ends
 tracks-playhead-to-end-label = End
-transport-clock-hint = Where the playhead is. Click to type a time and go there, or right-click for what a take lands on.
+transport-clock-hint = Playhead position. Click to enter a time; right-click for grid settings.
 # The same position said in bars and beats, beside the clock and only while the
 # grid is musical. Counted from one, because that is how music is counted: the
 # downbeat of the first bar is *one one*.
-transport-bars-hint = Where the playhead is, in bars and beats. Right-click for the tempo and what a take lands on.
-tracks-source-prompt = Which channel this track records
+transport-bars-hint = Playhead position in bars and beats. Right-click for tempo and grid settings.
+tracks-source-prompt = Recording channel
 tracks-source-inputs = Inputs
 tracks-source-outputs = Outputs
 tracks-source-buses = Buses
@@ -2100,28 +2096,28 @@ help-reference-heading = Manual
 help-page = Page
 help-done = Don't show this again
 help-later = Close
-help-back = The page before this one
-help-next = The next page
+help-back = Previous page
+help-next = Next page
 help-search = Search
 help-search-hint = Search every page of the manual. Enter goes to the next occurrence.
 help-search-clear = Clear the search
-help-previous = The occurrence before this one
-help-forward = The next occurrence
+help-previous = Previous match
+help-forward = Next match
 
-window-close-others = Close the others
+window-close-others = Close other windows
 
 ## Set-aside takes (settings.rs)
 
 retired-title = Removed takes
-retired-hint = Recordings livemix has set aside, and what set each one aside.
-retired-hint-detail = livemix never deletes a take's audio. When it finds a recording that nothing on any lane and no step of the edit history names any more, it moves the audio here and writes down what took it and when, so that a take going missing is something you can read about afterwards instead of something you have to make happen again. Nothing here is removed until you say so, and putting one back gives it a lane of its own to sit on so you can hear it and move it where it belongs.
+retired-hint = Recordings no longer used by tracks or undo history.
+retired-hint-detail = Removed recordings are kept here until you delete them from disk. Restore a recording to place it on a new track.
 retired-directory = Kept in
-retired-none = Nothing has been set aside.
+retired-none = No removed recordings.
 retired-pass-startup = At startup
 retired-pass-after-recording = After recording
 retired-pass-forgotten = Too old to undo
 retired-when-unknown = Unknown
-retired-restore-action = Put back on a new lane
+retired-restore-action = Restore to new track
 retired-remove-action = Remove from disk
 retired-remove-prompt = Remove `{ $name }` from disk?
 retired-remove-cost = The audio is deleted for good and cannot be brought back.
@@ -2132,35 +2128,35 @@ retired-remove-all-prompt = Remove all { $count } set-aside takes from disk?
 tracks-fade-in = Fade in
 tracks-fade-out = Fade out
 tracks-fade-reset = Remove this fade
-tracks-fade-shape = How it travels
+tracks-fade-shape = Shape
 midi-config-learn = Learn
-midi-config-learn-hint = Wait for the next thing a controller sends and write it into this mapping. Only what it listens for changes; the control it moves, how it reads the value and how far it reaches are left as they are. Press again to stop waiting.
+midi-config-learn-hint = Move a hardware control to replace this mapping's trigger. Other settings are kept. Press again to cancel.
 midi-config-learn-press = Listen
 midi-config-learn-waiting = Waiting
 midi-config-control = Control
 midi-config-enabled = Enabled
 midi-config-address = Address
 midi-config-show-hint = Open the window this control is in.
-midi-config-missing = Nothing on this desk answers to that address any more. The mapping is kept, since the thing it named may come back.
-midi-config-gone = This mapping has been forgotten.
-midi-config-listens = Listens to
+midi-config-missing = Target control unavailable. The mapping is kept until it returns.
+midi-config-gone = This mapping has been removed.
+midi-config-listens = Trigger
 midi-config-controller = Controller
 midi-config-kind = Message
 midi-config-channel = Channel
 midi-config-number = Number
 midi-config-note = Note
-midi-config-reading = Read as
+midi-config-reading = Value mode
 # How much of the control's travel the mapping reaches. The numbers are on the
 # control's own scale rather than on the controller's, because that is the scale
 # the strip under the control is drawn against.
-midi-config-range = Reaches
-midi-config-range-low = From
-midi-config-range-high = To
-midi-config-range-low-hint = Where the bottom of the hardware puts this control.
-midi-config-range-high-hint = Where the top of the hardware puts this control.
-midi-config-range-whole = Use the whole travel
+midi-config-range = Range
+midi-config-range-low = Minimum
+midi-config-range-high = Maximum
+midi-config-range-low-hint = Mixer value at the hardware's minimum.
+midi-config-range-high-hint = Mixer value at the hardware's maximum.
+midi-config-range-whole = Full range
 midi-config-invert = Inverted
-midi-config-invert-hint = The two ends the other way round, so the control closes as the hardware opens.
+midi-config-invert-hint = Reverse the mapping's direction.
 
 # What a strip is built out of. Every part of a strip is one of these, and a
 # layout puts them in rows and columns; the name band is not on the list,
@@ -2179,11 +2175,11 @@ strip-widget-analyze = Analyzer
 # The editor itself. A row is a line across the strip and a column is a place in
 # that line; a cell holding nothing keeps the space, so the parts either side of
 # it stay where they were put.
-strip-layout-cell = What stands here
-strip-layout-nothing = Nothing
-strip-layout-empty = Nothing is on this strip yet. Add a row to start putting things on it.
+strip-layout-cell = Control
+strip-layout-nothing = Empty
+strip-layout-empty = No controls. Add a row to start.
 strip-layout-add-row = Add a row
-strip-layout-add-column = Split this row into another column
+strip-layout-add-column = Add a column
 strip-layout-remove-column = Remove this column
 strip-layout-row = Row { $row }
 # Appended to the above, like strip-name-drag: a row is put in order by pulling
@@ -2196,8 +2192,8 @@ strip-layout-row-remove = Remove this row
 # arrangement can be given to a whole desk at once, and changed in one place
 # afterwards.
 strip-templates-title = Strip layouts
-strip-templates-hint = Layouts a strip can borrow instead of building its own.
-strip-templates-hint-detail = A layout is rows of columns with a part of a strip in each cell. Made here, it can be borrowed by any number of strips, and changing it changes all of them at once. A layout says nothing about width: every strip keeps its own, so the same layout suits a narrow channel and a wide master. A strip is pointed at one from its own settings.
+strip-templates-hint = Shared control arrangements for strips.
+strip-templates-hint-detail = Choose a template in each strip's settings. Editing it updates all strips using it; each strip keeps its own width.
 strip-templates-none = No layouts yet.
 strip-template-add = Add a layout
 strip-template-name = Name
@@ -2205,15 +2201,15 @@ strip-template-untitled = Layout
 strip-template-open = Edit this layout
 strip-template-remove = Remove
 strip-template-remove-prompt = Remove this layout?
-strip-template-remove-cost = Every strip borrowing { $name } goes back to its own rows.
+strip-template-remove-cost = Strips using { $name } return to their own layouts.
 
 ## Keys and gestures (shortcuts.rs)
 
 shortcuts-title = Keys and gestures
-shortcuts-hint = Everything you can do without pressing a button you can see.
-shortcuts-hint-detail = Each line says what happens and what asks for it. A press is the left mouse button unless it says otherwise, and a drag means holding that button down while you move. These cannot be changed yet.
+shortcuts-hint = Keyboard shortcuts and mouse gestures.
+shortcuts-hint-detail = Mouse actions use the left button unless specified. Shortcuts cannot currently be changed.
 shortcuts-search = Search
-shortcuts-search-hint = Show only the lines matching what you type, whether it is in the wording, the keys or the group.
+shortcuts-search-hint = Filter by action, key or category.
 shortcuts-search-clear = Clear the search
 shortcuts-none = Nothing matches what you typed.
 
@@ -2229,13 +2225,13 @@ shortcuts-held-ctrl = Ctrl
 shortcuts-held-shift = Shift
 shortcuts-held-alt = Alt
 
-shortcuts-act-press = Press
-shortcuts-act-double-press = Press twice
-shortcuts-act-right-press = Right press
-shortcuts-act-middle-press = Middle press
+shortcuts-act-press = Click
+shortcuts-act-double-press = Double-click
+shortcuts-act-right-press = Right-click
+shortcuts-act-middle-press = Middle-click
 shortcuts-act-drag = Drag
-shortcuts-act-wheel = Wheel
-shortcuts-act-wheel-across = Wheel sideways
+shortcuts-act-wheel = Scroll
+shortcuts-act-wheel-across = Scroll horizontally
 
 # What a gesture is made on, where saying what is held and what is done is
 # not enough to tell two gestures apart.
@@ -2256,61 +2252,61 @@ shortcuts-key-arrows = Arrow keys
 shortcuts-key-page-up = Page up
 shortcuts-key-page-down = Page down
 
-shortcuts-play = Start playing, or stop if it is already playing
-shortcuts-record = Start recording, or stop if it is already recording
+shortcuts-play = Play or stop
+shortcuts-record = Start or stop recording
 shortcuts-to-start = Go to the beginning
 shortcuts-to-end = Go to the end of the last take
 shortcuts-undo = Undo the last change
-shortcuts-redo = Do the change again after undoing it
-shortcuts-pick-take = Pick out a take
-shortcuts-add-take = Add a take to what is already picked out
-shortcuts-sweep-takes = Sweep across empty space to pick out everything it covers
-shortcuts-move-take = Move a take along the timeline, or onto another lane
-shortcuts-trim-take = Take hold of a take's edge to change where it starts or ends
-shortcuts-move-lane = Take hold of a lane by its head to put it in a different order
-shortcuts-seek = Press the ruler to put the playhead there
-shortcuts-cut = With the cut tool chosen, cut whatever is under the pointer
-shortcuts-zoom-time = Zoom the timeline in and out around the pointer
-shortcuts-pan-time = Slide the timeline sideways
-shortcuts-remove = Remove whatever is picked out
-shortcuts-copy = Copy whatever is picked out
-shortcuts-paste = Put down a copy at the playhead
-shortcuts-restack = Move a take to the lane above or below
-shortcuts-let-go = Let go of everything that is picked out
-shortcuts-draw-note = Draw a note where there is none, on a take that plays notes
-shortcuts-move-note = Move a note in time and in pitch
-shortcuts-trim-note = Take hold of a note's edge to change where it starts or how long it lasts
-shortcuts-add-note = Add a note to what is already picked out
-shortcuts-velocity = Change how hard a note is played
-shortcuts-sweep-notes = Sweep a box over the notes to pick out everything it covers
-shortcuts-pick-all-notes = Pick out every note in the take
-shortcuts-zoom-pitch = Zoom the keyboard in and out
-shortcuts-pan-pitch = Slide the keyboard up and down
-shortcuts-set-level = Set a fader or turn a knob
-shortcuts-fine = Turn a knob more slowly, for a small change
-shortcuts-reset = Put a fader or a knob back where it rests
-shortcuts-reset-fader = Put a fader back where it rests
-shortcuts-fader-bottom = Take a fader all the way down
-shortcuts-nudge = Move a fader or a knob one step
-shortcuts-nudge-fine = Move a fader or a knob by a smaller step
-shortcuts-step-keys = Move the fader holding the keyboard one step
-shortcuts-page-keys = Move the fader holding the keyboard by a larger step
-shortcuts-move-range = Slide the span a MIDI control covers, keeping it as wide as it was
-shortcuts-move-effect = Move an effect to another place in the chain
-shortcuts-copy-effect = Drop a copy of an effect instead of moving it
-shortcuts-reset-setting = Put one of an effect's settings back where it rests
-shortcuts-band-move = Set an equalizer band's frequency and how much it lifts or cuts
-shortcuts-band-width = Make an equalizer band wider or narrower
-shortcuts-band-toggle = Switch an equalizer band on or off
-shortcuts-band-add = Press the analyzer to add an equalizer band there
-shortcuts-move-window = Move a window by its title bar
-shortcuts-move-tab = Take a window somewhere else by its tab
-shortcuts-maximize = Fill the screen with a window, or put it back
-shortcuts-close-window = Close a window from its title bar or its tab
-shortcuts-share-room = Take hold of the seam between two windows to change how they share the room
-shortcuts-share-evenly = Share the room evenly again
-shortcuts-move-cell = While the surface is being edited, move a control to another square
-shortcuts-resize-cell = While the surface is being edited, take a control's corner to resize it
-shortcuts-open-menu = Open the menu belonging to whatever is under the pointer
-shortcuts-walk-menu = Move through the rows of an open menu
-shortcuts-close-menu = Close an open menu
+shortcuts-redo = Redo the last change
+shortcuts-pick-take = Select a take
+shortcuts-add-take = Add a take to the selection
+shortcuts-sweep-takes = Drag to select takes
+shortcuts-move-take = Move a take in time or to another track
+shortcuts-trim-take = Trim a take's start or end
+shortcuts-move-lane = Reorder a track
+shortcuts-seek = Move the playhead
+shortcuts-cut = Split a take with the cut tool
+shortcuts-zoom-time = Zoom the timeline
+shortcuts-pan-time = Scroll the timeline horizontally
+shortcuts-remove = Delete the selection
+shortcuts-copy = Copy the selection
+shortcuts-paste = Paste at the playhead
+shortcuts-restack = Move a take to the track above or below
+shortcuts-let-go = Clear the selection
+shortcuts-draw-note = Add a MIDI note
+shortcuts-move-note = Move a note in time and pitch
+shortcuts-trim-note = Resize a note
+shortcuts-add-note = Add a note to the selection
+shortcuts-velocity = Change note velocity
+shortcuts-sweep-notes = Drag to select notes
+shortcuts-pick-all-notes = Select all notes in the take
+shortcuts-zoom-pitch = Zoom the pitch range
+shortcuts-pan-pitch = Scroll the pitch range
+shortcuts-set-level = Adjust a fader or knob
+shortcuts-fine = Make a fine adjustment
+shortcuts-reset = Reset to default
+shortcuts-reset-fader = Reset the fader to 0 dB
+shortcuts-fader-bottom = Set the fader to silence
+shortcuts-nudge = Adjust by one step
+shortcuts-nudge-fine = Adjust by a small step
+shortcuts-step-keys = Adjust the focused fader by one step
+shortcuts-page-keys = Adjust the focused fader by a large step
+shortcuts-move-range = Move the MIDI mapping range
+shortcuts-move-effect = Reorder an effect
+shortcuts-copy-effect = Copy an effect
+shortcuts-reset-setting = Reset an effect parameter
+shortcuts-band-move = Adjust band frequency and gain
+shortcuts-band-width = Adjust band width
+shortcuts-band-toggle = Enable or bypass a band
+shortcuts-band-add = Add an equalizer band
+shortcuts-move-window = Drag the title bar to move a window
+shortcuts-move-tab = Drag a tab to move a window
+shortcuts-maximize = Maximize or restore a window
+shortcuts-close-window = Close a window
+shortcuts-share-room = Resize adjacent panels
+shortcuts-share-evenly = Give adjacent panels equal space
+shortcuts-move-cell = Move a control while the surface is unlocked
+shortcuts-resize-cell = Resize a control while the surface is unlocked
+shortcuts-open-menu = Open the context menu
+shortcuts-walk-menu = Navigate menu items
+shortcuts-close-menu = Close the menu

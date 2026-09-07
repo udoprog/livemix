@@ -3,48 +3,47 @@ title: livemix and PipeWire
 kind: reference
 version: 0.0.0
 
-livemix does not talk to your sound card, your microphone or another
-application directly. Everything it plugs into goes through [PipeWire], the
-program your desktop already runs to move audio and MIDI between everything
-else on the machine. livemix is one more thing plugged into that system - a
-mixing desk sitting in the middle of it, rather than a replacement for it.
+On Linux, livemix uses PipeWire to connect to audio devices and applications.
+Select the audio backend in **Settings > Audio**.
 
-[PipeWire]: https://pipewire.org
+## Devices and the graph
 
-## The graph
+PipeWire's **graph** contains devices, application streams and their
+connections. Each device or stream is a **node** with one or more **ports**.
 
-PipeWire keeps a live diagram of everything currently plugged in: every
-microphone, every speaker, every application that is playing or listening,
-and every wire between them. That diagram is called the **graph**, and it
-changes on its own as things are plugged in, unplugged, opened and closed.
+livemix publishes its own input and output ports in this graph. Connect
+applications and hardware to them in **Routing**: sources are rows and
+destinations are columns. Click an intersection to connect it.
 
-livemix's own channels and outputs are entries in that same graph, sitting
-right beside your microphone and your browser. Anything else on the machine
-can be wired into livemix, and livemix can be wired into anything else,
-using the graph PipeWire already keeps - nothing here is special to livemix.
+These connections are saved as matching rules, so they can return when a
+device is reconnected or an application restarts.
+See [Port matching](port-matching) to inspect or edit them.
 
-## Plugging things in
+## Make a channel selectable by applications
 
-The **Graph** window is where that wiring happens: sources are listed down
-the left, destinations across the top, and a press where they meet connects
-them. This is the same information PipeWire itself has; livemix is only
-drawing it as a grid instead of leaving it as a diagram.
+In an input or output strip's settings, enable **Separate device** to publish
+it as its own PipeWire node. Applications can then select it by name in their
+device lists, and the system can use it as a default device.
 
-A wire made this way is not a fact about one particular device, it is a
-standing instruction: whenever something matching this appears, connect it
-here. That is what lets a microphone be unplugged and plugged back in, or an
-application be closed and reopened, and still land on the same channel every
-time. See [Port matching](port-matching) for exactly how such an instruction
-is written.
+Without this setting, the port remains available for routing on the main
+livemix node. A separate device adds one graph hop of latency.
 
-## livemix is a program, and this page is a window onto it
+## Buffer size and sample rate
 
-livemix keeps running as long as your desktop session does, whether or not a
-browser happens to be looking at it. The page you are reading this on is a
-window onto that running desk and nothing more: closing it does not stop the
-mix, and the same desk can be open in more than one browser, or on more than
-one device, at the same time.
+**Settings > Audio** shows the current graph clock and lets you request a
+buffer size and sample rate.
 
-Nothing about your mix, your recordings or your settings leaves this
-machine. There is no account, and nothing is sent anywhere else for livemix
-to work.
+Smaller buffers reduce latency but leave less time for processing. If audio
+drops out, check **DSP health** and try a larger buffer.
+
+The graph clock is shared with other applications. **Apply once** sets the
+requested size now; **Enforce while running** reapplies it if something else
+changes it. To release a forced size, choose **Auto** and apply it.
+A forced size can remain after livemix exits.
+
+## Browser and server
+
+The server runs the mix; the browser displays and controls it. Closing a
+browser does not stop processing. Multiple browsers can use the same server.
+
+See [Running livemix](running) for startup and access settings.

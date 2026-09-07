@@ -1837,13 +1837,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
     driver
         .wait_texts(
             "menu menu-label",
-            [
-                "The desk",
-                "Routing",
-                "Controllers",
-                "Underneath",
-                "livemix",
-            ],
+            ["Mixing", "Routing", "Controllers", "Diagnostics", "livemix"],
         )
         .await?;
 
@@ -2360,7 +2354,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
                 "Record",
                 "Polarity",
                 "Levels",
-                "Metered from",
+                "Meter tap",
             ],
         )
         .await?;

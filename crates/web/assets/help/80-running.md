@@ -3,84 +3,74 @@ title: Running livemix
 kind: reference
 version: 0.0.0
 
-## Starting it
+## Start and reopen
 
-livemix starts from a launcher, from a keyboard shortcut, or by running
-`livemix` in a terminal. Each of those opens this page in a browser.
+Start livemix from its desktop launcher or run `livemix --open` in a terminal
+to start the server and open its browser interface. The tray icon reopens it.
 
-Only one copy runs per desktop session. Starting livemix again hands the
-request to the copy already running and opens its window, so the launcher,
-the tray icon and the command all do the same thing. `--no-single-instance`
-turns that off, which is what running two mixers against two `--db` files
-needs.
+Only one instance runs per desktop session. Starting it again opens the
+existing instance. To run separate instances deliberately, use
+`--no-single-instance` and separate `--db` files.
 
-## Where livemix listens
+Closing the browser leaves the server and audio processing running.
 
-By default livemix listens on `localhost` and a port the system picks, so it
-cannot collide with anything else on the machine. The port is written to the
-log at startup, but nothing needs it: the tray icon, the desktop entry and
-running `livemix` again all open the window without it.
+## Browser address
 
-The **Address** page in Settings changes it. Pick one of the machine's
-interfaces or type an address in, and set a fixed port for an address that
-stays put across restarts.
+By default, livemix listens on `localhost` at an automatically selected port.
+The address is logged at startup. The launcher and tray icon find it for you.
 
-This is the one setting livemix cannot apply while it is already running,
-since the address is what every open browser is connected through. The page
-stores it and says so, and a button beside it restarts livemix onto the
-stored address, warning first where that leaves the open browser and
-following it there when it can. Where the new port is one nothing knows in
-advance, it says so and points at the tray icon instead.
+Change **Settings > Address** to select a network interface and fixed port.
+A fixed port gives browsers and peers an address that survives restarts.
 
-livemix has **no authentication of any kind**. On any address other than
-`localhost`, anything that can reach this machine can mix, mute and
-reconfigure its audio. Only bind to a network you already trust.
+Address changes apply immediately to new connections. Existing browser and
+peer connections stay open. If the new address cannot be opened, the server
+keeps its current address and reports the failure.
 
-## Privacy
+**Browser access has no authentication.** Anyone who can reach the listening
+address can change levels, routes and settings. Use localhost or a trusted
+network.
 
-Nothing about your mix, your settings or your recordings leaves this
-machine. There is no account, nothing to sign in to, and livemix does not
-send anything anywhere else in order to work. Everything it does happens on
-the machine it is running on.
+## Storage and privacy
 
-## Where configuration lives
+Mixer configuration is stored in a local SQLite database:
+`<config_dir>/livemix.db`, unless overridden with `--db`.
 
-Ports, buses, DCAs, links, effect chains, sessions and settings all live in
-one SQLite database at `<config_dir>/livemix.db`, unless `--db` says
-otherwise.
+Recordings are separate files. Set their location in **Settings > Tracks**.
+On Linux, the default is `$XDG_DATA_HOME/livemix/tracks`.
 
-Recordings are the exception, being audio rather than settings. Takes are
-ordinary WAV files under `$XDG_DATA_HOME/livemix/tracks`, or wherever the
-Tracks window has been pointed.
+livemix requires no account or cloud service. Remote browsers receive mixer
+state, and configured [Peers](peers) can exchange audio, MIDI and controllers.
 
-## Installing into the desktop
+## Desktop installation
 
-`livemix --install` writes a desktop entry, an icon and the file that lets
-the desktop start livemix by name, all under `$XDG_DATA_HOME`
-(`~/.local/share` by default), plus livemix's own GNOME Shell extension.
-`livemix --uninstall` removes them, and removing nothing counts as success.
+On Linux, run `livemix --install` to install the desktop entry, icon, D-Bus
+activation file and GNOME Shell extension under `$XDG_DATA_HOME`
+(`~/.local/share` by default). Run `livemix --uninstall` to remove them.
 
-After installing, a launcher, a shortcut bound to `livemix`, or
-`gapplication launch se.tedro.Livemix` all open the mixer, starting it
-first if it is not already running. None of them needs to know the address,
-and none needs a login first.
+The launcher, a shortcut bound to `livemix`, or
+`gapplication launch se.tedro.Livemix` then opens the mixer and starts it
+if needed.
 
-Autostart is separate: another desktop entry, in
-`$XDG_CONFIG_HOME/autostart/`, switched on from Settings or from the
-session's own startup settings. livemix reads those back rather than
-caching them.
+To start at login, enable **Settings > Startup > Start when you log in**.
+This is separate from desktop installation. On Linux, its entry is stored in
+`$XDG_CONFIG_HOME/autostart/` and can also be managed in desktop settings.
 
-## Realtime priority
+## Realtime scheduling
 
-livemix asks the system for realtime priority, so that mixing keeps up even
-while the machine is busy with something else. The graph clock page in
-Settings says whether it got it.
+In **Settings > Audio**, enable **Realtime audio thread** to request scheduling
+priority for audio processing. The status shows whether the request succeeded.
 
-Being refused is normal, and livemix mixes either way. Being granted it is a
-matter of how the machine is set up, usually by the limits drop-in that
-ships with PipeWire.
+livemix still works at ordinary priority, but a busy system may cause more
+dropouts. On Linux, availability depends on realtime limits or rtkit.
 
-The switch on that same page turns realtime off and on without a restart,
-and `--no-realtime` starts with it off from the beginning. Off trades away
-the deadline in exchange for staying out of everything else's way.
+This switch applies without restarting. Use `--no-realtime` to start with
+the request disabled.
 
+## Troubleshooting
+
+- **No sound:** check the source and output connections in Routing, strip
+  mute and fader levels, and any active solo selection.
+- **Dropouts:** inspect DSP health and try a larger buffer in Audio settings.
+- **A control does nothing:** inspect Controllers, Mappings and Traffic.
+- **Server errors:** open Log. Its folder button opens log files on the
+  server's machine.

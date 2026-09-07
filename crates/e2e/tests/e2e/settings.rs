@@ -234,7 +234,8 @@ async fn solo_controls(driver: &TestDriver) -> Result<()> {
         .attr("aria-label")
         .await?;
     ensure!(tap_help.contains("actual signal"));
-    ensure!(tap_help.contains("actual muted signal"));
+    ensure!(tap_help.contains("Pre-fader excludes mute"));
+    ensure!(tap_help.contains("post-fader includes mute"));
     Ok(())
 }
 
@@ -557,7 +558,7 @@ pub async fn the_edit_window_draws_the_same_tap_button(
     driver.wait_count(CONFIG_METER, 1).await?;
     driver.wait_count(TAP_POINTS, 0).await?;
 
-    driver.wait_texts(CONFIG_METER_LABEL, ["Metering"]).await?;
+    driver.wait_texts(CONFIG_METER_LABEL, ["Meter tap"]).await?;
 
     let before = driver.find_one_by(CONFIG_METER).await?.text().await?;
 

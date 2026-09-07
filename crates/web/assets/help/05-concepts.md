@@ -3,76 +3,69 @@ title: Concepts and vocabulary
 kind: reference
 version: 0.0.0
 
-This page is the map. Everything else in this book goes into one of these
-ideas in more depth; here they all sit in one place, roughly in the order
-they build on each other.
+## Channels, buses and routes
 
-## The signal path
+| Term | Meaning |
+| --- | --- |
+| Input | A port receiving audio or MIDI from a device or application. |
+| Output | A port sending audio or MIDI to a device or application. |
+| Strip | The mixer controls for an input, output, bus, send or DCA. |
+| Bus | Combines its incoming signals into a mix. |
+| Send | A route from an input to a bus, with its own level and channel map. |
+| Direct out | A route from an input straight to an output. |
+| Bus output | A route from a bus to an output. |
+| Channel map | Determines how source channels connect to destination channels. |
 
-Audio, and sometimes MIDI, moves through livemix in one direction: in,
-through whatever processing you have added, and back out.
+A source can feed several destinations. Separate sends let you build a
+headphone mix with different levels from the main mix.
+See [The mixer](mixer) for routing and controls.
 
-- A **port** is one place sound enters or leaves livemix: an *input* port is fed
-  by something else on the machine, such as a microphone or a browser tab; an
-  *output* port feeds something else, such as your speakers or a recording
-  program. On screen, a port with its own fader, meter and effects is drawn as a
-  **strip** which in the mixer represents a **channel**.
-- A **bus** takes several channels and adds them into one signal that can be
-  routed to output ports.
-- A **send** is what carries one channel's signal to a different channel, the
-  level of which can be adjusted during the send. A channel can send to more
-  than one channel at once, each at a different levels. This can be used to
-  build distinct mixes or sub-mixes. An input port can be sent to a bus or an
-  output port, and a bus can be sent to an output.
-- An **input** is where livemix receives signal from the audio system. livemix
-  must define its own inputs which are then routed from nodes on the audio
-  system.
-- An **output** is livemix sends a signal. livemix must define its own outputs
-  which are then routed to nodes on the audio system.
+The strip menu's **Feeds** view shows sources feeding that strip.
+**Sends** shows its destinations.
 
-See [The mixer](mixer) for how these look and behave on screen.
+## Levels and processing
 
-## Shaping a channel
+- **Fader:** adjusts level. **Trim** adjusts an input before its processing.
+- **Mute:** silences the post-fader signal.
+- **Solo:** selects audio for listening while normal processing and recording
+  continue.
+- **DCA:** controls the level, mute and solo of assigned strips without
+  carrying audio. Its gain multiplies their gains; their fader positions stay
+  unchanged.
+- **Plugin:** an effect or sound source. A strip's **chain** lists its plugins
+  in processing order. See [Effects](effects).
+- **Tap point:** a position in the signal path used for metering, routing,
+  recording or listening.
 
-- **Fader**, **mute** and **solo** sit on every strip. The fader sets how
-  loud its normal feed is; mute stops its post-fader feed; solo selects its
-  audio for listening without changing normal processing, recording or MIDI.
-  See [The mixer](mixer) for the listening outputs and source tap points.
-- A **plugin** is one effect: a compressor, an equaliser, anything that
-  reshapes the signal. The run of plugins on a strip, in the order the
-  signal reaches them, is called its **chain**. See [Effects](effects).
-- A **DCA** is a fader that carries no signal of its own. It only holds a
-  group of strips, and moving it moves all of them together - the way to
-  say "all the drums" or "everybody but the announcer" without rewiring
-  anything.
+## Devices and connection rules
 
-## Getting sound in and out
+The audio system publishes devices and application streams as **nodes**, with
+**ports** for their audio channels or MIDI endpoints.
 
-livemix does not invent its own way of talking to a microphone, a speaker or
-another application - it uses PipeWire, the audio system your desktop already
-runs, and a **graph link** is the standing instruction that tells a channel what
-to listen for or where to deliver to. See [livemix and PipeWire](audio-system)
-for how that system works, and [Port matching](port-matching) for how one of
-those instructions is written.
+A **connection rule** matches their properties, such as a device name.
+livemix uses it to restore connections when a device returns.
+See [livemix and PipeWire](audio-system) and [Port matching](port-matching).
 
-## Controls that are not faders
+## MIDI and control surfaces
 
-A **controller** is a piece of hardware, such as a knob box or a MIDI keyboard.
-They can be used to drive livemix's own controls instead of carrying sound
-through it. See [MIDI](midi). Anything in livemix that can go either to a
-[control surface](control-surfaces) or a controller is known as a
-**control**. This includes knobs, faders, buttons, and much more.
+MIDI can carry musical notes through the mixer or operate mixer controls.
 
-## Keeping things
+A **controller** receives hardware messages and uses **mappings** to connect
+them to faders, switches or plugin parameters. See [MIDI](midi).
 
-- A **session** remembers window layouts, visible strips and control-surface
-  arrangements. It is a saved view rather than a saved mix - mixer values
-  belong to the desk itself, and are shared by everyone looking at it.
-- A **track** records what a channel is already carrying, and can play it
-  back into the desk later, at the same point it was recorded. See
-  [Tracks](tracks).
+An on-screen [control surface](control-surfaces) gathers selected controls in a
+custom grid. It does not require MIDI hardware.
 
-## Talking to another livemix
+## Sessions and recordings
 
-Two copies of livemix on the same network can be joined, so that one
-carries signal to the other the way a cable would. See [Peers](peers).
+A **session** saves window layouts, visible strips and control surfaces.
+All sessions share mixer levels, routes and recordings.
+
+A **track** records from a chosen channel and plays into a chosen destination.
+A **take** is an editable audio or MIDI clip on that track. Several takes can
+refer to one recording. See [Tracks](tracks).
+
+## Peers
+
+A **peer** is another livemix instance connected over the network. Peers can
+exchange audio, MIDI and shared controllers. See [Peers](peers).

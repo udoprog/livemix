@@ -900,12 +900,12 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
     }
 
     let headings = driver.find_all_texts(HINTS).await?;
-    let records_at = headings.iter().position(|h| h == "Records");
-    let plays_at = headings.iter().position(|h| h == "Plays");
+    let records_at = headings.iter().position(|h| h == "Recording");
+    let plays_at = headings.iter().position(|h| h == "Playback destination");
 
     ensure!(
         matches!((records_at, plays_at), (Some(r), Some(p)) if p == r + 1),
-        "Records and Plays are not one run: {headings:?}"
+        "Recording and Playback destination are not adjacent: {headings:?}"
     );
 
     Ok(())

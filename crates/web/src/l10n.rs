@@ -200,6 +200,16 @@ mod tests {
 
     const EN: &str = include_str!("../locales/en-US.ftl");
 
+    #[test]
+    fn the_english_catalog_parses_without_duplicate_messages() {
+        let resource =
+            FluentResource::try_new(EN.to_owned()).expect("English messages must be valid Fluent");
+        let mut bundle = FluentBundle::new(vec![langid(Locale::EN_US)]);
+        bundle
+            .add_resource(resource)
+            .expect("English message identifiers must be unique");
+    }
+
     /// This crate's own directory, taken at compile time rather than from the
     /// working directory: the same sweep is started from the workspace root by
     /// `tools`, and a relative `src` means two different places.
