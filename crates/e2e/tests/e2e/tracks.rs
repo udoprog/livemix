@@ -1020,6 +1020,131 @@ pub async fn a_lane_is_dragged_into_place_by_its_head(
     Ok(())
 }
 
+/// **The grip at the head's right edge resizes the column of heads, and the
+/// head itself carries the lane into place.** Both gestures begin with a press
+/// inside the same head, so a grip press that lets the browser start the head's
+/// own carry loses the pointer partway through the resize.
+#[tracing::instrument(skip_all)]
+pub async fn the_head_grip_resizes_where_the_head_itself_reorders(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const CARRIED: &str = "[data-test='lane-head'].dragging";
+
+    driver.wait_page("page-mix").await?;
+
+    arm(driver, 0).await?;
+    arm(driver, 1).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+
+    let was = head_width(driver).await?;
+
+    let grip = first(driver, HEAD_GRIP).await?;
+
+    grip.drag_by(-60, 0).await?;
+
+    ensure!(
+        driver.find_all(By::Css(CARRIED)).await?.is_empty(),
+        "the press on the resize grip started the lane's carry"
+    );
+
+    let held = head_width(driver).await?;
+
+    ensure!(
+        (held - (was - 68.0)).abs() <= 4.0,
+        "the head did not follow the grip: {was} to {held}"
+    );
+
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the resized head to be kept", async || {
+            Ok((head_width(driver).await? - held).abs() <= 1.0)
+        })
+        .await?;
+
+    first(driver, LANE_HEAD).await?.drag_by(0, 40).await?;
+
+    driver.wait_count(CARRIED, 1).await?;
+
+    ensure!(
+        (head_width(driver).await? - held).abs() <= 1.0,
+        "carrying the lane by its head resized the column of heads"
+    );
+
+    driver.drop_held().await?;
+
+    Ok(())
+}
+
+/// **A head resize that loses the pointer is abandoned rather than kept.** The
+/// width the drag was passing through when the pointer went is not a width
+/// anybody asked for, so the column goes back to the one that was settled.
+#[tracing::instrument(skip_all)]
+pub async fn a_cancelled_head_resize_leaves_the_column_where_it_was(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    arm(driver, 0).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    let was = head_width(driver).await?;
+    let grip = first(driver, HEAD_GRIP).await?;
+
+    grip.drag_by(-60, 0).await?;
+
+    ensure!(
+        (head_width(driver).await? - was).abs() > 8.0,
+        "the head never followed the grip, so there is nothing to cancel"
+    );
+
+    driver.cancel_pointer(&grip).await?;
+
+    driver
+        .wait_until("the head to go back to the width it was", async || {
+            Ok((head_width(driver).await? - was).abs() <= 1.0)
+        })
+        .await?;
+
+    driver.drop_held().await?;
+
+    ensure!(
+        (head_width(driver).await? - was).abs() <= 1.0,
+        "letting go after a cancelled resize kept the width it was abandoned at"
+    );
+
+    Ok(())
+}
+
+/// The grip standing at the right edge of every lane head.
+const HEAD_GRIP: &str = "[data-test='head-grip']";
+
+/// How wide the column of heads is being drawn, which is one custom property
+/// every head inherits rather than the box the grid clamps a head into.
+async fn head_width(driver: &TestDriver) -> Result<f64> {
+    let head = first(driver, LANE_HEAD).await?;
+    let width = driver.computed(&head, "", "--head-width").await?;
+
+    Ok(width.trim().trim_end_matches("px").trim().parse::<f64>()?)
+}
+
+/// The first element a selector matches, where every lane draws one of them and
+/// the test is about the column they all share.
+async fn first(driver: &TestDriver, selector: &str) -> Result<e2e::TestElement> {
+    driver
+        .find_all(By::Css(selector))
+        .await?
+        .into_iter()
+        .next()
+        .with_context(|| format!("no element matched {selector}"))
+}
+
 /// **The reading that says how much is on screen is also where the zoom is set
 /// from.**
 #[tracing::instrument(skip_all)]

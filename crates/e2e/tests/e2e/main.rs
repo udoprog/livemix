@@ -388,6 +388,8 @@ e2e::harness! {
         the_readout_says_bars_and_opens_the_grid,
         a_lane_names_its_channel_in_the_channels_colour(desk),
         a_lane_is_dragged_into_place_by_its_head(desk),
+        the_head_grip_resizes_where_the_head_itself_reorders(desk),
+        a_cancelled_head_resize_leaves_the_column_where_it_was(desk),
         the_zoom_reading_offers_the_usual_spans,
         a_closed_window_leaves_no_callback_behind,
         a_named_button_takes_the_room_the_glyph_beside_it_does_not,

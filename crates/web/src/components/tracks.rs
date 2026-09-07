@@ -1,6 +1,6 @@
 //! Every recording track, as lanes of takes against one ruler.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -345,7 +345,12 @@ pub(crate) struct LanePresses {
 }
 
 impl LanePresses {
-    fn new(link: &html::Scope<Tracks>, track_id: TrackId, ruler: &NodeRef) -> Self {
+    fn new(
+        link: &html::Scope<Tracks>,
+        track_id: TrackId,
+        ruler: &NodeRef,
+        resizing: &Rc<Cell<bool>>,
+    ) -> Self {
         let wheel = {
             let time = Tracks::wheel(link, ruler);
             let pitch = notes::pitch_wheel(link, track_id);
@@ -412,13 +417,23 @@ impl LanePresses {
             }),
             pick_source: link
                 .callback(move |_: MouseEvent| Msg::Pick(Some(Picking::Strip(track_id)))),
-            carry_start: link.callback(move |e: DragEvent| {
-                if let Some(transfer) = e.data_transfer() {
-                    let _ = transfer.set_data("text/plain", "lane");
-                }
+            carry_start: {
+                let resizing = resizing.clone();
 
-                Msg::CarryLane(track_id)
-            }),
+                link.batch_callback(move |e: DragEvent| {
+                    if resizing.get() {
+                        e.prevent_default();
+                        e.stop_propagation();
+                        return None;
+                    }
+
+                    if let Some(transfer) = e.data_transfer() {
+                        let _ = transfer.set_data("text/plain", "lane");
+                    }
+
+                    Some(Msg::CarryLane(track_id))
+                })
+            },
             carry_end: link.callback(|_: DragEvent| Msg::CarryLaneEnd),
             carry_over: link.callback(move |e: DragEvent| {
                 e.prevent_default();
@@ -429,24 +444,41 @@ impl LanePresses {
                 e.prevent_default();
                 Msg::CarryDropLane(track_id)
             }),
-            grab_head: link.callback(move |e: PointerEvent| {
-                e.stop_propagation();
+            grab_head: {
+                let resizing = resizing.clone();
 
-                if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
-                    let _ = target.set_pointer_capture(e.pointer_id());
-                }
+                link.callback(move |e: PointerEvent| {
+                    e.stop_propagation();
+                    resizing.set(true);
 
-                Msg::GrabHead(e.client_x())
-            }),
+                    if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                        let _ = target.set_pointer_capture(e.pointer_id());
+                    }
+
+                    Msg::GrabHead(e.client_x())
+                })
+            },
             drag_head: link.callback(|e: PointerEvent| {
                 e.stop_propagation();
                 Msg::DragHead(e.client_x())
             }),
-            drop_head: link.callback(|e: PointerEvent| {
-                e.stop_propagation();
-                Msg::DropHead
-            }),
-            cancel_head: link.callback(|_: PointerEvent| Msg::DropHead),
+            drop_head: {
+                let resizing = resizing.clone();
+
+                link.callback(move |e: PointerEvent| {
+                    e.stop_propagation();
+                    resizing.set(false);
+                    Msg::DropHead
+                })
+            },
+            cancel_head: {
+                let resizing = resizing.clone();
+
+                link.callback(move |_: PointerEvent| {
+                    resizing.set(false);
+                    Msg::CancelHead
+                })
+            },
             grab_lane: link.callback(move |e: PointerEvent| {
                 e.stop_propagation();
 
@@ -831,6 +863,7 @@ pub(crate) enum Msg {
     GrabHead(i32),
     DragHead(i32),
     DropHead,
+    CancelHead,
     AddDetached,
     Copy,
     Paste,
@@ -1012,6 +1045,12 @@ pub(crate) struct Tracks {
     menu: Option<Aimed<SnippetId>>,
     head_sizing: Option<(i32, u32)>,
     head_drag: Option<u32>,
+    /// **Whether the grip is holding the pointer**, which the head has to be
+    /// able to answer at the moment the browser asks whether it may be carried.
+    /// Reordering a lane is the browser's own drag and it begins on a press
+    /// inside the head the grip stands in, so an answer that waits for the next
+    /// render is an answer that arrives after the carry has already started.
+    resizing_head: Rc<Cell<bool>>,
     sizing: Option<(TrackId, i32, u32)>,
     picking: Option<Picking>,
     anchor: NodeRef,
@@ -1128,6 +1167,7 @@ impl Component for Tracks {
             menu: None,
             head_sizing: None,
             head_drag: None,
+            resizing_head: Rc::new(Cell::new(false)),
             sizing: None,
             peaks: HashMap::new(),
             asking: HashMap::new(),
@@ -1726,6 +1766,10 @@ impl Component for Tracks {
                 next.head_width = Some(width);
                 self.store_tracks(next);
                 true
+            }
+            Msg::CancelHead => {
+                self.head_sizing = None;
+                self.head_drag.take().is_some()
             }
             Msg::GrabLane(track_id, y) => {
                 let height = self.lane_height(track_id);

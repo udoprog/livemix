@@ -327,7 +327,14 @@ impl Tracks {
         self.lane_presses
             .borrow_mut()
             .entry(track_id)
-            .or_insert_with(|| Rc::new(LanePresses::new(ctx.link(), track_id, &self.ruler)))
+            .or_insert_with(|| {
+                Rc::new(LanePresses::new(
+                    ctx.link(),
+                    track_id,
+                    &self.ruler,
+                    &self.resizing_head,
+                ))
+            })
             .clone()
     }
 
