@@ -51,12 +51,15 @@ or live application run still needs explicit authorization.
   Include pitch/voice Hilbert-pair processing: both paths now stay warm on
   every sample to avoid re-entry transients, so an optimization must preserve
   that behavior and cannot simply stop feeding the unselected path.
-- [ ] **Cover a mode swap redirected to a third mode.** _(dispatched: synth-dsp worker)_ Existing pitch/voice
-  tests cover requests during both halves of a swap and returning to the
-  original sound. Add the distinct mid-fall case `TWELVE_TET` toward
-  `FREQUENCY`, then `HERTZ`, and the applicable voice equivalent. Verify the
-  final sound and transition continuity; hand-tracing the shared harmonic
-  engine does not establish either.
+- [ ] **Measure the step a voice swap onto a shifting voice makes.** A plain
+  Chipmunk-to-Giant swap steps about 0.17 in a single sample at 48 kHz, some
+  16 times the settled signal's own slew, roughly 25 ms after the request and
+  mid-block, at every rate tested. It is identical with and without a
+  redirect, so it is not a redirect defect;
+  `voice::a_voice_swap_redirected_to_a_third_voice_costs_nothing` measures it
+  only as a comparison and asserts nothing about it. The pitch equivalent
+  stays within 1.3% of the settled slew, so this is particular to voice.
+  Whether it is audible needs the user.
 - [ ] **Synth MIDI expression:** add bend with an explicit bend range,
   aftertouch, sustain, and optional MIDI-channel filtering. The current synth
   is omni and handles note on/off and CC 120/123.
@@ -73,11 +76,6 @@ or live application run still needs explicit authorization.
   `crates/web/src/components/raw.rs` has no dispatch arm in either `port`
   or `bus` and returns false. Use the existing MIDI-support mutators and
   verify saving and reloading both rows.
-- [ ] **Replace or retire the synth's obsolete phase-bound regression.** _(dispatched: synth-dsp worker)_
-  `synth::a_voice_above_the_sample_rate_stays_bounded` still asserts a loose
-  amplitude bound, but Nyquist rejection now refuses its strike and it measures
-  zero. Decide whether it should assert rejection explicitly or exercise a
-  reachable oscillator case; it no longer tests phase wrapping as described.
 - [ ] **Measure whether saw/square need stronger anti-aliasing.** Triangle
   now uses polyBLAMP. At note 108, the earlier measurements put saw/square
   worst folds at -31.9 dB (44.1k) and -30.2 dB (48k), versus triangle's
