@@ -920,6 +920,8 @@ keyboard-off-detail = Turn it on under Audio in the settings and its keys appear
 keyboard-keys = Two octaves from C{ $octave }. The letters play, Z and X move the octave, and a note sounds for as long as it is held.
 keyboard-lower = Down an octave
 keyboard-raise = Up an octave
+keyboard-channel = Channel
+keyboard-channel-hint = Which of the sixteen MIDI channels the keys send on, from 1 to 16. It comes back the next time you open this window. Nothing on the desk listens to one channel over another yet, so this changes what you see in the traffic window and what a mapping can be told to match, and not what you hear.
 keyboard-velocity = Velocity
 keyboard-velocity-hint = How hard the keys strike, from 1 to 127. A key played with the mouse or a letter strikes at this; playing softly is what a device with weighted keys is for.
 
