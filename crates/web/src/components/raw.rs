@@ -529,7 +529,8 @@ impl Raw {
             | ConfigField::Color
             | ConfigField::TextColor
             | ConfigField::Desktop
-            | ConfigField::Device => {
+            | ConfigField::Device
+            | ConfigField::MidiEnabled => {
                 if let Some(value) = value {
                     self.global.set_port_config(id, key, value);
                 }
@@ -611,7 +612,8 @@ impl Raw {
             ConfigField::Name
             | ConfigField::Color
             | ConfigField::TextColor
-            | ConfigField::Desktop => {
+            | ConfigField::Desktop
+            | ConfigField::MidiEnabled => {
                 if let Some(value) = value {
                     self.global.set_bus_config(id, key, value);
                 }

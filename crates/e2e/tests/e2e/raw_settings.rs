@@ -383,3 +383,132 @@ pub async fn a_strips_stored_settings_are_reached_from_its_menu(
 
     Ok(())
 }
+
+/// Every strip's own MIDI flag, keyed the way both a port and a bus keep it.
+const MIDI_KEY: &str = "midi-enabled";
+
+/// A port strip's menu and a bus strip's, on the desk this test is given.
+const PORT_STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const BUS_STRIP_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
+
+/// The MIDI band a strip draws, which is one of the two things the flag decides.
+const PORT_MIDI_METER: &str = "strip[data-target-type='port'] .meter.midi";
+const BUS_MIDI_METER: &str = "strip[data-target-type='bus'] .meter.midi";
+
+/// What a raw window's `data-window` starts with, per thing it is about. Two
+/// strips are visited here and each has a window of its own.
+const PORT_WINDOW: &str = "raw:port:";
+const BUS_WINDOW: &str = "raw:bus:";
+
+/// One part of the `midi-enabled` row inside the raw window aimed at `window`.
+fn midi_row(window: &str, part: &str) -> String {
+    format!(
+        "//*[@data-window[starts-with(., '{window}')]]\
+         //div[@class='entity-row'][.//*[@data-test='raw-key'][text()='{MIDI_KEY}']]\
+         //*[@data-test='{part}']"
+    )
+}
+
+/// Open one strip's stored row from its own menu.
+async fn open_strip_raw(driver: &TestDriver, menu: &str, window: &str) -> Result<()> {
+    driver.strip_menu(menu, 0, STRIP_RAW).await?;
+    driver
+        .wait_count(By::XPath(&midi_row(window, "raw-value")), 1)
+        .await
+}
+
+/// Shut the raw window aimed at `window`, so the next strip's menu is not
+/// standing under one.
+async fn close_raw(driver: &TestDriver, window: &str) -> Result<()> {
+    let close = format!("[data-window^='{window}'] [data-test='window-close']");
+    driver.find_one_by(&close).await?.click().await?;
+    driver.wait_count(&close, 0).await
+}
+
+/// Put `payload` in one strip's MIDI flag and store it, leaving the window shut.
+async fn store_midi_flag(
+    driver: &TestDriver,
+    menu: &str,
+    window: &str,
+    payload: &str,
+) -> Result<()> {
+    open_strip_raw(driver, menu, window).await?;
+
+    let field = driver
+        .find_one_by_xpath(&midi_row(window, "raw-value"))
+        .await?;
+
+    ensure!(
+        field.value().await? == "0",
+        "the flag starts off, so what reads back proves the write"
+    );
+
+    field.send_keys(&retype(payload)).await?;
+    driver.wait_count(INVALID, 0).await?;
+
+    driver
+        .find_one_by_xpath(&midi_row(window, "raw-save"))
+        .await?
+        .click()
+        .await?;
+
+    close_raw(driver, window).await
+}
+
+/// What one strip's MIDI flag reads as, asked for again from the server.
+async fn read_midi_flag(driver: &TestDriver, menu: &str, window: &str) -> Result<String> {
+    open_strip_raw(driver, menu, window).await?;
+
+    let value = midi_row(window, "raw-value");
+    let mut reading = String::new();
+
+    driver
+        .wait_until("the stored MIDI flag to be listed", async || {
+            reading = driver.find_one_by_xpath(&value).await?.value().await?;
+            Ok(!reading.is_empty())
+        })
+        .await?;
+
+    close_raw(driver, window).await?;
+    Ok(reading)
+}
+
+/// **A strip's MIDI flag is written from its stored row, on a bus exactly as on
+/// a port.** Both keep it under the same key, so a window offering the row on
+/// one and refusing it on the other offers half a setting.
+///
+/// The flag is one half of what a channel is configured to carry — the layout is
+/// the other — so this is not a row that only reads back: `Carries::configured`
+/// takes the pair, and the strip draws a MIDI band it was not drawing before.
+/// That band is what somebody writing the row is actually after, so it is
+/// asserted here rather than assumed.
+///
+/// What was stored is then read back from the server rather than from the page
+/// that wrote it, by throwing the page away and asking again.
+#[tracing::instrument(skip_all)]
+pub async fn the_midi_flag_is_stored_from_a_port_row_and_from_a_bus_row(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.wait_count(PORT_MIDI_METER, 0).await?;
+    driver.wait_count(BUS_MIDI_METER, 0).await?;
+
+    store_midi_flag(driver, PORT_STRIP_MENU, PORT_WINDOW, "1").await?;
+    driver.wait_count(PORT_MIDI_METER, 1).await?;
+
+    store_midi_flag(driver, BUS_STRIP_MENU, BUS_WINDOW, "1").await?;
+    driver.wait_count(BUS_MIDI_METER, 1).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver.wait_count(PORT_MIDI_METER, 1).await?;
+    driver.wait_count(BUS_MIDI_METER, 1).await?;
+
+    ensure!(read_midi_flag(driver, PORT_STRIP_MENU, PORT_WINDOW).await? == "1");
+    ensure!(read_midi_flag(driver, BUS_STRIP_MENU, BUS_WINDOW).await? == "1");
+
+    Ok(())
+}
