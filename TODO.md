@@ -7,29 +7,26 @@ especially real processing-cycle tests for audio/MIDI behavior.
 
 Follow `AGENTS.md` for verification and coordination. Current verification:
 
-- **lead:** verify the keyboard-to-input-meter workflow in the built-in browser
-  against the fresh development instance, as the user most recently requested.
-- **channel_backend:** scheduling fix merged as `1b0514ca`; run its targeted
-  real-daemon regression after the development rebuild releases the build lock.
-- **channel_contract:** browser regression drafting is paused; no source changes.
-- **channel_surface:** run the fresh development instance with an isolated
-  database, port and logs; do not alter the installed application's routes.
+- **lead:** review, merge and run the requested keyboard-to-input-meter e2e test.
+- **channel_backend:** provide real internal processing without platform I/O for
+  the browser regression, reusing production injection, processing and meters.
+- **channel_contract:** implement the Keyboard → Virtual Instrument → ordinary
+  input routing and meter regression in `crates/e2e`.
+- **channel_surface:** review internal-only runtime isolation and fixture risks;
+  keep the isolated development instance available.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
 test targets with `cargo check` and must report that tests were not executed.
 Exception for the current verification: the user explicitly requested a running
-development version on 2026-09-07, most recently choosing manual built-in-browser
-verification over the e2e harness. This does not authorize releases or installation.
+development version on 2026-09-07 and now explicitly requests an e2e regression.
+Its necessary targeted builds and execution are authorized, not releases or
+installation. The live browser check and real-daemon scheduling regression passed
+on `1b0514ca`: both clicked C4 and typed C3 moved the input's MIDI meter, without
+hardware routes.
 
 ## Routing, MIDI and DSP
 
-- [ ] **Finish live Virtual Instrument delivery verification.** On development
-  revision `43a486a5`, Virtual Instrument → Ch 1 (audio None, MIDI enabled)
-  connects in Routing, but C4 clicks and C3 typing leave MIDI level zero and
-  both note readouts empty. The unlinked PipeWire node was suspended; `1b0514ca`
-  requests processing without native links. Rebuild and repeat in the built-in
-  browser before claiming success.
 - [ ] **Virtual Instrument must work with hardware audio disabled.** The current
   harness skips the whole engine, and the Null backend never reconciles channels.
   Run real internal processing and metering without platform I/O; prove Keyboard
