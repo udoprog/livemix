@@ -114,6 +114,18 @@ and `channel-surface` on the same day; both heads were already carried by `main`
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
+- [ ] **A typed number reaches a `NumberField` only when the field is left.**
+  Measured in the browser 2026-09-07 against `midi-range-high`: typing a value
+  and pressing Enter updates the input and commits nothing; clicking another
+  field commits it. Either make Enter commit, or decide deliberately that blur
+  is the only commit and say so.
+
+  **It costs a test its meaning either way.**
+  `midi::a_mapping_is_told_what_to_listen_for` types into
+  `midi-trigger-channel` and then reads the value back off that same input, so
+  it asserts that an input holds what was typed into it and nothing about
+  whether the mapping ever heard. Fix the test to blur first and assert the
+  mapping, whichever way the commit question is settled.
 - [ ] **Say how far the synth's band-limiting actually gets.** The Nyquist item
   covered the fundamental, which is what it was scoped to, and a saw or square
   just *under* the limit is still mostly energy above it. `poly_blep` in
