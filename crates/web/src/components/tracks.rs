@@ -3063,7 +3063,9 @@ impl Tracks {
     }
 
     /// Insertion points describe the resolved target path, not the lane's
-    /// capture preference. A patch gaining audio makes the same buttons useful.
+    /// capture preference, and they grey on what the channel there is set up to
+    /// carry - the same reading the strip beside them is drawn from, rather
+    /// than on what routing is delivering at the moment.
     fn point_has_audio(&self, track_id: TrackId, point: Point) -> bool {
         let target = {
             let tracks = self.global.tracks().borrow();
@@ -3081,13 +3083,13 @@ impl Tracks {
                 .ports()
                 .borrow()
                 .get(&id)
-                .is_some_and(|port| port.carries.audio),
+                .is_some_and(|port| port.capabilities().audio),
             Some(TrackTarget::Bus { id }) => self
                 .global
                 .buses()
                 .borrow()
                 .get(&id)
-                .is_some_and(|bus| bus.carries.audio),
+                .is_some_and(|bus| bus.capabilities().audio),
             None => false,
         }
     }

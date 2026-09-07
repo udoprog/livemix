@@ -423,6 +423,53 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     Ok(())
 }
 
+/// Bring the armed channel's audio layout to `choice` from the mixers window,
+/// and come back to the tracks window standing on its one lane.
+async fn set_kind(driver: &TestDriver, choice: &str, shown: &str) -> Result<()> {
+    driver.press_key(Key::Escape).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.strip_menu(STRIP_MENU, 0, "config").await?;
+    driver.choose("kind", choice).await?;
+    driver.reload().await?;
+    driver.wait_texts("[data-test='kind']", [shown]).await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await
+}
+
+/// **A lane's tap points grey on how its channel is set up, not on what is
+/// reaching it.** One rule everywhere: the same reading the strip beside them
+/// is drawn from. Nothing ever plays into a channel here - no audio thread runs
+/// - so a channel set up for audio has to keep its points usable anyway, and
+/// one set up to carry nothing has to grey them the moment it is set that way,
+/// with no restart to re-publish what is arriving.
+#[tracing::instrument(skip_all)]
+pub async fn a_lanes_tap_points_grey_on_how_its_channel_is_set_up(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    lane_points(driver, [false, false]).await?;
+
+    // What the desk publishes is still the seed this channel was made with -
+    // an audio input - because only the audio thread ever moves it and there is
+    // none. So this greys on the setting alone.
+    set_kind(driver, "none", "None").await?;
+    lane_points(driver, [true, true]).await?;
+
+    // A restart re-seeds that answer from the channel as it now stands, so from
+    // here what is arriving says no audio whatever the channel is set to.
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    lane_points(driver, [true, true]).await?;
+
+    set_kind(driver, "stereo", "Stereo").await?;
+    lane_points(driver, [false, false]).await?;
+    Ok(())
+}
+
 /// **A WAV livemix did not record can be brought onto a lane**, and what comes
 /// back is what the header said rather than what livemix would have written.
 #[tracing::instrument(skip_all)]
