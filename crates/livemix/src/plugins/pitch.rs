@@ -957,4 +957,60 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn low_notes_shift_by_the_requested_hertz_at_high_sample_rates() {
+        for rate in [48_000.0, 96_000.0, 192_000.0] {
+            for hz in [70.0, 110.0] {
+                for harmonics in [false, true] {
+                    let mut plugin = Pitch::default();
+                    plugin.reconfigure(
+                        &settings(&[(param::MODE, param::HERTZ as f32), (param::SHIFT, hz)]),
+                        &Ctx { rate, frames: 0 },
+                    );
+                    let chunk = rate as usize / 20;
+                    let source: Vec<_> = (0..chunk * 16)
+                        .map(|i| {
+                            let phase = i as f32 * core::f32::consts::TAU * hz / rate;
+                            phase.sin() * 0.3
+                                + if harmonics {
+                                    (phase * 2.0).sin() * 0.15
+                                } else {
+                                    0.0
+                                }
+                        })
+                        .collect();
+                    for block in source[..chunk * 12].chunks(chunk) {
+                        run_at(&mut plugin, &mut block.to_vec(), rate);
+                    }
+                    let mut output = source[chunk * 12..].to_vec();
+                    run_at(&mut plugin, &mut output, rate);
+                    assert!(output.iter().all(|sample| sample.is_finite()));
+                    let fundamental = plugin.shift.fundamental(rate).unwrap();
+                    assert!(
+                        (fundamental / hz - 1.0).abs() < 0.02,
+                        "{hz} Hz at {rate} read as {fundamental} Hz"
+                    );
+                    let base = (hz * output.len() as f32 / rate).round() as usize;
+                    let wanted = bin(&output, base * 2);
+                    assert!(
+                        wanted > 0.08,
+                        "{hz} Hz at {rate} did not reach its doubled-frequency bin: {wanted}"
+                    );
+                    for wrong in [base, base * 2 - 1, base * 2 + 1] {
+                        assert!(
+                            wanted > bin(&output, wrong) * 4.0,
+                            "{hz} Hz at {rate} leaked into wrong bin {wrong}"
+                        );
+                    }
+                    if harmonics {
+                        assert!(
+                            bin(&output, base * 4) > bin(&output, base * 3) * 4.0,
+                            "the harmonic must scale with the fundamental, not add the shift"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

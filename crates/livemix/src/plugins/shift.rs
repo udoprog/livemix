@@ -4,7 +4,7 @@
 
 use api::MAX_CHANNELS;
 
-use super::delay_line::memory_for;
+use super::delay_line::{MAX_RATE, memory_for};
 
 /// The window a pitch shifter aims for. Long enough that a voice keeps its
 /// body, short enough that the doubling it makes reads as character rather than
@@ -22,9 +22,9 @@ const WINDOW_GLIDE: f32 = 0.002;
 /// voice has a fundamental anywhere near the eighth of the rate this leaves.
 const DECIMATE: usize = 8;
 
-/// The decimated history the search runs over, which has to hold two of the
-/// longest period it looks for.
-const HISTORY: usize = 256;
+/// Capacity for two 70 Hz periods at the delay line's highest provisioned rate.
+/// The search reads only the rate-sized suffix, preserving its 48 kHz cost.
+const HISTORY: usize = 1024;
 
 /// The slowest and fastest a voice is looked for.
 const MIN_HZ: f32 = 70.0;
@@ -43,12 +43,34 @@ const OCTAVE_MARGIN: f32 = 0.9;
 
 /// The full-rate history the refinement reads, which has to hold the longest
 /// period it looks for and the support it correlates over on top.
-const FULL: usize = 2048;
+const FULL: usize = 4096;
 
 /// How many samples each full-rate correlation runs over. Fixed for every lag,
 /// because a support that shrank with the lag would tilt the parabola drawn
 /// through the answer -- which is the whole point of the refinement.
 const SUPPORT: usize = 512;
+
+/// Keep the existing search span at ordinary rates, and enough periods at the
+/// higher rates the delay lines already support. Capacity is fixed off-thread.
+fn history_len(rate: f32) -> usize {
+    ((rate / MAX_RATE * HISTORY as f32).ceil() as usize).clamp(256, HISTORY)
+}
+
+/// Prefer the first near-best peak, not the rising slope leading up to it.
+/// Both boundary lags still have neighbours; a flat DC correlation has no peak.
+fn shortest_peak(scores: &[f32], min: usize, max: usize) -> Option<usize> {
+    let best = scores[min..=max].iter().copied().fold(f32::MIN, f32::max);
+    if best < 0.5 {
+        return None;
+    }
+    (min..=max).find(|&lag| {
+        let (left, value, right) = (scores[lag - 1], scores[lag], scores[lag + 1]);
+        value >= best * OCTAVE_MARGIN
+            && value >= left
+            && value >= right
+            && (value > left || value > right)
+    })
+}
 
 /// **The period the shifter locks its window to.**
 ///
@@ -121,15 +143,17 @@ impl Pitch {
     /// Run once a block rather than once a sample: a voice does not change pitch
     /// within a buffer, and the search is the expensive part of this plugin.
     fn search(&mut self, rate: f32) {
-        if rate <= 0.0 {
+        if !rate.is_finite() || rate <= 0.0 {
             return;
         }
 
         // Oldest first, so that a lag is a plain offset.
         let mut window = [0.0f32; HISTORY];
+        let len = history_len(rate);
+        let window = &mut window[..len];
 
         for (index, slot) in window.iter_mut().enumerate() {
-            *slot = self.history[(self.write + index) % HISTORY];
+            *slot = self.history[(self.write + HISTORY - len + index) % HISTORY];
         }
 
         let energy: f32 = window.iter().map(|s| s * s).sum();
@@ -144,14 +168,14 @@ impl Pitch {
         // Rounded *up*, so that the slowest pitch the range names is inside it.
         // A lag floored here is shorter than the period at `MIN_HZ`, which put
         // the bottom of the range a few percent sharp of what was playing.
-        let max_lag = ((decimated / MIN_HZ).ceil() as usize).min(HISTORY / 2 - 2);
+        let max_lag = ((decimated / MIN_HZ).ceil() as usize).min(len / 2 - 2);
 
         if min_lag >= max_lag {
             return;
         }
 
         let correlate = |lag: usize| -> f32 {
-            let len = HISTORY - lag;
+            let len = len - lag;
             let mut sum = 0.0;
             let mut here = 0.0;
             let mut there = 0.0;
@@ -170,39 +194,13 @@ impl Pitch {
         };
 
         let mut scores = [0.0f32; HISTORY];
-        let mut best = min_lag;
-        let mut best_score = f32::MIN;
-
-        for lag in min_lag..=max_lag {
-            let score = correlate(lag);
-            scores[lag] = score;
-
-            if score > best_score {
-                best_score = score;
-                best = lag;
-            }
+        for lag in min_lag - 1..=max_lag + 1 {
+            scores[lag] = correlate(lag);
         }
 
-        // Nothing periodic enough to lock to; what is there is kept.
-        if best_score < 0.5 {
-            return;
+        if let Some(best) = shortest_peak(&scores, min_lag, max_lag) {
+            self.refine(best * DECIMATE);
         }
-
-        // **The shortest period that is nearly as good, not the best one.**
-        // Every whole multiple of a period correlates about as well as the
-        // period itself, so which of them wins is decided by noise -- and the
-        // window does not care, since a multiple is still a whole number of
-        // periods. A shift asked for *in hertz* does care: locking an octave
-        // low reads the note an octave low and doubles the ratio it asks for.
-        // So the lowest lag within a margin of the best takes it.
-        for lag in min_lag..best {
-            if scores[lag] >= best_score * OCTAVE_MARGIN {
-                best = lag;
-                break;
-            }
-        }
-
-        self.refine(best * DECIMATE);
     }
 
     /// **Turn a coarse lag into one worth locking a window to.** The decimated
@@ -538,7 +536,10 @@ impl Shift {
 
 #[cfg(test)]
 mod tests {
-    use super::Shift;
+    use super::{
+        DECIMATE, FULL, HISTORY, MAX_HZ, MAX_RATE, MIN_HZ, SUPPORT, Shift, history_len,
+        shortest_peak,
+    };
 
     const RATE: f32 = 48_000.0;
 
@@ -547,28 +548,82 @@ mod tests {
     /// winner used to be whichever noise favoured -- which the window is
     /// indifferent to and a shift asked for in hertz is not. A reading an octave
     /// out here is a shift of twice or half what was asked for.
+    ///
+    /// The top tested note is 880 Hz rather than `MAX_HZ`, because the decimated
+    /// grid does not reach `MAX_HZ` at every rate: the shortest lag the search
+    /// may take is `ceil(rate / DECIMATE / MAX_HZ)`, which at 44.1 kHz is 6 and
+    /// puts the highest note it can read at 919 Hz. The test below pins that
+    /// ceiling so it is a stated limit rather than a surprise.
     #[test]
     fn the_lock_reads_the_note_that_is_playing() {
-        for hz in [70.0f32, 110.0, 220.0, 440.0, 700.0] {
-            let mut shift = Shift::default();
-
-            for index in 0..(RATE as usize / 4) {
-                let at = index as f32 * core::f32::consts::TAU * hz / RATE;
-
-                // Not a bare sine: a tone with harmonics is what makes the
-                // octave error tempting in the first place.
-                shift.feed((at.sin() + (at * 2.0).sin() * 0.5 + (at * 3.0).sin() * 0.3) * 0.3);
+        for rate in [44_100.0, RATE, 96_000.0, MAX_RATE] {
+            for hz in [70.0f32, 110.0, 220.0, 440.0, 700.0, 880.0] {
+                for harmonics in [false, true] {
+                    let mut shift = Shift::default();
+                    for index in 0..(rate as usize / 4) {
+                        let at = index as f32 * core::f32::consts::TAU * hz / rate;
+                        let upper = if harmonics {
+                            (at * 2.0).sin() * 0.5 + (at * 3.0).sin() * 0.3
+                        } else {
+                            0.0
+                        };
+                        shift.feed((at.sin() + upper) * 0.3);
+                    }
+                    shift.search(rate);
+                    let found = shift.fundamental(rate).expect("a tone has a period");
+                    assert!(
+                        (found / hz - 1.0).abs() < 0.02,
+                        "a {hz} Hz tone (harmonics={harmonics}) at {rate} read as {found} Hz"
+                    );
+                }
             }
-
-            shift.search(RATE);
-
-            let found = shift.fundamental(RATE).expect("a tone has a period");
-
-            assert!(
-                (found / hz - 1.0).abs() < 0.02,
-                "a {hz} Hz tone read as {found} Hz"
-            );
         }
+    }
+
+    #[test]
+    fn the_search_span_preserves_ordinary_work_and_covers_the_highest_rate() {
+        assert_eq!(history_len(44_100.0), 256);
+        assert_eq!(history_len(48_000.0), 256);
+        assert_eq!(history_len(96_000.0), 512);
+        assert_eq!(history_len(MAX_RATE), HISTORY);
+        assert_eq!(history_len(MAX_RATE * 2.0), HISTORY);
+        let longest = (MAX_RATE / MIN_HZ).ceil() as usize;
+        assert!(HISTORY / 2 - 2 >= longest.div_ceil(DECIMATE));
+        assert!(FULL > longest + SUPPORT);
+    }
+
+    /// **`MAX_HZ` is the range the search looks over, not the range it can read
+    /// at every rate.** The decimated grid puts lags on whole samples, so the
+    /// top of the range is only reachable where `rate / DECIMATE` divides by a
+    /// whole lag at `MAX_HZ`. It does at 48 kHz and its multiples and does not
+    /// at 44.1 kHz, where a 1 kHz tone has no lag to sit on and reads an octave
+    /// low. Nothing depends on it above 880 Hz today; a shifter that has to
+    /// track a note that high at 44.1 kHz needs a coarser `DECIMATE`.
+    #[test]
+    fn the_grid_reaches_the_top_of_the_range_only_where_the_rate_divides_it() {
+        let top = |rate: f32| {
+            let decimated = rate / DECIMATE as f32;
+            decimated / (decimated / MAX_HZ).ceil()
+        };
+
+        for rate in [48_000.0, 96_000.0, MAX_RATE] {
+            assert_eq!(top(rate), MAX_HZ, "{rate} should reach the top note");
+        }
+
+        assert!(top(44_100.0) < MAX_HZ);
+        assert!(top(44_100.0) > 880.0, "the tested top note stays reachable");
+    }
+
+    #[test]
+    fn the_shortest_near_best_peak_includes_boundaries_and_plateaus() {
+        assert_eq!(shortest_peak(&[0.8, 0.95, 0.94, 0.8], 1, 2), Some(1));
+        assert_eq!(shortest_peak(&[0.8, 0.94, 0.95, 0.8], 1, 2), Some(2));
+        assert_eq!(shortest_peak(&[0.8, 0.95, 0.95, 0.8], 1, 2), Some(1));
+        assert_eq!(shortest_peak(&[0.8, 0.95, 0.8, 1.0, 0.8], 1, 3), Some(1));
+        assert_eq!(shortest_peak(&[1.0, 0.95, 0.94, 0.8], 1, 2), None);
+        assert_eq!(shortest_peak(&[0.8, 0.94, 0.95, 1.0], 1, 2), None);
+        assert_eq!(shortest_peak(&[1.0; 4], 1, 2), None);
+        assert_eq!(shortest_peak(&[0.1, 0.2, 0.1, 0.0], 1, 2), None);
     }
 
     /// Silence has no note in it, and nothing is what that reads as.
