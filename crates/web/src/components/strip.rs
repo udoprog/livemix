@@ -1984,11 +1984,11 @@ impl Component for Strip {
             MenuRow::new(
                 "watch-midi",
                 WindowKind::MidiMonitor(None).icon(),
+                self.l10n.text("strip-watch-midi"),
                 self.l10n.text(match watched {
                     true => "strip-watch-midi-off",
                     false => "strip-watch-midi-on",
                 }),
-                self.l10n.text("strip-watch-midi-name"),
                 presses.watch.clone(),
             )
             .active(watched)

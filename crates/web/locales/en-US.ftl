@@ -560,9 +560,9 @@ tracks-notes-gesture-pan = Hold Alt and Shift and scroll to move the range up or
 tracks-undo = Take back the last edit
 tracks-redo = Do the last edit again
 
-strip-watch-midi-on = Watch this channel in the MIDI monitor
-strip-watch-midi-off = Stop watching this channel in the MIDI monitor
-strip-watch-midi-name = Watch MIDI
+strip-watch-midi = Watch what this channel sends in the Traffic window
+strip-watch-midi-on = Watch in Traffic
+strip-watch-midi-off = Stop watching
 
 strip-rules = Show the rules behind this channel's links
 strip-rules-name = Rules
@@ -1780,8 +1780,9 @@ routing-line-config = Settings
 # catches it, which may be written on any number of ports.
 routing-line-rules = Rules on this port
 routing-line-rules-device = Rules on device
-routing-watch-midi-on = Watch this device in the MIDI monitor
-routing-watch-midi-off = Stop watching this device in the MIDI monitor
+routing-watch-midi = Watch what this device sends in the Traffic window
+routing-watch-midi-on = Watch in Traffic
+routing-watch-midi-off = Stop watching
 routing-line-inspect = Inspect device
 routing-line-remove = Remove
 # Asked before a line is unmade, which cannot be pressed again to undo.

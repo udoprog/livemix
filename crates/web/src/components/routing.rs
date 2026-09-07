@@ -2952,6 +2952,7 @@ impl Routing {
                     if let Some((onclick, watched)) = watch {
                         <MenuItem
                             test="routing-watch-midi"
+                            title={self.l10n.text("routing-watch-midi")}
                             pressed={watched}
                             {onclick}
                         >
