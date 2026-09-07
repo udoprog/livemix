@@ -743,6 +743,26 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Force one inline CSS property on an element**, the same lever a
+    /// hand-typed `style=""` pulls — for a size no real window is narrow
+    /// enough to produce on its own, such as a popover's own row.
+    pub async fn set_style(
+        &self,
+        element: &TestElement,
+        property: &str,
+        value: &str,
+    ) -> Result<()> {
+        tracing::trace!(property, value, "Setting an inline style property");
+
+        let script = format!("arguments[0].style.setProperty({property:?}, {value:?});");
+
+        self.inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
     /// Turn the wheel over an element.
     /// **Turn the wheel and report whether anything consumed it.**
     pub async fn wheel_consumed(&self, element: &TestElement, delta: f64) -> Result<bool> {

@@ -4435,6 +4435,101 @@ pub async fn the_menus_common_presses_are_a_bar_of_glyphs(
     Ok(())
 }
 
+/// **The glyph bar's presses share its width evenly, and wrap onto a second
+/// row rather than being squeezed past a pressable size.** At the header's own
+/// width the four stand in one row, each the same size as its neighbours; a
+/// window too narrow for that keeps every glyph at its floor and sends the
+/// rest below instead of thinning them out.
+#[tracing::instrument(skip_all)]
+pub async fn the_glyph_bars_presses_share_width_and_wrap_when_narrow(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PRESSES: [&str; 4] = ["config", "strip-shown", "strip-remove", "raw"];
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.context_press_nth(PORT_TOOLS, 0).await?;
+    driver.wait_count("menu [data-test='config']", 1).await?;
+
+    let mut rects = Vec::new();
+
+    for test in PRESSES {
+        rects.push(
+            driver
+                .find_one_by(&format!("menu [data-test='{test}']"))
+                .await?
+                .rect()
+                .await?,
+        );
+    }
+
+    let widths = rects.iter().map(|rect| rect.width).collect::<Vec<_>>();
+
+    ensure!(
+        widths.iter().all(|&width| (width - widths[0]).abs() < 1.0),
+        "the glyph bar's presses should share its width evenly, got {widths:?}"
+    );
+
+    ensure!(
+        rects.iter().all(|rect| (rect.y - rects[0].y).abs() < 1.0),
+        "four presses fit one row at the header's own width, got {rects:?}"
+    );
+
+    driver.close_menu().await?;
+    driver.set_window_size(220, 700).await?;
+
+    driver.context_press_nth(PORT_TOOLS, 0).await?;
+    driver.wait_count("menu [data-test='config']", 1).await?;
+
+    driver.snapshot("strip-menu-glyph-bar-narrow").await?;
+
+    // No window this suite's driver will actually grant is narrow enough on
+    // its own to squeeze the header below the bar's own minimum content
+    // width, so the bar is pinned directly to a width nothing on a real
+    // desktop would leave it - a docked panel, or a menu opened near an edge.
+    let bar = driver.find_one_by("menu-group.segmented").await?;
+    driver.set_style(&bar, "max-width", "80px").await?;
+
+    driver.snapshot("strip-menu-glyph-bar-wrapped").await?;
+
+    let mut narrow = Vec::new();
+
+    for test in PRESSES {
+        narrow.push(
+            driver
+                .find_one_by(&format!("menu [data-test='{test}']"))
+                .await?
+                .rect()
+                .await?,
+        );
+    }
+
+    let narrowest = narrow
+        .iter()
+        .map(|rect| rect.width)
+        .fold(f64::INFINITY, f64::min);
+
+    ensure!(
+        narrowest >= 34.0,
+        "a press should keep its minimum size rather than being squeezed \
+         thinner, got {narrow:?}"
+    );
+
+    ensure!(
+        narrow.iter().any(|rect| (rect.y - narrow[0].y).abs() > 1.0),
+        "a bar too narrow for every press should wrap onto a second row \
+         instead of squeezing them, got {narrow:?}"
+    );
+
+    Ok(())
+}
+
 /// **A DCA nothing rides greys its fader and draws no band, and still reads out
 /// the level it is set to.**
 ///

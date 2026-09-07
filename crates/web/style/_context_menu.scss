@@ -90,6 +90,17 @@ menu-group.columns {
     gap: $padding;
 }
 
+menu-group.segmented {
+    flex-wrap: wrap;
+
+    > menu-item {
+        flex: 1 1 0;
+        justify-content: center;
+
+        @include control-min-width;
+    }
+}
+
 menu-item.menu-offer {
     display: grid;
     grid-template-columns: subgrid;
