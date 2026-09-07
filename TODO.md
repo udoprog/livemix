@@ -37,8 +37,17 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 
   - `an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee`
     came in with `8f47ad2c` *Share the expander gate knee with its optimized
-    boundary*. It compares two ways of reaching the same gain as raw bits and
-    they differ by one ULP - 1023520020 against 1023520021.
+    boundary*. Narrowed: of the six levels it sweeps, only **-29.99 dB** fails,
+    and the published sample is exactly one ULP low - 1023520020 against the
+    1023520021 of its own input. -24 dB, the other level above the -30 dB
+    threshold, is bit-exact. So a gate is not fully open just above its
+    threshold, and only just above it. Note -29.99 sits *inside* the unity
+    region, since `FAST_PATH_GUARD_DB` is 0.001 dB and the safe edge is
+    -29.999 dB, so the bypass ought to have left the sample untouched - the
+    remaining question is why the unity path does not. Measure where the ULP
+    enters rather than reasoning it out; the neighbouring
+    `expander_identity_boundary_tracks_the_effective_knee_with_its_guard`
+    already pins `PreparedCurve::gain` itself as bit-exact, so it is not there.
   - `an_oversized_playback_record_does_not_block_later_notes` came in with
     `2194668f` *Retain MIDI release debt across bounded delivery buffers*.
   - Both swap tests came in with `8c55ea12` *Honor the latest pitch and voice
@@ -110,11 +119,6 @@ and `channel-surface` on the same day; both heads were already carried by `main`
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
-- [ ] **Name a second MIDI bridge in the device list.** A running daemon
-  published `bluez_midi.server` beside `Midi-Bridge`, both `Midi/Bridge`.
-  `web::components::midi_devices::offers` handles it correctly as one device, but
-  the prose and the fixtures assumed a single bridge node, so check the list, the
-  written rule and `probe.rs` against two of them.
 
 ## UI fixes and investigations
 
