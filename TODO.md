@@ -109,6 +109,19 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
+- [ ] **Keep piano-roll note labels legible at useful zoom levels.**
+  User-reported: the note names on the keys become unreadable when the keys
+  are narrow, and their colors are too muted. Hide labels when zooming out
+  leaves insufficient room rather than clipping or crowding them, and restore
+  them when they fit. Improve label contrast in both themes, consistent with
+  the shared piano-key color treatment below. Verify the visibility threshold
+  while zooming and resizing the editor.
+- [ ] **Align piano-roll row shading with the keyboard's black keys.**
+  User-reported: the darker pitch rows appear to correspond to white keys
+  rather than black keys, as though the shading is inverted. Check the pitch
+  mapping and row alignment before changing colors. Dark-key rows should align
+  with the matching black keys across octaves, zoom levels, and vertical pans;
+  cover this correspondence with a regression test.
 - [ ] **Brighten the virtual piano keys and share colors with the piano roll.**
   User-reported: the virtual keyboard's keys look unnecessarily muted. Increase
   their brightness and use the same key colors in the virtual piano view and
