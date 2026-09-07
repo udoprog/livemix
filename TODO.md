@@ -5,13 +5,26 @@ settled design decisions are in `AGENTS.md`; completed work is in Git history.
 Prune an item when it lands or is rejected. Add tests with implementation,
 especially real processing-cycle tests for audio/MIDI behavior.
 
-Follow `AGENTS.md` for verification and coordination. Builds and tests remain
-user-run by default. An agent may `cargo fmt` what it touched, `cargo check` the
-affected test targets, and run the single named test it added; it must say so
-and must not run a full sweep, e2e, a release or an installation without being
-asked. The 2026-09-07 exception for a running development version and a
-keyboard e2e regression is spent: both targeted keyboard e2e tests and the live
-browser check passed, and their details are in Git history and `AGENTS.md`.
+Follow `AGENTS.md` for verification and coordination. An agent may `cargo fmt`
+what it touched, `cargo check` the affected test targets, and run the single
+named tests it added; it must say so.
+
+**An agent may also run its own filtered e2e tests and let the harness build the
+frontend it needs.** Granted by the user 2026-09-07: `crates/e2e/src/dist.rs`
+runs `trunk build --dist target/e2e-dist` on its own unless `E2E_DIST` is set,
+and that build is part of running the test rather than something to ask for.
+Leave `E2E_DIST` unset when the point is to test your own frontend changes -
+setting it serves a dist somebody else built, which is how a passing browser
+test can cover none of your work. **Three concurrent trunk builds is the memory
+contention that segfaults `wasm-opt`**, so run e2e once at a settled point
+rather than after every edit, and re-run rather than concluding a defect from a
+crash in the build itself.
+
+Still not an agent's to start without being asked: a full workspace sweep, an
+unfiltered `cargo test -p e2e`, a release build, or an installation. The
+2026-09-07 exception for a running development version and a keyboard e2e
+regression is spent: both targeted keyboard e2e tests and the live browser check
+passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority
 
