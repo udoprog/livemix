@@ -876,6 +876,73 @@ answered by not reading the file at all.
 `db::Key` places `Track` then `Snippet` after `Port`/`Bus`; that is the schema's
 order and a `Snippet` above `Track` fails the foreign key.
 
+### Auditioning a pitch from the piano roll
+
+Pressing a key on the piano roll's keyboard sounds that pitch through the lane's
+own playback destination for as long as it is held, so what a note is about to
+be can be heard without playing the take back (`api::AuditionNoteRequest`,
+`SharedState::audition_note`, `Playbacks::audition`). It is sound only; note
+entry is a separate path and is unaffected. `web`'s `release_audition` covers a
+press that ends without a key-up — the pane closing, the pane being opened on
+another lane, the lane going away — which otherwise left `key_note` set and the
+keyboard refusing the next press.
+
+**The destination is resolved on the server and is never carried from a
+client.** The request names the lane, the pitch and the velocity and nothing
+else; `Playbacks::audition` reads where that lane plays back at the moment of
+the strike and stores it on the `Audition` entry, and the release follows the
+stored destination rather than resolving it again. A destination sent over the
+wire would already be a cycle old by the time the release followed it, and a
+release delivered where the strike never landed leaves the note down. The owner
+is server-side for the same reason: entries are keyed on `(owner, lane)` where
+`owner` is the connection the request arrived on, so two browsers on one lane
+hold their own pitches and neither one's release closes the other's. A client
+has nothing useful to say about either value.
+
+**A held pitch does not follow its lane.** `Playbacks::want` compares each
+audition against the lane it was struck on; a lane repointed, switched to
+carrying audio, or deleted ends the audition and hands what is still sounding to
+`owed`. Nothing is restruck at the new destination — the key that is down was
+pressed on a particular feed, not on whatever the feed becomes next.
+
+**`Playbacks::owed` is the release path for two different senders.** It began as
+the lanes': note-offs a lane owes a destination it has stopped feeding, since
+`Playback::poll_events` runs only while the lane is still in the set and still
+carries notes, so deleting it or pointing it elsewhere takes the release path
+away with the notes still down. Auditions use the same list for the same reason,
+because a dropped audition entry has no later pass of its own — `Playbacks::want`
+pushes when the lane moved, `Playbacks::release_auditions` when the connection
+went. `play_events` drains what is owed to a destination ahead of anything new
+and retains what the destination could not admit this cycle, so an undeliverable
+release is a debt rather than a lost note-off, and a browser whose lane was also
+repointed still has its pitch closed where the strike actually landed.
+
+**A lost connection is queued for the audio pass rather than answered on the
+control side.** A browser closed, reloaded or dropped by the network never sends
+its release, and the lane-side releases above do not cover it. What is still
+sounding is known only to the pass, so `remove_client` queues
+`Auditioned::Gone` and wakes the loop — the same path a press takes, needing no
+second mechanism — and `deliver_auditions` turns it into `release_auditions`.
+Presses the pass has not played yet go with the connection instead of being
+played and then released. That sweep also bounds the queue: it removes the
+owner's previous entries, and the index is a slab key that is handed out again,
+so an undrained queue holds at most one `Gone` per connection that has ever been
+open. This is why `Gone` is exempt from the `AUDITIONS` cap that a press is held
+to — a press dropped for want of room is one nothing would have heard, but a
+dropped release is the stuck note the mechanism exists to prevent. Regressions:
+`a_lost_client_releases_the_pitch_it_was_holding` and
+`a_lost_client_leaves_another_browsers_pitch_where_it_was`, which drop the
+connection rather than asking for a release.
+
+**`deliver_auditions` runs before the cycles, where `deliver_controllers` runs
+after them.** The distinction is what each one acts on: `deliver_controllers`
+interprets what a cycle heard, while an audition has to be in place before the
+next cycle plays. Behind `run_stream` a press would wait out the quantum it
+arrived in. `ClientEvent::AuditionReady` exists to wake that loop, so a press is
+heard as the key goes down rather than when the graph next has something else to
+do. Both backends order it this way (`audio/platform/pipewire/mod.rs`,
+`audio/platform/null.rs`).
+
 ### The realtime rule
 
 At every tap point, in signal order:
