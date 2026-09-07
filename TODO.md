@@ -134,10 +134,10 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   *lane* menu and opens the whole track - `Msg::EditNotes(track_id)` and
   `edit_notes` in `tracks/editor.rs` are keyed by track throughout, and
   `Editing` holds a `track` and nothing narrower. The take menu already exists
-  (`take_menu` in `takes.rs`) and is where the row goes. Decide what the editor
-  shows when it is opened on a take - that take alone, or the track with that
-  take brought into view and the others dimmed - and say which in the help text,
-  because "edit notes" now means two things.
+  (`take_menu` in `takes.rs`) and is where the row goes. **Opened on a take
+  the pane shows that take alone** - user-decided 2026-09-07, over showing the
+  whole track scrolled to it. "Edit notes" now means two things depending on
+  where it is pressed, so say which in the help text on each.
 - [ ] **Make the roll's gestures direct, and drop the tutorial from the menu.** *Dispatched 2026-09-07 to the `roll-editing` worker.*
   User-reported 2026-09-07: the lane menu carries an "INSANE amount of text"
   under Edit notes. That is `NOTE_GESTURES` in `tracks.rs`, six lines rendered
@@ -161,35 +161,33 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   rather than bolting a picker onto a pane with nowhere to put it. The transport
   bar above the list is the model to follow - `transport.rs` draws the existing
   tool picker - and the pane's bar answers for the pane, not for the list.
-- [ ] **Double-clicking a velocity resets it to 100.** *Dispatched 2026-09-07 to
+- [ ] **Double-clicking a velocity resets it to the default.** *Dispatched 2026-09-07 to
   the `roll-editing` worker.* User-reported 2026-09-07. A double-click on a
   note's stem in the velocity lane puts it back to the default rather than
   needing it dragged there.
 
-  **Two defaults disagree and this picks one.** The roll draws a new note at
-  `DRAWN_VELOCITY` in `notes.rs`, which is `MAX_VELOCITY / 2 + 1` - 64, not 100
-  - while the Keyboard window plays at `VELOCITY`, which is 100. The user has
-  named 100 as the default a reset returns to. Say whether a *drawn* note should
-  now start at 100 as well, rather than leaving the roll with one default for
-  drawing and another for resetting; ask before changing the drawing default,
-  since only the reset was asked for.
+  **It resets to the roll's own default, which is 64.** Clarified by the user
+  2026-09-07: a reset returns the note to the default, whatever that is, and
+  here it is `DRAWN_VELOCITY` in `notes.rs` - `MAX_VELOCITY / 2 + 1`. The 100 in
+  the original report is the Keyboard window's `VELOCITY`, a different setting
+  for a different surface. **Do not change what a drawn note starts at**:
+  drawing still copies the take's last note and falls back to
+  `DRAWN_VELOCITY`.
 - [ ] **The roll gets a hand tool and a paint tool.** *Dispatched 2026-09-07 to the `roll-editing` worker.* User-reported 2026-09-07:
   the hand does what the roll does today - drag, resize, pick - and the paint
   tool paints notes.
 
-  Both words are already taken one level up. `Tool` in `tracks.rs` is
-  `Hand`/`Cut`/`Paint` and the transport bar already offers all three, but they
-  act on *takes*: `tracks-tool-paint-hint` is "Drag out an empty take to play
-  notes into", and `press_paint` makes a take. In the roll the same two words
-  have to mean notes. Decide whether that is one tool meaning "make the thing
-  this surface is made of" - a take in the list, a note in the roll - or two
-  separate pickers, and name them so a person can tell which surface they are
-  about.
+  **The roll gets its own picker** - user-decided 2026-09-07, over one picker
+  whose meaning follows the surface. The list keeps its `Hand`/`Cut`/`Paint`,
+  which act on takes (`tracks-tool-paint-hint` is "Drag out an empty take to
+  play notes into", and `press_paint` makes a take); the roll's toolbar carries
+  its own hand and paint, acting on notes. Name the roll's two so a person can
+  tell at a glance which surface they are about - two pickers on screen is the
+  cost that was accepted.
 
-  **`self.tool` is one field on one component**, and the editor pane is part of
-  the same tree, so a tool chosen for the roll changes what the list does unless
-  the pane is given its own. That is the decision to make first; everything else
-  follows from it.
+  **`self.tool` is one field on one component** and the editor pane is part of
+  the same tree, so the pane needs a tool of its own rather than reading that
+  one.
 
   Note `draw_note` currently refuses unless the tool is `Hand`, so drawing a
   note is a hand gesture today. Under a paint tool that inverts, and the
