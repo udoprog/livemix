@@ -14,7 +14,7 @@ use crate::mixer::{
 };
 use crate::plugins::Inserts;
 use crate::shared::{
-    AtomicState, AtomicTrack, Bus, BusInput, ClientEvent, Port, PortOutput, SharedState,
+    AtomicState, AtomicTrack, Auditioned, Bus, BusInput, ClientEvent, Port, PortOutput, SharedState,
 };
 
 /// One pass over what the client has said, with every answer that is the same
@@ -649,8 +649,16 @@ pub(crate) fn deliver_auditions(mixer: &mut Processor, shared: &SharedState<'_>)
 
     shared.take_auditions(&mut queued);
 
-    for (track, note, velocity) in queued {
-        mixer.playbacks.audition(track, note, velocity);
+    for auditioned in queued {
+        match auditioned {
+            Auditioned::Note {
+                owner,
+                track,
+                note,
+                velocity,
+            } => mixer.playbacks.audition(owner, track, note, velocity),
+            Auditioned::Gone { owner } => mixer.playbacks.release_auditions(owner),
+        }
     }
 }
 
@@ -1986,6 +1994,12 @@ mod tests {
         assert!(update.count > 0, "the rig's transport times every cycle");
         assert!(update.min <= update.max);
     }
+
+    /// The connection a press comes from, where a test is not about whose
+    /// press it is. A held pitch belongs to the browser that made it, and every
+    /// test here but the two about a browser going has one browser in it.
+    const HAND: usize = 0;
+
     /// **A pitch pressed in the piano roll is heard where its lane plays
     /// back**, and released when the key is let go.
     ///
@@ -2005,7 +2019,7 @@ mod tests {
         let _feed = rig.play_events(Target::Output(1), api::Insertion::PostFader);
         let track = api::TrackId::new(1);
 
-        rig.mixer.playbacks.audition(track, 60, 100);
+        rig.mixer.playbacks.audition(HAND, track, 60, 100);
         rig.cycle().expect("cycle");
 
         assert_eq!(
@@ -2019,7 +2033,7 @@ mod tests {
             "the pitch was heard somewhere the lane does not play back"
         );
 
-        rig.mixer.playbacks.audition(track, 60, 0);
+        rig.mixer.playbacks.audition(HAND, track, 60, 0);
         rig.cycle().expect("cycle");
 
         assert_eq!(
@@ -2052,7 +2066,9 @@ mod tests {
 
         let _feed = rig.play_events(Target::Output(0), api::Insertion::PostFader);
 
-        rig.mixer.playbacks.audition(api::TrackId::new(1), 60, 0);
+        rig.mixer
+            .playbacks
+            .audition(HAND, api::TrackId::new(1), 60, 0);
         rig.cycle().expect("cycle");
 
         assert!(
@@ -2060,7 +2076,9 @@ mod tests {
             "a release nothing was holding was sent anyway"
         );
 
-        rig.mixer.playbacks.audition(api::TrackId::new(9), 60, 100);
+        rig.mixer
+            .playbacks
+            .audition(HAND, api::TrackId::new(9), 60, 100);
         rig.cycle().expect("cycle");
 
         assert!(
@@ -2072,7 +2090,9 @@ mod tests {
         // message endpoint anywhere on its way.
         let _audio = rig.play(Target::Output(1), api::Insertion::PostFader);
 
-        rig.mixer.playbacks.audition(api::TrackId::new(2), 60, 100);
+        rig.mixer
+            .playbacks
+            .audition(HAND, api::TrackId::new(2), 60, 100);
         rig.cycle().expect("cycle");
 
         assert!(
@@ -2098,7 +2118,7 @@ mod tests {
         let _feed = rig.play_events(Target::Output(0), api::Insertion::PostFader);
         let track = api::TrackId::new(1);
 
-        rig.mixer.playbacks.audition(track, 64, 100);
+        rig.mixer.playbacks.audition(HAND, track, 64, 100);
         rig.cycle().expect("cycle");
 
         assert_eq!(rig.published_midi(0), [(0, vec![0x90, 64, 100])]);
@@ -2127,7 +2147,9 @@ mod tests {
 
         let _feed = rig.play_events(Target::Output(0), api::Insertion::PostFader);
 
-        rig.mixer.playbacks.audition(api::TrackId::new(1), 67, 100);
+        rig.mixer
+            .playbacks
+            .audition(HAND, api::TrackId::new(1), 67, 100);
         rig.cycle().expect("cycle");
 
         assert_eq!(rig.published_midi(0), [(0, vec![0x90, 67, 100])]);
@@ -2162,7 +2184,7 @@ mod tests {
 
         let _feed = rig.play_events_as(track, Target::Output(0), api::Insertion::PostFader);
 
-        state.audition_note(track, 62, 100);
+        state.audition_note(HAND, track, 62, 100);
         super::deliver_auditions(&mut rig.mixer, &state);
         rig.cycle().expect("cycle");
 
@@ -2172,7 +2194,7 @@ mod tests {
             "a press on the desk never reached a cycle"
         );
 
-        state.audition_note(track, 62, 0);
+        state.audition_note(HAND, track, 62, 0);
         super::deliver_auditions(&mut rig.mixer, &state);
         rig.cycle().expect("cycle");
 
@@ -2180,11 +2202,131 @@ mod tests {
 
         // A lane nothing knows about is refused before it is ever queued, so a
         // browser holding a stale identifier cannot open a note here.
-        state.audition_note(api::TrackId::random(), 62, 100);
+        state.audition_note(HAND, api::TrackId::random(), 62, 100);
         super::deliver_auditions(&mut rig.mixer, &state);
         rig.cycle().expect("cycle");
 
         assert!(rig.published_midi(0).is_empty());
+    }
+
+    /// **A browser that goes while a key is down leaves nothing sounding.**
+    ///
+    /// This is the half a press cannot send for itself. Closing the tab,
+    /// reloading it or losing the network takes the release with it, and the
+    /// desk-side releases answer the *lane* moving rather than the client
+    /// going - so the pitch stayed down until the arrangement next changed,
+    /// which on a desk left alone is never.
+    ///
+    /// The connection is dropped rather than any release being asked for, so
+    /// what is asserted is the path a lost browser actually takes.
+    #[test]
+    fn a_lost_client_releases_the_pitch_it_was_holding() {
+        use crate::mixer::testing::Target;
+
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let track = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane with nothing tapped");
+
+        let mut rig = Rig::builder().duration(64).midi_output().build();
+
+        let _feed = rig.play_events_as(track, Target::Output(0), api::Insertion::PostFader);
+
+        let client = shared.notify_client();
+
+        state.audition_note(client.index(), track, 62, 100);
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.published_midi(0),
+            [(0, vec![0x90, 62, 100])],
+            "a press never reached the cycle to be left sounding"
+        );
+
+        drop(client);
+
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.published_midi(0),
+            [(0, vec![0x80, 62, 0])],
+            "a browser that went while a key was down left the pitch sounding"
+        );
+
+        rig.cycle().expect("cycle");
+
+        assert!(
+            rig.published_midi(0).is_empty(),
+            "the released press went on saying something"
+        );
+    }
+
+    /// **One browser going releases its own pitches and nobody else's.** Two
+    /// browsers open on one lane are two hands on one keyboard: they are told
+    /// apart by the connection they arrived on and by nothing else, and a lane
+    /// is not enough to tell them apart by.
+    ///
+    /// A press that no cycle has played yet goes with its browser rather than
+    /// being played and then released - a strike nothing has heard has nothing
+    /// to let go of - which is the second half here.
+    #[test]
+    fn a_lost_client_leaves_another_browsers_pitch_where_it_was() {
+        use crate::mixer::testing::Target;
+
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let track = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane with nothing tapped");
+
+        let mut rig = Rig::builder().duration(64).midi_output().build();
+
+        let _feed = rig.play_events_as(track, Target::Output(0), api::Insertion::PostFader);
+
+        let one = shared.notify_client();
+        let two = shared.notify_client();
+
+        state.audition_note(one.index(), track, 62, 100);
+        state.audition_note(two.index(), track, 67, 100);
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.published_midi(0),
+            [(0, vec![0x90, 62, 100]), (0, vec![0x90, 67, 100])],
+            "two browsers on one lane did not both sound"
+        );
+
+        // Struck and lost inside one pass: this one is dropped rather than
+        // played and released.
+        state.audition_note(one.index(), track, 64, 100);
+        drop(one);
+
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.published_midi(0),
+            [(0, vec![0x80, 62, 0])],
+            "one browser going released the wrong pitches"
+        );
+
+        state.audition_note(two.index(), track, 67, 0);
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        assert_eq!(
+            rig.published_midi(0),
+            [(0, vec![0x80, 67, 0])],
+            "the browser that stayed could no longer release its own pitch"
+        );
     }
 
     /// **A message the transport delivered reaches the traffic window**, over

@@ -14,5 +14,6 @@ pub(crate) use self::sessions::Session;
 #[cfg(test)]
 pub(crate) use self::tracks::Undo;
 pub(crate) use self::tracks::{
-    AtomicTrack, History, Part, Placement, Recording, Snippet, Track, TrackState, arrangement_of,
+    AtomicTrack, Auditioned, History, Part, Placement, Recording, Snippet, Track, TrackState,
+    arrangement_of,
 };

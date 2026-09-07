@@ -2222,7 +2222,12 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.audition_note(request.track_id, request.note, request.velocity);
+                shared.audition_note(
+                    self.client.index(),
+                    request.track_id,
+                    request.note,
+                    request.velocity,
+                );
                 outgoing.write(api::Empty);
             }
             api::Request::SetMidiLearn => {

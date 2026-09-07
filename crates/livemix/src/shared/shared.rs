@@ -1261,9 +1261,10 @@ pub(super) struct Inner {
     monitor: Mutex<super::Monitor>,
     virtual_inject: Mutex<super::virtual_instrument::Inject>,
     /// Pitches pressed in the piano roll, waiting for the audio pass to play
-    /// them where their lane plays back: a lane, a pitch and a velocity, in the
-    /// order the hand played them. See [`SharedState::audition_note`].
-    auditions: Mutex<Vec<(TrackId, u8, u8)>>,
+    /// them where their lane plays back, in the order the hand played them.
+    /// Each carries the connection that asked. See
+    /// [`SharedState::audition_note`] and [`Auditioned`].
+    auditions: Mutex<Vec<Auditioned>>,
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
     analyzer_views: Mutex<HashMap<(usize, u32), AnalyzerView>>,
     config_seq: Mutex<HashMap<(usize, api::ConfigScope, ConfigKey), u64>>,
@@ -1295,6 +1296,27 @@ impl Inner {
     #[inline]
     pub(super) fn remove_client(&self, index: usize) {
         self.clients.lock().remove(index);
+
+        // **A connection that goes while a key is down owes the release.** It
+        // cannot send one for itself - it is gone - and what is still sounding
+        // is known only to the audio pass, so the loss is queued for the pass
+        // to answer rather than the note-offs being worked out here.
+        //
+        // Presses of its own that no pass has played yet go with it rather than
+        // being played and released: a strike nothing has heard has nothing to
+        // let go of. That sweep is also what bounds this. It takes the previous
+        // loss at the same index with it, and the index is a slab key that is
+        // handed out again, so a queue nobody is draining holds at most one of
+        // these per connection that has ever been open at once - which is why
+        // this is not held to [`AUDITIONS`] the way a press is. A release
+        // dropped for want of room is the stuck note it exists to prevent.
+        {
+            let mut queued = self.auditions.lock();
+            queued.retain(|auditioned| auditioned.owner() != index);
+            queued.push(Auditioned::Gone { owner: index });
+        }
+
+        self.notify(ChannelId::NONE, ClientEvent::AuditionReady);
 
         self.config_seq
             .lock()

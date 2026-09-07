@@ -260,6 +260,11 @@ pub(crate) struct Playbacks {
 /// here, which is what makes a release that the destination could not take this
 /// cycle a debt rather than a stuck note.
 struct Audition {
+    /// **The connection holding it.** A press belongs to the browser that made
+    /// it rather than to the lane it was made on: two browsers open on the same
+    /// lane hold their own pitches, and one of them going releases its own and
+    /// leaves the other's sounding.
+    owner: usize,
     track: TrackId,
     /// Where the strike went. Held rather than looked up again, because a
     /// release belongs to the destination that was told about the strike and
@@ -435,7 +440,7 @@ impl Playbacks {
     /// strike. Only a strike opens an audition -- a release with nothing
     /// holding it is a release of nothing -- and only a lane whose destination
     /// takes messages has anywhere to be heard.
-    pub(crate) fn audition(&mut self, track: TrackId, note: u8, velocity: u8) {
+    pub(crate) fn audition(&mut self, owner: usize, track: TrackId, note: u8, velocity: u8) {
         let note = note & 0x7f;
 
         let data = match velocity {
@@ -443,7 +448,11 @@ impl Playbacks {
             velocity => [0x90, note, velocity.min(127)],
         };
 
-        let at = match self.auditions.iter().position(|a| a.track == track) {
+        let at = match self
+            .auditions
+            .iter()
+            .position(|a| a.owner == owner && a.track == track)
+        {
             Some(at) => at,
             None => {
                 if velocity == 0 {
@@ -455,6 +464,7 @@ impl Playbacks {
                 };
 
                 self.auditions.push(Audition {
+                    owner,
                     track,
                     target: playback.target,
                     sounding: Notes::default(),
@@ -466,6 +476,38 @@ impl Playbacks {
         };
 
         self.auditions[at].pending.push(data);
+    }
+
+    /// **Let go of every pitch one connection is holding**, because the
+    /// connection is gone.
+    ///
+    /// A browser closed, reloaded or dropped by the network while a key is down
+    /// never sends the release, and nothing else here answers that: `want` lets
+    /// go of a press whose *lane* moved out from under it, which a lost browser
+    /// does not do. So the pitch stayed down until the lane next changed, which
+    /// on a desk left alone is never.
+    ///
+    /// What is still sounding becomes debt at the destination that was told
+    /// about the strike, exactly as a repointed lane's does, so a release the
+    /// destination cannot take this cycle is owed rather than lost. What was
+    /// only pending goes with the entry: a strike no cycle has played has
+    /// nothing to release.
+    pub(crate) fn release_auditions(&mut self, owner: usize) {
+        let Playbacks {
+            owed, auditions, ..
+        } = self;
+
+        auditions.retain_mut(|audition| {
+            if audition.owner != owner {
+                return true;
+            }
+
+            if !audition.sounding.is_empty() {
+                owed.push((audition.target, core::mem::take(&mut audition.sounding)));
+            }
+
+            false
+        });
     }
 
     /// Read every control cell, take this cycle's block from each ring, and

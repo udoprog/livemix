@@ -1543,6 +1543,12 @@ pub struct VirtualNoteRequest {
 /// release sent where the strike never reached leaves a note down. The channel
 /// is left out for a similar reason: the roll writes its notes on channel zero,
 /// and an audition is the note it is about to write.
+///
+/// **Nor is who is holding it.** A browser closed, reloaded or dropped by the
+/// network while a key is down never gets to send the release, so the desk
+/// takes the connection a press arrived on as what holds the pitch, and lets go
+/// of it when that connection goes. Two browsers on the same lane therefore
+/// hold their own pitches and release only their own.
 #[derive(Debug, Encode, Decode)]
 pub struct AuditionNoteRequest {
     pub track_id: TrackId,

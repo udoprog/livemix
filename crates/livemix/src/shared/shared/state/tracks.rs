@@ -5,6 +5,41 @@ use super::super::*;
 /// [`SharedState::audition_note`].
 const AUDITIONS: usize = 256;
 
+/// **One thing the piano roll has asked the audio pass for, and who asked.**
+///
+/// `owner` is the connection the request arrived on, which is what a held pitch
+/// belongs to. It is not the lane and not the desk session: two browsers open
+/// on the same lane each hold their own pitches, and either one closing is a
+/// reason to let go of that one's and of nothing else.
+///
+/// [`Self::Gone`] is what a connection cannot send for itself. A browser closed,
+/// reloaded or dropped by the network while a key is down never gets to send
+/// the release, and the desk-side releases answer the lane moving rather than
+/// the client going - so the loss is queued as its own thing and the pass turns
+/// it into the note-offs only the pass knows are still down.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Auditioned {
+    /// One pitch struck on a lane, or released where `velocity` is zero.
+    Note {
+        owner: usize,
+        track: TrackId,
+        note: u8,
+        velocity: u8,
+    },
+    /// Everything `owner` is still holding, let go of because `owner` is gone.
+    Gone { owner: usize },
+}
+
+impl Auditioned {
+    /// The connection this belongs to.
+    #[inline]
+    pub(crate) fn owner(&self) -> usize {
+        match *self {
+            Self::Note { owner, .. } | Self::Gone { owner } => owner,
+        }
+    }
+}
+
 /// The three things about a track the audio thread has to know, together.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TrackState {
@@ -908,7 +943,11 @@ impl<'a> SharedState<'a> {
     /// A queue that has reached [`AUDITIONS`] is one nothing is draining, so
     /// what overruns it is dropped where it stands. Nothing is left sounding by
     /// that: a press no pass will play is a press nothing can hear.
-    pub(crate) fn audition_note(&self, track_id: TrackId, note: u8, velocity: u8) {
+    ///
+    /// `owner` is the connection that asked, and it is carried the whole way to
+    /// the cycle so that the pitch can be let go of when the connection is; see
+    /// [`Auditioned`].
+    pub(crate) fn audition_note(&self, owner: usize, track_id: TrackId, note: u8, velocity: u8) {
         if !self.inner.tracks.lock().contains_key(&track_id) {
             return;
         }
@@ -920,14 +959,19 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
-            queued.push((track_id, note, velocity));
+            queued.push(Auditioned::Note {
+                owner,
+                track: track_id,
+                note,
+                velocity,
+            });
         }
 
         self.notify(ClientEvent::AuditionReady);
     }
 
     /// Take everything the piano roll has played since the last pass.
-    pub(crate) fn take_auditions(&self, out: &mut Vec<(TrackId, u8, u8)>) {
+    pub(crate) fn take_auditions(&self, out: &mut Vec<Auditioned>) {
         out.append(&mut self.inner.auditions.lock());
     }
 

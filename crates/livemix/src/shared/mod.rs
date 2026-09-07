@@ -3,8 +3,8 @@
 mod shared;
 pub(crate) use self::shared::{
     AtomicChainMeters, AtomicMeter, AtomicPluginLevels, AtomicPluginMeters, AtomicPolarity,
-    AtomicSpectrum, AtomicState, AtomicTrack, AtomicValue, Bus, BusInput, BusOutput, Dca,
-    GraphLink, Health, Part, Placement, Plugin, Port, PortOutput, Recording, Session, Shared,
+    AtomicSpectrum, AtomicState, AtomicTrack, AtomicValue, Auditioned, Bus, BusInput, BusOutput,
+    Dca, GraphLink, Health, Part, Placement, Plugin, Port, PortOutput, Recording, Session, Shared,
     SharedState, Snippet, State, StoredPlugin, Timings, Track, TrackState,
 };
 
