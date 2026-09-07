@@ -15,6 +15,7 @@
 use super::*;
 
 use crate::components::{Grab, MAX_PITCH, MAX_VELOCITY, MIN_LEN, NoteKey, Nudge, Pitch};
+use musli_web::web03::prelude::ws;
 
 /// How many pixels of drag one step of velocity is worth, where the drag has no
 /// extent of its own to read it off. See [`velocity_steps`].
@@ -94,6 +95,62 @@ pub(crate) struct NotesAsk {
     revision: u64,
 }
 
+/// **The note fetches that are out**, and what each one asked for.
+///
+/// An answer is taken only when it answers the ask a take still holds. The
+/// desk answers every request on a task of its own, so two answers about one
+/// take can come back in either order, and an older one carries the notes as
+/// they were before an edit that has already landed. `History::finish` in the
+/// traffic window drops an overtaken answer the same way.
+#[derive(Default)]
+pub(crate) struct Asks {
+    asked: HashMap<(SnippetId, usize), NotesAsk>,
+    pending: HashMap<(SnippetId, usize), ws::Request>,
+}
+
+impl Asks {
+    /// Whether a take still has to be asked about, which it does until the ask
+    /// it would make is the one already made.
+    pub(crate) fn wanted(&self, key: (SnippetId, usize), ask: &NotesAsk) -> bool {
+        self.asked.get(&key) != Some(ask)
+    }
+
+    /// Record a fetch that has just gone out. The handle takes the place of
+    /// any earlier one for the take, which cancels it.
+    pub(crate) fn start(&mut self, key: (SnippetId, usize), ask: NotesAsk, request: ws::Request) {
+        self.asked.insert(key, ask);
+        self.pending.insert(key, request);
+    }
+
+    /// Take an answer, reporting whether it is the one being waited for.
+    pub(crate) fn finish(&mut self, key: (SnippetId, usize), ask: &NotesAsk) -> bool {
+        if self.asked.get(&key) != Some(ask) {
+            return false;
+        }
+
+        self.pending.remove(&key);
+        true
+    }
+
+    /// Forget what a take was asked, so that the next pass asks again.
+    pub(crate) fn forget(&mut self, key: (SnippetId, usize)) {
+        self.asked.remove(&key);
+        self.pending.remove(&key);
+    }
+
+    /// Drop everything held about takes that are no longer on screen.
+    pub(crate) fn retain(&mut self, keep: impl Fn(&(SnippetId, usize)) -> bool) {
+        self.asked.retain(|key, _| keep(key));
+        self.pending.retain(|key, _| keep(key));
+    }
+
+    /// Forget every take, which is what a reconnect costs.
+    pub(crate) fn clear(&mut self) {
+        self.asked.clear();
+        self.pending.clear();
+    }
+}
+
 impl Tracks {
     /// Ask for the notes of every MIDI take on screen this copy has not got.
     pub(crate) fn want_notes(&mut self, ctx: &Context<Self>) {
@@ -111,8 +168,7 @@ impl Tracks {
                 .collect::<HashSet<_>>();
 
             self.notes.retain(|key, _| live.contains(key));
-            self.drawn_notes.retain(|key, _| live.contains(key));
-            self.asking_notes.retain(|key, _| live.contains(key));
+            self.asks.retain(|key| live.contains(key));
 
             for track in tracks.values() {
                 for snippet in track.snippets.values() {
@@ -134,7 +190,7 @@ impl Tracks {
                             revision: recording.revision,
                         };
 
-                        if self.drawn_notes.get(&key) == Some(&ask) {
+                        if !self.asks.wanted(key, &ask) {
                             continue;
                         }
 
@@ -145,7 +201,9 @@ impl Tracks {
         }
 
         for (key, ask) in wanted {
-            let on_notes = ctx.link().callback(move |notes| Msg::Notes(key, notes));
+            let on_notes = ctx
+                .link()
+                .callback(move |notes| Msg::Notes(key, ask, notes));
 
             let Some(request) = self.global.snippet_notes(
                 key.0,
@@ -158,8 +216,7 @@ impl Tracks {
                 continue;
             };
 
-            self.asking_notes.insert(key, request);
-            self.drawn_notes.insert(key, ask);
+            self.asks.start(key, ask, request);
         }
     }
 
@@ -560,8 +617,7 @@ impl Tracks {
     /// Forgetting what was asked for is what makes the next pass ask again, and
     /// the pick goes with it because the notes it names may never have existed.
     pub(crate) fn edit_refused(&mut self, ctx: &Context<Self>, key: (SnippetId, usize)) -> bool {
-        self.drawn_notes.remove(&key);
-        self.asking_notes.remove(&key);
+        self.asks.forget(key);
 
         if let Some(roll) = self.roll.clone()
             && (roll.snippet, roll.part) == key
@@ -1032,9 +1088,12 @@ pub(crate) fn snippet_of(element: &web_sys::Element) -> Option<SnippetId> {
 
 #[cfg(test)]
 mod tests {
+    use api::{RecordingId, SnippetId};
+    use musli_web::web03::prelude::ws;
+
     use crate::components::MAX_VELOCITY;
 
-    use super::{VELOCITY_PIXELS, velocity_steps};
+    use super::{Asks, NotesAsk, VELOCITY_PIXELS, velocity_steps};
 
     /// **The velocity lane's whole range is inside the lane.** However short the
     /// strip is drawn, a drag from its floor to its ceiling is a note going from
@@ -1077,5 +1136,68 @@ mod tests {
             velocity_steps(10.0, None),
             "a lane that has not been laid out yet is not a divide by nothing"
         );
+    }
+
+    /// One take's notes as they stand at `revision`.
+    fn ask(revision: u64) -> NotesAsk {
+        NotesAsk {
+            recording_id: RecordingId::new(1),
+            offset: 0,
+            len: 100,
+            revision,
+        }
+    }
+
+    /// A take that has been answered is settled until something moves it, and
+    /// forgetting it is what puts the question back.
+    #[test]
+    fn an_answered_take_is_not_asked_again() {
+        let key = (SnippetId::new(7), 0);
+        let mut asks = Asks::default();
+        let one = ask(1);
+
+        assert!(asks.wanted(key, &one));
+        asks.start(key, one, ws::Request::new());
+        assert!(!asks.wanted(key, &one));
+
+        assert!(asks.finish(key, &one));
+        assert!(!asks.wanted(key, &one));
+
+        asks.forget(key);
+        assert!(asks.wanted(key, &one));
+    }
+
+    /// **The answer to a fetch made before an edit does not undo the edit.**
+    /// The desk answers each request on a task of its own, so the older answer
+    /// can arrive last, carrying the notes as they were. A browser test cannot
+    /// reach this: the test desk answers in the order it was asked.
+    #[test]
+    fn a_stale_note_answer_is_dropped() {
+        let key = (SnippetId::new(7), 0);
+        let mut asks = Asks::default();
+
+        let before = ask(1);
+        asks.start(key, before, ws::Request::new());
+
+        let after = ask(2);
+        assert!(asks.wanted(key, &after));
+        asks.start(key, after, ws::Request::new());
+
+        assert!(!asks.finish(key, &before));
+        assert!(asks.finish(key, &after));
+    }
+
+    /// A refused edit forgets what the take was asked, so the answer still on
+    /// its way is no longer the one being waited for.
+    #[test]
+    fn a_forgotten_take_drops_the_answer_it_was_waiting_for() {
+        let key = (SnippetId::new(7), 0);
+        let mut asks = Asks::default();
+        let one = ask(1);
+
+        asks.start(key, one, ws::Request::new());
+        asks.forget(key);
+
+        assert!(!asks.finish(key, &one));
     }
 }

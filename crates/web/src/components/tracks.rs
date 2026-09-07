@@ -828,7 +828,7 @@ pub(crate) enum Msg {
     GrabFade(SnippetId, usize, bool),
     JoinSelected,
     PartSelected,
-    Notes((SnippetId, usize), Option<Vec<api::Note>>),
+    Notes((SnippetId, usize), notes::NotesAsk, Option<Vec<api::Note>>),
     Edited((SnippetId, usize), bool),
     PressNote {
         snippet: SnippetId,
@@ -924,8 +924,7 @@ pub(crate) struct Tracks {
     drawn: HashMap<(SnippetId, usize), Ask>,
     retried: HashMap<(SnippetId, usize), u32>,
     notes: HashMap<(SnippetId, usize), Rc<Vec<api::Note>>>,
-    asking_notes: HashMap<(SnippetId, usize), ws::Request>,
-    drawn_notes: HashMap<(SnippetId, usize), notes::NotesAsk>,
+    asks: notes::Asks,
     note_presses: RefCell<HashMap<(SnippetId, usize), Callback<(NoteKey, Grab, PointerEvent)>>>,
     pitch: HashMap<TrackId, Pitch>,
     fitted: HashMap<TrackId, Pitch>,
@@ -1027,8 +1026,7 @@ impl Component for Tracks {
             drawn: HashMap::new(),
             retried: HashMap::new(),
             notes: HashMap::new(),
-            asking_notes: HashMap::new(),
-            drawn_notes: HashMap::new(),
+            asks: notes::Asks::default(),
             note_presses: RefCell::new(HashMap::new()),
             pitch: HashMap::new(),
             fitted: HashMap::new(),
@@ -1071,9 +1069,8 @@ impl Component for Tracks {
                 self.asking.clear();
                 self.peaks.clear();
                 self.drawn.clear();
-                self.asking_notes.clear();
+                self.asks.clear();
                 self.notes.clear();
-                self.drawn_notes.clear();
 
                 self.want_peaks(ctx);
                 self.want_notes(ctx);
@@ -1134,8 +1131,7 @@ impl Component for Tracks {
                     self.drawn.retain(|(id, _), _| alive(id));
                     self.asking.retain(|(id, _), _| alive(id));
                     self.notes.retain(|(id, _), _| alive(id));
-                    self.drawn_notes.retain(|(id, _), _| alive(id));
-                    self.asking_notes.retain(|(id, _), _| alive(id));
+                    self.asks.retain(|(id, _)| alive(id));
                     self.note_presses
                         .borrow_mut()
                         .retain(|(id, _), _| alive(id));
@@ -2227,14 +2223,16 @@ impl Component for Tracks {
                 self.menu = None;
                 true
             }
-            Msg::Notes(key, notes) => {
+            Msg::Notes(key, ask, notes) => {
+                if !self.asks.finish(key, &ask) {
+                    return false;
+                }
+
                 let Some(notes) = notes else {
-                    self.asking_notes.remove(&key);
-                    self.drawn_notes.remove(&key);
+                    self.asks.forget(key);
                     return false;
                 };
 
-                self.asking_notes.remove(&key);
                 self.notes.insert(key, Rc::new(notes));
                 self.refit_pitch();
                 true
