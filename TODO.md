@@ -15,50 +15,34 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority
 
-- [ ] **Clear the last three red unit tests.** The workspace sweep is 2269
-  passed / 4 failed; `cargo test -p e2e` is **402 passed / 0 failed**. Both
-  suites started 2026-09-07 at 2251 / 8 and 388 / 13 - four unit tests and all
-  thirteen browser tests were fixed that day. Three unit failures remain and
-  none of them is an ordinary bug:
+Both suites are green apart from one upstream defect. On 2026-09-07 the
+workspace sweep went from 2251 passed / 8 failed to **2271 passed / 2 failed**,
+and `cargo test -p e2e` from 388 / 13 to **402 passed / 0 failed**. The two
+remaining are one bug in a dependency, parked below.
 
-  - `every_persisted_type_survives_its_column` and
-    `the_editor_split_is_stored_and_keeps_both_halves_reachable` are one bug and
-    it is not livemix's. A `TracksConfig` written as `"editor-split":0.6`
-    decodes as `0.6000000000000001`, and `0.35` as `0.35000000000000003`. The
-    serialized text is right, so the loss is on the way in, and both values are
-    exactly what `6.0 * 0.1` and `35.0 * 0.01` give in `f64` while `6.0 / 10.0`
-    and `35.0 / 100.0` give the literals back - musli's JSON number parser is
-    scaling by a power of ten instead of dividing by one. `musli` is a registry
-    dependency at 0.1.5, not vendored here, so the fix is upstream and the
-    user's call.
-  - `every_styled_rule_is_written_or_accounted_for` lists 16 rules nothing
-    writes, most of them `block.*` in `_controls.scss`. Each needs a writer, an
-    allowance entry with a reason, or deleting.
+**The finding worth keeping from that triage.** Every one of the original eight
+red unit tests, and all thirteen red browser tests, arrived red with the very
+commit that introduced the test, and nothing since had touched them. They were
+not decayed tests, and two of the three checkpoint branches landed the same day
+also shipped their own new tests failing. The gap is a landing step that never
+runs a branch's new test names; `git log -S "<test name>" -- <path>` attributes
+one in a second, so this is cheap to check and cheap to prevent.
 
-  **The finding worth keeping from that triage.** Every one of the original
-  eight red unit tests, and all thirteen red browser tests, arrived red with
-  the very commit that introduced the test, and nothing since had touched them.
-  They were not decayed tests, and two of the three checkpoint branches landed
-  the same day also shipped their own new tests failing. The gap is a landing
-  step that never runs a branch's new test names; `git log -S "<test name>"
-  -- <path>` attributes one in a second, so this is cheap to check and cheap to
-  prevent.
+**And four times that day a confident reading of the source was wrong where a
+measurement was right** - the expander's ramp, its ULP arithmetic, the
+razor-cut note's identity model, and a port `carries` value that turned out to
+have been correct all along while the real defect was a missing
+`aria-disabled`. Instrument the value before believing an explanation of it.
 
-  **And four times, a confident reading of the source was wrong where a
-  measurement was right** - the expander's ramp, its ULP arithmetic, the
-  razor-cut note's identity model, and the port `carries` value that turned out
-  to have been correct all along. Instrument the value before believing an
-  explanation of it.
-
-  **Known flakes, which are not failures.** Under a parallel sweep,
-  `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
-  fails and passes in isolation. Three browser tests fail only while something
-  else is compiling on the same cores -
-  `tracks::a_lane_draws_a_take_of_each_kind` ("nothing has claimed the page
-  yet"), `tracks::the_roll_stands_in_the_same_column_as_the_timeline` and
-  `tracks::the_editor_fits_a_narrow_window_without_scrolling_sideways`. All
-  three passed in the quiet 402/0 run. Run the suite with nothing else
-  building, and re-run with `--last-session` before believing a new name.
+**Known flakes, which are not failures.** Under a parallel sweep,
+`shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
+fails and passes in isolation. Three browser tests fail only while something
+else is compiling on the same cores - `tracks::a_lane_draws_a_take_of_each_kind`
+("nothing has claimed the page yet"),
+`tracks::the_roll_stands_in_the_same_column_as_the_timeline` and
+`tracks::the_editor_fits_a_narrow_window_without_scrolling_sideways`. All three
+passed in the quiet 402/0 runs. Run the suite with nothing else building, and
+re-run with `--last-session` before believing a new name.
 
 The stale `keyboard-investigation` worktree and branch were pruned on 2026-09-07,
 and `channel-surface` on the same day; both heads were already carried by `main`.
@@ -205,6 +189,18 @@ Each item below is blocked by something no agent in this checkout can supply.
 The rationale is part of the item: unpark it when the stated blocker lifts, and
 do not re-file it as ordinary work in the meantime.
 
+- **A `TracksConfig` float does not survive its own JSON column.**
+  `every_persisted_type_survives_its_column` and
+  `the_editor_split_is_stored_and_keeps_both_halves_reachable` are one bug and
+  it is not livemix's. A config written as `"editor-split":0.6` decodes as
+  `0.6000000000000001`, and `0.35` as `0.35000000000000003`. The serialized
+  text is right, so the loss is on the way in, and both values are exactly what
+  `6.0 * 0.1` and `35.0 * 0.01` give in `f64` while `6.0 / 10.0` and
+  `35.0 / 100.0` give the literals back - musli's JSON number parser is scaling
+  by a power of ten instead of dividing by one. *Parked on an external
+  dependency:* `musli` is a registry crate at 0.1.5, not vendored here, so the
+  fix is upstream and submitting it is the user's call. These are the only two
+  red tests in the workspace.
 - **Windows MIDI transport is missing.** Independent endpoints exist, but
   hardware MIDI and Virtual Instrument injection need a Windows event transport.
   *Parked on environment:* there is no Windows host reachable from here, and the
