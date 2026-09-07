@@ -511,10 +511,10 @@ pub(crate) struct Props {
 /// enabled, an audio band where there is an audio layout, and nothing to set.
 /// So a MIDI-enabled channel with nothing arriving shows an idle band.
 ///
-/// **A DCA is the exception twice over.** It has no configuration of its own,
-/// so `dca_carries` sums what its targets carry - and it never greys whatever
-/// that sum says, because what a DCA rides can change at any moment and setting
-/// one up in advance is the point.
+/// **A DCA is the exception twice over.** It has no signal configuration of
+/// its own, so `dca_carries` sums what its targets carry - and it never greys
+/// whatever that sum says, because what a DCA rides can change at any moment
+/// and setting one up in advance is the point.
 #[derive(PartialEq)]
 struct Look {
     name: String,
@@ -566,10 +566,11 @@ struct Feeds {
 }
 
 /// **What a DCA's fader can mean, which is what its targets carry between
-/// them.** A DCA holds no configuration of its own, so this is a sum of the two
-/// answers a port and a bus each give about themselves rather than one of its
-/// own. It decides which meter bands a DCA is drawn with; it does not decide
-/// whether a DCA is usable, because a DCA never greys.
+/// them.** A DCA holds no signal configuration of its own - the width,
+/// arrangement and desktop flag it does hold say nothing about signal - so this
+/// is a sum of the two answers a port and a bus each give about themselves
+/// rather than one of its own. It decides which meter bands a DCA is drawn
+/// with; it does not decide whether a DCA is usable, because a DCA never greys.
 pub(crate) fn dca_carries(global: &Global, dca: &state::Dca) -> Carries {
     let ports = global.ports().borrow();
     let buses = global.buses().borrow();

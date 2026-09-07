@@ -3163,8 +3163,9 @@ impl Global {
         );
     }
 
-    /// Add a DCA, likewise named by the server. A DCA carries no signal, so
-    /// there is no layout to choose for it.
+    /// Add a DCA, likewise named by the server. A DCA carries no signal of its
+    /// own, so there is no audio layout to choose here. The arrangement its
+    /// strip is drawn with is separate configuration, set after it exists.
     #[inline]
     pub(crate) fn add_dca(&self) {
         self.send(Message::UpdatingMix, api::AddDcaRequest);
