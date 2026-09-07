@@ -128,13 +128,12 @@ or live application run still needs explicit authorization.
   the piano-roll editor. Reuse shared CSS or color tokens so the two views stay
   consistent. Check light and dark themes, keeping white/black keys and pressed
   states clearly distinguishable.
-- [ ] **Make track-header resizing reliable alongside track reordering.** _(dispatched: track-header worker)_
-  User-reported: dragging to resize the track head is unreliable and appears
-  to trigger or compete with dragging to reorder tracks. Reproduce the gesture
-  conflict and check resize-handle hit testing, event propagation, and pointer
-  ownership before choosing a fix. A drag starting on the resize handle must
-  resize without reordering; dragging the reorder area must still reorder
-  normally. Add browser coverage for both gestures and cancellation.
+- [ ] **Decide whether a cancelled lane-height resize should commit.**
+  `cancel_lane` still maps to `Msg::DropLane`, so a lane-height drag that loses
+  the pointer stores whatever height it was passing through. `9a17fe8a` fixed
+  exactly this for the head-width grip by adding `Msg::CancelHead`; the sibling
+  gesture was left alone as outside that item. Confirm the convention applies
+  to lane height too, then mirror the fix and its browser coverage.
 - [ ] **Make the piano-roll header reflect what is being edited.** The
   `.tracks-editor-head` section currently provides little useful information.
   When the editor focuses on one MIDI take, use it to show information about
