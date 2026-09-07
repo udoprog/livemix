@@ -142,12 +142,12 @@ or live application run still needs explicit authorization.
   previous one. Preserve the existing note-entry behavior while adding audible
   feedback. Test pitch and destination through a real processing cycle, plus
   release and cancellation behavior.
-- [ ] **Show a selection marquee in the piano roll.** User-reported: dragging
+- [ ] **Show a selection marquee in the piano roll.** _(dispatched: roll-visuals worker)_ User-reported: dragging
   a selection shows no selection box. Draw a visible rectangle while selecting
   notes so the drag's extent is clear, and keep it aligned during zoom and pan.
   Match the Tracks editor's selection styling and verify that the marquee
   disappears when the gesture completes or is cancelled.
-- [ ] **Soften the MIDI-take background in the piano roll.** User-reported:
+- [ ] **Soften the MIDI-take background in the piano roll.** _(dispatched: roll-visuals worker)_ User-reported:
   the background within a MIDI take is too intrusive. Use a less saturated
   color that keeps the take's extent identifiable without competing with notes,
   the selection marquee, or the playhead. Check light and dark themes and keep
@@ -188,7 +188,7 @@ or live application run still needs explicit authorization.
   Keep the two tool selections independent; this is presentation consistency,
   not a change to what the tools operate on. Verify both bars together at normal
   and narrow widths, including navigation controls and active/disabled states.
-- [ ] **Finish Rotary's disabled and keyboard behavior.** `Block` is fixed;
+- [ ] **Finish Rotary's disabled and keyboard behavior.** _(dispatched: rotary worker)_ `Block` is fixed;
   the component sweep found `Toggle`, `InlineToggle`, `MenuItem` and
   `Switch` already expose disabled state. `Rotary` still gates drag/set/reset
   messages but renders only `unavailable`, without `aria-disabled`, keyboard
