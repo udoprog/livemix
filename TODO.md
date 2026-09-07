@@ -15,13 +15,11 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority
 
-- [ ] **Clear the last three red unit tests.** The workspace sweep is 2266
-  passed / 4 failed and `cargo test -p e2e` is 401 passed / 1 failed. Both
-  suites started 2026-09-07 at 2251 / 8 and 388 / 13; four unit tests and
-  twelve browser tests were fixed that day, and the thirteenth on the same day
-  once the `aria-disabled` gap below was closed, so the browser suite should
-  now be clean. This item is only about the three unit ones, and none of them
-  is an ordinary bug:
+- [ ] **Clear the last three red unit tests.** The workspace sweep is 2269
+  passed / 4 failed; `cargo test -p e2e` is **402 passed / 0 failed**. Both
+  suites started 2026-09-07 at 2251 / 8 and 388 / 13 - four unit tests and all
+  thirteen browser tests were fixed that day. Three unit failures remain and
+  none of them is an ordinary bug:
 
   - `every_persisted_type_survives_its_column` and
     `the_editor_split_is_stored_and_keeps_both_halves_reachable` are one bug and
@@ -37,23 +35,30 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
     writes, most of them `block.*` in `_controls.scss`. Each needs a writer, an
     allowance entry with a reason, or deleting.
 
-  **The finding worth keeping from that triage:** every one of the original
-  eight red unit tests, and all twelve red browser tests, arrived red with the
-  very commit that introduced the test, and nothing since had touched them.
-  They were not decayed tests. Two of the three checkpoint branches landed the
-  same day also shipped their own new tests failing. The gap is a landing step
-  that never runs a branch's new test names; `git log -S "<test name>" -- <path>`
-  attributes one in a second, so this is cheap to check and cheap to prevent.
+  **The finding worth keeping from that triage.** Every one of the original
+  eight red unit tests, and all thirteen red browser tests, arrived red with
+  the very commit that introduced the test, and nothing since had touched them.
+  They were not decayed tests, and two of the three checkpoint branches landed
+  the same day also shipped their own new tests failing. The gap is a landing
+  step that never runs a branch's new test names; `git log -S "<test name>"
+  -- <path>` attributes one in a second, so this is cheap to check and cheap to
+  prevent.
+
+  **And four times, a confident reading of the source was wrong where a
+  measurement was right** - the expander's ramp, its ULP arithmetic, the
+  razor-cut note's identity model, and the port `carries` value that turned out
+  to have been correct all along. Instrument the value before believing an
+  explanation of it.
 
   **Known flakes, which are not failures.** Under a parallel sweep,
   `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
   fails and passes in isolation. Three browser tests fail only while something
-  else is compiling on the same cores and pass when re-run alone:
+  else is compiling on the same cores -
   `tracks::a_lane_draws_a_take_of_each_kind` ("nothing has claimed the page
   yet"), `tracks::the_roll_stands_in_the_same_column_as_the_timeline` and
-  `tracks::the_editor_fits_a_narrow_window_without_scrolling_sideways`. Run the
-  suite with nothing else building, and always re-run with `--last-session`
-  before believing a new name; that is what distinguished all four.
+  `tracks::the_editor_fits_a_narrow_window_without_scrolling_sideways`. All
+  three passed in the quiet 402/0 run. Run the suite with nothing else
+  building, and re-run with `--last-session` before believing a new name.
 
 The stale `keyboard-investigation` worktree and branch were pruned on 2026-09-07,
 and `channel-surface` on the same day; both heads were already carried by `main`.
