@@ -51,7 +51,7 @@ or live application run still needs explicit authorization.
   Include pitch/voice Hilbert-pair processing: both paths now stay warm on
   every sample to avoid re-entry transients, so an optimization must preserve
   that behavior and cannot simply stop feeding the unselected path.
-- [ ] **Cover a mode swap redirected to a third mode.** Existing pitch/voice
+- [ ] **Cover a mode swap redirected to a third mode.** _(dispatched: synth-dsp worker)_ Existing pitch/voice
   tests cover requests during both halves of a swap and returning to the
   original sound. Add the distinct mid-fall case `TWELVE_TET` toward
   `FREQUENCY`, then `HERTZ`, and the applicable voice equivalent. Verify the
@@ -73,7 +73,7 @@ or live application run still needs explicit authorization.
   `crates/web/src/components/raw.rs` has no dispatch arm in either `port`
   or `bus` and returns false. Use the existing MIDI-support mutators and
   verify saving and reloading both rows.
-- [ ] **Replace or retire the synth's obsolete phase-bound regression.**
+- [ ] **Replace or retire the synth's obsolete phase-bound regression.** _(dispatched: synth-dsp worker)_
   `synth::a_voice_above_the_sample_rate_stays_bounded` still asserts a loose
   amplitude bound, but Nyquist rejection now refuses its strike and it measures
   zero. Decide whether it should assert rejection explicitly or exercise a
@@ -109,26 +109,26 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
-- [ ] **Keep piano-roll note labels legible at useful zoom levels.**
+- [ ] **Keep piano-roll note labels legible at useful zoom levels.** _(dispatched: piano-keys worker)_
   User-reported: the note names on the keys become unreadable when the keys
   are narrow, and their colors are too muted. Hide labels when zooming out
   leaves insufficient room rather than clipping or crowding them, and restore
   them when they fit. Improve label contrast in both themes, consistent with
   the shared piano-key color treatment below. Verify the visibility threshold
   while zooming and resizing the editor.
-- [ ] **Align piano-roll row shading with the keyboard's black keys.**
+- [ ] **Align piano-roll row shading with the keyboard's black keys.** _(dispatched: piano-keys worker)_
   User-reported: the darker pitch rows appear to correspond to white keys
   rather than black keys, as though the shading is inverted. Check the pitch
   mapping and row alignment before changing colors. Dark-key rows should align
   with the matching black keys across octaves, zoom levels, and vertical pans;
   cover this correspondence with a regression test.
-- [ ] **Brighten the virtual piano keys and share colors with the piano roll.**
+- [ ] **Brighten the virtual piano keys and share colors with the piano roll.** _(dispatched: piano-keys worker)_
   User-reported: the virtual keyboard's keys look unnecessarily muted. Increase
   their brightness and use the same key colors in the virtual piano view and
   the piano-roll editor. Reuse shared CSS or color tokens so the two views stay
   consistent. Check light and dark themes, keeping white/black keys and pressed
   states clearly distinguishable.
-- [ ] **Make track-header resizing reliable alongside track reordering.**
+- [ ] **Make track-header resizing reliable alongside track reordering.** _(dispatched: track-header worker)_
   User-reported: dragging to resize the track head is unreliable and appears
   to trigger or compete with dragging to reorder tracks. Reproduce the gesture
   conflict and check resize-handle hit testing, event propagation, and pointer
