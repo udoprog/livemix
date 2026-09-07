@@ -134,13 +134,6 @@ and `channel-surface` on the same day; both heads were already carried by `main`
 
 ## UI fixes and investigations
 
-- [ ] **Give strip context-menu buttons a shared layout.** Add a reusable CSS
-  button-group pattern inside `<menu>`. Buttons should share the available width
-  equally and have a sensible minimum size; wrap the group when necessary rather
-  than squeezing buttons below that size. Apply it to the buttons at the top of
-  strip context menus and check narrow menus as well as longer labels. This is
-  the next dispatch when a worker slot frees.
-
 Visual findings below retain their evidence, not a claim of fresh visual
 verification. The screenshot sets were confirmed present on 2026-09-07 under
 `/home/me/.claude/jobs/febefd45/tmp/`: `shots/` (108 frames), `shots2/` (168,
@@ -148,6 +141,12 @@ light) and `shots-dark/` (169). Inspect the named frame and trace the current
 rule before editing. The user's standard is modern, subtle, efficient and
 non-intrusive; use color for meaningful signals. A narrow dock is a valid test
 case, not itself a bug.
+
+Note when writing a browser test for a narrow layout: geckodriver here will not
+give a window narrower than about 220px of content, which is wider than some
+overflow points. `TestDriver::set_style` pins a property inline to reach one
+anyway, as `the_glyph_bars_presses_share_width_and_wrap_when_narrow` does - a
+test using it proves the rule, not that any real window reaches it.
 
 - [ ] **Unify pre/post-fader strength and add a non-hue cue.** The strip,
   chain-drop and routing-matrix treatments use different alpha/wash strengths;
