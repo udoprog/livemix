@@ -14,7 +14,27 @@ Its necessary targeted builds and execution are authorized, not releases or
 installation. The live browser check and both targeted keyboard e2e tests passed;
 their implementation and verification details are in Git history and `AGENTS.md`.
 
-Current batch (2026-09-07), in separate worktrees:
+## High priority: reported signal-path bugs
+
+- [ ] **Enable generated audio on an unrouted MIDI-enabled channel.**
+  **channel_surface:** adding a synthesizer or audio generator must make the
+  channel carry audio when its configured audio width permits it, even without
+  input-device routes. Check actual processing, carries, fader and audio meters;
+  distinguish audio None from an unrouted mono/stereo channel.
+- [ ] **Expose routable MIDI inputs on synthesizer plugins.**
+  **channel_contract:** a synth's MIDI input must appear as a MIDI endpoint in
+  plugin routing, analogous to audio effect inputs. Follow the endpoint through
+  the contract, routing UI and actual delivery; do not offer a silent route.
+- [ ] **Deliver MIDI track playback to a pre-fader channel tap.**
+  **channel_backend:** reproduce the reported MIDI-enabled channel setup from a
+  consistent copy of the production database. Never edit the original. Trace
+  playback through the selected tap into the channel and synth, with processing
+  regressions and browser coverage where practical.
+
+Each item has its own agent and worktree. Finish or checkpoint the older work
+below before switching branches; the lead reviews and merges ready changes.
+
+Older batch paused at safe checkpoints (2026-09-07):
 
 - **channel_contract:** bound e2e browser startup and teardown, including crashes.
 - **channel_backend:** protect every live crossfade part during reaping and
