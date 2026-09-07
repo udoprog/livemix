@@ -1,347 +1,209 @@
 # TODO
 
 Only unfinished work and unresolved decisions belong here. Project rules and
-settled design decisions are in `AGENTS.md`; completed work is in Git history.
+settled decisions are in `AGENTS.md`; completed work is in Git history.
 Prune an item when it lands or is rejected. Add tests with implementation,
 especially real processing-cycle tests for audio/MIDI behavior.
 
-Follow `AGENTS.md` for verification and coordination. An agent may `cargo fmt`
-what it touched, `cargo check` the affected test targets, and run the single
-named tests it added; it must say so.
+Follow `AGENTS.md` for verification. Agents may format touched files, check
+affected test targets, run newly added named tests, and run their own filtered
+e2e tests with the harness's frontend build. Leave `E2E_DIST` unset when testing
+frontend changes. The project-wide runner lock serializes e2e runs across
+worktrees, but independent Cargo/Trunk commands and old binaries bypass it.
+A full workspace sweep, unfiltered browser suite, release build, installation
+or live application run still needs explicit authorization.
 
-**An agent may also run its own filtered e2e tests and let the harness build the
-frontend it needs.** Granted by the user 2026-09-07: `crates/e2e/src/dist.rs`
-runs `trunk build --dist target/e2e-dist` on its own unless `E2E_DIST` is set,
-and that build is part of running the test rather than something to ask for.
-Leave `E2E_DIST` unset when the point is to test your own frontend changes -
-setting it serves a dist somebody else built, which is how a passing browser
-test can cover none of your work. **Three concurrent trunk builds is the memory
-contention that segfaults `wasm-opt`**, so run e2e once at a settled point
-rather than after every edit, and re-run rather than concluding a defect from a
-crash in the build itself. The runner now holds a project-wide OS file lock
-through preparation, browser execution and cleanup, shared by Git worktrees.
-This serializes cooperating e2e runners; it does not gate independent Cargo or
-Trunk commands, or old runner binaries without the lock.
+## Verification still outstanding
 
-Still not an agent's to start without being asked: a full workspace sweep, an
-unfiltered `cargo test -p e2e`, a release build, or an installation. The
-2026-09-07 exception for a running development version and a keyboard e2e
-regression is spent: both targeted keyboard e2e tests and the live browser check
-passed, and their details are in Git history and `AGENTS.md`.
-
-## High priority
-
-Historical verification, not a result for the current HEAD: on 2026-09-07 the
-workspace sweep went from 2251 passed / 8 failed to **2271 passed / 2 failed**,
-and `cargo test -p e2e` from 388 / 13
-to **402 passed / 0 failed**. The last two were one upstream defect and are
-green as of musli 0.1.6; the sweep has not been re-run since, so 2273 is
-an expectation and not a measurement.
-
-**The finding worth keeping from that triage.** Every one of the original eight
-red unit tests, and all thirteen red browser tests, arrived red with the very
-commit that introduced the test, and nothing since had touched them. They were
-not decayed tests, and two of the three checkpoint branches landed the same day
-also shipped their own new tests failing. The gap is a landing step that never
-runs a branch's new test names; `git log -S "<test name>" -- <path>` attributes
-one in a second, so this is cheap to check and cheap to prevent.
-
-**And four times that day a confident reading of the source was wrong where a
-measurement was right** - the expander's ramp, its ULP arithmetic, the
-razor-cut note's identity model, and a port `carries` value that turned out to
-have been correct all along while the real defect was a missing
-`aria-disabled`. Instrument the value before believing an explanation of it.
-
-**Known flakes, which are not failures.** Under a parallel sweep,
-`shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
-fails and passes in isolation. Three browser tests fail only while something
-else is compiling on the same cores - `tracks::a_lane_draws_a_take_of_each_kind`
-("nothing has claimed the page yet"),
-`tracks::the_roll_stands_in_the_same_column_as_the_timeline` and
-`tracks::the_editor_fits_a_narrow_window_without_scrolling_sideways`. All three
-passed in the quiet 402/0 runs. Run the suite with nothing else building, and
-re-run with `--last-session` before believing a new name.
-
-- [ ] **Verify the interrupted session's final landings on main.** The
-  2026-09-07 wind-down found all eight remaining worktrees clean, including
-  their indexes and untracked files. Their implementation changes are already
-  on main; the surviving side heads are ancestors, identical patches, or older
-  versions superseded on main. No implementation needs merging again.
-  Source/history reconciliation is not fresh runtime verification. In
-  particular, `05349379` explicitly says its lane-points browser test was not
-  run. Run the targeted regressions for `88b3b6dc` (Drag/Paint), `84cbf435`
-  (NumberField Enter and mapping persistence), `b34ee6ee` (MIDI take edges),
-  `72fc8549` (independent quantize choices), `9ab23165` (shortened-note notice),
-  `05349379` (configured lane points), and `fdaf7a6d` (MIDI-bus fixture and
-  processing cycle). The corresponding implementation tasks are closed; this
-  item tracks their integration evidence, not permission to redo them.
-
-  The bus checks include
+- [ ] **Verify the final NumberField and MIDI-bus changes.** The saved mapping
+  result predates `84cbf435`; verify Enter commits, blur still commits, and
+  `midi::a_mapping_is_told_what_to_listen_for` checks the persisted mapping.
+  For `fdaf7a6d`, run
   `what_a_bus_started_carrying_is_written_down_for_the_mixer`,
   `a_cycle_leaves_a_bus_of_notes_saying_a_microphone_reaches_it`, and
   `a_pass_visits_a_bus_only_where_something_of_its_kind_reaches_it`.
-  Run browser checks together at a quiet point with `E2E_DIST` unset, then
-  `--last-session` for failures. No full sweep or application build was run
-  during the wind-down. The new project-lock subprocess regression was run
-  separately and passed; it does not establish these browser behaviors.
+  Check the new cycle expectation against `refresh_feeds` masking audio on a
+  bus with no audio width; the fixture now uses `Kind::None`.
+
+  The broader interrupted-session verification item is narrowed: saved runs
+  `20260907-140628-soft-note-70d9`, `20260907-140955-brisk-bus-f8ce` and
+  `20260907-141348-clear-dial-c26d` record passing roll-editing and lane-point
+  regressions after their landings. Do not repeat them solely because their
+  original commit messages said they had not yet run.
+- [ ] **Investigate the parallel history-log test flake if it recurs.**
+  `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
+  previously failed in a parallel sweep and passed alone. The e2e runner lock
+  does not serialize unit tests. Record the competing work and failure before
+  changing the test; an isolated pass does not explain the race.
 
 ## Routing, MIDI and DSP
 
-- [ ] **Measure Voice Alien/Underwater tails.** Their feedback/all-pass histories
-  remain outside the shifting presets' tail fix. Bound audible decay across
-  sample rates and sweep positions before choosing a budget. The numeric decay
-  is measurable here; the audible half needs the user.
-- [ ] **Gate an idle port chain the way a bus tail is gated.** A port carrying a
-  synthesizer or a generator is `active` in `Processor::read_inputs` every cycle
-  forever, so its chain is walked with no notes down and nothing decaying.
-  `BusData::tail` gates the bus side; the port side has no equivalent. This was
-  already true of generators and became common on 2026-09-07 when a MIDI-enabled
-  channel's own endpoint started feeding its chain. Measure the per-channel cost
-  before deciding whether a gate is worth its risk of clipping a tail.
-
-  Include the pitch and voice plugins in whatever gets measured. Since
-  2026-09-07 their frequency-shift Hilbert pair is fed on every frame whether
-  or not that path is the one being heard, matching the harmonic delay line
-  beside it. That is what removed the resync transient when a shift is taken
-  up again, and it made clearing the pair on re-entry unnecessary, but it is
-  an unconditional per-channel, per-sample cost in the harmonic modes that did
-  not pay it before.
-- [ ] **Cover a swap redirected to a third mode.** `follow_config` in `pitch.rs`
-  and `voice.rs` was rewritten on 2026-09-07 to redirect an in-flight swap, and
-  the tests cover falling toward a mode and being sent back to what is still
-  playing. Nothing covers being redirected mid-fall to a *third* mode of the
-  same family - `TWELVE_TET` falling toward `FREQUENCY`, then asked for
-  `HERTZ`. The 2026-09-07 batch review traced it safe by hand, since the engine
-  is the same and only the ratio formula differs, but it is untested and hand
-  tracing is what measurement has overturned four times here.
-- [ ] **Decide what a disabled `Rotary` is.** A browser test
-  reads a non-form element's disabled state only from `aria-disabled` - a
-  greying CSS class is invisible to it - so an interactive element that carries
-  the class alone makes every `enabled()` assertion on it unfalsifiable and
-  every `!enabled()` one unsatisfiable. `Block::render` had exactly that gap
-  until 2026-09-07, which is why
-  `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets` could
-  not pass however correct the backend was. `Toggle` was already right. Check
-  the rest of the pressable components against both, and pin each with a unit
-  test on the rendered tag the way `block.rs` now does. The `unavailable`
-  classes in `strip.rs`'s readouts and `control.rs`'s `meters` are display-only
-  and out of scope - nothing presses a meter.
-
-  Swept 2026-09-07: `Toggle`, `InlineToggle`, `MenuItem` and `Switch` already
-  say it, and the rest of the family has no gated interactivity to misreport.
-  **One case is left deliberately.** `Rotary` gates its drag, set and reset
-  messages behind `props.disabled` but renders only the `unavailable` class -
-  the same shape as the `Block` bug. Adding the attribute alone would be a
-  partial fix, because unlike `Slider` it has no keyboard or tabindex story at
-  all, so it needs deciding as a control rather than patching as an
-  attribute.
-- [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
-  aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
-  omni and reads note on/off plus CC 120/123.
+- [ ] **Measure Voice Alien/Underwater tails.** The shifting presets already
+  have tail accounting; Alien/Underwater feedback and all-pass histories do not
+  have a measured budget. Bound decay across sample rates and sweep positions
+  before choosing one. Numeric decay can be measured in tests; the audible
+  threshold needs the user.
+- [ ] **Measure idle port-chain cost before adding a tail gate.**
+  `Processor::read_inputs` keeps an audio-width port active when its chain
+  produces audio, including an idle synth with MIDI support. Buses already
+  have `BusData::tail`; ports have no equivalent. Distinguish continuously
+  sounding generators from silent synths before deciding what can sleep.
+  Include pitch/voice Hilbert-pair processing: both paths now stay warm on
+  every sample to avoid re-entry transients, so an optimization must preserve
+  that behavior and cannot simply stop feeding the unselected path.
+- [ ] **Cover a mode swap redirected to a third mode.** Existing pitch/voice
+  tests cover requests during both halves of a swap and returning to the
+  original sound. Add the distinct mid-fall case `TWELVE_TET` toward
+  `FREQUENCY`, then `HERTZ`, and the applicable voice equivalent. Verify the
+  final sound and transition continuity; hand-tracing the shared harmonic
+  engine does not establish either.
+- [ ] **Synth MIDI expression:** add bend with an explicit bend range,
+  aftertouch, sustain, and optional MIDI-channel filtering. The current synth
+  is omni and handles note on/off and CC 120/123.
 - [ ] **Clarify whether bus MIDI support gates delivery or presentation.**
-  The 2026-09-07 user decision already settles the bands and control greying:
-  they follow configured audio width and MIDI support. Do not reopen that
-  decision because older `AGENTS.md` sections describe `MidiMeter::Auto`.
-  The remaining distinction is that `refresh_feeds` can publish bus events
-  while MIDI support is off, whereas `strip.rs::watchable` follows configured
-  support. The review measured a MIDI-fed mono bus publishing
-  `{audio: false, events: true}` while its configured answer was
-  `{audio: true, events: false}`. Confirm the intended delivery/watch behavior
-  with the user before changing the engine.
+  Bands and control greying already follow configured audio width and MIDI
+  support, per the 2026-09-07 user decision. The remaining distinction is that
+  `refresh_feeds` propagates bus events even with MIDI support off, while
+  `strip.rs::watchable` follows configured support. Confirm the intended
+  delivery/watch behavior with the user before changing the engine. Do not
+  reopen the settled meter presentation or conflate this with the repaired
+  MIDI-bus fixture.
+- [ ] **Make raw MIDI-support rows writable for both ports and buses.**
+  The server exposes `MidiEnabled` in their raw settings, but
+  `crates/web/src/components/raw.rs` has no dispatch arm in either `port`
+  or `bus` and returns false. Use the existing MIDI-support mutators and
+  verify saving and reloading both rows.
+- [ ] **Replace or retire the synth's obsolete phase-bound regression.**
+  `synth::a_voice_above_the_sample_rate_stays_bounded` still asserts a loose
+  amplitude bound, but Nyquist rejection now refuses its strike and it measures
+  zero. Decide whether it should assert rejection explicitly or exercise a
+  reachable oscillator case; it no longer tests phase wrapping as described.
+- [ ] **Measure whether saw/square need stronger anti-aliasing.** Triangle
+  now uses polyBLAMP. At note 108, the earlier measurements put saw/square
+  worst folds at -31.9 dB (44.1k) and -30.2 dB (48k), versus triangle's
+  -48.8 dB at 44.1k. Saw/square have stronger upper partials, so that comparison
+  alone is not a defect; measure the benefit and cost before extending their
+  two-point polyBLEP.
+  Separate leads remain unmeasured: the generator's 20 kHz descriptor limit
+  was checked against a wanted 48 kHz rate, and pitch shifting can move input
+  above Nyquist. Resampled-input aliasing needs a different investigation from
+  oscillator correction.
+- [ ] **Reproduce the remaining Traffic silence on the affected desk.**
+  The live-arrival browser test
+  `midi::a_message_sent_while_the_window_is_up_arrives_in_it` passes, but
+  injects at `on_midi_message`, downstream of transport and ears. Backend
+  coverage also exists: controller processing-cycle tests call
+  `deliver_controllers`, and the ignored native probe
+  `a_message_sent_to_midi_through_reaches_the_ear` exercises PipeWire and ALSA.
+  Reuse these rather than treating the delivery path as wholly untested.
 
-  The fixture defect is separate and fixed in `fdaf7a6d`: `midi_bus()` now
-  uses `Kind::None`, and the mixer seeds from the bus's published carries.
-  `4dd4abee` had already corrected the audio-pass assertion for a bus without
-  audio width. Do not restore the superseded claim that this repair is still
-  blocked on deciding the meter model.
-- [ ] **`raw.rs` cannot write the bus row it now shows.** `MidiEnabled` joined
-  `ConfigField::BUS_ROW`, so `crates/livemix/src/raw.rs` lists a `midi-enabled`
-  row for every bus while `crates/web/src/components/raw.rs`'s `bus` has no arm
-  for it and silently returns false. Ports have had the same gap all along, so
-  it is not new - only newly reachable. Found by the 2026-09-07 review.
-- [ ] **One synth test now passes vacuously.**
-  `synth.rs::a_voice_above_the_sample_rate_stays_bounded` measures a flat zero,
-  because the strike it fires is refused before it reaches the pool. The bound
-  it asserts holds without proving anything. The author documented that honestly
-  in its doc comment rather than leaving it quiet; decide whether it wants a
-  reachable pitch or retiring.
-- [ ] **Saw and square alias more than the triangle now does.** Measured at note
-  108 with `worst_fold` in `mixer/tests.rs` on 2026-09-07: saw and square read
-  -31.9 dB at 44.1k and -30.2 dB at 48k, against the corrected triangle's
-  -48.8 dB - and against the *naive* triangle's -33.8 dB. So the two waveforms
-  that have a correction are now the two worst, and the one that had none is the
-  cleanest. Partly fair, since their partials fall as 1/k where a triangle's
-  fall as 1/k squared, so there is more up there to fold. Whether the two-point
-  polyBLEP is worth extending is unmeasured, and extending it touches both
-  waveforms at once.
+  For the reported physical-device failure, establish the window's
+  "Listening to" list and `Logging` setting first. No controller/watch means
+  no ear; stored `midi-log = 0` disables logging. If both are correct, trace
+  `reconcile_ears`, `drain_ears` and `deliver_controllers`, including joining
+  a controller after startup. These are hypotheses, not established causes.
+  The virtual-instrument meter probe already covers injection and scheduling,
+  but does not establish Traffic publication; check that separately once the
+  physical path has a baseline. Live reproduction remains with the user or an
+  explicitly authorized run.
 
-  The leads found beside the Nyquist work are still open and still undiagnosed:
-  the generator plugin is bounded out of the same exposure by `ParamDesc::hz`
-  capping `freq` at 20000 against a wanted rate of 48000, and `pitch.rs` can
-  shift a high input above Nyquist - a shifter's aliasing story is resampled
-  input rather than a generated waveform, so it is a different question.
-- [ ] **The Traffic window displays no traffic at all.** User-reported
-  2026-09-07, and it is not confined to one source: nothing appears for the
-  virtual instrument, for a physical device speaking MCU, or for one sending raw
-  MIDI, whether the window is opened plain or narrowed to a device from the
-  routing window. Treat it as one defect until a measurement splits it.
-
-  **Measured 2026-09-07 and landed on main.**
-  `midi::a_message_sent_while_the_window_is_up_arrives_in_it` opens the window
-  on a quiet desk, sends on two ports with it up, and sees both lines - run
-  against the frontend as it stood before the branch touched it. So everything
-  downstream of `Shared::on_midi_message` is in the clear: the ring, the wire,
-  the poll cursor and the client gate. It is also the first test anywhere that
-  covers traffic arriving *while* the window is open; every other one is handed
-  a log seeded before it opened.
-
-  **What is left is one segment no test reaches.** e2e injects live MIDI by
-  calling `on_midi_message` directly from `Application::run`'s `midi_live` task,
-  so `Processor::drain_ears` and `control::deliver_controllers` are never
-  exercised. That is where this now sits. On the running desk, in order:
-
-  - **Read the window's "Listening to" list.** "Nothing to listen to yet" means
-    no ear is open and nothing downstream can help: `SharedState::control_ports`
-    opens one only for a desk *input* port with a controller joined to it, or
-    one explicitly watched.
-  - **Read the `Logging` toggle in the same bar.** `midi-log` stored as `0`
-    silences every subject at `note_midi`, which is the exact shape of the
-    report, and the e2e desk has no such row so no test can see it.
-  - **Then instrument `deliver_controllers`** in `audio/control.rs` with a count
-    of what `mixer.drain_ears` hands out per cycle.
-  - `set_ears` is called from `reconcile_ears` inside a reconcile pass. A
-    controller joined to a port *after* startup with no reconcile following
-    would leave the ear closed.
-
-  The virtual instrument may still have a second, narrower problem behind this
-  one: its strikes go into the inject queue in `virtual_note_with`
-  (`virtual_instrument.rs`) and are drained by the cycle, which is a different
-  path from the port read the tap sits on. Re-check that only once the window
-  shows a physical device, otherwise there is no baseline to compare against.
-  Needs a running desk, so it starts with the user or with an explicit
-  authorization to build and run one.
 ## UI fixes and investigations
 
-Visual findings below retain their evidence, not a claim of fresh visual
-verification. The screenshot sets were confirmed present on 2026-09-07 under
-`/home/me/.claude/jobs/febefd45/tmp/`: `shots/` (108 frames), `shots2/` (168,
-light) and `shots-dark/` (169). Inspect the named frame and trace the current
-rule before editing. The user's standard is modern, subtle, efficient and
-non-intrusive; use color for meaningful signals. A narrow dock is a valid test
-case, not itself a bug.
+- [ ] **Finish Rotary's disabled and keyboard behavior.** `Block` is fixed;
+  the component sweep found `Toggle`, `InlineToggle`, `MenuItem` and
+  `Switch` already expose disabled state. `Rotary` still gates drag/set/reset
+  messages but renders only `unavailable`, without `aria-disabled`, keyboard
+  handling or tabindex. Decide its interaction as a whole and test the rendered
+  semantics. Display-only readouts and meters are outside this task.
+- [ ] **Unify pre/post-fader strength and add a non-hue cue.** Strip,
+  chain-drop and matrix rules still use different washes. Preserve the
+  matrix's connected/off/impossible glyph distinctions.
+- [ ] **Trace remaining visual observations against current styles.**
+  Existing evidence is under `/home/me/.claude/jobs/febefd45/tmp/`:
+  `shots/` (108 frames), `shots2/` (168 light frames) and `shots-dark/`
+  (169 frames). A narrow dock is valid; it is not itself a defect.
+  The desired treatment is modern, subtle, efficient and non-intrusive, with
+  color carrying meaning.
 
-Note when writing a browser test for a narrow layout: geckodriver here will not
-give a window narrower than about 220px of content, which is wider than some
-overflow points. `TestDriver::set_style` pins a property inline to reach one
-anyway, as `the_glyph_bars_presses_share_width_and_wrap_when_narrow` does - a
-test using it proves the rule, not that any real window reaches it.
-
-- [ ] **Unify pre/post-fader strength and add a non-hue cue.** The strip,
-  chain-drop and routing-matrix treatments use different alpha/wash strengths;
-  red/green alone distinguishes signal flow. Keep the matrix's existing
-  connected/off/impossible glyph distinctions.
-- [ ] **Trace remaining visual observations before treating them as defects:**
-
-  - Resting/default magenta toggles may dominate the desk; inspect `lit()`
-    and pressed buttons. The alleged different “All” toggle color was disproved.
+  - Resting magenta toggles may dominate the desk; inspect `lit()` and pressed
+    states.
   - Off-state `block-variant` pastels may read as active in light theme.
-  - Piano-roll key coloring may differ from the virtual keyboard; unverified.
-  - Remove icons and drop-target boundaries may express one action differently.
-  - Window titles may wrap beyond fixed title height (`transfer-meters.png`).
-  - “Minilab3: MCL” may clip without ellipsis (`routing-output-feeds.png`).
-  - Settings backgrounds may use indistinguishable nearby colors.
-  - Manual nested scrolling/clipping needs tracing (`help-rules.png`).
-  - Inspect the remaining raw light-color treatment in `_rta.scss`; the
-    EQ handles sit on an intentionally dark scrim and are not a defect.
+  - Compare piano-roll key colors with the virtual keyboard.
+  - Compare remove icons and drop-target boundaries for equivalent actions.
+  - Check title wrapping against fixed title height (`transfer-meters.png`).
+  - Check clipping/ellipsis for "Minilab3: MCL" (`routing-output-feeds.png`).
+  - Check whether settings backgrounds remain distinguishable.
+  - Recheck manual scrolling/clipping (`help-rules.png`) after the manual
+    reorganization in `d0e8ee11`; the old observation is not proof of a
+    current defect.
+  - Inspect remaining light-color treatment in `_rta.scss`; the EQ handles'
+    intentionally dark scrim is outside this concern.
 
-## Decisions and measurements before implementation
+## Measurements awaiting the user's go-ahead
 
-These are not authorization to redesign the feature. Every one of them waits on
-the user's answer and no agent may settle one on its own; they are parked on
-feedback, and the work each gates cannot start before the answer.
+These remain parked on feedback. Measure before proposing a redesign; the
+measurement is not permission to change the model.
 
-- **Lane ring memory:** measure combined capture/playback provisioning with many
-  lanes before narrowing it. The old items quoted 256KB and 384KB for different
-  paths, not a verified total. Capture selection must not disable playback of
-  already recorded media; format changes must not find a missing ring.
-- **Global note counter:** measure all-lane restatement before considering
-  per-recording invalidation, which adds a lock-order edge.
-- **Plugin-editor meter overhead:** two chain-end scans also run when only the
-  plugin editor is watched. Measure before adding a second watch protocol.
+- **Lane ring memory:** measure combined capture/playback provisioning with
+  many lanes. The old 256KB/384KB figures describe different paths, not a
+  verified total. Capture selection must not disable playback, and format
+  changes must not find a missing ring.
+- **Global note revision:** `restate_lanes` still rebuilds every lane after a
+  note edit. Measure its cost before considering per-recording invalidation,
+  which adds a lock-order dependency.
+- **Plugin-editor meter overhead:** measure the two chain-end scans while only
+  the plugin editor is watched before adding another watch protocol.
 
-## Reviews and external verification
+## Remaining reviews
 
-- [ ] **Review the unpushed batch against `AGENTS.md`.** Read both individual
-  commits and their aggregate diff; rank concrete failures separately from
-  observations. A pass on 2026-09-07 covered `9ca24d44..275534ab` - the 26
-  commits of that day, 36 files - across the ramp fix, the oversized-record
-  change, the pitch/voice swap rewrite, `track_width`, `Block`'s
-  `aria-disabled`, the e2e harness rework and `recording_references`. It found
-  no functional defect and one ASCII violation, since fixed, and confirmed six
-  of the seven areas by running something rather than by reading. What that
-  pass did **not** reach is everything before `9ca24d44`: the last full
-  adversarial pass reached `3be66b0b` (2026-09-06), before independent
-  endpoints and recent reliability fixes.
-  The later solo-safe review covered only that removal's engine/persistence.
-  Outstanding areas include pitch/shift DSP correctness and listening,
-  `sweep/src/colours.rs`, tools, network/peer/spectrum, track peaks/import/export,
-  and Windows. The old literal `data-test` sweep was completed, not pending;
-  passing source audits still does not establish runtime browser behavior.
-- [ ] **Reconcile stale model explanations in `AGENTS.md`.** The sections
-  "What a strip offers follows what reaches it", "A meter preference is not a
-  capability", and "A bus is not a signal kind" still describe removed
-  `MidiMeter`, `signal`, or transient-carries presentation. The 2026-09-07
-  configured-channel decisions supersede those descriptions. Preserve the
-  reasons for separate audio/MIDI processing and tail demand while updating
-  the obsolete model claims; do not turn them into new feature decisions.
-- [ ] **Review the dark screenshots and remaining UI areas.** The last full
-  visual pass reached `3be66b0b`; 169 dark frames were largely unread.
-  Tracks/piano roll, plots/analyzers, manual and settings remain review gaps.
-  Trace claims to current styles; use existing snapshots and do not add
-  screenshot calls solely for review.
+- [ ] **Review the unpushed work outside the completed passes.** The last full
+  adversarial review reached `3be66b0b`. A later pass covered
+  `9ca24d44..275534ab`; the solo-safe pass covered that removal's engine and
+  persistence. The worktree wind-down reconciled branch contents, not the
+  correctness of every intervening change. Remaining areas include independent
+  endpoints/reliability changes, pitch/shift DSP and listening,
+  `sweep/src/colours.rs`, tools, network/peer/spectrum, track peaks and
+  import/export, and Windows. Review individual commits and aggregate behavior;
+  completed source audits do not establish browser or audio behavior.
+- [ ] **Update stale model explanations in `AGENTS.md`.** "What a strip
+  offers follows what reaches it", "A meter preference is not a capability",
+  and "A bus is not a signal kind" still describe removed `MidiMeter`,
+  `signal`, or transient-carries presentation. Align them with the configured
+  channel model while preserving reasons for separate processing passes and
+  tail demand.
+- [ ] **Finish the visual review.** The last full pass reached `3be66b0b`;
+  dark frames, tracks/piano roll, plots/analyzers, manual and settings remain
+  gaps. Use the existing screenshots and current styles; do not add screenshot
+  calls solely for review. Consolidate findings with the UI list above.
 
-Batch adversarial and visual reviews recur when local work accumulates beyond
-`origin/main`; completion of one pass does not retire that review practice.
+## Parked on environment or authorization
 
-## Parked
-
-Each item below is blocked by something no agent in this checkout can supply.
-The rationale is part of the item: unpark it when the stated blocker lifts, and
-do not re-file it as ordinary work in the meantime.
-
-- **Windows MIDI transport is missing.** Independent endpoints exist, but
-  hardware MIDI and Virtual Instrument injection need a Windows event transport.
-  *Parked on environment:* there is no Windows host reachable from here, and the
-  user deferred win11 on 2026-09-06.
-- **Compile and verify the Windows backend after the endpoint changes.** Linux
-  checks do not cover WASAPI. Include `Control::rebind` feed/carries updates and
-  `a_rebind_settles_what_an_output_strip_carries`. Use the worktree's
-  `WIN_MOUNT` with `./win-build.sh -c` when Windows is available. *Parked on
-  environment and on the user's 2026-09-06 deferral;* do not retry win11 for now.
-- **Acknowledge note releases before retiring a remote-peer output.** The
-  network send queue cannot prove remote consumption. PipeWire now retains the
-  original MIDI endpoint for releases and downstream buffer acknowledgement,
-  bounded by two seconds. Never pay old debt to a replacement port. *Parked on
-  environment:* the PipeWire half is implemented with regressions and what
-  remains is confirmation on a live daemon plus the Windows event transport
-  above, which is itself parked.
-- **Profile a metering browser desk before more frame optimization.** Establish
-  analyzer cost and whether settings/plugin redraws matter beside meters;
-  allocation counts alone are not a profile. *Parked on authorization:* this
-  needs a built, instrumented desk under a profiler, and builds are user-run.
-- **Verify the PipeWire report's proposed reproducer.** The source-checked draft
-  is in `docs/pipewire-control-mixer-report.md`. It still needs an affected
-  runtime version and an executable reproduction log; nothing has been submitted.
-  *Parked on external dependency:* the affected upstream version is not installed
-  here, and submitting the report upstream is the user's call, not an agent's.
-- **Confirm a forced quantum still overrides per-node settings.** `clock.quantum`
-  was 1024 with a 64/1024 range on the daemon checked 2026-09-07, and
-  `clock.force-quantum` was 0 — nothing forced, and no node on the machine
-  carried `node.force-quantum` or `node.latency` at all, so there was nothing for
-  a forced quantum to override. *Parked on authorization:* proving the override
-  means writing `clock.force-quantum` into the live daemon's metadata, which
-  changes the quantum of the user's running audio interface. The driver-group
-  half of the old item is answered and now in `AGENTS.md`.
-- **Measure network MIDI on two machines for an hour.** Report clock drift and
-  fast-path loss on a real network; repository checks cannot substitute. *Parked
-  on environment:* only one machine is available to this checkout.
+- **Windows MIDI transport and backend verification.** Independent endpoints
+  exist, but hardware MIDI and virtual-instrument injection still lack a
+  Windows event transport. WASAPI changes also need compilation and tests,
+  including `Control::rebind` and
+  `a_rebind_settles_what_an_output_strip_carries`. No Windows host is
+  available, and the user's 2026-09-06 win11 deferral still applies. When it
+  lifts, point `./win-build.sh -c` at the checkout actually under test.
+- **Remote-output note-release acknowledgement.** Network queue admission
+  still cannot prove remote consumption. PipeWire already retains the original
+  endpoint until releases and downstream buffers drain, with a two-second
+  bound; live-daemon confirmation remains. Keep remote acknowledgement
+  separate from this implemented native guarantee, and never transfer release
+  debt to a replacement endpoint. Windows transport remains blocked above.
+- **Profile a metering browser desk before more frame optimization.**
+  Measure analyzers and settings/plugin redraws beside meters. Allocation
+  counts do not replace profiling. A built, instrumented live desk still
+  needs explicit authorization.
+- **Verify the PipeWire report's reproducer.**
+  `docs/pipewire-control-mixer-report.md` is a source-checked draft, not an
+  executed reproduction or submitted report. The affected upstream version
+  is unavailable here; obtain an executable reproduction log when it is.
+  Submission remains the user's call.
+- **Confirm forced quantum overrides per-node settings.** The previous daemon
+  check had `clock.force-quantum = 0` and no per-node force/latency properties,
+  so it did not exercise an override. Proving it changes the running audio
+  interface's metadata and needs explicit authorization. The driver-group
+  question is already settled in `AGENTS.md`.
+- **Measure network MIDI between two machines for an hour.** Clock drift and
+  fast-path loss need a real network; only one machine is available.
