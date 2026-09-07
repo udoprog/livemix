@@ -113,7 +113,7 @@ and `channel-surface` on the same day; both heads were already carried by `main`
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
-- [ ] **Silence synth pitches above Nyquist.** User-decided 2026-09-07, out of
+- [ ] **Silence synth pitches above Nyquist.** *Dispatched 2026-09-07 to the `synth-nyquist` worker.* User-decided 2026-09-07, out of
   keeping the aliasing or clamping to the top playable note: a note the sample
   rate cannot reproduce does not sound at all. Clamping was rejected because it
   mistunes, and aliasing because it is audibly wrong. The runaway oscillator
@@ -202,16 +202,24 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   the same tree, so the pane needs a tool of its own rather than reading that
   one.
 
+  **A paint drag lays a run of grid-step notes** - user-decided 2026-09-07, over
+  drawing one note as long as the drag. Paint is for a line of them, a hi-hat's
+  worth at a time, and overshooting is undone by deleting rather than by
+  dragging back. Say what it does when there is no grid to step by.
+
   Note `draw_note` currently refuses unless the tool is `Hand`, so drawing a
   note is a hand gesture today. Under a paint tool that inverts, and the
   double-click that draws one should keep working under the hand so the change
   takes nothing away.
 - [ ] **A key on the roll's keyboard writes a note at the playhead.** *Dispatched 2026-09-07 to the `roll-editing` worker.*
   User-reported 2026-09-07. Pressing a piano key should add a note at the
-  playhead in the take being edited, not only sound the pitch. Decide how long
-  the note it writes is - the grid step where there is a grid is the obvious
-  answer, and there needs to be one when there is not - and what happens when
-  the playhead is outside the take being edited. This is a way of entering notes
+  playhead in the take being edited, not only sound the pitch. **The note lasts as long as
+  the key is held** - user-decided 2026-09-07, over a grid step. The press opens
+  a note at the playhead and the release closes it, which needs a time source
+  the playhead alone does not give: with the transport stopped it does not move,
+  so hold time is wall clock converted at the current tempo, and with it rolling
+  the two should agree. Say which you used. Decide what happens when the
+  playhead is outside the take being edited. This is a way of entering notes
   rather than an audition, so it belongs with the drawing gestures and wants the
   same undo.
 - [ ] **A MIDI take resizes freely.** User-reported 2026-09-07: dragging either
@@ -274,8 +282,9 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   made as. Existing buses have a stored signal that has to keep meaning what it
   meant.
 
-  Decide what a bus with `None` channels and MIDI off is, and refuse it or draw
-  it deliberately rather than letting it exist by accident.
+  **A bus carrying nothing is allowed and greys**, user-decided 2026-09-07,
+  over refusing to turn the last one off. It stays configurable so something can
+  be turned back on, which is the same rule the greying item gives a strip.
 
   This also settles the bus half of the meter item below: once a bus has a
   `MidiEnabled` of its own, the rule that meters follow what a channel is
