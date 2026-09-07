@@ -72,15 +72,24 @@ or live application run still needs explicit authorization.
   delivery/watch behavior with the user before changing the engine. Do not
   reopen the settled meter presentation or conflate this with the repaired
   MIDI-bus fixture.
-- [ ] **Make every row in a raw settings window editable.** _(dispatched: raw-rows worker)_
-  The user's stated expectation on 2026-09-07 is that everything a raw window
-  shows can be edited. `Raw::port` handles 17 of `PORT_ROW`'s 21 fields and
-  `Raw::bus` 12 of `BUS_ROW`'s 15; `Width`, `StripLayout`, `Controller` and
-  `Ord` fall through to `_ => return false`, and `Raw::settable` draws them as
-  ordinary rows that silently refuse. `Width` and `StripLayout` should work
-  through the existing plain-config arm. `Ord` and `Controller` need a mutator
-  of their own, and if either genuinely should not be typed into a raw row the
-  window has to say so where the user can see it rather than just refusing.
+- [ ] **Make a DCA's raw rows editable too.** `0a71c80a` gave `Width`,
+  `StripLayout`, `Ord` and `Controller` their dispatch arms on ports and buses,
+  and `DCA_ROW` has the identical defect: it lists `Width`, `StripLayout` and
+  `Ord`, and `Raw::dca` names an arm for none of them. A DCA is drawn as a
+  strip and its raw window is reachable, so this is now the one place a user
+  still meets rows that refuse without saying why. `Width` and `StripLayout` go
+  through the existing plain arm, since `Dca::set_config` handles both on
+  either side; `Ord` wants a `Global::set_dca_order` beside `set_port_order`,
+  over the existing `reorder_dca`.
+- [ ] **Give a controller-owned port somewhere to be read.**
+  `ConfigField::Controller` is writable on a port as of `0a71c80a`, and the
+  web-side `Port::set_config` now takes it so an open browser hears
+  `join_port_to` rather than learning a port's controllers only from a full
+  `PortUpdatedEvent`. The raw *row* is still unreachable: `controllers_config`
+  omits it unless the port has controllers, and `controllers::owned_ports`
+  filters exactly those ports out of the mixer, so such a port has no strip and
+  a port's raw window opens only from a strip menu. Decide whether controller
+  ports should be reachable at all; until they are, that row is dead.
 - [ ] **Measure whether saw/square need stronger anti-aliasing.** Triangle
   now uses polyBLAMP. At note 108, the earlier measurements put saw/square
   worst folds at -31.9 dB (44.1k) and -30.2 dB (48k), versus triangle's
