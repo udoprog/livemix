@@ -151,6 +151,16 @@ struct Graphs<'a> {
     foreign: &'a HashMap<(PortId, u32, GlobalId), GlobalId>,
 }
 
+impl Graphs<'_> {
+    /// A strip's far side meets devices on the opposite axis, not this one's
+    /// device run. Read the inventory so narrowing either axis cannot hide it.
+    fn meets(&self, axis: RoutingAxis) -> bool {
+        self.ports.values().any(|port| {
+            port.direction == axis.opposite().machine() && self.nodes.contains_key(&port.node)
+        })
+    }
+}
+
 /// One line of an axis: a row of the matrix, or a column of it.
 struct Line {
     end: End,
@@ -1643,10 +1653,7 @@ impl Routing {
             RoutingEnd::Port(_) | RoutingEnd::Bus(_) => Vec::new(),
         };
 
-        let met = graphs
-            .ports
-            .values()
-            .any(|port| port.direction == axis.machine() && graphs.nodes.contains_key(&port.node));
+        let met = graphs.meets(axis);
 
         let own = axis.desk();
 
@@ -3445,6 +3452,61 @@ mod tests {
             layout: None,
             outputs: HashMap::new(),
         }
+    }
+
+    fn one_device_meets_the_opposite_axis(direction: Direction, axis: RoutingAxis) {
+        let node_id = GlobalId::new(10);
+        let port_id = GlobalId::new(11);
+        let nodes = BTreeMap::from([(
+            node_id,
+            GraphNode {
+                id: node_id,
+                props: Props::new(),
+            },
+        )]);
+        let ports = BTreeMap::from([(
+            port_id,
+            GraphPort {
+                id: port_id,
+                node: node_id,
+                direction,
+                props: Props::new(),
+            },
+        )]);
+        let links = BTreeMap::new();
+        let foreign = HashMap::new();
+        let mut graphs = Graphs {
+            nodes: &nodes,
+            ports: &ports,
+            links: &links,
+            foreign: &foreign,
+        };
+
+        assert!(graphs.meets(axis));
+        assert!(!graphs.meets(axis.opposite()));
+
+        let empty_nodes = BTreeMap::new();
+        graphs.nodes = &empty_nodes;
+        assert!(!graphs.meets(axis), "an orphan graph port is not a device");
+
+        let empty_ports = BTreeMap::new();
+        graphs.nodes = &nodes;
+        graphs.ports = &empty_ports;
+        assert!(
+            !graphs.meets(axis),
+            "a device without ports meets neither axis"
+        );
+        assert!(!graphs.meets(axis.opposite()));
+    }
+
+    #[test]
+    fn a_source_only_device_exposes_input_destinations() {
+        one_device_meets_the_opposite_axis(Direction::Output, RoutingAxis::To);
+    }
+
+    #[test]
+    fn a_sink_only_device_exposes_output_sources() {
+        one_device_meets_the_opposite_axis(Direction::Input, RoutingAxis::From);
     }
 
     /// **A device line answers with the desk port its traffic arrives on**,
