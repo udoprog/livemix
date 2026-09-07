@@ -133,7 +133,9 @@ takes.
   drawn. Dragging a stem moves everything picked by the same amount, which
   keeps the shape of what was played. Holding Alt and dragging the note itself
   does the same thing far more finely, and **Louder** and **softer**, on the
-  lane's menu, move the picked notes a step at a time.
+  lane's menu, move the picked notes a step at a time. Double-clicking a stem
+  puts that note back to the velocity a drawn note is struck at, which is a way
+  home from a drag that went somewhere unhelpful.
 - **Delete.** Delete or Backspace takes the picked notes out of the take.
 - **Pick many.** Holding Alt and dragging across the empty roll picks every
   note the sweep covers; **Select all** on the lane's menu picks every note

@@ -344,6 +344,9 @@ impl Component for PianoRoll {
                         key={format!("{}-{}-{}", note.channel, note.note, note.at)}
                         class={classes!("piano-stem", picked.then_some("picked"))}
                         data-test="stem"
+                        data-note={drawn.note.to_string()}
+                        data-channel={drawn.channel.to_string()}
+                        data-at={note.at.to_string()}
                         data-velocity={drawn.velocity.to_string()}
                         title={said(&drawn)}
                         style={format!("left: {left:.4}%; height: {stem:.4}%")}

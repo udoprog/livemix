@@ -428,6 +428,7 @@ e2e::harness! {
         the_brush_lays_a_run_of_notes_one_to_a_grid_step,
         the_bar_shows_more_of_the_keyboard_and_fits_it_back,
         a_takes_menu_opens_the_editor_on_that_take_alone,
+        a_double_click_on_a_stem_puts_the_velocity_back,
         a_key_on_the_editors_keyboard_writes_a_held_note,
         a_lane_offers_every_kind_and_disables_what_its_tap_cannot_give,
         a_bus_lane_capture_picker_changes_and_restores_every_kind,

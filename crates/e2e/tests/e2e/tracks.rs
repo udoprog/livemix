@@ -2936,6 +2936,85 @@ pub async fn a_takes_menu_opens_the_editor_on_that_take_alone(
     Ok(())
 }
 
+/// How hard each note the pane is drawing was struck, in the order the roll
+/// draws them.
+async fn editor_velocities(driver: &TestDriver) -> Result<Vec<String>> {
+    driver.find_all_attrs(EDITOR_STEM, "data-velocity").await
+}
+
+/// The first stem the pane's velocity lane draws, which is the one every
+/// gesture in the reset test is aimed at.
+async fn first_stem(driver: &TestDriver) -> Result<e2e::TestElement> {
+    driver
+        .find_all(By::Css(EDITOR_STEM))
+        .await?
+        .into_iter()
+        .next()
+        .context("the pane drew no velocity lane")
+}
+
+/// **A double-click on a stem puts that note back to the default velocity**,
+/// which is the roll's own and is not the Keyboard window's. A stem dragged
+/// somewhere unhelpful has a way home that is not another careful drag.
+#[tracing::instrument(skip_all)]
+pub async fn a_double_click_on_a_stem_puts_the_velocity_back(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let was = editor_velocities(driver).await?;
+
+    let stem = first_stem(driver).await?;
+    let over = stem.rect().await?;
+
+    stem.drag_by(0, -(over.height / 2.0).max(8.0) as i64)
+        .await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the drag to change a velocity", async || {
+            Ok(editor_velocities(driver)
+                .await?
+                .first()
+                .is_some_and(|now| Some(now) != was.first()))
+        })
+        .await?;
+
+    let moved = editor_velocities(driver).await?;
+
+    ensure!(
+        moved.first().is_some_and(|now| now != DEFAULT_VELOCITY),
+        "the drag left the stem on the default, so the reset proves nothing: \
+         {moved:?}"
+    );
+
+    first_stem(driver).await?.double_click().await?;
+
+    driver
+        .wait_until("the double-click to put the velocity back", async || {
+            Ok(editor_velocities(driver)
+                .await?
+                .first()
+                .is_some_and(|now| now == DEFAULT_VELOCITY))
+        })
+        .await?;
+
+    let put = editor_velocities(driver).await?;
+
+    ensure!(
+        put.len() == moved.len(),
+        "the reset changed how many notes the take carries: {put:?}"
+    );
+
+    ensure!(
+        put[1..] == moved[1..],
+        "the reset moved a stem it was not aimed at: {put:?} against {moved:?}"
+    );
+
+    Ok(())
+}
+
 /// **A key of the pane's keyboard writes a note that lasts as long as it is
 /// held.** The playhead does not move while the transport is stopped, so the
 /// length comes off the browser's own clock; what is asserted is the property
@@ -3393,6 +3472,14 @@ const TAKE_EDIT_NOTES: &str = "[data-test='take-edit-notes']";
 /// One take as the pane draws it, which is what says whether the pane was
 /// opened on a take or on the track it belongs to.
 const EDITOR_TAKE: &str = "[data-test='editor-take']";
+
+/// A stem of the pane's own velocity lane, which is where a double-click puts
+/// a velocity back.
+const EDITOR_STEM: &str = "[data-test='note-editor'] [data-test='stem']";
+
+/// What a note is struck at when the roll has nothing to copy, which is what a
+/// reset returns one to: `DRAWN_VELOCITY`, the middle of the range.
+const DEFAULT_VELOCITY: &str = "64";
 
 /// One key of the pane's keyboard, which writes a note at the playhead for as
 /// long as it is held.

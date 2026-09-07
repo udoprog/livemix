@@ -458,6 +458,54 @@ impl Tracks {
         None
     }
 
+    /// **Put one note back to the velocity a drawn note is struck at**, which
+    /// is what a double-click on its stem means: a stem dragged somewhere
+    /// unhelpful has a way home that is not another careful drag.
+    ///
+    /// [`DRAWN_VELOCITY`] is the default it returns to. That is the roll's own
+    /// and is not the Keyboard window's, which plays a different surface.
+    ///
+    /// **The stem is found under the pointer rather than handed over by
+    /// itself.** A press on a stem captures the pointer so that a drag can
+    /// leave the strip, and a captured pointer sends the double-click that
+    /// follows to whatever holds the capture instead of to the stem - so a
+    /// press of the stem's own could never hear it.
+    fn reset_velocity(&mut self, ctx: &Context<Self>, stem: &web_sys::Element) -> bool {
+        let (Some(snippet_id), Some(part)) = (snippet_of(stem), part_of(stem)) else {
+            return false;
+        };
+
+        let (Some(channel), Some(pitch), Some(at)) = (
+            said_as(stem, "data-channel"),
+            said_as(stem, "data-note"),
+            said_as(stem, "data-at"),
+        ) else {
+            return false;
+        };
+
+        let key = (channel, pitch, at);
+
+        let Some(notes) = self.notes.get(&(snippet_id, part)) else {
+            return false;
+        };
+
+        let Some(note) = notes.iter().find(|note| note.key() == key).copied() else {
+            return false;
+        };
+
+        if note.velocity == DRAWN_VELOCITY {
+            return false;
+        }
+
+        let put_back = api::Note {
+            velocity: DRAWN_VELOCITY,
+            ..note
+        };
+
+        self.send_edit(ctx, snippet_id, part, vec![note], vec![put_back]);
+        true
+    }
+
     /// Take hold of a note, picking it first if it was not already picked.
     pub(crate) fn press_note(
         &mut self,
@@ -975,6 +1023,10 @@ impl Tracks {
             return false;
         };
 
+        if let Some(stem) = under.closest(".piano-stem").ok().flatten() {
+            return self.reset_velocity(ctx, &stem);
+        }
+
         if under.closest(".piano-note").ok().flatten().is_some() {
             return false;
         }
@@ -1265,6 +1317,12 @@ pub(crate) fn pitch_wheel(link: &html::Scope<Tracks>, track_id: TrackId) -> Call
             pan: e.shift_key(),
         })
     })
+}
+
+/// One of an element's numbers, where a `data-` attribute is how the element
+/// says which note it draws.
+fn said_as<T: std::str::FromStr>(element: &web_sys::Element, name: &str) -> Option<T> {
+    element.get_attribute(name)?.parse().ok()
 }
 
 /// The browser's own clock, in milliseconds, or zero where there is no window
