@@ -14,6 +14,15 @@ Its necessary targeted builds and execution are authorized, not releases or
 installation. The live browser check and both targeted keyboard e2e tests passed;
 their implementation and verification details are in Git history and `AGENTS.md`.
 
+Current batch (2026-09-07), in separate worktrees:
+
+- **channel_contract:** bound e2e browser startup and teardown, including crashes.
+- **channel_backend:** retire MIDI recordings when undo history releases them.
+- **channel_surface:** fix confirmed pitch/voice transition and tail defects;
+  add high-sample-rate period-search coverage without choosing a Nyquist policy.
+- **lead:** review and merge finished changes, maintain this list, and coordinate
+  compile checks. No Windows work, installation or full test sweep in this batch.
+
 ## Routing, MIDI and DSP
 
 - [ ] **Windows MIDI transport is missing.** Independent endpoints exist, but
