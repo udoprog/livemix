@@ -38,14 +38,6 @@ or live application run still needs explicit authorization.
 
 ## Routing, MIDI and DSP
 
-- [ ] **Confirm the 60 dB tail threshold with the user.** `15a47de8` budgets
-  the Alien and Underwater feedback tails against `SILENT`, an amplitude of
-  0.001, because that is what `delay.rs` already counted echo repeats down to
-  and what `reverb.rs`'s RT60 assumes. At -80 dB the budgets become 162 ms and
-  171 ms, at -100 dB 200 ms and 211 ms. `SILENT` is shared, so a quieter floor
-  lengthens the echo's tail as well, and a longer tail keeps an unrouted bus
-  mixed for that much longer. Per-plugin thresholds are possible but give up
-  the single-threshold story.
 - [ ] **Measure idle port-chain cost before adding a tail gate.**
   `Processor::read_inputs` keeps an audio-width port active when its chain
   produces audio, including an idle synth with MIDI support. Buses already
@@ -54,7 +46,7 @@ or live application run still needs explicit authorization.
   Include pitch/voice Hilbert-pair processing: both paths now stay warm on
   every sample to avoid re-entry transients, so an optimization must preserve
   that behavior and cannot simply stop feeding the unselected path.
-- [ ] **Measure the step a voice swap onto a shifting voice makes.** A plain
+- [ ] **Measure the step a voice swap onto a shifting voice makes.** _(dispatched: voice-step worker)_ A plain
   Chipmunk-to-Giant swap steps about 0.17 in a single sample at 48 kHz, some
   16 times the settled signal's own slew, roughly 25 ms after the request and
   mid-block, at every rate tested. It is identical with and without a
@@ -74,16 +66,15 @@ or live application run still needs explicit authorization.
   delivery/watch behavior with the user before changing the engine. Do not
   reopen the settled meter presentation or conflate this with the repaired
   MIDI-bus fixture.
-- [ ] **Decide which other raw rows should be writable.** `b81e78d1` gave
-  `MidiEnabled` its dispatch arm on both sides, but the raw window still
-  cannot write four more rows the server lists: `Width`, `StripLayout`,
-  `Controller` and `Ord` are in `PORT_ROW`, and `Width`, `StripLayout` and
-  `Ord` are in `BUS_ROW`, with no arm in `Raw::port` or `Raw::bus`. `Width`
-  and `StripLayout` would work through the existing generic arm today, since
-  both web `set_config` implementations handle them. `Ord` and `Controller`
-  would not: the web-side `set_config` returns false for those, so each needs
-  either a mutator of its own or a deliberate note saying it is not writable
-  from here.
+- [ ] **Make every row in a raw settings window editable.** _(dispatched: raw-rows worker)_
+  The user's stated expectation on 2026-09-07 is that everything a raw window
+  shows can be edited. `Raw::port` handles 17 of `PORT_ROW`'s 21 fields and
+  `Raw::bus` 12 of `BUS_ROW`'s 15; `Width`, `StripLayout`, `Controller` and
+  `Ord` fall through to `_ => return false`, and `Raw::settable` draws them as
+  ordinary rows that silently refuse. `Width` and `StripLayout` should work
+  through the existing plain-config arm. `Ord` and `Controller` need a mutator
+  of their own, and if either genuinely should not be typed into a raw row the
+  window has to say so where the user can see it rather than just refusing.
 - [ ] **Measure whether saw/square need stronger anti-aliasing.** Triangle
   now uses polyBLAMP. At note 108, the earlier measurements put saw/square
   worst folds at -31.9 dB (44.1k) and -30.2 dB (48k), versus triangle's
@@ -115,14 +106,15 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
-- [ ] **Decide the piano-roll label threshold with the user.** `9ce69991`
-  withholds a key's name once its row is shorter than `$piano-key-name-room`
-  (13px), measured by the stylesheet on the key it actually drew. At the
-  default two-octave zoom in a short pane that hides every name, which is what
-  the item asked for but may not be what the user wants. Confirm whether the
-  threshold should drop, and whether every white key should be named when
-  there is room rather than only the C at the foot of each octave.
-- [ ] **Decide whether a cancelled lane-height resize should commit.**
+- [ ] **Lower the piano-roll note-name threshold.** _(dispatched: tracks worker)_
+  The user chose on 2026-09-07 that names should keep appearing in tighter
+  rows, accepting that they get quite small before they vanish. Lower
+  `$piano-key-name-room` (13px) and `$piano-key-name-size` (10px) together, so
+  the name still fits its row without clipping or crowding. Withholding a name
+  from a row too short for it stays wanted; only the row it happens at moves.
+  They chose to keep naming the C at the foot of each octave rather than every
+  white key.
+- [ ] **Decide whether a cancelled lane-height resize should commit.** _(dispatched: tracks worker)_
   `cancel_lane` still maps to `Msg::DropLane`, so a lane-height drag that loses
   the pointer stores whatever height it was passing through. `9a17fe8a` fixed
   exactly this for the head-width grip by adding `Msg::CancelHead`; the sibling
@@ -145,15 +137,6 @@ or live application run still needs explicit authorization.
   previous one. Preserve the existing note-entry behavior while adding audible
   feedback. Test pitch and destination through a real processing cycle, plus
   release and cancellation behavior.
-- [ ] **Confirm the softened take ground with the user.** `c1e1dbae` replaced
-  the take's `theme.sink($primary-color, 30%)` with `--take-color`, the primary
-  washed 22% into the surface so it flips with the theme on its own. Measured
-  chroma falls from about 82 to about 24 in both themes while the take stays
-  22-41 units from the pane behind it. **The 22% is the worker's number and the
-  tests pin only "less colour than the notes" and "still told from the desk"**,
-  so a taste change will not fight them. It also applies to audio takes, since
-  one rule serves both kinds and that is what keeps the list and the pane
-  consistent; the item only asked about MIDI.
 - [ ] **Let Quantize choose a time interval or a musical subdivision.**
   Reuse the grid settings interface and terminology for two timing modes:
   **Time** uses a fixed interval in seconds or milliseconds; **Tempo** uses
@@ -180,7 +163,7 @@ or live application run still needs explicit authorization.
   Keep it aligned with the notes while zooming and panning. Reuse the Tracks
   timeline's components and CSS where practical so ticks, labels, playhead,
   sizing, and interaction states remain consistent, including at narrow widths.
-- [ ] **Make the piano-roll toolbar look and feel like the Tracks toolbar.**
+- [ ] **Make the piano-roll toolbar look and feel like the Tracks toolbar.** _(dispatched: tracks worker)_
   User-reported: Tracks shows text on its Drag/Paint buttons, while the roll
   shows icons alone; the roll's navigation buttons also use a different style
   and size. Compare `tracks/editor.rs::editor_bar` and its tool picker with
@@ -190,17 +173,17 @@ or live application run still needs explicit authorization.
   Keep the two tool selections independent; this is presentation consistency,
   not a change to what the tools operate on. Verify both bars together at normal
   and narrow widths, including navigation controls and active/disabled states.
-- [ ] **Give both Fader and Rotary a keyboard route back to the detent.**
+- [ ] **Give both Fader and Rotary a keyboard route back to the detent.** _(dispatched: controls worker)_
   Neither offers one: a double-click is the only way back, so a control reached
   by keyboard cannot be returned to its detent at all. `b5f10547` deliberately
   did not invent a binding for the knob alone, since any candidate
   (`Backspace`, `Delete`, `Escape` - which a menu already owns) would exist
   nowhere else in the desk. Decide it once for both controls.
-- [ ] **Stop Fader's wheel and double-click firing while it is disabled.**
+- [ ] **Stop Fader's wheel and double-click firing while it is disabled.** _(dispatched: controls worker)_
   `Fader` leaves `onwheel` and `ondblclick` attached and relies only on a
   missing `tabindex`, so a disabled fader still answers a wheel. `Rotary` gates
   the messages in `update` and genuinely refuses; make the fader match.
-- [ ] **Compare all of `Rotary`'s props in `changed`.** `title`, `detent` and
+- [ ] **Compare all of `Rotary`'s props in `changed`.** _(dispatched: controls worker)_ `title`, `detent` and
   `readout` are still not compared, so a change to one of them alone leaves the
   knob stale. Pre-existing, and `b5f10547` added `min`/`max` only because they
   now appear in the DOM. `Slider` uses `props != old`, which here would redraw
