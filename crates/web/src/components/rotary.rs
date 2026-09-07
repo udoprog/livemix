@@ -271,17 +271,23 @@ impl Component for Rotary {
         }
     }
 
+    /// Everything a knob is drawn from is compared, which is what a named list
+    /// of the fields that matter kept failing to be: it left out the title, the
+    /// detent and the readout, so a knob whose reading changed to decibels, or
+    /// whose greyed-out reason arrived, went on drawing the old one.
+    ///
+    /// The list would be every field but `onchange` anyway, and comparing that
+    /// one costs a redraw only where a call site hands over a callback it built
+    /// this render. Of the four places a knob is drawn three hand it one built
+    /// once and kept, and the fourth is a lane's menu, which is drawn only
+    /// while it is open. That is the trade a fader and a slider already take.
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         let props = ctx.props();
         let moved = self.knob.offer(props.value);
 
         let relearned = props.address != old.address && self.reread_learning(ctx);
 
-        moved
-            || relearned
-            || props.disabled != old.disabled
-            || props.class != old.class
-            || (props.min, props.max) != (old.min, old.max)
+        moved || relearned || props != old
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -533,10 +539,33 @@ fn heat(level: f32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Readout, heat, key_to, level_of, stop_of, turn_of};
+    use yew::{AttrValue, Callback, Classes};
+
+    use super::{Props, Readout, heat, key_to, level_of, stop_of, turn_of};
+    use crate::components::ControlAddress;
     use crate::gain;
     use crate::travel::Travel;
     use crate::wheel::Notch;
+
+    /// A knob to move one field of at a time.
+    fn props() -> Props {
+        Props {
+            value: 0,
+            min: -100,
+            max: 100,
+            detent: 0,
+            label: AttrValue::from("Trim"),
+            name: AttrValue::from("trim"),
+            readout: Readout::TrimDb,
+            step: 1,
+            disabled: false,
+            title: None,
+            fill: false,
+            address: None,
+            onchange: Callback::noop(),
+            class: Classes::new(),
+        }
+    }
 
     /// Where a value on this range points and sweeps to, the way the view
     /// reads it.
@@ -635,6 +664,43 @@ mod tests {
             key_to("PageDown", i32::MIN, wide, i32::MIN, 0),
             Some(i32::MIN)
         );
+    }
+
+    /// **Every field a knob is drawn from tells two knobs apart.** What
+    /// `changed` asks is whether the props moved, so what it is worth rests on
+    /// this: a field the comparison cannot see is a field the knob goes stale
+    /// on, which is what a named list of three of them had already done to the
+    /// title, the detent and the readout.
+    #[test]
+    fn every_field_a_knob_is_drawn_from_tells_two_apart() {
+        let moves: [(&str, fn(&mut Props)); 13] = [
+            ("value", |p| p.value = 1),
+            ("min", |p| p.min = -50),
+            ("max", |p| p.max = 50),
+            ("detent", |p| p.detent = 10),
+            ("label", |p| p.label = AttrValue::from("Balance")),
+            ("name", |p| p.name = AttrValue::from("balance")),
+            ("readout", |p| p.readout = Readout::Balance),
+            ("step", |p| p.step = 10),
+            ("disabled", |p| p.disabled = true),
+            ("title", |p| {
+                p.title = Some(AttrValue::from("nothing reaches"))
+            }),
+            ("fill", |p| p.fill = true),
+            ("class", |p| p.class = Classes::from("wide")),
+            ("address", |p| {
+                p.address = Some(ControlAddress::Global {
+                    control: api::GlobalControl::Play,
+                });
+            }),
+        ];
+
+        for (field, moved) in moves {
+            let mut props = props();
+            moved(&mut props);
+
+            assert!(props != self::props(), "a knob ignores its {field}");
+        }
     }
 
     #[test]
