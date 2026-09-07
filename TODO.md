@@ -212,6 +212,34 @@ test using it proves the rule, not that any real window reaches it.
   before deciding which. The user's reading of it is that the window "is quite
   confused what to do in that instance", so treat the narrowed-from-routing case
   as its own state to get right, not as a styling detail.
+- [ ] **A mapping's settings window jumps to the bottom when it is enabled or
+  disabled.** User-reported 2026-09-07. The switch is `midi-config-enabled` in
+  `midi_mapping_config.rs`, whose `SetEnabled` edits the mapping and lets the
+  state event redraw the window. Nothing in that file focuses or scrolls
+  anything - it has no `rendered` at all - so the jump comes from something
+  around it. The only scroll calls anywhere near are `Inspector::rendered`,
+  which is guarded by a one-shot `scroll` flag, and `help.rs`. Find out whether
+  `aim` re-arms that flag on a redraw, or whether the redraw drops the element
+  the browser was holding scroll against; either would land at the bottom
+  without anybody asking for it. Reproduce it in the browser before choosing,
+  and cover it with a test that toggles the switch and asserts the scroll
+  position is where it was.
+- [ ] **Give the mapping range its own widget.** User-reported 2026-09-07 as an
+  odd, slightly offset yellow border. Traced in the source, not yet seen in the
+  browser: `midi_mapping_config.rs` draws `RangeStrip` with `always=true`, which
+  makes `armed` permanently true, which keeps the `editing` class on it, which
+  in `_range_strip.scss` is `outline: 1px solid $meter-midi-color` with
+  `outline-offset: 2px` - a yellow line held two pixels off the shape, and
+  `$meter-midi-color` is `#ffe14a`. So the border is the editing affordance of
+  an overlay, showing permanently. `range-strip` is `position: absolute` and
+  built to lie over a fader or a rotary, taking the whole control while a drag
+  is in progress "because the control is inert then anyway" - in the mapping
+  form there is no control underneath and nothing to be inert, so both the
+  outline and the takeover are meaningless there. A widget of its own for a low
+  and a high inside a span, drawn like the rest of the form, is the right shape.
+  The two number fields beside it (`midi-range-low`, `midi-range-high`) and the
+  invert and whole-range presses are part of the same control and should be
+  designed with it, not left around a new strip.
 - [ ] **Unify pre/post-fader strength and add a non-hue cue.** The strip,
   chain-drop and routing-matrix treatments use different alpha/wash strengths;
   red/green alone distinguishes signal flow. Keep the matrix's existing
