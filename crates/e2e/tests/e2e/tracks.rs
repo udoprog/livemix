@@ -1288,9 +1288,9 @@ pub async fn a_closed_window_leaves_no_callback_behind(
     Ok(())
 }
 
-/// The tool picker, which is both tools standing on the row with the one in
-/// hand lit, and the lit one on its own. A tool wears a glyph and says its name
-/// in its title rather than beside it, so which one is lit is read by its key.
+/// The tool picker, which is every tool standing on the row with the one in
+/// hand lit, and the lit one on its own. Both pickers say drag and paint, so
+/// which one is lit is read by its key rather than by the word beside it.
 const TOOLS: &str = "[data-test='tracks-tools']";
 const TOOL_LIT: &str = "[data-test='tracks-tools'] [data-test='select-option'].active";
 
@@ -4216,6 +4216,112 @@ const LANE_EDIT_NOTES: &str = "[data-test='lane-menu-edit-notes']";
 /// The line between the list and the pane, which is the shared component the
 /// analyzer's own split is drawn with.
 const EDITOR_SEAM: &str = ".tracks-split > .seam";
+
+/// The list's own bar, which the pane's bar above the roll is meant to be a
+/// second drawing of rather than a second design.
+const TRANSPORT_BAR: &str = "[data-test='tracks-transport']";
+
+/// Every tool of the pane's picker, beside `EDITOR_TOOL`, which is the same run
+/// of them read for what each one says rather than which is lit.
+const EDITOR_TOOLS: &str = "[data-test='note-editor-tools']";
+
+/// **The pane's bar and the list's bar are one bar drawn twice.** They live in
+/// two components with nothing on screen to say they belong together, so what
+/// this guards is the thing a frame cannot see: a second set of rules that
+/// happens to match today and drifts tomorrow. Whether the numbers they agree
+/// on are the right ones is a question for the eye, and the frames answer it.
+#[tracing::instrument(skip_all)]
+pub async fn the_pane_bar_is_measured_like_the_list_bar(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let list = driver.find_one_by(TRANSPORT_BAR).await?;
+    let pane = driver.find_one_by(EDITOR_BAR).await?;
+
+    for property in [
+        "padding-top",
+        "padding-bottom",
+        "padding-left",
+        "padding-right",
+        "row-gap",
+        "column-gap",
+        "flex-wrap",
+        "border-bottom-width",
+    ] {
+        let there = driver.computed(&list, "", property).await?;
+        let here = driver.computed(&pane, "", property).await?;
+
+        ensure!(
+            there == here,
+            "the list's bar sets {property} to {there} where the pane's sets {here}"
+        );
+    }
+
+    for picker in [TOOLS, EDITOR_TOOLS] {
+        let options = format!("{picker} [data-test='select-option']");
+        let tools = driver.find_all(By::Css(options)).await?;
+
+        ensure!(
+            !tools.is_empty(),
+            "{picker} put no tools on the row to read"
+        );
+
+        for tool in tools {
+            ensure!(
+                !tool.text().await?.trim().is_empty(),
+                "a tool of {picker} stands on the row with nothing but its glyph"
+            );
+        }
+    }
+
+    let stepped = driver.find_one_by(EDITOR_PITCH_OUT).await?.rect().await?;
+    let undone = driver.find_one_by(UNDO).await?.rect().await?;
+
+    ensure!(
+        (stepped.height - undone.height).abs() <= 1.0,
+        "the pane's buttons stand {}px tall where the list's stand {}px",
+        stepped.height,
+        undone.height
+    );
+
+    ensure!(
+        (stepped.width - undone.width).abs() <= 1.0,
+        "the pane's buttons are {}px wide where the list's are {}px",
+        stepped.width,
+        undone.width
+    );
+
+    driver.snapshot("tracks-bars-wide").await?;
+
+    let wide = pane.rect().await?.width;
+
+    driver.set_window_size(760, 700).await?;
+
+    driver
+        .wait_until("the bars to settle into the narrow window", async || {
+            let pane = driver.find_one_by(EDITOR_BAR).await?;
+            Ok(pane.rect().await?.width < wide)
+        })
+        .await?;
+
+    for bar in [TRANSPORT_BAR, EDITOR_BAR] {
+        let element = driver.find_one_by(bar).await?;
+
+        let drawn = element.prop("clientWidth").await?.parse::<f64>()?;
+        let whole = element.prop("scrollWidth").await?.parse::<f64>()?;
+
+        ensure!(
+            whole <= drawn + 1.0,
+            "{bar} is {whole}px wide inside a {drawn}px window"
+        );
+    }
+
+    driver.snapshot("tracks-bars-narrow").await?;
+
+    Ok(())
+}
 
 #[tracing::instrument(skip_all)]
 pub async fn an_empty_track_opens_an_editor_that_can_draw_its_first_note(

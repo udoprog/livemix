@@ -215,7 +215,6 @@ impl Tracks {
                 <ChoiceBar<Tool>
                     current={self.tool}
                     {options}
-                    named={false}
                     prompt={self.l10n.text("tracks-tool")}
                     test="tracks-tools"
                     onchange={link.callback(Msg::SetTool)}
@@ -258,7 +257,7 @@ impl Tracks {
         };
 
         html! {
-            <row class="tracks-transport center">
+            <row class="tracks-bar center" data-test="tracks-transport">
                 <TransportBar ready={ctx.props().ready} />
                 {history}
                 {edits}

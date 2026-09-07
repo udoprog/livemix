@@ -8,10 +8,11 @@
     min-height: 0;
 }
 
-.tracks-transport {
+.tracks-bar {
     padding: $padding;
     border-bottom: 1px solid $border-color;
     flex: 0 0 auto;
+    flex-wrap: wrap;
 
     block-row > block,
     .tab {
@@ -645,12 +646,6 @@ $take-band: $padding-lg;
     border-top: 1px solid $border-color;
     background: $background-color;
     user-select: none;
-}
-
-.tracks-editor-bar {
-    padding: $padding-sm;
-    border-bottom: 1px solid $border-color;
-    flex: 0 0 auto;
 }
 
 .tracks-editor-shut {

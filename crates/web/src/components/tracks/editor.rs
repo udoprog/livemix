@@ -269,7 +269,7 @@ impl Tracks {
         ]);
 
         html! {
-            <row class="tracks-editor-bar center wrap gap-sm" data-test="note-editor-bar">
+            <row class="tracks-bar center" data-test="note-editor-bar">
                 {self.roll_tools(ctx)}
                 {self.quantize_row(ctx)}
                 {keyboard}
