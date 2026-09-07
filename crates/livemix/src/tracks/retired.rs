@@ -148,8 +148,12 @@ pub(crate) fn remove(storage: &dyn Storage, tracks: &Path, file_name: &str) -> R
         .remove(&path)
         .with_context(|| anyhow::anyhow!("Removing {}", path.display()))?;
 
-    let peaks = path.with_extension(file::PEAKS);
-    let _ = storage.remove(&peaks);
+    if path
+        .extension()
+        .is_some_and(|extension| extension == file::WAV)
+    {
+        let _ = storage.remove(&path.with_extension(file::PEAKS));
+    }
     let _ = storage.remove(&note_path(&path));
 
     tracing::info!(file = name, "Removed a set-aside recording for good");
@@ -183,8 +187,12 @@ pub(crate) fn take_back(storage: &dyn Storage, tracks: &Path, file_name: &str) -
         .remove(&path)
         .with_context(|| anyhow::anyhow!("Removing {}", path.display()))?;
 
-    let peaks = path.with_extension(file::PEAKS);
-    let _ = storage.remove(&peaks);
+    if path
+        .extension()
+        .is_some_and(|extension| extension == file::WAV)
+    {
+        let _ = storage.remove(&path.with_extension(file::PEAKS));
+    }
     let _ = storage.remove(&note_path(&path));
 
     tracing::info!(file = name, "Took a set-aside recording back");
@@ -206,6 +214,37 @@ mod tests {
     use crate::storage::Memory;
 
     const TRACKS: &str = "/takes";
+
+    #[test]
+    fn restoring_or_deleting_retired_midi_preserves_audio_companions() {
+        for restore in [false, true] {
+            let memory = Memory::new();
+            let tracks = Path::new(TRACKS);
+            let path = tracks.join("one.lmid");
+            memory.write(&path, b"midi marker").unwrap();
+            retire(&memory, tracks, &path, api::RetiredPass::Forgotten).unwrap();
+            let removed = directory(tracks);
+            let peaks = removed.join("one.peaks");
+            let audio = removed.join("one.wav");
+            memory.write(&peaks, b"audio peaks").unwrap();
+            memory.write(&audio, b"audio marker").unwrap();
+            if restore {
+                assert_eq!(
+                    take_back(&memory, tracks, "one.lmid").unwrap(),
+                    b"midi marker"
+                );
+            } else {
+                remove(&memory, tracks, "one.lmid").unwrap();
+            }
+            assert_eq!(memory.read(&peaks).unwrap(), b"audio peaks");
+            assert_eq!(memory.read(&audio).unwrap(), b"audio marker");
+            assert!(memory.open(&removed.join("one.lmid")).is_err());
+            assert!(memory.open(&note_path(&removed.join("one.lmid"))).is_err());
+            let remaining = list(&memory, tracks).unwrap();
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(remaining[0].file, "one.wav");
+        }
+    }
 
     /// **The audio survives the pass that used to unlink it**, and what took it
     /// is written down where it can be read afterwards.
