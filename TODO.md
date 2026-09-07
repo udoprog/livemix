@@ -239,6 +239,33 @@ test using it proves the rule, not that any real window reaches it.
   before deciding which. The user's reading of it is that the window "is quite
   confused what to do in that instance", so treat the narrowed-from-routing case
   as its own state to get right, not as a styling detail.
+- [ ] **A strip greys only when it carries nothing by configuration.**
+  User-decided 2026-09-07: a strip with no active route must stay configurable,
+  because configuring it is what you do *before* the route exists. The selective
+  greying stays - it is still per control, and what cannot mean anything is
+  still drawn rather than taken away - but the condition becomes the channel's
+  own configuration: grey when the audio layout is `None` **and** MIDI is off,
+  and not otherwise.
+
+  `Look` in `strip.rs` currently reads `carries` as "what actually reaches the
+  channel", and its doc says so in as many words: "a strip with nothing reaching
+  it greys until something does". That is the behaviour being replaced, and the
+  reasoning attached to it - that a generator in the strip's own chain can
+  produce audio the kind does not predict - is the argument the user has
+  overruled. Rewrite that doc with the rule rather than leaving it contradicting
+  the code.
+
+  This is the same substitution the meter item below makes: read
+  `Carries::configured(kind, midi_enabled)` rather than the `carries` the
+  backend overwrites through `set_port_carries`. Do the two together or one
+  straight after the other; they touch the same fields and would otherwise
+  disagree about what a strip is.
+
+  **A DCA has no configuration of its own to read.** `dca_carries` sums what its
+  targets carry, so a DCA riding nothing greys today. Decide what it should do
+  instead - most likely sum its targets' *configured* carries the same way -
+  rather than leaving it on the old rule by omission. Buses need their own
+  `Kind` and `MidiEnabled` first; that is the bus item above.
 - [ ] **Meters follow what the channel is configured to carry.** User-decided
   2026-09-07, about the "MIDI meter" row in a strip's settings window and its
   `auto` option. The rule is one sentence and applies both ways: a MIDI band is
