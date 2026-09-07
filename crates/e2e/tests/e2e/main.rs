@@ -519,6 +519,7 @@ e2e::harness! {
         udp_settings_are_disabled_rather_than_hidden,
         a_udp_address_that_cannot_be_opened_says_so,
         the_traffic_window_says_when_nothing_has_been_heard,
+        a_message_sent_while_the_window_is_up_arrives_in_it(controllers),
         the_traffic_window_lists_the_ports_it_listens_on(graph),
         a_midi_channel_is_watched_from_its_own_menu,
         a_bus_is_watched_from_its_strip_and_let_go_from_the_list,

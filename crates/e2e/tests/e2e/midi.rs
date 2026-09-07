@@ -992,6 +992,47 @@ pub async fn the_traffic_window_says_when_nothing_has_been_heard(
     Ok(())
 }
 
+/// **A message sent while the window is up arrives in it.**
+///
+/// Every other test of this window is handed a log the desk already had before
+/// the window opened, so all of them answer the same question: whether one
+/// poll starting from nothing draws what is already there. None of them touches
+/// the half a person actually watches - a desk that was quiet, a window opened
+/// on it, and a controller moved. That path is the poll cursor advancing, the
+/// window's own gate on the answer, and the redraw, and it was reported dead.
+#[tracing::instrument(skip_all)]
+pub async fn a_message_sent_while_the_window_is_up_arrives_in_it(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRAFFIC_ENTRY).await?;
+    driver.wait_count(TRAFFIC_WINDOW, 1).await?;
+
+    driver.wait_count(SOURCE, 0).await?;
+    driver.wait_count(LINE, 0).await?;
+
+    session.send_midi(Session::KEYS, &[0xb0, 7, 64]).await?;
+
+    driver.wait_count(LINE, 1).await?;
+    driver.wait_count(SOURCE, 1).await?;
+    driver.wait_texts(SAID, ["Ch 1, CC 7 = 64"]).await?;
+
+    // A second one, on a cursor that has already moved once: the first line a
+    // window draws and every line after it are different arithmetic.
+    session.send_midi(Session::PADS, &[0x91, 36, 127]).await?;
+
+    driver.wait_count(LINE, 2).await?;
+    driver.wait_count(SOURCE, 2).await?;
+    driver
+        .wait_texts(SAID, ["Ch 1, CC 7 = 64", "Ch 2, Note 36 = 127"])
+        .await?;
+
+    driver.snapshot("midi-traffic-live").await?;
+
+    Ok(())
+}
+
 /// **Every message, grouped by the device that sent it, and where each control
 /// stands now.**
 #[tracing::instrument(skip_all)]
