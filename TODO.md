@@ -78,7 +78,6 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
     and pressed buttons. The alleged different “All” toggle color was disproved.
   - Off-state `block-variant` pastels may read as active in light theme.
   - Piano-roll key coloring may differ from the virtual keyboard; unverified.
-  - Invalid plugin-value field may lack its intended danger ring/bubble.
   - Remove icons and drop-target boundaries may express one action differently.
   - Window titles may wrap beyond fixed title height (`transfer-meters.png`).
   - “Minilab3: MCL” may clip without ellipsis (`routing-output-feeds.png`).
