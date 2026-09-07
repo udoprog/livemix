@@ -1171,39 +1171,93 @@ mod tests {
         );
     }
 
-    /// **A voice pitched over the sample rate stays bounded.** `transpose`
-    /// reaches +49 semitones and nothing clamps `note_hz(note + transpose)`, so
-    /// at the top of a keyboard with the octave up the phase increment passes
-    /// one - and one subtraction wraps an increment below one and nothing above
-    /// it. With an unbounded phase `poly_blep`'s `(t - 1) / increment` is
-    /// unbounded too and its square dominates: saw, the descriptor default, was
-    /// measured at -7.9e4 after a thousand samples and still growing.
+    /// **A pitch over the sample rate no longer reaches the oscillator, so what
+    /// is worth asserting is the fastest phase a strike can still reach.**
+    /// This test used to strike note 108 with the octave up, where the phase
+    /// increment passed one and `.fract()` wrapped nothing: saw, the descriptor
+    /// default, was measured at -7.9e4 after a thousand samples and still
+    /// growing. `Config::carries` refuses that strike now, so the old bound
+    /// measured a flat zero and held for the wrong reason - and three tests
+    /// either side of this one already assert the refusal itself.
     ///
-    /// **This pitch is now refused outright**, so the peak is a flat zero and
-    /// the bound is a backstop rather than the measurement it was: no strike
-    /// reaches an increment past one any more. The `.fract()` wrap it is about
-    /// stays, and so does this, because a bound that holds for the wrong reason
-    /// still says the numbers were never left behind.
+    /// What is left unasserted is the other end of the same rule: the loudest
+    /// increment `carries` lets through, which is just under a half and is
+    /// where `poly_blep`'s `(t - 1) / increment` is at its largest. Note 88 at
+    /// 44.1k and note 90 at 48k, both with the octave at its limit, come to
+    /// 0.478 and 0.493 of a cycle a sample; the note above each is refused,
+    /// which is what pins this to the boundary rather than near it.
+    ///
+    /// Held there, all four tonal waveforms settle within a block and stay put:
+    /// saw reads 0.0518 at 44.1k and 0.00146 at 48k, and no block after the
+    /// strike is louder than the strike. Steady is the whole of it - a phase
+    /// that failed to wrap did not go out of scale on the first block either,
+    /// it grew.
     #[test]
-    fn a_voice_above_the_sample_rate_stays_bounded() {
-        let (mut synth, ctx) = synth(&[(param::OCTAVE, param::MAX_OCTAVES as f32)]);
+    fn the_highest_pitch_that_still_sounds_never_runs_away() {
+        let held = |waveform: usize| {
+            [
+                (param::WAVEFORM, waveform as f32),
+                (param::ATTACK, 0.0),
+                (param::DECAY, 0.0),
+                (param::SUSTAIN, 100.0),
+                (param::LEVEL, 0.0),
+                (param::OCTAVE, param::MAX_OCTAVES as f32),
+            ]
+        };
 
-        let mut peak = block(&mut synth, &ctx, &[(0, &[0x90, 108, 100])]);
+        for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+            for waveform in [wave::SINE, wave::TRIANGLE, wave::SAW, wave::SQUARE] {
+                let top = (0u8..=127).rev().find(|&note| {
+                    let (mut synth, ctx) = synth_at(rate, &held(waveform));
+                    block(&mut synth, &ctx, &[(0, &[0x90, note, 127])]) > 0.0
+                });
 
-        for _ in 0..40 {
-            peak = peak.max(block(&mut synth, &ctx, &[]));
+                let Some(note) = top else {
+                    panic!("at {rate} waveform {waveform} sounded at no pitch at all");
+                };
+
+                let (mut above, ctx) = synth_at(rate, &held(waveform));
+                let over = block(&mut above, &ctx, &[(0, &[0x90, note + 1, 127])]);
+
+                assert_eq!(
+                    over, 0.0,
+                    "at {rate} waveform {waveform} note {note} is not the top \
+                     one: the note above it sounded at {over}"
+                );
+
+                let (mut synth, ctx) = synth_at(rate, &held(waveform));
+                let struck = block(&mut synth, &ctx, &[(0, &[0x90, note, 127])]);
+
+                assert!(
+                    struck > 0.0,
+                    "at {rate} waveform {waveform} note {note} did not sound"
+                );
+
+                for _ in 0..40 {
+                    let seen = samples(&mut synth, &ctx, &[]);
+
+                    assert!(
+                        seen.iter().all(|s| s.is_finite()),
+                        "at {rate} waveform {waveform} note {note} left the \
+                         numbers behind entirely"
+                    );
+
+                    let peak = seen.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+
+                    assert!(
+                        peak <= 1.0,
+                        "at {rate} waveform {waveform} note {note} reached \
+                         {peak}, which is outside the scale a strip can take"
+                    );
+
+                    assert!(
+                        peak <= struck,
+                        "at {rate} waveform {waveform} note {note} grew from \
+                         {struck} to {peak} while it was held"
+                    );
+                }
+            }
         }
-
-        assert!(
-            peak.is_finite(),
-            "a voice over the sample rate left the numbers behind entirely"
-        );
-
-        assert!(
-            peak < 8.0,
-            "a voice over the sample rate ran away to {peak}, which is not a \
-             signal any strip can take"
-        );
     }
 
     /// **The corner correction grows with pitch, so it is worth knowing where
