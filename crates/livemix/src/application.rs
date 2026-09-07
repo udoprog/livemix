@@ -151,6 +151,7 @@ pub struct Application<F = Pending<Exit>> {
     db: Db,
     listener: TcpListener,
     without_audio: bool,
+    internal_audio: bool,
     device_health: Vec<api::DeviceHealth>,
     graph: (Vec<api::GraphNode>, Vec<api::GraphPort>),
     midi: Vec<(api::PortId, Vec<u8>)>,
@@ -180,6 +181,7 @@ impl Application {
             listener,
             realtime: true,
             without_audio: false,
+            internal_audio: false,
             device_health: Vec::new(),
             graph: (Vec::new(), Vec::new()),
             midi: Vec::new(),
@@ -256,6 +258,17 @@ impl Application {
     #[inline]
     pub fn without_audio(mut self) -> Self {
         self.without_audio = true;
+        self.internal_audio = false;
+        self
+    }
+
+    /// Run the real internal mixer without opening a platform audio device.
+    /// Unlike `without_audio`, this advances processing, meters and transport.
+    /// Stored settings cannot select a hardware backend in this mode.
+    #[inline]
+    pub fn with_internal_audio(mut self) -> Self {
+        self.without_audio = false;
+        self.internal_audio = true;
         self
     }
 
@@ -353,6 +366,7 @@ where
             db: self.db,
             listener: self.listener,
             without_audio: self.without_audio,
+            internal_audio: self.internal_audio,
             device_health: self.device_health,
             graph: self.graph,
             midi: self.midi,
@@ -554,6 +568,7 @@ where
         let backend_default = self.audio_backend;
 
         let without_audio = self.without_audio;
+        let internal_audio = self.internal_audio;
 
         let icon = crate::install::installed_icon();
 
@@ -617,7 +632,7 @@ where
                 );
             }
 
-            let kind = wanted_backend(&audio_client, backend_default);
+            let kind = wanted_backend(&audio_client, backend_default, internal_audio);
             tracing::info!("Audio backend: {kind}");
             let (has_started, has_finished) = start_audio(kind)?;
 
@@ -666,7 +681,7 @@ where
 
         let _peers = AbortOnDrop(peers);
 
-        if let Some(thread) = audio_thread {
+        if !internal_audio && let Some(thread) = audio_thread {
             sync_realtime(thread, &client, realtime_default, &mut realtime_applied).await;
         }
 
@@ -716,12 +731,12 @@ where
                         flush.set(Fuse::new(time::sleep_until(deadline)));
                     }
 
-                    if let Some(thread) = audio_thread {
+                    if !internal_audio && let Some(thread) = audio_thread {
                         sync_realtime(thread, &client, realtime_default, &mut realtime_applied).await;
                     }
 
                     if !without_audio {
-                        let wanted = wanted_backend(&client, backend_default);
+                        let wanted = wanted_backend(&client, backend_default, internal_audio);
 
                         match running_backend {
                             Some(current) if current != wanted => {
@@ -792,13 +807,15 @@ where
                         Err(error) => tracing::error!("{AUDIO_THREAD} stopped: {error:?}"),
                     }
 
-                    shared.shared().clear_graph();
+                    if running_backend != Some(api::AudioBackendKind::Null) {
+                        shared.shared().clear_graph();
+                    }
 
                     audio_thread = None;
                     realtime_applied = None;
                     running_backend = None;
 
-                    let wanted = wanted_backend(&client, backend_default);
+                    let wanted = wanted_backend(&client, backend_default, internal_audio);
 
                     publish_backend(&client, Some(wanted), None);
 
@@ -825,7 +842,7 @@ where
                     restart.set(Fuse::new(time::sleep(delay)));
                 },
                 () = restart.as_mut() => {
-                    let kind = wanted_backend(&client, backend_default);
+                    let kind = wanted_backend(&client, backend_default, internal_audio);
                     let (has_started, has_finished) = start_audio(kind)?;
 
                     audio_thread = Some(
@@ -840,7 +857,7 @@ where
 
                     audio.set(Fuse::new(audio_finished(has_finished)));
 
-                    if let Some(thread) = audio_thread {
+                    if !internal_audio && let Some(thread) = audio_thread {
                         sync_realtime(
                             thread,
                             &client,
@@ -916,7 +933,11 @@ fn publish_backend(
 fn wanted_backend(
     client: &SharedClient,
     default: Option<api::AudioBackendKind>,
+    internal_only: bool,
 ) -> api::AudioBackendKind {
+    if internal_only {
+        return api::AudioBackendKind::Null;
+    }
     client
         .shared()
         .graph_config()
@@ -1056,6 +1077,26 @@ fn systray_command(client: &SharedClient, command: systray::Command) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn internal_audio_stays_pinned_despite_stored_backend_changes() {
+        let shared = crate::shared::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let client = shared.notify_client();
+        for backend in api::AudioBackendKind::ALL {
+            let config = api::GraphConfig {
+                backend: Some(*backend),
+                ..Default::default()
+            };
+            client
+                .shared()
+                .set_config(api::GraphConfig::KEY, config.encode().unwrap());
+            assert_eq!(
+                wanted_backend(&client, Some(*backend), true),
+                api::AudioBackendKind::Null
+            );
+            assert_eq!(wanted_backend(&client, None, false), *backend);
+        }
+    }
 
     /// **A daemon restart must not take the mixer with it, and a machine with no
     /// daemon at all must not be tried forever.**

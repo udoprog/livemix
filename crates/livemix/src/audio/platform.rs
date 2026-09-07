@@ -54,6 +54,7 @@
 //! [`Wake::take`]: crate::Wake::take
 
 mod null;
+mod null_control;
 
 #[cfg(unix)]
 #[path = "platform/pipewire/mod.rs"]

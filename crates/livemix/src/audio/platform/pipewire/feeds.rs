@@ -15,18 +15,7 @@ use super::graph::DesiredLink;
 
 impl Bridge {
     pub(super) fn drop_instrument(&mut self, mixer: &mut crate::mixer::Processor) {
-        if let Some(mut inject) = self.inject.take() {
-            for (index, notes) in inject.retarget(Vec::new()) {
-                let id = mixer
-                    .input_channels
-                    .get(index)
-                    .and_then(|(slot, _)| mixer.inputs.get(slot))
-                    .map(|input| input.id);
-                if let Some(id) = id {
-                    mixer.release_input_notes(id, &notes);
-                }
-            }
-        }
+        crate::audio::instrument::disconnect(&mut self.inject, mixer);
         self.instrument_ports.clear();
     }
 
@@ -111,45 +100,7 @@ impl Bridge {
         self.wire_taps(tapping);
         self.instrument_ports.clone_from(&struck);
 
-        // The queue is a source of bytes rather than something bound to an
-        // index, so a rule that moved to another channel carries it across.
-        // Dropping it here would take the only reading end there was.
-        let replacement = if struck.is_empty() {
-            None
-        } else {
-            client.shared().take_virtual_inject()
-        };
-        let retired = self
-            .inject
-            .as_ref()
-            .is_some_and(|inject| !inject.source.has_writer());
-
-        if let Some(inject) = self.inject.as_mut() {
-            let keep = if replacement.is_some() || retired {
-                Vec::new()
-            } else {
-                struck.clone()
-            };
-            for (index, notes) in inject.retarget(keep) {
-                let id = mixer
-                    .input_channels
-                    .get(index)
-                    .and_then(|(slot, _)| mixer.inputs.get(slot))
-                    .map(|input| input.id);
-                if let Some(id) = id {
-                    mixer.release_input_notes(id, &notes);
-                }
-            }
-        }
-
-        if struck.is_empty() || retired {
-            self.inject = None;
-        }
-        if !struck.is_empty()
-            && let Some(rx) = replacement
-        {
-            self.inject = Some(crate::mixer::Injection::new(struck, rx));
-        }
+        crate::audio::instrument::reconcile(&mut self.inject, struck, client, mixer);
     }
 
     /// The streams arriving into this desk's ports.
