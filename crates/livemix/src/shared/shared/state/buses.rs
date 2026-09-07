@@ -614,3 +614,103 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::BusUpdated(bus_id));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::Shared;
+
+    /// Every bus this desk did not come up with.
+    fn added(state: &SharedState<'_>, before: &[BusId]) -> BusId {
+        let buses = state.buses().lock();
+
+        let mut new = buses
+            .keys()
+            .filter(|id| !before.contains(id))
+            .copied()
+            .collect::<Vec<_>>();
+
+        assert_eq!(new.len(), 1, "expected exactly one added bus");
+        new.pop().unwrap()
+    }
+
+    /// **A send counts both ends the same way.** A bus of notes has no audio
+    /// layout, so the endpoint a send maps into is the one its MIDI flag adds -
+    /// counting only its audio channels would leave every send into it mapping
+    /// nothing, and every such send disabled the moment it was made.
+    #[test]
+    fn a_send_into_a_bus_of_notes_maps_its_one_endpoint() {
+        let shared = Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+
+        let keys = state.add_port(Direction::Input, Kind::None, true);
+
+        let before = state.buses().lock().keys().copied().collect::<Vec<_>>();
+        state.add_bus(Kind::None, true);
+        let bus_id = added(&state, &before);
+
+        state.set_bus_input_channels(bus_id, keys, ChannelMap::AUTO);
+
+        let buses = state.buses().lock();
+        let bus = &buses[&bus_id];
+
+        assert_eq!(bus.kind, Kind::None);
+        assert!(bus.midi_enabled);
+        assert_eq!(
+            bus.carries,
+            Carries {
+                audio: false,
+                events: true
+            }
+        );
+
+        let send = bus
+            .inputs
+            .get(&keys)
+            .expect("a send into a bus of notes was not stored");
+
+        assert!(send.enabled, "a send into a bus of notes mapped nothing");
+    }
+
+    /// **A bus answers the two questions a port answers, and neither answer
+    /// forces the other.** It can be made carrying both, and it can be left
+    /// carrying nothing - which is allowed rather than refused, so the strip
+    /// greys and stays there to have one of the two switched back on.
+    #[test]
+    fn a_bus_holds_a_layout_and_a_midi_flag_independently() {
+        let shared = Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+
+        let before = state.buses().lock().keys().copied().collect::<Vec<_>>();
+        state.add_bus(Kind::Stereo, true);
+        let bus_id = added(&state, &before);
+
+        {
+            let buses = state.buses().lock();
+            let bus = &buses[&bus_id];
+
+            assert_eq!(bus.kind, Kind::Stereo);
+            assert!(bus.midi_enabled);
+            assert_eq!(
+                Carries::configured(bus.kind, bus.midi_enabled),
+                Carries {
+                    audio: true,
+                    events: true
+                }
+            );
+        }
+
+        state.set_bus_config(bus_id, ConfigField::MidiEnabled.key(), Value::from(false));
+        state.set_bus_kind(bus_id, Kind::None);
+
+        let buses = state.buses().lock();
+        let bus = &buses[&bus_id];
+
+        assert_eq!(bus.kind, Kind::None);
+        assert!(!bus.midi_enabled);
+        assert!(
+            Carries::configured(bus.kind, bus.midi_enabled).is_empty(),
+            "a bus told to carry nothing was not left carrying nothing"
+        );
+    }
+}

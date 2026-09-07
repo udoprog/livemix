@@ -1218,9 +1218,111 @@ impl GraphLink {
 
 #[cfg(test)]
 mod tests {
-    use api::{Color, ConfigField, ConfigKey, RecordingId, SnippetId, Value};
+    use std::collections::BTreeMap;
 
-    use super::{Config, Snippet};
+    use api::{
+        BusId, Carries, Color, ConfigField, ConfigKey, Insertion, Kind, RecordingId, Signal,
+        SnippetId, Style, Value,
+    };
+
+    use super::{Bus, Config, Snippet};
+
+    /// A stored bus with nothing said about it, which is what the `buses` row
+    /// alone leaves standing.
+    fn stored_bus(signal: Signal) -> Bus {
+        Bus {
+            id: BusId::new(3),
+            signal,
+            midi_enabled: None,
+            name: String::new(),
+            style: Style::default(),
+            order: 0,
+            kind: Kind::Unknown,
+            gain: 1.0,
+            balance: 0.0,
+            mute: false,
+            solo: false,
+            meter: Insertion::Unknown,
+            analyze: false,
+            desktop: false,
+            width: api::STRIP_UNITS,
+            layout: None,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::new(),
+        }
+    }
+
+    /// **A bus stored before it had a layout and a MIDI flag still carries what
+    /// it carried.** A bus of notes was made with `Kind::Mono` forced on it and
+    /// carried messages and nothing else, so it has to come back with no audio
+    /// layout rather than claiming the audio channel that forcing left behind -
+    /// otherwise its strip would grow an audio band it never had. An audio bus
+    /// keeps the layout it stored, with MIDI off.
+    #[test]
+    fn a_bus_of_the_older_shape_carries_what_its_signal_meant() {
+        let kind = |kind: Kind| Value::i64(kind.to_stored());
+
+        let mut notes = stored_bus(Signal::Midi);
+        notes.set_config(ConfigField::Kind.key(), &kind(Kind::Mono));
+        let notes = notes.to_shared();
+
+        assert_eq!(notes.kind, Kind::None);
+        assert!(notes.midi_enabled);
+        assert_eq!(
+            notes.carries,
+            Carries {
+                audio: false,
+                events: true
+            }
+        );
+
+        let mut samples = stored_bus(Signal::Audio);
+        samples.set_config(ConfigField::Kind.key(), &kind(Kind::Stereo));
+        let samples = samples.to_shared();
+
+        assert_eq!(samples.kind, Kind::Stereo);
+        assert!(!samples.midi_enabled);
+        assert_eq!(
+            samples.carries,
+            Carries {
+                audio: true,
+                events: false
+            }
+        );
+    }
+
+    /// **A bus that stored the pair is read as it stands**, and the retired
+    /// column is not consulted at all - so the two answers are independent in
+    /// both directions: a stereo bus may take notes as well, and a bus may be
+    /// left carrying nothing, which is allowed and greys rather than refused.
+    #[test]
+    fn a_stored_midi_flag_answers_for_a_bus_over_its_signal() {
+        let kind = |kind: Kind| Value::i64(kind.to_stored());
+
+        let mut both = stored_bus(Signal::Audio);
+        both.set_config(ConfigField::Kind.key(), &kind(Kind::Stereo));
+        both.set_config(ConfigField::MidiEnabled.key(), &Value::from(true));
+        let both = both.to_shared();
+
+        assert_eq!(both.kind, Kind::Stereo);
+        assert!(both.midi_enabled);
+        assert_eq!(
+            both.carries,
+            Carries {
+                audio: true,
+                events: true
+            }
+        );
+
+        let mut neither = stored_bus(Signal::Midi);
+        neither.set_config(ConfigField::Kind.key(), &kind(Kind::None));
+        neither.set_config(ConfigField::MidiEnabled.key(), &Value::from(false));
+        let neither = neither.to_shared();
+
+        assert_eq!(neither.kind, Kind::None);
+        assert!(!neither.midi_enabled);
+        assert!(neither.carries.is_empty());
+    }
 
     /// A stored take with nothing said about it, which is what the `snippets`
     /// row alone leaves standing.

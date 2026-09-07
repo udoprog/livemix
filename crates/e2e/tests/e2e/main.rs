@@ -138,7 +138,7 @@ e2e::harness! {
         an_input_ports_sends_survive_the_lock,
         one_mixer_shows_whichever_routes_were_asked_for,
         a_route_says_where_it_is_taken_from,
-        a_midi_channel_keeps_the_controls_it_cannot_use_and_greys_them,
+        a_midi_channel_stays_configurable_and_greys_only_carrying_nothing,
         a_strips_settings_are_behind_its_menu,
         a_strip_is_built_out_of_the_rows_its_layout_says,
         a_layout_row_is_dragged_into_place,

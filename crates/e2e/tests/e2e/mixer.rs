@@ -4239,34 +4239,38 @@ pub async fn a_tabs_close_button_is_inset_alike_on_every_side(
     Ok(())
 }
 
-/// **A MIDI channel is made, drawn as one, and keeps every control it cannot
-/// use.**
+/// **A MIDI channel is made, drawn as one, and stays configurable with nothing
+/// routed to it.**
 ///
-/// The fader, the trim, the arm and the analyzer are all still there and all
-/// greyed, because what a strip offers follows what reaches it and a channel
-/// handed samples tomorrow has them ready. Two reasons for greying rather than
-/// removing: a control that is absent one moment and present the next is hard
-/// to find again, and a strip that drops a row drops it out of the middle,
-/// which stands its mute and its solo out of line with its neighbours'.
+/// A strip greys only where the channel is set up to carry nothing at all - no
+/// audio channels and MIDI support off - because setting a channel up is what
+/// you do before anything reaches it. Nothing is routed to this one, so the
+/// fader, the trim, the arm and the analyzer are all live, and they stay live
+/// however the routing moves afterwards.
 ///
-/// What is not drawn is the meter: a band for a signal that is not there says
-/// something false rather than nothing. So the audio bars go and the MIDI one
-/// stays, and the gain and peak readings give their place to a reading of what
-/// was last played.
+/// What is not drawn is the audio band: a band for something the channel does
+/// not carry says something false rather than nothing. The MIDI band *is*
+/// drawn, with nothing playing into it, because a band follows the MIDI support
+/// flag and not what is arriving - and the gain and peak readings give their
+/// place to a reading of what was last played.
+///
+/// Then the channel is told to carry nothing, and the greying arrives: still
+/// per control, and still drawn rather than taken away, because a strip that
+/// drops a row drops it out of the middle and stands its mute and its solo out
+/// of line with its neighbours'.
 #[tracing::instrument(skip_all)]
-pub async fn a_midi_channel_keeps_the_controls_it_cannot_use_and_greys_them(
+pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
+    const MIDI_ENABLED: &str = "[data-test='config-midi-enabled']";
+
     driver.wait_page("page-mix").await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
     driver.wait_count(EDIT_BAR, 1).await?;
 
-    let inputs_before = driver
-        .find_all(By::Css("strip[data-target-type='port']"))
-        .await?
-        .len();
+    let inputs_before = driver.find_all(By::Css(INPUT_PORTS)).await?.len();
 
     driver
         .find_one_by("[data-test='add-input']")
@@ -4283,35 +4287,23 @@ pub async fn a_midi_channel_keeps_the_controls_it_cannot_use_and_greys_them(
         .click()
         .await?;
 
-    driver
-        .wait_count("strip[data-target-type='port']", inputs_before + 1)
-        .await?;
+    driver.wait_count(INPUT_PORTS, inputs_before + 1).await?;
 
     const MIDI_STRIP: &str = "strip[data-signal='midi']";
 
     driver.wait_count(MIDI_STRIP, 1).await?;
     driver.snapshot("midi-strip").await?;
 
-    for greyed in [
-        "[data-control$='/analyze'].unavailable",
-        "[data-test='plugins'].unavailable",
-        "[data-control$='/gain'][aria-disabled='true']",
+    // Nothing has been routed to it, and nothing on it is greyed.
+    for live in [
+        "[data-control$='/analyze']:not(.unavailable)",
+        "[data-test='plugins']:not(.unavailable)",
+        "[data-control$='/gain']:not([aria-disabled='true'])",
     ] {
         driver
-            .wait_count(&format!("{MIDI_STRIP} {greyed}"), 1)
+            .wait_count(&format!("{MIDI_STRIP} {live}"), 1)
             .await?;
     }
-
-    let why = driver
-        .find_one_by(&format!("{MIDI_STRIP} [data-control$='/analyze']"))
-        .await?
-        .attr("title")
-        .await?;
-
-    ensure!(
-        why.contains("audio"),
-        "a greyed analyze press said {why:?} rather than why it is greyed"
-    );
 
     driver
         .wait_count(&format!("{MIDI_STRIP} [data-test='position']"), 0)
@@ -4326,16 +4318,16 @@ pub async fn a_midi_channel_keeps_the_controls_it_cannot_use_and_greys_them(
         .await?;
 
     // The trim, the arm and the polarity are not on the shipped arrangement of
-    // rows; they are behind the strip's own menu, and greyed there too.
+    // rows; they are behind the strip's own menu, and live there too.
     driver
         .context_press_nth(&format!("{MIDI_STRIP} [data-test='strip-menu']"), 0)
         .await?;
 
-    for greyed in [
-        "[data-control$='/trim'].unavailable",
-        "[data-control$='/record'].unavailable",
+    for live in [
+        "[data-control$='/trim']:not(.unavailable)",
+        "[data-control$='/record']:not(.unavailable)",
     ] {
-        driver.wait_count(greyed, 1).await?;
+        driver.wait_count(live, 1).await?;
     }
 
     driver.wait_count("[data-control*='/polarity:']", 0).await?;
@@ -4348,8 +4340,51 @@ pub async fn a_midi_channel_keeps_the_controls_it_cannot_use_and_greys_them(
         .wait_count(&format!("{MIDI_STRIP} [data-control$='/solo']"), 1)
         .await?;
 
+    // Now take the one thing it carries away. Its audio layout is already none,
+    // so switching MIDI support off leaves it carrying nothing at all.
+    driver.strip_menu(PORT_TOOLS, 0, "config").await?;
+    driver.wait_count(MIDI_ENABLED, 1).await?;
+    driver.press_nth(MIDI_ENABLED, 0).await?;
     driver
-        .find_one_by("strip:not([data-signal]) [data-control$='/gain']")
+        .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='false']"), 1)
+        .await?;
+
+    driver.wait_count(MIDI_STRIP, 0).await?;
+    driver.snapshot("strip-carrying-nothing").await?;
+
+    for greyed in [
+        "[data-control$='/analyze'].unavailable",
+        "[data-test='plugins'].unavailable",
+        "[data-control$='/gain'][aria-disabled='true']",
+    ] {
+        driver
+            .wait_count(&format!("{INPUT_PORTS} {greyed}"), 1)
+            .await?;
+    }
+
+    driver
+        .wait_count(&format!("{INPUT_PORTS} .meter"), 0)
+        .await?;
+
+    let why = driver
+        .find_one_by(&format!("{INPUT_PORTS} [data-control$='/analyze']"))
+        .await?
+        .attr("title")
+        .await?;
+
+    ensure!(
+        why.contains("not set up to carry"),
+        "a greyed analyze press said {why:?} rather than why it is greyed"
+    );
+
+    // The mute and the solo are still there, and so is everything else: what
+    // greys is drawn rather than taken away.
+    driver
+        .wait_count(&format!("{INPUT_PORTS} [data-control$='/mute']"), 1)
+        .await?;
+
+    driver
+        .wait_count(&format!("{INPUT_PORTS} [data-control$='/solo']"), 1)
         .await?;
 
     Ok(())
