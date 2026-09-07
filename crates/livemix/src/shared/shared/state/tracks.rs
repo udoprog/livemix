@@ -88,7 +88,7 @@ pub(crate) enum Undo {
 }
 
 impl Undo {
-    // Both protection and eviction must name every recording a step restores,
+    // Both protection and eviction must name every recording a step needs,
     // including all parts and whole lanes, not just single deleted snippets.
     fn recordings(&self, into: &mut HashSet<RecordingId>) {
         match self {
@@ -105,10 +105,13 @@ impl Undo {
                     step.recordings(into);
                 }
             }
-            Self::PlaceSnippet { .. }
-            | Self::DropSnippet { .. }
-            | Self::DropTrack { .. }
-            | Self::Notes { .. } => {}
+            Self::PlaceSnippet { parts, .. } => {
+                into.extend(parts.iter().map(|part| part.recording_id));
+            }
+            Self::Notes { recording_id, .. } => {
+                into.insert(*recording_id);
+            }
+            Self::DropSnippet { .. } | Self::DropTrack { .. } => {}
         }
     }
 }
@@ -1456,21 +1459,7 @@ impl<'a> SharedState<'a> {
             return Vec::new();
         }
 
-        let played = {
-            let tracks = self.inner.tracks.lock();
-
-            tracks
-                .values()
-                .flat_map(|track| track.snippets.values())
-                .flat_map(|snippet| snippet.parts.iter().map(|part| part.recording_id))
-                .collect::<HashSet<_>>()
-        };
-
-        let named = {
-            let mut named = HashSet::new();
-            self.inner.undo.lock().recordings(&mut named);
-            named
-        };
+        let named = self.recording_references();
 
         let files = self.track_files();
 
@@ -1481,7 +1470,7 @@ impl<'a> SharedState<'a> {
         let mut handles = Vec::new();
 
         for recording_id in forgotten {
-            if played.contains(&recording_id) || named.contains(&recording_id) {
+            if named.contains(&recording_id) {
                 continue;
             }
 
@@ -2826,19 +2815,22 @@ impl<'a> SharedState<'a> {
         }
     }
 
-    /// Whether any file under the tracks directory is still named by a take.
-    pub(crate) fn snippet_files(&self) -> std::collections::HashSet<String> {
-        let mut named: std::collections::HashSet<RecordingId> = {
+    fn recording_references(&self) -> HashSet<RecordingId> {
+        let mut named = {
             let tracks = self.inner.tracks.lock();
-
             tracks
                 .values()
                 .flat_map(|t| t.snippets.values())
-                .map(|s| s.recording_id())
+                .flat_map(|s| s.parts.iter().map(|part| part.recording_id))
                 .collect()
         };
-
         self.inner.undo.lock().recordings(&mut named);
+        named
+    }
+
+    /// Whether any file under the tracks directory is still named by a take.
+    pub(crate) fn snippet_files(&self) -> std::collections::HashSet<String> {
+        let named = self.recording_references();
 
         self.inner
             .recordings
@@ -2851,17 +2843,7 @@ impl<'a> SharedState<'a> {
 
     /// Every recording no take names any more, with the file each one is.
     pub(crate) fn orphaned_recordings(&self) -> Vec<(RecordingId, String)> {
-        let mut named: std::collections::HashSet<RecordingId> = {
-            let tracks = self.inner.tracks.lock();
-
-            tracks
-                .values()
-                .flat_map(|t| t.snippets.values())
-                .map(|s| s.recording_id())
-                .collect()
-        };
-
-        self.inner.undo.lock().recordings(&mut named);
+        let named = self.recording_references();
 
         self.inner
             .recordings
@@ -3388,6 +3370,180 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn reaping_keeps_every_live_crossfade_part_without_history() {
+        for signal in [api::Signal::Audio, api::Signal::Midi] {
+            let directory = tempfile::tempdir().unwrap();
+            let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+            let state = shared.shared();
+            state.set_storage(Arc::new(crate::storage::Disk));
+            state.set_tracks_directory(directory.path().to_owned());
+            let (track, first, first_path) = retirement_take(&state, signal);
+            let (_, second, second_path) = retirement_take(&state, signal);
+            state.move_snippet(second, 240, Some(track));
+            let joined = state
+                .join_snippets(first, second, api::FadeShape::default())
+                .unwrap();
+            let parts = state.tracks().lock()[&track].snippets[&joined]
+                .parts
+                .clone();
+            assert_eq!(parts.len(), 2);
+            state.restore_history(History::default());
+            let files = state.track_files();
+            let original = [
+                files.storage().read(&first_path).unwrap(),
+                files.storage().read(&second_path).unwrap(),
+            ];
+
+            crate::tracks::Store::new(shared.clone())
+                .reap(api::RetiredPass::AfterRecording)
+                .await
+                .unwrap();
+
+            for (path, bytes) in [first_path, second_path].iter().zip(original) {
+                assert_eq!(files.storage().read(path).unwrap(), bytes);
+            }
+            for part in parts {
+                assert!(state.recording(part.recording_id).is_some());
+            }
+            assert!(
+                crate::tracks::retired::list(files.storage(), directory.path())
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn placed_parts_keep_their_files_on_both_sides_of_history_until_eviction() {
+        for signal in [api::Signal::Audio, api::Signal::Midi] {
+            let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+            let state = shared.shared();
+            let storage = Arc::new(Memory::new());
+            state.set_storage(storage.clone());
+            state.set_tracks_directory(PathBuf::from(DIRECTORY));
+            let (track, first, first_path) = retirement_take(&state, signal);
+            let (_, second, second_path) = retirement_take(&state, signal);
+            state.move_snippet(second, 240, Some(track));
+            let joined = state
+                .join_snippets(first, second, api::FadeShape::default())
+                .unwrap();
+            let placed = state.placed(joined).unwrap();
+            let parts = state.tracks().lock()[&track].snippets[&joined]
+                .parts
+                .clone();
+            let split = state.part_snippet(joined).unwrap();
+            state.remove_snippet(split[1]);
+            // Isolate the placement step: no deleted-snippet snapshot may
+            // accidentally protect the part which undo has to put back.
+            state.restore_history(History {
+                steps: vec![placed],
+                at: 1,
+                claim: None,
+            });
+            let store = crate::tracks::Store::new(shared.clone());
+            let bytes = storage.read(&second_path).unwrap();
+            for redo in [false, true] {
+                store.reap(api::RetiredPass::AfterRecording).await.unwrap();
+                assert_eq!(storage.read(&second_path).unwrap(), bytes);
+                assert!(state.recording(parts[1].recording_id).is_some());
+                if redo {
+                    assert!(state.redo().await);
+                    assert_eq!(
+                        state.tracks().lock()[&track].snippets[&joined].parts.len(),
+                        1
+                    );
+                } else {
+                    assert!(state.undo().await);
+                    assert_eq!(
+                        state.tracks().lock()[&track].snippets[&joined].parts.len(),
+                        2
+                    );
+                }
+            }
+            store.reap(api::RetiredPass::AfterRecording).await.unwrap();
+            assert_eq!(storage.read(&second_path).unwrap(), bytes);
+            for _ in 0..UNDO_DEPTH - 1 {
+                assert!(state.remember(Undo::Batch(Vec::new())).is_empty());
+            }
+            let retired = state.remember(Undo::Batch(Vec::new()));
+            assert_eq!(retired.len(), 1);
+            for job in retired {
+                job.await.unwrap();
+            }
+            assert!(storage.open(&second_path).is_err());
+            assert!(storage.open(&first_path).is_ok());
+            store.reap(api::RetiredPass::AfterRecording).await.unwrap();
+            assert!(state.recording(parts[0].recording_id).is_some());
+            assert!(state.recording(parts[1].recording_id).is_none());
+            let listed = crate::tracks::retired::list(&*storage, Path::new(DIRECTORY)).unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].pass, api::RetiredPass::Forgotten);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_evicted_note_claim_keeps_its_file_and_publishes_a_working_inverse() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let storage = Arc::new(Failing::default());
+        let (snippet, path) = take_on_storage(&state, &[], storage.clone());
+        let recording = state
+            .tracks()
+            .lock()
+            .values()
+            .find_map(|track| track.snippets.get(&snippet))
+            .unwrap()
+            .recording_id();
+        let added = note(0, 120, 60, 100);
+        assert!(state.edit_notes(snippet, 0, &[], &[added]).await);
+        let store = crate::tracks::Store::new(shared.clone());
+        let (entered, resume) = storage.pause_write(&path, false);
+        let evict = async {
+            tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                .await
+                .expect("undo reached its staged file write");
+            state.remove_snippet(snippet);
+            for _ in 0..UNDO_DEPTH {
+                assert!(state.remember(Undo::Batch(Vec::new())).is_empty());
+            }
+            assert_eq!(state.inner.undo.lock().claim.as_ref().unwrap().index, None);
+            store.reap(api::RetiredPass::AfterRecording).await.unwrap();
+            assert!(state.recording(recording).is_some());
+            assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [added]);
+            assert!(
+                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY))
+                    .unwrap()
+                    .is_empty()
+            );
+            resume.send(()).unwrap();
+        };
+        let (applied, ()) = tokio::join!(state.undo(), evict);
+        assert!(applied);
+        assert!(midi::open(&*storage, &path).unwrap().notes(480).is_empty());
+        store.reap(api::RetiredPass::AfterRecording).await.unwrap();
+        assert!(
+            state.redo().await,
+            "the retained recording makes the inverse usable"
+        );
+        assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [added]);
+        assert!(state.undo().await);
+        assert!(midi::open(&*storage, &path).unwrap().notes(480).is_empty());
+        let retired = state.remember(Undo::Batch(Vec::new()));
+        assert_eq!(
+            retired.len(),
+            1,
+            "discarding the last inverse must not leak its file"
+        );
+        for job in retired {
+            job.await.unwrap();
+        }
+        assert!(storage.open(&path).is_err());
+        let listed = crate::tracks::retired::list(&*storage, Path::new(DIRECTORY)).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].pass, api::RetiredPass::Forgotten);
     }
 
     #[tokio::test]
