@@ -53,6 +53,120 @@ async fn channel_menu(driver: &TestDriver, item: &str) -> Result<()> {
     driver.strip_menu(STRIP_MENU, 0, item).await
 }
 
+/// No device, output or synthesizer drives this reading: both gestures travel
+/// through the virtual graph source and the production internal mixer.
+#[tracing::instrument(skip_all)]
+pub async fn virtual_instrument_reaches_a_regular_input_without_hardware(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const INPUT: &str = "strip[data-target-type='port']";
+    const BAR: &str = "strip[data-target-type='port'] meters .meter[data-midi='true']";
+    const EVENT: &str = "strip[data-target-type='port'] [data-test='midi-event']";
+    const AMOUNT: &str = "strip[data-target-type='port'] [data-test='midi-amount']";
+
+    async fn reading(driver: &TestDriver, note: &str, amount: &str, playing: bool) -> Result<()> {
+        driver.wait_texts(EVENT, [note]).await?;
+        driver.wait_texts(AMOUNT, [amount]).await?;
+        driver
+            .wait_until(
+                format!(
+                    "the visible input MIDI meter to be {}",
+                    if playing { "active" } else { "silent" }
+                ),
+                async || {
+                    let meter = driver.find_one_by(BAR).await?;
+                    let level = meter.attr("data-level").await?.parse::<u32>()?;
+                    Ok(meter.visible().await? && if playing { level > 0 } else { level == 0 })
+                },
+            )
+            .await
+    }
+
+    driver.set_window_size(1600, 1000).await?;
+    enable_instrument(driver).await?;
+    driver.wait_count(INPUT, 0).await?;
+    driver.press_nth(EDIT, 0).await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(INPUT, 1).await?;
+    driver.press_nth(EDIT, 0).await?;
+
+    channel_menu(driver, "config").await?;
+    driver.choose("kind", "none").await?;
+    driver
+        .wait_texts("[data-test='config-midi']", ["Auto"])
+        .await?;
+    ensure!(
+        !driver.find_one_by(MIDI_ENABLED).await?.pressed().await?,
+        "a regular input starts with MIDI off"
+    );
+    driver.press_nth(MIDI_ENABLED, 0).await?;
+    driver
+        .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='true']"), 1)
+        .await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(INPUT_AUDIO, 0).await?;
+    driver
+        .wait_count(&format!("{INPUT_MIDI}[data-channel='0']"), 1)
+        .await?;
+    driver.wait_count("[data-test='routing-line'][data-axis='from'][data-kind='device'][data-node='Virtual Instrument'][data-signal='midi']", 1).await?;
+    driver.wait_count(INSTRUMENT_LINK, 1).await?;
+    driver.press_nth(INSTRUMENT_LINK, 0).await?;
+    // Read the stored rule instead of assuming a hardware graph link exists.
+    channel_menu(driver, "rules").await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+
+    for restarted in [false, true] {
+        if restarted {
+            session.stop_server().await?;
+            session.start_server().await?;
+            driver.reload().await?;
+            driver.wait_page("page-mix").await?;
+            // Neither the device nor the channel nor its rule is recreated.
+            channel_menu(driver, "rules").await?;
+            driver.wait_count(RULE_INPUT, 1).await?;
+        }
+        driver.windows_run("toolbar-mixers", "mixers-open").await?;
+        driver.wait_count(INPUT, 1).await?;
+        driver.wait_count("[data-test='plugin-slot']", 0).await?;
+        driver.open_window(KEYBOARD_ENTRY).await?;
+        driver.wait_count(KEYS, 1).await?;
+        driver.wait_count(BAR, 1).await?;
+        reading(driver, "-", "-", false).await?;
+
+        // Use different pitches after restart so a stale last-note reading
+        // cannot masquerade as a restarted processing loop.
+        let (mouse_pitch, mouse_name, letter, typed_pitch, typed_name) = if restarted {
+            (62, "D4", 's', 50, "D3")
+        } else {
+            (60, "C4", 'a', 48, "C3")
+        };
+        let mouse = format!("[data-test='keyboard-key-{mouse_pitch}']");
+        driver.find_one_by(&mouse).await?.drag_by(0, 0).await?;
+        let heard = reading(driver, mouse_name, "100", true).await;
+        driver.drop_held().await?;
+        heard?;
+        driver.wait_count(HELD_KEYS, 0).await?;
+        reading(driver, mouse_name, "off", false).await?;
+
+        driver.find_one_by(KEYS).await?.focus().await?;
+        driver.hold_key(letter).await?;
+        let heard = async {
+            driver
+                .wait_count(&format!("[data-test='keyboard-key-{typed_pitch}'].held"), 1)
+                .await?;
+            reading(driver, typed_name, "100", true).await
+        }
+        .await;
+        driver.release_key(letter).await?;
+        heard?;
+        driver.wait_count(HELD_KEYS, 0).await?;
+        reading(driver, typed_name, "off", false).await?;
+    }
+    Ok(())
+}
+
 #[tracing::instrument(skip_all)]
 pub async fn an_existing_audio_channel_can_take_the_virtual_instrument(
     driver: &mut TestDriver,

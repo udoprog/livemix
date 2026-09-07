@@ -28,6 +28,8 @@ pub type Start = for<'a> fn(&'a mut crate::TestDriver, &'a mut crate::Session) -
 /// What one test wants of the livemix started for it.
 #[derive(Default, Clone, Copy)]
 pub struct Setup {
+    /// Real internal processing without platform audio or external devices.
+    pub internal_audio: bool,
     pub desk: bool,
     pub tutorial: bool,
     pub timings: bool,

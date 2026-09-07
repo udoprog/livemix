@@ -663,6 +663,10 @@ impl TestElement {
         Ok(())
     }
 
+    pub async fn visible(&self) -> Result<bool> {
+        Ok(self.inner.is_displayed().await?)
+    }
+
     /// Where this element is on screen, and how big it is.
     pub async fn rect(&self) -> Result<ElementRect> {
         tracing::trace!("Measuring element");
@@ -1355,6 +1359,18 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Hold a real WebDriver key across observations, rather than sending a
+    /// down/up pair too quickly for a meter frame to show it.
+    pub async fn hold_key(&self, key: char) -> Result<()> {
+        self.inner.action_chain().key_down(key).perform().await?;
+        Ok(())
+    }
+
+    pub async fn release_key(&self, key: char) -> Result<()> {
+        self.inner.action_chain().key_up(key).perform().await?;
+        Ok(())
+    }
+
     /// **Every match's attribute, read in one pass.** Reading them one handle
     /// at a time is how a test goes stale against a window that redraws on the
     /// meter frame: the elements it is holding are replaced between two reads
@@ -1468,16 +1484,18 @@ impl TestDriver {
     common!();
 }
 
-/// A handle to a livemix server running without an audio backend.
+/// An isolated server with platform audio disabled. The internal engine is
+/// opt-in; synthetic UI fixtures otherwise keep their seeded readings.
 pub struct Session {
     tx: oneshot::Sender<()>,
     midi: tokio::sync::mpsc::Sender<(api::PortId, Vec<u8>)>,
     app: JoinHandle<Result<livemix::Exit>>,
     port: u16,
     db: livemix::Db,
+    internal_audio: bool,
     fixtures: std::sync::OnceLock<tempfile::TempDir>,
     peer: Option<Box<Session>>,
-    stopped_peer: Option<(u16, livemix::Db)>,
+    stopped_peer: Option<(u16, livemix::Db, bool)>,
 }
 
 impl Session {
@@ -1519,6 +1537,7 @@ impl Session {
             app,
             port,
             db,
+            internal_audio: setup.internal_audio,
             fixtures: std::sync::OnceLock::new(),
             peer: peer.map(Box::new),
             stopped_peer: None,
@@ -1552,43 +1571,48 @@ impl Session {
                     &Self::wav(44_100, 4_410),
                 );
             }
-        })
-        .without_audio()
-        .with_device_health(if setup.timings {
-            Self::devices()
-        } else {
-            Vec::new()
-        })
-        .with_graph(nodes, ports)
-        .with_midi(match (setup.midi, setup.mcu) {
-            (true, _) => Self::midi(),
-            (_, true) => Self::mcu_midi(),
-            _ => Vec::new(),
-        })
-        .with_midi_mappings(match setup.mapped {
-            true => Self::mappings(),
-            false => Vec::new(),
-        })
-        .with_controllers(
-            match (setup.mcu, setup.controllers || setup.midi || setup.mapped) {
-                (true, _) => Self::mcu_controllers(),
-                (_, true) => Self::controllers(),
-                _ => Vec::new(),
-            },
-        )
-        .with_controller_ports(
-            match (setup.mcu, setup.controllers || setup.midi || setup.mapped) {
-                (true, _) => Self::mcu_controller_ports(),
-                (_, true) => Self::controller_ports(),
-                _ => Vec::new(),
-            },
-        )
-        .with_live_midi(midi_rx)
-        .with_serve_dir(dist::dist().expect("the frontend was built once for this run"))
-        .with_shutdown(async move {
-            let _ = rx.await;
-            livemix::Exit::Quit
         });
+        let app = if setup.internal_audio {
+            app.with_internal_audio()
+        } else {
+            app.without_audio()
+        };
+        let app = app
+            .with_device_health(if setup.timings {
+                Self::devices()
+            } else {
+                Vec::new()
+            })
+            .with_graph(nodes, ports)
+            .with_midi(match (setup.midi, setup.mcu) {
+                (true, _) => Self::midi(),
+                (_, true) => Self::mcu_midi(),
+                _ => Vec::new(),
+            })
+            .with_midi_mappings(match setup.mapped {
+                true => Self::mappings(),
+                false => Vec::new(),
+            })
+            .with_controllers(
+                match (setup.mcu, setup.controllers || setup.midi || setup.mapped) {
+                    (true, _) => Self::mcu_controllers(),
+                    (_, true) => Self::controllers(),
+                    _ => Vec::new(),
+                },
+            )
+            .with_controller_ports(
+                match (setup.mcu, setup.controllers || setup.midi || setup.mapped) {
+                    (true, _) => Self::mcu_controller_ports(),
+                    (_, true) => Self::controller_ports(),
+                    _ => Vec::new(),
+                },
+            )
+            .with_live_midi(midi_rx)
+            .with_serve_dir(dist::dist().expect("the frontend was built once for this run"))
+            .with_shutdown(async move {
+                let _ = rx.await;
+                livemix::Exit::Quit
+            });
 
         (tx, tokio::spawn(async move { app.run().await }), midi_tx)
     }
@@ -1917,7 +1941,7 @@ impl Session {
             return Ok(());
         };
 
-        self.stopped_peer = Some((peer.port, peer.db.clone()));
+        self.stopped_peer = Some((peer.port, peer.db.clone(), peer.internal_audio));
         Box::pin(peer.quit()).await
     }
 
@@ -1948,8 +1972,16 @@ impl Session {
             .await
             .context("binding this session's own address again")?;
 
-        let (tx, app, midi) =
-            Self::spawn(listener, self.db.clone(), crate::harness::Setup::default());
+        // Only the runtime mode survives; one-shot graph/device fixtures must
+        // not be replayed over the state this session has since changed.
+        let (tx, app, midi) = Self::spawn(
+            listener,
+            self.db.clone(),
+            crate::harness::Setup {
+                internal_audio: self.internal_audio,
+                ..Default::default()
+            },
+        );
 
         self.tx = tx;
         self.app = app;
@@ -1960,7 +1992,7 @@ impl Session {
 
     /// Start the peer again, on the address and the database it had.
     pub async fn start_peer(&mut self) -> Result<()> {
-        let (port, db) = self
+        let (port, db, internal_audio) = self
             .stopped_peer
             .take()
             .context("no peer has been stopped to start again")?;
@@ -1969,7 +2001,14 @@ impl Session {
             .await
             .context("binding the peer's own address again")?;
 
-        let (tx, app, midi) = Self::spawn(listener, db.clone(), crate::harness::Setup::default());
+        let (tx, app, midi) = Self::spawn(
+            listener,
+            db.clone(),
+            crate::harness::Setup {
+                internal_audio,
+                ..Default::default()
+            },
+        );
 
         self.peer = Some(Box::new(Session {
             tx,
@@ -1977,6 +2016,7 @@ impl Session {
             app,
             port,
             db,
+            internal_audio,
             fixtures: std::sync::OnceLock::new(),
             peer: None,
             stopped_peer: None,
