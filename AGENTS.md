@@ -823,6 +823,11 @@ different ways, and the worst of them was silent, because `History::recordings`
 read a snippet's **first part** and so the audio under a crossfade looked
 unreferenced. **One question wants one answer**; where the same question is
 asked twice, expect the two answers to have drifted.
+Undo eviction and history protection share `Undo::recordings`, including whole
+deleted lanes and every part of a deleted take. Deduplicate recordings before
+retiring them: several snippets can name one file. MIDI files are retired with
+the same metadata as audio, but do not own an audio peak file with the same stem.
+
 Takes were vanishing with nothing to read afterwards; **a new way to lose one
 must add a `RetiredPass`, never a `Storage::remove`.**
 - **The note is a file, not a row, and it has to be.** A wrong or empty

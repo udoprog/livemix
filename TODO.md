@@ -17,7 +17,8 @@ their implementation and verification details are in Git history and `AGENTS.md`
 Current batch (2026-09-07), in separate worktrees:
 
 - **channel_contract:** bound e2e browser startup and teardown, including crashes.
-- **channel_backend:** retire MIDI recordings when undo history releases them.
+- **channel_backend:** protect every live crossfade part during reaping and
+  recording references held by active note undo.
 - **channel_surface:** fix confirmed pitch/voice transition and tail defects;
   add high-sample-rate period-search coverage without choosing a Nyquist policy.
 - **lead:** review and merge finished changes, maintain this list, and coordinate
@@ -53,10 +54,10 @@ Current batch (2026-09-07), in separate worktrees:
 - [ ] **Bound browser startup and cleanup in the e2e harness.** They run outside
   the per-test timeout. A Firefox graphics crash left WebDriver cleanup waiting
   indefinitely; cleanup must still reap the test's browser and driver on failure.
-- [ ] **Retire MIDI takes when their last undo reference is evicted.**
-  `report_forgotten` announces retirement, but its file task accepts only `.wav`
-  and silently skips MIDI recordings. Cover the real file move and retirement
-  metadata, not just the log message.
+- [ ] **Protect every recording still needed by a take or active undo.**
+  `snippet_files` and `orphaned_recordings` still read only the first crossfade
+  part; reaping must preserve all live parts. Active note undo and saved placement
+  steps must also protect the recordings their file work or restored parts need.
 
 ## UI fixes and investigations
 
