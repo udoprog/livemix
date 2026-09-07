@@ -109,6 +109,16 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
+- [ ] **Make the piano-roll toolbar look and feel like the Tracks toolbar.**
+  User-reported: Tracks shows text on its Drag/Paint buttons, while the roll
+  shows icons alone; the roll's navigation buttons also use a different style
+  and size. Compare `tracks/editor.rs::editor_bar` and its tool picker with
+  `tracks/transport.rs`. Give the roll matching visible tool labels and align
+  button heights, padding, icon sizes, spacing, and interaction states through
+  shared components and CSS classes rather than separate lookalike rules.
+  Keep the two tool selections independent; this is presentation consistency,
+  not a change to what the tools operate on. Verify both bars together at normal
+  and narrow widths, including navigation controls and active/disabled states.
 - [ ] **Finish Rotary's disabled and keyboard behavior.** `Block` is fixed;
   the component sweep found `Toggle`, `InlineToggle`, `MenuItem` and
   `Switch` already expose disabled state. `Rotary` still gates drag/set/reset
