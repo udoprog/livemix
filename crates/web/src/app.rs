@@ -204,8 +204,6 @@ pub(crate) struct App {
     midi_learn: Listener<()>,
     midi_lapse: Option<Ticker>,
     open: bool,
-    started: bool,
-    stated: bool,
     ever_ready: bool,
     bump_when_ready: bool,
     error: Option<RcError>,
@@ -259,10 +257,11 @@ pub(crate) struct App {
 
 impl App {
     /// Whether the server has finished stating everything this browser is
-    /// looking at.
+    /// looking at. Kept on the model rather than here: a window that polls on
+    /// a clock has the same question and no way to reach an application field.
     #[inline]
     fn ready(&self) -> bool {
-        self.started && self.stated
+        self.global.stated()
     }
 
     /// Ask to look through a session.
@@ -479,8 +478,6 @@ impl Component for App {
             midi_learn,
             midi_lapse: None,
             open: matches!(state_current, ws::State::Open),
-            started: false,
-            stated: false,
             ever_ready: false,
             bump_when_ready: false,
             error: None,
@@ -543,8 +540,8 @@ impl Component for App {
                 self.open = matches!(state, ws::State::Open);
 
                 if matches!(state, ws::State::Closed) {
-                    self.started = false;
-                    self.stated = false;
+                    self.global.set_desk_stated(false);
+                    self.global.set_session_stated(false);
                 }
 
                 if self.open {
@@ -605,14 +602,14 @@ impl Component for App {
                         self.global.foreign_links().borrow_mut().clear();
                         self.global.plugins().borrow_mut().clear();
                         self.open_windows = Rc::new(BTreeSet::new());
-                        self.started = false;
-                        self.stated = false;
+                        self.global.set_desk_stated(false);
+                        self.global.set_session_stated(false);
                         redraw = true;
 
                         self.join(self.session);
                     }
                     api::StateEvent::Started => {
-                        self.started = true;
+                        self.global.set_desk_stated(true);
                         redraw = true;
 
                         if self.ready() {
@@ -624,7 +621,7 @@ impl Component for App {
                         }
                     }
                     api::StateEvent::SessionStated => {
-                        self.stated = true;
+                        self.global.set_session_stated(true);
                         redraw = true;
 
                         if self.ready() {
@@ -1079,7 +1076,7 @@ impl Component for App {
                             .remove(&session_id);
                     }
                     api::StateEvent::SessionJoined(api::SessionJoinedEvent { session_id }) => {
-                        self.stated = false;
+                        self.global.set_session_stated(false);
 
                         if self.session != session_id {
                             self.global.session_configs().borrow_mut().clear();

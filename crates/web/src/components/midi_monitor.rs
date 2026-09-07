@@ -174,6 +174,30 @@ impl History {
     }
 }
 
+/// **Whether a narrowing still names something this window could show.**
+///
+/// Kept out of the component so the rule can be pinned without a desk. A thing
+/// the desk still has holds the narrowing even though it has never spoken, and
+/// so does one that is gone but left messages behind; what does not hold is a
+/// narrowing to something the desk has never heard of, which is a window that
+/// can never fill sitting behind a filter nobody put there today.
+///
+/// `stated` is the whole of what makes that safe to act on, and it is
+/// [`Global::stated`] rather than anything this window counts for itself: an
+/// empty model is the desk saying it has nothing only once the server has
+/// finished saying what there is. This window polls on a clock instead of
+/// waking on the model, so unlike its neighbours it has to ask. A reconnect
+/// empties the model and puts the answer back to no, which is why nothing here
+/// has to be told about one.
+fn narrowing_holds(
+    stated: bool,
+    only: api::MidiSubject,
+    on_desk: impl Fn(api::MidiSubject) -> bool,
+    sources: &[api::MidiSource],
+) -> bool {
+    !stated || on_desk(only) || sources.iter().any(|source| source.subject == only)
+}
+
 /// How close to the bottom still counts as being at the bottom, in pixels. The
 /// log window's own, and for the reason stated there: a browser's scroll
 /// arithmetic is fractional.
@@ -341,7 +365,21 @@ impl Component for MidiMonitor {
                     ctx.link().send_message(Msg::Poll);
                     return false;
                 };
-                self.take(response)
+
+                let moved = self.take(response);
+
+                if let Some(only) = self.only
+                    && !narrowing_holds(
+                        self.global.stated(),
+                        only,
+                        |subject| self.on_desk(subject),
+                        &self.sources,
+                    )
+                {
+                    ctx.link().send_message(Msg::Only(None));
+                }
+
+                moved
             }
             Msg::Reconnected => {
                 self.events.reconnect();
@@ -516,30 +554,15 @@ impl Component for MidiMonitor {
                         class="filter-bar"
                         label={self.l10n.text("midi-filtered")}
                         test="midi-monitor-filter"
+                        label_test="midi-monitor-filter-text"
                         clear_test="midi-monitor-filter-clear"
                         onclear={link.callback(|()| Msg::Only(None))}
                     >
-                        if let Some(id) = only.controller() {
-                            <controllers::ControllerName
-                                controller={id}
-                                test="midi-monitor-filter-chip"
-                                fallback={self.l10n.text("midi-group-gone")}
-                                oncontextmenu={link.callback(move |e: MouseEvent| {
-                                    e.prevent_default();
-
-                                    Msg::ControllerMenu(Some((
-                                        id,
-                                        (f64::from(e.client_x()), f64::from(e.client_y())),
-                                    )))
-                                })}
-                            />
-                        } else {
-                            {chip(
-                                self.label(only),
-                                self.style(only),
-                                "midi-monitor-filter-chip",
-                            )}
-                        }
+                        {chip(
+                            self.narrowed_name(only),
+                            self.style(only),
+                            "midi-monitor-filter-chip",
+                        )}
                     </FilterBar>
                 }
 
@@ -1232,6 +1255,30 @@ impl MidiMonitor {
         }
     }
 
+    /// Whether the desk still has this subject on it, which is a different
+    /// question from whether it has ever been heard from.
+    fn on_desk(&self, subject: api::MidiSubject) -> bool {
+        match subject {
+            api::MidiSubject::Controller { id } => controllers::held(&self.global, id).is_some(),
+            api::MidiSubject::Port { id } => self.global.ports().borrow().get(&id).is_some(),
+            api::MidiSubject::Bus { id } => self.global.buses().borrow().get(&id).is_some(),
+        }
+    }
+
+    /// **What the filter bar calls the one subject this window is narrowed
+    /// to.** A controller that has been taken off the desk since the narrowing
+    /// was made is said in words: its identifier is what the bar would
+    /// otherwise be left holding, and that names nothing anybody can act on.
+    fn narrowed_name(&self, subject: api::MidiSubject) -> AttrValue {
+        if let Some(id) = subject.controller()
+            && controllers::held(&self.global, id).is_none()
+        {
+            return self.l10n.text("midi-group-gone");
+        }
+
+        AttrValue::from(self.label(subject))
+    }
+
     /// What to call one controller on a log line.
     fn label(&self, subject: api::MidiSubject) -> String {
         if let api::MidiSubject::Controller { id } = subject
@@ -1370,9 +1417,11 @@ fn clock(at: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{History, KEEP_EVENTS};
+    use super::{History, KEEP_EVENTS, narrowing_holds};
     use crate::state::Change;
-    use api::{BusId, MidiEvent, MidiMonitorResponse, MidiSource, MidiSubject, PortId};
+    use api::{
+        BusId, ControllerId, MidiEvent, MidiMonitorResponse, MidiSource, MidiSubject, PortId,
+    };
 
     fn event(seq: u64, bus: bool) -> MidiEvent {
         MidiEvent {
@@ -1387,6 +1436,89 @@ mod tests {
             data: vec![0xf8],
             len: 1,
         }
+    }
+
+    /// **A window narrowed to something the desk has never heard of lets go of
+    /// the narrowing**, which is the state a stored layout can put it in: a
+    /// filter bar naming nothing over a log that can never fill, with no sign
+    /// of why. What must not happen is letting go of a live one, so the two
+    /// ways a narrowing earns its keep are pinned beside it - the thing is on
+    /// the desk though it has never spoken, or it has spoken though it is gone.
+    #[test]
+    fn a_narrowing_the_desk_cannot_fill_is_let_go_of_once_state_has_landed() {
+        let gone = MidiSubject::Controller {
+            id: ControllerId::new(0x33),
+        };
+        let quiet = MidiSubject::Port { id: PortId::new(1) };
+        let heard = MidiSubject::Bus { id: BusId::new(1) };
+
+        let source = |subject| MidiSource {
+            subject,
+            label: String::new(),
+            count: 1,
+            at: 0,
+            state: Vec::new(),
+        };
+
+        let sources = [source(heard)];
+        let on_desk = |subject| subject == quiet;
+
+        assert!(
+            narrowing_holds(true, quiet, on_desk, &sources),
+            "a device that has never spoken is still a device"
+        );
+
+        assert!(
+            narrowing_holds(true, heard, on_desk, &sources),
+            "what a removed channel already said is still worth showing"
+        );
+
+        assert!(
+            !narrowing_holds(true, gone, on_desk, &sources),
+            "a narrowing to something neither on the desk nor in the log holds nothing"
+        );
+    }
+
+    /// **An unstated model is never evidence that a thing is gone.**
+    ///
+    /// The two ways this window can be looking at an empty model that is about
+    /// to fill: the opening burst, which arrives after the window does, and a
+    /// reconnect, which empties every table and refills it from a fresh burst
+    /// while the window stays up and goes on polling. Both read the same here,
+    /// because both are the server not having said yet - and neither is an
+    /// elapsed time, which is why nothing about how long a poll took appears
+    /// in this rule. The desk in this test *has* the narrowed device; a rule
+    /// that trusted an unstated model would drop a live narrowing.
+    #[test]
+    fn an_unstated_model_holds_every_narrowing_through_a_reconnect() {
+        let device = MidiSubject::Controller {
+            id: ControllerId::new(0x33),
+        };
+
+        let empty = |_| false;
+
+        assert!(
+            narrowing_holds(false, device, empty, &[]),
+            "the opening burst has not landed, so an empty desk says nothing"
+        );
+
+        assert!(
+            narrowing_holds(true, device, |subject| subject == device, &[]),
+            "and once it has, the device is there"
+        );
+
+        // A reconnect: Global::stated goes back to false with the tables it
+        // cleared, so the window is back in the first case rather than the
+        // second and holds what it was narrowed to.
+        assert!(
+            narrowing_holds(false, device, empty, &[]),
+            "a reconnect empties the model, and an emptied model is not a removal"
+        );
+
+        assert!(
+            narrowing_holds(true, device, |subject| subject == device, &[]),
+            "the fresh burst puts the device back and the narrowing was never lost"
+        );
     }
 
     #[test]

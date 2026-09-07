@@ -1965,16 +1965,16 @@ midi-devices-unplugged = Not plugged in
 midi-devices-linked = Fed from another machine over a link
 
 midi-monitor-no-controls = Heard from, but nothing that names a control.
-midi-monitor-empty = No events from controller.
+midi-monitor-empty = Nothing heard from this one yet.
 midi-monitor-empty-all = No events.
 midi-monitor-count = Showing { $shown } of { $kept } events
 midi-monitor-missed = Some earlier messages are no longer kept.
 midi-monitor-source-count = { $count } messages
-midi-monitor-only-hint = Filter on this controller. Press again to clear.
+midi-monitor-only-hint = Show only this one. Press again to show everything.
 midi-monitor-clear = Clear log
 midi-monitor-clear-hint = Clear all events from the log.
-midi-monitor-all = All controllers
-midi-monitor-all-hint = Stop narrowing the list to one controller
+midi-monitor-all = Everything
+midi-monitor-all-hint = Show every device and channel again, not only the one this is narrowed to
 # On a log line, naming what the desk did with the message.
 midi-answered-hint = This message moved this control. Press to open the mapping.
 midi-answered-off-hint = This mapping listens for this message and is switched off, so nothing moved. Press to open it.

@@ -1571,7 +1571,22 @@ struct GlobalState {
     connection_changed: Rc<Topic<()>>,
     requests: RefCell<HashMap<u64, ws::Request>>,
     next_request: Cell<u64>,
+    stated: Cell<Stated>,
     errors: ErrorSink,
+}
+
+/// **How much of what this browser looks at the server has finished stating.**
+///
+/// Two replays fill the model and each ends with an event of its own: the
+/// desk's and the joined session's. Until both have, an empty table says the
+/// desk has not spoken yet rather than that it has nothing - a difference
+/// anything reading the model has to make, and one no elapsed time can. A
+/// dropped connection and a session change each put the halves they invalidate
+/// back, so the answer is never stale in the direction that matters.
+#[derive(Default, Clone, Copy)]
+struct Stated {
+    desk: bool,
+    session: bool,
 }
 
 impl GlobalState {
@@ -1638,6 +1653,7 @@ impl GlobalState {
             connection_changed: Topic::new(),
             requests: RefCell::new(HashMap::new()),
             next_request: Cell::new(0),
+            stated: Cell::new(Stated::default()),
             errors,
             configs: RefCell::new(BTreeMap::new()),
             session_configs: RefCell::new(BTreeMap::new()),
@@ -1902,6 +1918,31 @@ impl Global {
     #[inline]
     pub(crate) fn on_server(&self, callback: Callback<()>) -> Listener<()> {
         self.state.server_changed.listen(callback)
+    }
+
+    /// **Whether the server has finished stating everything this browser is
+    /// looking at**, which is what tells an empty table apart from one that
+    /// has not been filled in yet. Anything woken by [`Global::on_ports`] and
+    /// its neighbours is told only once this is true; something that polls on
+    /// a clock instead has to ask.
+    #[inline]
+    pub(crate) fn stated(&self) -> bool {
+        let stated = self.state.stated.get();
+        stated.desk && stated.session
+    }
+
+    /// Say where the desk's own replay stands.
+    #[inline]
+    pub(crate) fn set_desk_stated(&self, desk: bool) {
+        let stated = self.state.stated.get();
+        self.state.stated.set(Stated { desk, ..stated });
+    }
+
+    /// Say where the joined session's replay stands.
+    #[inline]
+    pub(crate) fn set_session_stated(&self, session: bool) {
+        let stated = self.state.stated.get();
+        self.state.stated.set(Stated { session, ..stated });
     }
 
     /// Watch for the connection being remade. What the server knows about
@@ -5260,6 +5301,43 @@ mod tests {
 
     fn global() -> Global {
         Global::new(ErrorSink::new(yew::Callback::noop()))
+    }
+
+    /// **The model says whether it has been filled in, and says no again the
+    /// moment it is emptied.**
+    ///
+    /// Both halves have to be in before an empty table means the desk has
+    /// nothing rather than that it has not spoken; a browser that has joined a
+    /// session but not heard the desk out knows as little as one that has just
+    /// connected. The two ways the answer goes back are what this is for: a
+    /// dropped connection, after which every table is cleared and replayed,
+    /// and a session change, which replays the session's half - both of which
+    /// leave a reader looking at an empty model that is about to fill.
+    #[test]
+    fn the_model_says_when_it_has_been_filled_in_and_when_it_is_emptied_again() {
+        let global = global();
+
+        assert!(!global.stated(), "a fresh model has been told nothing");
+
+        global.set_desk_stated(true);
+        assert!(!global.stated(), "the session's half is still out");
+
+        global.set_session_stated(true);
+        assert!(global.stated());
+
+        global.set_session_stated(false);
+        assert!(!global.stated(), "a session change replays the session");
+
+        global.set_session_stated(true);
+        assert!(global.stated());
+
+        global.set_desk_stated(false);
+        global.set_session_stated(false);
+        assert!(!global.stated(), "a dropped connection replays both");
+
+        global.set_desk_stated(true);
+        global.set_session_stated(true);
+        assert!(global.stated());
     }
 
     fn port(global: &Global, id: PortId, solo: bool) {
