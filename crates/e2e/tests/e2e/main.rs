@@ -79,7 +79,7 @@ e2e::harness! {
         delete_bus,
         a_strip_is_offered_to_the_desktop_and_taken_back,
         only_a_port_can_stand_as_its_own_device,
-        a_bus_of_notes_keeps_the_controls_it_cannot_use,
+        a_bus_of_notes_is_configurable_and_greys_only_carrying_nothing,
     },
     defaults::{
         a_fresh_livemix_comes_up_as_a_desk(desk),
@@ -156,7 +156,7 @@ e2e::harness! {
         a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses,
         a_midi_channel_is_connected_to_a_dca_like_any_other,
         dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback,
-        a_dca_nothing_rides_greys_and_draws_no_band,
+        a_dca_never_greys_and_gains_its_band_once_something_rides_it,
         a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings,
         a_strips_menu_opens_its_own_rules,
         a_tab_row_is_part_of_the_titlebar,

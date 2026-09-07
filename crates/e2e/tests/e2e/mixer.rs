@@ -1376,12 +1376,15 @@ pub async fn a_midi_channel_is_connected_to_a_dca_like_any_other(
     let dca_readouts = format!("{CONNECT_DCA}//*[@data-test='readouts']");
     let midi_readouts = format!("{CONNECT_MIDI}//*[@data-test='readouts']");
     driver.wait_count(By::XPath(&dca_readouts), 1).await?;
+    // The level is a setting of this DCA's own fader and stays live: a DCA
+    // never greys, because what it rides can change at any moment. The peak is
+    // a measurement, and a DCA has no signal of its own to measure.
     driver
         .wait_count(
             By::XPath(&format!(
                 "{CONNECT_DCA}//*[@data-test='position'][contains(@class, 'unavailable')]"
             )),
-            1,
+            0,
         )
         .await?;
     driver
@@ -4294,16 +4297,26 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
     driver.wait_count(MIDI_STRIP, 1).await?;
     driver.snapshot("midi-strip").await?;
 
-    // Nothing has been routed to it, and nothing on it is greyed.
+    // Nothing has been routed to it, and nothing greys for want of a route.
     for live in [
         "[data-control$='/analyze']:not(.unavailable)",
-        "[data-test='plugins']:not(.unavailable)",
         "[data-control$='/gain']:not([aria-disabled='true'])",
     ] {
         driver
             .wait_count(&format!("{MIDI_STRIP} {live}"), 1)
             .await?;
     }
+
+    // The plugin rail is the one exception, and it is not about routing: a
+    // port's chain renders into that port's audio width, and a channel of notes
+    // has none, so there is nothing there for a chain to run on. A bus of notes
+    // always has the endpoint its merge gives it, and keeps its rail.
+    driver
+        .wait_count(
+            &format!("{MIDI_STRIP} [data-test='plugins'].unavailable"),
+            1,
+        )
+        .await?;
 
     driver
         .wait_count(&format!("{MIDI_STRIP} [data-test='position']"), 0)
@@ -4323,11 +4336,11 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
         .context_press_nth(&format!("{MIDI_STRIP} [data-test='strip-menu']"), 0)
         .await?;
 
-    for live in [
-        "[data-control$='/trim']:not(.unavailable)",
-        "[data-control$='/record']:not(.unavailable)",
+    for greyed in [
+        "[data-control$='/trim'].unavailable",
+        "[data-control$='/record'].unavailable",
     ] {
-        driver.wait_count(live, 1).await?;
+        driver.wait_count(greyed, 0).await?;
     }
 
     driver.wait_count("[data-control*='/polarity:']", 0).await?;
@@ -4342,7 +4355,9 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
 
     // Now take the one thing it carries away. Its audio layout is already none,
     // so switching MIDI support off leaves it carrying nothing at all.
-    driver.strip_menu(PORT_TOOLS, 0, "config").await?;
+    // The menu is already open from the greying checks above, so this is the
+    // settings row on it rather than another press of the menu itself.
+    driver.press_nth("[data-test='config']", 0).await?;
     driver.wait_count(MIDI_ENABLED, 1).await?;
     driver.press_nth(MIDI_ENABLED, 0).await?;
     driver
@@ -4350,24 +4365,39 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
         .await?;
 
     driver.wait_count(MIDI_STRIP, 0).await?;
+
+    // The strip that greyed, named by the greying rather than by an identifier
+    // this test would have to carry: it is the only one on the desk that is set
+    // up to carry nothing.
+    const GREYED: &str = "strip:has([data-control$='/analyze'].unavailable)";
+
+    driver.wait_count(GREYED, 1).await?;
     driver.snapshot("strip-carrying-nothing").await?;
 
     for greyed in [
-        "[data-control$='/analyze'].unavailable",
         "[data-test='plugins'].unavailable",
         "[data-control$='/gain'][aria-disabled='true']",
     ] {
-        driver
-            .wait_count(&format!("{INPUT_PORTS} {greyed}"), 1)
-            .await?;
+        driver.wait_count(&format!("{GREYED} {greyed}"), 1).await?;
     }
 
+    driver.wait_count(&format!("{GREYED} .meter"), 0).await?;
+
+    // The trim and the arm are behind the strip's own menu, and greyed there
+    // too: what greys is drawn rather than taken away, wherever it is drawn.
     driver
-        .wait_count(&format!("{INPUT_PORTS} .meter"), 0)
+        .context_press_nth(&format!("{GREYED} [data-test='strip-menu']"), 0)
         .await?;
 
+    for greyed in [
+        "[data-control$='/trim'].unavailable",
+        "[data-control$='/record'].unavailable",
+    ] {
+        driver.wait_count(greyed, 1).await?;
+    }
+
     let why = driver
-        .find_one_by(&format!("{INPUT_PORTS} [data-control$='/analyze']"))
+        .find_one_by(&format!("{GREYED} [data-control$='/analyze']"))
         .await?
         .attr("title")
         .await?;
@@ -4380,11 +4410,11 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
     // The mute and the solo are still there, and so is everything else: what
     // greys is drawn rather than taken away.
     driver
-        .wait_count(&format!("{INPUT_PORTS} [data-control$='/mute']"), 1)
+        .wait_count(&format!("{GREYED} [data-control$='/mute']"), 1)
         .await?;
 
     driver
-        .wait_count(&format!("{INPUT_PORTS} [data-control$='/solo']"), 1)
+        .wait_count(&format!("{GREYED} [data-control$='/solo']"), 1)
         .await?;
 
     Ok(())
@@ -4569,16 +4599,20 @@ pub async fn the_glyph_bars_presses_share_width_and_wrap_when_narrow(
     Ok(())
 }
 
-/// **A DCA nothing rides greys its fader and draws no band, and still reads out
-/// the level it is set to.**
+/// **A DCA nothing rides is still a DCA, and draws its band once something does
+/// ride it.**
 ///
-/// A DCA holds no signal of its own, so what reaches it is the union of what
-/// its targets carry and nothing assigned is nothing to ride. The reading is
-/// the half worth pinning: what stays is the *level*, greyed beside the fader
-/// it belongs to, because a MIDI reading on a group that has never carried a
-/// note reads as a fault rather than as an empty group.
+/// A DCA never greys. What it rides can change at any moment, and setting one
+/// up before anything is assigned to it is the point - so its fader and its
+/// level reading stay live with nothing under it at all.
+///
+/// The band is the half that follows: a DCA holds no configuration of its own,
+/// so what it is drawn with is the union of what its targets are set up to
+/// carry, and a group nothing rides has nothing to draw a band for. A meter is
+/// the one thing simply not drawn, because a band for something that is not
+/// there says something false rather than nothing.
 #[tracing::instrument(skip_all)]
-pub async fn a_dca_nothing_rides_greys_and_draws_no_band(
+pub async fn a_dca_never_greys_and_gains_its_band_once_something_rides_it(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -4597,12 +4631,12 @@ pub async fn a_dca_nothing_rides_greys_and_draws_no_band(
     driver.find_one_by(EDIT).await?.click().await?;
 
     driver
-        .wait_count(&on_dca("[data-control$='/gain'][aria-disabled='true']"), 1)
+        .wait_count(&on_dca("[data-control$='/gain'][aria-disabled='true']"), 0)
         .await?;
     driver.wait_count(&on_dca(".meter"), 0).await?;
 
     driver
-        .wait_count(&on_dca("[data-test='position'].unavailable"), 1)
+        .wait_count(&on_dca("[data-test='position'].unavailable"), 0)
         .await?;
     driver
         .wait_count(&on_dca("[data-test='midi-event']"), 0)
@@ -4625,9 +4659,8 @@ pub async fn a_dca_nothing_rides_greys_and_draws_no_band(
         .wait_count(&format!("{WINDOW} [data-test='dca-assigned']"), 1)
         .await?;
 
-    // One channel riding it is enough for the whole strip to mean something
-    // again, which is what says the greying followed the assignment rather
-    // than the kind the DCA was made as.
+    // One channel riding it is enough for the group to have a band, which is
+    // what says the band followed the assignment rather than the DCA itself.
     driver
         .wait_count(&on_dca("[data-control$='/gain'][aria-disabled='true']"), 0)
         .await?;

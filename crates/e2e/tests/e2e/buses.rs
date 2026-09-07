@@ -52,27 +52,30 @@ const MIDI_BUS: &str = "strip[data-target-type='bus'][data-signal='midi']";
 /// setting the strip's own menu carries, so it is read the same way there.
 const CONFIG_METER: &str = "[data-test='config-meter']";
 
-/// **A bus of notes keeps every control it cannot use, and greys them.**
+/// **A bus of notes is a bus with a layout of its own and a MIDI flag of its
+/// own, and it keeps every control live.**
 ///
-/// A bus is the one end of the matrix that is not a wire: it takes whichever
-/// half a source gives it, so a microphone routed into a bus made for notes
-/// makes the fader, the chain and the tap point mean something. Taking them
-/// away would leave nowhere to set them from and no way to see that the bus
-/// had begun to carry samples.
-///
-/// The tap point is where the user asked the question, and this is the answer:
-/// the picker is offered and greyed rather than absent. The meters go the
-/// other way - a band for a signal that is not there says something false.
+/// A bus answers the two questions a port answers, and a strip greys only where
+/// the channel is set up to carry nothing at all. A bus of notes carries
+/// something, so the fader, the chain and the tap point are all live with
+/// nothing routed into it - which is the point, because setting a bus up is
+/// what you do before the route exists. The bands go the other way: an audio
+/// band for a bus with no audio layout would say something false, and the MIDI
+/// band is drawn because the flag is on and not because anything is playing.
 ///
 /// **The strip's menu and its config window are two doors to the same tap**, so
-/// they are greyed on the same reading. The desktop switch stays live in there:
-/// what the desktop is offered is a preference set while the bus is quiet
-/// and honoured when a route arrives.
+/// they answer alike; and the two settings the bus now has are both offered in
+/// there, `none` among the layouts included.
+///
+/// Then the bus is told to carry nothing, and it greys - allowed rather than
+/// refused, so there is somewhere to switch one of the two back on from.
 #[tracing::instrument(skip_all)]
-pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
+pub async fn a_bus_of_notes_is_configurable_and_greys_only_carrying_nothing(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
+    const MIDI_ENABLED: &str = "[data-test='config-midi-enabled']";
+
     driver.wait_page("page-mix").await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
@@ -85,13 +88,12 @@ pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
     driver.wait_count(MIDI_BUS, 1).await?;
     driver.snapshot("midi-bus-strip").await?;
 
-    for greyed in [
-        "[data-control$='/analyze'].unavailable",
-        "[data-control$='/gain'][aria-disabled='true']",
+    for live in [
+        "[data-control$='/analyze']:not(.unavailable)",
+        "[data-control$='/gain']:not([aria-disabled='true'])",
+        "[data-test='plugins']:not(.unavailable)",
     ] {
-        driver
-            .wait_count(&format!("{MIDI_BUS} {greyed}"), 1)
-            .await?;
+        driver.wait_count(&format!("{MIDI_BUS} {live}"), 1).await?;
     }
 
     driver
@@ -121,7 +123,7 @@ pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
         .await?;
 
     driver
-        .wait_count("[data-test='meter-tap']:disabled", 1)
+        .wait_count("[data-test='meter-tap']:disabled", 0)
         .await?;
 
     // The menu is already standing from the tap above, and a second
@@ -129,7 +131,7 @@ pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
     driver.press_nth("[data-test='config']", 0).await?;
 
     driver
-        .wait_count(&format!("{CONFIG_METER}:disabled"), 1)
+        .wait_count(&format!("{CONFIG_METER}:disabled"), 0)
         .await?;
 
     driver
@@ -141,6 +143,55 @@ pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
             .wait_count(&format!("{live}[aria-disabled='true']"), 0)
             .await?;
     }
+
+    // A bus is offered the same two settings a port is, `none` among the
+    // layouts: this is a bus of notes because it was given no audio layout and
+    // MIDI support, not because it was made as one thing rather than another.
+    driver.wait_count(MIDI_ENABLED, 1).await?;
+    driver
+        .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='true']"), 1)
+        .await?;
+
+    driver.open_choices("kind").await?;
+    driver
+        .wait_count("[data-test='select-option'][data-choice='none']", 1)
+        .await?;
+    driver.choose("kind", "none").await?;
+
+    // Take the one thing it carries away, and the greying arrives.
+    driver.press_nth(MIDI_ENABLED, 0).await?;
+    driver
+        .wait_count(&format!("{MIDI_ENABLED}[aria-pressed='false']"), 1)
+        .await?;
+
+    driver.wait_count(MIDI_BUS, 0).await?;
+
+    const GREYED: &str = "strip:has([data-control$='/analyze'].unavailable)";
+
+    driver.wait_count(GREYED, 1).await?;
+    driver.snapshot("bus-carrying-nothing").await?;
+
+    driver
+        .wait_count(
+            &format!("{GREYED} [data-control$='/gain'][aria-disabled='true']"),
+            1,
+        )
+        .await?;
+
+    driver.wait_count(&format!("{GREYED} .meter"), 0).await?;
+
+    driver
+        .wait_count(&format!("{CONFIG_METER}:disabled"), 1)
+        .await?;
+
+    // What greys is drawn rather than taken away, here as everywhere.
+    driver
+        .wait_count(&format!("{GREYED} [data-control$='/mute']"), 1)
+        .await?;
+
+    driver
+        .wait_count(&format!("{GREYED} [data-control$='/solo']"), 1)
+        .await?;
 
     Ok(())
 }

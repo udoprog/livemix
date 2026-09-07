@@ -340,7 +340,7 @@ impl Component for Config {
             meter_effects,
             insertion,
             trim,
-            audio,
+            usable,
         } = self.current(ctx);
 
         let on_meter = ctx.link().callback(Msg::SetMeter);
@@ -368,7 +368,7 @@ impl Component for Config {
                         current={insertion}
                         prompt={self.l10n.text("config-insertion")}
                         test="config-insertion"
-                        disabled={!audio}
+                        disabled={!usable}
                         {onchange} />
                 },
                 ctx.link()
@@ -392,7 +392,7 @@ impl Component for Config {
                         effects={meter_effects}
                         prompt={self.l10n.text("config-meter")}
                         test="config-meter"
-                        disabled={!audio}
+                        disabled={!usable}
                         onchange={on_meter} />
                 },
                 ctx.link()
@@ -1202,9 +1202,9 @@ impl Config {
 
 /// The settings the dialog shows for whatever it was opened on.
 ///
-/// `audio` is what the desk says reaches the strip, and it greys the tap points
-/// rather than removing them: a bus takes whichever half a source gives it, so
-/// one made for notes may be carrying samples a moment later and there has to
+/// `usable` is the same answer a strip greys on: whether the channel is set up
+/// to carry anything at all. It greys the tap points rather than removing them,
+/// because a channel that carries nothing is one being set up and there has to
 /// be somewhere to have set the tap from. The strip's own menu greys the same
 /// picker on the same reading, and this dialog is the second door to it.
 struct Current {
@@ -1212,7 +1212,7 @@ struct Current {
     meter_effects: bool,
     insertion: Option<Insertion>,
     trim: Option<f32>,
-    audio: bool,
+    usable: bool,
 }
 
 impl Config {
@@ -1228,7 +1228,7 @@ impl Config {
                         meter_effects: true,
                         insertion: None,
                         trim: None,
-                        audio: true,
+                        usable: true,
                     };
                 };
 
@@ -1237,7 +1237,7 @@ impl Config {
                     meter_effects: true,
                     insertion: None,
                     trim: matches!(p.direction, Direction::Input).then_some(p.trim),
-                    audio: p.carries.audio,
+                    usable: !p.capabilities().is_empty(),
                 }
             }
             ConfigTarget::BusInput(bus_id, from_port) => {
@@ -1250,7 +1250,9 @@ impl Config {
                     meter_effects: false,
                     insertion: Some(bi.map(|l| l.insertion).unwrap_or_default()),
                     trim: None,
-                    audio: ports.get(&from_port).is_some_and(|p| p.carries.audio),
+                    usable: ports
+                        .get(&from_port)
+                        .is_some_and(|p| !p.capabilities().is_empty()),
                 }
             }
             ConfigTarget::Bus(bus_id) => {
@@ -1262,7 +1264,7 @@ impl Config {
                     meter_effects: true,
                     insertion: None,
                     trim: None,
-                    audio: b.is_some_and(|b| b.carries.audio),
+                    usable: b.is_some_and(|b| !b.capabilities().is_empty()),
                 }
             }
             ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
@@ -1271,7 +1273,7 @@ impl Config {
                     meter_effects: false,
                     insertion: None,
                     trim: None,
-                    audio: false,
+                    usable: true,
                 }
             }
         }
