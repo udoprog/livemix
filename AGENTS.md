@@ -507,6 +507,9 @@ A mode requested during a dip remains the latest request. Finish the current
 transition safely, then follow that request from the sample loop; waiting for
 another control update loses the last selection. Period search must include a
 requested or pending shifter, since either can start part-way through the block.
+Tail declarations include a committed harmonic transition too, even if the
+latest requested mode is non-harmonic again. Otherwise removing the source can
+stop a bus before that still-pending delay-line path has finished.
 
 ### Keys and taps
 
