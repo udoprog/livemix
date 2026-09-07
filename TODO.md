@@ -81,6 +81,12 @@ Older batch paused at safe checkpoints (2026-09-07):
 
 ## UI fixes and investigations
 
+- [ ] **Give strip context-menu buttons a shared layout.** Add a reusable CSS
+  button-group pattern inside `<menu>`. Buttons should share the available width
+  equally and have a sensible minimum size; wrap the group when necessary rather
+  than squeezing buttons below that size. Apply it to the buttons at the top of
+  strip context menus and check narrow menus as well as longer labels.
+
 Visual findings below retain their evidence, not a claim of fresh visual
 verification. Existing screenshot sets are under
 `/home/me/.claude/jobs/febefd45/tmp/`: `shots/`, `shots2/` (light), and
