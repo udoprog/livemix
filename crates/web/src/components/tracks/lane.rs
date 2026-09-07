@@ -668,12 +668,6 @@ impl Tracks {
                             link.callback(move |_: MouseEvent| Msg::FitPitch(track_id)),
                         )])}
                     }
-
-                    {for NOTE_GESTURES.iter().map(|key| html! {
-                        <menu-note key={*key} data-test="lane-gesture">
-                            {self.l10n.text(key)}
-                        </menu-note>
-                    })}
                 }
 
                 <menu-label>{self.l10n.text("tracks-menu-lane")}</menu-label>

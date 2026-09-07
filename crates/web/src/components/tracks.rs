@@ -111,6 +111,18 @@ pub(crate) enum Tool {
     Paint,
 }
 
+/// **What a press on the roll means**, which is the pane's own answer and not
+/// the list's. [`Tool`] above is about takes - the brush there drags out a take
+/// to play into - and these two are about the notes inside one, so a hand that
+/// reaches for the brush to draw a note does not arm the brush that draws
+/// takes on the lanes above.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RollTool {
+    #[default]
+    Notes,
+    Draw,
+}
+
 /// A lane being dragged up or down the column of heads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LaneDrag {
@@ -245,19 +257,6 @@ pub(crate) enum Landing {
     Playhead,
     Note,
 }
-
-/// **What the roll's gestures are, in the order somebody would try them.** All
-/// but the velocity lane's stems are held under `alt` or are a double-click, so
-/// a hand that tries neither meets only the one; the lane's own menu is where
-/// they are said, beside the press that gives the range of notes back.
-const NOTE_GESTURES: [&str; 6] = [
-    "tracks-notes-gesture-draw",
-    "tracks-notes-gesture-pick",
-    "tracks-notes-gesture-lane",
-    "tracks-notes-gesture-velocity",
-    "tracks-notes-gesture-zoom",
-    "tracks-notes-gesture-pan",
-];
 
 /// What a fade shape is called on the menu that picks it.
 fn shape_key(shape: api::FadeShape) -> &'static str {
@@ -842,6 +841,8 @@ pub(crate) enum Msg {
         event: PointerEvent,
     },
     DrawNote(MouseEvent),
+    PaintNote(MouseEvent),
+    SetRollTool(RollTool),
     Painted(bool),
     PitchWheel {
         track_id: TrackId,
@@ -850,6 +851,10 @@ pub(crate) enum Msg {
         pan: bool,
     },
     FitPitch(TrackId),
+    PitchStep {
+        steps: i32,
+        pan: bool,
+    },
     EditNotes(TrackId),
     EditorSeam(Seamed),
     Quantize,
@@ -880,6 +885,8 @@ pub(crate) struct Tracks {
     span: f64,
     start: f64,
     tool: Tool,
+    roll_tool: RollTool,
+    note_paint: Option<notes::NotePaint>,
     selected: HashSet<SnippetId>,
     drag: Option<Drag>,
     clipboard: Vec<(SnippetId, u64, usize)>,
@@ -983,6 +990,8 @@ impl Component for Tracks {
             span: DEFAULT_SPAN,
             start: 0.0,
             tool: Tool::default(),
+            roll_tool: RollTool::default(),
+            note_paint: None,
             selected: HashSet::new(),
             drag: None,
             picking: None,
@@ -1095,6 +1104,14 @@ impl Component for Tracks {
                         self.track = None;
                     }
 
+                    if self.menu_lane.is_some_and(|m| tracks.get(&m.at).is_none()) {
+                        self.menu_lane = None;
+                    }
+
+                    let alive = |snippet: &SnippetId| {
+                        tracks.values().any(|t| t.snippets.contains_key(snippet))
+                    };
+
                     // The editor is closed with the track it was opened on. It
                     // draws nothing once the track is gone, but `lanes_style`
                     // asks only whether it is open - so the lanes stay pinned
@@ -1107,14 +1124,6 @@ impl Component for Tracks {
                     {
                         self.editing = None;
                     }
-
-                    if self.menu_lane.is_some_and(|m| tracks.get(&m.at).is_none()) {
-                        self.menu_lane = None;
-                    }
-
-                    let alive = |snippet: &SnippetId| {
-                        tracks.values().any(|t| t.snippets.contains_key(snippet))
-                    };
 
                     if self.menu.as_ref().is_some_and(|m| !alive(&m.at)) {
                         self.menu = None;
@@ -1971,6 +1980,14 @@ impl Component for Tracks {
             } => {
                 self.shifted = shifted;
 
+                if self.note_paint.is_some() {
+                    if !held {
+                        return Component::update(self, ctx, Msg::Released);
+                    }
+
+                    return self.paint_run(ctx, at, y);
+                }
+
                 if self.note_drag.is_some() || self.note_band.is_some() {
                     if !held {
                         return Component::update(self, ctx, Msg::Released);
@@ -2261,6 +2278,15 @@ impl Component for Tracks {
                 true
             }
             Msg::DrawNote(event) => self.draw_note(ctx, &event),
+            Msg::PaintNote(event) => self.paint_note(ctx, &event),
+            Msg::SetRollTool(tool) => {
+                if self.roll_tool == tool {
+                    return false;
+                }
+
+                self.roll_tool = tool;
+                true
+            }
             Msg::Edited(key, taken) => !taken && self.edit_refused(ctx, key),
             Msg::PitchWheel {
                 track_id,
@@ -2268,6 +2294,10 @@ impl Component for Tracks {
                 held,
                 pan,
             } => self.pitch_wheel(track_id, steps, held, pan),
+            Msg::PitchStep { steps, pan } => match self.editing {
+                Some(editing) => self.pitch_wheel(editing.track, steps, 0.5, pan),
+                None => false,
+            },
             Msg::FitPitch(track_id) => {
                 self.menu_lane = None;
                 self.fit_pitch(track_id)
@@ -2296,6 +2326,10 @@ impl Component for Tracks {
                 false => Component::update(self, ctx, Msg::RemoveSnippet),
             },
             Msg::Released => {
+                if self.note_paint.take().is_some() {
+                    return true;
+                }
+
                 if self.note_drag.is_some() {
                     self.note_band = None;
                     self.note_box = None;

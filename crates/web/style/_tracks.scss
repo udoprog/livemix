@@ -642,6 +642,16 @@ $take-band: $padding-lg;
     user-select: none;
 }
 
+.tracks-editor-bar {
+    padding: $padding-sm;
+    border-bottom: 1px solid $border-color;
+    flex: 0 0 auto;
+}
+
+.tracks-editor-shut {
+    margin-left: auto;
+}
+
 .tracks-editor-body {
     flex: 1 1 auto;
     min-height: 0;

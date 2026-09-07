@@ -544,15 +544,18 @@ tracks-editor-quantize-all = Move every note on this track onto the grid. A note
 tracks-editor-quantize-picked = Move the picked notes onto the grid. A note already on a line stays exactly where it was played, and how long each note is held is left alone
 tracks-editor-quantize-no-grid = There is no grid to move the notes onto. Set one from the transport bar above first
 
-# What a pointer can do over the notes, said on the lane's own menu because
-# almost none of it is visible: all but the strip of stems are held under Alt or
-# are a double-click, so a hand that tries neither finds only the one.
-tracks-notes-gesture-draw = Double-click where there is no note to draw one
-tracks-notes-gesture-pick = Hold Alt and drag to pick every note you cover
-tracks-notes-gesture-lane = Drag a note's stem in the strip below to play it harder or softer
-tracks-notes-gesture-velocity = Hold Alt and drag the note itself to change that a little at a time
-tracks-notes-gesture-zoom = Hold Alt and scroll to zoom the range of notes shown
-tracks-notes-gesture-pan = Hold Alt and Shift and scroll to move the range up or down
+# The editor's own bar. The bar above the list has tools too, and those move,
+# cut and paint whole takes; these two are about the notes inside one, so both
+# say the word notes and neither says take.
+tracks-roll-tool = What a press on the notes does
+tracks-roll-tool-notes = Notes
+tracks-roll-tool-notes-hint = Move, stretch and pick notes. Drag across empty space to pick everything you cover, and double-click empty space to draw a note
+tracks-roll-tool-draw = Draw
+tracks-roll-tool-draw-hint = Draw a note wherever you press, and drag on to lay a run of them, one to a grid step. Without a grid the press draws the one note and the drag adds nothing
+tracks-roll-out = Show more of the keyboard
+tracks-roll-in = Show fewer notes, larger
+tracks-roll-up = Move the keyboard up to higher notes
+tracks-roll-down = Move the keyboard down to lower notes
 
 # Stepping back and forward through take edits. The history is the desk's own
 # and covers every edit to a take, notes included, so one press walks back

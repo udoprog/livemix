@@ -1906,11 +1906,9 @@ const NOTES_ALL: &str = "[data-test='notes-all']";
 const NOTES_LOUDER: &str = "[data-test='notes-louder']";
 const LANE_FIT_NOTES: &str = "[data-test='lane-menu-fit-notes']";
 
-/// What the lane's menu says a pointer can do over the notes, which is the one
-/// place any of it is written down. The count is the list's own length: a
-/// gesture added without a line here is a gesture nothing on screen mentions.
+/// What the lane's menu used to say a pointer could do over the notes. The
+/// editor's bar says it now, so nothing on the menu should carry a line.
 const LANE_GESTURE: &str = "[data-test='lane-gesture']";
-const LANE_GESTURES: usize = 6;
 
 /// The toggle that says whether an edit lands on something or where it was
 /// let go, which is the transport bar's and covers takes and notes alike.
@@ -2620,15 +2618,15 @@ pub async fn alt_and_shift_pan_the_keyboard(
     Ok(())
 }
 
-/// **The lane's menu says what a pointer can do over the notes.** Nothing else
-/// on screen does: every one of those gestures is held under `alt` or is a
-/// double-click, so a hand that tries neither meets none of them.
+/// **The lane's menu no longer carries the wall of gesture text.** It said six
+/// lines because none of those gestures were visible; the editor's own bar
+/// shows them now, so the lines have nothing left to explain.
 ///
-/// A lane with nothing recorded on it has no notes to say anything about, and
-/// that is where the check starts, so that finding the lines afterwards means
-/// the take put them there.
+/// A lane with nothing recorded on it never had any, and that is where the
+/// check starts, so that finding none afterwards means the take did not bring
+/// them back.
 #[tracing::instrument(skip_all)]
-pub async fn the_lane_menu_says_what_can_be_done_with_the_notes(
+pub async fn the_lane_menu_drops_the_wall_of_gesture_text(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
@@ -2642,17 +2640,237 @@ pub async fn the_lane_menu_says_what_can_be_done_with_the_notes(
     import_midi_onto_lane(driver, session).await?;
 
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.wait_count(LANE_GESTURE, LANE_GESTURES).await?;
+    driver.wait_count(LANE_EDIT_NOTES, 1).await?;
+    driver.wait_count(LANE_GESTURE, 0).await?;
 
-    let said = driver.find_all_texts(LANE_GESTURE).await?;
+    driver.snapshot("lane-menu-without-gestures").await?;
+
+    Ok(())
+}
+
+/// **The pane carries a bar of its own, and it answers for the notes.** The
+/// bar above the list is about takes - it drags, cuts and paints them - and a
+/// person has to be able to tell the two rows apart, so the roll's own tools
+/// stand on the roll's own bar with everything else the roll can be asked for.
+#[tracing::instrument(skip_all)]
+pub async fn the_editors_bar_answers_for_the_notes(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    driver.wait_count(EDITOR_BAR, 1).await?;
+    driver.wait_count(EDITOR_TOOL, 2).await?;
+    driver.wait_count(EDITOR_TOOL_LIT, 1).await?;
+
+    for (what, selector) in [
+        ("the tools", EDITOR_TOOL),
+        ("quantize", EDITOR_QUANTIZE),
+        ("the keyboard's zoom", EDITOR_PITCH_OUT),
+        ("the fit", EDITOR_PITCH_FIT),
+        ("the close", EDITOR_CLOSE),
+    ] {
+        ensure!(
+            driver
+                .find_all(By::Css(&format!("{EDITOR_BAR} {selector}")))
+                .await?
+                .len()
+                > 0,
+            "{what} is not on the pane's bar"
+        );
+    }
 
     ensure!(
-        said.iter().all(|line| line.trim().len() > 8),
-        "a gesture is listed with nothing said about it: {said:?}"
+        driver
+            .find_all(By::Css(&format!("{EDITOR_BAR} {TOOLS}")))
+            .await?
+            .is_empty(),
+        "the list's own tool picker was drawn onto the pane's bar"
     );
 
-    driver.wait_count(LANE_FIT_NOTES, 0).await?;
-    driver.snapshot("lane-menu-note-gestures").await?;
+    driver.snapshot("tracks-note-editor-bar").await?;
+
+    driver.find_one_by(EDITOR_CLOSE).await?.click().await?;
+    driver.wait_count(EDITOR, 0).await?;
+
+    Ok(())
+}
+
+/// **The roll's hand picks with a plain drag**, with nothing held. Over a lane
+/// the same drag is the take's own, which is why it wanted Alt there; the pane
+/// has no take drag to protect, so the sweep is the plain gesture and the six
+/// lines of menu text that said so are gone.
+#[tracing::instrument(skip_all)]
+pub async fn a_plain_drag_in_the_editor_picks_the_notes_it_covers(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+    let over = roll.rect().await?;
+
+    roll.drag_by((over.width / 2.0) as i64, (over.height / 2.0) as i64)
+        .await?;
+
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("a plain sweep to pick some of the notes", async || {
+            let picked = driver.find_all(By::Css(EDITOR_PICKED_NOTE)).await?.len();
+            Ok(picked > 0 && picked <= SEEDED_NOTES)
+        })
+        .await?;
+
+    ensure!(
+        driver
+            .find_all(By::Css(".tracks-take.selected"))
+            .await?
+            .is_empty(),
+        "a sweep over the notes selected the take it was on as well"
+    );
+
+    Ok(())
+}
+
+/// Where each note the pane is drawing starts and how long it is, which is
+/// what names one: a run is told from the notes that were already there by
+/// which pairs are new.
+async fn editor_notes(driver: &TestDriver) -> Result<Vec<(u64, u64)>> {
+    let at = driver.find_all_attrs(EDITOR_NOTE, "data-at").await?;
+    let len = driver.find_all_attrs(EDITOR_NOTE, "data-len").await?;
+
+    Ok(at
+        .iter()
+        .zip(&len)
+        .filter_map(|(at, len)| Some((at.parse().ok()?, len.parse().ok()?)))
+        .collect())
+}
+
+/// **The brush lays a run of notes, one to a grid step.** Painting is for a
+/// line of them at a time, so the press puts one down and the drag carries on
+/// laying them; a run is not one note as long as the drag.
+///
+/// The count is read rather than named: how many cells the drag crosses
+/// depends on how wide the pane is drawn, so the check is that a drag lays more
+/// than the press did and that every note it laid is a grid step long.
+#[tracing::instrument(skip_all)]
+pub async fn the_brush_lays_a_run_of_notes_one_to_a_grid_step(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let (_, grid) = scale(driver).await?;
+    ensure!(grid > 0, "a grid step of no frames");
+
+    roll_tool(driver, "draw").await?;
+    driver.wait_texts(EDITOR_TOOL_LIT, ["Draw"]).await?;
+
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+    let over = roll.rect().await?;
+
+    roll.click_by(-(over.width / 3.0) as i64, -(over.height * 0.3) as i64)
+        .await?;
+
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
+
+    let one = editor_notes(driver).await?;
+
+    roll.drag_by((over.width / 3.0) as i64, 0).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until(
+            "the drag to lay more notes than the press did",
+            async || Ok(editor_notes(driver).await?.len() > one.len()),
+        )
+        .await?;
+
+    let laid = editor_notes(driver).await?;
+    let run = laid
+        .iter()
+        .filter(|note| !one.contains(note))
+        .collect::<Vec<_>>();
+
+    ensure!(
+        run.len() > 1,
+        "a drag across the roll laid {} note(s), which is not a run",
+        run.len()
+    );
+
+    ensure!(
+        run.iter().all(|(_, len)| *len <= grid),
+        "a note the run laid is longer than a grid step: {run:?} against {grid}"
+    );
+
+    ensure!(
+        run.iter().filter(|(_, len)| *len == grid).count() > 1,
+        "the run laid nothing a whole grid step long: {run:?} against {grid}"
+    );
+
+    driver.snapshot("tracks-note-painted-run").await?;
+
+    roll_tool(driver, "notes").await?;
+    driver.wait_texts(EDITOR_TOOL_LIT, ["Notes"]).await?;
+
+    let held = editor_starts(driver).await?.len();
+
+    roll.click_by((over.width / 4.0) as i64, (over.height * 0.3) as i64)
+        .await?;
+
+    driver.drop_held().await?;
+
+    ensure!(
+        editor_starts(driver).await?.len() == held,
+        "a press under the hand drew a note anyway"
+    );
+
+    Ok(())
+}
+
+/// How tall one semitone is drawn in the pane, read off the first note the
+/// roll draws: the fewer notes the keyboard shows, the taller a row.
+async fn note_row(driver: &TestDriver) -> Result<f64> {
+    Ok(driver
+        .find_all(By::Css(EDITOR_NOTE))
+        .await?
+        .first()
+        .context("the pane is drawing no notes")?
+        .rect()
+        .await?
+        .height)
+}
+
+/// **The keyboard the roll shows is worked from the bar.** Zooming it out was
+/// Alt and a scroll and nothing said so; the bar says it, and the fit beside it
+/// gives the range back.
+#[tracing::instrument(skip_all)]
+pub async fn the_bar_shows_more_of_the_keyboard_and_fits_it_back(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let was = note_row(driver).await?;
+
+    for _ in 0..3 {
+        driver.find_one_by(EDITOR_PITCH_OUT).await?.click().await?;
+    }
+
+    driver
+        .wait_until("more of the keyboard to be on screen", async || {
+            Ok(note_row(driver).await? < was * 0.9)
+        })
+        .await?;
+
+    driver.find_one_by(EDITOR_PITCH_FIT).await?.click().await?;
+
+    driver
+        .wait_until("the fit to give the range back", async || {
+            Ok((note_row(driver).await? - was).abs() < 1.0)
+        })
+        .await?;
 
     Ok(())
 }
@@ -3020,6 +3238,21 @@ const EDITOR_ROLL: &str = "[data-test='note-editor'] [data-test='piano-roll']";
 const EDITOR_NOTE: &str = "[data-test='note-editor'] [data-test='note']";
 const EDITOR_KEY: &str = "[data-test='note-key']";
 const EDITOR_CLOSE: &str = "[data-test='note-editor-close']";
+
+/// The pane's own bar, which answers for the notes the way the transport bar
+/// answers for the takes.
+const EDITOR_BAR: &str = "[data-test='note-editor-bar']";
+const EDITOR_TOOL: &str = "[data-test='note-editor-tools'] [data-test='select-option']";
+const EDITOR_TOOL_LIT: &str = "[data-test='note-editor-tools'] [data-test='select-option'].active";
+const EDITOR_PITCH_OUT: &str = "[data-test='note-editor-pitch-out']";
+const EDITOR_PITCH_FIT: &str = "[data-test='note-editor-pitch-fit']";
+const EDITOR_PICKED_NOTE: &str = "[data-test='note-editor'] [data-test='note'].picked";
+
+/// Take the roll's own tool up. The pane's picker is a `ChoiceBar` like the
+/// list's, so it is pressed the way the list's tools are.
+async fn roll_tool(driver: &TestDriver, tool: &str) -> Result<()> {
+    driver.choose("note-editor-tools", tool).await
+}
 
 /// The lane menu's own route to the pane, which is what makes the double-click
 /// a shortcut rather than the only way in.

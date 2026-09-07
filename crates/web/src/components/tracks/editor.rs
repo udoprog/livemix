@@ -17,7 +17,7 @@
 use super::*;
 
 use crate::components::seam::{Seam as Split, Seamed};
-use crate::components::{MIN_LEN, is_black, pitch_name};
+use crate::components::{Choice, ChoiceBar, MIN_LEN, is_black, pitch_name};
 
 /// The open track and the in-flight seam drag. Settled sizing belongs to the
 /// tracks settings, so closing the pane does not discard it.
@@ -118,13 +118,19 @@ impl Tracks {
         let pitch = self.pitch_of(track);
         let lanes = self.lanes.clone();
         let takes = self.editor_takes(ctx, &tracks, track, pitch);
+        let tool = self.roll_tool;
 
         let onpointerdown = link.batch_callback(move |e: PointerEvent| {
-            if e.button() != 0 || !e.alt_key() {
+            if e.button() != 0 {
                 return None;
             }
 
             let target = e.target_dyn_into::<web_sys::Element>()?;
+
+            if target.closest(".piano-note").ok().flatten().is_some() {
+                return None;
+            }
+
             let snippet = notes::snippet_of(&target)?;
 
             e.stop_propagation();
@@ -133,7 +139,14 @@ impl Tracks {
                 let _ = lanes.set_pointer_capture(e.pointer_id());
             }
 
-            Some(Msg::PressNoteBand { snippet, event: e })
+            match tool {
+                RollTool::Draw => Some(Msg::PaintNote(e.unchecked_into())),
+                RollTool::Notes => Some(Msg::PressNoteBand { snippet, event: e }),
+            }
+        });
+
+        let ondblclick = link.batch_callback(move |e: MouseEvent| {
+            matches!(tool, RollTool::Notes).then(|| Msg::PaintNote(e))
         });
 
         html! {
@@ -145,12 +158,13 @@ impl Tracks {
                     title={self.l10n.text("tracks-editor-seam")}
                     onseam={link.callback(Msg::EditorSeam)} />
                 <section class="tracks-editor" data-test="note-editor">
+                    {self.editor_bar(ctx, track)}
                     <section
                         class="tracks-editor-body"
                         tabindex="0"
                         onwheel={notes::pitch_wheel(link, track.id)}
-                        ondblclick={link.callback(Msg::DrawNote)}
                         onkeydown={self.surface_keys(ctx)}
+                        {ondblclick}
                         {onpointerdown}
                     >
                         {self.editor_head(ctx, track, pitch)}
@@ -171,31 +185,120 @@ impl Tracks {
         }
     }
 
+    /// **The pane's own bar.** The transport bar answers for the list above -
+    /// its tools drag, cut and paint *takes* - and this one answers for the
+    /// roll, so the two never have to mean one thing. What is on it is what the
+    /// roll can be asked for: which of its two tools is in hand, quantize, and
+    /// the keyboard the roll is showing.
+    fn editor_bar(&self, ctx: &Context<Self>, track: &Track) -> Html {
+        let link = ctx.link();
+        let track_id = track.id;
+
+        let step = |steps: i32, pan: bool| {
+            link.callback(move |_: MouseEvent| Msg::PitchStep { steps, pan })
+        };
+
+        let keyboard = block_row([
+            Block::new(
+                "source",
+                "note-editor-pitch-out",
+                self.l10n.text("tracks-roll-out"),
+            )
+            .icon("magnifying-glass-minus")
+            .onclick(step(1, false)),
+            Block::new(
+                "source",
+                "note-editor-pitch-in",
+                self.l10n.text("tracks-roll-in"),
+            )
+            .icon("magnifying-glass-plus")
+            .onclick(step(-1, false)),
+            Block::new(
+                "source",
+                "note-editor-pitch-up",
+                self.l10n.text("tracks-roll-up"),
+            )
+            .icon("chevron-double-up")
+            .onclick(step(-1, true)),
+            Block::new(
+                "source",
+                "note-editor-pitch-down",
+                self.l10n.text("tracks-roll-down"),
+            )
+            .icon("chevron-double-down")
+            .onclick(step(1, true)),
+            Block::new(
+                "source",
+                "note-editor-pitch-fit",
+                self.l10n.text("tracks-notes-fit"),
+            )
+            .icon("arrows-pointing-out")
+            .onclick(link.callback(move |_: MouseEvent| Msg::FitPitch(track_id))),
+        ]);
+
+        html! {
+            <row class="tracks-editor-bar center wrap gap-sm" data-test="note-editor-bar">
+                {self.roll_tools(ctx)}
+                {block_row([self.quantize_button(ctx)])}
+                {keyboard}
+                <span class="tracks-editor-shut">
+                    {block_row([
+                        Block::new(
+                            "source",
+                            "note-editor-close",
+                            self.l10n.text("tracks-editor-close"),
+                        )
+                        .icon("x-mark")
+                        .onclick(link.callback(move |_: MouseEvent| Msg::EditNotes(track_id))),
+                    ])}
+                </span>
+            </row>
+        }
+    }
+
+    /// **The roll's two tools.** Named for the notes rather than for the hand
+    /// holding them, because the list's picker a few inches above says drag,
+    /// cut and paint and means takes; a person has to be able to tell the two
+    /// rows apart at a glance.
+    fn roll_tools(&self, ctx: &Context<Self>) -> Html {
+        let options = vec![
+            Choice::new(RollTool::Notes, self.l10n.text("tracks-roll-tool-notes"))
+                .key("notes")
+                .hint(self.l10n.text("tracks-roll-tool-notes-hint"))
+                .glyph(html! {
+                    <icon name="hand-raised" class="block-glyph" aria-hidden="true" />
+                }),
+            Choice::new(RollTool::Draw, self.l10n.text("tracks-roll-tool-draw"))
+                .key("draw")
+                .hint(self.l10n.text("tracks-roll-tool-draw-hint"))
+                .glyph(html! {
+                    <icon name="paint-brush" class="block-glyph" aria-hidden="true" />
+                }),
+        ];
+
+        html! {
+            <ChoiceBar<RollTool>
+                current={self.roll_tool}
+                {options}
+                prompt={self.l10n.text("tracks-roll-tool")}
+                test="note-editor-tools"
+                onchange={ctx.link().callback(Msg::SetRollTool)}
+            />
+        }
+    }
+
     /// **The pane's own head, shaped like a lane's.** It stands in the column
     /// the lane heads above it stand in, because that column's width is what
     /// puts the pane's roll under the list's timeline to the pixel - so the
     /// choice is what to put in it, not how wide to make it. What goes in it is
     /// what the pane is showing and the presses that are the pane's own, with
     /// the keyboard as a strip down its inner edge where it meets the roll.
-    fn editor_head(&self, ctx: &Context<Self>, track: &Track, pitch: Pitch) -> Html {
-        let link = ctx.link();
-        let track_id = track.id;
-
+    fn editor_head(&self, _ctx: &Context<Self>, track: &Track, pitch: Pitch) -> Html {
         html! {
             <column class="tracks-editor-head gap-sm">
                 <span class="tracks-editor-name" data-test="note-editor-name">
                     {self.lane_name(track)}
                 </span>
-                {block_row([
-                    self.quantize_button(ctx),
-                    Block::new(
-                        "source",
-                        "note-editor-close",
-                        self.l10n.text("tracks-editor-close"),
-                    )
-                    .icon("x-mark")
-                    .onclick(link.callback(move |_: MouseEvent| Msg::EditNotes(track_id))),
-                ])}
                 <span class="tracks-keys" data-test="note-keys">
                     {self.editor_keys(pitch)}
                 </span>

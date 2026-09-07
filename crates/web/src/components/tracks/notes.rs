@@ -76,6 +76,16 @@ pub(crate) struct NoteBand {
     extend: bool,
 }
 
+/// **A paint drag under way**, and the cell it last laid a note in, so that
+/// carrying the pointer across one cell does not lay the same note twice.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct NotePaint {
+    snippet: SnippetId,
+    part: usize,
+    roll: RollBox,
+    last: (u64, u8),
+}
+
 /// The notes of one take that are picked, and which take they are of.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Roll {
@@ -828,18 +838,19 @@ impl Tracks {
         Some((snippet.at.saturating_add(held.start), held.offset, held.len))
     }
 
-    /// **Draw a note onto a take**, which is what a double-click on empty roll
-    /// means. Creation is the one gesture the roll had no press for, and it is
-    /// modeless like the rest of them rather than a third tool.
+    /// **A double-click on empty roll draws a note**, wherever the roll is
+    /// drawn. On the lanes it is the list's hand that says so, because the
+    /// razor and the take brush want the same press for something else.
+    pub(crate) fn draw_note(&mut self, ctx: &Context<Self>, event: &MouseEvent) -> bool {
+        matches!(self.tool, Tool::Hand) && self.paint_note(ctx, event)
+    }
+
+    /// **Draw a note onto a take.**
     ///
     /// A drawn note is one step of the grid long, which is the unit the snap
     /// that placed it works in, and is struck as hard as the take's last note
     /// was so that drawing into a part matches what is already there.
-    pub(crate) fn draw_note(&mut self, ctx: &Context<Self>, event: &MouseEvent) -> bool {
-        if !matches!(self.tool, Tool::Hand) {
-            return false;
-        }
-
+    pub(crate) fn paint_note(&mut self, ctx: &Context<Self>, event: &MouseEvent) -> bool {
         let Some(under) = element_at(event) else {
             return false;
         };
@@ -897,7 +908,102 @@ impl Tracks {
             picked: Rc::new(HashSet::from([note.key()])),
         });
 
+        self.note_paint = Some(NotePaint {
+            snippet: snippet_id,
+            part,
+            roll,
+            last: (note.at, note.note),
+        });
+
         self.send_edit(ctx, snippet_id, part, Vec::new(), vec![note]);
+
+        true
+    }
+
+    /// **How far apart a run of painted notes stands**, which is one step of
+    /// the grid. There is no other spacing to fall back on: a run without a
+    /// grid would be a run of notes as short as the pointer is quick.
+    fn grid_step(&self) -> Option<u64> {
+        let config = self.global.tracks_config();
+
+        if !config.has_grid() {
+            return None;
+        }
+
+        let step = (config.grid() * self.rate()).round() as u64;
+
+        (step >= 1).then_some(step)
+    }
+
+    /// **Carry a paint drag on**, laying a note in every grid cell it reaches.
+    ///
+    /// Painting is for a line of notes at a time - a hi-hat's worth - so the
+    /// drag lays a run rather than stretching one note, and a cell that is
+    /// overshot is taken back by deleting rather than by dragging back. With no
+    /// grid there is no step to lay them on, and the drag adds nothing to the
+    /// note the press made.
+    pub(crate) fn paint_run(&mut self, ctx: &Context<Self>, at: f64, y: f64) -> bool {
+        let Some(paint) = self.note_paint else {
+            return false;
+        };
+
+        let Some(step) = self.grid_step() else {
+            return false;
+        };
+
+        let Some((start, offset, span)) = self.part_place(paint.snippet, paint.part) else {
+            return false;
+        };
+
+        let frame = self.frames_of(at);
+        let cell = (frame / step).saturating_mul(step);
+
+        let pitch = paint
+            .roll
+            .pitch_at(y)
+            .ceil()
+            .clamp(0.0, f64::from(MAX_PITCH)) as u8;
+
+        let note = self.drawn_note(
+            paint.snippet,
+            paint.part,
+            f64::from(pitch),
+            cell.saturating_sub(start).saturating_add(offset),
+        );
+
+        let last = offset.saturating_add(span);
+
+        let at = note
+            .at
+            .clamp(offset, last.saturating_sub(MIN_LEN).max(offset));
+        let len = note.len.min(last.saturating_sub(at)).max(MIN_LEN);
+
+        let note = api::Note { at, len, ..note };
+
+        if (note.at, note.note) == paint.last {
+            return false;
+        }
+
+        self.note_paint = Some(NotePaint {
+            last: (note.at, note.note),
+            ..paint
+        });
+
+        if self
+            .notes
+            .get(&(paint.snippet, paint.part))
+            .is_some_and(|notes| notes.iter().any(|held| held.key() == note.key()))
+        {
+            return false;
+        }
+
+        self.roll = Some(Roll {
+            snippet: paint.snippet,
+            part: paint.part,
+            picked: Rc::new(HashSet::from([note.key()])),
+        });
+
+        self.send_edit(ctx, paint.snippet, paint.part, Vec::new(), vec![note]);
 
         true
     }

@@ -77,9 +77,11 @@ A lane whose channel carries MIDI has no waveform to draw, so its takes are
 drawn as a **piano roll** instead, and so does a take the paint tool drew out.
 How a MIDI channel is made, and what it can be wired to, is on [MIDI](midi).
 
-The roll is always the editor: there is no mode to enter and nothing to open.
-A take drawn out with the paint tool is empty, and double-clicking anywhere in
-it puts the first note there.
+The roll on a lane is always live: there is no mode to enter and nothing to
+open. A take drawn out with the paint tool is empty, and double-clicking
+anywhere in it puts the first note there. **Edit notes**, on the lane's menu,
+opens the same roll in a pane under the list with room to work in and a bar of
+its own.
 
 ### What the roll shows
 
@@ -98,10 +100,12 @@ note's own colour says the same thing.
 A lane does not show the whole keyboard. It shows the range its notes need,
 with a semitone of room either side, so a take reads correctly the moment it
 is drawn; a lane with nothing on it yet shows two octaves either side of
-middle C, which is where a keyboard is played. Holding Alt and scrolling
-zooms the range, keeping whatever note is under the pointer where it is, and
-Alt and Shift and scrolling moves the range up and down the keyboard instead.
-**Fit the notes**, on the lane's own menu, gives the fitted range back.
+middle C, which is where a keyboard is played. The keyboard buttons on the
+editor's bar show more or fewer notes and move the range up and down; holding
+Alt and scrolling does the zoom over the roll itself, keeping whatever note is
+under the pointer where it is, and Alt and Shift and scrolling moves the range
+instead. **Fit the notes**, on the lane's own menu and on the bar, gives the
+fitted range back.
 
 Time on a MIDI lane is the timeline's own business: the same grid, the same
 snap and the same zoom as the audio lanes beside it. A note edit is an
@@ -134,10 +138,36 @@ takes.
   note the sweep covers; **Select all** on the lane's menu picks every note
   in the take.
 
-Everything on that list except the plain press and the velocity lane is a
-gesture under Alt or a double-click, which is why so little of it is visible on
-the roll itself. The lane's own menu says what can be done with the notes of
-the take it belongs to, including the fit and the velocity steps above.
+Over a lane those all want Alt or a double-click, because a plain drag there
+is the take's own. The editor below the list is where they are plain, and its
+bar is where they are named.
+
+### The editor and its bar
+
+**Edit notes** opens the roll in a pane under the list. The pane keeps the
+timeline's own time axis, so a note stays in register with the audio beside
+it, and it adds the room to work.
+
+The bar across the top of the pane answers for the notes, the way the bar
+above the list answers for the takes. It carries:
+
+- **What a press does.** **Notes** is the hand: press a note to move it,
+  drag either end to trim it, and drag across empty roll to pick everything
+  the sweep covers, with no key held. **Draw** is the brush: press to put a
+  note down, and drag on to lay a run of them, one to each step of the grid -
+  a hi-hat's worth in one gesture. Overshooting is taken back by deleting the
+  extra notes rather than by dragging back over them. Without a grid there is
+  no step to lay a run on, so the press draws its one note and the drag adds
+  nothing; set a grid from the transport bar first.
+- **Quantize**, which moves the picked notes onto the grid, or every note on
+  the track where nothing is picked.
+- **The keyboard**, shown more or fewer notes at a time and moved up and down
+  the range, with the fit that gives the range back.
+- **Close**, which shuts the pane. The split between the list and the pane is
+  dragged on the line between them and is remembered.
+
+Double-clicking empty roll in the pane draws a note under **Notes**, the way
+it does on a lane.
 
 ## Crossfades
 
