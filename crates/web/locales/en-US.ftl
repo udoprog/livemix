@@ -1769,6 +1769,7 @@ routing-void-capture = This is an output of livemix, so nothing arrives on it. W
 routing-void-playback = This is an input of livemix, so nothing leaves by it. What this desk sends to the machine leaves through an output.
 routing-void-side = A port is a source on one side of this matrix and a destination on the other, and this is the side it does not route from.
 routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
+routing-void-notes-key = An instrument takes its notes from the chain it stands in, not straight from a keyboard. Join its notes endpoint to that chain, or send this MIDI channel to a bus and put the instrument there instead.
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
 # A bus takes its sources part-way through the cycle, and only the input
 # channels have been read by then.

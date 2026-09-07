@@ -3190,6 +3190,38 @@ silent at both ends, whatever its MIDI endpoint carries, because there is no
 audio chain there to sound. `a_synth_carries_an_unrouted_midi_channel` pins all
 three.
 
+**A synthesizer declares the input it takes notes on, and that endpoint is the
+only way events reach it.** `SignalRole::Midi` and `PluginDescriptor::notes_input`
+are what say so; `SYNTH` declares `notes` after its audio input, which is the
+layout a port already has - audio first, one event endpoint last. `Chain::process`
+hands a slot the host's messages only where that input is joined to the chain,
+and `Chain::produces_audio` asks the same question, so a synthesizer taken off
+the chain is neither fed nor counted as a source. Before this, notes reached
+every slot in a bus chain unconditionally: there was no endpoint, so the matrix
+had nothing to draw and nothing anyone could unmake.
+
+**It is `INPUT_KEY`'s index, and role is what tells them apart.** A notes input
+sits where a dynamics plugin's detector key sits, so `takes_key` asks the role at
+that index rather than counting inputs - counting gave the synthesizer a sidechain
+it has no detector for, and the chain would have read its events as a keyed audio
+signal and metered them as one.
+
+**A bus always offers the endpoint; a port offers one only where it is itself
+MIDI-enabled and has an audio width to sound through.** A bus merges events
+from everything sent to it, so it always has some to hand a plugin. A port's
+own MIDI channel feeds its own chain the same way (see *An input channel's own
+MIDI endpoint feeds its chain*, above), but only where there is an audio width
+for that chain to render into - a MIDI-enabled port with no audio width stays
+silent whatever reaches it, so drawing the endpoint there would be a route
+nothing could ever be delivered through. `chain_lines` asks
+`chain_carries_midi`, and a port's audio chain line is voided against a notes
+input by the ordinary signal rule wherever that answer is no. A keyboard
+crossed straight with a notes input is voided as `routing-void-notes-key`
+rather than resolving to a detector key, which is a route that would deliver
+nothing. **A MIDI crossing is one endpoint on both sides**: `route_delivery`
+reads a plugin's MIDI port at widths `(1, 1)`, since at the strip's audio widths
+a bus carrying only events could never latch the switch on.
+
 **The event pass runs before the audio pass, and that ordering is load-bearing.**
 `BusData::merge` is split in two. `merge_sources` settles this cycle's merge
 before `mix_buses`, because the merge is the block a note-driven plugin renders

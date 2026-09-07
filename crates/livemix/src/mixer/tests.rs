@@ -5374,6 +5374,12 @@ fn what_a_bus_started_carrying_is_written_down_for_the_mixer() {
 /// fabricate one out of the port's kind, which was right for exactly as long as
 /// a port's chain could not make audio; now the desk says. Only a departure is
 /// written down, and an empty slot is not a channel and says nothing at all.
+///
+/// **A bare MIDI channel has no audio width for its chain to render into**, so
+/// it stays silent whatever plugin stands on it - see *A synthesizer converts a
+/// kind, and a bus is still the adapter* in `AGENTS.md`. The plugin below needs
+/// a channel with an audio width beside its MIDI one to have anywhere to put
+/// what it makes.
 #[test]
 fn what_a_port_started_carrying_is_written_down_for_the_mixer() {
     use api::PluginKind;
@@ -5399,11 +5405,15 @@ fn what_a_port_started_carrying_is_written_down_for_the_mixer() {
         "a keyboard did not say it carries notes and no samples"
     );
 
-    let generated = Rig::builder()
+    let mut generated = Rig::builder()
         .duration(64)
-        .midi_input()
+        .mixed_input(Kind::Mono)
         .builtin(Target::Input(0), Insertion::PreFader, PluginKind::Generator)
         .build();
+
+    // The channel's own kind already makes it read as connected; disconnect it
+    // so the answer below is honestly the plugin's doing and not the kind's.
+    generated.connected(0, false, true);
 
     assert_eq!(
         generated.mixer.port_carries_changed,
@@ -7108,6 +7118,67 @@ fn a_synthesizer_on_a_bus_turns_a_keyboard_into_audio() {
     assert!(
         peak(rig.published(0, 0)) > 0.0,
         "a note reached the bus and nothing came out of it"
+    );
+}
+
+/// **A synthesizer hears the bus through the endpoint it declares, and through
+/// nothing else.** The same desk and the same note twice, with one difference:
+/// the notes input joined to the chain, and then taken off it. Joined it sounds;
+/// taken off it is silent.
+///
+/// This is what makes the MIDI endpoint the routing matrix draws a route rather
+/// than a decoration. A synthesizer took notes by standing in a bus chain at
+/// all, so unmaking the route it offered changed nothing that could be heard -
+/// and a route that cannot be unmade is not one somebody made.
+#[test]
+fn a_synthesizer_hears_notes_only_through_its_routed_endpoint() {
+    let notes = dsp::descriptor(api::PluginKind::Synth)
+        .notes_input()
+        .expect("a synthesizer declares a notes input");
+
+    // The keyboard shares its channel with a silent audio input, so the bus
+    // carries audio whatever the synthesizer is doing and is mixed either way.
+    // A bus walked only because a synthesizer claims to be a source would go
+    // quiet here for the wrong reason, and the assertion would hold without any
+    // of the delivery it is meant to be about.
+    let struck = |joined: bool| {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .mixed_input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .build();
+
+        rig.place_builtin(
+            Target::Bus(0),
+            api::PluginKind::Synth,
+            encoded_settings(api::PluginKind::Synth, &[]),
+            api::ChainPorts::DEFAULT.join(Direction::Input, notes, joined),
+        );
+
+        rig.feed_midi(0, &[(0, &[0x90, 60, 100])]);
+        rig.mark_bus(0);
+        rig.cycle().expect("cycle");
+
+        assert!(
+            rig.bus_walked(0),
+            "the bus was never mixed, so nothing was asked of the synthesizer at all"
+        );
+
+        peak(rig.published(0, 0))
+    };
+
+    assert!(
+        struck(true) > 0.0,
+        "the notes endpoint is joined to the chain and the synthesizer heard nothing"
+    );
+
+    assert_eq!(
+        struck(false),
+        0.0,
+        "the notes endpoint is off the chain and the synthesizer sounded anyway"
     );
 }
 

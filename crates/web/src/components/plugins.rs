@@ -877,8 +877,16 @@ impl Plugins {
     /// Drawn only where there is a choice: a plugin as wide as the strip it
     /// stands in, wired the natural way, has one crossing per channel and no
     /// decision in them, so the port keeps to its one row.
+    ///
+    /// **A MIDI port has no channels to cross**, so it keeps to its one row
+    /// whatever the widths on either side of it are: it is one endpoint either
+    /// joined to the chain or taken off it, which is the switch on the row.
     fn chain_map(&self, ctx: &Context<Self>, plugin: &Plugin, side: Direction, port: u8) -> Html {
         if !plugin.ports.joined(side, usize::from(port)) {
+            return Html::default();
+        }
+
+        if plugin.port_signal(side, usize::from(port)).is_midi() {
             return Html::default();
         }
 

@@ -405,11 +405,24 @@ impl Chain {
     /// whether `notes` reach the host this chain stands on. See [`dsp::Source`]:
     /// `enabled` rather than `engaged` because what is asked is a stored choice
     /// and not where a ramp has got to.
+    ///
+    /// **Notes reaching the host is not notes reaching the plugin.** A slot that
+    /// declares a notes input answers for the endpoint it actually has: taken
+    /// off the chain it is handed nothing by [`Chain::process`], so counting it
+    /// as a source would keep a channel live on a route that delivers no events.
     #[inline]
     pub(crate) fn produces_audio(&self, notes: bool) -> bool {
-        self.slots
-            .iter()
-            .any(|slot| slot.enabled && dsp::descriptor(slot.kind).produces_audio(notes))
+        self.slots.iter().any(|slot| {
+            let descriptor = dsp::descriptor(slot.kind);
+
+            let reaching = notes
+                && match descriptor.notes_input() {
+                    Some(input) => slot.ports.joined(Direction::Input, input),
+                    None => true,
+                };
+
+            slot.enabled && descriptor.produces_audio(reaching)
+        })
     }
 
     /// How many frames this chain can still put out once nothing is reaching
@@ -553,6 +566,18 @@ impl Chain {
                 taps.outs(host, slot.id, width, ctx.frames)
             };
 
+            let descriptor = dsp::descriptor(slot.kind);
+
+            // **Events reach a plugin through the endpoint it declares, and
+            // through nothing else.** A plugin that declares no notes input is
+            // handed none, and one whose notes input has been taken off the
+            // chain is handed none either: what the matrix draws as unrouted has
+            // to arrive as silence, or the route it offers means nothing.
+            let reaching = match descriptor.notes_input() {
+                Some(input) if slot.ports.joined(Direction::Input, input) => notes,
+                _ => Messages::default(),
+            };
+
             let aux = if slot.ports.joined(Direction::Input, dsp::INPUT_KEY) {
                 Aux::default()
             } else {
@@ -561,7 +586,7 @@ impl Chain {
                     None => Aux::silent(),
                 }
             }
-            .with_notes(notes);
+            .with_notes(reaching);
 
             let mut levels = Levels::default();
             let ports = slot.ports;
@@ -570,7 +595,10 @@ impl Chain {
             if straight {
                 if metered {
                     slot.meters.read(Direction::Input, dsp::INPUT_AUDIO, audio);
-                    slot.meters.read_aux(dsp::INPUT_KEY, &aux, audio);
+
+                    if descriptor.takes_key() {
+                        slot.meters.read_aux(dsp::INPUT_KEY, &aux, audio);
+                    }
                 }
 
                 let Slot {
@@ -615,7 +643,10 @@ impl Chain {
 
                 if metered {
                     meters.read(Direction::Input, dsp::INPUT_AUDIO, &scratch);
-                    meters.read_aux(dsp::INPUT_KEY, &aux, &scratch);
+
+                    if descriptor.takes_key() {
+                        meters.read_aux(dsp::INPUT_KEY, &aux, &scratch);
+                    }
                 }
 
                 run(
@@ -872,6 +903,9 @@ impl Inserts {
     /// a MIDI endpoint, because that endpoint is what hands its chain messages.
     /// An output port asks with `false`: its event endpoint is a destination
     /// filled after the chain has run.
+    ///
+    /// Whether they then reach any particular *slot* is a fact about that slot's
+    /// notes endpoint, which is [`Chain::produces_audio`]'s to answer.
     #[inline]
     pub(crate) fn produces_audio(&self, notes: bool) -> bool {
         self.pre.produces_audio(notes) || self.post.produces_audio(notes)

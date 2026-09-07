@@ -23,11 +23,22 @@ const MAX_MAKEUP_DB: f32 = 24.0;
 pub const MIN_HZ: f32 = 20.0;
 pub const MAX_HZ: f32 = 20_000.0;
 
-/// What a plugin input carries.
+/// **What a plugin input carries**, which is what decides the endpoint routing
+/// offers for it: an audio input opens out per channel at the strip's width, and
+/// a MIDI one is a single endpoint that carries events and no samples.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignalRole {
     Audio,
     Control,
+    Midi,
+}
+
+impl SignalRole {
+    /// Whether an input in this role carries events rather than samples.
+    #[inline]
+    pub fn is_midi(self) -> bool {
+        matches!(self, SignalRole::Midi)
+    }
 }
 
 /// **What a plugin puts out that nothing upstream handed it.** A channel
@@ -68,6 +79,11 @@ pub const INPUT_AUDIO: usize = 0;
 
 /// The input a dynamics plugin's detector reads, which is the one thing a
 /// plugin declares that is not audio on its way through.
+///
+/// **It is the slot after the audio input and not the only thing that can sit
+/// there**: a synthesizer's notes input occupies the same index, so what is at
+/// this index is a key only where its role says so. See
+/// [`PluginDescriptor::takes_key`].
 pub const INPUT_KEY: usize = 1;
 
 /// One of a plugin's outputs.
@@ -459,9 +475,28 @@ impl PluginDescriptor {
     }
 
     /// Whether this plugin has a detector that can be keyed from elsewhere.
+    ///
+    /// Asked of the input's role and not of how many inputs there are, because
+    /// a synthesizer declares an input at [`INPUT_KEY`] that is notes and not a
+    /// detector; counting would give it a sidechain it has no detector for.
     #[inline]
     pub fn takes_key(&self) -> bool {
-        self.inputs.len() > INPUT_KEY
+        matches!(self.role(INPUT_KEY), Some(SignalRole::Control))
+    }
+
+    /// What the input at `index` carries, or nothing where the plugin declares
+    /// no such input.
+    #[inline]
+    pub fn role(&self, index: usize) -> Option<SignalRole> {
+        self.inputs.get(index).map(|input| input.role)
+    }
+
+    /// **Which input takes MIDI**, located by role rather than named by a
+    /// constant: which slot it is belongs to the plugin, and only a plugin that
+    /// declares one can be handed events at all.
+    #[inline]
+    pub fn notes_input(&self) -> Option<usize> {
+        self.inputs.iter().position(|input| input.role.is_midi())
     }
 
     /// Whether this plugin puts out audio nothing upstream gave it, given
@@ -500,6 +535,21 @@ static AUDIO_ONLY: &[InputDesc] = &[InputDesc {
     name: "in",
     role: SignalRole::Audio,
 }];
+
+/// **Inputs for a plugin that makes its audio out of notes.** The notes input
+/// is what routing offers as a MIDI endpoint and what the chain delivers events
+/// through; a synthesizer whose audio input alone was declared took notes by
+/// standing in the chain, which is not a route anyone could see or unmake.
+static AUDIO_AND_NOTES: &[InputDesc] = &[
+    InputDesc {
+        name: "in",
+        role: SignalRole::Audio,
+    },
+    InputDesc {
+        name: "notes",
+        role: SignalRole::Midi,
+    },
+];
 
 /// Inputs for a plugin whose detector can be fed from elsewhere.
 static AUDIO_AND_KEY: &[InputDesc] = &[
@@ -1157,7 +1207,7 @@ static SYNTH_PARAMS: &[ParamDesc] = &[
 static SYNTH: PluginDescriptor = PluginDescriptor {
     kind: PluginKind::Synth,
     source: Source::Notes,
-    inputs: AUDIO_ONLY,
+    inputs: AUDIO_AND_NOTES,
     outputs: MAIN_ONLY,
     params: SYNTH_PARAMS,
 };
@@ -1262,12 +1312,96 @@ static DELAY: PluginDescriptor = PluginDescriptor {
 
 #[cfg(test)]
 mod tests {
-    use api::{PluginKind, Value};
+    use api::{MAX_INPUTS, PluginKind, Value};
 
     use super::{
-        MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Range, Unit, align, compressor, delay, descriptor, eq,
-        expander, generator, limiter, pitch, reverb, synth, voice,
+        INPUT_AUDIO, INPUT_KEY, MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Range, SignalRole, Source, Unit,
+        align, compressor, delay, descriptor, eq, expander, generator, limiter, pitch, reverb,
+        synth, voice,
     };
+
+    /// **A plugin that makes audio out of notes declares an input to take them
+    /// on.** The synthesizer's declaration said `Source::Notes` and listed one
+    /// audio input, so the one thing that would have given routing an endpoint
+    /// to offer was the one thing missing: notes arrived by the plugin standing
+    /// in a bus chain, which is not a route anybody could see or unmake.
+    ///
+    /// Asked of every kind rather than of the synthesizer, because the pair has
+    /// to stay together: a new note-driven plugin that forgets its input is a
+    /// plugin nothing can be routed into.
+    #[test]
+    fn a_plugin_that_lives_on_notes_declares_an_input_for_them() {
+        for &kind in PluginKind::ALL {
+            let descriptor = descriptor(kind);
+            let notes = matches!(descriptor.source, Source::Notes);
+
+            assert_eq!(
+                descriptor.notes_input().is_some(),
+                notes,
+                "{kind:?} disagrees about whether it takes notes in"
+            );
+        }
+    }
+
+    /// **A notes input is not a detector key**, though both sit at
+    /// [`INPUT_KEY`]. `takes_key` counted the inputs, so declaring the
+    /// synthesizer's notes input gave it a sidechain it has no detector for -
+    /// and the chain would have read its events as a keyed audio signal.
+    #[test]
+    fn the_input_after_the_audio_one_is_a_key_only_where_its_role_says_so() {
+        for &kind in PluginKind::ALL {
+            let descriptor = descriptor(kind);
+
+            assert_eq!(
+                descriptor.takes_key(),
+                descriptor.role(INPUT_KEY) == Some(SignalRole::Control),
+                "{kind:?} claims a detector its input roles do not describe"
+            );
+
+            if let Some(notes) = descriptor.notes_input() {
+                assert!(
+                    !descriptor.takes_key(),
+                    "{kind:?} claims both a detector and a notes input at one index"
+                );
+
+                assert_eq!(
+                    descriptor.role(notes),
+                    Some(SignalRole::Midi),
+                    "{kind:?} located a notes input that does not carry MIDI"
+                );
+            }
+        }
+    }
+
+    /// **A plugin's audio comes first and its MIDI endpoint last**, which is the
+    /// layout a port already has and what lets one rule read both: `Chain`
+    /// copies the strip's block into [`INPUT_AUDIO`] without asking, so a MIDI
+    /// input that had landed at index zero would be handed samples.
+    #[test]
+    fn audio_inputs_precede_the_midi_endpoint() {
+        for &kind in PluginKind::ALL {
+            let inputs = descriptor(kind).inputs;
+
+            assert!(
+                inputs.len() <= MAX_INPUTS,
+                "{kind:?} declares more inputs than a chain has room to join"
+            );
+
+            assert_eq!(
+                descriptor(kind).role(INPUT_AUDIO),
+                Some(SignalRole::Audio),
+                "{kind:?} does not take audio on its first input"
+            );
+
+            let audio = inputs.iter().take_while(|input| !input.role.is_midi());
+
+            assert_eq!(
+                audio.count(),
+                descriptor(kind).notes_input().unwrap_or(inputs.len()),
+                "{kind:?} declares an input after its MIDI endpoint"
+            );
+        }
+    }
 
     /// **The generator is the only builtin that makes audio out of nothing**,
     /// and until it said so its declaration was byte-for-byte an equalizer's.

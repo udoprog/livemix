@@ -428,9 +428,13 @@ impl<'a> Messages<'a> {
 }
 
 /// **Everything feeding a plugin that is not the block it is working.** The
-/// signals are indexed by its descriptor's input list; the messages are not an
-/// input in that sense and are not indexed, because no descriptor declares them
-/// and the plugin that reads them reads all of them.
+/// signals are indexed by its descriptor's input list.
+///
+/// **The messages are declared but not indexed.** A plugin that takes notes says
+/// which input they arrive on ([`dsp::PluginDescriptor::notes_input`]), and that
+/// is what decides whether any reach it at all -- but they are not carried per
+/// input, because a plugin that reads them reads all of them. `Chain::process`
+/// resolves the endpoint and hands over the host's messages or nothing.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Aux<'a> {
     inputs: [Control<'a>; dsp::MAX_INPUTS],

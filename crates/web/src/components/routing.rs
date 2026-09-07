@@ -352,6 +352,15 @@ impl Crossing {
                 from: a,
                 to: b,
             }),
+            // **A notes input is fed by the chain it stands in and by nothing
+            // else.** A detector key is an audio signal captured from another
+            // strip, and there is no such capture for events -- so a port's MIDI
+            // endpoint against a plugin's notes input would be a key that
+            // delivered nothing at all. Notes reach a plugin through the bus its
+            // strip is sent to.
+            (End::Port(_), End::In(..)) if to.signal.is_midi() => {
+                Self::Void("routing-void-notes-key")
+            }
             (End::Port(port), End::In(host, ..)) if host == (ChainHost::Port { id: port }) => {
                 Self::Void("routing-void-key")
             }
@@ -838,9 +847,17 @@ fn route_delivery(
 
             // The chain stands on the axis the port does not: it is the source
             // of an input and the destination of an output.
-            let widths = match side {
-                Direction::Input => (chain, width),
-                Direction::Output => (width, chain),
+            //
+            // **A MIDI port is one endpoint on both sides of the crossing**, not
+            // the strip's width and not the plugin's. Read at the audio widths
+            // it would go off as soon as either was zero -- a bus carrying only
+            // events, say -- and a press could then never latch it on, which is
+            // the switch appearing to do nothing. `Crossing::of` collapses a
+            // MIDI crossing to the whole of each end for the same reason.
+            let widths = match (effect.port_signal(side, usize::from(index)).is_midi(), side) {
+                (true, _) => (1, 1),
+                (false, Direction::Input) => (chain, width),
+                (false, Direction::Output) => (width, chain),
             };
 
             let map = match effect.ports.joined(side, usize::from(index)) {
@@ -1205,6 +1222,21 @@ impl Props {
             effect: self.filter_effect,
             seed: None,
         }
+    }
+}
+
+/// **Whether a host's chain has a MIDI endpoint to offer.** A bus merges
+/// events from everything sent to it, so it always has one; a port has one
+/// only where it is itself MIDI-enabled and has an audio width, because that
+/// width is where the endpoint's own chain would render what it hears - a
+/// MIDI-enabled port with no audio width stays silent whatever reaches it, so
+/// offering the endpoint there would be a route nothing could ever be
+/// delivered through. See *A synthesizer converts a kind, and a bus is still
+/// the adapter* in `AGENTS.md`.
+fn chain_carries_midi(host: ChainHost, width: usize, midi_enabled: bool) -> bool {
+    match host {
+        ChainHost::Bus { .. } => true,
+        ChainHost::Port { .. } => width > 0 && midi_enabled,
     }
 }
 
@@ -2026,6 +2058,14 @@ impl Routing {
     /// what the strip handed the chain, while a column collects their outputs
     /// and so reads what the chain hands on. See [`Crossing::of`], which pairs
     /// the same two ways round.
+    ///
+    /// **A chain carries one MIDI endpoint after its audio channels**, the way
+    /// a port's own endpoints are laid out. A bus always has one, because a bus
+    /// is where events are merged; a port has one only where the port itself
+    /// is MIDI-enabled and has an audio width to sound through - the width its
+    /// own chain would render into, same as a generator does with nothing
+    /// routed in. See [`chain_carries_midi`] and *A synthesizer converts a
+    /// kind, and a bus is still the adapter*.
     fn chain_lines(&self, host: ChainHost, width: usize, axis: RoutingAxis) -> Vec<Line> {
         let opened = self.opened(Opened::Channels { host }) && width > 1;
         let channels = if opened { width } else { 1 };
@@ -2036,7 +2076,7 @@ impl Routing {
             RoutingAxis::To => SampleSource::ChainOut(host),
         };
 
-        (0..channels)
+        let mut lines: Vec<Line> = (0..channels)
             .map(|channel| Line {
                 end: End::Chain(host),
                 side: None,
@@ -2052,7 +2092,34 @@ impl Routing {
                 source,
                 slot: None,
             })
-            .collect()
+            .collect();
+
+        let midi_enabled = match host {
+            ChainHost::Port { id } => self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .is_some_and(|port| port.midi_enabled),
+            ChainHost::Bus { .. } => false,
+        };
+
+        if chain_carries_midi(host, width, midi_enabled) {
+            lines.push(Line {
+                end: End::Chain(host),
+                side: None,
+                controller: None,
+                channel: None,
+                width: 1,
+                signal: Signal::Midi,
+                control: false,
+                label: format!("{label} {}", self.l10n.text("kind-midi")),
+                source,
+                slot: None,
+            });
+        }
+
+        lines
     }
 
     fn effect_lines(&self, effect: &Effect, axis: RoutingAxis) -> Vec<Line> {
@@ -2068,19 +2135,37 @@ impl Routing {
 
         let descriptor = dsp::descriptor(effect.kind);
 
-        let ports: Vec<&'static str> = match side {
-            Direction::Input => descriptor.inputs.iter().map(|input| input.name).collect(),
-            Direction::Output => descriptor.outputs.iter().map(|out| out.name).collect(),
+        let ports: Vec<(&'static str, Signal)> = match side {
+            Direction::Input => descriptor
+                .inputs
+                .iter()
+                .map(|input| {
+                    let signal = match input.role.is_midi() {
+                        true => Signal::Midi,
+                        false => Signal::Audio,
+                    };
+
+                    (input.name, signal)
+                })
+                .collect(),
+            Direction::Output => descriptor
+                .outputs
+                .iter()
+                .map(|out| (out.name, Signal::Audio))
+                .collect(),
         };
 
         ports
             .into_iter()
             .enumerate()
-            .flat_map(|(index, name)| {
+            .flat_map(|(index, (name, signal))| {
                 let index = index as u8;
-                (0..channels).map(move |channel| (index, name, channel))
+                let spread = if signal.is_midi() { 1 } else { channels };
+                (0..spread).map(move |channel| (index, name, signal, channel))
             })
-            .map(|(index, name, channel)| {
+            .map(|(index, name, signal, channel)| {
+                let opened = opened && !signal.is_midi();
+                let width = if signal.is_midi() { 1 } else { effect.width };
                 let label = format!("{} {name}", effect.name);
 
                 let end = match side {
@@ -2098,8 +2183,8 @@ impl Routing {
                     side: None,
                     controller: None,
                     channel: opened.then_some(channel),
-                    width: effect.width,
-                    signal: Signal::Audio,
+                    width,
+                    signal,
                     control: false,
                     label: named(&label, opened.then_some(channel)),
                     source,
@@ -3408,13 +3493,13 @@ mod tests {
     use std::collections::{BTreeMap, HashMap};
 
     use api::{
-        BusId, Channel, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, Insertion, Kind,
-        MidiMeter, Polarity, PortId, Props, Rule, Signal, Style,
+        BusId, ChainHost, Channel, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort,
+        Insertion, Kind, MidiMeter, PluginId, Polarity, PortId, Props, Rule, Signal, Style,
     };
 
     use super::{
-        Cell, Crossing, End, Graphs, Line, SampleSource, ever_reachable, heard_on, offered,
-        reachable, reaches, showing,
+        Cell, Crossing, End, Graphs, Line, SampleSource, chain_carries_midi, ever_reachable,
+        heard_on, offered, reachable, reaches, showing,
     };
     use crate::components::graph::Endpoints;
     use crate::state::{Fader, GraphLink, Port};
@@ -3717,6 +3802,111 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    /// **A synthesizer's notes input is fed by the chain it stands in.** The
+    /// pairing that has to work is the bus's chain against the plugin's MIDI
+    /// input, whole-end on both sides because a MIDI endpoint has no channels
+    /// to open out; and the pairing that must not is a keyboard straight into
+    /// that input, which would resolve as a detector key and deliver nothing.
+    #[test]
+    fn a_notes_input_is_wired_from_the_chain_and_never_from_a_port() {
+        let host = ChainHost::Bus { id: BusId::new(1) };
+        let plugin = PluginId::new(5);
+
+        let chain = midi(line(End::Chain(host), None));
+        let notes = midi(line(End::In(host, plugin, 1), None));
+
+        assert!(matches!(
+            why(&chain, &notes),
+            Ok(Cell::Chain {
+                side: Direction::Input,
+                index: 1,
+                from: None,
+                to: None,
+                ..
+            })
+        ));
+
+        assert_eq!(
+            why(&midi(port(1, Direction::Input)), &notes),
+            Err("routing-void-notes-key")
+        );
+
+        // The audio input beside it is still a key from a port, and the chain
+        // still reaches it: declaring the notes endpoint took nothing away.
+        let audio = line(End::In(host, plugin, 0), None);
+
+        assert!(matches!(
+            why(&port(1, Direction::Input), &audio),
+            Ok(Cell::Key { input: 0, .. })
+        ));
+
+        assert!(matches!(
+            why(&line(End::Chain(host), None), &audio),
+            Ok(Cell::Chain {
+                side: Direction::Input,
+                index: 0,
+                ..
+            })
+        ));
+    }
+
+    /// **A bus always carries a MIDI endpoint; a port carries one only where it
+    /// is itself MIDI-enabled and has an audio width to sound through.** A
+    /// MIDI-enabled port with no audio width would offer a route nothing could
+    /// ever be delivered through, which is why width alone, or `midi_enabled`
+    /// alone, is not enough.
+    #[test]
+    fn a_ports_chain_carries_midi_only_with_an_audio_width_and_midi_enabled() {
+        let port = ChainHost::Port { id: PortId::new(3) };
+
+        assert!(
+            !chain_carries_midi(port, 0, true),
+            "a MIDI-enabled port with no audio width offered an endpoint nothing could sound through"
+        );
+        assert!(
+            !chain_carries_midi(port, 2, false),
+            "a port with an audio width but MIDI disabled offered an endpoint it has no messages for"
+        );
+        assert!(
+            chain_carries_midi(port, 2, true),
+            "a MIDI-enabled port with an audio width did not offer its endpoint"
+        );
+
+        let bus = ChainHost::Bus { id: BusId::new(1) };
+        assert!(
+            chain_carries_midi(bus, 0, false),
+            "a bus did not offer its endpoint, though a bus always merges events"
+        );
+    }
+
+    /// **A port's chain feeds a notes input on the same footing as a bus's**,
+    /// once the port's own chain actually carries a MIDI endpoint -
+    /// `chain_lines` draws one exactly where [`chain_carries_midi`] says to.
+    /// Without that endpoint the crossing is a plain signal mismatch, the same
+    /// void a bus with nothing wired into it would give.
+    #[test]
+    fn a_ports_chain_feeds_a_notes_input_once_it_carries_midi() {
+        let host = ChainHost::Port { id: PortId::new(3) };
+        let plugin = PluginId::new(5);
+
+        let chain = midi(line(End::Chain(host), None));
+        let notes = midi(line(End::In(host, plugin, 1), None));
+
+        assert!(matches!(
+            why(&chain, &notes),
+            Ok(Cell::Chain {
+                side: Direction::Input,
+                index: 1,
+                from: None,
+                to: None,
+                ..
+            })
+        ));
+
+        let silent = line(End::Chain(host), None);
+        assert_eq!(why(&silent, &notes), Err("routing-void-signal"));
     }
 
     #[test]

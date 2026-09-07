@@ -744,6 +744,27 @@ impl Plugin {
         }
     }
 
+    /// **What the port at `index` on one side of this plugin carries.** An
+    /// output is always audio; an input is whatever its role says, which is how
+    /// a synthesizer's notes input is told from the audio beside it. A port the
+    /// plugin does not declare reads as audio, which is what every caller
+    /// already draws for one it cannot find.
+    #[inline]
+    pub(crate) fn port_signal(&self, side: Direction, index: usize) -> Signal {
+        let midi = match side {
+            Direction::Input => self
+                .inputs()
+                .get(index)
+                .is_some_and(|input| input.role.is_midi()),
+            Direction::Output => false,
+        };
+
+        match midi {
+            true => Signal::Midi,
+            false => Signal::Audio,
+        }
+    }
+
     /// What one of this plugin's inputs reads off a strip, where it reads off
     /// one at all.
     #[inline]
