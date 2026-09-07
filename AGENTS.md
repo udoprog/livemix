@@ -275,6 +275,15 @@ disable or unrouting, even if that source is restored before the strike resumes.
 A queue-ready notification only wakes the backend; republishing a graph port
 there would let a delayed strike resurrect an already disabled device in the UI.
 
+A key held down on the device belongs to the connection that struck it, and the
+desk writes the note-off into the queue when that connection goes: a browser
+closed, reloaded or dropped by the network never sends the release itself, and
+retiring the queue answers the device moving rather than the browser going. Two
+browsers playing the device release only their own keys. The same ownership
+answers a pitch held in the piano roll, one layer down: there what is sounding
+is known only to the audio pass, so the loss is queued for the pass rather than
+worked out on the desk side.
+
 The main PipeWire mixer requests `node.always-process`: internal sources must
 run without a hardware connection. The daemon supplies the clock; livemix does
 not become a driver. Keep processing after the last route disappears too,

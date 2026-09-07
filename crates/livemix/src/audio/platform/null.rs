@@ -197,6 +197,11 @@ mod tests {
     use super::{DURATION, RATE, Silence};
     use crate::mixer::{Acquire, PortIndex, Transport};
 
+    /// The connection a strike on the virtual instrument comes from, where a
+    /// test is not about whose strike it is. A key held down belongs to the
+    /// browser that struck it, and every test here has one browser in it.
+    const HAND: usize = 0;
+
     #[test]
     fn internal_cycles_fan_out_and_release_across_endpoint_changes() {
         use api::{Direction, Kind};
@@ -221,7 +226,7 @@ mod tests {
         let mut backend = super::AudioBackend::new(&shutdown, &notify, &client, None).unwrap();
         let mut alloc = bumpalo::Bump::with_capacity(crate::mixer::PROCESS_ARENA_BYTES);
         backend.reconcile().unwrap();
-        state.virtual_note(0, 60, 96);
+        state.virtual_note(HAND, 0, 60, 96);
         backend.reconcile().unwrap();
         backend.cycle(&mut alloc).unwrap();
         for (input, output) in pairs {
@@ -277,7 +282,7 @@ mod tests {
         let replacement = state.add_port(Direction::Input, Kind::None, true);
         state.set_port_output_channels(replacement, pairs[0].1, api::ChannelMap::AUTO);
         state.add_graph_link(replacement, 0, crate::shared::virtual_instrument::rule());
-        state.virtual_note(0, 64, 80);
+        state.virtual_note(HAND, 0, 64, 80);
         backend.reconcile().unwrap();
         backend.cycle(&mut alloc).unwrap();
         let events = backend.inner.outputs[retired_output].channels[0]
@@ -301,7 +306,7 @@ mod tests {
                 .is_empty(),
             "the internal output must not replay the admitted release or strike"
         );
-        state.virtual_note(0, 62, 80);
+        state.virtual_note(HAND, 0, 62, 80);
         backend.reconcile().unwrap();
         backend.cycle(&mut alloc).unwrap();
         assert!(matches!(
@@ -374,9 +379,9 @@ mod tests {
             }
             false
         };
-        state.virtual_note(0, 60, 100);
+        state.virtual_note(HAND, 0, 60, 100);
         let played = wait(true);
-        state.virtual_note(0, 60, 0);
+        state.virtual_note(HAND, 0, 60, 0);
         let released = wait(false);
         shutdown.signal().unwrap();
         worker.join().unwrap().unwrap();

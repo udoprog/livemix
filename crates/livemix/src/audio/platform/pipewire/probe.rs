@@ -62,6 +62,11 @@ use crate::audio::AudioBackend;
 /// The kernel's Midi Through, which every ALSA install has at the same address.
 const MIDI_THROUGH: &str = "14:0";
 
+/// The connection a strike on the virtual instrument comes from, where a
+/// test is not about whose strike it is. A key held down belongs to the
+/// browser that struck it, and every test here has one browser in it.
+const HAND: usize = 0;
+
 /// A note-on: channel 1, middle C, velocity 100.
 const NOTE_ON: &str = "90 3C 64";
 const NOTE_ON_BYTES: [u8; 3] = [0x90, 0x3C, 0x64];
@@ -115,10 +120,10 @@ fn a_virtual_instrument_moves_the_input_meter_without_native_links() -> Result<(
 
     // One strike, not a resend loop: queue creation must wake reconciliation,
     // and the daemon must supply cycles without a physical connection.
-    state.virtual_note(0, 60, 96);
+    state.virtual_note(HAND, 0, 60, 96);
     let heard = wait_until(|| meter.load().midi > 0.0);
     let played = meter.load().message.read();
-    state.virtual_note(0, 60, 0);
+    state.virtual_note(HAND, 0, 60, 0);
     let released = wait_until(|| {
         matches!(
             meter.load().message.read(),

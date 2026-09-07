@@ -1526,6 +1526,13 @@ pub struct SetVirtualInstrumentRequest {
 /// It is carried here rather than chosen downstream because a release has to go
 /// out on the channel its strike used, and only the keyboard knows which that
 /// was.
+///
+/// **Who is holding the key is not carried.** A browser closed, reloaded or
+/// dropped by the network while a key is down never gets to send the release,
+/// so the desk takes the connection a strike arrived on as what holds the key,
+/// and sends the release for it when that connection goes. Two browsers playing
+/// the device therefore hold their own keys and release only their own, which
+/// is not something a browser could say anything useful about anyway.
 #[derive(Debug, Encode, Decode)]
 pub struct VirtualNoteRequest {
     pub channel: u8,

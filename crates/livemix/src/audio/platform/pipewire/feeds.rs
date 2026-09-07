@@ -253,6 +253,11 @@ mod tests {
     use super::super::graph::DesiredLink;
     use super::{take_instrument_wire, wanted_wires};
 
+    /// The connection a strike on the virtual instrument comes from, where a
+    /// test is not about whose strike it is. A key held down belongs to the
+    /// browser that struck it, and every test here has one browser in it.
+    const HAND: usize = 0;
+
     struct InstrumentRig {
         shared: crate::shared::Shared,
         client: crate::shared::SharedClient,
@@ -371,20 +376,20 @@ mod tests {
         let mut desk = InstrumentRig::new();
         // No shared ports, peer, bridge reconciliation or graph cycles exist.
         for _ in 0..4096 {
-            desk.shared.shared().virtual_note(0, 60, 96);
+            desk.shared.shared().virtual_note(HAND, 0, 60, 96);
         }
-        desk.shared.shared().virtual_note(0, 60, 0);
+        desk.shared.shared().virtual_note(HAND, 0, 60, 0);
         assert!(desk.shared.shared().take_virtual_inject().is_none());
         desk.add_ports();
         desk.route(0);
         // A click immediately after routing precedes the backend's first look.
-        desk.shared.shared().virtual_note(0, 64, 80);
+        desk.shared.shared().virtual_note(HAND, 0, 64, 80);
         desk.reconcile();
         desk.cycle();
         assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 64, 80])]);
         desk.cycle();
         assert!(desk.rig.published_midi(0).is_empty());
-        desk.shared.shared().virtual_note(0, 64, 0);
+        desk.shared.shared().virtual_note(HAND, 0, 64, 0);
         desk.cycle();
         assert_eq!(desk.rig.published_midi(0), [(0, vec![0x80, 64, 0])]);
     }
@@ -395,12 +400,12 @@ mod tests {
             let mut desk = InstrumentRig::new();
             desk.add_ports();
             let link = desk.route(0);
-            desk.shared.shared().virtual_note(0, 60, 96);
+            desk.shared.shared().virtual_note(HAND, 0, 60, 96);
             if claimed {
                 desk.reconcile();
                 desk.cycle();
                 assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
-                desk.shared.shared().virtual_note(0, 62, 96);
+                desk.shared.shared().virtual_note(HAND, 0, 62, 96);
             }
             desk.shared.shared().remove_graph_link(link);
             desk.route(0);
@@ -412,7 +417,7 @@ mod tests {
             } else {
                 assert!(desk.rig.published_midi(0).is_empty());
             }
-            desk.shared.shared().virtual_note(0, 64, 80);
+            desk.shared.shared().virtual_note(HAND, 0, 64, 80);
             desk.reconcile();
             desk.cycle();
             assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 64, 80])]);
@@ -425,20 +430,20 @@ mod tests {
         desk.add_ports();
         let first = desk.route(0);
         desk.route(1);
-        desk.shared.shared().virtual_note(0, 60, 96);
+        desk.shared.shared().virtual_note(HAND, 0, 60, 96);
         desk.reconcile();
         desk.cycle();
         for output in 0..2 {
             assert_eq!(desk.rig.published_midi(output), [(0, vec![0x90, 60, 96])]);
         }
-        desk.shared.shared().virtual_note(0, 62, 80);
+        desk.shared.shared().virtual_note(HAND, 0, 62, 80);
         desk.shared.shared().remove_graph_link(first);
         desk.reconcile();
         desk.cycle();
         assert_eq!(desk.rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
         assert_eq!(desk.rig.published_midi(1), [(0, vec![0x90, 62, 80])]);
-        desk.shared.shared().virtual_note(0, 60, 0);
-        desk.shared.shared().virtual_note(0, 62, 0);
+        desk.shared.shared().virtual_note(HAND, 0, 60, 0);
+        desk.shared.shared().virtual_note(HAND, 0, 62, 0);
         desk.cycle();
         assert!(desk.rig.published_midi(0).is_empty());
         assert_eq!(
@@ -454,10 +459,10 @@ mod tests {
             desk.add_ports();
             let link = desk.route(0);
             let port = desk.ports[0];
-            desk.shared.shared().virtual_note(0, 60, 96);
+            desk.shared.shared().virtual_note(HAND, 0, 60, 96);
             desk.reconcile();
             desk.cycle();
-            desk.shared.shared().virtual_note(0, 62, 80);
+            desk.shared.shared().virtual_note(HAND, 0, 62, 80);
             let state = desk.shared.shared();
             match mutation {
                 0 => {
@@ -482,7 +487,7 @@ mod tests {
             desk.reconcile();
             desk.cycle();
             assert_eq!(desk.rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
-            desk.shared.shared().virtual_note(0, 64, 96);
+            desk.shared.shared().virtual_note(HAND, 0, 64, 96);
             desk.reconcile();
             desk.cycle();
             assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 64, 96])]);
@@ -494,7 +499,7 @@ mod tests {
         let mut desk = InstrumentRig::new();
         desk.add_ports();
         desk.route(0);
-        desk.shared.shared().virtual_note(0, 60, 96);
+        desk.shared.shared().virtual_note(HAND, 0, 60, 96);
         desk.shared
             .shared()
             .set_port_kind(desk.ports[0], api::Kind::None);
@@ -502,7 +507,7 @@ mod tests {
         desk.reconcile();
         desk.cycle();
         assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
-        desk.shared.shared().virtual_note(0, 60, 0);
+        desk.shared.shared().virtual_note(HAND, 0, 60, 0);
         desk.cycle();
         assert_eq!(desk.rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
     }
@@ -524,9 +529,9 @@ mod tests {
                 state.add_graph_link(desk.ports[0], 0, crate::shared::virtual_instrument::rule());
             }
             for _ in 0..4096 {
-                state.virtual_note(0, 60, 96);
+                state.virtual_note(HAND, 0, 60, 96);
             }
-            state.virtual_note(0, 60, 0);
+            state.virtual_note(HAND, 0, 60, 0);
             assert!(state.take_virtual_inject().is_none());
             if midi_disabled {
                 state.set_port_config(
@@ -537,7 +542,7 @@ mod tests {
             } else {
                 desk.route(0);
             }
-            state.virtual_note(0, 64, 80);
+            state.virtual_note(HAND, 0, 64, 80);
             desk.reconcile();
             desk.cycle();
             assert_eq!(desk.rig.published_midi(0), [(0, vec![0x90, 64, 80])]);
@@ -597,7 +602,7 @@ mod tests {
             "the connected meter must not require a first strike"
         );
 
-        state.virtual_note(0, 60, 96);
+        state.virtual_note(HAND, 0, 60, 96);
         bridge.feeds_dirty = true;
         bridge.reconcile_feeds(&client, &mut rig.mixer);
         rig.exchange_injection(&mut bridge.inject);
@@ -613,7 +618,7 @@ mod tests {
         rig.cycle().expect("old source released");
         assert_eq!(rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
 
-        state.virtual_note(0, 62, 80);
+        state.virtual_note(HAND, 0, 62, 80);
         bridge.feeds_dirty = true;
         bridge.reconcile_feeds(&client, &mut rig.mixer);
         rig.exchange_injection(&mut bridge.inject);

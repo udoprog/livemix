@@ -1318,6 +1318,16 @@ impl Inner {
 
         self.notify(ChannelId::NONE, ClientEvent::AuditionReady);
 
+        // **A key held down on the virtual instrument is the same debt**, owed
+        // on the device's own queue rather than through the audio pass. What is
+        // down there is written by this side and so is known here, which is why
+        // the note-offs are put in the queue directly instead of being asked
+        // for; see [`super::virtual_instrument::Inject::release`]. No wake goes
+        // with them, because the queue they join is one a cycle is already
+        // draining - it is a strike arriving that a backend has to be told
+        // about, not the bytes after it.
+        self.virtual_inject.lock().release(index);
+
         self.config_seq
             .lock()
             .retain(|(client, _, _), _| *client != index);

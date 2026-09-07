@@ -2454,7 +2454,7 @@ mod tests {
             state.set_config(api::MidiWatch::key(watch), payload);
         }
 
-        state.virtual_note(0, 60, 96);
+        state.virtual_note(HAND, 0, 60, 96);
 
         let rx = state
             .take_virtual_inject()

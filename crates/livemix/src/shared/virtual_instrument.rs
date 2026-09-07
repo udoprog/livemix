@@ -43,6 +43,21 @@ pub(crate) const KEY: ConfigKey = ConfigField::Virtual.key();
 /// controller's ports.
 pub(crate) const NAME: &str = "Virtual Instrument";
 
+/// One key held down on the device: the connection it was struck from, the
+/// channel it was struck on and the note.
+///
+/// **A held key belongs to the connection that struck it**, not to the device:
+/// two browsers playing the same instrument are two hands on one keyboard, and
+/// telling them apart by anything else would let either one's release close the
+/// other's note. The channel is carried because a release has to go out on the
+/// channel its own strike used, and the keyboard chooses that per strike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Held {
+    owner: usize,
+    channel: u8,
+    note: u8,
+}
+
 /// Both ends of the queue between a strike and a cycle. The receiver is handed
 /// to the audio backend once, which is why there is one and not a clone per
 /// taker - and why a queue whose reading end has gone is one that has to be
@@ -52,13 +67,53 @@ pub(crate) struct Inject {
     sender: Option<Sender>,
     receiver: Option<Receiver>,
     generation: u64,
+    /// What is down on the current queue and who is holding it; see [`Held`]
+    /// and [`Inject::release`]. It follows what the queue was told rather than
+    /// what was asked for: a strike or a release the queue had no room for did
+    /// not happen as far as anything reading it is concerned.
+    ///
+    /// Emptied with the queue. What was down on a queue that has been retired
+    /// or remade is released by the audio pass when it lets that queue go, so
+    /// carrying the entries across would send a second note-off into a queue
+    /// the first one never went into.
+    ///
+    /// One entry per distinct key, so this is bounded by the connections that
+    /// are open: every note-off takes its entry out, and a connection that goes
+    /// takes all of its own.
+    held: Vec<Held>,
 }
 
 impl Inject {
     fn retire(&mut self) {
         self.sender = None;
         self.receiver = None;
+        self.held.clear();
         self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// **Note-offs for every key one connection is holding down**, written into
+    /// the queue the strikes went into.
+    ///
+    /// A browser closed, reloaded or dropped by the network while a key is down
+    /// never sends the release, and nothing else here answers that: retiring
+    /// the queue answers the device being switched off or unrouted, which a
+    /// lost browser does not do. So the note stayed down until the device or
+    /// its routing next changed, which on a desk left alone is never.
+    ///
+    /// A queue nothing is reading is left alone rather than remade. A strike is
+    /// what mints a queue, and minting one here to write a release into would
+    /// let go of a key on a device that has heard nothing.
+    pub(super) fn release(&mut self, owner: usize) {
+        if let Some(sender) = self.sender.as_mut().filter(|sender| sender.has_reader()) {
+            for held in self.held.iter().filter(|held| held.owner == owner) {
+                sender.send(&[0x80 | held.channel, held.note, 0]);
+            }
+        }
+
+        // Whether or not the note-off found room, the entry goes: nothing will
+        // ask for this release again, and the queue is drained every cycle, so
+        // a handful of keys under one hand has room by construction.
+        self.held.retain(|held| held.owner != owner);
     }
 }
 
@@ -227,13 +282,19 @@ impl SharedState<'_> {
     /// not the backend's later reconciliation: the first click immediately after
     /// routing is already legitimate. Hold the model before the queue so an
     /// unrouting cannot invalidate it between the decision and the write.
-    pub(crate) fn virtual_note(&self, channel: u8, note: u8, velocity: u8) {
-        self.virtual_note_with(channel, note, velocity, || {}, || {});
+    ///
+    /// `owner` is the connection that asked, and it is what a key held down
+    /// belongs to: a browser that goes while one is down never sends the
+    /// release, so the desk sends it for the connection when the connection
+    /// goes. See [`Held`] and [`Inject::release`].
+    pub(crate) fn virtual_note(&self, owner: usize, channel: u8, note: u8, velocity: u8) {
+        self.virtual_note_with(owner, channel, note, velocity, || {}, || {});
     }
 
     // Controlled interleavings for the lifecycle guards, without global hooks.
     fn virtual_note_with(
         &self,
+        owner: usize,
         channel: u8,
         note: u8,
         velocity: u8,
@@ -276,12 +337,36 @@ impl SharedState<'_> {
                 let (sender, receiver) = Messages::with_bytes(INJECT_BYTES);
                 inject.sender = Some(sender);
                 inject.receiver = Some(receiver);
+                // What was down went with the old queue, which the audio pass
+                // releases as it lets that queue go.
+                inject.held.clear();
                 true
             };
 
-            if let Some(sender) = inject.sender.as_mut() {
-                sender.send(&bytes);
+            let sent = inject
+                .sender
+                .as_mut()
+                .is_some_and(|sender| sender.send(&bytes));
+
+            // What is held follows what the queue was actually told, in both
+            // directions. A strike the queue had no room for is one nothing
+            // will hear and so not a key this owes a release for, and a release
+            // it had no room for leaves the key down - to be let go of when the
+            // connection goes, which is the whole point of keeping this.
+            if sent {
+                let held = Held {
+                    owner,
+                    channel,
+                    note,
+                };
+
+                if velocity == 0 {
+                    inject.held.retain(|other| *other != held);
+                } else if !inject.held.contains(&held) {
+                    inject.held.push(held);
+                }
             }
+
             created
         };
 
@@ -316,6 +401,11 @@ mod tests {
 
     use crate::shared::{ClientEvent, Shared, SharedClient};
 
+    /// The connection a strike on the virtual instrument comes from, where a
+    /// test is not about whose strike it is. A key held down belongs to the
+    /// browser that struck it, and every test here has one browser in it.
+    const HAND: usize = 0;
+
     /// A desk with nothing on it.
     fn desk() -> Shared {
         let config = crate::config::Config::new();
@@ -336,7 +426,7 @@ mod tests {
         let shared = routed_desk();
         let state = shared.shared();
         state.set_virtual_instrument(true);
-        state.virtual_note(0, 60, 96);
+        state.virtual_note(HAND, 0, 60, 96);
         let old = state.take_virtual_inject().expect("claimed source");
         let link = *state.graph_links().lock().keys().next().expect("route");
         let (paused_tx, paused_rx) = std::sync::mpsc::channel();
@@ -377,7 +467,7 @@ mod tests {
 
         assert!(!old.has_writer(), "a new route rescued the retired source");
         assert_eq!(state.graph_links().lock().len(), 1);
-        state.virtual_note(0, 64, 80);
+        state.virtual_note(HAND, 0, 64, 80);
         let mut fresh = state.take_virtual_inject().expect("new route's source");
         let mut heard = Vec::new();
         fresh.drain(&mut |bytes| heard.push(bytes.to_vec()));
@@ -401,9 +491,13 @@ mod tests {
                         resume_rx.recv().expect("resume after disabling");
                     };
                     if after_queue {
-                        shared.shared().virtual_note_with(0, 60, 96, || {}, pause);
+                        shared
+                            .shared()
+                            .virtual_note_with(HAND, 0, 60, 96, || {}, pause);
                     } else {
-                        shared.shared().virtual_note_with(0, 60, 96, pause, || {});
+                        shared
+                            .shared()
+                            .virtual_note_with(HAND, 0, 60, 96, pause, || {});
                     }
                 });
                 paused_rx.recv().expect("strike reached controlled seam");
@@ -443,6 +537,7 @@ mod tests {
             std::thread::scope(|scope| {
                 let playing = scope.spawn(|| {
                     shared.shared().virtual_note_with(
+                        HAND,
                         0,
                         60,
                         96,
@@ -467,7 +562,7 @@ mod tests {
             });
             assert!(state.take_virtual_inject().is_none());
             assert!(!told_about_the_device(&client));
-            state.virtual_note(0, 64, 80);
+            state.virtual_note(HAND, 0, 64, 80);
             let mut fresh = state.take_virtual_inject().expect("fresh source");
             let mut heard = Vec::new();
             fresh.drain(&mut |bytes| heard.push(bytes.to_vec()));
@@ -586,7 +681,7 @@ mod tests {
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
-        state.virtual_note(0, 60, 96);
+        state.virtual_note(HAND, 0, 60, 96);
         state.set_virtual_instrument(false);
 
         assert!(!state.virtual_instrument_enabled());
@@ -802,7 +897,7 @@ mod tests {
             "a backend wiring the device before a strike found a queue"
         );
 
-        state.virtual_note(0, 60, 96);
+        state.virtual_note(HAND, 0, 60, 96);
 
         assert!(told_about_the_device(&client));
 
@@ -811,7 +906,7 @@ mod tests {
         let held = state.take_virtual_inject();
         assert!(held.is_some());
 
-        state.virtual_note(0, 60, 0);
+        state.virtual_note(HAND, 0, 60, 0);
 
         assert!(
             !told_about_the_device(&client),
@@ -833,13 +928,13 @@ mod tests {
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
-        state.virtual_note(0, 60, 96);
+        state.virtual_note(HAND, 0, 60, 96);
 
         drop(state.take_virtual_inject().expect("a queue to read"));
 
         let client = shared.notify_client();
 
-        state.virtual_note(0, 62, 80);
+        state.virtual_note(HAND, 0, 62, 80);
 
         assert!(
             told_about_the_device(&client),
@@ -866,7 +961,7 @@ mod tests {
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
-        state.virtual_note(0, 60, 96);
+        state.virtual_note(HAND, 0, 60, 96);
 
         drop(state.take_virtual_inject().expect("a queue to read"));
 
@@ -875,7 +970,7 @@ mod tests {
 
         let client = shared.notify_client();
 
-        state.virtual_note(0, 64, 96);
+        state.virtual_note(HAND, 0, 64, 96);
 
         assert!(told_about_the_device(&client));
 
@@ -892,8 +987,8 @@ mod tests {
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
-        state.virtual_note(0, 60, 96);
-        state.virtual_note(0, 60, 0);
+        state.virtual_note(HAND, 0, 60, 96);
+        state.virtual_note(HAND, 0, 60, 0);
 
         let mut received = state.take_virtual_inject().expect("a queue to read");
         let mut heard = Vec::new();
@@ -913,9 +1008,9 @@ mod tests {
 
         state.set_virtual_instrument(true);
 
-        state.virtual_note(9, 60, 96);
-        state.virtual_note(9, 60, 0);
-        state.virtual_note(15, 64, 80);
+        state.virtual_note(HAND, 9, 60, 96);
+        state.virtual_note(HAND, 9, 60, 0);
+        state.virtual_note(HAND, 15, 64, 80);
 
         let mut received = state.take_virtual_inject().expect("a queue to read");
         let mut heard = Vec::new();
@@ -936,7 +1031,7 @@ mod tests {
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
-        state.virtual_note(16, 60, 96);
+        state.virtual_note(HAND, 16, 60, 96);
 
         let mut received = state.take_virtual_inject().expect("a queue to read");
         let mut heard = Vec::new();
@@ -950,7 +1045,164 @@ mod tests {
         let shared = desk();
         let state = shared.shared();
 
-        state.virtual_note(0, 60, 96);
+        state.virtual_note(HAND, 0, 60, 96);
+
+        assert!(state.take_virtual_inject().is_none());
+    }
+
+    /// **A browser that goes while a key is down leaves nothing sounding.**
+    ///
+    /// This is the half a strike cannot send for itself. Closing the tab,
+    /// reloading it or losing the network takes the release with it, and
+    /// retiring the queue answers the device being switched off or unrouted
+    /// rather than the browser going - so the key stayed down until the device
+    /// or its routing next changed, which on a desk left alone is never.
+    ///
+    /// The connection is dropped rather than a release being asked for, so what
+    /// is asserted is the path a lost browser actually takes. Each release goes
+    /// out on the channel its own strike used, which is the only channel that
+    /// can stop it.
+    #[test]
+    fn a_lost_browser_releases_the_keys_it_was_holding() {
+        let shared = routed_desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        let client = shared.notify_client();
+
+        state.virtual_note(client.index(), 0, 60, 96);
+        state.virtual_note(client.index(), 9, 64, 80);
+
+        let mut received = state.take_virtual_inject().expect("a queue to read");
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(heard, [vec![0x90, 60, 96], vec![0x99, 64, 80]]);
+
+        drop(client);
+
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(
+            heard,
+            [vec![0x80, 60, 0], vec![0x89, 64, 0]],
+            "a browser that went while its keys were down left them sounding"
+        );
+    }
+
+    /// **One browser going releases its own keys and nobody else's.** Two
+    /// browsers playing the device are two hands on one keyboard: they are told
+    /// apart by the connection they arrived on and by nothing else, and the
+    /// device they share is not enough to tell them apart by.
+    ///
+    /// A key the browser let go of itself is not released a second time, which
+    /// is the end of this: a note-off for a key nothing is holding would stop
+    /// whatever had been struck on that note since.
+    #[test]
+    fn a_lost_browser_leaves_another_browsers_key_where_it_was() {
+        let shared = routed_desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        let one = shared.notify_client();
+        let two = shared.notify_client();
+
+        state.virtual_note(one.index(), 0, 60, 96);
+        state.virtual_note(two.index(), 0, 64, 80);
+
+        let mut received = state.take_virtual_inject().expect("a queue to read");
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(heard, [vec![0x90, 60, 96], vec![0x90, 64, 80]]);
+
+        drop(one);
+
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(
+            heard,
+            [vec![0x80, 60, 0]],
+            "one browser going released the wrong keys"
+        );
+
+        state.virtual_note(two.index(), 0, 64, 0);
+
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(
+            heard,
+            [vec![0x80, 64, 0]],
+            "the browser that stayed could no longer release its own key"
+        );
+
+        drop(two);
+
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert!(
+            heard.is_empty(),
+            "a key the browser had already let go of was released again"
+        );
+    }
+
+    /// **A key that went with its queue is not released into the next one.**
+    /// Switching the device off, or unrouting it, retires the queue, and the
+    /// audio pass lets go of what was down on it as it lets that queue go. A
+    /// release carried across would arrive in a queue its strike never went
+    /// into, and stop whatever had been struck on that note there.
+    #[test]
+    fn a_key_does_not_outlive_the_queue_it_was_struck_into() {
+        let shared = routed_desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        let client = shared.notify_client();
+
+        state.virtual_note(client.index(), 0, 60, 96);
+        drop(state.take_virtual_inject().expect("a queue to read"));
+
+        state.set_virtual_instrument(false);
+        state.set_virtual_instrument(true);
+
+        state.virtual_note(client.index(), 0, 64, 80);
+
+        let mut received = state.take_virtual_inject().expect("a queue to read");
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(heard, [vec![0x90, 64, 80]]);
+
+        drop(client);
+
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(
+            heard,
+            [vec![0x80, 64, 0]],
+            "the key struck into the standing queue was left sounding"
+        );
+    }
+
+    /// **A browser going does not make a queue.** A strike is what mints one,
+    /// and one minted to write a release into would be letting go of a key on a
+    /// device that has heard nothing.
+    #[test]
+    fn a_lost_browser_does_not_make_a_queue() {
+        let shared = routed_desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        drop(shared.notify_client());
 
         assert!(state.take_virtual_inject().is_none());
     }
