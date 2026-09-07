@@ -23,7 +23,8 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
   `codex/notes-only-plugin-picker` and `codex/dormant-midi-rule-label` hold
   neighbouring attempts worth reading before editing.
 - [ ] **Deliver MIDI track playback to a pre-fader channel tap.**
-  **channel_backend, queued behind the two-worker cap. Re-scoped 2026-09-07:**
+  **channel_backend, dispatched 2026-09-07 on `codex/midi-track-playback-tap`.
+  Re-scoped 2026-09-07:**
   the delivery half has landed - `Processor::read_inputs` now hands a port's own
   MIDI endpoint to its chain, so a synth on the channel sounds from whatever
   reaches that endpoint. What remains is getting track playback onto it through
