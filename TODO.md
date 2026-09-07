@@ -112,20 +112,6 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
-- [ ] **Lower the piano-roll note-name threshold.** _(dispatched: tracks worker)_
-  The user chose on 2026-09-07 that names should keep appearing in tighter
-  rows, accepting that they get quite small before they vanish. Lower
-  `$piano-key-name-room` (13px) and `$piano-key-name-size` (10px) together, so
-  the name still fits its row without clipping or crowding. Withholding a name
-  from a row too short for it stays wanted; only the row it happens at moves.
-  They chose to keep naming the C at the foot of each octave rather than every
-  white key.
-- [ ] **Decide whether a cancelled lane-height resize should commit.** _(dispatched: tracks worker)_
-  `cancel_lane` still maps to `Msg::DropLane`, so a lane-height drag that loses
-  the pointer stores whatever height it was passing through. `9a17fe8a` fixed
-  exactly this for the head-width grip by adding `Msg::CancelHead`; the sibling
-  gesture was left alone as outside that item. Confirm the convention applies
-  to lane height too, then mirror the fix and its browser coverage.
 - [ ] **Make the piano-roll header reflect what is being edited.** The
   `.tracks-editor-head` section currently provides little useful information.
   When the editor focuses on one MIDI take, use it to show information about
@@ -169,32 +155,23 @@ or live application run still needs explicit authorization.
   Keep it aligned with the notes while zooming and panning. Reuse the Tracks
   timeline's components and CSS where practical so ticks, labels, playhead,
   sizing, and interaction states remain consistent, including at narrow widths.
-- [ ] **Make the piano-roll toolbar look and feel like the Tracks toolbar.** _(dispatched: tracks worker)_
-  User-reported: Tracks shows text on its Drag/Paint buttons, while the roll
-  shows icons alone; the roll's navigation buttons also use a different style
-  and size. Compare `tracks/editor.rs::editor_bar` and its tool picker with
-  `tracks/transport.rs`. Give the roll matching visible tool labels and align
-  button heights, padding, icon sizes, spacing, and interaction states through
-  shared components and CSS classes rather than separate lookalike rules.
-  Keep the two tool selections independent; this is presentation consistency,
-  not a change to what the tools operate on. Verify both bars together at normal
-  and narrow widths, including navigation controls and active/disabled states.
-- [ ] **Give both Fader and Rotary a keyboard route back to the detent.** _(dispatched: controls worker)_
-  Neither offers one: a double-click is the only way back, so a control reached
-  by keyboard cannot be returned to its detent at all. `b5f10547` deliberately
-  did not invent a binding for the knob alone, since any candidate
-  (`Backspace`, `Delete`, `Escape` - which a menu already owns) would exist
-  nowhere else in the desk. Decide it once for both controls.
-- [ ] **Stop Fader's wheel and double-click firing while it is disabled.** _(dispatched: controls worker)_
-  `Fader` leaves `onwheel` and `ondblclick` attached and relies only on a
-  missing `tabindex`, so a disabled fader still answers a wheel. `Rotary` gates
-  the messages in `update` and genuinely refuses; make the fader match.
-- [ ] **Compare all of `Rotary`'s props in `changed`.** _(dispatched: controls worker)_ `title`, `detent` and
-  `readout` are still not compared, so a change to one of them alone leaves the
-  knob stale. Pre-existing, and `b5f10547` added `min`/`max` only because they
-  now appear in the DOM. `Slider` uses `props != old`, which here would redraw
-  on every parent frame where a call site rebuilds its `onchange`; decide which
-  answer this control wants.
+- [ ] **Settle which way the two track bars should read.** _(awaiting the user)_
+  `81a26bdc` made both bars one `.tracks-bar` class and gave both visible tool
+  labels. **The user's report had the two bars the wrong way round**: it said
+  Tracks showed text and the roll showed icons alone, but `transport.rs` passed
+  `named={false}` and it was the roll that already had the words. Words on both
+  is the only self-consistent reading of the request, but it reverses
+  `74a60264` (2026-09-04), which took the words off Tracks deliberately -
+  *"the tracks row is glyphs either side of the tools, so the two words between
+  them were the odd pair out"*. Glyphs on both instead is `named={false}` on
+  the roll's `ChoiceBar`; the shared-class work stands either way.
+- [ ] **Check two side effects of the shared track bar.** From `81a26bdc`:
+  `flex-wrap: wrap` now applies to the list bar as well, which nobody asked
+  for and which puts snap/grid on a second row at 760px. And from `f090c4c7`,
+  the note-name threshold sits at 9px against a measured 9.78px row - about
+  0.8px of margin, so a slightly shorter pane hides the names again. 8px would
+  buy margin by halving the clearance around the word, which is the thing the
+  original change existed to protect.
 - [ ] **Unify pre/post-fader strength and add a non-hue cue.** Strip,
   chain-drop and matrix rules still use different washes. Preserve the
   matrix's connected/off/impossible glyph distinctions.
