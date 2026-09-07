@@ -180,9 +180,6 @@ mod tests {
             "SoloConfig",
             SoloConfig {
                 insertion: Insertion::default(),
-                mode: SoloMode::default(),
-                ignores_mute: true,
-                dim_db: -13.5,
                 exclusive: true,
                 level_db: -3.5,
             },

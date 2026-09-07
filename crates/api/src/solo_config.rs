@@ -1,82 +1,13 @@
 //! How soloing listens: where a soloed strip is tapped, where the result is
 //! heard, and what happens to everything that was not soloed.
 
-use std::str::FromStr;
-
 use musli::{Decode, Encode};
 
 use crate::{ConfigField, ConfigKey, ConfigScope, Insertion, Value, ValueExt, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the default tap rather than to a half-read setting.
-const VERSION: u32 = 1;
-
-/// Where the result of a solo is heard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SoloMode {
-    #[default]
-    Auto,
-    Cue,
-    InPlace,
-}
-
-impl SoloMode {
-    /// Every mode, in the order a picker offers them.
-    pub const ALL: [SoloMode; 3] = [SoloMode::Auto, SoloMode::Cue, SoloMode::InPlace];
-
-    /// The stable string this mode is stored as.
-    #[inline]
-    pub fn short(self) -> &'static str {
-        match self {
-            SoloMode::Auto => "auto",
-            SoloMode::Cue => "cue",
-            SoloMode::InPlace => "in-place",
-        }
-    }
-
-    /// Which of the two things this mode actually does, given whether there is
-    /// anywhere to hear a cue.
-    #[inline]
-    pub fn resolve(self, has_monitor: bool) -> SoloRouting {
-        match self {
-            SoloMode::Auto if has_monitor => SoloRouting::Cue,
-            SoloMode::Auto => SoloRouting::InPlace,
-            SoloMode::Cue => SoloRouting::Cue,
-            SoloMode::InPlace => SoloRouting::InPlace,
-        }
-    }
-}
-
-impl FromStr for SoloMode {
-    type Err = ();
-
-    #[inline]
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "auto" => Ok(SoloMode::Auto),
-            "cue" => Ok(SoloMode::Cue),
-            "in-place" => Ok(SoloMode::InPlace),
-            _ => Err(()),
-        }
-    }
-}
-
-/// What a solo does, once [`SoloMode::Auto`] has been settled against the
-/// machine it is running on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SoloRouting {
-    #[default]
-    Cue,
-    InPlace,
-}
-
-impl SoloRouting {
-    /// Whether this is solo in place.
-    #[inline]
-    pub fn is_in_place(self) -> bool {
-        matches!(self, SoloRouting::InPlace)
-    }
-}
+const VERSION: u32 = 2;
 
 /// JSON envelope for [`SoloConfig`].
 #[derive(Debug, Encode, Decode)]
@@ -85,12 +16,6 @@ struct Stored {
     version: u32,
     #[musli(default, skip_encoding_if = is_default)]
     insertion: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
-    ignores_mute: Option<bool>,
-    #[musli(default, skip_encoding_if = is_default)]
-    mode: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
-    dim_db: Option<f32>,
     #[musli(default, skip_encoding_if = is_default)]
     exclusive: Option<bool>,
     #[musli(default, skip_encoding_if = is_default)]
@@ -101,9 +26,6 @@ struct Stored {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SoloConfig {
     pub insertion: Insertion,
-    pub mode: SoloMode,
-    pub ignores_mute: bool,
-    pub dim_db: f32,
     pub exclusive: bool,
     pub level_db: f32,
 }
@@ -113,9 +35,6 @@ impl Default for SoloConfig {
     fn default() -> Self {
         Self {
             insertion: Insertion::PostFaderEffects,
-            mode: SoloMode::Auto,
-            ignores_mute: true,
-            dim_db: Self::MIN_DIM_DB,
             exclusive: false,
             level_db: 0.0,
         }
@@ -130,14 +49,6 @@ impl SoloConfig {
     /// output that one person is wearing, so two sessions cannot each have their
     /// own answer for it.
     pub const SCOPE: ConfigScope = ConfigScope::Global;
-
-    /// The quietest the un-soloed material can be dimmed to: all the way down,
-    /// which is what a bare solo has always done.
-    pub const MIN_DIM_DB: f32 = crate::fader::FADER_SILENCE_DB;
-
-    /// The loudest the un-soloed material can be left at, which is not dimming
-    /// it at all: a solo that only adds the cue on top.
-    pub const MAX_DIM_DB: f32 = 0.0;
 
     /// How far down the cue can be trimmed.
     pub const MIN_LEVEL_DB: f32 = -24.0;
@@ -164,20 +75,8 @@ impl SoloConfig {
             .and_then(|s| s.parse::<Insertion>().ok())
             .unwrap_or_default();
 
-        let mode = stored
-            .mode
-            .as_deref()
-            .and_then(|s| s.parse::<SoloMode>().ok())
-            .unwrap_or(defaults.mode);
-
         Some(Self {
             insertion,
-            mode,
-            ignores_mute: stored.ignores_mute.unwrap_or(defaults.ignores_mute),
-            dim_db: stored
-                .dim_db
-                .unwrap_or(defaults.dim_db)
-                .clamp(Self::MIN_DIM_DB, Self::MAX_DIM_DB),
             exclusive: stored.exclusive.unwrap_or(defaults.exclusive),
             level_db: stored
                 .level_db
@@ -194,9 +93,6 @@ impl SoloConfig {
             version: VERSION,
             insertion: (self.insertion != defaults.insertion)
                 .then(|| self.insertion.short().to_owned()),
-            ignores_mute: (self.ignores_mute != defaults.ignores_mute).then_some(self.ignores_mute),
-            mode: (self.mode != defaults.mode).then(|| self.mode.short().to_owned()),
-            dim_db: (self.dim_db != defaults.dim_db).then_some(self.dim_db),
             exclusive: (self.exclusive != defaults.exclusive).then_some(self.exclusive),
             level_db: (self.level_db != defaults.level_db).then_some(self.level_db),
         })
@@ -205,7 +101,7 @@ impl SoloConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{SoloConfig, SoloMode, SoloRouting, VERSION};
+    use super::{SoloConfig, VERSION};
     use crate::{Insertion, Value};
 
     /// A stored payload, as the column holds it. Written out as JSON here
@@ -219,39 +115,30 @@ mod tests {
     #[test]
     fn a_tap_point_survives_the_round_trip() {
         for insertion in Insertion::ALL {
-            for ignores_mute in [true, false] {
-                let config = SoloConfig {
-                    insertion,
-                    ignores_mute,
-                    ..SoloConfig::default()
-                };
-                let payload = config.encode().unwrap();
-                assert_eq!(SoloConfig::decode(&payload), Some(config));
-            }
+            let config = SoloConfig {
+                insertion,
+                ..SoloConfig::default()
+            };
+            let payload = config.encode().unwrap();
+            assert_eq!(SoloConfig::decode(&payload), Some(config));
         }
     }
 
     #[test]
     fn every_setting_survives_the_round_trip() {
-        for mode in SoloMode::ALL {
-            for exclusive in [true, false] {
-                let config = SoloConfig {
-                    mode,
-                    exclusive,
-                    dim_db: -20.0,
-                    level_db: -6.0,
-                    ..SoloConfig::default()
-                };
-                let payload = config.encode().unwrap();
-                assert_eq!(SoloConfig::decode(&payload), Some(config));
-            }
+        for exclusive in [true, false] {
+            let config = SoloConfig {
+                exclusive,
+                level_db: -6.0,
+                ..SoloConfig::default()
+            };
+            let payload = config.encode().unwrap();
+            assert_eq!(SoloConfig::decode(&payload), Some(config));
         }
     }
 
-    /// A setting written before the cue could be told to follow a mute reads as
-    /// the behaviour livemix has, not as the one it never had.
     #[test]
-    fn a_payload_without_the_mute_setting_still_ignores_mute() {
+    fn a_tap_payload_defaults_the_remaining_settings() {
         let older = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
 
         assert_eq!(
@@ -271,8 +158,6 @@ mod tests {
         let older = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
         let read = SoloConfig::decode(&stored(&older)).unwrap();
 
-        assert_eq!(read.mode, SoloMode::Auto);
-        assert_eq!(read.dim_db, SoloConfig::MIN_DIM_DB);
         assert!(!read.exclusive);
         assert_eq!(read.level_db, 0.0);
     }
@@ -289,12 +174,6 @@ mod tests {
             Some(SoloConfig::default())
         );
 
-        let unknown = format!(r#"{{"version":{VERSION},"insertion":"post-fx","mode":"afl"}}"#);
-        assert_eq!(
-            SoloConfig::decode(&stored(&unknown)),
-            Some(SoloConfig::default())
-        );
-
         let missing = format!(r#"{{"version":{VERSION}}}"#);
         assert_eq!(
             SoloConfig::decode(&stored(&missing)),
@@ -302,28 +181,19 @@ mod tests {
         );
     }
 
-    /// A dim written by a build with a wider range is brought back inside this
-    /// one's rather than handing the audio path a gain above unity, which would
-    /// make the un-soloed material *louder* for being un-soloed.
     #[test]
     fn a_setting_outside_the_range_is_clamped() {
-        let wild =
-            format!(r#"{{"version":{VERSION},"dim-db":36.0,"level-db":-400.0,"mode":"cue"}}"#);
+        let wild = format!(r#"{{"version":{VERSION},"level-db":-400.0}}"#);
         let read = SoloConfig::decode(&stored(&wild)).unwrap();
 
-        assert_eq!(read.dim_db, SoloConfig::MAX_DIM_DB);
         assert_eq!(read.level_db, SoloConfig::MIN_LEVEL_DB);
     }
 
-    /// `Auto` is the only mode that asks about the machine it is running on.
     #[test]
-    fn auto_follows_whether_anything_is_a_monitor() {
-        assert_eq!(SoloMode::Auto.resolve(true), SoloRouting::Cue);
-        assert_eq!(SoloMode::Auto.resolve(false), SoloRouting::InPlace);
-
-        for has_monitor in [true, false] {
-            assert_eq!(SoloMode::Cue.resolve(has_monitor), SoloRouting::Cue);
-            assert_eq!(SoloMode::InPlace.resolve(has_monitor), SoloRouting::InPlace);
-        }
+    fn the_retired_mode_envelope_is_rejected() {
+        assert!(
+            SoloConfig::decode(&stored(r#"{"version":1,"mode":"in-place","dim-db":-20}"#))
+                .is_none()
+        );
     }
 }

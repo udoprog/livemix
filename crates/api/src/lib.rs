@@ -38,7 +38,7 @@ mod server_config;
 pub use self::server_config::{Bind, ParseBindError, ServerConfig};
 
 mod solo_config;
-pub use self::solo_config::{SoloConfig, SoloMode, SoloRouting};
+pub use self::solo_config::SoloConfig;
 
 mod tracks_config;
 pub use self::tracks_config::{Tempo, TracksConfig, ZoomFocus};
