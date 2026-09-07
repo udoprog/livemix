@@ -13,9 +13,9 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch, Readout, RollBand,
-    Rotary, Swatch, TextInput, TransportBar, Waveform, block_row, insertion_toggle, menu_row,
-    menu_tap_glyph, tap_glyph, timecode,
+    Block, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch, QuantizeMenu, Readout,
+    RollBand, Rotary, Swatch, TextInput, TransportBar, Waveform, block_row, insertion_toggle,
+    menu_row, menu_tap_glyph, quantize_label, tap_glyph, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -976,6 +976,7 @@ pub(crate) enum Msg {
     EditorSeam(Seamed),
     Quantize,
     QuantizeWhat(bool),
+    QuantizeMenu(bool),
     RemoveNotes,
     PickAllNotes,
     NudgeVelocity(i32),
@@ -1009,6 +1010,11 @@ pub(crate) struct Tracks {
     /// did both would be a press nobody could ask for half of.
     quantize_starts: bool,
     quantize_lengths: bool,
+    /// Whether the interval quantize aligns to is being chosen. Its anchor is
+    /// the block on the editor's own bar, which is where the reading of that
+    /// interval stands.
+    quantize_open: bool,
+    quantize_anchor: NodeRef,
     /// **Whether the last note drawn was cut to fit the take it landed on.**
     /// Said on the bar while it stands, and taken away by the next note that
     /// fits: it happens often enough that anything which had to be dismissed
@@ -1134,6 +1140,8 @@ impl Component for Tracks {
             roll_tool: RollTool::default(),
             quantize_starts: true,
             quantize_lengths: false,
+            quantize_open: false,
+            quantize_anchor: NodeRef::default(),
             shortened: false,
             note_paint: None,
             key_note: None,
@@ -1270,6 +1278,7 @@ impl Component for Tracks {
                         tracks.get(&e.track).is_none() || e.take.is_some_and(|id| !alive(&id))
                     }) {
                         self.editing = None;
+                        self.quantize_open = false;
                         shut = true;
                     }
 
@@ -1930,6 +1939,14 @@ impl Component for Tracks {
                 }
 
                 false
+            }
+            Msg::QuantizeMenu(open) => {
+                if self.quantize_open == open {
+                    return false;
+                }
+
+                self.quantize_open = open;
+                true
             }
             Msg::SnapMenu(open) => {
                 if self.snap_open == open {

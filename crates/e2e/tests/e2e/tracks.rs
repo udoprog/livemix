@@ -5590,6 +5590,238 @@ async fn editor_lengths(driver: &TestDriver) -> Result<Vec<u64>> {
         .collect())
 }
 
+/// The interval quantize will use, read beside the press, and the menu that
+/// reading opens: the same two modes the grid menu offers, asked about the
+/// press instead of about the lines that are drawn.
+const QUANTIZE_GRID: &str = "[data-test='note-editor-quantize-grid']";
+const QUANTIZE_INTERVAL: &str = "[data-test='note-editor-quantize-interval']";
+const QUANTIZE_SPACING: &str = "[data-test='quantize-spacing']";
+const QUANTIZE_NOTE: &str = "[data-test='quantize-note']";
+const QUANTIZE_TRIPLET: &str = "[data-test='quantize-triplet']";
+const QUANTIZE_FOLLOW: &str = "[data-test='quantize-follow']";
+
+/// Choose one of the answers a picker in that menu offers, and put the menu
+/// away again. The picker's own menu closes on the choice, so one press on the
+/// catcher is what is left to close.
+async fn pick_quantize(driver: &TestDriver, picker: &str, choice: &str) -> Result<()> {
+    driver.find_one_by(QUANTIZE_GRID).await?.click().await?;
+    driver.wait_count(picker, 1).await?;
+    driver.press_nth(picker, 0).await?;
+
+    driver
+        .find_one_by(&format!(
+            "menu [data-test='select-option'][data-choice='{choice}']"
+        ))
+        .await?
+        .click()
+        .await?;
+
+    driver.close_menu().await
+}
+
+/// **Quantize aligns to the interval beside it, not to the lines that are
+/// drawn.** The grid is what a take is read against; a passage played against
+/// beats is still a passage somebody squares up to quarters of a second, so the
+/// press carries an interval of its own and says which it is rather than
+/// leaving it to be inferred from the drawing.
+///
+/// The length half is asserted against an interval far coarser than the notes
+/// are held for, which is the case that would delete them: a note shorter than
+/// half a step rounds to nothing, and a press called quantize may not throw
+/// away what was played.
+#[tracing::instrument(skip_all)]
+pub async fn quantize_uses_the_interval_chosen_beside_it(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let (across, rate) = scale(driver).await?;
+    ensure!(rate > 0, "a grid step of no frames");
+
+    // The pane opens following the grid, which is one second until it is set.
+    driver.wait_texts(QUANTIZE_INTERVAL, ["1s"]).await?;
+
+    shove(driver, 0, ((across * 0.3).round() as i64).max(6)).await?;
+
+    pick_quantize(driver, QUANTIZE_SPACING, "250ms").await?;
+    driver.wait_texts(QUANTIZE_INTERVAL, ["250ms"]).await?;
+
+    driver
+        .snapshot("tracks-note-editor-quantize-interval")
+        .await?;
+
+    let step = rate / 4;
+
+    let was = *editor_starts(driver)
+        .await?
+        .first()
+        .context("the pane drew no notes to quantize")?;
+
+    let want = (was as f64 / step as f64).round() as u64 * step;
+
+    ensure!(
+        want % rate != 0,
+        "the shove left the note {was} frames along, which a quarter of a \
+         second puts back on a whole one: the check would pass without the \
+         chosen interval having been read at all"
+    );
+
+    driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
+
+    driver
+        .wait_until("the note to land on the chosen interval", async || {
+            Ok(editor_starts(driver).await?.first() == Some(&want))
+        })
+        .await?;
+
+    let put = editor_starts(driver).await?;
+
+    ensure!(
+        put.iter().all(|at| at % step == 0),
+        "a note was left off the chosen interval: {put:?} against {step} frames"
+    );
+
+    // Lengths round to the same interval. Let the pick go first, so the press
+    // reaches every note rather than the one the shove picked.
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+    let over = roll.rect().await?;
+
+    roll.click_by((over.width / 3.0) as i64, -(over.height * 0.4) as i64)
+        .await?;
+
+    driver.drop_held().await?;
+    driver.wait_count(PICKED_NOTE, 0).await?;
+
+    pick_quantize(driver, QUANTIZE_SPACING, "10s").await?;
+    driver.wait_texts(QUANTIZE_INTERVAL, ["10s"]).await?;
+
+    let held = editor_lengths(driver).await?;
+    let step = rate * 10;
+
+    ensure!(
+        held.iter().all(|len| *len * 2 < step),
+        "the seeded notes are held for at least half a step of the chosen \
+         interval, so rounding them cannot delete one: {held:?} against {step}"
+    );
+
+    driver.find_one_by(QUANTIZE_STARTS).await?.click().await?;
+    driver.find_one_by(QUANTIZE_LENGTHS).await?.click().await?;
+    driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
+
+    driver
+        .wait_until("every note to be held for one step of it", async || {
+            let held = editor_lengths(driver).await?;
+            Ok(!held.is_empty() && held.iter().all(|len| *len == step))
+        })
+        .await?;
+
+    ensure!(
+        editor_starts(driver).await? == put,
+        "rounding a length moved where a note begins"
+    );
+
+    Ok(())
+}
+
+/// **Under a tempo the interval is a note value**, and three triplets of one
+/// fill the space of two straight notes: at a hundred and twenty to the minute
+/// an eighth-note triplet is a sixth of a second, where a straight eighth is a
+/// quarter of one.
+#[tracing::instrument(skip_all)]
+pub async fn a_tempo_grid_quantizes_to_a_note_value_or_its_triplet(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const CLOCK: &str = "toolbar .transport [data-test='transport-clock']";
+    const TEMPO: &str = "[data-test='grid-tempo']";
+
+    open_editor(driver, session).await?;
+
+    let (across, rate) = scale(driver).await?;
+    ensure!(rate > 0, "a grid step of no frames");
+
+    // Four four at a hundred and twenty, which is what a tempo is until it is
+    // told otherwise, and the beat is the note the time signature names.
+    driver.find_one_by(CLOCK).await?.context_click().await?;
+    driver.wait_count(TEMPO, 1).await?;
+    driver.press_nth(TEMPO, 0).await?;
+    driver.close_menu().await?;
+
+    driver.wait_texts(QUANTIZE_INTERVAL, ["1/4 note"]).await?;
+
+    // The clock-time half is greyed while the grid counts beats, so the pair
+    // reads the same way round as the grid's own menu rather than offering an
+    // answer that would not be used.
+    driver.find_one_by(QUANTIZE_GRID).await?.click().await?;
+    driver.wait_count(QUANTIZE_NOTE, 1).await?;
+
+    ensure!(
+        !driver
+            .find_one_by(QUANTIZE_SPACING)
+            .await?
+            .enabled()
+            .await?,
+        "a clock-time interval was offered under a tempo grid"
+    );
+
+    driver.snapshot("tracks-note-editor-quantize-menu").await?;
+    driver.close_menu().await?;
+
+    pick_quantize(driver, QUANTIZE_NOTE, "8").await?;
+    driver.wait_texts(QUANTIZE_INTERVAL, ["1/8 note"]).await?;
+
+    driver.find_one_by(QUANTIZE_GRID).await?.click().await?;
+    driver.find_one_by(QUANTIZE_TRIPLET).await?.click().await?;
+    driver
+        .wait_texts(QUANTIZE_INTERVAL, ["1/8-note triplet"])
+        .await?;
+    driver.close_menu().await?;
+
+    shove(driver, 0, ((across * 0.3).round() as i64).max(6)).await?;
+
+    let triplet = rate / 6;
+    let straight = rate / 4;
+
+    let was = *editor_starts(driver)
+        .await?
+        .first()
+        .context("the pane drew no notes to quantize")?;
+
+    let want = (was as f64 / triplet as f64).round() as u64 * triplet;
+
+    ensure!(
+        want % straight != 0,
+        "the shove left the note {was} frames along, which a triplet puts \
+         where a straight eighth would have put it: the check would pass \
+         without the triplet having been read at all"
+    );
+
+    driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
+
+    driver
+        .wait_until("the note to land on an eighth-note triplet", async || {
+            Ok(editor_starts(driver).await?.first() == Some(&want))
+        })
+        .await?;
+
+    let put = editor_starts(driver).await?;
+
+    ensure!(
+        put.iter().all(|at| at % triplet == 0),
+        "a note was left off the triplet: {put:?} against {triplet} frames"
+    );
+
+    // And Follow puts the press back on the lines that are drawn.
+    driver.find_one_by(QUANTIZE_GRID).await?.click().await?;
+    driver.find_one_by(QUANTIZE_FOLLOW).await?.click().await?;
+    driver.close_menu().await?;
+
+    driver.wait_texts(QUANTIZE_INTERVAL, ["1/4 note"]).await?;
+
+    Ok(())
+}
+
 #[tracing::instrument(skip_all)]
 pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
     driver: &mut TestDriver,

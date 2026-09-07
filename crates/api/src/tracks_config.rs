@@ -33,6 +33,10 @@ struct Stored {
     editor_split: Option<f64>,
     #[musli(default, skip_encoding_if = is_default)]
     tempo: Option<Tempo>,
+    #[musli(default, skip_encoding_if = is_default)]
+    quantize_note: Option<NoteValue>,
+    #[musli(default, skip_encoding_if = is_default)]
+    quantize_grid: Option<f64>,
 }
 
 /// A tempo and a time signature, for a grid measured in beats.
@@ -63,12 +67,31 @@ impl Tempo {
     pub const MAX_BPM: f64 = 400.0;
     pub const MAX_BEATS: u32 = 32;
 
-    /// How long one beat is, in seconds.
-    pub fn beat(&self) -> f64 {
-        let bpm = self.bpm.clamp(Self::MIN_BPM, Self::MAX_BPM);
-        let unit = self.unit.max(1) as f64;
+    /// The smallest note the lower half of a time signature may name.
+    pub const MAX_UNIT: u32 = 32;
 
-        60.0 / bpm * (4.0 / unit)
+    /// Which note gets the beat, bounded.
+    #[inline]
+    pub fn unit(&self) -> u32 {
+        self.unit.clamp(1, Self::MAX_UNIT)
+    }
+
+    /// How long a whole note lasts, in seconds.
+    ///
+    /// The tempo counts quarter notes - [`Tempo::beat`] is what converts one
+    /// into whichever note the time signature puts on the bottom - so a whole
+    /// note is four of them whatever the time signature says.
+    pub fn whole(&self) -> f64 {
+        240.0 / self.bpm.clamp(Self::MIN_BPM, Self::MAX_BPM)
+    }
+
+    /// How long one beat is, in seconds, which is one of whichever note the
+    /// time signature puts on the bottom. Held to the same bounds
+    /// [`Tempo::unit`] holds, so that the beat is exactly the note value the
+    /// signature names and quantize following the grid lands where the grid is
+    /// drawn.
+    pub fn beat(&self) -> f64 {
+        self.whole() / f64::from(self.unit())
     }
 
     /// How many beats to the bar, bounded.
@@ -98,6 +121,79 @@ impl Tempo {
     }
 }
 
+/// **A note value**, which is what a musician quantizes to: how many of it fill
+/// a whole note, and whether it is a triplet.
+///
+/// A triplet is two thirds of the straight note it is named after, which is the
+/// whole of what the flag means: three eighth-note triplets occupy one quarter
+/// note, where three straight eighths would occupy one and a half.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct NoteValue {
+    /// How many of this note fill a whole note: 1 is a whole note, 4 a quarter,
+    /// 16 a sixteenth.
+    pub division: u32,
+    pub triplet: bool,
+}
+
+impl Default for NoteValue {
+    /// A straight quarter note, which is the beat of the time signature a
+    /// tempo starts in.
+    #[inline]
+    fn default() -> Self {
+        Self {
+            division: 4,
+            triplet: false,
+        }
+    }
+}
+
+impl NoteValue {
+    /// The note values offered outright, from a whole note down to a
+    /// sixty-fourth. Each is offered straight and as a triplet, which is the
+    /// flag beside them rather than a second list.
+    pub const DIVISIONS: [u32; 7] = [1, 2, 4, 8, 16, 32, 64];
+
+    /// The coarsest and finest a division may be. A time signature may put a
+    /// note on the bottom that is not one of the stops, and that note is a
+    /// value quantize can be asked for.
+    pub const MIN_DIVISION: u32 = 1;
+    pub const MAX_DIVISION: u32 = 64;
+
+    /// A straight note value.
+    #[inline]
+    pub const fn straight(division: u32) -> Self {
+        Self {
+            division,
+            triplet: false,
+        }
+    }
+
+    /// The same value, held to the divisions a grid has a word for.
+    #[inline]
+    pub fn bounded(self) -> Self {
+        Self {
+            division: self.division.clamp(Self::MIN_DIVISION, Self::MAX_DIVISION),
+            ..self
+        }
+    }
+
+    /// How long this note lasts at `tempo`, in seconds.
+    ///
+    /// Left exact rather than held to the grid's own bounds: a note value is a
+    /// fraction of a beat by definition, and a sixty-fourth-note triplet at the
+    /// fastest tempo on offer is shorter than the narrowest grid livemix draws.
+    /// Rounding it would quantize to something nobody asked for.
+    pub fn seconds(&self, tempo: &Tempo) -> f64 {
+        let straight = tempo.whole() / f64::from(self.bounded().division);
+
+        match self.triplet {
+            true => straight * 2.0 / 3.0,
+            false => straight,
+        }
+    }
+}
+
 /// What a zoom on the tracks timeline keeps where it is.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
@@ -122,6 +218,12 @@ pub struct TracksConfig {
     pub snap: bool,
     pub grid: Option<f64>,
     pub tempo: Option<Tempo>,
+    /// What quantize aligns to, which is asked twice because the grid is: a
+    /// note value while the grid is tempo-based, an interval in seconds while
+    /// it is clock time. Either unset follows the grid, which is what quantize
+    /// did before there was anything else to say.
+    pub quantize_note: Option<NoteValue>,
+    pub quantize_grid: Option<f64>,
     pub return_on_stop: bool,
     pub head_width: Option<u32>,
     pub editor_split: Option<f64>,
@@ -200,6 +302,53 @@ impl TracksConfig {
         self.tempo.is_some() || !matches!(self.grid, Some(grid) if grid <= 0.0 || grid.is_nan())
     }
 
+    /// Whether the grid is counted in beats rather than in clock time, which is
+    /// what decides which of the two quantize intervals is the one in force.
+    #[inline]
+    pub fn is_musical(&self) -> bool {
+        self.tempo.is_some()
+    }
+
+    /// **The note value quantize aligns to**, where the grid is tempo-based.
+    ///
+    /// Nothing chosen is the note the time signature puts on the bottom, so a
+    /// quantize nobody has configured lands on the beat - which is where it
+    /// landed before the value could be chosen at all.
+    pub fn note_value(&self) -> NoteValue {
+        match self.quantize_note {
+            Some(note) => note.bounded(),
+            None => NoteValue::straight(self.tempo.map_or(4, |tempo| tempo.unit())),
+        }
+    }
+
+    /// **The interval quantize aligns to**, where the grid is clock time.
+    /// Nothing chosen follows the grid's own spacing.
+    ///
+    /// Deliberately the *clock* grid rather than [`TracksConfig::grid`], which
+    /// answers with the beat once there is a tempo. This is the answer the
+    /// greyed control reads under a tempo, and a control saying the beat in
+    /// milliseconds would be reading out the other mode's answer.
+    pub fn quantize_spacing(&self) -> f64 {
+        let usable = |grid: &f64| *grid > 0.0 && grid.is_finite();
+
+        self.quantize_grid
+            .filter(usable)
+            .or(self.grid.filter(usable))
+            .unwrap_or(Self::DEFAULT_GRID)
+            .clamp(Self::MIN_GRID, Self::MAX_GRID)
+    }
+
+    /// **How far apart the lines quantize puts a note on actually are**, which
+    /// is not [`TracksConfig::grid`]: the grid is what the eye reads a take
+    /// against, and quantize may be asked for something finer than the lines
+    /// that are drawn.
+    pub fn quantize(&self) -> f64 {
+        match &self.tempo {
+            Some(tempo) => self.note_value().seconds(tempo),
+            None => self.quantize_spacing(),
+        }
+    }
+
     /// Read the settings back, or `None` if the payload is not a version this
     /// build understands.
     pub fn decode(value: &Value) -> Option<Self> {
@@ -218,6 +367,8 @@ impl TracksConfig {
             head_width: stored.head_width,
             editor_split: stored.editor_split,
             tempo: stored.tempo,
+            quantize_note: stored.quantize_note,
+            quantize_grid: stored.quantize_grid,
         })
     }
 
@@ -235,6 +386,8 @@ impl TracksConfig {
             head_width: self.head_width,
             editor_split: self.editor_split,
             tempo: self.tempo,
+            quantize_note: self.quantize_note,
+            quantize_grid: self.quantize_grid,
         })
     }
 }
@@ -257,7 +410,7 @@ mod tests {
 
     use std::path::PathBuf;
 
-    use super::{Tempo, TracksConfig, VERSION, ZoomFocus};
+    use super::{NoteValue, Tempo, TracksConfig, VERSION, ZoomFocus};
 
     /// **Bars and beats are counted from one**, which is how music is counted:
     /// the downbeat of the first bar is *one one*, and a ruler saying otherwise
@@ -308,6 +461,11 @@ mod tests {
                 beats: 6,
                 unit: 8,
             }),
+            quantize_note: Some(NoteValue {
+                division: 16,
+                triplet: true,
+            }),
+            quantize_grid: Some(0.125),
         };
 
         let payload = config.encode().unwrap();
@@ -341,6 +499,8 @@ mod tests {
                 head_width: None,
                 editor_split: None,
                 tempo: None,
+                quantize_note: None,
+                quantize_grid: None,
             })
         );
     }
@@ -432,6 +592,181 @@ mod tests {
             }
             .grid(),
             0.5
+        );
+    }
+
+    /// **A note value is a fraction of a whole note**, and the tempo counts
+    /// quarter notes whatever the time signature says: six eight and four four
+    /// at the same tempo hold a quarter note for the same length of time.
+    #[test]
+    fn a_note_value_is_a_fraction_of_a_whole_note() {
+        let four = Tempo {
+            bpm: 120.0,
+            beats: 4,
+            unit: 4,
+        };
+
+        assert_eq!(four.whole(), 2.0);
+
+        assert_eq!(NoteValue::straight(1).seconds(&four), 2.0, "a whole note");
+        assert_eq!(NoteValue::straight(2).seconds(&four), 1.0, "a half note");
+        assert_eq!(NoteValue::straight(4).seconds(&four), 0.5, "a quarter");
+        assert_eq!(NoteValue::straight(8).seconds(&four), 0.25, "an eighth");
+        assert_eq!(NoteValue::straight(16).seconds(&four), 0.125);
+        assert_eq!(NoteValue::straight(64).seconds(&four), 0.03125);
+
+        let eight = Tempo {
+            bpm: 120.0,
+            beats: 6,
+            unit: 8,
+        };
+
+        assert_eq!(
+            NoteValue::straight(4).seconds(&eight),
+            0.5,
+            "the bottom of the time signature does not change what a quarter is"
+        );
+
+        // A hundred and twenty is twice sixty, and every value halves with it.
+        let slow = Tempo { bpm: 60.0, ..four };
+
+        assert_eq!(NoteValue::straight(4).seconds(&slow), 1.0);
+
+        // Out of range at both ends, held to the tempo's own bounds.
+        for (bpm, quarter) in [
+            (1.0, 60.0 / Tempo::MIN_BPM),
+            (10_000.0, 60.0 / Tempo::MAX_BPM),
+        ] {
+            assert_eq!(
+                NoteValue::straight(4).seconds(&Tempo { bpm, ..four }),
+                quarter
+            );
+        }
+
+        // A division out of range is held rather than dividing by nothing.
+        assert_eq!(NoteValue::straight(0).seconds(&four), 2.0);
+        assert_eq!(NoteValue::straight(1_000).seconds(&four), 2.0 / 64.0);
+    }
+
+    /// **Three triplets of a value occupy two of it**, which is the whole of
+    /// what the flag means: three eighth-note triplets fill one quarter note.
+    #[test]
+    fn three_triplets_fill_the_space_of_two_straight_notes() {
+        let tempo = Tempo::default();
+
+        for division in NoteValue::DIVISIONS {
+            let straight = NoteValue::straight(division).seconds(&tempo);
+
+            let triplet = NoteValue {
+                division,
+                triplet: true,
+            }
+            .seconds(&tempo);
+
+            assert!(
+                (triplet * 3.0 - straight * 2.0).abs() < 1e-12,
+                "three 1/{division} triplets do not fill two 1/{division} notes"
+            );
+        }
+
+        let eighth = NoteValue {
+            division: 8,
+            triplet: true,
+        };
+
+        assert!(
+            (eighth.seconds(&tempo) * 3.0 - NoteValue::straight(4).seconds(&tempo)).abs() < 1e-12,
+            "three eighth-note triplets do not fill a quarter-note beat"
+        );
+    }
+
+    /// **Quantize has an interval of its own, and follows the grid until it is
+    /// given one.** Nothing chosen has to land where quantize landed before the
+    /// interval could be chosen at all: on the grid's own spacing under a clock
+    /// grid, and on the beat under a musical one.
+    #[test]
+    fn quantize_follows_the_grid_until_it_is_told_otherwise() {
+        let clock = TracksConfig {
+            grid: Some(0.25),
+            ..TracksConfig::default()
+        };
+
+        assert_eq!(clock.quantize(), 0.25);
+        assert!(!clock.is_musical());
+
+        let chosen = TracksConfig {
+            quantize_grid: Some(0.05),
+            ..clock.clone()
+        };
+
+        assert_eq!(chosen.quantize(), 0.05, "a quantize interval of its own");
+        assert_eq!(chosen.grid(), 0.25, "and the grid is left where it was");
+
+        // Out of range at either end, and nonsense, fall back to the grid.
+        for grid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                TracksConfig {
+                    quantize_grid: Some(grid),
+                    ..clock.clone()
+                }
+                .quantize(),
+                0.25
+            );
+        }
+
+        assert_eq!(
+            TracksConfig {
+                quantize_grid: Some(1e9),
+                ..clock.clone()
+            }
+            .quantize(),
+            TracksConfig::MAX_GRID
+        );
+
+        let musical = TracksConfig {
+            tempo: Some(Tempo {
+                bpm: 120.0,
+                beats: 6,
+                unit: 8,
+            }),
+            ..clock.clone()
+        };
+
+        assert!(musical.is_musical());
+        assert_eq!(musical.note_value(), NoteValue::straight(8));
+        assert_eq!(
+            musical.quantize_spacing(),
+            0.25,
+            "the clock-time answer stays the clock grid rather than the beat,              so the control that is greyed under a tempo reads its own mode"
+        );
+        assert_eq!(musical.quantize(), musical.grid(), "the beat, as before");
+        assert_eq!(musical.quantize(), 0.25);
+
+        // A note value is asked for under a musical grid, and the clock-time
+        // interval is left alone for the grid it belongs to.
+        let sixteenths = TracksConfig {
+            quantize_note: Some(NoteValue {
+                division: 16,
+                triplet: true,
+            }),
+            quantize_grid: Some(0.05),
+            ..musical.clone()
+        };
+
+        assert!((sixteenths.quantize() - 0.125 * 2.0 / 3.0).abs() < 1e-12);
+        assert_eq!(sixteenths.grid(), 0.25, "the drawn lines are still beats");
+
+        // And the note value is ignored while the grid is clock time.
+        assert_eq!(
+            TracksConfig {
+                quantize_note: Some(NoteValue {
+                    division: 32,
+                    triplet: true,
+                }),
+                ..clock.clone()
+            }
+            .quantize(),
+            0.25
         );
     }
 }

@@ -168,6 +168,11 @@ mod tests {
                     beats: 7,
                     unit: 8,
                 }),
+                quantize_note: Some(tracks_config::NoteValue {
+                    division: 16,
+                    triplet: true,
+                }),
+                quantize_grid: Some(0.05),
                 return_on_stop: true,
                 head_width: Some(9),
                 editor_split: Some(0.6),

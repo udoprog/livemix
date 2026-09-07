@@ -41,7 +41,7 @@ mod solo_config;
 pub use self::solo_config::SoloConfig;
 
 mod tracks_config;
-pub use self::tracks_config::{Tempo, TracksConfig, ZoomFocus};
+pub use self::tracks_config::{NoteValue, Tempo, TracksConfig, ZoomFocus};
 
 mod tutorial_config;
 pub use self::tutorial_config::{ParseVersionError, TutorialConfig, Version};

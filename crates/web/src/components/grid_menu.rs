@@ -200,7 +200,7 @@ impl Component for GridMenu {
                                 class="input-text input-narrow"
                                 data-test="grid-unit"
                                 min="1"
-                                max="32"
+                                max={api::Tempo::MAX_UNIT.to_string()}
                                 value={tempo.unit.to_string()}
                                 oninput={set(|t, v| t.unit = v.max(1.0) as u32)}
                             />
@@ -222,7 +222,7 @@ impl GridMenu {
 }
 
 /// How far apart the grid's lines are, said in whichever unit reads.
-fn grid_label(grid: f64) -> String {
+pub(crate) fn grid_label(grid: f64) -> String {
     if grid >= 1.0 {
         format!("{grid:.0}s")
     } else {

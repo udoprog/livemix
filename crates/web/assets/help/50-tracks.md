@@ -117,13 +117,21 @@ range.
 
 ### Quantize and enter notes
 
-**Quantize** aligns notes to the grid: the selected ones, or all the notes the
-editor shows where nothing is selected. Choose a grid spacing first.
+**Quantize** aligns notes: the selected ones, or all the notes the editor shows
+where nothing is selected. Choose a grid first.
+
+The reading beside the press is the interval it will use, and pressing that
+reading opens the same two modes the grid offers. Under a clock-time grid,
+choose an interval in seconds. Under a beat grid, choose a note value - whole,
+half, 1/4, 1/8, 1/16 and finer - and whether it is **Straight** or a
+**Triplet**. A triplet is two thirds of the note it is named after, so three
+1/8-note triplets fill one 1/4 note. **Follow the grid** puts the choice back on
+the lines that are drawn.
 
 **Starts** and **Lengths** beside it choose what it aligns - where each note
 begins, how long it is held, or both. A note already on a line stays where it
 was played, so pressing twice is pressing once, and a note held for less than
-one grid step is held for one step rather than disappearing.
+one step is held for one step rather than disappearing.
 
 Hold a key on the editor's keyboard to write a note at the playhead for the
 duration of the press. The playhead must be inside a visible take.

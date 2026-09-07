@@ -470,6 +470,8 @@ e2e::harness! {
         a_razor_cut_note_has_one_editable_onset_and_quantizes_once,
         quantize_moves_the_picked_notes_and_leaves_the_rest,
         quantize_moves_starts_and_lengths_as_they_are_asked_for,
+        quantize_uses_the_interval_chosen_beside_it,
+        a_tempo_grid_quantizes_to_a_note_value_or_its_triplet,
         a_note_is_removed_from_the_editor_by_the_delete_key,
     },
     help::{

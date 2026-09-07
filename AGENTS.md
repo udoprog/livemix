@@ -2242,6 +2242,30 @@ The settled divider position belongs to `TracksConfig`; only the pointer's
 in-flight position belongs to the open editor. Closing the pane or reloading
 must not discard a layout choice.
 
+**Quantize has an interval of its own** (`TracksConfig::quantize`), which is
+deliberately not `TracksConfig::grid`. The grid is what a take is read against;
+a grid drawn every beat is still a grid somebody quantizes sixteenths to, and a
+press whose interval could only be inferred from the drawn lines is a press
+nobody can aim. It is asked in the same two modes the grid menu offers and the
+same words: `quantize_grid` is an interval in seconds while the grid is clock
+time, `quantize_note` a `NoteValue` while it is tempo-based, and either unset
+follows the grid - which is what quantize did before there was anything else to
+say. `components::QuantizeMenu` sets it and reuses the grid menu's layout, with
+the mode not in force drawn and greyed rather than left out.
+
+A `NoteValue` is a division of a whole note and a triplet flag; a triplet is two
+thirds of the straight note it is named after, so three eighth-note triplets fill
+one quarter-note beat. The tempo counts *quarter* notes whatever the time
+signature says (`Tempo::beat` is what converts one into the note on the bottom),
+so `Tempo::whole` is `240 / bpm` and does not read `unit` at all. A note value is
+left exact rather than held to `MIN_GRID`: a sixty-fourth-note triplet at 400bpm
+is shorter than the narrowest grid livemix draws, and rounding it would quantize
+to something nobody asked for.
+
+Note that `Tracks::grid_step` and `Tracks::quantize_step` are two different
+questions - the spacing a painted run is laid on, and the interval quantize
+rounds to - and a press called quantize reads the second.
+
 A note in a shared recording is edited from the part containing its onset.
 Later parts draw a clipped continuation, not another editable note: selecting
 the tail must not delete an unseen head across a razor cut. Selection, previews,

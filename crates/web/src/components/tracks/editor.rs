@@ -26,6 +26,7 @@ use super::*;
 use crate::components::seam::{Seam as Split, Seamed};
 use crate::components::transport::timecode;
 use crate::components::{Choice, ChoiceBar, MIN_LEN, field, is_black, pitch_name, row_of};
+use crate::l10n::args;
 
 /// The open track and the in-flight seam drag. Settled sizing belongs to the
 /// tracks settings, so closing the pane does not discard it.
@@ -93,6 +94,10 @@ impl Tracks {
         // never gets its pointer release, and the pitch would be left sounding
         // with nothing on screen holding it. Nothing held makes this nothing.
         self.release_audition();
+
+        // So does the interval menu, which is anchored to a block on the pane's
+        // own bar: left standing, it would come back up with the pane.
+        self.quantize_open = false;
 
         if self
             .editing
@@ -492,21 +497,72 @@ impl Tracks {
                 .onclick(link.callback(move |_: MouseEvent| Msg::QuantizeWhat(lengths)))
         };
 
-        block_row([
-            what(
-                false,
-                "note-editor-quantize-starts",
-                "tracks-editor-quantize-starts",
-                self.quantize_starts,
-            ),
-            what(
-                true,
-                "note-editor-quantize-lengths",
-                "tracks-editor-quantize-lengths",
-                self.quantize_lengths,
-            ),
-            self.quantize_button(ctx),
-        ])
+        html! {
+            <>
+                {block_row([self.quantize_grid_button(ctx)])}
+                {block_row([
+                    what(
+                        false,
+                        "note-editor-quantize-starts",
+                        "tracks-editor-quantize-starts",
+                        self.quantize_starts,
+                    ),
+                    what(
+                        true,
+                        "note-editor-quantize-lengths",
+                        "tracks-editor-quantize-lengths",
+                        self.quantize_lengths,
+                    ),
+                    self.quantize_button(ctx),
+                ])}
+                {self.quantize_menu(ctx)}
+            </>
+        }
+    }
+
+    /// **The interval the press will use, read off the bar rather than off the
+    /// lines.** Quantize has an interval of its own - a note value under a
+    /// tempo, an interval in clock time otherwise - and a grid drawn every beat
+    /// says nothing about whether the press lands on sixteenths. So the reading
+    /// stands beside the press, and opens what sets it.
+    ///
+    /// A run of its own rather than the press's, because a segmented run splits
+    /// its width between the blocks that fill it and both of these carry a
+    /// word: sharing one would truncate the longer of the two labels however
+    /// much room the bar had left.
+    fn quantize_grid_button(&self, ctx: &Context<Self>) -> Block {
+        let config = self.global.tracks_config();
+
+        Block::new(
+            "snap",
+            "note-editor-quantize-grid",
+            self.l10n.text("tracks-quantize-grid"),
+        )
+        .icon("view-columns")
+        .extra("lane-item")
+        .fill()
+        .anchor(self.quantize_anchor.clone())
+        .unavailable(!config.has_grid())
+        .body(html! {
+            <span class="lane-item-label" data-test="note-editor-quantize-interval">
+                {quantize_label(&self.l10n, &config)}
+            </span>
+        })
+        .onclick(ctx.link().callback(|_: MouseEvent| Msg::QuantizeMenu(true)))
+    }
+
+    /// What that reading opens: the same two modes the grid menu offers, asked
+    /// about the press instead.
+    fn quantize_menu(&self, ctx: &Context<Self>) -> Html {
+        if !self.quantize_open {
+            return Html::default();
+        }
+
+        html! {
+            <QuantizeMenu
+                anchor={self.quantize_anchor.clone()}
+                onclose={ctx.link().callback(|()| Msg::QuantizeMenu(false))} />
+        }
     }
 
     /// **What quantize offers, said before it is pressed.** Which notes it will
@@ -518,7 +574,8 @@ impl Tracks {
     /// is drawn and greyed rather than left out, and its title is what says
     /// which: a press that vanished would leave nothing to read the reason off.
     fn quantize_button(&self, ctx: &Context<Self>) -> Block {
-        let grid = self.global.tracks_config().has_grid();
+        let config = self.global.tracks_config();
+        let grid = config.has_grid();
         let picked = self.quantize_pick().is_some();
         let what = self.quantize_starts || self.quantize_lengths;
 
@@ -529,7 +586,15 @@ impl Tracks {
             (true, true, false) => "tracks-editor-quantize-all",
         };
 
-        Block::new("source", "note-editor-quantize", self.l10n.text(title))
+        // The two that will move notes name the interval they will move them
+        // to; the two that will not have nothing to name, and Fluent leaves an
+        // argument nobody asked for alone.
+        let title = self.l10n.msg(
+            title,
+            &args([("interval", quantize_label(&self.l10n, &config))]),
+        );
+
+        Block::new("source", "note-editor-quantize", title)
             .extra("lane-item")
             .fill()
             .icon("table-cells")
@@ -554,21 +619,34 @@ impl Tracks {
         (self.global.track_of(roll.snippet)? == editing.track).then_some(roll)
     }
 
-    /// **Where the grid would put a frame.** Deliberately not
+    /// **Where quantize would put a frame.** Deliberately not
     /// [`Tracks::snap_point`]: snapping says what a *drag* lands on and is a
     /// toggle somebody turns off to place a take by hand, and quantize is asked
     /// for outright. Reading the toggle here would make this a press that
     /// silently did nothing.
     fn grid_point(&self, frame: u64) -> Option<u64> {
+        let grid = self.quantize_step()? as f64;
+
+        Some(((frame as f64 / grid).round() * grid).max(0.0) as u64)
+    }
+
+    /// **How far apart the lines quantize puts a note on are, in frames.**
+    ///
+    /// Not [`Tracks::grid_step`], which is the spacing of the lines that are
+    /// drawn and is what a painted run is laid on: quantize is asked for an
+    /// interval of its own, so a grid drawn every beat can still be quantized
+    /// against sixteenths. Whole frames, so that a start and a length are
+    /// rounded to the same step and pressing twice stays pressing once.
+    fn quantize_step(&self) -> Option<u64> {
         let config = self.global.tracks_config();
 
         if !config.has_grid() {
             return None;
         }
 
-        let grid = config.grid() * self.rate();
+        let step = (config.quantize() * self.rate()).round() as u64;
 
-        (grid >= 1.0).then(|| ((frame as f64 / grid).round() * grid).max(0.0) as u64)
+        (step >= 1).then_some(step)
     }
 
     /// **Put the notes on the grid**: the ones that are picked, or every note
@@ -671,7 +749,7 @@ impl Tracks {
                 // server filter is an overlap test. A snapped length is left
                 // past it for the same reason.
                 let held = match self.quantize_lengths {
-                    true => held_for(note.len, self.grid_step()),
+                    true => held_for(note.len, self.quantize_step()),
                     false => note.len,
                 };
 

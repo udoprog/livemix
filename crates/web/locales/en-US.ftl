@@ -555,10 +555,10 @@ tracks-note-shortened = That note was cut to fit the end of its take. Drag the t
 # two beside the press are which of them it moves.
 tracks-editor-quantize-label = Quantize
 tracks-editor-quantize-starts = Align where notes begin
-tracks-editor-quantize-lengths = Align how long notes are held. A note shorter than one grid step is held for one step.
+tracks-editor-quantize-lengths = Align how long notes are held. A note shorter than one step is held for one step.
 tracks-editor-quantize-nothing = Turn on Starts or Lengths to choose what this aligns.
-tracks-editor-quantize-all = Align all visible notes to the grid
-tracks-editor-quantize-picked = Align selected notes to the grid
+tracks-editor-quantize-all = Align all visible notes to the { $interval } grid
+tracks-editor-quantize-picked = Align selected notes to the { $interval } grid
 tracks-editor-quantize-no-grid = Choose a grid spacing in the transport bar first.
 
 # The editor's own bar. Its two tools carry the same words as the bar above the
@@ -2088,6 +2088,40 @@ tracks-grid-beats = Beats
 tracks-tempo-use = Use a tempo
 tracks-tempo-bpm = Tempo
 tracks-tempo-meter = Time signature
+
+# What Quantize puts a note on, asked the way the grid is asked and in the same
+# two modes: an interval in seconds while the grid is clock time, a note value
+# while it is beats. It is a setting of its own because a grid drawn every beat
+# is still a grid somebody quantizes sixteenths against, and a press whose
+# interval had to be read off the drawn lines would be a press nobody could aim.
+tracks-quantize-grid = Quantize interval
+tracks-quantize-grid-hint = What Quantize puts a note on. Set here rather than read off the lines that are drawn.
+tracks-quantize-follow = Follow the grid
+tracks-quantize-follow-hint = Put notes on the grid lines themselves.
+tracks-quantize-spacing = Interval
+tracks-quantize-spacing-hint = Time between the lines Quantize puts a note on.
+tracks-quantize-custom = Any other interval
+tracks-quantize-note = Note value
+tracks-quantize-note-hint = Which note Quantize puts a note on, at the tempo the grid is counting.
+tracks-quantize-subdivision = Subdivision
+tracks-quantize-straight = Straight
+tracks-quantize-straight-hint = The note value as it is written.
+tracks-quantize-triplet = Triplet
+tracks-quantize-triplet-hint = Three in the space of two. Three 1/8-note triplets fill one 1/4 note.
+# A note value as a musician says it. The coarse two have names of their own and
+# the rest are read as the fraction of a whole note they are, which is how they
+# are written on the page: 1/8 note, 1/16 note.
+tracks-quantize-value = { $division ->
+        [1] Whole note
+        [2] Half note
+       *[other] 1/{ $division } note
+    }
+tracks-quantize-value-triplet = { $division ->
+        [1] Whole-note triplet
+        [2] Half-note triplet
+       *[other] 1/{ $division }-note triplet
+    }
+
 tracks-take-menu = This take
 tracks-playhead-to-start = Put the playhead where this take begins
 tracks-playhead-to-start-label = Start

@@ -210,7 +210,10 @@ mod readout;
 pub(crate) use self::readout::PressReadout;
 
 mod grid_menu;
-pub(crate) use self::grid_menu::GridMenu;
+pub(crate) use self::grid_menu::{GridMenu, grid_label};
+
+mod quantize_menu;
+pub(crate) use self::quantize_menu::{QuantizeMenu, quantize_label};
 
 mod swatch;
 pub(crate) use self::swatch::Swatch;
