@@ -152,6 +152,7 @@ impl Block {
                 role={pressable.then_some("button")}
                 tabindex={pressable.then_some("0")}
                 aria-pressed={toggle.then(|| said(active))}
+                aria-disabled={unavailable.then(|| said(true))}
                 {title}
                 {onclick}
                 {onkeydown}
@@ -192,5 +193,44 @@ fn block_row_of(blocks: impl IntoIterator<Item = Block>, class: Classes) -> Html
 
     html! {
         <block-row class={classes!("segmented", class)}>{for blocks}</block-row>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use yew::Html;
+    use yew::virtual_dom::VNode;
+
+    use super::Block;
+
+    fn aria_disabled(html: Html) -> Option<String> {
+        let VNode::VTag(tag) = html else {
+            panic!("a block renders its own tag");
+        };
+
+        tag.attributes
+            .iter()
+            .find(|&(key, _)| key == "aria-disabled")
+            .map(|(_, value)| value.to_owned())
+    }
+
+    /// **An unavailable block says so on the element, not only in its class.**
+    /// A browser test presses a block by finding it enabled, and a stylesheet
+    /// alone cannot answer that; the class only ever greyed the block out.
+    #[test]
+    fn an_unavailable_block_carries_aria_disabled() {
+        let html = Block::new("rewind", "rewind", "title")
+            .unavailable(true)
+            .render();
+        assert_eq!(aria_disabled(html).as_deref(), Some("true"));
+    }
+
+    /// The counterpart: a block that can be pressed carries no `aria-disabled`
+    /// at all, rather than a written `"false"` a reader might mistake for a
+    /// deliberate answer.
+    #[test]
+    fn an_available_block_carries_no_aria_disabled() {
+        let html = Block::new("rewind", "rewind", "title").render();
+        assert_eq!(aria_disabled(html), None);
     }
 }
