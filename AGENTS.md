@@ -350,7 +350,7 @@ for both route changes and assignments without adding information.
 
 ### Solo
 
-**The requested solo redesign keeps the normal processing graph running and
+**Solo keeps the normal processing graph running and
 sums selected signals into a separate listening mix.** Normal external playback
 is suppressed while solo is active. This replaces the old modes: configured
 monitor outputs carry the solo mix, or ordinary outputs do when no monitor is
@@ -363,7 +363,6 @@ available as solo sources without feeding the listening mix back into itself.
 The user removed the “Solo ignores mute” override: hear the actual selected tap,
 including the real fader/mute result after the fader. An alternate post-effects
 unmuted signal would require changing or rerunning the processing chain.
-The implementation below is the current code, not that completed redesign.
 Do not resume the parked path-gating drafts. Solo-safe was removed by
 the user's decision on 2026-09-06: no strip exempts itself from this selection.
 Its removal drops old MIDI mappings and saved control surfaces as whole setups
@@ -371,31 +370,24 @@ Its removal drops old MIDI mappings and saved control surfaces as whole setups
 operation. The dated migration deletes those old rows and obsolete strip keys;
 there is no compatibility spelling of the control.
 
-`api::SoloMode` picks one of two answers, never both. The global settings live
-in `api::SoloConfig` (`solo` config row: `dim_db`, `exclusive`,
-`level_db`).
+Listening replaces only final device audio publication. Every normal output
+chain and capture runs once before substitution; separate preallocated scratch
+holds the listening sum so normal buffers and effect state remain intact.
+Output meters still describe their normal selected tap, not device listening
+level. A soloed output without a native receiver remains a processing demand.
 
-- **Cue** — a copy of soloed strips is summed into `mixer::SoloBus`, and every
-  output port flagged `monitor` carries that instead. Nothing else moves.
-- **In place** — everything not soloed is pulled down in the mix itself. The only
-  thing that works on a desk with one pair of speakers.
+An audio-capable, non-retiring output marked Monitor owns listening even when
+disconnected. A MIDI-only monitor does not disable the audio fallback. This
+decision follows configured audio width, not transient carries or peer presence,
+so a graph flap cannot unexpectedly move listening to the speakers.
 
-`Auto` is cue when anything is a monitor, in place otherwise. Resolved on the
-control plane (end of `update_from_client`) into a `SoloRouting`, so the audio
-thread is handed a decision rather than a question.
+A soloed send uses its source tap and channel map at the bus's width. The solo
+tap selects whether its send fader and balance are included. Disabled sends,
+empty maps and the normal source-mute gate remain silent.
 
-Whether anything is soloed is decided once per cycle in `advance_dynamics`,
-before audio is touched; `write_outputs` walks non-monitors first so the cue is
-complete before a monitor is handed it. A monitor never feeds the cue.
-
-**The in-place dim is a rule about paths, not strips.** A strip is *open* when
-anything on its path is soloed, propagating both ways (a soloed send
-opens its port; a soloed bus opens every send into it). The dim is applied once
-per path at its source — input port, or a send staying up for another bus's sake.
-**Buses and output ports are never dimmed.** Current in-place output solo has
-a known fault: it activates global solo without opening a source path, silencing
-the desk at the default dim. The user subsequently requested the separate solo
-mix above; TODO.md tracks that redesign rather than extending path gating.
+`SoloConfig` envelope version 2 drops the old mode, dim and mute-override setup
+with a load warning. The retained source tap, exclusive selection and listening
+level form one global setting; there is no compatibility path for retired modes.
 
 **Exclusive** is enforced both server-side
 (`SharedState::update_state`) and client-side (`Global::update_state`), because
@@ -691,8 +683,8 @@ a `ChannelMap`.
 `shared::Port::outputs`, `api::PortOutputUpdatedEvent`,
 `SetPortOutputChannelsRequest`). Row per pairing, both ends cascading, empty map
 = unwired; no enabled flag, no removal request. It has **no fader** — the source
-strip's own rides it (`InputPort::source_ramp`, so mute and the in-place dim
-arrive with it; `deliver_direct` does not know solo exists). It *does* have a tap
+strip's own rides it (`InputPort::source_ramp`, so mute arrives with it;
+`deliver_direct` does not know solo exists). It *does* have a tap
 point (`api::SetPortOutputInsertionRequest`); **resolve it with
 `Insertion::direct_out`**, never by hand — it is the one place `Unknown` means
 `PostFaderEffects`. A row made by choosing a point writes `ChannelMap::NONE`. The
@@ -847,7 +839,7 @@ in `TRACK_ROW`, so no schema change). They were the *tapped strip's* until
 one question. It is a different question: a strip's mute silences the channel,
 live signal and all, where a lane's is about which of the takes you are hearing.
 **A lane's solo never reaches the desk's** — `api::SoloConfig` is asked across
-strips and carries dim and cue; soloing a lane is muting the other
+strips and selects audio for listening; soloing a lane is muting the other
 lanes and stops there, resolved once per cycle in `Playbacks::poll` (mute wins
 over solo, and both are the fader's *target*, never a branch).
 
@@ -930,8 +922,8 @@ output ports are easy hosts; an **input port** is not — the point between fade
 and post-fader chain is never written, so a capture there applies the fader as a
 *ramp* and an injection forces `post` to be materialized. `InputPort::post_at`
 names which of the two post-fader points the scratch stands for, and
-`post_serves` is the single comparison the three readers make (`source_block`,
-`source_ramp`, `source_cue`).
+`post_serves` is the single comparison the block and ramp readers make
+(`source_block`, `source_ramp`), including when solo reads the actual tap.
 
 **A route hears a take played in at or before its own tap, and not after** —
 the same rule a post-fader *chain* follows. This is the shape of the one report
@@ -2836,35 +2828,17 @@ variants somebody remembered to list.** So when you add a `WindowKind` variant
 that carries anything, add it to that test in the same commit - the test is not
 exhaustive by construction and the compiler will not tell you.
 
-## A note has no cue, so a solo answers it in place
+## Solo listening does not interrupt MIDI
 
-Both halves of an audio solo fail for messages. There is nothing to copy a note
-into — a monitor is a pair of speakers, not a synthesiser — and there is no
-seven tenths of a note. So the event pass reads one thing,
-`SoloBus::gates_events` (which is just `active`), and answers the only way a
-stream of messages can be answered: **while anything is soloed, a path that is
-not open carries nothing, and what it was holding is finished.**
+An external synthesizer may receive MIDI on one path and return audio on
+another. Soloing the return must not stop the messages producing its sound.
+Neither direct event delivery nor bus event merging reads the solo selection;
+internal instruments, external notes, pedals and real releases continue normally.
 
-**It never reads `SoloRouting`.** Cue and in place differ over *where* the answer
-is delivered, and a MIDI output is never a monitor, so for notes there is one
-place. `a_note_has_no_cue_so_a_solo_answers_it_the_same_either_way` pins that
-both routings produce byte-identical MIDI.
-
-**`ignores_mute` does not reach notes.** It exists because a cue is a copy taken
-at a tap point and you can PFL a muted channel; there is no copy of a note, so
-mute stays strictly ahead of solo. `solo.insertion` and `solo.tap()` are
-meaningless here for the same reason — a MIDI strip has no fader and no tap
-point.
-
-**The two passes share `solo_open` and nothing else.** `BusData::merge` takes a
-`bool`, not a `SoloBus`. The audio half folds the same decision into a fader as a
-ramped dim; the event half gates and releases.
-
-**Silencing a stream of notes means finishing them, never truncating them.** A
-note has no decay: it is on until something says otherwise. Every path that stops
-carrying events has to release what it was holding — solo, mute, unrouting,
-removal. Three tests already pinned the older cases and
-`solo_finishes_the_notes_of_the_strip_it_takes_away` pins this one.
+A MIDI-only source has no audio to contribute at a listening tap. To hear its
+instrument, select the bus or strip producing audio. Solo does not manufacture
+note releases; ordinary mute, unrouting and removal still owe releases for every
+note and pedal they stop carrying.
 
 ## A ring with two ends can say whether the other one is still there
 

@@ -8,18 +8,11 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Unassigned items remain
 backlog. Current batches (each agent works in its own worktree):
 
-- **channel_backend — priority 1:** implement the separate solo listening mix in
-  the engine, API and control plane, with real processing-cycle regressions.
-  Solo redesign will replace the old modes: use configured monitors, or the
-  ordinary outputs when no monitor is configured, for the separate solo mix.
-  Normal internal processing continues; other external audio stays quiet.
-  MIDI keeps flowing normally during solo. Path-gating work is retired.
-  The replacement path-gating draft is parked at `db0e05db`, not merged.
+- **channel_backend — final review:** independently review the note undo/redo
+  changes before integration, especially partial failures and concurrent edits.
 - **channel_contract — priority 1:** finish note undo/redo integrity and failing-I/O
   regressions. Keep successful file changes and make only failed parts retryable;
   build inverse history from actual changes, including concurrent edits.
-- **channel_surface — priority 1:** update solo settings, explanations and browser
-  regressions for the single listening-mix behavior; remove mode/dim controls.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
@@ -30,14 +23,6 @@ keep failed parts retryable. The unmerged note-history draft is
 
 ## Routing, MIDI and DSP
 
-- [ ] **Replace path-gating solo with the requested separate solo mix.** Keep
-  normal internal processing running, sum the selected signals for monitoring,
-  and suppress normal external playback while solo is active. The user chose
-  replacement of the old modes and ordinary outputs as the listening fallback
-  when no monitor is configured. MIDI continues normally during solo.
-  Cover shared buses, plugin-only
-  feeds, tap-to-bus paths, recording, and MIDI-to-audio instruments with real
-  processing-cycle tests. The older path-gating drafts are not the new design.
 - [ ] **Windows MIDI transport is missing.** Independent endpoints exist, but
   hardware MIDI and Virtual Instrument injection need a Windows event transport.
 - [ ] **Compile and verify the Windows backend after the endpoint changes.**
