@@ -100,6 +100,33 @@ and `channel-surface` on the same day; both heads were already carried by `main`
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
+- [ ] **A bus should say what it carries the way a port does.** User-reported
+  2026-09-07: a bus cannot be given `None` audio channels, and it cannot be told
+  to carry MIDI. A port answers two independent questions - a `Kind`, which may
+  be `None`, and a `MidiEnabled` flag - and a bus should answer the same two.
+
+  The two controls are gated to ports explicitly in `config.rs`: the layout is
+  `<KindSelect ... allow_none={id.port.is_some()} />`, and the whole
+  `config-midi-enabled` row is `id.port.map(..)`. Ungating them is the visible
+  half and the easy half.
+
+  **The real work is that a bus has a `signal` instead.** `add_bus` takes a
+  `Signal`, forces `Kind::Mono` when it is MIDI, and seeds `carries` with
+  `Carries::of(signal)` - one of two things, where a port holds two independent
+  facts. `buses.rs` then consults `bus.signal` deliberately where a send or a
+  bus output "crosses the signals", with reasoning worth reading before touching
+  it. So this is a model change: give a bus its own `Kind` and `MidiEnabled`,
+  seed its `carries` from `Carries::configured` like a port, and re-express the
+  crossing rules in terms of what each side carries rather than what the bus was
+  made as. Existing buses have a stored signal that has to keep meaning what it
+  meant.
+
+  Decide what a bus with `None` channels and MIDI off is, and refuse it or draw
+  it deliberately rather than letting it exist by accident.
+
+  This also settles the bus half of the meter item below: once a bus has a
+  `MidiEnabled` of its own, the rule that meters follow what a channel is
+  configured to carry applies to buses unchanged.
 - [ ] **The Traffic window displays no traffic at all.** *Dispatched
   2026-09-07 to the `traffic-window` worker.* User-reported 2026-09-07, and it
   is not confined to one source: nothing appears for the
@@ -239,10 +266,11 @@ test using it proves the rule, not that any real window reaches it.
   and goes as routing changes. That is the intent; it is also the thing to look
   at first when it lands, and what the tests should pin.
 
-  **A bus has no `MidiEnabled` to follow.** It carries `midi: MidiMeter` like a
-  strip but has no endpoint flag of its own - `buses.rs` reads a *port's*
-  `midi_enabled` when it needs one. Settle the bus half deliberately rather than
-  letting the removal of `Auto` decide it.
+  **A bus has no `MidiEnabled` to follow yet.** It carries `midi: MidiMeter`
+  like a strip but has no endpoint flag of its own - `buses.rs` reads a *port's*
+  `midi_enabled` when it needs one. The bus item above gives it one, which
+  settles this; if that has not landed, do not let the removal of `Auto` decide
+  the bus half by accident.
 
   Existing desks have a stored value for the field. Ignoring it on read is
   enough, but say so, and do not keep writing back a row that means nothing.
