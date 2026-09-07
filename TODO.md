@@ -15,23 +15,6 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority: reported signal-path bugs
 
-- [ ] **Expose routable MIDI inputs on synthesizer plugins.**
-  **channel_contract, dispatched 2026-09-07 on `codex/synth-midi-inputs`:** a
-  synth's MIDI input must appear as a MIDI endpoint in plugin routing, analogous
-  to audio effect inputs. Follow the endpoint through the contract, routing UI
-  and actual delivery; do not offer a silent route. `codex/virtual-routing-visibility`,
-  `codex/notes-only-plugin-picker` and `codex/dormant-midi-rule-label` hold
-  neighbouring attempts worth reading before editing. Its branch was rebased onto
-  `main` on 2026-09-07, resolving one `Chain::produces_audio` doc conflict toward
-  main's rule; the commit's claim that a port's chain is handed no messages is
-  stale. `what_a_port_started_carrying_is_written_down_for_the_mixer` belongs to
-  this item, below.
-- [ ] **Settle what a MIDI-only port carries.**
-  `what_a_port_started_carrying_is_written_down_for_the_mixer` has been red since
-  `d104257a` made `midi_input()` build a `Kind::None` port, which makes
-  `carries_audio()` false against the `audio: true` that `bb82db14` asserted for
-  `midi_input()` plus a Generator. Fixing it means choosing a semantics, so it
-  rides with the synth-MIDI-input item that owns the area.
 - [ ] **Deliver MIDI track playback to a pre-fader channel tap.**
   **channel_backend, dispatched 2026-09-07 on `codex/midi-track-playback-tap`.
   Re-scoped 2026-09-07:**
@@ -47,13 +30,13 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
   `WantedPlayback` at all and the mixer rig cannot see it, because
   `Rig::restate_tracks` builds `WantedPlayback` directly.
 
-- [ ] **Attribute the eight red unit tests and thirteen red browser tests.**
-  Measured either side of the 2026-09-07 landing and unchanged by it: the
-  workspace sweep is 2251 passed / 8 failed, and `cargo test -p e2e` is 388
-  passed / 13 failed. The eight are
+- [ ] **Attribute the seven red unit tests and thirteen red browser tests.**
+  Measured either side of the 2026-09-07 landings: the workspace sweep was
+  2251 passed / 8 failed before the synth-MIDI-input work settled
+  `what_a_port_started_carrying_is_written_down_for_the_mixer`, leaving seven,
+  and `cargo test -p e2e` is 388 passed / 13 failed. The seven are
   `an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee`,
   `an_oversized_playback_record_does_not_block_later_notes`,
-  `what_a_port_started_carrying_is_written_down_for_the_mixer`,
   `requests_during_either_half_of_a_pitch_swap_reach_the_requested_sound` and its
   voice twin, `every_persisted_type_survives_its_column`,
   `the_editor_split_is_stored_and_keeps_both_halves_reachable` and
@@ -75,10 +58,13 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
     `2194668f` *Retain MIDI release debt across bounded delivery buffers*.
   - Both swap tests came in with `8c55ea12` *Honor the latest pitch and voice
     request after an active transition*.
-  - `what_a_port_started_carrying_is_written_down_for_the_mixer` is the
-    `midi_input()` / `Kind::None` question, which has its own item above.
+  - `what_a_port_started_carrying_is_written_down_for_the_mixer` came in with
+    `bb82db14` and is now green: the assertion, not the behaviour, was wrong.
+    A channel with no audio width gives its chain nothing to render into, so
+    `midi_input()` plus a generator cannot carry audio; the fixture takes a
+    mixed input, which is what it was always about.
 
-  So these are not decayed tests: each arrived red with the work it was written
+  So these were not decayed tests: each arrived red with the work it was written
   for, and nothing since has touched them. Treat that as the finding - the gap
   is a landing that does not run a branch's own new test names, which cost two
   more repairs during this landing.
