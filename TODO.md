@@ -71,11 +71,16 @@ or live application run still needs explicit authorization.
   delivery/watch behavior with the user before changing the engine. Do not
   reopen the settled meter presentation or conflate this with the repaired
   MIDI-bus fixture.
-- [ ] **Make raw MIDI-support rows writable for both ports and buses.** _(dispatched: raw-rows worker)_
-  The server exposes `MidiEnabled` in their raw settings, but
-  `crates/web/src/components/raw.rs` has no dispatch arm in either `port`
-  or `bus` and returns false. Use the existing MIDI-support mutators and
-  verify saving and reloading both rows.
+- [ ] **Decide which other raw rows should be writable.** `b81e78d1` gave
+  `MidiEnabled` its dispatch arm on both sides, but the raw window still
+  cannot write four more rows the server lists: `Width`, `StripLayout`,
+  `Controller` and `Ord` are in `PORT_ROW`, and `Width`, `StripLayout` and
+  `Ord` are in `BUS_ROW`, with no arm in `Raw::port` or `Raw::bus`. `Width`
+  and `StripLayout` would work through the existing generic arm today, since
+  both web `set_config` implementations handle them. `Ord` and `Controller`
+  would not: the web-side `set_config` returns false for those, so each needs
+  either a mutator of its own or a deliberate note saying it is not writable
+  from here.
 - [ ] **Measure whether saw/square need stronger anti-aliasing.** Triangle
   now uses polyBLAMP. At note 108, the earlier measurements put saw/square
   worst folds at -31.9 dB (44.1k) and -30.2 dB (48k), versus triangle's
