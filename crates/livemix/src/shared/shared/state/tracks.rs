@@ -4083,27 +4083,48 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn partial_and_failed_history_results_reach_the_log_reader() {
-        use tracing::instrument::WithSubscriber as _;
+    /// **Whether a `warn!` is emitted at all is one answer for the whole
+    /// binary.** It is worked out the first time any thread reaches that line
+    /// and then kept for everybody, so a thread that gets there with no
+    /// subscriber of its own has "never" written down for every later thread,
+    /// whatever subscriber that one is running under. A collector installed for
+    /// one test's thread therefore only works while that test is the first to
+    /// arrive: run beside `failed_note_publication_never_replaces_the_original_take`,
+    /// which fails the same history press and reaches the same line, the test
+    /// below lost its events every time and passed alone every time.
+    ///
+    /// So the collector goes in for the binary rather than for the thread. It is
+    /// then the default everywhere, which is also what that answer is worked out
+    /// against however late it is set. Other tests putting their own lines in the
+    /// ring is what the sequence number this test starts from is for.
+    fn collecting() {
         use tracing_subscriber::layer::SubscriberExt as _;
 
-        let after = crate::logging::since(0).next.saturating_sub(1);
-        async {
-            let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
-            let state = shared.shared();
-            let storage = Arc::new(Failing::default());
-            let takes = note_batch(&state, &storage, 2).await;
-            storage.fail_write(&takes[0].1);
-            assert!(
-                state.undo().await,
-                "true means partial progress here, not full completion"
+        static ONCE: std::sync::Once = std::sync::Once::new();
+
+        ONCE.call_once(|| {
+            _ = tracing::subscriber::set_global_default(
+                tracing_subscriber::registry().with(crate::logging::collector()),
             );
-            storage.fail_write(&takes[0].1);
-            assert!(!state.undo().await, "this retry made no progress");
-        }
-        .with_subscriber(tracing_subscriber::registry().with(crate::logging::collector()))
-        .await;
+        });
+    }
+
+    #[tokio::test]
+    async fn partial_and_failed_history_results_reach_the_log_reader() {
+        collecting();
+
+        let after = crate::logging::since(0).next.saturating_sub(1);
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let storage = Arc::new(Failing::default());
+        let takes = note_batch(&state, &storage, 2).await;
+        storage.fail_write(&takes[0].1);
+        assert!(
+            state.undo().await,
+            "true means partial progress here, not full completion"
+        );
+        storage.fail_write(&takes[0].1);
+        assert!(!state.undo().await, "this retry made no progress");
         let logs = crate::logging::since(after);
         for message in [
             "Successful changes were kept",
@@ -4115,7 +4136,10 @@ mod tests {
                     .any(|entry| entry.level == api::LogLevel::Warn
                         && entry.message.contains(message)
                         && entry.message.contains("undo")),
-                "batch outcome was not available to the Logs endpoint: {message}"
+                "batch outcome was not available to the Logs endpoint: {message} \
+                 ({} kept, {} dropped from the ring)",
+                logs.entries.len(),
+                logs.missed
             );
         }
     }

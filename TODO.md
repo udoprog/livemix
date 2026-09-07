@@ -13,14 +13,6 @@ worktrees, but independent Cargo/Trunk commands and old binaries bypass it.
 A full workspace sweep, unfiltered browser suite, release build, installation
 or live application run still needs explicit authorization.
 
-## Verification still outstanding
-
-- [ ] **Investigate the parallel history-log test flake if it recurs.**
-  `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
-  previously failed in a parallel sweep and passed alone. The e2e runner lock
-  does not serialize unit tests. Record the competing work and failure before
-  changing the test; an isolated pass does not explain the race.
-
 ## Routing, MIDI and DSP
 
 - [ ] **Measure idle port-chain cost before adding a tail gate.**
