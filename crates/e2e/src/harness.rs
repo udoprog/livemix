@@ -384,6 +384,17 @@ async fn worker(
     grace: Duration,
     limit: Option<Duration>,
 ) -> Result<()> {
+    worker_with(queue, report, cancel, grace, limit, crate::Browser::open).await
+}
+
+async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
+    queue: Rc<RefCell<VecDeque<Test>>>,
+    report: Rc<RefCell<Report>>,
+    cancel: Rc<Cancel>,
+    grace: Duration,
+    limit: Option<Duration>,
+    mut open_browser: impl FnMut() -> F,
+) -> Result<()> {
     let mut browser = None;
 
     while !cancel.stopped() {
@@ -393,7 +404,27 @@ async fn worker(
 
         let mut open = match browser.take() {
             Some(browser) => browser,
-            None => crate::Browser::open().await?,
+            None => {
+                let opening = open_browser();
+                let stopped = async {
+                    cancel.wait().await;
+                    tokio::time::sleep(grace).await;
+                };
+                match tokio::select! {
+                    result = opening => Some(result),
+                    () = stopped => None,
+                } {
+                    Some(Ok(browser)) => browser,
+                    Some(Err(error)) => {
+                        report.borrow_mut().record(name, Err(error));
+                        continue;
+                    }
+                    None => {
+                        println!("test {name} ... cut short during browser startup");
+                        break;
+                    }
+                }
+            }
         };
 
         let overrun = async {
@@ -422,7 +453,7 @@ async fn worker(
             () = overrun => None,
         };
 
-        let Some(result) = finished else {
+        let Some(mut result) = finished else {
             println!("test {name} ... cut short");
 
             if let Err(error) = open.close().await {
@@ -436,6 +467,7 @@ async fn worker(
             browser = Some(open);
         } else if let Err(error) = open.close().await {
             tracing::warn!(?error, "closing the browser after a failing test");
+            result = result.map_err(|original| crate::driver::with_cleanup(original, Err(error)));
         }
 
         report.borrow_mut().record(name, result);
@@ -446,6 +478,98 @@ async fn worker(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    fn queue() -> Rc<RefCell<VecDeque<Test>>> {
+        Rc::new(RefCell::new(
+            ["first", "second"]
+                .into_iter()
+                .map(|name| Test {
+                    name: name.to_owned(),
+                    start: |_, _| Box::pin(async { panic!("a failed browser never runs a test") }),
+                    setup: Setup::default(),
+                })
+                .collect(),
+        ))
+    }
+
+    fn report() -> Rc<RefCell<Report>> {
+        Rc::new(RefCell::new(Report::new(sessions::Session::new([
+            "first".to_owned(),
+            "second".to_owned(),
+        ]))))
+    }
+
+    #[tokio::test]
+    async fn startup_failures_are_recorded_and_the_queue_continues() {
+        let queue = queue();
+        let report = report();
+        let attempts = Cell::new(0);
+        worker_with(
+            queue.clone(),
+            report.clone(),
+            Rc::new(Cancel::default()),
+            Duration::ZERO,
+            None,
+            || {
+                attempts.set(attempts.get() + 1);
+                async { Err(anyhow::anyhow!("startup-original-marker")) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(attempts.get(), 2);
+        assert!(queue.borrow().is_empty());
+        let report = report.borrow();
+        assert_eq!(report.session.counts(), (0, 2, 0));
+        assert_eq!(report.failures[0].0, "first");
+        assert_eq!(report.failures[1].0, "second");
+        assert!(
+            report
+                .failures
+                .iter()
+                .all(|(_, error)| error.to_string().contains("startup-original-marker"))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_drops_pending_startup_without_failing_unrun_tests() {
+        struct Dropped(Rc<Cell<bool>>);
+        impl Drop for Dropped {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+        let queue = queue();
+        let report = report();
+        let cancel = Rc::new(Cancel::default());
+        let dropped = Rc::new(Cell::new(false));
+        worker_with(
+            queue.clone(),
+            report.clone(),
+            cancel.clone(),
+            Duration::from_secs(1),
+            None,
+            || {
+                let guard = Dropped(dropped.clone());
+                cancel.stop();
+                async move {
+                    let _guard = guard;
+                    std::future::pending().await
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(dropped.get());
+        assert_eq!(queue.borrow().len(), 1);
+        assert_eq!(report.borrow().session.counts(), (0, 0, 2));
+        assert!(report.borrow().failures.is_empty());
+    }
 }
 
 /// How many tests run at once unless the run says otherwise.

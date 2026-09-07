@@ -22,7 +22,7 @@ mod sessions;
 
 pub use self::driver::Engine;
 
-use self::driver::Driver;
+use self::driver::{Driver, QUIT_TIMEOUT, STARTUP_TIMEOUT, with_cleanup};
 
 pub mod prelude {
     pub use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -37,27 +37,39 @@ pub mod prelude {
 pub(crate) struct Browser {
     webdriver: Driver,
     driver: TestDriver,
-    stdout: String,
-    stderr: String,
 }
 
 impl Browser {
     /// Start a WebDriver server and the one browser it drives.
     pub(crate) async fn open() -> Result<Self> {
         let engine = crate::harness::engine();
+        let deadline = time::Instant::now() + STARTUP_TIMEOUT;
+        let caps = engine.capabilities(crate::harness::headed())?;
+        let webdriver = Driver::new(engine, deadline).await?;
+        Self::connect(webdriver, caps, deadline).await
+    }
 
-        let mut stdout = String::new();
-        let webdriver = Driver::new(engine, &mut stdout).await?;
-
+    async fn connect(
+        mut webdriver: Driver,
+        caps: Capabilities,
+        deadline: time::Instant,
+    ) -> Result<Self> {
         tracing::info!(
             "{} address: {:?}",
             webdriver.engine().driver(),
             webdriver.address
         );
 
-        let caps = engine.capabilities(crate::harness::headed())?;
-
-        let driver = WebDriver::new(&format!("http://{}", webdriver.address), caps).await?;
+        let url = format!("http://{}", webdriver.address);
+        let connected = webdriver
+            .during(deadline, "startup", async {
+                Ok(WebDriver::new(&url, caps).await?)
+            })
+            .await;
+        let driver = match connected {
+            Ok(driver) => driver,
+            Err(error) => return Err(with_cleanup(error, webdriver.terminate().await)),
+        };
 
         Ok(Self {
             webdriver,
@@ -66,8 +78,6 @@ impl Browser {
                 wait_timeout: WAIT_TIMEOUT,
                 load_timeout: LOAD_TIMEOUT,
             },
-            stdout,
-            stderr: String::new(),
         })
     }
 
@@ -80,11 +90,29 @@ impl Browser {
 
     /// Take the browser and its driver down.
     pub(crate) async fn close(mut self) -> Result<()> {
-        let result = self.driver.inner.quit().await;
-        self.webdriver.kill().await?;
-        _ = self.webdriver.wait().await?;
-        result?;
-        Ok(())
+        // Keep the original handle alive until Drop marks it leaked. Otherwise
+        // cancelling quit would invoke thirtyfour's synchronous fallback before
+        // the timeout future could return and before we could kill the driver.
+        let driver = self.driver.inner.clone();
+        let quit = self
+            .webdriver
+            .during(time::Instant::now() + QUIT_TIMEOUT, "quit", async {
+                Ok(driver.quit().await?)
+            })
+            .await;
+        let reaped = self.webdriver.terminate().await;
+        match quit {
+            Ok(()) => reaped,
+            Err(error) => Err(with_cleanup(error, reaped)),
+        }
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        // `leak` marks the shared session as already quit; it leaks no memory.
+        // Our Driver owns process teardown, including cancellation and crashes.
+        let _ = self.driver.inner.clone().leak();
     }
 }
 
@@ -145,10 +173,7 @@ fn went_away(browser: &Browser, mark: &str) -> anyhow::Error {
 /// The tail of what the driver said, stderr first, for the one line the report
 /// has room for.
 fn driver_said(browser: &Browser) -> String {
-    let said = match (browser.stderr.trim(), browser.stdout.trim()) {
-        ("", "") => "nothing".to_owned(),
-        ("", said) | (said, _) => said.to_owned(),
-    };
+    let said = browser.webdriver.diagnostics();
 
     said.lines()
         .rev()
@@ -225,14 +250,7 @@ async fn drive_one(
 ) -> Result<()> {
     let mut timeout = pin!(time::sleep(TEST_TIMEOUT));
 
-    let Browser {
-        webdriver,
-        driver,
-        stdout,
-        stderr,
-    } = browser;
-
-    let name = webdriver.engine().driver();
+    let Browser { webdriver, driver } = browser;
 
     let outcome = {
         let task = AssertUnwindSafe(start(driver, session)).catch_unwind();
@@ -246,19 +264,9 @@ async fn drive_one(
                 result = task.as_mut() => {
                     break Ok(result);
                 }
-                result = webdriver.io(stdout, stderr) => {
-                    let (a, b) = result?;
-
-                    if a == 0 && b == 0 {
+                result = webdriver.io() => {
+                    if !result? {
                         break Err("the WebDriver server's output ended");
-                    }
-
-                    if !stdout.is_empty() {
-                        tracing::trace!("{name} stdout: {}", stdout.trim());
-                    }
-
-                    if !stderr.is_empty() {
-                        tracing::warn!("{name} stderr: {}", stderr.trim());
                     }
                 }
             }

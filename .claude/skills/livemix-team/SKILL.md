@@ -48,8 +48,10 @@ keeps this file and TODO.md current*.
 **Every assignment says that every behaviour gets a test, and that the
 processing stage gets the most.** In `crates/livemix/src/mixer/` a helper-level
 test proves nothing that matters — nothing on screen shows a wrong buffer or a
-hung note, and `crates/e2e` builds livemix `without_audio` so the browser suite
-cannot see the audio path at all. Ask for the test the helper cannot prove, and
+hung note. Ordinary `crates/e2e` fixtures use `without_audio`; opt-in
+`Setup::internal_audio` runs the production internal mixer without hardware and
+can verify signal delivery through the UI. Native transport still needs a
+separate backend probe. Ask for the test the helper cannot prove, and
 for anything genuinely unreachable to be named rather than left quiet. Asked for
 by the user 2026-09-06; `AGENTS.md` states it under *Everything gets a test, and
 the processing stage most of all*.

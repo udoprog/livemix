@@ -1,13 +1,85 @@
 //! Which browser the suite drives, and the WebDriver server that drives it.
 
 use std::fmt;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use thirtyfour::common::capabilities::firefox::FirefoxPreferences;
 use thirtyfour::prelude::*;
+use tokio::time::{Instant, timeout};
+
+pub(crate) const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const REAP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Cancellation must not leave a browser behind. On Unix the driver starts a
+/// new process group, so the kill reaches only descendants of this test's
+/// driver, never a person's existing browser. We reap the direct driver child;
+/// adoption and reaping of its terminated descendants belongs to the OS.
+/// Windows currently has only the
+/// child handle fallback; descendant job ownership is separate platform work.
+struct OwnedProcess {
+    child: tokio::process::Child,
+    #[cfg(unix)]
+    group: Option<i32>,
+}
+
+impl OwnedProcess {
+    fn spawn(command: &mut tokio::process::Command) -> Result<Self> {
+        command.kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
+        let child = command.spawn()?;
+        Ok(Self {
+            #[cfg(unix)]
+            group: child.id().and_then(|pid| i32::try_from(pid).ok()),
+            child,
+        })
+    }
+
+    fn stop(&mut self) -> Result<()> {
+        #[cfg(unix)]
+        if let Some(group) = self.group.take() {
+            // This is the positive PID returned by our process_group(0) spawn.
+            // Forget it before reaping, so Drop cannot target a reused group.
+            ensure!(group > 0, "invalid owned driver process group");
+            if unsafe { libc::kill(-group, libc::SIGKILL) } != 0 {
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::ESRCH) {
+                    return Err(error).context("terminating the test driver process group");
+                }
+            }
+        }
+        self.child
+            .start_kill()
+            .context("terminating the test driver")
+    }
+
+    async fn reap(&mut self) -> Result<()> {
+        let stopped = self.stop();
+        let reaped = timeout(REAP_TIMEOUT, self.child.wait())
+            .await
+            .context("test driver reap timed out")?
+            .context("reaping the test driver");
+        stopped?;
+        reaped?;
+        Ok(())
+    }
+}
+
+impl Drop for OwnedProcess {
+    fn drop(&mut self) {
+        if let Err(error) = self.stop() {
+            tracing::warn!(%error, "stopping a dropped test driver");
+        }
+        // Tokio's kill_on_drop child guard also arranges orphan reaping when
+        // an async startup/cleanup future is cancelled before wait completes.
+    }
+}
 
 /// A browser this suite knows how to drive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,21 +313,21 @@ fn on_path(name: &str) -> Option<PathBuf> {
 /// A running WebDriver server, and the address it answers on.
 pub(crate) struct Driver {
     engine: Engine,
-    process: tokio::process::Child,
+    process: OwnedProcess,
     stdout: tokio::io::BufReader<tokio::process::ChildStdout>,
     stderr: tokio::io::BufReader<tokio::process::ChildStderr>,
+    stdout_line: Vec<u8>,
+    stderr_line: Vec<u8>,
+    stdout_open: bool,
+    stderr_open: bool,
+    log: String,
     pub(crate) address: SocketAddr,
 }
 
 impl Driver {
     /// Start one, and do not return until it says where it is answering.
-    pub(crate) async fn new(engine: Engine, buf: &mut String) -> Result<Self> {
-        use std::process::Stdio;
-
-        use tokio::io::{AsyncBufReadExt, BufReader};
+    pub(crate) async fn new(engine: Engine, deadline: Instant) -> Result<Self> {
         use tokio::process::Command;
-
-        let driver = engine.driver();
 
         let binary = engine.installed().with_context(|| {
             anyhow!(
@@ -265,51 +337,59 @@ impl Driver {
             )
         })?;
 
-        let mut process = Command::new(&binary)
-            .args(engine.port_args())
+        let mut command = Command::new(&binary);
+        command.args(engine.port_args());
+        Self::start(engine, &mut command, deadline).await
+    }
+
+    pub(crate) async fn start(
+        engine: Engine,
+        command: &mut tokio::process::Command,
+        deadline: Instant,
+    ) -> Result<Self> {
+        use std::process::Stdio;
+        use tokio::io::BufReader;
+
+        command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .stdin(Stdio::null())
-            .spawn()
-            .with_context(|| anyhow!("Failed to spawn {} to drive {engine}", binary.display()))?;
-
-        let mut stdout = BufReader::new(process.stdout.take().context("missing stdout")?);
-        let stderr = BufReader::new(process.stderr.take().context("missing stderr")?);
-
-        let mut said = String::new();
-
-        let address = loop {
-            buf.clear();
-
-            if stdout.read_line(buf).await? == 0 {
-                bail!(
-                    "{driver} stopped before it said where it was listening.{}",
-                    quoted(&said)
-                );
-            }
-
-            said.push_str(buf);
-
-            if let Some(address) = engine.address_of(buf) {
-                break address;
-            }
-
-            if said.lines().count() > READY_LINES {
-                bail!(
-                    "{driver} did not say where it was listening in its first \
-                     {READY_LINES} lines.{}",
-                    quoted(&said)
-                );
-            }
-        };
-
-        Ok(Self {
+            .stdin(Stdio::null());
+        let mut process = OwnedProcess::spawn(command).context("spawning the test driver")?;
+        let stdout = BufReader::new(process.child.stdout.take().context("missing stdout")?);
+        let stderr = BufReader::new(process.child.stderr.take().context("missing stderr")?);
+        let mut driver = Self {
             engine,
             process,
             stdout,
             stderr,
-            address,
+            stdout_line: Vec::new(),
+            stderr_line: Vec::new(),
+            stdout_open: true,
+            stderr_open: true,
+            log: String::new(),
+            address: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        let ready = tokio::time::timeout_at(deadline, async {
+            for _ in 0..READY_LINES {
+                ensure!(
+                    driver.io().await?,
+                    "driver stopped before announcing its address"
+                );
+                if let Some(address) = driver.log.lines().find_map(|line| engine.address_of(line)) {
+                    driver.address = address;
+                    return Ok(());
+                }
+            }
+            bail!("driver did not announce its address in its first {READY_LINES} lines")
         })
+        .await
+        .context("test browser startup timed out while waiting for the driver address")
+        .and_then(|result| result);
+        if let Err(error) = ready {
+            let error = error.context(driver.diagnostics());
+            return Err(with_cleanup(error, driver.terminate().await));
+        }
+        Ok(driver)
     }
 
     /// Which engine this is driving, for whatever reads it back.
@@ -319,37 +399,80 @@ impl Driver {
     }
 
     #[inline]
-    pub(crate) async fn io(
-        &mut self,
-        stdout: &mut String,
-        stderr: &mut String,
-    ) -> Result<(usize, usize)> {
+    pub(crate) async fn io(&mut self) -> Result<bool> {
         use tokio::io::AsyncBufReadExt;
-
-        stdout.clear();
-        stderr.clear();
-
-        tokio::select! {
-            n = self.stdout.read_line(stdout) => {
-                let n = n?;
-                Ok((n, 0))
+        while self.stdout_open || self.stderr_open {
+            let (n, stderr) = tokio::select! {
+                n = self.stdout.read_until(b'\n', &mut self.stdout_line), if self.stdout_open => (n?, false),
+                n = self.stderr.read_until(b'\n', &mut self.stderr_line), if self.stderr_open => (n?, true),
+            };
+            if n == 0 {
+                if stderr {
+                    self.stderr_open = false;
+                } else {
+                    self.stdout_open = false;
+                }
+                continue;
             }
-            n = self.stderr.read_line(stderr) => {
-                let n = n?;
-                Ok((0, n))
+            // Keep each pipe's partial line across select cancellation.
+            let bytes = if stderr {
+                &mut self.stderr_line
+            } else {
+                &mut self.stdout_line
+            };
+            let line = String::from_utf8_lossy(bytes);
+            self.log.push_str(&line);
+            if self.log.len() > 8192 {
+                let mut at = self.log.len() - 8192;
+                while !self.log.is_char_boundary(at) {
+                    at += 1;
+                }
+                self.log.drain(..at);
             }
+            tracing::trace!(driver = self.engine.driver(), stderr, line = %line.trim(), "test driver output");
+            bytes.clear();
+            return Ok(true);
         }
+        Ok(false)
     }
 
-    #[inline]
-    pub(crate) async fn kill(&mut self) -> Result<()> {
-        self.process.kill().await?;
-        Ok(())
+    pub(crate) fn diagnostics(&self) -> String {
+        format!("{}{}", self.engine.driver(), quoted(&self.log))
     }
 
-    #[inline]
-    pub(crate) async fn wait(&mut self) -> Result<std::process::ExitStatus> {
-        Ok(self.process.wait().await?)
+    /// Drain both pipes while a protocol operation is pending: a full stderr
+    /// pipe during browser boot must not masquerade as a hung session request.
+    pub(crate) async fn during<T>(
+        &mut self,
+        deadline: Instant,
+        stage: &str,
+        operation: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let mut operation = std::pin::pin!(operation);
+        let result = loop {
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(deadline) => break Err(anyhow!("test browser {stage} timed out")),
+                result = operation.as_mut() => break result,
+                read = self.io(), if self.stdout_open || self.stderr_open => {
+                    if let Err(error) = read { break Err(error); }
+                    // A driver may close logging pipes before replying to quit.
+                    // Keep polling the protocol, still under the same deadline.
+                }
+            }
+        };
+        result.with_context(|| format!("browser {stage}: {}", self.diagnostics()))
+    }
+
+    pub(crate) async fn terminate(&mut self) -> Result<()> {
+        self.process.reap().await
+    }
+}
+
+pub(crate) fn with_cleanup(error: anyhow::Error, cleanup: Result<()>) -> anyhow::Error {
+    match cleanup {
+        Ok(()) => error,
+        Err(cleanup) => error.context(format!("test browser cleanup also failed: {cleanup:#}")),
     }
 }
 
@@ -411,7 +534,7 @@ mod tests {
             let caps = Engine::Firefox
                 .with_preferences(false, Some(true), Some(reduced))
                 .unwrap();
-            let prefs = &caps["moz:firefoxOptions"]["prefs"];
+            let prefs = &caps.get("moz:firefoxOptions").unwrap()["prefs"];
             assert_eq!(prefs["ui.systemUsesDarkTheme"], 1);
             assert_eq!(prefs["ui.prefersReducedMotion"], i64::from(reduced));
             let error = Engine::Chrome
@@ -420,7 +543,12 @@ mod tests {
             assert!(error.to_string().contains("E2E_MOTION"));
         }
         let caps = Engine::Firefox.with_preferences(false, None, None).unwrap();
-        assert!(caps["moz:firefoxOptions"].get("prefs").is_none());
+        assert!(
+            caps.get("moz:firefoxOptions")
+                .unwrap()
+                .get("prefs")
+                .is_none()
+        );
         assert!(Engine::Chrome.with_preferences(false, None, None).is_ok());
     }
 
@@ -528,5 +656,209 @@ mod tests {
                 "{error} does not name a driver"
             );
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(crate) mod lifecycle_tests {
+    use super::*;
+    use tokio::process::Command;
+
+    pub(crate) async fn fake(address: SocketAddr) -> (Driver, i32) {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            &format!("echo 'Listening on {address}'; exec sleep 60"),
+        ]);
+        let driver = Driver::start(
+            Engine::Firefox,
+            &mut command,
+            Instant::now() + STARTUP_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        let pid = driver.process.child.id().unwrap() as i32;
+        (driver, pid)
+    }
+
+    pub(crate) async fn gone(pid: i32) {
+        timeout(Duration::from_secs(2), async {
+            loop {
+                let result = unsafe { libc::kill(pid, 0) };
+                if result != 0
+                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the owned driver must be reaped");
+    }
+
+    #[tokio::test]
+    async fn readiness_timeout_keeps_stderr_and_reaps_its_process() {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            "echo owned-pid=$$ >&2; echo boot-stalled >&2; exec sleep 60",
+        ]);
+        let error = Driver::start(
+            Engine::Firefox,
+            &mut command,
+            Instant::now() + Duration::from_millis(250),
+        )
+        .await
+        .err()
+        .unwrap();
+        let message = format!("{error:#}");
+        assert!(message.contains("boot-stalled"), "{message}");
+        assert!(message.contains("startup timed out"), "{message}");
+        let pid = message
+            .lines()
+            .find_map(|line| line.strip_prefix("owned-pid="))
+            .unwrap()
+            .parse()
+            .unwrap();
+        gone(pid).await;
+    }
+
+    #[tokio::test]
+    async fn early_driver_exit_reports_its_original_error_and_output() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo fatal-startup-marker >&2; exit 7"]);
+        let error = Driver::start(
+            Engine::Firefox,
+            &mut command,
+            Instant::now() + STARTUP_TIMEOUT,
+        )
+        .await
+        .err()
+        .unwrap();
+        let message = format!("{error:#}");
+        assert!(message.contains("fatal-startup-marker"), "{message}");
+        assert!(message.contains("stopped before announcing"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn closing_one_log_pipe_does_not_hide_the_other_pipes_greeting() {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            "exec 1>&-; echo 'Listening on 127.0.0.1:12345' >&2; exec sleep 60",
+        ]);
+        let mut driver = Driver::start(
+            Engine::Firefox,
+            &mut command,
+            Instant::now() + STARTUP_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        assert_eq!(driver.address.port(), 12345);
+        assert!(driver.diagnostics().contains("Listening on"));
+        driver.terminate().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelling_before_the_driver_announces_its_address_reaps_it() {
+        let pid_file = tempfile::NamedTempFile::new().unwrap();
+        let path = pid_file.path().to_owned();
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            "printf '%s' \"$$\" > \"$1\"; exec sleep 60",
+            "test-driver",
+        ]);
+        command.arg(&path);
+        let starting = tokio::spawn(async move {
+            Driver::start(
+                Engine::Firefox,
+                &mut command,
+                Instant::now() + STARTUP_TIMEOUT,
+            )
+            .await
+        });
+        let pid = timeout(STARTUP_TIMEOUT, async {
+            loop {
+                if let Ok(pid) = tokio::fs::read_to_string(&path)
+                    .await
+                    .unwrap()
+                    .parse::<i32>()
+                {
+                    break pid;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        starting.abort();
+        assert!(matches!(starting.await, Err(error) if error.is_cancelled()));
+        gone(pid).await;
+    }
+
+    #[tokio::test]
+    async fn killing_an_owned_group_does_not_kill_an_unrelated_child() {
+        use tokio::io::AsyncBufReadExt;
+        let mut unrelated = Command::new("sleep")
+            .arg("60")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 60 & echo $!; wait"]);
+        command.stdout(std::process::Stdio::piped());
+        let mut owned = OwnedProcess::spawn(&mut command).unwrap();
+        let leader = owned.child.id().unwrap() as i32;
+        let mut child_line = String::new();
+        tokio::io::BufReader::new(owned.child.stdout.take().unwrap())
+            .read_line(&mut child_line)
+            .await
+            .unwrap();
+        let descendant: i32 = child_line.trim().parse().unwrap();
+        assert_ne!(leader, descendant);
+        assert_eq!(unsafe { libc::getpgid(leader) }, leader);
+        assert_eq!(unsafe { libc::getpgid(descendant) }, leader);
+        assert_ne!(
+            unsafe { libc::getpgid(unrelated.id().unwrap() as i32) },
+            leader
+        );
+        owned.reap().await.unwrap();
+        gone(leader).await;
+        // Grandchildren are reaped by their new parent, not this harness. A
+        // zombie has stopped running even if init has not collected it yet.
+        timeout(Duration::from_secs(2), async {
+            loop {
+                let dead = unsafe { libc::kill(descendant, 0) } != 0;
+                #[cfg(target_os = "linux")]
+                let dead = dead
+                    || std::fs::read_to_string(format!("/proc/{descendant}/stat")).is_ok_and(
+                        |stat| {
+                            stat.rsplit_once(") ")
+                                .is_some_and(|(_, fields)| fields.starts_with('Z'))
+                        },
+                    );
+                if dead {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(unrelated.try_wait().unwrap().is_none());
+        unrelated.kill().await.unwrap();
+    }
+
+    #[test]
+    fn cleanup_failure_keeps_the_original_failure_chain() {
+        let error = with_cleanup(
+            anyhow!("original assertion failed"),
+            Err(anyhow!("quit timed out")),
+        );
+        let message = format!("{error:#}");
+        assert!(message.contains("original assertion failed"));
+        assert!(message.contains("quit timed out"));
     }
 }

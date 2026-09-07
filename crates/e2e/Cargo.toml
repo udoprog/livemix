@@ -54,6 +54,12 @@ rand = "0.10.0"
 # restore and the chart are tested rather than mocked. See `Session::timings`.
 api = { path = "../api" }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.174"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 # One binary and one entrypoint, in place of libtest's one-binary-per-file and
 # its thread per core. Every test here is a browser, a geckodriver and a server,
 # so how many run at once is a decision the suite has to make for itself rather
