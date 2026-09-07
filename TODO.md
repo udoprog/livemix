@@ -253,12 +253,6 @@ measurement is not permission to change the model.
   `sweep/src/colours.rs`, tools, network/peer/spectrum, track peaks and
   import/export, and Windows. Review individual commits and aggregate behavior;
   completed source audits do not establish browser or audio behavior.
-- [ ] **Update stale model explanations in `AGENTS.md`.** "What a strip
-  offers follows what reaches it", "A meter preference is not a capability",
-  and "A bus is not a signal kind" still describe removed `MidiMeter`,
-  `signal`, or transient-carries presentation. Align them with the configured
-  channel model while preserving reasons for separate processing passes and
-  tail demand.
 - [ ] **Finish the visual review.** The last full pass reached `3be66b0b`;
   dark frames, tracks/piano roll, plots/analyzers, manual and settings remain
   gaps. Use the existing screenshots and current styles; do not add screenshot
