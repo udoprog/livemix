@@ -91,6 +91,13 @@ pub(crate) fn setting_bool(
     }
 }
 
+/// How far what a plugin is still holding has to fall before it counts as over,
+/// as an amplitude rather than the 60 dB it is. This is the threshold every
+/// measured tail on this side of the desk is budgeted against, so a plugin that
+/// works out how many passes round a feedback loop it still owes counts them
+/// down to here.
+pub(crate) const SILENT: f32 = 0.001;
+
 /// How many frames a plugin's tail is, from a duration in seconds. Saturating
 /// rather than checked: both ends come off descriptors that bound them, and a
 /// rate or a duration that is not a number is worth no tail rather than a

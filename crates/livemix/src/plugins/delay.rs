@@ -9,13 +9,9 @@ use crate::audio_math as math;
 
 use super::delay_line::{Delay, delay_samples, memory_for, pole};
 use super::{
-    Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, setting,
+    Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, SILENT, Smoothed, approach, setting,
     tail_frames,
 };
-
-/// How far a repeat has to fall before the echo counts as over, as an amplitude
-/// rather than the 60 dB it is.
-const SILENT: f32 = 0.001;
 
 /// The strongest feedback the repeat count may be worked out from. The
 /// parameter's own bound is below one already; this is what keeps a logarithm

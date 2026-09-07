@@ -15,15 +15,60 @@ use dsp::descriptor::voice as param;
 use super::delay_line::memory_for;
 use super::shift::Shift;
 use super::{
-    Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, lerp, setting, setting_i64, swap_step,
+    Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, SILENT, lerp, setting, setting_i64,
+    swap_step, tail_frames,
 };
 
 /// The longest delay the flanger sweeps to.
 const FLANGE_MS: f32 = 12.0;
 
+/// How much of the flanger's own output goes back into it.
+const FLANGE_FEEDBACK: f32 = 0.5;
+
 /// How many all-pass stages the phaser sweeps. Four is the usual number: enough
 /// notches to be heard as movement rather than as a filter.
 const PHASER_STAGES: usize = 4;
+
+/// The lowest corner the phaser is swept to, which is where its stages turn
+/// slowest and so where one pass round its loop takes longest.
+const PHASER_MIN_HZ: f32 = 150.0;
+
+/// The highest corner the phaser is swept to.
+const PHASER_MAX_HZ: f32 = 1200.0;
+
+/// How much of the phaser's own output goes back into it.
+const PHASER_FEEDBACK: f32 = 0.6;
+
+/// **How long a voice's feedback takes to fall to [`SILENT`], in seconds.**
+///
+/// Each pass round a loop multiplies by its gain, so what is still to come out
+/// is how many passes it takes to become inaudible times how long one pass is,
+/// with a pass counted for the input's own trip before the first repeat as the
+/// echo next door does. The alien's pass is the flanger's longest delay. The
+/// underwater's is the group delay of [`PHASER_STAGES`] first-order all-passes,
+/// which is `1 / (pi * corner)` a stage at the bottom of the band and shorter
+/// everywhere above it, so [`PHASER_MIN_HZ`] is the slowest the loop can come
+/// round.
+///
+/// Both work out to the same number of milliseconds whatever the sample rate,
+/// which is why this answers in seconds and the caller converts.
+///
+/// **Measured** against a full-scale tone, worst over sweep position, sweep
+/// speed and rate: the underwater falls 60 dB in 92 ms and the alien in 120 ms,
+/// inside the 123 ms and 132 ms this bounds them at. Neither moved by more than
+/// a millisecond between 8 kHz and 192 kHz.
+fn feedback_seconds(voice: usize) -> f32 {
+    let (gain, pass) = match voice {
+        param::UNDERWATER => (
+            PHASER_FEEDBACK,
+            PHASER_STAGES as f32 / (core::f32::consts::PI * PHASER_MIN_HZ),
+        ),
+        param::ALIEN => (FLANGE_FEEDBACK, FLANGE_MS * 0.001),
+        _ => return 0.0,
+    };
+
+    (1.0 + SILENT.ln() / gain.ln()) * pass
+}
 
 /// Everything decoded from the voice changer's parameters.
 #[derive(Debug, Clone, Copy)]
@@ -247,6 +292,19 @@ impl Voice {
         }
     }
 
+    /// **What one voice can still put out once its input goes silent.** A
+    /// voice that only shapes what it is handed holds nothing; a shifting one
+    /// holds its widest window, and the two with feedback hold theirs until it
+    /// has decayed. Asked per voice rather than for the plugin, because a swap
+    /// under way has two of them to cover.
+    fn voice_tail(&self, voice: usize, rate: f32) -> usize {
+        if param::shifts(voice) {
+            return self.shift.tail(rate);
+        }
+
+        tail_frames(feedback_seconds(voice), rate)
+    }
+
     /// The pitch a voice asks for, where it asks for one at all.
     fn ratio(&self) -> f32 {
         let amount = self.config.amount;
@@ -311,10 +369,10 @@ impl Voice {
                 saturate(band * drive)
             }
             param::UNDERWATER => {
-                let freq = lerp(150.0, 1200.0, sweep);
+                let freq = lerp(PHASER_MIN_HZ, PHASER_MAX_HZ, sweep);
                 let coeff = allpass_coeff(freq, rate);
 
-                let mut out = dry + state.feedback * 0.6;
+                let mut out = dry + state.feedback * PHASER_FEEDBACK;
 
                 for stage in &mut state.stages {
                     out = stage.process(out, coeff);
@@ -328,7 +386,7 @@ impl Voice {
                 let depth = rate * (FLANGE_MS - 1.0) * 0.001;
                 let delay = base + depth * sweep;
 
-                let wet = state.flange.process(dry, delay, 0.5);
+                let wet = state.flange.process(dry, delay, FLANGE_FEEDBACK);
                 (dry + wet) * 0.5
             }
             _ => dry,
@@ -364,14 +422,15 @@ impl Plugin for Voice {
 
         self.follow_config();
 
-        self.tail = if param::shifts(self.playing)
-            || param::shifts(voice)
-            || matches!(self.swap, Swap::Falling(next) if param::shifts(next))
-        {
-            self.shift.tail(ctx.rate)
-        } else {
-            0
+        let pending = match self.swap {
+            Swap::Falling(next) => next,
+            Swap::Settled | Swap::Rising => self.playing,
         };
+
+        self.tail = self
+            .voice_tail(self.playing, ctx.rate)
+            .max(self.voice_tail(voice, ctx.rate))
+            .max(self.voice_tail(pending, ctx.rate));
     }
 
     fn process(
@@ -648,6 +707,166 @@ mod tests {
             0,
             "the settled ring modulator holds no delay line"
         );
+    }
+
+    /// **The two voices with feedback ring out inside the budget they
+    /// declare, and the budget is not enormous.** Neither holds a delay line
+    /// whose length is the answer -- the alien is a flanger reading itself
+    /// back and the underwater four all-passes in a loop -- so what they still
+    /// owe is a decay, and the number that settles it has to be measured
+    /// rather than assumed. The threshold is [`super::SILENT`], the same 60 dB
+    /// down the echo counts a repeat over at; the input is a full-scale tone,
+    /// which is the loudest a budget has to cover.
+    ///
+    /// **The sweep is parked at eight positions round its cycle**, because
+    /// where it stands is what sets how long one pass round the loop takes: the
+    /// flanger's longest delay and the phaser's lowest corner are its slowest,
+    /// and neither is at an end of the travel. `amount` at zero is the slowest
+    /// sweep there is, so setting the position once holds it there through the
+    /// tone and the silence after it. Two tones, because how far a flanger has
+    /// to fall depends on what is in the line when the input stops.
+    ///
+    /// **What the tone does on the way through is not read.** Four all-passes
+    /// summed back against the input notch it, and a pure tone sitting in a
+    /// notch comes out at nothing at all -- which says the phaser is working,
+    /// not that the loop is empty. So the tone is checked for full scale at the
+    /// input, and the decay is read after the input stops, where there is
+    /// nothing left for the loop's own content to cancel against.
+    ///
+    /// The reading is asserted to be within a tenth of what was measured as
+    /// well as inside the budget. **Measured**: the underwater falls 60 dB in
+    /// 92 ms and the alien in 118 ms, and neither moves with the sample rate,
+    /// which is the claim `feedback_seconds` answering in seconds rests on.
+    /// The worst reading is also asserted to be more than half the budget, so a
+    /// budget that covered the decay by being enormous fails here rather than
+    /// passing quietly.
+    #[test]
+    fn a_feedback_voice_rings_out_inside_the_tail_it_declares() {
+        for (voice, measured) in [(param::UNDERWATER, 92.0f32), (param::ALIEN, 118.0)] {
+            for rate in [8_000.0f32, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+                let control = Ctx { rate, frames: 0 };
+                let picked = settings(&[(param::VOICE, voice as f32), (param::AMOUNT, 0.0)]);
+                let mut worst = 0;
+                let mut budget = 0;
+
+                for step in 0..8 {
+                    for hz in [55.0f32, 1000.0] {
+                        let mut plugin = Voice::default();
+                        plugin.reconfigure(&picked, &control);
+                        plugin.sweep = step as f32 / 8.0;
+
+                        let mut source = (0..(rate * 0.3) as usize)
+                            .map(|frame| (frame as f32 * core::f32::consts::TAU * hz / rate).sin())
+                            .collect::<Vec<_>>();
+
+                        assert!(
+                            source.iter().any(|sample| sample.abs() > 0.99),
+                            "the {hz} Hz tone at {rate} Hz never reached full scale"
+                        );
+
+                        for block in source.chunks_mut(256) {
+                            run_at(&mut plugin, block, rate);
+                        }
+
+                        plugin.reconfigure(&picked, &control);
+
+                        assert_eq!(plugin.playing, voice);
+                        assert_eq!(plugin.swap, super::Swap::Settled);
+
+                        budget = plugin.tail();
+
+                        assert!(
+                            budget > 0,
+                            "{} at {rate} Hz declared nothing for its feedback",
+                            param::VOICES[voice]
+                        );
+
+                        let mut silence = vec![0.0; budget + (rate * 0.05) as usize];
+                        run_at(&mut plugin, &mut silence, rate);
+
+                        let heard = silence
+                            .iter()
+                            .rposition(|sample| sample.abs() > super::SILENT)
+                            .map_or(0, |at| at + 1);
+
+                        assert!(
+                            heard > 0,
+                            "{} at {rate} Hz held nothing once its input stopped",
+                            param::VOICES[voice]
+                        );
+
+                        assert!(
+                            heard <= budget,
+                            "{} at {rate} Hz rang {heard} frames from sweep {step}/8 on a \
+                             {hz} Hz tone, past its {budget}-frame tail",
+                            param::VOICES[voice]
+                        );
+
+                        worst = worst.max(heard);
+                    }
+                }
+
+                let ms = worst as f32 * 1000.0 / rate;
+
+                assert!(
+                    (ms - measured).abs() < measured * 0.1,
+                    "{} at {rate} Hz fell 60 dB in {ms} ms against the {measured} ms measured",
+                    param::VOICES[voice]
+                );
+
+                assert!(
+                    worst * 2 > budget,
+                    "{} at {rate} Hz declared {budget} frames for a decay over in {worst}",
+                    param::VOICES[voice]
+                );
+            }
+        }
+    }
+
+    /// **A swap covers the feedback loop at both ends of it**, the same way one
+    /// covers a shifter: the voice being left is still ringing out what it was
+    /// given, and the voice being taken up will start holding audio the moment
+    /// the fall lands, which can be after the last reconfiguration this plugin
+    /// ever sees.
+    #[test]
+    fn a_voice_swap_covers_the_feedback_loop_at_either_end_of_it() {
+        for voice in [param::UNDERWATER, param::ALIEN] {
+            let robot = settings(&[(param::VOICE, param::ROBOT as f32)]);
+            let picked = settings(&[(param::VOICE, voice as f32)]);
+            let mut plugin = configured(&[(param::VOICE, voice as f32)]);
+
+            run(&mut plugin, &mut tone(220.0, 8192));
+            plugin.reconfigure(&picked, &control());
+            let held = plugin.tail();
+
+            assert!(
+                held > 0,
+                "a settled {} holds its loop",
+                param::VOICES[voice]
+            );
+
+            plugin.reconfigure(&robot, &control());
+
+            assert_eq!(plugin.tail(), held, "the falling voice is still ringing");
+
+            run(&mut plugin, &mut vec![0.0; 8192]);
+            plugin.reconfigure(&robot, &control());
+
+            assert_eq!(
+                plugin.tail(),
+                0,
+                "the settled ring modulator holds no feedback"
+            );
+
+            plugin.reconfigure(&picked, &control());
+
+            assert_eq!(
+                plugin.tail(),
+                held,
+                "a fall toward {} declares what it is about to hold",
+                param::VOICES[voice]
+            );
+        }
     }
 
     /// **A request that arrives before the one ahead of it ever ran is not
