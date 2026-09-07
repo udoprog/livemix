@@ -108,6 +108,32 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   letting it fold down, and test at more than one sample rate, since where the
   limit falls moves with it - a note that is silent at 44.1k may sound at 96k
   and that is correct.
+- [ ] **A MIDI take resizes freely.** User-reported 2026-09-07: dragging either
+  edge of a MIDI take should just do what the drag says, with no constraint. It
+  is clamped in two places today and both have to give.
+
+  - **The client couples the left edge to the material.** `resized` in
+    `tracks.rs` pulls `at` and `offset` by the same delta and floors the delta
+    at `-offset`, so once `offset` is zero the left edge cannot move left at
+    all. Growing leftward means `at` moving while `offset` stays at zero and
+    `len` grows, which the current three numbers cannot say - so this is a
+    representation question before it is a clamp to delete. The right edge is
+    only floored at a length of 1, which is not what the user is hitting.
+  - **The server clamps the take to its recording.** `resize_snippet` in
+    `state/tracks.rs` does `offset.min(frames)` and `len.min(frames - offset)`
+    and drops the edit when the result is empty, so no take can extend past the
+    material it was recorded from. For audio that is inherent - there are no
+    samples out there. For MIDI it is the defect: a take is a container of notes
+    and the empty stretch either side of them is meaningful.
+
+  So the clamp becomes conditional on what the take holds, and playback has to
+  answer a take longer than its material by producing nothing there rather than
+  by running off the end. Test both edges past the material on a MIDI take, and
+  test that an audio take still cannot.
+
+  Keep it consistent with the right-edge item below: a *note* drawn past the end
+  of a take is still shortened and said so - that was decided separately, and a
+  freely resizing take does not reopen it.
 - [ ] **Say so when a drawn note is shortened at a take's right edge.**
   User-decided 2026-09-07, over extending the take and over the silent clamp it
   does today: the note is still cut to fit, and the page says it was. Extending
