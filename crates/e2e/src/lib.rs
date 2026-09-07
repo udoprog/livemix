@@ -18,6 +18,7 @@ mod fetch;
 pub mod harness;
 #[cfg(test)]
 mod lib_tests;
+mod run_lock;
 mod sessions;
 
 pub use self::driver::Engine;

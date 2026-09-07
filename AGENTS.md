@@ -3429,6 +3429,20 @@ running it is written down in this section.
 
 ### Run it incrementally, which is how it is meant to be run
 
+**One e2e runner per project, across all its worktrees.** The runner holds
+`livemix-e2e.lock` in Git's common directory before reading a saved session,
+provisioning a driver or building the frontend, until browsers are closed and
+the report is saved. A competing runner waits and says where. This prevents
+worktrees from starting competing Trunk builds; `--parallel` still controls
+browsers inside the one run. `--list` does not wait. Independent Cargo/Trunk
+commands and old runner binaries do not participate in this lock.
+
+The file stays in place: the OS owns the lock and releases it when the process
+exits, including a crash. Deleting the file while another runner waits would
+let a third runner lock a different inode and defeat the exclusion. Startup
+and cleanup deadlines remain safeguards for a hung browser, not a substitute
+for this project-wide exclusion.
+
 **Every run writes down what passed and what did not, and `--last-session`
 re-runs only what is left.** This is the way to run the suite once a change is
 in: the whole thing is about four minutes, and a fix usually wants the six tests

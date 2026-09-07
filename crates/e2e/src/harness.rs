@@ -141,6 +141,14 @@ impl Suite {
     fn try_run(self) -> Result<bool> {
         let options = Options::parse();
 
+        // Wait before reading --last-session too: the preceding run may still
+        // be writing it. Listing is read-only and should never queue a build.
+        let _run_lock = if options.list {
+            None
+        } else {
+            Some(crate::run_lock::acquire(&crate::dist::workspace_root()?)?)
+        };
+
         let picked = match (options.last_session, options.session.as_deref()) {
             (true, _) => Some(sessions::latest()?),
             (false, Some(name)) => Some(sessions::load(name)?),
