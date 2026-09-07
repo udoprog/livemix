@@ -596,8 +596,15 @@ impl Tracks {
 
     /// **Send one edit and listen for the answer**, so that a refusal is not
     /// silence. See [`Self::edit_refused`] for what a refusal costs.
+    ///
+    /// **The take shows the edit at once**, before the desk has answered for
+    /// it. Nothing else writes the notes this copy draws, so a gesture that
+    /// waited for the round trip would be undone on screen the moment the hand
+    /// let go and land again once the answer came - which is the edit appearing
+    /// to snap back. The desk still has the last word: its answer replaces
+    /// these notes, and a refusal asks for them again.
     pub(crate) fn send_edit(
-        &self,
+        &mut self,
         ctx: &Context<Self>,
         snippet_id: SnippetId,
         part: usize,
@@ -605,6 +612,12 @@ impl Tracks {
         add: Vec<api::Note>,
     ) {
         let key = (snippet_id, part);
+
+        if let Some(notes) = self.notes.get(&key) {
+            self.notes
+                .insert(key, Rc::new(edited(notes, &remove, &add)));
+        }
+
         let on_taken = ctx.link().callback(move |taken| Msg::Edited(key, taken));
 
         self.global
@@ -1043,6 +1056,24 @@ fn held_in(e: &WheelEvent) -> Option<f64> {
     Some(((f64::from(e.client_y()) - rect.top()) / height).clamp(0.0, 1.0))
 }
 
+/// **A take's notes as one edit leaves them.** A note is named by where it
+/// starts, so a note an edit moves is renamed by the move and can pass its
+/// neighbours; the order the desk hands notes back in is put back rather than
+/// assumed.
+fn edited(notes: &[api::Note], remove: &[api::Note], add: &[api::Note]) -> Vec<api::Note> {
+    let gone = remove.iter().map(api::Note::key).collect::<HashSet<_>>();
+
+    let mut next = notes
+        .iter()
+        .filter(|note| !gone.contains(&note.key()))
+        .chain(add)
+        .copied()
+        .collect::<Vec<_>>();
+
+    next.sort_by_key(api::Note::key);
+    next
+}
+
 /// **What a drag upwards is worth in velocity.** A drag that began on a stem in
 /// the velocity lane reads its whole range off the lane's own height, so the top
 /// of the strip is the hardest a note is struck however short the strip is
@@ -1093,7 +1124,7 @@ mod tests {
 
     use crate::components::MAX_VELOCITY;
 
-    use super::{Asks, NotesAsk, VELOCITY_PIXELS, velocity_steps};
+    use super::{Asks, NotesAsk, VELOCITY_PIXELS, edited, velocity_steps};
 
     /// **The velocity lane's whole range is inside the lane.** However short the
     /// strip is drawn, a drag from its floor to its ceiling is a note going from
@@ -1199,5 +1230,48 @@ mod tests {
         asks.forget(key);
 
         assert!(!asks.finish(key, &one));
+    }
+
+    /// One note, named by where it starts.
+    fn note(at: u64, pitch: u8) -> api::Note {
+        api::Note {
+            at,
+            len: 10,
+            channel: 0,
+            note: pitch,
+            velocity: 100,
+        }
+    }
+
+    /// **A gesture is on screen before the desk has answered for it**, and the
+    /// note it moved is where it was put rather than where it was.
+    #[test]
+    fn an_edit_is_shown_before_the_desk_answers() {
+        let notes = [note(0, 60), note(100, 62)];
+        let moved = note(300, 62);
+
+        assert_eq!(
+            edited(&notes, &[note(100, 62)], &[moved]),
+            [note(0, 60), moved],
+            "the note is at its new place, and in order"
+        );
+    }
+
+    /// A removal takes the notes it names and leaves the rest, including a
+    /// note of the same pitch that starts somewhere else.
+    #[test]
+    fn a_removal_takes_only_the_notes_it_names() {
+        let notes = [note(0, 60), note(100, 60), note(200, 62)];
+
+        assert_eq!(
+            edited(&notes, &[note(100, 60)], &[]),
+            [note(0, 60), note(200, 62)]
+        );
+
+        assert_eq!(
+            edited(&notes, &[], &[]),
+            notes,
+            "an edit that names nothing"
+        );
     }
 }
