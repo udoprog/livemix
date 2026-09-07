@@ -15,21 +15,6 @@ or live application run still needs explicit authorization.
 
 ## Verification still outstanding
 
-- [ ] **Verify the final NumberField and MIDI-bus changes.** The saved mapping
-  result predates `84cbf435`; verify Enter commits, blur still commits, and
-  `midi::a_mapping_is_told_what_to_listen_for` checks the persisted mapping.
-  For `fdaf7a6d`, run
-  `what_a_bus_started_carrying_is_written_down_for_the_mixer`,
-  `a_cycle_leaves_a_bus_of_notes_saying_a_microphone_reaches_it`, and
-  `a_pass_visits_a_bus_only_where_something_of_its_kind_reaches_it`.
-  Check the new cycle expectation against `refresh_feeds` masking audio on a
-  bus with no audio width; the fixture now uses `Kind::None`.
-
-  The broader interrupted-session verification item is narrowed: saved runs
-  `20260907-140628-soft-note-70d9`, `20260907-140955-brisk-bus-f8ce` and
-  `20260907-141348-clear-dial-c26d` record passing roll-editing and lane-point
-  regressions after their landings. Do not repeat them solely because their
-  original commit messages said they had not yet run.
 - [ ] **Investigate the parallel history-log test flake if it recurs.**
   `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
   previously failed in a parallel sweep and passed alone. The e2e runner lock

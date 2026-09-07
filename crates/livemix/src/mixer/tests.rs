@@ -5059,7 +5059,9 @@ fn a_watched_bus_hands_over_what_it_merged() {
 
 /// **What a bus takes part in is a question about what is routed into it**, not
 /// about what kind it was made as, and each pass skips a bus with nothing of its
-/// own to do.
+/// own to do. What it was made as still stops one answer: a bus with no audio
+/// layout has no channels to sum into, so a microphone routed into it reaches
+/// nowhere and the bus says so.
 #[test]
 fn a_pass_visits_a_bus_only_where_something_of_its_kind_reaches_it() {
     let carries = |rig: &Rig| {
@@ -5102,8 +5104,8 @@ fn a_pass_visits_a_bus_only_where_something_of_its_kind_reaches_it() {
 
     assert_eq!(
         carries(&microphone_only),
-        (true, false),
-        "a MIDI bus a microphone reaches was not summed"
+        (false, false),
+        "a bus of notes claimed audio it has no channels to sum"
     );
 
     let idle = Rig::builder().duration(64).bus(Kind::Mono).build();
@@ -5357,30 +5359,39 @@ fn what_a_bus_started_carrying_is_written_down_for_the_mixer() {
         .route(1, 0)
         .build();
 
+    assert!(
+        both.mixer.carries_changed.is_empty(),
+        "a bus of notes reported a change it cannot have: a microphone routed \
+         into it has no channels to sum into, so it carries what it was made \
+         as either way"
+    );
+
+    let idle_midi = Rig::builder().duration(64).midi_bus().build();
+
     assert_eq!(
-        both.mixer.carries_changed,
+        idle_midi.mixer.carries_changed,
         [(
-            both.mixer.buses[0].id,
+            idle_midi.mixer.buses[0].id,
             api::Carries {
-                audio: true,
-                events: true,
+                audio: false,
+                events: false,
             }
         )],
-        "a MIDI bus a microphone reaches did not say so"
+        "a bus of notes that stopped claiming to carry messages did not say so"
     );
 }
 
 /// **A bus of notes is the pair `add_bus` makes for one**: no audio layout, and
-/// messages on. What it is configured to carry says no audio, so a microphone
-/// routed into it is a departure the desk has to be told about, and it stays one
-/// while a real cycle runs the merge it was made for.
+/// messages on. It has no channels to sum into, so a microphone routed into it
+/// reaches nowhere and departs from nothing the desk has to be told about - and
+/// it stays that way while a real cycle runs the merge the bus was made for.
 ///
-/// The rig used to force `Kind::Mono` on such a bus, as `add_bus` once did.
-/// A bus configured to carry audio it was never asked for claims the
-/// microphone's audio before the microphone arrives, so nothing departs and
-/// nothing is written down.
+/// The rig used to force `Kind::Mono` on such a bus, as `add_bus` once did. A
+/// bus configured to carry audio it was never asked for is a channel the picker
+/// can no longer ask for, and it claims the microphone's audio at both ends of
+/// a route that delivers none.
 #[test]
-fn a_cycle_leaves_a_bus_of_notes_saying_a_microphone_reaches_it() {
+fn a_cycle_leaves_a_bus_of_notes_carrying_its_notes_and_no_audio() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -5392,26 +5403,21 @@ fn a_cycle_leaves_a_bus_of_notes_saying_a_microphone_reaches_it() {
         .send(0, 0)
         .build();
 
-    let bus = rig.mixer.buses[0].id;
-
     assert_eq!(
         rig.mixer.buses[0].kind,
         Kind::None,
         "a bus of notes was given an audio layout nobody asked for"
     );
 
-    let both = api::Carries {
-        audio: true,
+    let notes = api::Carries {
+        audio: false,
         events: true,
     };
 
-    assert_eq!(
-        rig.mixer.carries_changed,
-        [(bus, both)],
-        "a bus of notes a microphone reaches did not say so"
+    assert!(
+        rig.mixer.carries_changed.is_empty(),
+        "a bus of notes a microphone reaches departed from what it was made as"
     );
-
-    rig.mixer.carries_changed.clear();
 
     rig.feed(0, &[0.5; 64]);
     rig.feed_midi(1, &[(0, &[0x90, 60, 100])]);
@@ -5424,22 +5430,21 @@ fn a_cycle_leaves_a_bus_of_notes_saying_a_microphone_reaches_it() {
     );
 
     assert_eq!(
-        rig.mixer.buses[0].carries, both,
-        "a cycle took back what the bus said it carries"
+        rig.mixer.buses[0].carries, notes,
+        "a cycle moved what a bus of notes says it carries"
     );
 
     rig.unroute(0, 0);
 
+    assert!(
+        rig.mixer.carries_changed.is_empty(),
+        "taking a microphone off a bus of notes was written down, though the \
+         bus never claimed its audio"
+    );
+
     assert_eq!(
-        rig.mixer.carries_changed,
-        [(
-            bus,
-            api::Carries {
-                audio: false,
-                events: true,
-            }
-        )],
-        "taking the microphone off the bus was not written down"
+        rig.mixer.buses[0].carries, notes,
+        "a bus of notes lost its messages when the microphone left"
     );
 }
 
