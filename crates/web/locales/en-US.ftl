@@ -535,6 +535,18 @@ tracks-editor-open-label = Edit notes
 tracks-editor-close = Close the note editor
 tracks-editor-seam = Drag to resize the note editor; double-click for equal heights
 tracks-editor-empty = Double-click to draw a note, or scroll to an existing take.
+
+# The head beside the roll. It says what the pane is showing: one take's
+# recording, place and contents when the pane was opened on a take, and the
+# track's own controls when it was opened on the whole track.
+tracks-editor-take-at = Start
+tracks-editor-take-length = Length
+tracks-editor-take-notes = Notes
+tracks-editor-notes-hint = { $count ->
+        [one] One note in this take
+       *[other] { $count } notes in this take
+    }
+tracks-editor-notes-picked = { $picked } of { $count } selected
 tracks-note-continuation = This note starts in another part. Edit it where it starts.
 tracks-note-shortened = That note was cut to fit the end of its take. Drag the take's end out to make room.
 

@@ -357,33 +357,6 @@ impl Tracks {
             track.style.port_style()
         );
 
-        let at = |control| ControlAddress::Track {
-            track: track_id,
-            control,
-        };
-
-        let arm = Block::new("record", "arm", self.l10n.text("tracks-arm"))
-            .icon("record-circle")
-            .pressed(track.armed)
-            .address(at(api::TrackControl::Arm), &self.global)
-            .onclick(presses.arm.clone());
-
-        let mute = Some(
-            Block::new("mute", "mute", self.l10n.text("tracks-mute"))
-                .body(html! { { self.l10n.text("strip-mute-label") } })
-                .pressed(track.muted)
-                .address(at(api::TrackControl::Mute), &self.global)
-                .onclick(presses.mute.clone()),
-        );
-
-        let solo = Some(
-            Block::new("solo", "solo", self.l10n.text("tracks-solo"))
-                .body(html! { { self.l10n.text("strip-solo-label") } })
-                .pressed(track.soloed)
-                .address(at(api::TrackControl::Solo), &self.global)
-                .onclick(presses.solo.clone()),
-        );
-
         let (source_anchor, head_anchor) = self.lane_anchors(track_id);
 
         let lane_class = classes!(
@@ -466,26 +439,7 @@ impl Tracks {
                             </button>
                         }
                     </column>
-                    if room.stacked {
-                        <row class="tracks-controls center wrap gap-sm">
-                            {block_row(mute.into_iter().chain(solo).chain([arm]))}
-                            <Rotary
-                                name={self.l10n.text("tracks-gain")}
-                                label={self.l10n.text("tracks-gain-label")}
-                                readout={Readout::Gain}
-                                value={gain::from_gain(track.gain, gain::FADER_STEPS) as i32}
-                                min={0}
-                                max={gain::FADER_MAX as i32}
-                                detent={gain::UNARY as i32}
-                                step={10}
-                                address={at(api::TrackControl::Gain)}
-                                onchange={presses.gain.clone()} />
-                        </row>
-                    } else {
-                        <column class="tracks-buttons">
-                            {block_row(mute.into_iter().chain(solo).chain([arm]))}
-                        </column>
-                    }
+                    {self.track_controls(ctx, track, room.stacked)}
                     {self.lane_menu(ctx, track, room)}
                     <span
                         class="tracks-head-grip"
@@ -511,6 +465,69 @@ impl Tracks {
                     />
                 </section>
             </section>
+        }
+    }
+
+    /// **A track's own controls, drawn the once.** The lane head carries them,
+    /// and so does the editor pane's head where the pane is showing the whole
+    /// track rather than one of its takes. A second copy would eventually
+    /// disagree with this one about what a control is addressed as, and an
+    /// address is what a MIDI mapping and a surface both aim at - so a mute
+    /// that had drifted would be a mute a controller could no longer find.
+    ///
+    /// `gain` is whether there is room for the level beside the presses. A head
+    /// too short for it keeps the presses, because those are what say whether
+    /// the track is heard at all.
+    pub(crate) fn track_controls(&self, ctx: &Context<Self>, track: &Track, gain: bool) -> Html {
+        let track_id = track.id;
+        let presses = self.lane_presses(ctx, track_id);
+
+        let at = |control| ControlAddress::Track {
+            track: track_id,
+            control,
+        };
+
+        let mute = Block::new("mute", "mute", self.l10n.text("tracks-mute"))
+            .body(html! { { self.l10n.text("strip-mute-label") } })
+            .pressed(track.muted)
+            .address(at(api::TrackControl::Mute), &self.global)
+            .onclick(presses.mute.clone());
+
+        let solo = Block::new("solo", "solo", self.l10n.text("tracks-solo"))
+            .body(html! { { self.l10n.text("strip-solo-label") } })
+            .pressed(track.soloed)
+            .address(at(api::TrackControl::Solo), &self.global)
+            .onclick(presses.solo.clone());
+
+        let arm = Block::new("record", "arm", self.l10n.text("tracks-arm"))
+            .icon("record-circle")
+            .pressed(track.armed)
+            .address(at(api::TrackControl::Arm), &self.global)
+            .onclick(presses.arm.clone());
+
+        let presses_row = block_row([mute, solo, arm]);
+
+        if !gain {
+            return html! {
+                <column class="tracks-buttons">{presses_row}</column>
+            };
+        }
+
+        html! {
+            <row class="tracks-controls center wrap gap-sm">
+                {presses_row}
+                <Rotary
+                    name={self.l10n.text("tracks-gain")}
+                    label={self.l10n.text("tracks-gain-label")}
+                    readout={Readout::Gain}
+                    value={gain::from_gain(track.gain, gain::FADER_STEPS) as i32}
+                    min={0}
+                    max={gain::FADER_MAX as i32}
+                    detent={gain::UNARY as i32}
+                    step={10}
+                    address={at(api::TrackControl::Gain)}
+                    onchange={presses.gain.clone()} />
+            </row>
         }
     }
 

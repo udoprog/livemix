@@ -17,7 +17,8 @@
 use super::*;
 
 use crate::components::seam::{Seam as Split, Seamed};
-use crate::components::{Choice, ChoiceBar, MIN_LEN, is_black, pitch_name, row_of};
+use crate::components::transport::timecode;
+use crate::components::{Choice, ChoiceBar, MIN_LEN, field, is_black, pitch_name, row_of};
 
 /// The open track and the in-flight seam drag. Settled sizing belongs to the
 /// tracks settings, so closing the pane does not discard it.
@@ -199,7 +200,7 @@ impl Tracks {
                         {ondblclick}
                         {onpointerdown}
                     >
-                        {self.editor_head(ctx, track, pitch)}
+                        {self.editor_head(ctx, track, pitch, editing)}
                         <section class="tracks-editor-roll">
                             {self.grid_marks()}
                             if takes.is_empty() {
@@ -325,15 +326,133 @@ impl Tracks {
     /// choice is what to put in it, not how wide to make it. What goes in it is
     /// what the pane is showing and the presses that are the pane's own, with
     /// the keyboard as a strip down its inner edge where it meets the roll.
-    fn editor_head(&self, ctx: &Context<Self>, track: &Track, pitch: Pitch) -> Html {
+    fn editor_head(
+        &self,
+        ctx: &Context<Self>,
+        track: &Track,
+        pitch: Pitch,
+        editing: Editing,
+    ) -> Html {
         html! {
             <column class="tracks-editor-head gap-sm">
                 <span class="tracks-editor-name" data-test="note-editor-name">
                     {self.lane_name(track)}
                 </span>
+                {self.editor_head_body(ctx, track, editing)}
                 <span class="tracks-keys" data-test="note-keys">
                     {self.editor_keys(ctx, pitch)}
                 </span>
+            </column>
+        }
+    }
+
+    /// **The head says what the pane is showing, because that is what a person
+    /// standing here is asking about.** A pane opened from a take's own menu is
+    /// a question about that take, so the head answers with the take. A pane on
+    /// the whole track is somewhere to work on the track, so the head carries
+    /// the track's own controls - the same ones the lane head above carries,
+    /// drawn by the same code rather than copied.
+    ///
+    /// **It follows the scope and the thing without being told.** Both are read
+    /// off the pane's `editing` and off the track as it now stands, every
+    /// render, so opening the pane on a take, closing it back onto the track,
+    /// renaming the take's recording or muting the track from anywhere else all
+    /// arrive here as the next draw.
+    fn editor_head_body(&self, ctx: &Context<Self>, track: &Track, editing: Editing) -> Html {
+        let Some(take) = editing.take else {
+            return self.track_controls(ctx, track, true);
+        };
+
+        // **A take removed under an open pane leaves the head with nothing to
+        // say, and it says nothing.** The roll is already empty in that case;
+        // a head still describing the take would be the last thing on the
+        // screen claiming it is there.
+        let Some(snippet) = track.snippets.values().find(|snippet| snippet.id == take) else {
+            return Html::default();
+        };
+
+        self.editor_take_head(snippet)
+    }
+
+    /// **What the pane can say about the one take it was opened on**: which
+    /// recording it plays, where it sits in the piece, how long it is, and how
+    /// much is in it. None of that is on the roll - the roll draws the notes
+    /// and says nothing about where they are in the piece or how many of them
+    /// there are - and all of it is what somebody editing one take needs.
+    ///
+    /// The readouts wear the face `Format` and `MidiFormat` already wear, which
+    /// is what a take's own menu says its recording with.
+    fn editor_take_head(&self, snippet: &Snippet) -> Html {
+        let rate = self.rate();
+
+        let recordings = self.global.recordings();
+        let recordings = recordings.borrow();
+        let recording = recordings.get(&snippet.recording_id());
+
+        let notes = snippet
+            .parts
+            .iter()
+            .enumerate()
+            .filter_map(|(part, _)| self.notes.get(&(snippet.id, part)))
+            .map(|notes| notes.len())
+            .sum::<usize>();
+
+        // The pick belongs to one part of one take, so it counts here only
+        // where it is this take's.
+        let picked = self
+            .roll
+            .as_ref()
+            .filter(|roll| roll.snippet == snippet.id)
+            .map_or(0, |roll| roll.picked.len());
+
+        let count = match picked {
+            0 => notes.to_string(),
+            picked => format!("{picked}/{notes}"),
+        };
+
+        let hint = match picked {
+            0 => self.l10n.msg(
+                "tracks-editor-notes-hint",
+                &args([("count", notes.to_string())]),
+            ),
+            picked => self.l10n.msg(
+                "tracks-editor-notes-picked",
+                &args([("picked", picked.to_string()), ("count", notes.to_string())]),
+            ),
+        };
+
+        html! {
+            <column class="tracks-editor-take gap-sm" data-test="note-editor-take">
+                if let Some(recording) = recording {
+                    <data
+                        class="tracks-editor-file"
+                        data-test="note-editor-file"
+                        value={recording.file.clone()}
+                        title={self.take_path(recording)}
+                    >
+                        {recording.file.clone()}
+                    </data>
+                }
+                <div class="segmented-column format" data-test="note-editor-take-info">
+                    {field(
+                        &self.l10n,
+                        "tracks-editor-take-at",
+                        timecode(snippet.at as f64 / rate),
+                        None,
+                    )}
+                    {field(
+                        &self.l10n,
+                        "tracks-editor-take-length",
+                        timecode(snippet.len() as f64 / rate),
+                        None,
+                    )}
+                    {field(
+                        &self.l10n,
+                        "tracks-editor-take-notes",
+                        count,
+                        Some(AttrValue::from(hint)),
+                    )}
+                </div>
             </column>
         }
     }

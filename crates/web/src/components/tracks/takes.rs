@@ -253,7 +253,7 @@ impl Tracks {
     }
 
     /// Where a recording's file is, as a path somebody can paste elsewhere.
-    fn take_path(&self, recording: &Recording) -> String {
+    pub(super) fn take_path(&self, recording: &Recording) -> String {
         let transport = self.global.transport();
         let directory = transport.borrow().directory.clone();
 

@@ -3568,6 +3568,28 @@ pub async fn a_takes_menu_opens_the_editor_on_that_take_alone(
         "the pane opened on a take drew none of its notes"
     );
 
+    // **The head answers with the take, because the take is what was asked
+    // about.** It names the recording, and the readouts beside it say where the
+    // take sits and how much is in it - none of which the roll says.
+    driver.wait_count(EDITOR_TAKE_HEAD, 1).await?;
+    driver.wait_count(EDITOR_TRACK_MUTE, 0).await?;
+
+    let file = driver.find_one_by(EDITOR_TAKE_FILE).await?.text().await?;
+    ensure!(!file.is_empty(), "the head named no recording");
+
+    let readouts = driver.find_all_texts(EDITOR_TAKE_READOUT).await?;
+
+    ensure!(
+        readouts.len() == 3,
+        "the head read {readouts:?} rather than a start, a length and a count"
+    );
+
+    ensure!(
+        readouts.get(2).map(String::as_str) == Some(alone.to_string().as_str()),
+        "the head counted {:?} notes where the roll drew {alone}",
+        readouts.get(2)
+    );
+
     driver.snapshot("tracks-note-editor-one-take").await?;
 
     driver.find_one_by(LANE_HEAD).await?.double_click().await?;
@@ -3578,6 +3600,12 @@ pub async fn a_takes_menu_opens_the_editor_on_that_take_alone(
         driver.find_all(By::Css(EDITOR_NOTE)).await?.len() > alone,
         "the lane's own row drew no more notes than the one take did"
     );
+
+    // **And the head follows the scope back.** A pane on the whole track is
+    // somewhere to work on the track, so the head carries the track's own
+    // controls and stops describing a take it is no longer alone on.
+    driver.wait_count(EDITOR_TAKE_HEAD, 0).await?;
+    driver.wait_count(EDITOR_TRACK_MUTE, 1).await?;
 
     Ok(())
 }
@@ -4158,6 +4186,14 @@ const EDITOR_ROLL: &str = "[data-test='note-editor'] [data-test='piano-roll']";
 const EDITOR_NOTE: &str = "[data-test='note-editor'] [data-test='note']";
 const EDITOR_KEY: &str = "[data-test='note-key']";
 const EDITOR_CLOSE: &str = "[data-test='note-editor-close']";
+/// What the pane's head says when the pane is on one take, and the recording
+/// and readouts inside it.
+const EDITOR_TAKE_HEAD: &str = "[data-test='note-editor-take']";
+const EDITOR_TAKE_FILE: &str = "[data-test='note-editor-file']";
+const EDITOR_TAKE_READOUT: &str = "[data-test='note-editor-take-info'] .form-value";
+/// The track's own mute, as the pane's head carries it. The lane head above
+/// carries one too, so this is deliberately scoped to the pane.
+const EDITOR_TRACK_MUTE: &str = "[data-test='note-editor'] [data-test='mute']";
 
 /// The pane's own bar, which answers for the notes the way the transport bar
 /// answers for the takes.

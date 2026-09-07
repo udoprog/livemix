@@ -57,8 +57,16 @@ fn rate(l10n: &L10n, rate: u32) -> String {
 }
 
 fn cell(l10n: &L10n, label: &str, value: String) -> Html {
+    field(l10n, label, value, None)
+}
+
+/// **One labelled readout, as [`Format`] and [`MidiFormat`] draw them.**
+/// Anything else that says what something *is* wears the same face, so a person
+/// meets one shape rather than one per place that had to say it. `title` is for
+/// a value that has more to say than fits beside its label.
+pub(crate) fn field(l10n: &L10n, label: &str, value: String, title: Option<AttrValue>) -> Html {
     html! {
-        <readout class="format-field">
+        <readout class="format-field" {title}>
             <span class="form-hint">{l10n.text(label)}</span>
             <span class="form-value">{value}</span>
         </readout>

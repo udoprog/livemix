@@ -683,6 +683,33 @@ $take-band: $padding-lg;
     text-overflow: ellipsis;
 }
 
+.tracks-editor-head .tracks-controls > block-row {
+    min-width: 6rem;
+}
+
+.tracks-editor-take {
+    min-width: 0;
+
+    .format-field {
+        flex: 0 0 auto;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: $text-gap;
+        min-width: 0;
+        text-align: start;
+    }
+}
+
+.tracks-editor-file {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: $hint-color;
+}
+
 .tracks-editor .tracks-part {
     --velocity-lane: var(--editor-velocity);
 }
