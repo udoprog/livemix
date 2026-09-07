@@ -145,16 +145,15 @@ or live application run still needs explicit authorization.
   previous one. Preserve the existing note-entry behavior while adding audible
   feedback. Test pitch and destination through a real processing cycle, plus
   release and cancellation behavior.
-- [ ] **Show a selection marquee in the piano roll.** _(dispatched: roll-visuals worker)_ User-reported: dragging
-  a selection shows no selection box. Draw a visible rectangle while selecting
-  notes so the drag's extent is clear, and keep it aligned during zoom and pan.
-  Match the Tracks editor's selection styling and verify that the marquee
-  disappears when the gesture completes or is cancelled.
-- [ ] **Soften the MIDI-take background in the piano roll.** _(dispatched: roll-visuals worker)_ User-reported:
-  the background within a MIDI take is too intrusive. Use a less saturated
-  color that keeps the take's extent identifiable without competing with notes,
-  the selection marquee, or the playhead. Check light and dark themes and keep
-  the treatment consistent with the Tracks editor.
+- [ ] **Confirm the softened take ground with the user.** `c1e1dbae` replaced
+  the take's `theme.sink($primary-color, 30%)` with `--take-color`, the primary
+  washed 22% into the surface so it flips with the theme on its own. Measured
+  chroma falls from about 82 to about 24 in both themes while the take stays
+  22-41 units from the pane behind it. **The 22% is the worker's number and the
+  tests pin only "less colour than the notes" and "still told from the desk"**,
+  so a taste change will not fight them. It also applies to audio takes, since
+  one rule serves both kinds and that is what keeps the list and the pane
+  consistent; the item only asked about MIDI.
 - [ ] **Let Quantize choose a time interval or a musical subdivision.**
   Reuse the grid settings interface and terminology for two timing modes:
   **Time** uses a fixed interval in seconds or milliseconds; **Tempo** uses
