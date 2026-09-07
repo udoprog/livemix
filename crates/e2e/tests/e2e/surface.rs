@@ -841,6 +841,87 @@ pub async fn a_knob_is_a_slider_that_is_drawn_round(
     Ok(())
 }
 
+/// **A control is put back to its detent from the keyboard.** A double-click
+/// was the only way back, so a fader or a knob reached by tabbing to it could
+/// be moved and never returned. Delete and Backspace both do it, on both
+/// controls, and each is pressed here on one of them so that neither binding
+/// rests on the other's test.
+///
+/// Every reading is taken from the element rather than from what this test
+/// thinks a trim or a gain rests at: the key is pressed once before anything is
+/// measured, so what a control comes back to is what it said it rests at and
+/// not a number written down here.
+#[tracing::instrument(skip_all)]
+pub async fn a_control_is_put_back_to_its_detent_by_the_keyboard(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const TRIM: &str = ".rotary[data-control$='/trim']";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    driver.wait_count(PORT_GAIN, 1).await?;
+    driver.press_key_on(PORT_GAIN, "Delete").await?;
+
+    let rest = driver
+        .find_one_by(PORT_GAIN)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    driver.press_key_on(PORT_GAIN, "PageDown").await?;
+
+    driver
+        .wait_until("a page key to take the fader off its detent", async || {
+            let now = driver
+                .find_one_by(PORT_GAIN)
+                .await?
+                .attr("aria-valuenow")
+                .await?;
+            Ok(now != rest)
+        })
+        .await?;
+
+    driver.press_key_on(PORT_GAIN, "Delete").await?;
+
+    driver
+        .wait_count(&format!("{PORT_GAIN}[aria-valuenow='{rest}']"), 1)
+        .await?;
+
+    driver.context_press_nth(PORT_MENU, 0).await?;
+    driver.wait_count(TRIM, 1).await?;
+
+    driver.press_key_on(TRIM, "Backspace").await?;
+
+    let detent = driver
+        .find_one_by(TRIM)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
+
+    driver.press_key_on(TRIM, "End").await?;
+
+    driver
+        .wait_until("the end key to take the knob off its detent", async || {
+            let now = driver
+                .find_one_by(TRIM)
+                .await?
+                .attr("aria-valuenow")
+                .await?;
+            Ok(now != detent)
+        })
+        .await?;
+
+    driver.press_key_on(TRIM, "Backspace").await?;
+
+    driver
+        .wait_count(&format!("{TRIM}[aria-valuenow='{detent}']"), 1)
+        .await?;
+
+    Ok(())
+}
+
 /// A right-click inside a menu that is *not* over a control leaves everything
 /// alone: the menu stands and nothing of ours opens in front of it.
 #[tracing::instrument(skip_all)]

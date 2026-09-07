@@ -330,10 +330,10 @@ impl Component for Rotary {
 
         let onkeydown = live.then(|| {
             let notch = Notch::new(props.step);
-            let (min, max) = (props.min, props.max);
+            let (min, max, detent) = (props.min, props.max, props.detent);
 
             link.batch_callback(move |event: KeyboardEvent| {
-                let to = key_to(event.key().as_str(), value, notch, min, max)?;
+                let to = key_to(event.key().as_str(), value, notch, min, max, detent)?;
 
                 event.prevent_default();
 
@@ -480,7 +480,12 @@ fn focus(node: &NodeRef) {
 /// the page keys a whole notch of the wheel's, and Home and End go to the ends:
 /// the vocabulary the fader and the slider already answer to, so a knob is not
 /// a third control to learn.
-fn key_to(key: &str, value: i32, notch: Notch, min: i32, max: i32) -> Option<i32> {
+///
+/// Delete and Backspace go back to the detent, which a double-click was the
+/// only way to reach: a knob a hand never touched could not be put back at all.
+/// They mean *take this away* everywhere else on the desk -- a note, a band --
+/// and what they take away here is the correction that was dialled in.
+fn key_to(key: &str, value: i32, notch: Notch, min: i32, max: i32, detent: i32) -> Option<i32> {
     let step = match key {
         "ArrowUp" | "ArrowRight" => 1,
         "ArrowDown" | "ArrowLeft" => -1,
@@ -488,6 +493,7 @@ fn key_to(key: &str, value: i32, notch: Notch, min: i32, max: i32) -> Option<i32
         "PageDown" => -notch.coarse(),
         "Home" => return Some(min),
         "End" => return Some(max),
+        "Delete" | "Backspace" => return Some(detent.clamp(min, max)),
         _ => return None,
     };
 
@@ -619,17 +625,46 @@ mod tests {
         let notch = Notch::new(10);
 
         for key in ["ArrowUp", "ArrowRight"] {
-            assert_eq!(key_to(key, 0, notch, -100, 100), Some(1), "{key}");
+            assert_eq!(key_to(key, 0, notch, -100, 100, 0), Some(1), "{key}");
         }
 
         for key in ["ArrowDown", "ArrowLeft"] {
-            assert_eq!(key_to(key, 0, notch, -100, 100), Some(-1), "{key}");
+            assert_eq!(key_to(key, 0, notch, -100, 100, 0), Some(-1), "{key}");
         }
 
-        assert_eq!(key_to("PageUp", 0, notch, -100, 100), Some(10));
-        assert_eq!(key_to("PageDown", 0, notch, -100, 100), Some(-10));
-        assert_eq!(key_to("Home", 0, notch, -100, 100), Some(-100));
-        assert_eq!(key_to("End", 0, notch, -100, 100), Some(100));
+        assert_eq!(key_to("PageUp", 0, notch, -100, 100, 0), Some(10));
+        assert_eq!(key_to("PageDown", 0, notch, -100, 100, 0), Some(-10));
+        assert_eq!(key_to("Home", 0, notch, -100, 100, 0), Some(-100));
+        assert_eq!(key_to("End", 0, notch, -100, 100, 0), Some(100));
+    }
+
+    /// **A knob has a key back to its detent.** A double-click was the only way
+    /// back, so a knob reached by the keyboard could not be put back at all;
+    /// Delete and Backspace both do it, which is what they do to everything
+    /// else on the desk that was added to it.
+    ///
+    /// The detent is answered as itself and taken from the props rather than
+    /// worked out, so a gain knob whose rest is unity goes to unity and not to
+    /// silence.
+    #[test]
+    fn a_knob_has_a_key_back_to_its_detent() {
+        let notch = Notch::new(10);
+
+        for key in ["Delete", "Backspace"] {
+            assert_eq!(key_to(key, 55, notch, -100, 100, 0), Some(0), "{key}");
+            assert_eq!(key_to(key, 0, notch, 0, 100, 70), Some(70), "{key}");
+        }
+    }
+
+    /// **A detent outside the travel is still inside it**, a knob being handed
+    /// its range and its rest separately and nothing promising the second is
+    /// within the first.
+    #[test]
+    fn a_key_back_to_the_detent_stays_on_the_travel() {
+        let notch = Notch::new(10);
+
+        assert_eq!(key_to("Delete", 0, notch, -100, 100, 500), Some(100));
+        assert_eq!(key_to("Delete", 0, notch, -100, 100, -500), Some(-100));
     }
 
     /// **A key the knob does not answer is left alone**, which is what lets a
@@ -639,8 +674,8 @@ mod tests {
     fn a_key_a_knob_does_not_turn_on_is_left_where_it_was() {
         let notch = Notch::new(10);
 
-        for key in ["Enter", " ", "Escape", "Tab", "a", "Backspace", "Delete"] {
-            assert_eq!(key_to(key, 0, notch, -100, 100), None, "{key}");
+        for key in ["Enter", " ", "Escape", "Tab", "a"] {
+            assert_eq!(key_to(key, 0, notch, -100, 100, 0), None, "{key}");
         }
     }
 
@@ -650,18 +685,18 @@ mod tests {
     fn a_key_press_stops_at_the_ends_of_the_travel() {
         let notch = Notch::new(10);
 
-        assert_eq!(key_to("ArrowUp", 100, notch, -100, 100), Some(100));
-        assert_eq!(key_to("ArrowDown", -100, notch, -100, 100), Some(-100));
-        assert_eq!(key_to("PageUp", 95, notch, -100, 100), Some(100));
-        assert_eq!(key_to("PageDown", -95, notch, -100, 100), Some(-100));
+        assert_eq!(key_to("ArrowUp", 100, notch, -100, 100, 0), Some(100));
+        assert_eq!(key_to("ArrowDown", -100, notch, -100, 100, 0), Some(-100));
+        assert_eq!(key_to("PageUp", 95, notch, -100, 100, 0), Some(100));
+        assert_eq!(key_to("PageDown", -95, notch, -100, 100, 0), Some(-100));
 
         let wide = Notch::new(i32::MAX);
         assert_eq!(
-            key_to("PageUp", i32::MAX, wide, 0, i32::MAX),
+            key_to("PageUp", i32::MAX, wide, 0, i32::MAX, 0),
             Some(i32::MAX)
         );
         assert_eq!(
-            key_to("PageDown", i32::MIN, wide, i32::MIN, 0),
+            key_to("PageDown", i32::MIN, wide, i32::MIN, 0, 0),
             Some(i32::MIN)
         );
     }

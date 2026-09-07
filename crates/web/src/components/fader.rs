@@ -441,18 +441,14 @@ impl Presses {
             wheel: link.batch_callback(move |e: WheelEvent| Some(Msg::Nudge(notch.steps(&e)?))),
             reset: link.callback(|_: MouseEvent| Msg::Reset),
             key: link.batch_callback(move |e: KeyboardEvent| {
-                let step = match e.key().as_str() {
-                    "ArrowUp" | "ArrowRight" => 1,
-                    "ArrowDown" | "ArrowLeft" => -1,
-                    "PageUp" => notch.coarse(),
-                    "PageDown" => -notch.coarse(),
-                    "Home" => i32::MIN,
-                    "End" => i32::MAX,
-                    _ => return None,
-                };
+                let press = key_to(e.key().as_str(), notch)?;
 
                 e.prevent_default();
-                Some(Msg::Nudge(step))
+
+                Some(match press {
+                    Press::Nudge(steps) => Msg::Nudge(steps),
+                    Press::Reset => Msg::Reset,
+                })
             }),
         }
     }
@@ -792,6 +788,38 @@ fn at_travel(at: f64) -> f64 {
     (TRAVEL_INSET + at * (1.0 - TRAVEL_INSET * 2.0)) * 100.0
 }
 
+/// What a key press asks a fader for. A fader is told how far to move rather
+/// than where to stand, so its ends are a move no travel can absorb; the detent
+/// is the one place it is sent to, and where that is belongs to the props.
+#[derive(Debug, PartialEq, Eq)]
+enum Press {
+    Nudge(i32),
+    Reset,
+}
+
+/// Which of those a key press is, or `None` for a key the fader does not answer
+/// and leaves to whatever is around it. The arrows move a single step, the page
+/// keys a whole notch of the wheel's, and Home and End go to the ends.
+///
+/// Delete and Backspace go back to the detent, which the double-click was the
+/// only way to reach: a fader a hand never touched could not be put back at
+/// all. They mean *take this away* everywhere else on the desk -- a note, a
+/// band -- and what they take away here is the move that was made.
+fn key_to(key: &str, notch: Notch) -> Option<Press> {
+    let steps = match key {
+        "ArrowUp" | "ArrowRight" => 1,
+        "ArrowDown" | "ArrowLeft" => -1,
+        "PageUp" => notch.coarse(),
+        "PageDown" => -notch.coarse(),
+        "Home" => i32::MIN,
+        "End" => i32::MAX,
+        "Delete" | "Backspace" => return Some(Press::Reset),
+        _ => return None,
+    };
+
+    Some(Press::Nudge(steps))
+}
+
 /// Whether a fader in this state answers a message at all. A fader that is out
 /// of play answers nothing that would move it, whichever gesture asked: the
 /// handlers are built once and know none of this, so the refusal is here rather
@@ -813,8 +841,9 @@ fn answers(msg: &Msg, disabled: bool, editing: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawn, MINOR_RANK, Msg, Scale, answers, at_db};
+    use super::{Drawn, MINOR_RANK, Msg, Press, Scale, answers, at_db, key_to};
     use crate::gain;
+    use crate::wheel::Notch;
 
     /// Every gesture that asks the fader to move, whichever hand made it.
     fn gestures() -> [Msg; 6] {
@@ -988,6 +1017,52 @@ mod tests {
 
             assert_eq!(answers(&msg, false, true), wheel);
             assert_eq!(answers(&msg, true, true), wheel);
+        }
+    }
+
+    /// **A fader has a key back to its detent.** A double-click was the only
+    /// way there, so a fader reached by the keyboard could not be put back at
+    /// all; Delete and Backspace both do it, which is what they already do to
+    /// everything else on the desk that was put there.
+    #[test]
+    fn a_fader_has_a_key_back_to_its_detent() {
+        let notch = Notch::new(5);
+
+        for key in ["Delete", "Backspace"] {
+            assert_eq!(key_to(key, notch), Some(Press::Reset), "{key}");
+        }
+    }
+
+    /// **And answers every key it always did.** The ends are asked for as a
+    /// move nothing could absorb rather than as a position, the fader holding
+    /// where it stands rather than being told.
+    #[test]
+    fn a_fader_answers_the_keys_it_always_did() {
+        let notch = Notch::new(5);
+
+        for key in ["ArrowUp", "ArrowRight"] {
+            assert_eq!(key_to(key, notch), Some(Press::Nudge(1)), "{key}");
+        }
+
+        for key in ["ArrowDown", "ArrowLeft"] {
+            assert_eq!(key_to(key, notch), Some(Press::Nudge(-1)), "{key}");
+        }
+
+        assert_eq!(key_to("PageUp", notch), Some(Press::Nudge(5)));
+        assert_eq!(key_to("PageDown", notch), Some(Press::Nudge(-5)));
+        assert_eq!(key_to("Home", notch), Some(Press::Nudge(i32::MIN)));
+        assert_eq!(key_to("End", notch), Some(Press::Nudge(i32::MAX)));
+    }
+
+    /// **A key the fader does not answer is left alone**, which is what lets a
+    /// fader standing in a menu be tabbed past and the menu still be dismissed
+    /// from on top of it.
+    #[test]
+    fn a_key_a_fader_does_not_move_on_is_left_where_it_was() {
+        let notch = Notch::new(5);
+
+        for key in ["Enter", " ", "Escape", "Tab", "a"] {
+            assert_eq!(key_to(key, notch), None, "{key}");
         }
     }
 

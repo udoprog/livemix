@@ -365,6 +365,7 @@ e2e::harness! {
         a_control_can_be_added_to_a_surface_that_already_exists,
         a_control_inside_the_strips_menu_can_still_be_taken,
         a_knob_is_a_slider_that_is_drawn_round,
+        a_control_is_put_back_to_its_detent_by_the_keyboard,
         a_right_click_inside_a_menu_leaves_it_standing,
         a_closed_surface_is_kept_and_reopened_from_the_windows_menu,
         a_knob_is_drawn_to_the_box_it_is_given,
