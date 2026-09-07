@@ -1428,11 +1428,11 @@ mod tests {
                 let mut settled = Vec::new();
 
                 let cycles = |plugin: &mut Voice,
-                                  reference: &mut Voice,
-                                  heard: &mut Vec<f32>,
-                                  settled: &mut Vec<f32>,
-                                  at: &mut usize,
-                                  blocks: usize| {
+                              reference: &mut Voice,
+                              heard: &mut Vec<f32>,
+                              settled: &mut Vec<f32>,
+                              at: &mut usize,
+                              blocks: usize| {
                     for _ in 0..blocks {
                         let source: Vec<_> = (*at..*at + BLOCK)
                             .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
