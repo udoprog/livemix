@@ -2986,6 +2986,338 @@ pub async fn a_plain_drag_in_the_editor_picks_the_notes_it_covers(
     Ok(())
 }
 
+/// The rectangle a sweep draws while it is being made, named apart in each of
+/// the two views: the pane and the lane draw the same take, so a bare selector
+/// would count the mark twice while the pane is open.
+const EDITOR_BAND: &str = "[data-test='note-editor'] [data-test='note-band']";
+const LANE_BAND: &str = ".tracks-lanes [data-test='note-band']";
+
+/// **One note as the browser laid it out**, with the pitch it names and whether
+/// the sweep has picked it. A marquee is only worth drawing if it stands over
+/// what it picks, and that is a claim about boxes rather than about arithmetic.
+struct NoteBox {
+    pitch: u8,
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    picked: bool,
+}
+
+/// Every note the pane is drawing, measured.
+async fn editor_note_boxes(driver: &TestDriver) -> Result<Vec<NoteBox>> {
+    let mut boxes = Vec::new();
+
+    for note in driver.find_all(By::Css(EDITOR_NOTE)).await? {
+        let rect = note.rect().await?;
+        let said = note.attr("data-note").await?;
+
+        let pitch = said
+            .parse::<u8>()
+            .with_context(|| format!("a note names no pitch: {said:?}"))?;
+
+        boxes.push(NoteBox {
+            pitch,
+            left: rect.x,
+            top: rect.y,
+            right: rect.x + rect.width,
+            bottom: rect.y + rect.height,
+            picked: note
+                .attr("class")
+                .await?
+                .split_whitespace()
+                .any(|name| name == "picked"),
+        });
+    }
+
+    Ok(boxes)
+}
+
+/// **The marquee against what it picked**, once the browser has laid both out:
+/// every note it stands over is picked and every note it is nowhere near is not.
+///
+/// A note it merely grazes is left out on purpose. A rectangle sharing an edge
+/// with a note has neither covered it nor missed it, and a test that insisted
+/// either way would be about rounding rather than about the mark.
+async fn marquee_agrees_with_the_picks(driver: &TestDriver, at: &str) -> Result<()> {
+    const GRAZE: f64 = 2.0;
+
+    let band = driver.find_one_by(EDITOR_BAND).await?.rect().await?;
+
+    let (left, top) = (band.x, band.y);
+    let (right, bottom) = (band.x + band.width, band.y + band.height);
+
+    let mut covered = 0usize;
+
+    for note in editor_note_boxes(driver).await? {
+        let across = note.right.min(right) - note.left.max(left);
+        let down = note.bottom.min(bottom) - note.top.max(top);
+
+        if across > GRAZE && down > GRAZE {
+            covered += 1;
+
+            ensure!(
+                note.picked,
+                "{at}: the marquee at {left},{top}..{right},{bottom} stands over \
+                 pitch {} and did not pick it",
+                note.pitch
+            );
+        }
+
+        if across < -GRAZE || down < -GRAZE {
+            ensure!(
+                !note.picked,
+                "{at}: pitch {} is picked and the marquee at \
+                 {left},{top}..{right},{bottom} is nowhere near it",
+                note.pitch
+            );
+        }
+    }
+
+    ensure!(
+        covered > 0,
+        "{at}: the marquee stands over no note at all, so it proves nothing"
+    );
+
+    Ok(())
+}
+
+/// A sweep across the middle of the pane's roll, **left in progress**: the
+/// button stays down, which is the whole of the time a marquee is meant to be
+/// on screen.
+async fn sweep_the_pane(driver: &TestDriver) -> Result<()> {
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+    let over = roll.rect().await?;
+
+    roll.drag_by((over.width / 3.0) as i64, (over.height / 3.0) as i64)
+        .await
+}
+
+/// **A sweep draws the rectangle it is picking by.** Reported as a selection
+/// that showed no selection box: notes went blue when the button came up and
+/// nothing on the way there said what the drag had covered.
+///
+/// The mark is the list's own selection band, so what is left to check is that
+/// it and the pick agree once the browser has laid both out - which is a
+/// question about two sets of boxes and is what no reading of the source
+/// answers. It is asked at the opening zoom and again with the keyboard zoomed
+/// out and panned under the drag, because the mark is placed from the window the
+/// roll is showing and a mark that ignored either would stand a row off.
+#[tracing::instrument(skip_all)]
+pub async fn a_sweep_draws_the_marquee_it_is_picking_by(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    sweep_the_pane(driver).await?;
+    driver.wait_count(EDITOR_BAND, 1).await?;
+    driver.wait_count(LANE_BAND, 1).await?;
+
+    marquee_agrees_with_the_picks(driver, "at the opening zoom").await?;
+    driver.snapshot("piano-roll-marquee").await?;
+
+    driver.drop_held().await?;
+    driver.wait_count(EDITOR_BAND, 0).await?;
+    driver.wait_count(LANE_BAND, 0).await?;
+
+    ensure!(
+        !driver
+            .find_all(By::Css(EDITOR_PICKED_NOTE))
+            .await?
+            .is_empty(),
+        "the sweep let go of its selection along with its marquee"
+    );
+
+    for _ in 0..3 {
+        driver.find_one_by(EDITOR_PITCH_OUT).await?.click().await?;
+    }
+
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+
+    for _ in 0..2 {
+        driver.wheel_alt(&roll, 120.0, true).await?;
+    }
+
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+
+    sweep_the_pane(driver).await?;
+    driver.wait_count(EDITOR_BAND, 1).await?;
+
+    marquee_agrees_with_the_picks(driver, "zoomed out and panned").await?;
+
+    driver.drop_held().await?;
+    driver.wait_count(EDITOR_BAND, 0).await?;
+
+    Ok(())
+}
+
+/// **A cancelled sweep takes its marquee with it.** The button is never let go:
+/// the pointer is cancelled under it, which is what a browser does when the
+/// gesture is taken away mid-drag, and the mouse-up that eventually arrives must
+/// not put the mark back.
+#[tracing::instrument(skip_all)]
+pub async fn a_cancelled_sweep_takes_its_marquee_with_it(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    sweep_the_pane(driver).await?;
+    driver.wait_count(EDITOR_BAND, 1).await?;
+
+    driver
+        .cancel_pointer(&driver.find_one_by(".tracks-lanes").await?)
+        .await?;
+
+    driver.wait_count(EDITOR_BAND, 0).await?;
+    driver.wait_count(LANE_BAND, 0).await?;
+
+    driver.drop_held().await?;
+    driver.wait_count(EDITOR_BAND, 0).await?;
+
+    Ok(())
+}
+
+/// **A sweep that stays inside one row picks the note in that row.**
+///
+/// A sweep is measured where the pointer is, and the reading a lane's top gives
+/// is the pitch drawn there, so a row runs from its own pitch down to the
+/// semitone beneath it and a press halfway down a row reads half a semitone
+/// short of the pitch it is over. Asking for the whole semitones *between* two
+/// such readings covers nothing until the drag has crossed an entire row, which
+/// is a rectangle standing squarely over a note and not picking it. Nothing
+/// about that is visible in a wide sweep, which crosses rows anyway, so this one
+/// begins in a row and stays in it.
+///
+/// The drag is level, so the mark it draws is a line rather than a box, and what
+/// is checked of it is that the line lies in the row it picked and reaches
+/// across the note there. A mark snapped up to the whole row would say more than
+/// the gesture did; the lane's own selection band is the raw sweep too, and
+/// picks every take it touches the same way.
+#[tracing::instrument(skip_all)]
+pub async fn a_sweep_inside_one_row_picks_that_rows_note(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+    let over = roll.rect().await?;
+
+    let notes = editor_note_boxes(driver).await?;
+
+    let note = notes
+        .last()
+        .context("the pane is drawing no note to sweep over")?;
+
+    let from_x = note.left - 8.0 - (over.x + over.width / 2.0);
+    let from_y = (note.top + note.bottom) / 2.0 - (over.y + over.height / 2.0);
+    let across = note.right - note.left + 16.0;
+
+    roll.drag_from_by(from_x as i64, from_y as i64, across as i64, 0)
+        .await?;
+
+    driver.wait_count(EDITOR_BAND, 1).await?;
+
+    let wanted = vec![note.pitch.to_string()];
+
+    driver
+        .wait_until(
+            "the sweep to pick the note whose row it is in",
+            async || {
+                Ok(driver
+                    .find_all_attrs(EDITOR_PICKED_NOTE, "data-note")
+                    .await?
+                    == wanted)
+            },
+        )
+        .await?;
+
+    let mark = driver.find_one_by(EDITOR_BAND).await?.rect().await?;
+
+    ensure!(
+        mark.y >= note.top - 1.0 && mark.y + mark.height <= note.bottom + 1.0,
+        "the mark runs {}..{} where the row it picked is {}..{}",
+        mark.y,
+        mark.y + mark.height,
+        note.top,
+        note.bottom
+    );
+
+    ensure!(
+        mark.x <= note.left + 1.0 && mark.x + mark.width >= note.right - 1.0,
+        "the mark runs {}..{} and does not reach across the note at {}..{}",
+        mark.x,
+        mark.x + mark.width,
+        note.left,
+        note.right
+    );
+
+    driver.drop_held().await?;
+    driver.wait_count(EDITOR_BAND, 0).await?;
+
+    Ok(())
+}
+
+/// How much colour a painted pixel carries, which is what a saturation is once
+/// the theme has decided how light the thing is.
+fn chroma([red, green, blue]: [f64; 3]) -> f64 {
+    red.max(green).max(blue) - red.min(green).min(blue)
+}
+
+/// How far apart two painted colours are, which is what says whether one is told
+/// from the other at all.
+fn apart(one: [f64; 3], other: [f64; 3]) -> f64 {
+    one.iter()
+        .zip(&other)
+        .map(|(one, other)| (one - other).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// **A take's ground carries less colour than the notes on it.** Reported as a
+/// MIDI take whose background was too intrusive, which the pane made worse: a
+/// take there fills its lane, so the field the notes, the marquee and the
+/// playhead are read against is the whole of the drawing rather than a strip.
+///
+/// The ground still has to say where the take is, so it is also measured against
+/// the pane it stands on. Both are read off the browser rather than off the
+/// stylesheet, because every colour here is a `color-mix()` the theme resolves
+/// and neither claim can be made about the source text. Which theme is being
+/// read is `E2E_THEME`'s to say; the two claims are meant to hold in either.
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_ground_carries_less_colour_than_its_notes(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let take = first(driver, EDITOR_TAKE).await?;
+    let note = first(driver, EDITOR_NOTE).await?;
+    let pane = first(driver, ".tracks-editor").await?;
+
+    let ground = driver.painted(&take, "background-color").await?;
+    let drawn = driver.painted(&note, "background-color").await?;
+    let desk = driver.painted(&pane, "background-color").await?;
+
+    ensure!(
+        chroma(ground) < chroma(drawn),
+        "the take's ground {ground:?} carries more colour than the notes \
+         drawn on it at {drawn:?}"
+    );
+
+    ensure!(
+        apart(ground, desk) > 10.0,
+        "the take's ground {ground:?} is not told from the pane it stands \
+         on at {desk:?}, so nothing says how far the take reaches"
+    );
+
+    driver.snapshot("piano-roll-take-ground").await?;
+
+    Ok(())
+}
+
 /// Where each note the pane is drawing starts and how long it is, which is
 /// what names one: a run is told from the notes that were already there by
 /// which pairs are new.

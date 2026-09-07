@@ -618,6 +618,30 @@ impl TestElement {
         Ok(())
     }
 
+    /// The same begun at a point of the element's own choosing rather than at
+    /// its centre, `at_x` and `at_y` being pixels from that centre.
+    ///
+    /// A sweep that has to begin in one row of a roll cannot begin wherever the
+    /// element happens to be halved: which row that is depends on the zoom.
+    pub async fn drag_from_by(&self, at_x: i64, at_y: i64, dx: i64, dy: i64) -> Result<()> {
+        tracing::trace!(at_x, at_y, dx, dy, "Dragging from a point in an element");
+
+        self.inner.scroll_into_view().await?;
+
+        self.inner
+            .handle()
+            .action_chain()
+            .move_to_element_center(&self.inner)
+            .move_by_offset(at_x, at_y)
+            .click_and_hold()
+            .move_by_offset(dx.signum() * 8, dy.signum() * 8)
+            .move_by_offset(dx, dy)
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// The same with `alt` held, which is the modifier that says a gesture is
     /// about the notes rather than about the take they are on.
     pub async fn alt_drag_by(&self, dx: i64, dy: i64) -> Result<()> {
@@ -1057,6 +1081,17 @@ impl TestDriver {
     /// a serialization: negative darkens, positive lightens, zero paints
     /// nothing. `color-mix()` and a legacy `rgba()` are the same measurement.
     pub async fn color_shift(&self, element: &TestElement, property: &str) -> Result<f64> {
+        let [red, green, blue] = self.painted(element, property).await?;
+        Ok((red + green + blue) / 3.0 - 128.0)
+    }
+
+    /// **What a computed colour actually paints**, as red, green and blue.
+    ///
+    /// The browser fills the property over mid grey and the pixel is read back,
+    /// so a `color-mix()`, a legacy `rgba()` and a translucent wash all answer
+    /// as the colour that is seen rather than as whatever the property happens
+    /// to serialize to.
+    pub async fn painted(&self, element: &TestElement, property: &str) -> Result<[f64; 3]> {
         let value = self.inner.execute(
             "const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1; \
              const context = canvas.getContext('2d'); \
@@ -1065,13 +1100,20 @@ impl TestDriver {
              context.fillStyle = getComputedStyle(arguments[0]).getPropertyValue(arguments[1]); \
              context.fillRect(0, 0, 1, 1); \
              const painted = context.getImageData(0, 0, 1, 1).data; \
-             return (painted[0] + painted[1] + painted[2]) / 3 - 128;",
+             return [painted[0], painted[1], painted[2]];",
             vec![element.inner.to_json()?, serde_json::json!(property)],
         ).await?;
-        value
-            .json()
-            .as_f64()
-            .context("what a computed colour paints")
+
+        let read = value.json();
+        let read = read.as_array().context("what a computed colour paints")?;
+
+        let mut rgb = [0.0; 3];
+
+        for (channel, value) in rgb.iter_mut().zip(read) {
+            *channel = value.as_f64().context("a painted channel")?;
+        }
+
+        Ok(rgb)
     }
 
     /// Press the middle button over an element.
