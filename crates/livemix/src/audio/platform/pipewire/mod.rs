@@ -5,8 +5,7 @@ mod device;
 mod feeds;
 mod format;
 mod graph;
-/// The one test that reaches the real transport, which is the one thing no rig
-/// can be taught to do; see the module's own note.
+/// Probes of real daemon scheduling and transport, beyond the cycle rig.
 #[cfg(test)]
 mod probe;
 mod retirement;
@@ -48,6 +47,25 @@ const POLL_SWEEPS: usize = 4;
 /// How often the scheduling diagnostic says where every node stands, once it
 /// has been switched on. See `AudioBackend::run`.
 const SCHEDULE_REPORT: Duration = Duration::from_secs(1);
+
+fn mixer_properties(icon: Option<&str>) -> Properties {
+    let mut properties = Properties::new();
+    properties.insert(prop::NODE_NAME, "livemix");
+    properties.insert(prop::NODE_DESCRIPTION, "Livemix");
+    properties.insert(prop::MEDIA_CLASS, "Audio/Duplex");
+    properties.insert(prop::MEDIA_TYPE, "Audio");
+    properties.insert(prop::MEDIA_CATEGORY, "Duplex");
+    properties.insert(prop::MEDIA_ROLE, "DSP");
+    properties.insert(prop::NODE_ASYNC, "true");
+    // Internal MIDI and playback need a graph clock without native links.
+    // Keep it after disconnect too: releases, tails and meters still advance.
+    // PipeWire supplies the driver; this node does not drive its own clock.
+    properties.insert("node.always-process", "true");
+    if let Some(icon) = icon {
+        properties.insert(prop::DEVICE_ICON_NAME, icon);
+    }
+    properties
+}
 
 /// The mixer as a PipeWire client node.
 pub struct AudioBackend<'a> {
@@ -290,19 +308,7 @@ impl<'a> AudioBackend<'a> {
 
             match ev {
                 StreamEvent::Started => {
-                    let mut properties = Properties::new();
-
-                    properties.insert(prop::NODE_NAME, "livemix");
-                    properties.insert(prop::NODE_DESCRIPTION, "Livemix");
-                    properties.insert(prop::MEDIA_CLASS, "Audio/Duplex");
-                    properties.insert(prop::MEDIA_TYPE, "Audio");
-                    properties.insert(prop::MEDIA_CATEGORY, "Duplex");
-                    properties.insert(prop::MEDIA_ROLE, "DSP");
-                    properties.insert(prop::NODE_ASYNC, "true");
-                    if let Some(icon) = &self.bridge.icon {
-                        properties.insert(prop::DEVICE_ICON_NAME, icon);
-                    }
-
+                    let properties = mixer_properties(self.bridge.icon.as_deref());
                     self.stream.create_object("client-node", &properties)?;
                 }
                 StreamEvent::ObjectCreated(kind) => match kind {

@@ -1,4 +1,4 @@
-//! The one test that drives a MIDI message through the **real** transport.
+//! MIDI probes through the **real** daemon and transport.
 //!
 //! # Why this exists at all
 //!
@@ -28,6 +28,9 @@
 //! ```text
 //! cargo test -p livemix -- --ignored a_message_sent_to_midi_through_reaches_the_ear
 //! ```
+//!
+//! The virtual-instrument probe only needs PipeWire, with no ALSA sequencer or
+//! native links: `--ignored a_virtual_instrument_moves_the_input_meter_without_native_links`.
 //!
 //! When it fails, the question is always *which half*, and the two are told
 //! apart from outside this file:
@@ -68,6 +71,96 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// How often to re-send while waiting.
 const RESEND: Duration = Duration::from_millis(250);
+
+#[test]
+fn the_mixer_requests_a_driver_even_without_native_links() {
+    for icon in [None, Some("livemix")] {
+        let properties = super::mixer_properties(icon);
+        assert_eq!(properties.get("node.always-process"), Some("true"));
+        assert_eq!(properties.get("node.driver"), None);
+        assert_eq!(properties.get("device.icon-name"), icon);
+    }
+}
+
+/// No native link, audio endpoint or sequencer supplies a clock here. This
+/// probes daemon scheduling as well as the actual injection and meter path.
+#[test]
+#[ignore = "needs a running PipeWire daemon; no audio hardware or ALSA sequencer required"]
+fn a_virtual_instrument_moves_the_input_meter_without_native_links() -> Result<()> {
+    let shared = crate::shared::Shared::from_config(&crate::config::Config::new())?;
+    let state = shared.shared();
+    let port = state.add_port(api::Direction::Input, api::Kind::None, true);
+    let meter = state.ports().lock()[&port].meter.clone();
+    state.set_virtual_instrument(true);
+    state.add_graph_link(port, 0, crate::shared::virtual_instrument::rule());
+
+    let notify = Arc::new(Wake::new()?);
+    let shutdown = Arc::new(Wake::new()?);
+    let client = shared.wake_client(notify.clone());
+    let audio = thread::Builder::new()
+        .name("livemix-internal-midi-probe".to_owned())
+        .spawn({
+            let shutdown = shutdown.clone();
+            move || -> Result<()> {
+                let mut backend = super::AudioBackend::new(
+                    &shutdown,
+                    &notify,
+                    &client,
+                    Arc::new(crate::network::Engine::default()),
+                    None,
+                )?;
+                backend.run()
+            }
+        })?;
+
+    // One strike, not a resend loop: queue creation must wake reconciliation,
+    // and the daemon must supply cycles without a physical connection.
+    state.virtual_note(60, 96);
+    let heard = wait_until(|| meter.load().midi > 0.0);
+    let played = meter.load().message.read();
+    state.virtual_note(60, 0);
+    let released = wait_until(|| {
+        matches!(
+            meter.load().message.read(),
+            api::MidiMessage::Voice { held: false, .. }
+        )
+    });
+    state.set_virtual_instrument(false);
+    let decayed = wait_until(|| meter.load().midi < 0.001);
+
+    shutdown.signal()?;
+    audio.join().expect("audio thread panicked")?;
+
+    assert!(
+        heard,
+        "the internal strike never reached the production input meter"
+    );
+    assert!(matches!(
+        played,
+        api::MidiMessage::Voice {
+            value: 96,
+            held: true,
+            ..
+        }
+    ));
+    assert!(released, "the same unlinked path must deliver the note-off");
+    assert!(
+        decayed,
+        "disabling the source must not suspend its meter's clock"
+    );
+    Ok(())
+}
+
+fn wait_until(mut ready: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if ready() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
 
 /// **A MIDI message sent into the sequencer reaches the desk's ear.**
 #[test]
