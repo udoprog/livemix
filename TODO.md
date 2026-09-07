@@ -84,6 +84,14 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   up again, and it made clearing the pair on re-entry unnecessary, but it is
   an unconditional per-channel, per-sample cost in the harmonic modes that did
   not pay it before.
+- [ ] **Cover a swap redirected to a third mode.** `follow_config` in `pitch.rs`
+  and `voice.rs` was rewritten on 2026-09-07 to redirect an in-flight swap, and
+  the tests cover falling toward a mode and being sent back to what is still
+  playing. Nothing covers being redirected mid-fall to a *third* mode of the
+  same family - `TWELVE_TET` falling toward `FREQUENCY`, then asked for
+  `HERTZ`. The 2026-09-07 batch review traced it safe by hand, since the engine
+  is the same and only the ratio formula differs, but it is untested and hand
+  tracing is what measurement has overturned four times here.
 - [ ] **Audit every interactive element for `aria-disabled`.** A browser test
   reads a non-form element's disabled state only from `aria-disabled` - a
   greying CSS class is invisible to it - so an interactive element that carries
