@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use api::{MAX_CHANNELS, MidiControlKind, MidiMessage, PluginKind, Value};
+use api::{BEND_CENTRE, MAX_CHANNELS, MidiControlKind, MidiMessage, PluginKind, Value};
 use dsp::descriptor::generator as wave;
 use dsp::descriptor::synth as param;
 
@@ -14,6 +14,17 @@ use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting, setting_
 /// either, which is to release everything.
 const ALL_SOUND_OFF: u8 = 120;
 const ALL_NOTES_OFF: u8 = 123;
+
+/// The controller that goes on holding a note after the key is up, and the
+/// value from which it counts as down. Half travel is where MIDI puts that line
+/// for a pedal that reports a sweep rather than a switch, and a switch reports
+/// the two ends of the same sweep.
+const SUSTAIN_PEDAL: u8 = 64;
+const PEDAL_DOWN: i32 = 64;
+
+/// How many semitones an octave is, which is what turns a bend read in
+/// semitones into the ratio a pitch is multiplied by.
+const SEMITONES_PER_OCTAVE: f32 = 12.0;
 
 /// The velocity a note struck at the top of the scale plays at, which is what
 /// divides a seven-bit velocity into a gain.
@@ -64,6 +75,15 @@ struct Config {
     /// [`Ctx::rate`] on every reconfigure, so a rate change moves it.
     nyquist: f32,
     level: f32,
+    /// How far the wheel reaches at full travel, in semitones. A bend arrives
+    /// as a fraction of full travel and says nothing about how far that is, so
+    /// this is the half of the answer the wire does not carry.
+    bend_range: f32,
+    /// How much of the way from the velocity a note was struck at to full scale
+    /// pressure carries it.
+    pressure: f32,
+    /// The one channel this listens on, or `None` where it takes every one.
+    channel: Option<u8>,
 }
 
 impl Default for Config {
@@ -81,6 +101,9 @@ impl Default for Config {
             glide: 1.0,
             nyquist: f32::INFINITY,
             level: 0.0,
+            bend_range: 0.0,
+            pressure: 0.0,
+            channel: None,
         }
     }
 }
@@ -231,7 +254,15 @@ struct Voice {
     /// Whether the key is still down. A voice past its attack and released is
     /// finishing, and cannot be found by a note-off a second time.
     held: bool,
+    /// Whether the pedal is the only thing holding this voice, the key having
+    /// been let go of underneath it. Kept apart from `held` because the two are
+    /// let go of by different things and a voice under the pedal is one no
+    /// note-off can find again.
+    sustained: bool,
     velocity: f32,
+    /// How hard this voice is being leant on, from nothing to full scale. Poly
+    /// aftertouch sets it for one note and channel pressure for all of them.
+    pressure: f32,
     /// Where the pitch is now and where it is going, in hertz. They differ only
     /// while a glide is in flight.
     hz: f32,
@@ -249,7 +280,9 @@ impl Default for Voice {
             stage: Stage::Idle,
             note: 0,
             held: false,
+            sustained: false,
             velocity: 0.0,
+            pressure: 0.0,
             hz: 0.0,
             target: 0.0,
             phase: 0.0,
@@ -306,6 +339,7 @@ impl Voice {
                     self.stage = Stage::Idle;
                     self.envelope = 0.0;
                     self.held = false;
+                    self.sustained = false;
                     return 0.0;
                 }
             }
@@ -326,20 +360,69 @@ impl Voice {
         self.stage = Stage::Attack;
         self.note = note;
         self.held = true;
+        self.sustained = false;
         self.velocity = velocity;
+        // A struck key is not being leant on yet, whatever the last note on this
+        // voice had leant into it.
+        self.pressure = 0.0;
         self.target = target;
         self.hz = from.unwrap_or(target);
         self.age = age;
     }
 
-    /// Let go of this voice, if it is one somebody is still holding.
+    /// How loud this voice stands: the velocity it was struck at, and as much of
+    /// the way from there to full scale as pressure has been leant into it.
+    ///
+    /// **Pressure only ever adds.** A depth wound up on a keyboard that sends no
+    /// aftertouch must still sound - reading pressure as the whole of the
+    /// loudness would leave such a keyboard silent, and silence is the one
+    /// answer a player cannot tell a broken synthesizer from.
+    #[inline]
+    fn amplitude(&self, config: &Config) -> f32 {
+        self.velocity + config.pressure * self.pressure * (1.0 - self.velocity)
+    }
+
+    /// Let go of this voice, whatever was holding it. This is what a panic asks
+    /// for, so it reaches a voice the pedal is holding as well as one a key is.
     #[inline]
     fn release(&mut self) {
+        if !self.held && !self.sustained {
+            return;
+        }
+
+        self.held = false;
+        self.sustained = false;
+        self.stage = Stage::Release;
+    }
+
+    /// Let go of the *key*. The voice goes on sounding while the pedal is down,
+    /// which is the whole of what the pedal is for, and is released the moment
+    /// it lifts.
+    #[inline]
+    fn let_go(&mut self, pedal: bool) {
         if !self.held {
             return;
         }
 
         self.held = false;
+
+        if pedal {
+            self.sustained = true;
+        } else {
+            self.stage = Stage::Release;
+        }
+    }
+
+    /// The pedal lifting, which releases whatever it was the last thing holding.
+    /// A key still down is untouched: a player holding a chord through a pedal
+    /// change has not let go of it.
+    #[inline]
+    fn lift(&mut self) {
+        if !self.sustained {
+            return;
+        }
+
+        self.sustained = false;
         self.stage = Stage::Release;
     }
 }
@@ -357,6 +440,15 @@ pub(super) struct Synth {
     /// How many strikes this synthesizer has seen, which is what orders the pool
     /// when a chord asks for more of it than there is.
     struck: u64,
+    /// Where the bend wheel stands, as it arrived. Kept as it arrived because
+    /// what it amounts to depends on the range, and the range can be moved while
+    /// the wheel is off centre.
+    wheel: i32,
+    /// That same position as the ratio every voice's pitch is multiplied by,
+    /// worked out once per movement rather than once per voice per sample.
+    bend: f32,
+    /// Whether the sustain pedal is down.
+    pedal: bool,
 }
 
 impl Default for Synth {
@@ -369,6 +461,9 @@ impl Default for Synth {
             wet: Vec::with_capacity(crate::MAX_BLOCK_FRAMES),
             last_hz: None,
             struck: 0,
+            wheel: BEND_CENTRE,
+            bend: 1.0,
+            pedal: false,
         }
     }
 }
@@ -439,26 +534,76 @@ impl Synth {
         self.last_hz = Some(target);
     }
 
-    /// Take a note-off. Every voice on that note is released, since a key
-    /// struck twice without an intervening release leaves more than one.
+    /// Take a note-off. Every voice on that note is let go of, since a key
+    /// struck twice without an intervening release leaves more than one; where
+    /// the pedal is down, letting go of the key is not yet letting go of the
+    /// note.
     fn note_off(&mut self, note: u8) {
+        let pedal = self.pedal;
+
         for voice in self.pool() {
-            if voice.note == note && voice.held {
-                voice.release();
+            if voice.note == note {
+                voice.let_go(pedal);
             }
         }
     }
 
     /// Let go of everything, which is what a panic controller asks for.
+    ///
+    /// **The pedal comes up with it.** A synthesizer left holding a pedal
+    /// nobody's foot is on would take the next chord and never give it back,
+    /// and a panic that leaves the instrument in a state only a second pedal
+    /// message can clear is not the answer the button promises.
     fn release_all(&mut self) {
+        self.pedal = false;
+
         for voice in self.pool() {
             voice.release();
         }
     }
 
-    /// Take one message. Anything that is not a note or a panic is carried on
-    /// down the chain untouched and read by nothing here; see the report on
-    /// pitch bend in `TODO.md`.
+    /// Where the bend wheel now stands. The ratio is worked out here rather than
+    /// per voice, because every voice is bent by the same amount.
+    ///
+    /// Full travel down is exactly the range and full travel up is one part in
+    /// 8192 short of it, which is what a fourteen-bit wheel centred at 8192 can
+    /// say. Nobody hears the difference and pretending otherwise would mean
+    /// scaling the two halves apart.
+    fn bent(&mut self) {
+        let travel = (self.wheel - BEND_CENTRE) as f32 / BEND_CENTRE as f32;
+        let semitones = travel.clamp(-1.0, 1.0) * self.config.bend_range;
+        self.bend = (semitones / SEMITONES_PER_OCTAVE).exp2();
+    }
+
+    /// Lean on one note, or on everything sounding. Poly aftertouch names a note
+    /// and channel pressure names none, which is the only difference between the
+    /// two here.
+    fn press(&mut self, note: Option<u8>, value: i32) {
+        let pressure = value.clamp(0, 127) as f32 / MAX_VELOCITY;
+
+        for voice in self.pool() {
+            if note.is_none_or(|note| voice.note == note) {
+                voice.pressure = pressure;
+            }
+        }
+    }
+
+    /// The pedal going down or coming up. Coming up releases every voice it was
+    /// the last thing holding, all at once, which is what lifting a foot does.
+    fn hold(&mut self, down: bool) {
+        self.pedal = down;
+
+        if down {
+            return;
+        }
+
+        for voice in self.pool() {
+            voice.lift();
+        }
+    }
+
+    /// Take one message. Anything not named here is carried on down the chain
+    /// untouched and read by nothing.
     fn observe(&mut self, data: &[u8]) {
         let MidiMessage::Voice {
             control,
@@ -469,11 +614,33 @@ impl Synth {
             return;
         };
 
+        // **A message on somebody else's channel is not this synthesizer's.**
+        // Omni is what a keyboard plugged straight in wants and stays the
+        // default; a channel picked here is what lets two synthesizers on one
+        // port be played apart. The filter sits above everything below it, so a
+        // panic on another channel is another instrument's panic too.
+        if self
+            .config
+            .channel
+            .is_some_and(|channel| channel != control.channel)
+        {
+            return;
+        }
+
         match control.kind {
             MidiControlKind::Note if held => {
                 self.note_on(control.number, value.clamp(0, 127) as u8)
             }
             MidiControlKind::Note => self.note_off(control.number),
+            MidiControlKind::Aftertouch => self.press(Some(control.number), value),
+            MidiControlKind::Pressure => self.press(None, value),
+            MidiControlKind::Bend => {
+                self.wheel = value;
+                self.bent();
+            }
+            MidiControlKind::Controller if control.number == SUSTAIN_PEDAL => {
+                self.hold(value >= PEDAL_DOWN)
+            }
             MidiControlKind::Controller
                 if matches!(control.number, ALL_SOUND_OFF | ALL_NOTES_OFF) =>
             {
@@ -483,9 +650,10 @@ impl Synth {
         }
     }
 
-    /// One sample of one voice's oscillator, advancing its phase.
+    /// One sample of one voice's oscillator, advancing its phase. `bend` is the
+    /// wheel, which multiplies the pitch without moving where a glide is going.
     #[inline]
-    fn oscillator(&mut self, at: usize, rate: f32) -> f32 {
+    fn oscillator(&mut self, at: usize, rate: f32, bend: f32) -> f32 {
         let waveform = self.config.waveform;
 
         if !wave::is_tonal(waveform) {
@@ -499,7 +667,11 @@ impl Synth {
             return 0.0;
         };
 
-        let increment = if rate > 0.0 { voice.hz / rate } else { 0.0 };
+        let increment = if rate > 0.0 {
+            voice.hz * bend / rate
+        } else {
+            0.0
+        };
         let phase = voice.phase;
 
         let out = match waveform {
@@ -548,6 +720,7 @@ impl Synth {
             .map_or(0, |at| at + 1);
         let glide = self.config.glide;
         let config = self.config;
+        let bend = self.bend;
 
         for frame in at..at.saturating_add(frames) {
             let mut sum = 0.0;
@@ -564,21 +737,27 @@ impl Synth {
 
                     voice.hz += (voice.target - voice.hz) * glide;
 
-                    let gain = voice.envelope(&config) * voice.velocity;
+                    let gain = voice.envelope(&config) * voice.amplitude(&config);
 
                     // **A rate the pitch has gone out of reach of mutes the
                     // voice where it stands.** The envelope is advanced either
                     // way, so a key let go of while muted still finishes its
                     // release and gives its voice back, and a rate that goes up
-                    // again finds the note still there.
-                    if config.carries(voice.hz) { gain } else { 0.0 }
+                    // again finds the note still there. The wheel is part of
+                    // the pitch this asks about: a note bent over the rate is
+                    // as far out of reach as one played there.
+                    if config.carries(voice.hz * bend) {
+                        gain
+                    } else {
+                        0.0
+                    }
                 };
 
                 if gain <= 0.0 {
                     continue;
                 }
 
-                sum += self.oscillator(index, rate) * gain;
+                sum += self.oscillator(index, rate, bend) * gain;
             }
 
             // **One filter over the sum and not one per voice.** The cutoff is
@@ -637,7 +816,16 @@ impl Plugin for Synth {
             // deserves.
             nyquist: rate * 0.5,
             level: dsp::from_db(get(param::LEVEL)),
+            bend_range: get_i64(param::BEND_RANGE).max(0) as f32,
+            pressure: (get(param::PRESSURE) * 0.01).clamp(0.0, 1.0),
+            channel: param::channel(get_i64(param::CHANNEL)),
         };
+
+        // **The wheel is where the hand left it, and the range says what that
+        // means.** Widening the range under a held bend has to move the pitch
+        // there and then; leaving it until the next message would hold a note
+        // at an interval no setting names.
+        self.bent();
 
         // A reduced pool stops accepting strikes there, but still owes the
         // sounding voices their releases. Rendering and tail accounting walk
@@ -742,6 +930,9 @@ impl Plugin for Synth {
         self.filter.reset();
         self.last_hz = None;
         self.struck = 0;
+        self.wheel = BEND_CENTRE;
+        self.bend = 1.0;
+        self.pedal = false;
     }
 }
 
@@ -1497,5 +1688,402 @@ mod tests {
         }
 
         assert_eq!(sounding(&synth), 0);
+    }
+
+    /// A bend wheel at `position`, as the two seven-bit halves the wire carries
+    /// it in. Full down is 0, centred is 8192 and full up is 16383.
+    fn wheel(position: i32) -> [u8; 3] {
+        [
+            0xe0,
+            (position & 0x7f) as u8,
+            ((position >> 7) & 0x7f) as u8,
+        ]
+    }
+
+    /// How many times a run of samples crosses zero going up, which is how many
+    /// cycles of it there are and so what pitch it came out at. Crossings that
+    /// fall on a block boundary are missed, equally in every run, which is what
+    /// makes this a fair comparison rather than a measurement.
+    fn cycles(synth: &mut Synth, ctx: &Ctx, blocks: usize) -> usize {
+        (0..blocks)
+            .map(|_| {
+                samples(synth, ctx, &[])
+                    .windows(2)
+                    .filter(|pair| pair[0] <= 0.0 && pair[1] > 0.0)
+                    .count()
+            })
+            .sum()
+    }
+
+    /// A synthesizer sounding one steady note, which is what a pitch can be
+    /// measured off: no attack or decay to walk through and a sustain that
+    /// holds the level where the strike put it.
+    fn steady(overrides: &[(usize, f32)]) -> (Synth, Ctx) {
+        let mut settings = vec![
+            (param::WAVEFORM, wave::SINE as f32),
+            (param::ATTACK, 0.0),
+            (param::DECAY, 0.0),
+            (param::SUSTAIN, 100.0),
+            (param::LEVEL, 0.0),
+        ];
+
+        settings.extend_from_slice(overrides);
+        synth(&settings)
+    }
+
+    /// **The wheel bends by the range it was given and by nothing else.** A
+    /// bend arrives as a fraction of full travel and never says how far that
+    /// is, so what a player hears is the range setting and not the message.
+    /// Asserted where it can be heard: A440 held, the wheel put to the top, and
+    /// the note that comes out counted.
+    #[test]
+    fn the_wheel_bends_a_held_note_by_the_range_it_was_given() {
+        let plain = {
+            let (mut synth, ctx) = steady(&[]);
+            block(&mut synth, &ctx, &[(0, &[0x90, 69, 100])]);
+            cycles(&mut synth, &ctx, 16)
+        };
+
+        let bent = {
+            let (mut synth, ctx) = steady(&[]);
+            block(&mut synth, &ctx, &[(0, &[0x90, 69, 100])]);
+            block(&mut synth, &ctx, &[(0, &wheel(16383))]);
+            cycles(&mut synth, &ctx, 16)
+        };
+
+        let whole_tone = (2.0f32 / 12.0).exp2();
+        let moved = bent as f32 / plain as f32;
+
+        assert!(
+            (moved - whole_tone).abs() < 0.05,
+            "the default two-semitone range moved a held note by {moved}, not \
+             {whole_tone}: {plain} cycles became {bent}"
+        );
+    }
+
+    /// **The wheel travels the same distance either way, and its two ends are
+    /// the range.** Down is exactly the range; up is one part in 8192 short of
+    /// it, which is all a fourteen-bit wheel centred at 8192 can say.
+    #[test]
+    fn the_two_ends_of_the_wheel_are_the_range_either_way() {
+        let range = 7.0;
+        let (mut synth, ctx) = steady(&[(param::BEND_RANGE, range)]);
+
+        for (position, semitones) in [(16383, range), (8192, 0.0), (0, -range)] {
+            block(&mut synth, &ctx, &[(0, &wheel(position))]);
+
+            let want = (semitones / 12.0).exp2();
+
+            assert!(
+                (synth.bend - want).abs() < 1e-3,
+                "the wheel at {position} bent by {} rather than {want}",
+                synth.bend
+            );
+        }
+    }
+
+    /// **A range of nothing is a wheel that does nothing.** Somebody who does
+    /// not want the wheel has to be able to say so, and the setting that says it
+    /// is the one end of the range rather than a switch beside it.
+    #[test]
+    fn a_range_of_nothing_leaves_the_wheel_doing_nothing() {
+        let (mut synth, ctx) = steady(&[(param::BEND_RANGE, 0.0)]);
+
+        for position in [0, 4096, 16383] {
+            block(&mut synth, &ctx, &[(0, &wheel(position))]);
+
+            assert_eq!(synth.bend, 1.0, "the wheel at {position} bent a note");
+        }
+    }
+
+    /// **Widening the range moves a bend already being held.** The wheel is
+    /// where the hand left it, and a range that only took effect on the next
+    /// message would hold the note at an interval no setting names.
+    #[test]
+    fn the_range_moves_a_bend_the_wheel_is_already_holding() {
+        let (mut synth, ctx) = steady(&[(param::BEND_RANGE, 2.0)]);
+
+        block(&mut synth, &ctx, &[(0, &wheel(16383))]);
+
+        let narrow = synth.bend;
+
+        synth.reconfigure(&settings(&[(param::BEND_RANGE, 12.0)]), &ctx);
+
+        assert!(
+            synth.bend > narrow * 1.4,
+            "a range widened from 2 to 12 semitones left the held bend at \
+             {narrow}, which is where the narrow range put it"
+        );
+    }
+
+    /// **The pedal holds a note the key has let go of, and lifting it lets go.**
+    /// That is the whole of what a sustain pedal is, and a synthesizer that
+    /// released on the note-off regardless is one no pedal can be played
+    /// through.
+    #[test]
+    fn the_pedal_holds_what_a_key_let_go_of_until_it_lifts() {
+        let (mut synth, ctx) = synth(&[(param::RELEASE, 1.0)]);
+
+        block(&mut synth, &ctx, &[(0, &[0xb0, 64, 127])]);
+        block(&mut synth, &ctx, &[(0, &[0x90, 60, 100])]);
+        block(&mut synth, &ctx, &[(0, &[0x80, 60, 0])]);
+
+        assert_eq!(
+            sounding(&synth),
+            1,
+            "the pedal was down and the note was let go of anyway"
+        );
+
+        block(&mut synth, &ctx, &[(0, &[0xb0, 64, 0])]);
+
+        assert_eq!(sounding(&synth), 0, "lifting the pedal held the note on");
+    }
+
+    /// **A key still down is not let go of by the pedal lifting.** A player
+    /// holding a chord through a pedal change has not taken their hands off it.
+    #[test]
+    fn a_key_still_down_survives_the_pedal_lifting() {
+        let (mut synth, ctx) = synth(&[(param::RELEASE, 1.0)]);
+
+        block(&mut synth, &ctx, &[(0, &[0x90, 60, 100])]);
+        block(&mut synth, &ctx, &[(0, &[0xb0, 64, 127])]);
+        block(&mut synth, &ctx, &[(0, &[0xb0, 64, 0])]);
+
+        assert_eq!(sounding(&synth), 1, "a key still down was released");
+
+        block(&mut synth, &ctx, &[(0, &[0x80, 60, 0])]);
+
+        assert_eq!(sounding(&synth), 0);
+    }
+
+    /// **A panic lifts the pedal with everything else.** A synthesizer left
+    /// holding a pedal nobody's foot is on would take the next chord and never
+    /// give it back, which is not what the button promises.
+    #[test]
+    fn a_panic_lifts_the_pedal_with_everything_else() {
+        let (mut synth, ctx) = synth(&[(param::RELEASE, 1.0)]);
+
+        block(&mut synth, &ctx, &[(0, &[0xb0, 64, 127])]);
+        block(&mut synth, &ctx, &[(0, &[0x90, 60, 100])]);
+        block(&mut synth, &ctx, &[(0, &[0xb0, 123, 0])]);
+
+        assert_eq!(sounding(&synth), 0, "the panic left a note sounding");
+
+        block(&mut synth, &ctx, &[(0, &[0x90, 62, 100])]);
+        block(&mut synth, &ctx, &[(0, &[0x80, 62, 0])]);
+
+        assert_eq!(
+            sounding(&synth),
+            0,
+            "the pedal survived the panic and held the next note"
+        );
+    }
+
+    /// **Pressure only ever adds.** A depth wound up on a keyboard that sends no
+    /// aftertouch still sounds at the velocity the note was struck at; leaning
+    /// on the key takes it the rest of the way to full scale.
+    #[test]
+    fn pressure_adds_to_what_a_note_was_struck_at_and_never_takes_away() {
+        let struck = {
+            let (mut synth, ctx) = steady(&[(param::PRESSURE, 100.0)]);
+            block(&mut synth, &ctx, &[(0, &[0x90, 60, 64])]);
+            block(&mut synth, &ctx, &[])
+        };
+
+        let plain = {
+            let (mut synth, ctx) = steady(&[(param::PRESSURE, 0.0)]);
+            block(&mut synth, &ctx, &[(0, &[0x90, 60, 64])]);
+            block(&mut synth, &ctx, &[])
+        };
+
+        assert!(
+            (struck - plain).abs() < 1e-4,
+            "a keyboard sending no pressure sounded at {struck} with the depth \
+             up and {plain} with it down"
+        );
+
+        let leant = {
+            let (mut synth, ctx) = steady(&[(param::PRESSURE, 100.0)]);
+            block(&mut synth, &ctx, &[(0, &[0x90, 60, 64])]);
+            block(&mut synth, &ctx, &[(0, &[0xd0, 127])]);
+            block(&mut synth, &ctx, &[])
+        };
+
+        assert!(
+            leant > struck * 1.3,
+            "leaning on the key took the note from {struck} to {leant}"
+        );
+
+        let ignored = {
+            let (mut synth, ctx) = steady(&[(param::PRESSURE, 0.0)]);
+            block(&mut synth, &ctx, &[(0, &[0x90, 60, 64])]);
+            block(&mut synth, &ctx, &[(0, &[0xd0, 127])]);
+            block(&mut synth, &ctx, &[])
+        };
+
+        assert!(
+            (ignored - plain).abs() < 1e-4,
+            "a depth of nothing let pressure move the note from {plain} to \
+             {ignored}"
+        );
+    }
+
+    /// **Aftertouch names a note and channel pressure names none**, which is the
+    /// only difference between the two. A keyboard that sends the per-note kind
+    /// on a chord is asking for one voice of it to move.
+    #[test]
+    fn aftertouch_leans_on_one_note_and_channel_pressure_on_all_of_them() {
+        let (mut synth, ctx) = steady(&[(param::PRESSURE, 100.0)]);
+
+        block(
+            &mut synth,
+            &ctx,
+            &[(0, &[0x90, 60, 64]), (0, &[0x90, 67, 64])],
+        );
+        block(&mut synth, &ctx, &[(0, &[0xa0, 60, 127])]);
+
+        let pressure = |synth: &Synth, note: u8| {
+            synth
+                .voices
+                .iter()
+                .find(|voice| voice.note == note)
+                .map(|voice| voice.pressure)
+                .expect("a voice on that note")
+        };
+
+        assert_eq!(pressure(&synth, 60), 1.0);
+        assert_eq!(pressure(&synth, 67), 0.0, "aftertouch reached both notes");
+
+        block(&mut synth, &ctx, &[(0, &[0xd0, 127])]);
+
+        assert_eq!(pressure(&synth, 67), 1.0, "channel pressure reached one");
+    }
+
+    /// **A note struck is not yet being leant on.** A voice carries the pressure
+    /// of the note before it until this is cleared, and a stolen voice would
+    /// come back loud for a key nobody has touched.
+    #[test]
+    fn a_struck_note_starts_at_no_pressure_whatever_the_voice_last_held() {
+        let (mut synth, ctx) = steady(&[(param::PRESSURE, 100.0), (param::VOICES, 1.0)]);
+
+        block(&mut synth, &ctx, &[(0, &[0x90, 60, 64])]);
+        block(&mut synth, &ctx, &[(0, &[0xd0, 127])]);
+        block(&mut synth, &ctx, &[(0, &[0x90, 67, 64])]);
+
+        let pressure = synth.voices[0].pressure;
+
+        assert_eq!(
+            pressure, 0.0,
+            "a struck note arrived leant on at {pressure}"
+        );
+    }
+
+    /// **A synthesizer told to listen on one channel hears nothing from the
+    /// others**, which is what lets two of them share a port and be played
+    /// apart. Omni is the default and is what a keyboard plugged straight in
+    /// wants.
+    #[test]
+    fn a_synthesizer_on_one_channel_hears_nothing_from_another() {
+        let (mut synth, ctx) = synth(&[(param::CHANNEL, 2.0), (param::RELEASE, 1.0)]);
+
+        block(&mut synth, &ctx, &[(0, &[0x90, 60, 100])]);
+
+        assert_eq!(sounding(&synth), 0, "a note on channel 1 was played");
+
+        block(&mut synth, &ctx, &[(0, &[0x91, 60, 100])]);
+
+        assert_eq!(sounding(&synth), 1, "a note on channel 2 was not played");
+
+        block(&mut synth, &ctx, &[(0, &[0x90, 60, 0])]);
+
+        assert_eq!(
+            sounding(&synth),
+            1,
+            "a note-off from another channel let go of it"
+        );
+
+        block(&mut synth, &ctx, &[(0, &[0x91, 60, 0])]);
+
+        assert_eq!(sounding(&synth), 0);
+    }
+
+    /// **The channel filter sits above everything, panic included.** A stop
+    /// meant for the instrument beside this one is not this one's stop.
+    #[test]
+    fn a_panic_on_another_channel_is_another_instruments_panic() {
+        let (mut synth, ctx) = synth(&[(param::CHANNEL, 2.0), (param::RELEASE, 1.0)]);
+
+        block(&mut synth, &ctx, &[(0, &[0x91, 60, 100])]);
+        block(&mut synth, &ctx, &[(0, &[0xb0, 123, 0])]);
+
+        assert_eq!(
+            sounding(&synth),
+            1,
+            "somebody else's panic stopped this one"
+        );
+
+        block(&mut synth, &ctx, &[(0, &[0xb1, 123, 0])]);
+
+        assert_eq!(sounding(&synth), 0);
+    }
+
+    /// Omni is every channel and not merely the first one.
+    #[test]
+    fn omni_hears_all_sixteen_channels() {
+        for channel in 0u8..16 {
+            let (mut synth, ctx) = synth(&[(param::RELEASE, 1.0)]);
+
+            block(&mut synth, &ctx, &[(0, &[0x90 | channel, 60, 100])]);
+
+            assert_eq!(sounding(&synth), 1, "omni did not hear channel {channel}");
+        }
+    }
+
+    /// **A note bent over what the rate can carry is as far out of reach as one
+    /// played there.** The mute follows the pitch that is sounding, and the
+    /// wheel is part of it.
+    #[test]
+    fn a_note_bent_past_the_rate_is_muted_where_it_stands() {
+        let (mut synth, ctx) = synth_at(
+            44_100.0,
+            &[
+                (param::WAVEFORM, wave::SINE as f32),
+                (param::ATTACK, 0.0),
+                (param::DECAY, 0.0),
+                (param::SUSTAIN, 100.0),
+                (param::LEVEL, 0.0),
+                (param::OCTAVE, 1.0),
+                (param::BEND_RANGE, param::MAX_BEND_SEMITONES as f32),
+            ],
+        );
+
+        block(&mut synth, &ctx, &[(0, &[0x90, 120, 100])]);
+
+        assert!(block(&mut synth, &ctx, &[]) > 0.0, "the note never sounded");
+
+        block(&mut synth, &ctx, &[(0, &wheel(16383))]);
+
+        // Not zero but inaudible: the low pass goes on ringing out what the
+        // voice put into it before the wheel moved, which is what `INAUDIBLE`
+        // is for everywhere else here.
+        let peak = block(&mut synth, &ctx, &[]);
+
+        assert!(
+            peak < INAUDIBLE,
+            "a note bent over the rate sounded at {peak}"
+        );
+        assert_eq!(
+            sounding(&synth),
+            1,
+            "the voice was taken rather than muted, so the wheel coming back \
+             would find nothing there"
+        );
+
+        block(&mut synth, &ctx, &[(0, &wheel(8192))]);
+
+        assert!(
+            block(&mut synth, &ctx, &[]) > 0.0,
+            "the wheel coming back did not find the note still there"
+        );
     }
 }

@@ -62,6 +62,26 @@ audio channels, a synthesizer stays silent.
 Set its waveform, voice count, envelope, filter, tuning and glide in the effect
 window. When all voices are occupied, a new note replaces the oldest voice.
 
+## Play with expression
+
+The synthesizer follows a pitch bend wheel, aftertouch and a sustain pedal.
+
+A bend message says how far the wheel has moved, not how many notes that is,
+so set **bend range** to the interval your keyboard is marked for. Two
+semitones is what most keyboards use. Set it to zero to ignore the wheel.
+
+**Pressure** sets how much aftertouch adds. Pressure only adds, so a keyboard
+that sends none sounds the same at any setting; leaning on a key takes the note
+the rest of the way to full volume. Keyboards send pressure either for one key
+or for all of them, and both work here.
+
+A sustain pedal holds the notes you let go of until you lift it. Keys you are
+still holding are unaffected.
+
+**MIDI channel** is normally Omni, which plays everything that reaches the
+chain. Set a channel to play only that one, so two synthesizers on the same
+input can be played apart. A panic on another channel is ignored as well.
+
 ## Route inputs and outputs
 
 An effect can follow its strip's audio width or use its own mono or stereo

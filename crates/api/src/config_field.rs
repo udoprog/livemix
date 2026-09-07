@@ -166,6 +166,9 @@ fields! {
     Octave = "octave",
     Detune = "detune",
     Glide = "glide",
+    BendRange = "bend-range",
+    Pressure = "pressure",
+    MidiChannel = "midi-channel",
 }
 
 /// A field name no [`ConfigField`] answers to.

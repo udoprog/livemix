@@ -1137,6 +1137,24 @@ pub mod synth {
     /// What [`REFERENCE_NOTE`] sounds at.
     pub const REFERENCE_HZ: f32 = 440.0;
 
+    /// **The furthest the bend wheel may be told to reach, either way.** Two
+    /// octaves is past anything a wheel is marked for and short of the point
+    /// where the top of a keyboard bends out of the sample rate on its own.
+    pub const MAX_BEND_SEMITONES: i64 = 24;
+
+    /// What the wheel reaches by default, which is the whole tone nearly every
+    /// keyboard leaves the factory set to.
+    pub const DEFAULT_BEND_SEMITONES: i64 = 2;
+
+    /// **Which channel a synthesizer listens on.** The first place is every
+    /// channel at once, which is what a keyboard plugged straight in wants and
+    /// what one alone on its bus should keep. The rest are the sixteen MIDI
+    /// channels as a player numbers them, from one.
+    pub static CHANNELS: &[&str] = &[
+        "Omni", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
+        "16",
+    ];
+
     pub const WAVEFORM: usize = 0;
     pub const VOICES: usize = 1;
     pub const ATTACK: usize = 2;
@@ -1149,8 +1167,21 @@ pub mod synth {
     pub const DETUNE: usize = 9;
     pub const GLIDE: usize = 10;
     pub const LEVEL: usize = 11;
+    pub const BEND_RANGE: usize = 12;
+    pub const PRESSURE: usize = 13;
+    pub const CHANNEL: usize = 14;
 
-    pub const PARAMS: usize = 12;
+    pub const PARAMS: usize = 15;
+
+    /// The MIDI channel a stored [`CHANNEL`] names, or `None` where it names
+    /// every one. The stored value is a place in [`CHANNELS`], so it is one
+    /// ahead of the channel on the wire; anything outside the table is read as
+    /// omni, which is the setting that hears whatever a stored value meant.
+    #[inline]
+    pub fn channel(choice: i64) -> Option<u8> {
+        let channel = u8::try_from(choice.checked_sub(1)?).ok()?;
+        (usize::from(channel) < CHANNELS.len() - 1).then_some(channel)
+    }
 
     /// How many voices a stored [`VOICES`] means. Never zero: a synthesizer
     /// with no voices at all is a plugin that can only ever be silent, and a
@@ -1202,6 +1233,21 @@ static SYNTH_PARAMS: &[ParamDesc] = &[
     ),
     ParamDesc::ms("glide", 0.0, synth::MAX_GLIDE_MS, 0.0),
     ParamDesc::db("level", MIN_LEVEL_DB, 0.0, -12.0),
+    // **How far the wheel reaches is a setting and never a guess.** A bend is
+    // sent as a fraction of full travel and says nothing about how far that is,
+    // so a synthesizer that picked its own range would play a different
+    // interval from the one under the player's hand.
+    ParamDesc::whole(
+        "bend-range",
+        0,
+        synth::MAX_BEND_SEMITONES,
+        synth::DEFAULT_BEND_SEMITONES,
+        Unit::Count,
+    ),
+    // Pressure only ever adds, so nothing at all is the setting that leaves a
+    // keyboard sending aftertouch sounding exactly as one that sends none.
+    ParamDesc::percent("pressure", 0.0),
+    ParamDesc::choice("midi-channel", synth::CHANNELS, 0),
 ];
 
 static SYNTH: PluginDescriptor = PluginDescriptor {
@@ -1459,6 +1505,22 @@ mod tests {
         assert_eq!(synth::voices(-4), 1);
         assert_eq!(synth::voices(8), 8);
         assert_eq!(synth::voices(1_000), synth::MAX_VOICES);
+    }
+
+    /// **Omni is a place in the table and not a channel.** The stored value is
+    /// where the picker stands, so it is one ahead of the channel on the wire,
+    /// and the first place is every channel at once. A value from outside the
+    /// table reads as omni, which is the setting that hears whatever it was
+    /// meant to say.
+    #[test]
+    fn a_stored_channel_is_a_place_in_the_picker_and_not_a_channel() {
+        assert_eq!(synth::channel(0), None);
+        assert_eq!(synth::channel(1), Some(0));
+        assert_eq!(synth::channel(16), Some(15));
+        assert_eq!(synth::channel(17), None);
+        assert_eq!(synth::channel(-1), None);
+        assert_eq!(synth::channel(i64::MAX), None);
+        assert_eq!(synth::CHANNELS.len(), 17);
     }
 
     #[test]
