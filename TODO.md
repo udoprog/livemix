@@ -154,6 +154,28 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   empty roll to sweep, a visible zoom control or plain scroll to zoom - and the
   six lines have nothing left to explain. Removing the text without that leaves
   the features stranded, which is worse than the wall.
+- [ ] **The roll gets a hand tool and a paint tool.** User-reported 2026-09-07:
+  the hand does what the roll does today - drag, resize, pick - and the paint
+  tool paints notes.
+
+  Both words are already taken one level up. `Tool` in `tracks.rs` is
+  `Hand`/`Cut`/`Paint` and the transport bar already offers all three, but they
+  act on *takes*: `tracks-tool-paint-hint` is "Drag out an empty take to play
+  notes into", and `press_paint` makes a take. In the roll the same two words
+  have to mean notes. Decide whether that is one tool meaning "make the thing
+  this surface is made of" - a take in the list, a note in the roll - or two
+  separate pickers, and name them so a person can tell which surface they are
+  about.
+
+  **`self.tool` is one field on one component**, and the editor pane is part of
+  the same tree, so a tool chosen for the roll changes what the list does unless
+  the pane is given its own. That is the decision to make first; everything else
+  follows from it.
+
+  Note `draw_note` currently refuses unless the tool is `Hand`, so drawing a
+  note is a hand gesture today. Under a paint tool that inverts, and the
+  double-click that draws one should keep working under the hand so the change
+  takes nothing away.
 - [ ] **A key on the roll's keyboard writes a note at the playhead.**
   User-reported 2026-09-07. Pressing a piano key should add a note at the
   playhead in the take being edited, not only sound the pitch. Decide how long
