@@ -263,7 +263,7 @@ pub async fn a_narrow_plugin_keeps_its_controls_inside_the_panel(
     driver.press_key(Key::End).await?;
     driver.wait_texts(RATIO_VALUE, ["20.0:1"]).await?;
 
-    driver.find_one_by(MAXIMIZE).await?.click().await?;
+    driver.find_one_by_xpath(MAXIMIZE).await?.click().await?;
     driver
         .wait_until("the plugin to have a wide layout", async || {
             Ok(driver.find_one_by(EDITOR).await?.rect().await?.width > 500.0)
