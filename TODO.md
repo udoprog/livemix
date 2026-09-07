@@ -5,15 +5,35 @@ settled design decisions are in `AGENTS.md`; completed work is in Git history.
 Prune an item when it lands or is rejected. Add tests with implementation,
 especially real processing-cycle tests for audio/MIDI behavior.
 
-Follow `AGENTS.md` for verification and coordination. No implementation batch is
-currently assigned; the remaining items are backlog or external verification.
+Follow `AGENTS.md` for verification and coordination. Current verification:
+
+- **lead:** verify the keyboard-to-input-meter workflow in the built-in browser
+  against the fresh development instance, as the user most recently requested.
+- **channel_backend:** fix the reproduced virtual-only processing failure:
+  routing connects, but keyboard presses leave the input's MIDI meter at zero
+  and note readout empty. No native hardware links are configured in the dev desk.
+- **channel_contract:** browser regression drafting is paused; no source changes.
+- **channel_surface:** run the fresh development instance with an isolated
+  database, port and logs; do not alter the installed application's routes.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
 test targets with `cargo check` and must report that tests were not executed.
+Exception for the current verification: the user explicitly requested a running
+development version on 2026-09-07, most recently choosing manual built-in-browser
+verification over the e2e harness. This does not authorize releases or installation.
 
 ## Routing, MIDI and DSP
 
+- [ ] **Finish live Virtual Instrument delivery verification.** On development
+  revision `43a486a5`, Virtual Instrument → Ch 1 (audio None, MIDI enabled)
+  connects in Routing, but C4 clicks and C3 typing leave MIDI level zero and
+  both note readouts empty. Graph clock remains unknown. Diagnose and fix the
+  processing wakeup, then repeat in the built-in browser before claiming success.
+- [ ] **Virtual Instrument must work with hardware audio disabled.** The current
+  harness skips the whole engine, and the Null backend never reconciles channels.
+  Run real internal processing and metering without platform I/O; prove Keyboard
+  UI → virtual graph device → ordinary input MIDI meter in the e2e harness.
 - [ ] **Windows MIDI transport is missing.** Independent endpoints exist, but
   hardware MIDI and Virtual Instrument injection need a Windows event transport.
 - [ ] **Compile and verify the Windows backend after the endpoint changes.**
