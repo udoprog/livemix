@@ -1145,6 +1145,67 @@ async fn first(driver: &TestDriver, selector: &str) -> Result<e2e::TestElement> 
         .with_context(|| format!("no element matched {selector}"))
 }
 
+/// **A lane resize that loses the pointer is abandoned rather than kept.** The
+/// height the drag was passing through when the pointer went is not a height
+/// anybody asked for, so the lane goes back to the one that was settled. The
+/// lane draws the height it is being dragged to straight into the track it
+/// shares with everything else, so abandoning it means putting that back.
+#[tracing::instrument(skip_all)]
+pub async fn a_cancelled_lane_resize_leaves_the_lane_where_it_was(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    arm(driver, 0).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    let was = lane_height(driver).await?;
+    let grip = first(driver, LANE_GRIP).await?;
+
+    grip.drag_by(0, 60).await?;
+
+    ensure!(
+        (lane_height(driver).await? - was).abs() > 8.0,
+        "the lane never followed the grip, so there is nothing to cancel"
+    );
+
+    driver.cancel_pointer(&grip).await?;
+
+    driver
+        .wait_until("the lane to go back to the height it was", async || {
+            Ok((lane_height(driver).await? - was).abs() <= 1.0)
+        })
+        .await?;
+
+    driver.drop_held().await?;
+
+    ensure!(
+        (lane_height(driver).await? - was).abs() <= 1.0,
+        "letting go after a cancelled resize kept the height it was abandoned at"
+    );
+
+    Ok(())
+}
+
+/// The lane a track is drawn as, which is what sets the height its head and its
+/// timeline are both measured against.
+const LANE: &str = "[data-test='lane']";
+
+/// The grip standing at the bottom edge of every lane.
+const LANE_GRIP: &str = "[data-test='lane-grip']";
+
+/// How tall a lane is being drawn, which is the custom property the lane sets
+/// rather than the box its contents happen to fill.
+async fn lane_height(driver: &TestDriver) -> Result<f64> {
+    let lane = first(driver, LANE).await?;
+    let height = driver.computed(&lane, "", "--lane-height").await?;
+
+    Ok(height.trim().trim_end_matches("px").trim().parse::<f64>()?)
+}
+
 /// **The reading that says how much is on screen is also where the zoom is set
 /// from.**
 #[tracing::instrument(skip_all)]

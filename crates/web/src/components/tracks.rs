@@ -496,7 +496,7 @@ impl LanePresses {
                 e.stop_propagation();
                 Msg::DropLane
             }),
-            cancel_lane: link.callback(|_: PointerEvent| Msg::DropLane),
+            cancel_lane: link.callback(|_: PointerEvent| Msg::CancelLane),
             swallow: Callback::from(|e: PointerEvent| e.stop_propagation()),
         }
     }
@@ -910,6 +910,7 @@ pub(crate) enum Msg {
     GrabLane(TrackId, i32),
     DragLane(i32),
     DropLane,
+    CancelLane,
     Export(bool),
     PressTake {
         snippet: SnippetId,
@@ -1809,6 +1810,21 @@ impl Component for Tracks {
                 );
 
                 false
+            }
+            Msg::CancelLane => {
+                let Some((track_id, _, height)) = self.sizing.take() else {
+                    return false;
+                };
+
+                self.global
+                    .tracks()
+                    .borrow_mut()
+                    .get_mut(&track_id)
+                    .is_some_and(|t| {
+                        let moved = t.height != height;
+                        t.height = height;
+                        moved
+                    })
             }
             Msg::Restack(delta) => {
                 if self.selected.is_empty() {

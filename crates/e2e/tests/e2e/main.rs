@@ -393,6 +393,7 @@ e2e::harness! {
         a_lane_is_dragged_into_place_by_its_head(desk),
         the_head_grip_resizes_where_the_head_itself_reorders(desk),
         a_cancelled_head_resize_leaves_the_column_where_it_was(desk),
+        a_cancelled_lane_resize_leaves_the_lane_where_it_was(desk),
         the_zoom_reading_offers_the_usual_spans,
         a_closed_window_leaves_no_callback_behind,
         a_named_button_takes_the_room_the_glyph_beside_it_does_not,
