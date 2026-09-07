@@ -455,11 +455,25 @@ impl Tracks {
         })
     }
 
-    /// The ruler: where the playhead is, and where a press puts it.
-    pub(crate) fn ruler(&self, ctx: &Context<Self>) -> Html {
+    /// **The ruler: where the playhead is, and where a press puts it.**
+    ///
+    /// It is drawn twice - once over the list, once over the note editor's roll
+    /// - and the two are the same ruler rather than a ruler and a copy of one,
+    /// so everything that could differ between them is passed in: the element
+    /// each measures a press against, the name a test finds it by, and the
+    /// wheel the surface beneath it answers. Everything else - the readings,
+    /// their spacing, the playhead and the ghost - is worked out here once and
+    /// so cannot drift apart.
+    pub(crate) fn ruler(
+        &self,
+        ctx: &Context<Self>,
+        ruler: &NodeRef,
+        test: &'static str,
+        onwheel: Callback<WheelEvent>,
+    ) -> Html {
         let link = ctx.link();
 
-        let ruler = self.ruler.clone();
+        let ruler = ruler.clone();
 
         let onpointerdown = {
             let ruler = ruler.clone();
@@ -497,8 +511,6 @@ impl Tracks {
             e.stop_propagation();
             Msg::DropPlayhead
         });
-
-        let onwheel = self.wheel.clone();
 
         let count = ruler_ticks(self.ruler_width);
 
@@ -545,9 +557,9 @@ impl Tracks {
 
         html! {
             <section
-                ref={self.ruler.clone()}
+                ref={ruler}
                 class="tracks-ruler"
-                data-test="tracks-ruler"
+                data-test={test}
                 {onpointerdown}
                 {onpointermove}
                 {onpointerup}

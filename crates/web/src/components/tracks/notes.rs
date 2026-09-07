@@ -1420,6 +1420,79 @@ pub(crate) fn pitch_wheel(link: &html::Scope<Tracks>, track_id: TrackId) -> Call
     })
 }
 
+/// **The wheel over the note editor**, where the roll has both of the window's
+/// axes under it and so has to answer for both.
+///
+/// A bare turn zooms time and a sideways one pans it, which is what the same
+/// turn already does over the list. The pane draws the list's own time axis and
+/// now its own ruler over it, so a wheel that meant anything else here would
+/// leave the readings above the notes disagreeing with the notes. What the pane
+/// adds is `ctrl`, which walks the pitch range up and down - pitch is the axis
+/// the list has no room to offer - and `alt` stays the keyboard's own zoom, the
+/// same gesture as over a lane's roll.
+///
+/// Every turn it answers is taken from the browser. The pane is a scrolling box
+/// standing in a scrolling window, and a notch left to fall through would zoom
+/// the roll and scroll the box under it in one gesture.
+pub(crate) fn editor_wheel(
+    link: &html::Scope<Tracks>,
+    ruler: &NodeRef,
+    track_id: TrackId,
+) -> Callback<WheelEvent> {
+    let ruler = ruler.clone();
+
+    link.batch_callback(move |e: WheelEvent| {
+        let across = e.delta_x();
+
+        if across != 0.0 {
+            e.prevent_default();
+            e.stop_propagation();
+
+            let width = ruler
+                .cast::<web_sys::Element>()
+                .map(|ruler| ruler.get_bounding_client_rect().width())
+                .unwrap_or_default();
+
+            if width <= 0.0 {
+                return None;
+            }
+
+            return Some(Msg::PanAcross(across / width));
+        }
+
+        let delta = e.delta_y();
+
+        if delta == 0.0 {
+            return None;
+        }
+
+        e.prevent_default();
+        e.stop_propagation();
+
+        let steps = if delta > 0.0 { 1 } else { -1 };
+
+        if e.ctrl_key() {
+            return Some(Msg::PitchWheel {
+                track_id,
+                steps,
+                held: 0.5,
+                pan: true,
+            });
+        }
+
+        if e.alt_key() {
+            return Some(Msg::PitchWheel {
+                track_id,
+                steps,
+                held: held_in(&e).unwrap_or(0.5),
+                pan: e.shift_key(),
+            });
+        }
+
+        Some(Msg::Zoom(steps, fraction_of(&ruler, &e).unwrap_or(0.5)))
+    })
+}
+
 /// **How long a note drawn onto a take is left**, and whether that is shorter
 /// than it was drawn.
 ///

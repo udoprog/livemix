@@ -847,6 +847,42 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Turn the wheel over an element and say whether the page took it.**
+    ///
+    /// Both axes and `ctrl` are given, because that is what tells one turn from
+    /// another where a surface answers for more than one of them, and the
+    /// pointer is put in the middle of the element so a zoom that holds still
+    /// whatever is under it has something to hold.
+    ///
+    /// What comes back is whether the default was prevented, which is the only
+    /// thing that separates a gesture the window answered from one it answered
+    /// *and* let fall through to scroll the box it landed in.
+    pub async fn wheel_over(
+        &self,
+        element: &TestElement,
+        across: f64,
+        down: f64,
+        ctrl: bool,
+    ) -> Result<bool> {
+        tracing::trace!(across, down, ctrl, "Turning the wheel over both axes");
+
+        let script = format!(
+            "const box = arguments[0].getBoundingClientRect(); \
+             return !arguments[0].dispatchEvent(new WheelEvent('wheel', \
+             {{ deltaX: {across}, deltaY: {down}, ctrlKey: {ctrl}, \
+             clientX: box.left + box.width / 2, \
+             clientY: box.top + box.height / 2, \
+             bubbles: true, cancelable: true }}))"
+        );
+
+        let taken = self
+            .inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(taken.json().as_bool().unwrap_or(false))
+    }
+
     /// **Turn the wheel sideways**, which is the pan rather than the zoom. A
     /// timeline reads `deltaX` as a distance across what is on screen, so this
     /// is the gesture a trackpad makes and not the one `wheel` makes.

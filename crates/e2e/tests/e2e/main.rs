@@ -454,6 +454,8 @@ e2e::harness! {
         an_empty_track_opens_an_editor_that_can_draw_its_first_note,
         the_lane_menu_opens_the_note_editor_too,
         the_editors_roll_stands_under_the_timeline_to_the_pixel,
+        the_panes_ruler_is_the_lists_ruler_drawn_again,
+        the_wheel_over_the_pane_works_one_axis_at_a_time,
         the_rolls_shaded_rows_stand_on_the_keyboards_black_keys,
         the_keyboards_note_names_go_when_a_row_is_too_short_for_them,
         the_piano_pane_previews_a_take_move_and_cancellation_discards_it,

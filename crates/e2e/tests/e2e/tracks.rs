@@ -4574,7 +4574,11 @@ pub async fn the_editors_roll_stands_under_the_timeline_to_the_pixel(
 ) -> Result<()> {
     open_editor(driver, session).await?;
 
-    let ruler = driver.find_one_by(".tracks-ruler").await?.rect().await?;
+    let ruler = driver
+        .find_one_by(".tracks-lanes .tracks-ruler")
+        .await?
+        .rect()
+        .await?;
     let roll = driver
         .find_one_by(".tracks-editor-roll")
         .await?
@@ -4584,6 +4588,221 @@ pub async fn the_editors_roll_stands_under_the_timeline_to_the_pixel(
     ensure!(
         (roll.x - ruler.x).abs() <= 1.0 && (roll.width - ruler.width).abs() <= 1.0,
         "the pane's roll is at {roll:?} where the ruler is at {ruler:?}"
+    );
+
+    Ok(())
+}
+
+/// The pane's own ruler, and the list's, said the same way. They are one
+/// component drawn in two places, so what is worth asserting is that the two
+/// agree rather than that either exists.
+const EDITOR_RULER: &str = "[data-test='note-editor-ruler']";
+const LIST_RULER: &str = "[data-test='tracks-ruler']";
+const EDITOR_TICK: &str = "[data-test='note-editor-ruler'] .tracks-tick";
+const LIST_TICK: &str = "[data-test='tracks-ruler'] .tracks-tick";
+const EDITOR_RULER_HEAD: &str = "[data-test='note-editor-ruler'] .tracks-playhead";
+const LIST_RULER_HEAD: &str = "[data-test='tracks-ruler'] .tracks-playhead";
+
+/// **The pane draws the list's ruler again, rather than a ruler of its own.**
+///
+/// A pane deep enough to work in puts the list's readings far above the note
+/// being dragged, so the editor needs one beside the notes; what it must not
+/// have is a second timeline. The two are asserted to stand in the same column,
+/// carry the same readings and answer a press with the same second - and the
+/// pane's one is asserted to go when the pane does, because a ruler left behind
+/// would be a second element claiming the same reference.
+#[tracing::instrument(skip_all)]
+pub async fn the_panes_ruler_is_the_lists_ruler_drawn_again(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+    driver.wait_count(EDITOR_RULER, 1).await?;
+
+    let list = driver.find_one_by(LIST_RULER).await?.rect().await?;
+    let pane = driver.find_one_by(EDITOR_RULER).await?.rect().await?;
+    let roll = driver
+        .find_one_by(".tracks-editor-roll")
+        .await?
+        .rect()
+        .await?;
+
+    ensure!(
+        (pane.x - roll.x).abs() <= 1.0 && (pane.width - roll.width).abs() <= 1.0,
+        "the pane's ruler stands at {pane:?} over a roll at {roll:?}"
+    );
+
+    ensure!(
+        (pane.x - list.x).abs() <= 1.0 && (pane.width - list.width).abs() <= 1.0,
+        "the pane's ruler stands at {pane:?} where the list's is at {list:?}"
+    );
+
+    let readings = driver.find_all_texts(LIST_TICK).await?;
+
+    ensure!(
+        !readings.is_empty(),
+        "the list's ruler carries no readings to compare against"
+    );
+
+    ensure!(
+        driver.find_all_texts(EDITOR_TICK).await? == readings,
+        "the pane's readings are not the list's {readings:?}"
+    );
+
+    driver.snapshot("tracks-note-editor-ruler").await?;
+
+    // **A press on the pane's ruler is a press on the timeline.** The clock is
+    // what says the playhead actually moved, and the two marks are what say
+    // both rulers draw the one playhead rather than each its own.
+    driver.find_one_by(EDITOR_RULER).await?.click().await?;
+
+    driver
+        .wait_until("the playhead to have been moved by the pane", async || {
+            let texts = driver.find_all_texts(CLOCK).await?;
+            Ok(!texts.is_empty() && texts.iter().all(|t| t != "0:00:00.000"))
+        })
+        .await?;
+
+    let above = driver.find_one_by(LIST_RULER_HEAD).await?.rect().await?;
+    let below = driver.find_one_by(EDITOR_RULER_HEAD).await?.rect().await?;
+
+    ensure!(
+        (above.x - below.x).abs() <= 1.0,
+        "the playhead is at {} in the list and {} in the pane",
+        above.x,
+        below.x
+    );
+
+    driver.find_one_by(EDITOR_CLOSE).await?.click().await?;
+    driver.wait_count(EDITOR_RULER, 0).await?;
+    driver.wait_count(LIST_RULER, 1).await?;
+
+    Ok(())
+}
+
+/// **Each turn of the wheel over the pane works one thing and nothing else.**
+///
+/// The roll has both of the window's axes under it, so a turn that meant two of
+/// them would be a gesture nobody could aim: zooming while the pitches walked,
+/// or panning while the box the roll sits in scrolled out from under the
+/// pointer. So each turn is asserted to move what it is for *and* to leave the
+/// other two where they were.
+///
+/// The turn is also asserted to have been taken from the browser. The pane is a
+/// scrolling box, and a notch it answered but did not claim would zoom the roll
+/// and scroll the box under it in one gesture.
+#[tracing::instrument(skip_all)]
+pub async fn the_wheel_over_the_pane_works_one_axis_at_a_time(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    /// Where the first of the pane's notes is drawn, which moves sideways with
+    /// time, narrows with the zoom and rides up and down with the pitches.
+    async fn note_at(driver: &TestDriver) -> Result<(f64, f64, f64)> {
+        let note = driver
+            .find_all(By::Css(EDITOR_NOTE))
+            .await?
+            .into_iter()
+            .next()
+            .context("the pane draws no note to measure")?
+            .rect()
+            .await?;
+
+        Ok((note.x, note.width, note.y))
+    }
+
+    /// The lowest pitch the pane shades, which is where its keyboard begins.
+    async fn lowest(driver: &TestDriver) -> Result<u8> {
+        pitch_bands(driver, EDITOR_BLACK_ROW)
+            .await?
+            .first()
+            .map(|&(note, ..)| note)
+            .context("the pane shades no row to read the keyboard off")
+    }
+
+    open_editor(driver, session).await?;
+
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+    let body = driver.find_one_by(".tracks-editor-body").await?;
+
+    // Ctrl and the wheel walks the pitches.
+    let (x, width, _) = note_at(driver).await?;
+    let pitch = lowest(driver).await?;
+
+    for _ in 0..3 {
+        ensure!(
+            driver.wheel_over(&roll, 0.0, 120.0, true).await?,
+            "the pane let a held turn of the wheel fall through to the page"
+        );
+    }
+
+    driver
+        .wait_until("the pitches to have walked under the notes", async || {
+            Ok(lowest(driver).await? != pitch)
+        })
+        .await?;
+
+    let (moved, still, _) = note_at(driver).await?;
+
+    ensure!(
+        (moved - x).abs() <= 1.0 && (still - width).abs() <= 1.0,
+        "walking the pitches moved the note along time as well: \
+         {moved} by {still} against {x} by {width}"
+    );
+
+    // A sideways turn moves along time.
+    let (x, width, y) = note_at(driver).await?;
+    let pitch = lowest(driver).await?;
+
+    ensure!(
+        driver.wheel_over(&roll, 40.0, 0.0, false).await?,
+        "the pane let a sideways turn of the wheel fall through to the page"
+    );
+
+    driver
+        .wait_until("the notes to have moved with the view", async || {
+            Ok(note_at(driver).await?.0 < x - 1.0)
+        })
+        .await?;
+
+    let (panned, still, level) = note_at(driver).await?;
+
+    ensure!(
+        (x - panned - 40.0).abs() <= 2.0,
+        "the wheel was turned 40px across and the note moved {}px",
+        x - panned
+    );
+
+    ensure!(
+        (still - width).abs() <= 1.0 && (level - y).abs() <= 1.0 && lowest(driver).await? == pitch,
+        "panning along time zoomed the view or walked the pitches as well"
+    );
+
+    // A plain turn zooms.
+    let (_, width, y) = note_at(driver).await?;
+    let pitch = lowest(driver).await?;
+
+    ensure!(
+        driver.wheel_over(&roll, 0.0, 120.0, false).await?,
+        "the pane let a plain turn of the wheel fall through to the page"
+    );
+
+    driver
+        .wait_until("the view to have zoomed out around the notes", async || {
+            Ok(note_at(driver).await?.1 < width - 1.0)
+        })
+        .await?;
+
+    let (_, _, level) = note_at(driver).await?;
+
+    ensure!(
+        (level - y).abs() <= 1.0 && lowest(driver).await? == pitch,
+        "zooming in time walked the pitches as well"
+    );
+
+    ensure!(
+        body.prop("scrollTop").await?.parse::<f64>()? == 0.0,
+        "the pane scrolled its own box while answering the wheel"
     );
 
     Ok(())
@@ -5714,7 +5933,7 @@ pub async fn the_roll_stands_in_the_same_column_as_the_timeline(
     }
 
     async fn level(driver: &TestDriver, when: &str) -> Result<(f64, f64)> {
-        let ruler = column(driver, ".tracks-ruler").await?;
+        let ruler = column(driver, ".tracks-lanes .tracks-ruler").await?;
         let roll = column(driver, ".tracks-editor-roll").await?;
 
         ensure!(

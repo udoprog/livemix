@@ -1061,6 +1061,12 @@ pub(crate) struct Tracks {
     lane_drag: Option<LaneDrag>,
     anchors: RefCell<HashMap<TrackId, (NodeRef, NodeRef)>>,
     ruler: NodeRef,
+    /// **The note editor's own ruler**, which is a second element and so a
+    /// second reference. The two stand in the same column and are the same
+    /// width, so either would read a press the same way; what they do not share
+    /// is a lifetime, and a reference left pointing at the pane's ruler after
+    /// the pane shut would measure a detached element and answer nothing.
+    editor_ruler: NodeRef,
     peaks: HashMap<(SnippetId, usize), Rc<Peaks>>,
     asking: HashMap<(SnippetId, usize), ws::Request>,
     drawn: HashMap<(SnippetId, usize), Ask>,
@@ -1142,6 +1148,7 @@ impl Component for Tracks {
             anchors: RefCell::new(HashMap::new()),
             wheel: Tracks::wheel(ctx.link(), &ruler),
             ruler,
+            editor_ruler: NodeRef::default(),
             clipboard: Vec::new(),
             track: None,
             pressed: None,
@@ -2769,7 +2776,7 @@ impl Component for Tracks {
                     ondblclick={link.callback(Msg::DrawNote)}
                     {onkeydown}
                 >
-                    {self.ruler(ctx)}
+                    {self.ruler(ctx, &self.ruler, "tracks-ruler", self.wheel.clone())}
                     {lanes}
                     {self.paint_mark()}
                     <button

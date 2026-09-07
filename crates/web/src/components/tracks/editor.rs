@@ -8,11 +8,18 @@
 //! second place and inherits the lot; what it adds is the room to work in.
 //!
 //! **The pane keeps the list's own time axis**, which is not decoration. Every
-//! note gesture reads where the pointer is as a fraction across the ruler, and
-//! the ruler is in the list. A pane whose roll were a different width would
-//! scale every drag by the difference and place a drawn note where the pointer
-//! is not, so the pane's roll column is the list's timeline column, to the
-//! pixel - the same grid, the same head width and the same scrollbar gutter.
+//! note gesture reads where the pointer is as a fraction across the list's
+//! ruler. A pane whose roll were a different width would scale every drag by
+//! the difference and place a drawn note where the pointer is not, so the
+//! pane's roll column is the list's timeline column, to the pixel - the same
+//! grid, the same head width and the same scrollbar gutter.
+//!
+//! **It draws that axis a second time**, as a ruler of its own over the notes.
+//! A pane deep enough to work in puts the list's ruler far above the note being
+//! dragged, and a reading has to be beside the thing it reads. It is the same
+//! ruler drawn again rather than a second one - the same readings, the same
+//! playhead, the same press that moves it - which is what keeps the two saying
+//! the same thing about the same second.
 
 use super::*;
 
@@ -201,11 +208,12 @@ impl Tracks {
                     <section
                         class="tracks-editor-body"
                         tabindex="0"
-                        onwheel={notes::pitch_wheel(link, track.id)}
+                        onwheel={notes::editor_wheel(link, &self.editor_ruler, track.id)}
                         onkeydown={self.surface_keys(ctx)}
                         {ondblclick}
                         {onpointerdown}
                     >
+                        {self.ruler(ctx, &self.editor_ruler, "note-editor-ruler", Callback::noop())}
                         {self.editor_head(ctx, track, pitch, editing)}
                         <section class="tracks-editor-roll">
                             {self.grid_marks()}

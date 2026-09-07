@@ -75,7 +75,13 @@ MIDI takes display notes in a piano roll. Use **Edit notes** on a track to open
 all its MIDI takes in the lower editor, or on a take to edit that take alone.
 See [MIDI](midi) for routing notes to instruments.
 
-Drag the divider to resize the editor. It shares the tracks' time axis.
+Drag the divider to resize the editor. It shares the tracks' time axis and
+carries a ruler of its own above the notes. Click or drag that ruler to move
+the playhead, the same as the ruler above the track list.
+
+Scroll over the editor to zoom in time, and scroll sideways to move along it.
+Hold Ctrl and scroll to move up and down through the pitches. Each gesture
+works the editor alone and leaves the rest of the window where it is.
 
 ### Select, draw and resize
 
@@ -104,9 +110,10 @@ adjust selected notes together, or hold Alt and drag a note for finer changes.
 **Louder** and **Softer** adjust velocity in steps. Double-click a stem to reset
 its note to the default drawing velocity.
 
-Use the editor's pitch buttons to zoom or scroll vertically. Alt-scroll zooms
-around the note under the pointer; Alt-Shift-scroll moves the pitch range.
-**Fit notes** restores a view of the track's note range.
+Use the editor's pitch buttons to zoom or scroll vertically. Ctrl-scroll and
+Alt-Shift-scroll both move the pitch range, and Alt-scroll zooms it around the
+note under the pointer. **Fit notes** restores a view of the track's note
+range.
 
 ### Quantize and enter notes
 

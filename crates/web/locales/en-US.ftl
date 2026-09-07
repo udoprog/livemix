@@ -2255,6 +2255,7 @@ shortcuts-on-empty-space = on empty space
 shortcuts-on-take = on a take
 shortcuts-on-take-edge = on a take's edge
 shortcuts-on-lane-head = on a lane's head
+shortcuts-on-editor = in the note editor
 
 shortcuts-key-space = Space
 shortcuts-key-home = Home

@@ -67,6 +67,10 @@
     }
 }
 
+.tracks-lanes.cutting ~ .tracks-editor .tracks-ruler {
+    cursor: crosshair;
+}
+
 .tracks-lanes.painting {
     &,
     .tracks-take,
@@ -659,11 +663,16 @@ $take-band: $padding-lg;
     scrollbar-gutter: stable;
     display: grid;
     grid-template-columns: minmax(0, var(--head-width, 16rem)) 1fr;
-    grid-template-rows: 1fr;
+    grid-template-rows: auto 1fr;
+}
+
+.tracks-editor-body > .tracks-ruler {
+    grid-row: 1;
 }
 
 .tracks-editor-head {
     grid-column: 1;
+    grid-row: 2;
     position: relative;
     min-width: 0;
     overflow: hidden;
@@ -782,6 +791,7 @@ $take-band: $padding-lg;
 
 .tracks-editor-roll {
     grid-column: 2;
+    grid-row: 2;
     position: relative;
     overflow: hidden;
 }

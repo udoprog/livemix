@@ -115,6 +115,7 @@ pub(crate) enum On {
     Take,
     TakeEdge,
     LaneHead,
+    Editor,
 }
 
 impl On {
@@ -127,6 +128,7 @@ impl On {
             Self::Take => Some(l10n.text("shortcuts-on-take")),
             Self::TakeEdge => Some(l10n.text("shortcuts-on-take-edge")),
             Self::LaneHead => Some(l10n.text("shortcuts-on-lane-head")),
+            Self::Editor => Some(l10n.text("shortcuts-on-editor")),
         }
     }
 }
@@ -390,7 +392,10 @@ pub(crate) const BINDINGS: &[Binding] = &[
     Binding {
         id: "pan-pitch",
         area: Area::Notes,
-        chords: &[Chord::new(ALT_SHIFT, Act::Wheel)],
+        chords: &[
+            Chord::new(ALT_SHIFT, Act::Wheel),
+            Chord::on(CTRL, Act::Wheel, On::Editor),
+        ],
         description: "shortcuts-pan-pitch",
     },
     Binding {
