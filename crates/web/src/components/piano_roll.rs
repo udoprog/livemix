@@ -39,6 +39,23 @@ pub(crate) fn is_black(pitch: u8) -> bool {
     BLACK.contains(&(pitch % 12))
 }
 
+/// **Where one pitch's row sits and how tall it is**, as percentages of a lane
+/// showing `span` semitones upward from `low`. Pitch runs up the drawing, so the
+/// highest note is at the top.
+///
+/// The roll's shaded rows, the notes drawn over them and the editor's keyboard
+/// down the left are the same keyboard seen three times, and a row that agreed
+/// with the keys about which pitches are black but not about where they are
+/// would be exactly as wrong as one that had the colours backwards. So a pitch
+/// is placed here once and every drawing asks.
+pub(crate) fn row_of(low: u8, span: u8, pitch: u8) -> (f64, f64) {
+    let span = span.max(1);
+    let row = 100.0 / f64::from(span);
+    let high = low.saturating_add(span.saturating_sub(1));
+
+    (f64::from(high.saturating_sub(pitch)) * row, row)
+}
+
 /// What a pitch is called, name and octave, the way a keyboard is labelled.
 /// Not a sentence, so it is the same in every language; see [`is_black`].
 pub(crate) fn pitch_name(pitch: u8) -> String {
@@ -230,7 +247,6 @@ impl Component for PianoRoll {
         let props = ctx.props();
 
         let span = props.span.max(1);
-        let row = 100.0 / f64::from(span);
         let high = props.low.saturating_add(span.saturating_sub(1));
 
         let len = props.len.max(1) as f64;
@@ -245,7 +261,7 @@ impl Component for PianoRoll {
                 return None;
             }
 
-            let top = f64::from(high.saturating_sub(pitch)) * row;
+            let (top, height) = row_of(props.low, span, pitch);
 
             Some(html! {
                 <span
@@ -255,7 +271,9 @@ impl Component for PianoRoll {
                         black.then_some("piano-row-black"),
                         octave.then_some("piano-row-octave"),
                     )}
-                    style={format!("top: {top:.4}%; height: {row:.4}%")}
+                    data-test="piano-row"
+                    data-note={pitch.to_string()}
+                    style={format!("top: {top:.4}%; height: {height:.4}%")}
                 />
             })
         });
@@ -272,7 +290,7 @@ impl Component for PianoRoll {
 
                 let left = (drawn.at as f64 - props.offset as f64) / len * 100.0;
                 let width = (drawn.len as f64 / len * 100.0).max(0.4);
-                let top = f64::from(high.saturating_sub(drawn.note)) * row;
+                let (top, row) = row_of(props.low, span, drawn.note);
 
                 let press = press.clone();
 
@@ -524,7 +542,109 @@ mod tests {
 
     use super::{
         DEFAULT_SPAN, FIT_SPAN, MAX_PITCH, MAX_SPAN, MIN_SPAN, Nudge, PianoRollProps, Pitch,
+        is_black, pitch_name, row_of,
     };
+
+    /// **The shaded rows are the black keys and nothing else.** The complaint
+    /// that started this was that the banding looked inverted, and a name is the
+    /// only thing that says which pitch a row is meant to be: `is_black` is
+    /// asserted against the sharps of every octave of the keyboard rather than
+    /// against the same five numbers it is written from.
+    #[test]
+    fn the_shaded_pitches_are_the_ones_a_keyboard_draws_black() {
+        for pitch in 0..=MAX_PITCH {
+            let named = pitch_name(pitch);
+            let sharp = named.contains('#');
+
+            assert_eq!(
+                is_black(pitch),
+                sharp,
+                "{named} is drawn {} and named {}",
+                match is_black(pitch) {
+                    true => "black",
+                    false => "white",
+                },
+                match sharp {
+                    true => "sharp",
+                    false => "natural",
+                }
+            );
+
+            assert!(
+                !(is_black(pitch) && pitch % 12 == 0),
+                "{named} is both a black key and the C an octave is counted from"
+            );
+        }
+    }
+
+    /// **One pitch is placed once**, so the roll's shaded rows, the notes over
+    /// them and the pane's keyboard cannot drift apart. Hand-tracing the two
+    /// call sites proves they agree today; this proves the arithmetic itself,
+    /// and the browser regression beside it proves the drawing does.
+    ///
+    /// What is asserted is what a misalignment would break: rows run downward
+    /// from the highest pitch, they tile the lane exactly, an octave is always
+    /// twelve rows, and no row hangs outside the drawing at any zoom.
+    #[test]
+    fn a_pitch_is_placed_in_the_same_row_by_everything_that_draws_it() {
+        for (low, span) in [
+            (0, MAX_SPAN),
+            (48, DEFAULT_SPAN),
+            (60, MIN_SPAN),
+            (36, FIT_SPAN),
+            (116, 12),
+        ] {
+            let high = low + span - 1;
+            let (_, height) = row_of(low, span, low);
+
+            assert!(
+                (height * f64::from(span) - 100.0).abs() < 1e-9,
+                "{span} rows of {height}% do not fill the lane"
+            );
+
+            let (top_of_high, _) = row_of(low, span, high);
+            assert!(
+                top_of_high.abs() < 1e-9,
+                "the highest pitch is not at the top of the drawing"
+            );
+
+            let (top_of_low, _) = row_of(low, span, low);
+            assert!(
+                (top_of_low + height - 100.0).abs() < 1e-9,
+                "the lowest pitch does not reach the floor of the drawing"
+            );
+
+            for pitch in low..=high {
+                let (top, _) = row_of(low, span, pitch);
+
+                assert!(
+                    (0.0..=100.0 - height + 1e-9).contains(&top),
+                    "{} sits at {top}% of a lane showing {low}..={high}",
+                    pitch_name(pitch)
+                );
+
+                if pitch < high {
+                    let (above, _) = row_of(low, span, pitch + 1);
+
+                    assert!(
+                        (top - above - height).abs() < 1e-9,
+                        "{} and the semitone above it do not sit one row apart",
+                        pitch_name(pitch)
+                    );
+                }
+
+                if pitch + 12 <= high {
+                    let (octave, _) = row_of(low, span, pitch + 12);
+
+                    assert!(
+                        (top - octave - height * 12.0).abs() < 1e-9,
+                        "{} is not twelve rows below its own octave",
+                        pitch_name(pitch)
+                    );
+                }
+            }
+        }
+    }
 
     /// **A fit shows every note and a little air**, and never less than an
     /// octave however few notes there are.

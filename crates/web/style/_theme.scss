@@ -63,7 +63,9 @@
     $rotary-track,
     $fader-cap,
     $block-lit,
-    $plot-accent
+    $plot-accent,
+    $piano-white,
+    $piano-black
 ) {
     --toward-fore: #{$fore};
     --toward-back: #{$back};
@@ -119,6 +121,16 @@
     --plot-cursor-color: #{rgba($fore, 0.55)};
     --plot-accent-color: #{$plot-accent};
 
+    --piano-white-color: #{$piano-white};
+    --piano-white-hover-color: #{color.mix($piano-black, $piano-white, 12%)};
+    --piano-white-held-color: #{color.mix($primary, $piano-white, 62%)};
+    --piano-black-color: #{$piano-black};
+    --piano-black-hover-color: #{color.mix($piano-white, $piano-black, 26%)};
+    --piano-black-held-color: #{color.mix($primary, $piano-black, 72%)};
+    --piano-key-edge-color: #{color.mix($piano-black, $piano-white, 32%)};
+    --piano-key-text-color: #{color.mix($piano-black, $piano-white, 86%)};
+    --piano-row-color: #{rgba($piano-black, 0.2)};
+
     --scrim-color: #{rgba(#000000, 0.8)};
     --shadow-color: #{rgba(#000000, $shadow)};
     --shadow-contact-color: #{rgba(#000000, $shadow-contact)};
@@ -161,7 +173,9 @@
         $rotary-track: #17181b,
         $fader-cap: #4c4c4c,
         $block-lit: #e0e1e5,
-        $plot-accent: #91cacf
+        $plot-accent: #91cacf,
+        $piano-white: #dde1e8,
+        $piano-black: #16181c
     );
 }
 
@@ -201,6 +215,8 @@
         $rotary-track: #9aa2b1,
         $fader-cap: #b9c1cd,
         $block-lit: #565f6d,
-        $plot-accent: #2d707a
+        $plot-accent: #2d707a,
+        $piano-white: #ffffff,
+        $piano-black: #232830
     );
 }

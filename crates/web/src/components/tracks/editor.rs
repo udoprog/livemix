@@ -17,7 +17,7 @@
 use super::*;
 
 use crate::components::seam::{Seam as Split, Seamed};
-use crate::components::{Choice, ChoiceBar, MIN_LEN, is_black, pitch_name};
+use crate::components::{Choice, ChoiceBar, MIN_LEN, is_black, pitch_name, row_of};
 
 /// The open track and the in-flight seam drag. Settled sizing belongs to the
 /// tracks settings, so closing the pane does not discard it.
@@ -591,10 +591,13 @@ impl Tracks {
     /// Only the C at the foot of each octave is named. The rows are the roll's
     /// own height and there is no room for twelve labels in an octave, and a
     /// keyboard is read by counting from a C anyway.
+    ///
+    /// **Even that name is withheld once a row is shorter than the word.** Which
+    /// rows those are depends on the zoom and on how tall the pane has been
+    /// dragged, neither of which is known here, so the stylesheet measures the
+    /// key it has actually drawn rather than this guessing from `span`.
     fn editor_keys(&self, ctx: &Context<Self>, pitch: Pitch) -> Html {
         let span = pitch.span.max(1);
-        let row = 100.0 / f64::from(span);
-        let high = pitch.high();
         let link = ctx.link();
 
         let up = link.callback(|e: PointerEvent| {
@@ -607,7 +610,7 @@ impl Tracks {
                 let note = pitch.low.checked_add(step)?;
                 let black = is_black(note);
                 let octave = note % 12 == 0;
-                let top = f64::from(high.saturating_sub(note)) * row;
+                let (top, row) = row_of(pitch.low, span, note);
 
                 Some(html! {
                     <span
@@ -639,7 +642,11 @@ impl Tracks {
                         onpointercancel={up.clone()}
                     >
                         if octave {
-                            <span class="piano-key-name">{pitch_name(note)}</span>
+                            <span
+                                class="piano-key-name"
+                                data-test="note-key-name"
+                                data-note={note.to_string()}
+                            >{pitch_name(note)}</span>
                         }
                     </span>
                 })

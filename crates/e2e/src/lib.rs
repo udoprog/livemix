@@ -1051,6 +1051,29 @@ impl TestDriver {
         value.json().as_f64().context("computed color alpha")
     }
 
+    /// **Which way a computed colour moves what is painted under it.** The
+    /// property is filled over mid grey by the browser itself and the result
+    /// compared with it, so a band's direction is measured rather than read off
+    /// a serialization: negative darkens, positive lightens, zero paints
+    /// nothing. `color-mix()` and a legacy `rgba()` are the same measurement.
+    pub async fn color_shift(&self, element: &TestElement, property: &str) -> Result<f64> {
+        let value = self.inner.execute(
+            "const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1; \
+             const context = canvas.getContext('2d'); \
+             context.fillStyle = '#808080'; context.fillRect(0, 0, 1, 1); \
+             context.fillStyle = 'transparent'; \
+             context.fillStyle = getComputedStyle(arguments[0]).getPropertyValue(arguments[1]); \
+             context.fillRect(0, 0, 1, 1); \
+             const painted = context.getImageData(0, 0, 1, 1).data; \
+             return (painted[0] + painted[1] + painted[2]) / 3 - 128;",
+            vec![element.inner.to_json()?, serde_json::json!(property)],
+        ).await?;
+        value
+            .json()
+            .as_f64()
+            .context("what a computed colour paints")
+    }
+
     /// Press the middle button over an element.
     pub async fn middle_click(&self, element: &TestElement) -> Result<()> {
         tracing::trace!("Middle-clicking an element");
@@ -1423,6 +1446,48 @@ impl TestDriver {
                     .collect()
             })
             .unwrap_or_default())
+    }
+
+    /// **Where every match sits down the page, with the attribute that names
+    /// it, in one pass.** A band is a top and a height, which is all two things
+    /// drawn in different columns have to agree about.
+    ///
+    /// Measuring a hundred elements one handle at a time is a round trip each
+    /// for the attribute and another for the box, which is a test that runs out
+    /// of time rather than one that fails. A node the browser is not drawing has
+    /// no box and is left out, so a count is also an answer to what is shown.
+    pub async fn bands(&self, selector: &str, attr: &str) -> Result<Vec<(String, f64, f64)>> {
+        let script = format!(
+            "return Array.from(document.querySelectorAll({})) \
+             .filter(n => n.getClientRects().length > 0) \
+             .map(n => [n.getAttribute({}) ?? '', \
+             n.getBoundingClientRect().top, n.getBoundingClientRect().height])",
+            serde_json::to_string(selector)?,
+            serde_json::to_string(attr)?,
+        );
+
+        let read = self.inner.execute(script, Vec::new()).await?;
+        let read = read.json();
+
+        let rows = read.as_array().context("a list of bands")?;
+        let mut bands = Vec::with_capacity(rows.len());
+
+        for row in rows {
+            let row = row.as_array().context("a band")?;
+
+            bands.push((
+                row.first()
+                    .and_then(|name| name.as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                row.get(1).and_then(|top| top.as_f64()).context("a top")?,
+                row.get(2)
+                    .and_then(|height| height.as_f64())
+                    .context("a height")?,
+            ));
+        }
+
+        Ok(bands)
     }
 
     /// Dispatch a named key on a focused element, including keys WebDriver cannot encode.

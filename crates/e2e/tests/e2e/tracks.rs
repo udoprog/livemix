@@ -4054,6 +4054,243 @@ pub async fn the_editors_roll_stands_under_the_timeline_to_the_pixel(
     Ok(())
 }
 
+/// A shaded pitch row of the pane's roll, and a black key of the pane's own
+/// keyboard. Nothing but the pitch says the two belong together: the row is
+/// drawn inside a take and the key stands in the column beside it, under a
+/// different parent, and each works its position out from the window separately.
+const EDITOR_BLACK_ROW: &str = "[data-test='note-editor'] [data-test='piano-row'].piano-row-black";
+const EDITOR_BLACK_KEY: &str = "[data-test='note-key'].piano-key-black";
+
+/// The name written on the C at the foot of an octave, which is the only label
+/// the keyboard carries.
+const EDITOR_KEY_NAME: &str = "[data-test='note-key-name']";
+
+/// The zoom in, which the bar offers beside the zoom out already named above.
+const EDITOR_PITCH_IN: &str = "[data-test='note-editor-pitch-in']";
+
+/// Where every match sits down the page, by the pitch it names, lowest first and
+/// one pitch only once - two takes drawing the same window draw the same rows.
+async fn pitch_bands(driver: &TestDriver, selector: &str) -> Result<Vec<(u8, f64, f64)>> {
+    let mut bands = Vec::<(u8, f64, f64)>::new();
+
+    for (note, top, height) in driver.bands(selector, "data-note").await? {
+        let note = note
+            .parse::<u8>()
+            .with_context(|| format!("{selector} names no pitch"))?;
+
+        if bands.iter().any(|&(seen, ..)| seen == note) {
+            continue;
+        }
+
+        bands.push((note, top, height));
+    }
+
+    bands.sort_by_key(|&(note, ..)| note);
+    Ok(bands)
+}
+
+/// The shaded rows and the black keys, said the same way, so a mismatch reads as
+/// one line rather than as two lists somebody has to align by eye.
+async fn rows_against_keys(driver: &TestDriver, at: &str) -> Result<()> {
+    let rows = pitch_bands(driver, EDITOR_BLACK_ROW).await?;
+    let keys = pitch_bands(driver, EDITOR_BLACK_KEY).await?;
+
+    ensure!(
+        rows.len() >= 5,
+        "{at}: the pane shades {} rows, which is under an octave of them",
+        rows.len()
+    );
+
+    let shaded = rows.iter().map(|&(note, ..)| note).collect::<Vec<_>>();
+    let black = keys.iter().map(|&(note, ..)| note).collect::<Vec<_>>();
+
+    ensure!(
+        shaded == black,
+        "{at}: the shaded rows are {shaded:?} where the black keys are {black:?}"
+    );
+
+    for (&(note, row, row_height), &(_, key, key_height)) in rows.iter().zip(&keys) {
+        ensure!(
+            (row - key).abs() <= 1.0 && (row_height - key_height).abs() <= 1.0,
+            "{at}: pitch {note} is shaded at {row}+{row_height} \
+             where its own key is at {key}+{key_height}"
+        );
+    }
+
+    Ok(())
+}
+
+/// **The shaded rows are the black keys, and they are drawn where the black keys
+/// are.** Reported as banding that looked inverted, and two things were wrong at
+/// once. The band was painted with the theme's foreground, which lightens a row
+/// in the dark theme rather than darkening it, so the rows that read as dark
+/// were the white ones. And the take the roll is drawn in was inset three pixels
+/// top and bottom with a border besides, so the rows tiled a slightly shorter
+/// lane than the keyboard did and drifted out of their own keys - by most of a
+/// row by the bottom of the drawing.
+///
+/// Neither is visible in the arithmetic, which agreed with itself throughout, so
+/// this measures the rows and the keys as the browser lays them out: same pitch,
+/// same band, at the opening zoom, zoomed out, and after the keyboard has been
+/// panned. The band's direction is measured too, because a band on exactly the
+/// right rows that lightens them is the complaint all over again.
+#[tracing::instrument(skip_all)]
+pub async fn the_rolls_shaded_rows_stand_on_the_keyboards_black_keys(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    rows_against_keys(driver, "at the opening zoom").await?;
+
+    let row = driver
+        .find_all(By::Css(EDITOR_BLACK_ROW))
+        .await?
+        .pop()
+        .context("the pane shades no row to read a colour off")?;
+
+    let shift = driver.color_shift(&row, "background-color").await?;
+
+    ensure!(
+        shift < -4.0,
+        "the shaded rows move what is under them by {shift}, which is no darker band"
+    );
+
+    driver.snapshot("piano-rows-on-black-keys").await?;
+
+    let was = pitch_bands(driver, EDITOR_BLACK_ROW).await?.len();
+
+    for _ in 0..3 {
+        driver.find_one_by(EDITOR_PITCH_OUT).await?.click().await?;
+    }
+
+    driver
+        .wait_until("more of the keyboard to be on screen", async || {
+            Ok(pitch_bands(driver, EDITOR_BLACK_ROW).await?.len() > was)
+        })
+        .await?;
+
+    rows_against_keys(driver, "zoomed out").await?;
+
+    let lowest = pitch_bands(driver, EDITOR_BLACK_ROW)
+        .await?
+        .first()
+        .map(|&(note, ..)| note)
+        .context("the pane shades no row to pan away from")?;
+
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+
+    for _ in 0..4 {
+        driver.wheel_alt(&roll, 120.0, true).await?;
+    }
+
+    driver
+        .wait_until("the keyboard to have been panned", async || {
+            let Some(&(now, ..)) = pitch_bands(driver, EDITOR_BLACK_ROW).await?.first() else {
+                return Ok(false);
+            };
+
+            Ok(now != lowest)
+        })
+        .await?;
+
+    rows_against_keys(driver, "panned down the keyboard").await?;
+
+    Ok(())
+}
+
+/// **A note name is written on the key it belongs to, or it is not written at
+/// all.** Reported as names that became unreadable: the label kept its size
+/// while the row under it shrank, so it was clipped by its own key and crowded
+/// the rows either side of it.
+///
+/// How short a row is depends on the zoom *and* on how far down the window the
+/// pane has been dragged, so what withholds the name is the stylesheet measuring
+/// the key it actually drew rather than anything counted from the span. That is
+/// what no amount of reading the source answers, so the pane is zoomed in until
+/// the names are there and sitting inside their keys, out until they are gone,
+/// and in again until they are back.
+#[tracing::instrument(skip_all)]
+pub async fn the_keyboards_note_names_go_when_a_row_is_too_short_for_them(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    async fn zoom_in_until_named(driver: &TestDriver) -> Result<()> {
+        let mut keys = Vec::new();
+
+        for _ in 0..8 {
+            if !pitch_bands(driver, EDITOR_KEY_NAME).await?.is_empty() {
+                return Ok(());
+            }
+
+            keys = pitch_bands(driver, EDITOR_KEYS).await?;
+            driver.find_one_by(EDITOR_PITCH_IN).await?.click().await?;
+        }
+
+        driver
+            .wait_until("a name to be written on a key", async || {
+                Ok(!pitch_bands(driver, EDITOR_KEY_NAME).await?.is_empty())
+            })
+            .await
+            .with_context(|| {
+                let tallest = keys
+                    .iter()
+                    .map(|&(.., height)| height)
+                    .fold(0.0_f64, f64::max);
+
+                format!("the pane never named a key; its rows reached {tallest}px")
+            })
+    }
+
+    zoom_in_until_named(driver).await?;
+
+    let named = pitch_bands(driver, EDITOR_KEY_NAME).await?;
+    let keys = pitch_bands(driver, EDITOR_KEYS).await?;
+
+    for &(note, top, height) in &named {
+        let &(_, key, key_height) = keys
+            .iter()
+            .find(|&&(key, ..)| key == note)
+            .with_context(|| format!("pitch {note} is named by no key of the keyboard"))?;
+
+        ensure!(
+            top >= key - 1.0 && top + height <= key + key_height + 1.0,
+            "the name of pitch {note} covers {top}+{height} \
+             where its key is only {key}+{key_height}"
+        );
+    }
+
+    let name = driver.find_one_by(EDITOR_KEY_NAME).await?;
+
+    ensure!(
+        !name.text().await?.trim().is_empty(),
+        "the keyboard draws a name with nothing written on it"
+    );
+
+    driver.snapshot("piano-key-names-shown").await?;
+
+    for _ in 0..10 {
+        driver.find_one_by(EDITOR_PITCH_OUT).await?.click().await?;
+    }
+
+    driver
+        .wait_until(
+            "the names to go once there is no room for them",
+            async || Ok(pitch_bands(driver, EDITOR_KEY_NAME).await?.is_empty()),
+        )
+        .await?;
+
+    driver.snapshot("piano-key-names-hidden").await?;
+
+    driver.find_one_by(EDITOR_PITCH_FIT).await?.click().await?;
+
+    zoom_in_until_named(driver).await?;
+
+    Ok(())
+}
+
 /// The top shaded pitch is outside the imported notes. Grabbing its coordinates
 /// reaches the take rather than one of the note-editing handles over it.
 async fn take_grab(driver: &TestDriver, snippet: &str) -> Result<e2e::TestElement> {
@@ -4405,6 +4642,13 @@ pub async fn the_note_editor_keeps_its_split_across_reload(
 /// **The pane is usable in a narrow window and never scrolls sideways.** The
 /// tracks window is one a person docks, and a panel that answers a narrow dock
 /// by growing a horizontal scrollbar is broken rather than tight.
+///
+/// The C is read off the key rather than off the screen. A window this size
+/// leaves the rows shorter than the word, and a name is withheld at that point
+/// instead of being clipped by its own key - which is
+/// [`the_keyboards_note_names_go_when_a_row_is_too_short_for_them`]'s subject,
+/// not this one's. What is asked here is that the keyboard is still drawing the
+/// pitch, and still says which pitch it is.
 #[tracing::instrument(skip_all)]
 pub async fn the_editor_fits_a_narrow_window_without_scrolling_sideways(
     driver: &mut TestDriver,
@@ -4443,7 +4687,7 @@ pub async fn the_editor_fits_a_narrow_window_without_scrolling_sideways(
         driver
             .find_one_by("[data-test='note-key'][data-note='60']")
             .await?
-            .text()
+            .prop("textContent")
             .await?
             .trim()
             == "C4",

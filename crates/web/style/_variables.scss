@@ -87,6 +87,19 @@ $plot-cursor-color: var(--plot-cursor-color);
 
 $plot-accent-color: var(--plot-accent-color);
 
+$piano-white-color: var(--piano-white-color);
+$piano-white-hover-color: var(--piano-white-hover-color);
+$piano-white-held-color: var(--piano-white-held-color);
+$piano-black-color: var(--piano-black-color);
+$piano-black-hover-color: var(--piano-black-hover-color);
+$piano-black-held-color: var(--piano-black-held-color);
+$piano-key-edge-color: var(--piano-key-edge-color);
+$piano-key-text-color: var(--piano-key-text-color);
+$piano-row-color: var(--piano-row-color);
+
+$piano-key-name-size: 10px;
+$piano-key-name-room: 13px;
+
 $layer-carried-maximized: 400;
 $layer-dock: 500;
 $layer-maximized: 1000;

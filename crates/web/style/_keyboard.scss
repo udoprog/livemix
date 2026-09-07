@@ -1,4 +1,3 @@
-@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -55,15 +54,15 @@
 .keyboard-white {
     flex: 1 1 0;
     min-width: 0;
-    background: $raised-color;
-    box-shadow: inset -1px 0 0 0 theme.gloss($raised-color, -35%);
+    background: $piano-white-color;
+    box-shadow: inset -1px 0 0 0 $piano-key-edge-color;
 
     &:hover {
-        background: theme.gloss($raised-color, -8%);
+        background: $piano-white-hover-color;
     }
 
     &.held {
-        background: theme.wash($primary-color, 45%, $raised-color);
+        background: $piano-white-held-color;
     }
 }
 
@@ -73,14 +72,14 @@
     height: 62%;
     transform: translateX(-50%);
     border-radius: 0 0 $border-radius $border-radius;
-    background: theme.gloss($raised-color, -80%);
+    background: $piano-black-color;
     z-index: 1;
 
     &:hover {
-        background: theme.gloss($raised-color, -66%);
+        background: $piano-black-hover-color;
     }
 
     &.held {
-        background: theme.wash($primary-color, 55%, theme.gloss($raised-color, -80%));
+        background: $piano-black-held-color;
     }
 }
