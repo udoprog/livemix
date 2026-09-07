@@ -5,79 +5,95 @@ settled design decisions are in `AGENTS.md`; completed work is in Git history.
 Prune an item when it lands or is rejected. Add tests with implementation,
 especially real processing-cycle tests for audio/MIDI behavior.
 
-Follow `AGENTS.md` for verification and coordination. Builds/tests remain
-user-run by default; agents may compile
-test targets with `cargo check` and must report that tests were not executed.
-Exception for the current verification: the user explicitly requested a running
-development version on 2026-09-07 and now explicitly requests an e2e regression.
-Its necessary targeted builds and execution are authorized, not releases or
-installation. The live browser check and both targeted keyboard e2e tests passed;
-their implementation and verification details are in Git history and `AGENTS.md`.
+Follow `AGENTS.md` for verification and coordination. Builds and tests remain
+user-run by default. An agent may `cargo fmt` what it touched, `cargo check` the
+affected test targets, and run the single named test it added; it must say so
+and must not run a full sweep, e2e, a release or an installation without being
+asked. The 2026-09-07 exception for a running development version and a
+keyboard e2e regression is spent: both targeted keyboard e2e tests and the live
+browser check passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority: reported signal-path bugs
 
 - [ ] **Enable generated audio on an unrouted MIDI-enabled channel.**
-  **channel_surface:** adding a synthesizer or audio generator must make the
-  channel carry audio when its configured audio width permits it, even without
-  input-device routes. Check actual processing, carries, fader and audio meters;
-  distinguish audio None from an unrouted mono/stereo channel.
+  **channel_surface, dispatched 2026-09-07 on `codex/unrouted-generated-audio`:**
+  adding a synthesizer or audio generator must make the channel carry audio when
+  its configured audio width permits it, even without input-device routes. Check
+  actual processing, carries, fader and audio meters; distinguish audio None from
+  an unrouted mono/stereo channel. `codex/unrouted-instrument`,
+  `codex/internal-virtual-engine` and `codex/virtual-instrument-scheduling` hold
+  neighbouring attempts worth reading before editing.
 - [ ] **Expose routable MIDI inputs on synthesizer plugins.**
-  **channel_contract:** a synth's MIDI input must appear as a MIDI endpoint in
-  plugin routing, analogous to audio effect inputs. Follow the endpoint through
-  the contract, routing UI and actual delivery; do not offer a silent route.
+  **channel_contract, dispatched 2026-09-07 on `codex/synth-midi-inputs`:** a
+  synth's MIDI input must appear as a MIDI endpoint in plugin routing, analogous
+  to audio effect inputs. Follow the endpoint through the contract, routing UI
+  and actual delivery; do not offer a silent route. `codex/virtual-routing-visibility`,
+  `codex/notes-only-plugin-picker` and `codex/dormant-midi-rule-label` hold
+  neighbouring attempts worth reading before editing.
 - [ ] **Deliver MIDI track playback to a pre-fader channel tap.**
-  **channel_backend:** reproduce the reported MIDI-enabled channel setup from a
-  consistent copy of the production database. Never edit the original. Trace
-  playback through the selected tap into the channel and synth, with processing
-  regressions and browser coverage where practical.
+  **channel_backend, queued behind the two-worker cap:** reproduce the reported
+  MIDI-enabled channel setup from a consistent copy of the production database at
+  `~/.config/livemix/livemix.db`, which is present. Never edit the original.
+  Trace playback through the selected tap into the channel and synth, with
+  processing regressions and browser coverage where practical.
 
-Each item has its own agent and worktree. Finish or checkpoint the older work
-below before switching branches; the lead reviews and merges ready changes.
+## Checkpoints awaiting lead merge
 
-Older batch paused at safe checkpoints (2026-09-07):
+Reviewed 2026-09-07. Each branch is one clean commit in its worktree with
+nothing uncommitted, and each satisfies a numbered item below rather than
+standing on its own. None has been verified by the lead yet, so a merge still
+needs the targeted tests and the incremental browser suite the landing calls for.
 
-- **channel_contract:** bound e2e browser startup and teardown, including crashes.
-- **channel_backend:** protect every live crossfade part during reaping and
-  recording references held by active note undo.
-- **channel_surface:** fix confirmed pitch/voice transition and tail defects;
-  add high-sample-rate period-search coverage without choosing a Nyquist policy.
-- **lead:** review and merge finished changes, maintain this list, and coordinate
-  compile checks. No Windows work, installation or full test sweep in this batch.
+- `codex/protect-recording-references` @ ebc6b4a3 in `channel-backend`, one
+  commit over `state/tracks.rs`. Adds `recording_references`, widens
+  `snippet_files` and `orphaned_recordings` past the first crossfade part, and
+  carries three async regressions for reaping, placed parts across history and an
+  evicted note claim. Satisfies *Protect every recording still needed by a take
+  or active undo*.
+- `codex/e2e-browser-deadlines` @ c30e266d in `channel-contract`, one commit over
+  `crates/e2e`. Bounds session creation, quit and reaping in `driver.rs`, adds
+  `worker_with`, and carries twelve harness regressions for timeouts, protocol
+  errors, hung quits, crashes and cancellation. Satisfies *Bound browser startup
+  and cleanup in the e2e harness*.
+- `codex/pitch-voice-transition-fixes` @ ec6a9493 in `channel-surface`, one
+  commit over `plugins/pitch.rs` and `plugins/shift.rs`. Scales the decimated and
+  full-rate search histories with the rate via `history_len`, adds
+  `shortest_peak`, and covers 70/110 Hz at 48/96/192 kHz. Satisfies the
+  low-note half of *Finish the pitch/voice source-review findings* and chooses no
+  Nyquist policy.
+
+The stale `keyboard-investigation` worktree and branch were pruned on 2026-09-07;
+its head was already an ancestor of `main`.
 
 ## Routing, MIDI and DSP
 
-- [ ] **Windows MIDI transport is missing.** Independent endpoints exist, but
-  hardware MIDI and Virtual Instrument injection need a Windows event transport.
-- [ ] **Compile and verify the Windows backend after the endpoint changes.**
-  Deferred at the user's request on 2026-09-06; do not retry win11 for now.
-  Linux checks do not cover WASAPI. Include `Control::rebind` feed/carries
-  updates and `a_rebind_settles_what_an_output_strip_carries`.
-  Use the worktree's `WIN_MOUNT` with `./win-build.sh -c` when Windows is available.
 - [ ] **Measure Voice Alien/Underwater tails.** Their feedback/all-pass histories
   remain outside the shifting presets' tail fix. Bound audible decay across
-  sample rates and sweep positions before choosing a budget.
-- [ ] **Finish the pitch/voice source-review findings.** Fix low-note
-  period-search coverage at 96/192 kHz.
-  Do not choose the separate high-pitch policy.
+  sample rates and sweep positions before choosing a budget. The numeric decay
+  is measurable here; the audible half needs the user.
+- [ ] **Finish the pitch/voice source-review findings.** The low-note
+  period-search coverage at 96/192 kHz sits on `codex/pitch-voice-transition-fixes`
+  above and is unmerged. Do not choose the separate high-pitch policy.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
-- [ ] **Acknowledge note releases before retiring a remote-peer output.** The
-  network send queue cannot prove remote consumption. PipeWire now retains the
-  original MIDI endpoint for releases and downstream buffer acknowledgement,
-  bounded by two seconds; verify this on a live daemon as well as the added
-  regression tests. Windows needs an event transport first. Never pay old debt
-  to a replacement port.
+- [ ] **Verify MIDI driver-group/quantum behavior on a running system.**
+  Controller links are separate from audio, but check the actual Midi-Bridge
+  group and whether `clock.force-quantum=64` still overrides per-node settings.
+  A PipeWire daemon and `pw-cli`/`pw-metadata`/`pw-dump` are available here, so
+  this needs no build.
 
 ## Tracks, persistence and regression coverage
 
 - [ ] **Bound browser startup and cleanup in the e2e harness.** They run outside
   the per-test timeout. A Firefox graphics crash left WebDriver cleanup waiting
   indefinitely; cleanup must still reap the test's browser and driver on failure.
+  Implemented on `codex/e2e-browser-deadlines` above and unmerged.
 - [ ] **Protect every recording still needed by a take or active undo.**
   `snippet_files` and `orphaned_recordings` still read only the first crossfade
   part; reaping must preserve all live parts. Active note undo and saved placement
   steps must also protect the recordings their file work or restored parts need.
+  Implemented on `codex/protect-recording-references` above and unmerged.
 
 ## UI fixes and investigations
 
@@ -85,14 +101,16 @@ Older batch paused at safe checkpoints (2026-09-07):
   button-group pattern inside `<menu>`. Buttons should share the available width
   equally and have a sensible minimum size; wrap the group when necessary rather
   than squeezing buttons below that size. Apply it to the buttons at the top of
-  strip context menus and check narrow menus as well as longer labels.
+  strip context menus and check narrow menus as well as longer labels. This is
+  the next dispatch when a worker slot frees.
 
 Visual findings below retain their evidence, not a claim of fresh visual
-verification. Existing screenshot sets are under
-`/home/me/.claude/jobs/febefd45/tmp/`: `shots/`, `shots2/` (light), and
-`shots-dark/`. Inspect the named frame and trace the current rule before editing.
-The user's standard is modern, subtle, efficient and non-intrusive; use color
-for meaningful signals. A narrow dock is a valid test case, not itself a bug.
+verification. The screenshot sets were confirmed present on 2026-09-07 under
+`/home/me/.claude/jobs/febefd45/tmp/`: `shots/` (108 frames), `shots2/` (168,
+light) and `shots-dark/` (169). Inspect the named frame and trace the current
+rule before editing. The user's standard is modern, subtle, efficient and
+non-intrusive; use color for meaningful signals. A narrow dock is a valid test
+case, not itself a bug.
 
 - [ ] **Unify pre/post-fader strength and add a non-hue cue.** The strip,
   chain-drop and routing-matrix treatments use different alpha/wash strengths;
@@ -114,7 +132,9 @@ for meaningful signals. A narrow dock is a valid test case, not itself a bug.
 
 ## Decisions and measurements before implementation
 
-These are not authorization to redesign the feature.
+These are not authorization to redesign the feature. Every one of them waits on
+the user's answer and no agent may settle one on its own; they are parked on
+feedback, and the work each gates cannot start before the answer.
 
 - **High synth pitches:** keep aliasing, silence pitches above Nyquist, or clamp
   (which mistunes them)? The runaway oscillator magnitude is already fixed.
@@ -154,17 +174,41 @@ These are not authorization to redesign the feature.
   Tracks/piano roll, plots/analyzers, manual and settings remain review gaps.
   Trace claims to current styles; use existing snapshots and do not add
   screenshot calls solely for review.
-- [ ] **Profile a metering browser desk before more frame optimization.**
-  Establish analyzer cost and whether settings/plugin redraws matter beside
-  meters; allocation counts alone are not a profile.
-- [ ] **Verify the PipeWire report's proposed reproducer.** The source-checked
-  draft is in `docs/pipewire-control-mixer-report.md`. It still needs an affected
-  runtime version and executable reproduction log; nothing has been submitted.
-- [ ] **Verify MIDI driver-group/quantum behavior on a running system.**
-  Controller links are separate from audio, but check the actual Midi-Bridge
-  group and whether `clock.force-quantum=64` still overrides per-node settings.
-- [ ] **Measure network MIDI on two machines for an hour.** Report clock drift
-  and fast-path loss on a real network; repository checks cannot substitute.
 
 Batch adversarial and visual reviews recur when local work accumulates beyond
 `origin/main`; completion of one pass does not retire that review practice.
+
+## Parked
+
+Each item below is blocked by something no agent in this checkout can supply.
+The rationale is part of the item: unpark it when the stated blocker lifts, and
+do not re-file it as ordinary work in the meantime.
+
+- **Windows MIDI transport is missing.** Independent endpoints exist, but
+  hardware MIDI and Virtual Instrument injection need a Windows event transport.
+  *Parked on environment:* there is no Windows host reachable from here, and the
+  user deferred win11 on 2026-09-06.
+- **Compile and verify the Windows backend after the endpoint changes.** Linux
+  checks do not cover WASAPI. Include `Control::rebind` feed/carries updates and
+  `a_rebind_settles_what_an_output_strip_carries`. Use the worktree's
+  `WIN_MOUNT` with `./win-build.sh -c` when Windows is available. *Parked on
+  environment and on the user's 2026-09-06 deferral;* do not retry win11 for now.
+- **Acknowledge note releases before retiring a remote-peer output.** The
+  network send queue cannot prove remote consumption. PipeWire now retains the
+  original MIDI endpoint for releases and downstream buffer acknowledgement,
+  bounded by two seconds. Never pay old debt to a replacement port. *Parked on
+  environment:* the PipeWire half is implemented with regressions and what
+  remains is confirmation on a live daemon plus the Windows event transport
+  above, which is itself parked.
+- **Profile a metering browser desk before more frame optimization.** Establish
+  analyzer cost and whether settings/plugin redraws matter beside meters;
+  allocation counts alone are not a profile. *Parked on authorization:* this
+  needs a built, instrumented desk under a profiler, and builds are user-run.
+- **Verify the PipeWire report's proposed reproducer.** The source-checked draft
+  is in `docs/pipewire-control-mixer-report.md`. It still needs an affected
+  runtime version and an executable reproduction log; nothing has been submitted.
+  *Parked on external dependency:* the affected upstream version is not installed
+  here, and submitting the report upstream is the user's call, not an agent's.
+- **Measure network MIDI on two machines for an hour.** Report clock drift and
+  fast-path loss on a real network; repository checks cannot substitute. *Parked
+  on environment:* only one machine is available to this checkout.
