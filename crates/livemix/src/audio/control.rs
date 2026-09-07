@@ -1185,7 +1185,12 @@ pub(crate) fn refresh_tracks(
     mixer.playbacks.want(playbacks.drain(..));
 }
 
-/// How wide a track's rings have to be, which is how wide the strip it taps is.
+/// How wide a track's rings have to be, which is how wide the strip it taps
+/// is. `None` means the strip itself could not be resolved yet - the port or
+/// bus is gone, or has not been attached - and is what tells `refresh_tracks`
+/// to hold the previous provisioning rather than replace it. A MIDI-only
+/// strip resolves fine and is `Some(0)`: it has no audio to carry, not an
+/// unknown width, and a track on it must still be provisioned.
 pub(crate) fn track_width(
     strip: impl Fn(ApiPortId) -> Option<(usize, Direction)>,
     mixer: &Processor,
@@ -1206,9 +1211,7 @@ pub(crate) fn track_width(
         }
     };
 
-    u8::try_from(count.clamp(0, api::MAX_CHANNELS))
-        .ok()
-        .filter(|&c| c > 0)
+    u8::try_from(count.clamp(0, api::MAX_CHANNELS)).ok()
 }
 
 /// Change one setting of one plugin, wherever its chain is hosted.
@@ -1687,6 +1690,134 @@ mod tests {
                 "unchanged negotiation"
             );
         }
+    }
+
+    /// **A track with no explicit feed plays back into the same point it
+    /// taps.** A lane recorded from a MIDI-enabled channel's own pre-fader
+    /// point, with nothing said about where it plays back, has to reach the
+    /// synth standing at that same point when the take is replayed - which
+    /// means `refresh_tracks` must provision and want it in the first place,
+    /// something a mixer-only rig can't prove because it builds
+    /// `WantedPlayback` by hand and never asks `track_width` anything.
+    #[test]
+    fn a_playback_track_with_no_explicit_feed_reaches_the_synth_it_taps() {
+        use api::{Direction, Kind, PluginKind, TrackTarget};
+
+        use crate::mixer::MIDI_1_0;
+        use crate::mixer::testing::{Rig, Target};
+
+        let shared =
+            crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+        let client = shared.notify_client();
+        let state = shared.shared();
+
+        let port_id = state.add_port(Direction::Input, Kind::Mono, true);
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .mixed_input(Kind::Mono)
+            .bus(Kind::Mono)
+            .output(Kind::Mono)
+            .route(0, 0)
+            .send(0, 0)
+            .builtin(
+                Target::Input(0),
+                api::Insertion::PreFader,
+                PluginKind::Synth,
+            )
+            .build();
+
+        rig.mixer.inputs[0].id = port_id;
+        rig.mixer.graph_rate = 48_000;
+        rig.connected(0, false, false);
+
+        let track_id = state
+            .add_track(
+                Some(TrackTarget::Port { id: port_id }),
+                api::Insertion::PreFader,
+            )
+            .expect("the track taps a port that exists");
+
+        let mut scratch = super::TrackScratch::default();
+        super::refresh_tracks(&mut scratch, &mut rig.mixer, &client, |id| {
+            (id == port_id).then_some((0, Direction::Input))
+        });
+
+        let (_formats, mut disk) = shared.exchange().claim_disk(track_id);
+        let mut events = disk
+            .playback_events
+            .take()
+            .expect("a MIDI-carrying lane claims a playback events end");
+
+        assert!(events.write(0, MIDI_1_0, &[0x90, 60, 100]));
+
+        rig.set_transport(true, false);
+
+        for _ in 0..8 {
+            rig.cycle().expect("sounding cycle");
+        }
+
+        let loudest = rig
+            .published(0, 0)
+            .iter()
+            .fold(0.0f32, |peak, &s| peak.max(s.abs()));
+
+        assert!(
+            loudest > 0.0,
+            "a MIDI take played into a track with no explicit feed never reached \
+             the synth on the channel it taps"
+        );
+    }
+
+    /// **A track on a MIDI-only channel is still a track.** `track_width`
+    /// answers `None` for a port with no audio channels at all, and
+    /// `refresh_tracks` reads that the same way it reads "the port isn't
+    /// attached yet" - by skipping the track's row entirely, before either of
+    /// its `WantedCapture`/`WantedPlayback` is pushed. That is right the first
+    /// time a genuinely audio-width lane's port has not negotiated a format
+    /// yet, but a MIDI-only channel never will negotiate one: there is no
+    /// audio format to wait for, so the skip is permanent and the track is
+    /// silently unprovisionable for as long as the port stays MIDI-only.
+    #[test]
+    fn a_track_on_a_midi_only_channel_still_gets_provisioned() {
+        use api::{Direction, Kind, TrackTarget};
+
+        use crate::mixer::testing::Rig;
+
+        let shared =
+            crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+        let client = shared.notify_client();
+        let state = shared.shared();
+
+        let port_id = state.add_port(Direction::Input, Kind::None, true);
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .midi_input()
+            .midi_output()
+            .direct(0, 0)
+            .build();
+
+        rig.mixer.inputs[0].id = port_id;
+        rig.mixer.graph_rate = 48_000;
+
+        let track_id = state
+            .add_track(
+                Some(TrackTarget::Port { id: port_id }),
+                api::Insertion::PreFader,
+            )
+            .expect("the track taps a port that exists");
+
+        let mut scratch = super::TrackScratch::default();
+        super::refresh_tracks(&mut scratch, &mut rig.mixer, &client, |id| {
+            (id == port_id).then_some((0, Direction::Input))
+        });
+
+        assert!(
+            shared.exchange().formats(track_id).is_some(),
+            "a MIDI-only channel's own track was never provisioned, so nothing \
+             it plays back can ever reach the channel it taps"
+        );
     }
 
     /// **A lane records the half its target is actually carrying**, not the

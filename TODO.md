@@ -13,22 +13,7 @@ asked. The 2026-09-07 exception for a running development version and a
 keyboard e2e regression is spent: both targeted keyboard e2e tests and the live
 browser check passed, and their details are in Git history and `AGENTS.md`.
 
-## High priority: reported signal-path bugs
-
-- [ ] **Deliver MIDI track playback to a pre-fader channel tap.**
-  **channel_backend, dispatched 2026-09-07 on `codex/midi-track-playback-tap`.
-  Re-scoped 2026-09-07:**
-  the delivery half has landed - `Processor::read_inputs` now hands a port's own
-  MIDI endpoint to its chain, so a synth on the channel sounds from whatever
-  reaches that endpoint. What remains is getting track playback onto it through
-  the *selected* tap: reproduce the reported MIDI-enabled channel setup from a
-  consistent copy of the production database at `~/.config/livemix/livemix.db`,
-  which is present. Never edit the original. Trace playback through the selected
-  tap into the channel and synth, with processing regressions and browser
-  coverage where practical. `refresh_tracks` is the first place to look: its
-  `track_width` drops a width of zero, so a MIDI-only strip yields no
-  `WantedPlayback` at all and the mixer rig cannot see it, because
-  `Rig::restate_tracks` builds `WantedPlayback` directly.
+## High priority
 
 - [ ] **Attribute the seven red unit tests and thirteen red browser tests.**
   Measured either side of the 2026-09-07 landings: the workspace sweep was
@@ -43,11 +28,11 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
   `every_styled_rule_is_written_or_accounted_for`. The two swap tests are *not*
   answered by the landed low-note period search, which only touched
   `history_len` and `shortest_peak`; they fail on mode changeover with "latest
-  mode differs from the running frequency shifter". At twenty-one red the suite
+  mode differs from the running frequency shifter". At twenty red the suite
   can no longer say whether a landing broke something without diffing two full
   runs, which is why these numbers are written here.
 
-  Every one of the eight is now attributed, and seven of the eight to the commit
+  Every one of the original eight is attributed, and seven to the commit
   that introduced the test itself, each of which is already on `main`:
 
   - `an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee`
@@ -79,7 +64,7 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
   scaling by a power of ten instead of dividing by one and lands a ULP high.
   `musli` is a registry dependency at 0.1.5, not vendored here, so the fix is
   upstream and the user's call; nothing in this repo made these red. No branch
-  carries a fix for any of the eight - checked against each branch's own base,
+  carries a fix for any of them - checked against each branch's own base,
   not against `main`.
 
   What is left is deciding each one's fate, which is work rather than triage,
@@ -101,7 +86,7 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
   `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets`,
   `tracks::a_razor_cut_note_has_one_editable_onset_and_quantizes_once` and
   `midi::a_bridged_keyboard_is_offered_by_its_own_name` - which is the second
-  MIDI bridge item above, already filed.
+  MIDI bridge item under Routing, MIDI and DSP, already filed.
   `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
   appears only under a parallel sweep and passes in isolation, so it is a
   load-sensitive flake rather than a regression.

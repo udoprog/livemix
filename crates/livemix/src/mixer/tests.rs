@@ -8196,3 +8196,45 @@ fn a_synth_carries_an_unrouted_midi_channel() {
         "a channel with no audio width sounded a synth anyway"
     );
 }
+
+/// **A MIDI lane plays into the synth standing in the channel it feeds**, at
+/// the tap the lane selects. Live input reaches that chain through the
+/// channel's own MIDI endpoint; a take played back into the same point is the
+/// same signal arriving from the disk instead of from a cable, so it has to
+/// arrive at the same place.
+#[test]
+fn a_midi_lane_plays_into_the_synth_on_the_channel_it_feeds() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .mixed_input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .builtin(Target::Input(0), Insertion::PreFader, PluginKind::Synth)
+        .build();
+
+    rig.connected(0, false, false);
+
+    let (_samples, mut into) = rig.play_both(Target::Input(0), Insertion::PreFader);
+
+    assert!(into.write(0, MIDI_1_0, &[0x90, 60, 100]));
+
+    rig.set_transport(true, false);
+
+    for _ in 0..8 {
+        rig.cycle().expect("sounding cycle");
+    }
+
+    assert!(
+        peak(rig.published(0, 0)) > 0.0,
+        "a MIDI take played into a pre-fader tap did not reach the channel's own synth"
+    );
+
+    assert!(
+        rig.meter(Target::Input(0)).peak() > 0.0,
+        "the channel's meter read silence while a take was playing its synth"
+    );
+}
