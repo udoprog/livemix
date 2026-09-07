@@ -1795,6 +1795,17 @@ to the client that made it** — see *Changing something from the browser* above
 a small vocabulary on purpose and a second spelling of an existing control is a
 cost paid by everyone who reads the page afterwards.
 
+**A `NumberSelect` shows its help only when it is `headed`.** The prop defaults
+to false, so a `help` passed to one without it is never displayed anywhere - the
+keyboard's velocity hint was unreachable for exactly that reason until the
+channel picker beside it was added on 2026-09-07. Pass `headed` whenever the
+picker carries help worth reading.
+
+**Do not label a picker's face `Ch`.** It already means a mixer channel here -
+the default ports are `Ch 1` to `Ch 4` - so a MIDI channel spelled that way
+reads as the wrong thing. The keyboard's channel picker shows a bare number and
+says which channel it is in the menu that opens.
+
 **The short channel labels M, L and R are the same in every language.** Settled
 by the user 2026-09-07. They are near enough a standard on a mixing desk, and a
 translated letter would neither fit the space nor match the hardware beside it.
