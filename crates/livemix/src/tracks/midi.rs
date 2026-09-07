@@ -496,6 +496,15 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Take> {
 /// is: the body of a take on the disk, and what the audio thread hands the disk
 /// side through a ring. It stops at the first record that is not whole rather
 /// than failing, because both of those can end mid-message.
+///
+/// **A record longer than [`MAX_MESSAGE`] is still whole** if its bytes are all
+/// there - only a length whose data has not fully arrived counts as
+/// incomplete, and a message this long never will, however much more comes in
+/// behind it. `records` hands it back rather than stalling on it forever, and
+/// leaves rejecting it to whichever caller has to decide what an oversized
+/// message costs - a playback lane discards it and moves on, but a take being
+/// written would never have produced one in the first place, since
+/// [`Writer::push`] refuses it before it reaches the disk.
 #[inline]
 pub(crate) fn records(bytes: &[u8]) -> Records<'_> {
     Records { bytes, at: 0 }
@@ -524,10 +533,6 @@ impl<'a> Iterator for Records<'a> {
         let frame = read_u64(record, 0)?;
         let kind = read_u32(record, 8)?;
         let len = read_u32(record, 12)? as usize;
-
-        if len > MAX_MESSAGE {
-            return None;
-        }
 
         let from = self.at.saturating_add(RECORD);
         let data = self.bytes.get(from..from.saturating_add(len))?;

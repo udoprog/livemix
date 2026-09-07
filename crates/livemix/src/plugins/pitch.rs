@@ -96,16 +96,47 @@ impl Default for Pitch {
 }
 
 impl Pitch {
-    /// Finish a dip before following the latest request. Reconfiguration may
-    /// arrive during either half, without another update after it settles.
+    /// **Follow the latest request, mid-dip or not.** A reconfiguration during
+    /// either half of a swap is not queued behind it: what is actually audible
+    /// right now is [`Pitch::playing`], and the only question is whether the
+    /// latest request is on that path.
+    ///
+    /// **Same path as what's audible**: nothing to cross between, so it is
+    /// taken up directly, and a dip already under way toward somewhere else
+    /// recovers along however far it got rather than finishing a trip that is
+    /// no longer wanted.
+    ///
+    /// **A different path**: falling toward it is enough, and is where a swap
+    /// already headed away from `playing` already is, so only a request for
+    /// some other destination redirects it - including back toward `playing`
+    /// itself, which is a fall reversed into a rise from wherever the fade
+    /// stands rather than a fall run out and refilled, since nothing was ever
+    /// actually left.
     fn follow_config(&mut self) {
         let mode = self.config.mode;
-        if mode != self.playing && self.swap == Swap::Settled {
-            if param::is_harmonic(mode) == param::is_harmonic(self.playing) {
-                self.playing = mode;
-            } else {
-                self.swap = Swap::Falling(mode);
+
+        if mode == self.playing {
+            if matches!(self.swap, Swap::Falling(target) if target != mode) {
+                self.swap = Swap::Rising;
             }
+
+            return;
+        }
+
+        if param::is_harmonic(mode) == param::is_harmonic(self.playing) {
+            self.playing = mode;
+
+            if matches!(self.swap, Swap::Falling(_)) {
+                self.swap = Swap::Rising;
+            }
+
+            return;
+        }
+
+        match self.swap {
+            Swap::Settled | Swap::Rising => self.swap = Swap::Falling(mode),
+            Swap::Falling(target) if target != mode => self.swap = Swap::Falling(mode),
+            Swap::Falling(_) => {}
         }
     }
 
@@ -230,9 +261,11 @@ impl Plugin for Pitch {
                         self.swap = Swap::Rising;
                         self.shift.clear_lines();
 
-                        for hilbert in &mut self.frequency {
-                            hilbert.clear();
-                        }
+                        // The Hilbert pair is not cleared here: it is fed on
+                        // every frame regardless of which path is heard (see
+                        // below), so it is already carrying the dry signal's
+                        // own recent history rather than something stale to
+                        // throw away.
                     }
                 }
                 Swap::Rising => {
@@ -268,17 +301,23 @@ impl Plugin for Pitch {
                     self.shift.feed(dry);
                 }
 
+                // The Hilbert pair is kept warm on every frame regardless of
+                // which path is heard, the same as the line above: taking up
+                // a frequency shift again should not start it from silence
+                // the dry signal never was.
+                let shifted = self
+                    .frequency
+                    .get_mut(channel)
+                    .map(|hilbert| hilbert.process(dry));
+
                 let wet = if harmonic {
                     self.shift.process(channel, dry, ratio, window)
                 } else {
-                    match self.frequency.get_mut(channel) {
+                    match shifted {
                         // The analytic signal against a complex exponential:
                         // one sideband survives and the other cancels, which is
                         // what makes this a shift rather than a ring modulator.
-                        Some(hilbert) => {
-                            let (real, imaginary) = hilbert.process(dry);
-                            real * cos + imaginary * sin
-                        }
+                        Some((real, imaginary)) => real * cos + imaginary * sin,
                         None => dry,
                     }
                 };

@@ -7926,7 +7926,15 @@ fn a_pending_harmonic_pitch_path_keeps_an_unrouted_bus_processing() {
             &mode,
             &api::value_of(&(pitch::HERTZ as i64)).unwrap(),
         ));
-        feed(&mut rig, &mut at);
+        // Run the swap all the way to a committed hertz path before asking
+        // for frequency again - a request that arrives before that dip ever
+        // reaches hertz is honored immediately instead (see
+        // `requests_during_either_half_of_a_pitch_swap_reach_the_requested_sound`),
+        // and leaves no delay line behind to keep this bus alive for.
+        let settle_feeds = ((rate as f32 * 0.012 / 64.0).ceil() as usize) + 1;
+        for _ in 0..settle_feeds {
+            feed(&mut rig, &mut at);
+        }
         assert!(rig.mixer.buses[0].inserts.set_setting(
             plugin,
             &mode,

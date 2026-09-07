@@ -222,11 +222,28 @@ impl Default for Voice {
 }
 
 impl Voice {
-    /// A request during the dip must survive until that transition settles,
-    /// even when the controller sends no subsequent parameter update.
+    /// **Follow the latest request, mid-dip or not.** A reconfiguration during
+    /// either half of a swap is not queued behind it: what is actually
+    /// audible right now is [`Voice::playing`], and a request for that same
+    /// voice cancels a dip already under way toward somewhere else, recovering
+    /// along however far the fade got rather than finishing a trip nothing
+    /// still wants and starting a fresh one straight back. A request for a
+    /// third voice simply redirects wherever the dip is already headed.
     fn follow_config(&mut self) {
-        if self.config.voice != self.playing && self.swap == Swap::Settled {
-            self.swap = Swap::Falling(self.config.voice);
+        let voice = self.config.voice;
+
+        if voice == self.playing {
+            if matches!(self.swap, Swap::Falling(target) if target != voice) {
+                self.swap = Swap::Rising;
+            }
+
+            return;
+        }
+
+        match self.swap {
+            Swap::Settled | Swap::Rising => self.swap = Swap::Falling(voice),
+            Swap::Falling(target) if target != voice => self.swap = Swap::Falling(voice),
+            Swap::Falling(_) => {}
         }
     }
 
@@ -633,8 +650,14 @@ mod tests {
         );
     }
 
+    /// **A request that arrives before the one ahead of it ever ran is not
+    /// queued behind it.** `chipmunk` never plays a single sample here before
+    /// `radio` supersedes it, so the fall in progress is redirected straight
+    /// at `radio` rather than finishing a trip to a voice nothing will ever
+    /// hear - and a voice that never ran has no delay line to declare a tail
+    /// for.
     #[test]
-    fn a_pending_swap_keeps_its_tail_until_the_latest_voice_takes_over() {
+    fn a_swap_redirected_before_it_ran_drops_the_tail_of_the_voice_it_never_reached() {
         let robot = settings(&[(param::VOICE, param::ROBOT as f32)]);
         let mut plugin = configured(&[(param::VOICE, param::ROBOT as f32)]);
         run(&mut plugin, &mut tone(220.0, 4096));
@@ -649,8 +672,12 @@ mod tests {
             &settings(&[(param::VOICE, param::RADIO as f32)]),
             &control(),
         );
-        let declared = plugin.tail();
-        assert!(declared > 0, "the pending shifter still has to be adopted");
+        assert_eq!(plugin.swap, super::Swap::Falling(param::RADIO));
+        assert_eq!(
+            plugin.tail(),
+            0,
+            "a voice superseded before it ever ran holds nothing to declare"
+        );
         run(&mut plugin, &mut tone(220.0, 4096));
         assert_eq!(plugin.playing, param::RADIO);
         assert_eq!(plugin.swap, super::Swap::Settled);

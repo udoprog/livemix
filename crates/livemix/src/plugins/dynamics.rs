@@ -550,6 +550,14 @@ impl Ramp {
     }
 
     /// Move one sample nearer `target`, keeping where it got to.
+    ///
+    /// Near a target of magnitude around 1.0 or higher, a float32 ULP is itself
+    /// wider than [`RAMP_SETTLED`], so the geometric approach can reach a point
+    /// where `coeff * (*held - target)` rounds right back to `*held - target`:
+    /// the arithmetic has truly gone as far as it can and would otherwise sit
+    /// one ULP short of unity forever. Treat `next == *held` as settled too, so
+    /// a fully open gate actually reaches exact unity rather than being pinned
+    /// one bit under it.
     #[inline]
     fn step(self, held: &mut f32, target: f32) -> f32 {
         let coeff = if target > *held {
@@ -560,7 +568,7 @@ impl Ramp {
 
         let next = target + coeff * (*held - target);
 
-        *held = if (next - target).abs() < RAMP_SETTLED {
+        *held = if next == *held || (next - target).abs() < RAMP_SETTLED {
             target
         } else {
             next
