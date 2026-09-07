@@ -140,6 +140,13 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   graph below 40k. And `pitch.rs` can shift a high input above Nyquist, up to
   +12 semitones or +1000 Hz - a shifter's aliasing story is resampled input
   rather than a generated waveform, so it is a different question from this one.
+- [ ] **A lane's tap points grey on configuration too.** *Dispatched
+  2026-09-07 to the `roll-editing` worker.* User-decided 2026-09-07: one rule
+  everywhere. After `channel-carries`, `tracks.rs`'s `point_has_audio` is the
+  only thing left on the browser side reading the `carries` the backend
+  publishes, so a lane's meter and feed points still grey on what is arriving
+  while the strip beside them greys on how the channel is set up. Read
+  `Carries::configured` there as well. `strip-no-audio` was kept for this.
 - [ ] **Name the roll's tools Drag and Paint.** *Dispatched 2026-09-07 to the `roll-editing` worker.* User-decided
   2026-09-07, over the `Notes` and `Draw` the roll landed with: the roll's two
   tools take the list's own words, each meaning whatever the surface it is on is
@@ -186,34 +193,6 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   on. Do not fold them into a single press. A length snap has an edge the start
   snap does not - a note shorter than one step must not vanish or become
   negative - so decide what the shortest a snap can leave is, and test it.
-- [ ] **A bus should say what it carries the way a port does.** *Dispatched 2026-09-07 to the `channel-carries` worker.* User-reported
-  2026-09-07: a bus cannot be given `None` audio channels, and it cannot be told
-  to carry MIDI. A port answers two independent questions - a `Kind`, which may
-  be `None`, and a `MidiEnabled` flag - and a bus should answer the same two.
-
-  The two controls are gated to ports explicitly in `config.rs`: the layout is
-  `<KindSelect ... allow_none={id.port.is_some()} />`, and the whole
-  `config-midi-enabled` row is `id.port.map(..)`. Ungating them is the visible
-  half and the easy half.
-
-  **The real work is that a bus has a `signal` instead.** `add_bus` takes a
-  `Signal`, forces `Kind::Mono` when it is MIDI, and seeds `carries` with
-  `Carries::of(signal)` - one of two things, where a port holds two independent
-  facts. `buses.rs` then consults `bus.signal` deliberately where a send or a
-  bus output "crosses the signals", with reasoning worth reading before touching
-  it. So this is a model change: give a bus its own `Kind` and `MidiEnabled`,
-  seed its `carries` from `Carries::configured` like a port, and re-express the
-  crossing rules in terms of what each side carries rather than what the bus was
-  made as. Existing buses have a stored signal that has to keep meaning what it
-  meant.
-
-  **A bus carrying nothing is allowed and greys**, user-decided 2026-09-07,
-  over refusing to turn the last one off. It stays configurable so something can
-  be turned back on, which is the same rule the greying item gives a strip.
-
-  This also settles the bus half of the meter item below: once a bus has a
-  `MidiEnabled` of its own, the rule that meters follow what a channel is
-  configured to carry applies to buses unchanged.
 - [ ] **The Traffic window displays no traffic at all.** *Dispatched
   2026-09-07 to the `traffic-window` worker.* User-reported 2026-09-07, and it
   is not confined to one source: nothing appears for the
@@ -271,70 +250,6 @@ overflow points. `TestDriver::set_style` pins a property inline to reach one
 anyway, as `the_glyph_bars_presses_share_width_and_wrap_when_narrow` does - a
 test using it proves the rule, not that any real window reaches it.
 
-- [ ] **A strip greys only when it carries nothing by configuration.** *Dispatched 2026-09-07 to the `channel-carries` worker.*
-  User-decided 2026-09-07: a strip with no active route must stay configurable,
-  because configuring it is what you do *before* the route exists. The selective
-  greying stays - it is still per control, and what cannot mean anything is
-  still drawn rather than taken away - but the condition becomes the channel's
-  own configuration: grey when the audio layout is `None` **and** MIDI is off,
-  and not otherwise.
-
-  `Look` in `strip.rs` currently reads `carries` as "what actually reaches the
-  channel", and its doc says so in as many words: "a strip with nothing reaching
-  it greys until something does". That is the behaviour being replaced, and the
-  reasoning attached to it - that a generator in the strip's own chain can
-  produce audio the kind does not predict - is the argument the user has
-  overruled. Rewrite that doc with the rule rather than leaving it contradicting
-  the code.
-
-  This is the same substitution the meter item below makes: read
-  `Carries::configured(kind, midi_enabled)` rather than the `carries` the
-  backend overwrites through `set_port_carries`. Do the two together or one
-  straight after the other; they touch the same fields and would otherwise
-  disagree about what a strip is.
-
-  **A DCA never greys at all.** User-decided 2026-09-07: what it rides can
-  change at any moment, and setting one up in advance is the point. So a DCA
-  stays usable whatever its targets say, and `dca_carries` stops deciding
-  whether it is drawn as available - check what else reads it before removing
-  it. Buses follow the same configured rule as strips, once they have their own
-  `Kind` and `MidiEnabled` from the bus item above.
-- [ ] **Meters follow what the channel is configured to carry.** *Dispatched 2026-09-07 to the `channel-carries` worker.* User-decided
-  2026-09-07, about the "MIDI meter" row in a strip's settings window and its
-  `auto` option. The rule is one sentence and applies both ways: a MIDI band is
-  drawn when MIDI is enabled on the channel, an audio band when the channel has
-  audio, and there is no setting for either.
-
-  The audio half nearly does this already - `control.rs` fills a strip's
-  `Reading` with `audio: port.carries.audio`. The MIDI half is the odd one out:
-  `midi: port.midi.draws(port.carries)`, where `api::MidiMeter` is a three-way
-  `Auto`/`On`/`Off`. Answer both from `Carries::configured(kind, midi_enabled)`,
-  which is already exactly this rule - `audio: kind.channels() != 0`,
-  `events: midi_enabled` - and take the setting out: `midi_select.rs`, the
-  `config-midi`, `config-midi-hint` and `config-midi-auto`/`-on`/`-off` strings,
-  the row in `config.rs` (the `config-midi-enabled` row above it stays; that is
-  the endpoint flag and it is what the meter now follows), the `Midi` field's
-  reads in `state.rs`, `config.rs` and `shared.rs`, and the `MidiMeter` enum
-  with the doc comment that argues for keeping it.
-
-  **This is a real behaviour change, not only a removal.** A port's `carries` is
-  seeded from the configuration but then overwritten by the backend through
-  `set_port_carries`, so today a band tracks what routing actually delivers -
-  "wherever notes reach and not where they only might", as `MidiMeter`'s own
-  comment puts it. Afterwards it tracks how the channel is set up: a MIDI-enabled
-  channel with nothing arriving shows an idle band, and a band no longer comes
-  and goes as routing changes. That is the intent; it is also the thing to look
-  at first when it lands, and what the tests should pin.
-
-  **A bus has no `MidiEnabled` to follow yet.** It carries `midi: MidiMeter`
-  like a strip but has no endpoint flag of its own - `buses.rs` reads a *port's*
-  `midi_enabled` when it needs one. The bus item above gives it one, which
-  settles this; if that has not landed, do not let the removal of `Auto` decide
-  the bus half by accident.
-
-  Existing desks have a stored value for the field. Ignoring it on read is
-  enough, but say so, and do not keep writing back a row that means nothing.
-
 - [ ] **Unify pre/post-fader strength and add a non-hue cue.** The strip,
   chain-drop and routing-matrix treatments use different alpha/wash strengths;
   red/green alone distinguishes signal flow. Keep the matrix's existing
@@ -359,8 +274,6 @@ These are not authorization to redesign the feature. Every one of them waits on
 the user's answer and no agent may settle one on its own; they are parked on
 feedback, and the work each gates cannot start before the answer.
 
-- **Small panel text:** are the measured 11.52px chain-map/section labels too
-  small? They were read as legible; this is not a demonstrated defect.
 - **Lane ring memory:** measure combined capture/playback provisioning with many
   lanes before narrowing it. The old items quoted 256KB and 384KB for different
   paths, not a verified total. Capture selection must not disable playback of

@@ -1795,6 +1795,25 @@ to the client that made it** — see *Changing something from the browser* above
 a small vocabulary on purpose and a second spelling of an existing control is a
 cost paid by everyone who reads the page afterwards.
 
+**A bus answers the two questions a port answers.** An audio `Kind`, which may
+be `None`, and a `MidiEnabled` beside it; neither forces the other, and either
+may be absent. A bus set up to carry nothing is allowed and greys - refusing it
+would only mean making a bus nobody wanted on the way to the one they did.
+Where a rule used to test what a bus "was made as", express it as what each end
+is configured to carry: audio channels, plus one endpoint where messages are
+enabled.
+
+**A strip greys only where its channel is set up to carry nothing.** Not on what
+routing delivers - configuring a channel is what you do before the route exists.
+`Carries::configured` is the surface's reading; the `carries` the desk publishes
+is the mixer's. The greying stays per control and is drawn rather than taken
+away, a meter band is the one thing simply not drawn, and a DCA never greys at
+all.
+
+**The 11.52px chain-map and section labels stay.** Settled by the user
+2026-09-07; they were read as legible and this is not a defect. **Do not
+re-file them.**
+
 **A `NumberSelect` shows its help only when it is `headed`.** The prop defaults
 to false, so a `help` passed to one without it is never displayed anywhere - the
 keyboard's velocity hint was unreachable for exactly that reason until the
