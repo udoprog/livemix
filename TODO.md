@@ -100,6 +100,20 @@ and `channel-surface` on the same day; both heads were already carried by `main`
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
+- [ ] **Silence synth pitches above Nyquist.** User-decided 2026-09-07, out of
+  keeping the aliasing or clamping to the top playable note: a note the sample
+  rate cannot reproduce does not sound at all. Clamping was rejected because it
+  mistunes, and aliasing because it is audibly wrong. The runaway oscillator
+  magnitude was already fixed and is not this. Silence the voice rather than
+  letting it fold down, and test at more than one sample rate, since where the
+  limit falls moves with it - a note that is silent at 44.1k may sound at 96k
+  and that is correct.
+- [ ] **Let quantize snap starts and lengths, chosen separately.** User-decided
+  2026-09-07: two choices, not one. Snapping starts alone stays available and is
+  what it does today; snapping lengths is new; both together is the two turned
+  on. Do not fold them into a single press. A length snap has an edge the start
+  snap does not - a note shorter than one step must not vanish or become
+  negative - so decide what the shortest a snap can leave is, and test it.
 - [ ] **A bus should say what it carries the way a port does.** User-reported
   2026-09-07: a bus cannot be given `None` audio channels, and it cannot be told
   to carry MIDI. A port answers two independent questions - a `Kind`, which may
@@ -187,12 +201,10 @@ and `channel-surface` on the same day; both heads were already carried by `main`
     window shows and what a mapping can match, and changes nothing audible until
     that filtering exists. Say so in the help text rather than implying it
     routes something.
-  - **Decide whether the setting persists.** Octave and velocity are component
-    state reset to `OPENS_ON` and `VELOCITY` every time the window opens. A
-    channel could follow them, or be a stored field the way the instrument's own
-    enabled flag is. Persisting is the better guess for something a mixer sets
-    once to match a synth, but it is the user's call and worth asking before
-    building.
+  - **The setting persists.** User-decided 2026-09-07: the channel comes back
+    the next time the window opens. Octave and velocity are component state
+    reset to `OPENS_ON` and `VELOCITY` on every open, so the channel does not
+    follow them - store it the way the instrument's own enabled flag is stored.
 
 
 ## UI fixes and investigations
@@ -261,11 +273,12 @@ test using it proves the rule, not that any real window reaches it.
   straight after the other; they touch the same fields and would otherwise
   disagree about what a strip is.
 
-  **A DCA has no configuration of its own to read.** `dca_carries` sums what its
-  targets carry, so a DCA riding nothing greys today. Decide what it should do
-  instead - most likely sum its targets' *configured* carries the same way -
-  rather than leaving it on the old rule by omission. Buses need their own
-  `Kind` and `MidiEnabled` first; that is the bus item above.
+  **A DCA never greys at all.** User-decided 2026-09-07: what it rides can
+  change at any moment, and setting one up in advance is the point. So a DCA
+  stays usable whatever its targets say, and `dca_carries` stops deciding
+  whether it is drawn as available - check what else reads it before removing
+  it. Buses follow the same configured rule as strips, once they have their own
+  `Kind` and `MidiEnabled` from the bus item above.
 - [ ] **Meters follow what the channel is configured to carry.** User-decided
   2026-09-07, about the "MIDI meter" row in a strip's settings window and its
   `auto` option. The rule is one sentence and applies both ways: a MIDI band is
@@ -354,9 +367,6 @@ These are not authorization to redesign the feature. Every one of them waits on
 the user's answer and no agent may settle one on its own; they are parked on
 feedback, and the work each gates cannot start before the answer.
 
-- **High synth pitches:** keep aliasing, silence pitches above Nyquist, or clamp
-  (which mistunes them)? The runaway oscillator magnitude is already fixed.
-- **Quantize:** retain start-only snapping or also offer note-length snapping?
 - **Drawing at a take's right edge:** keep silently shortening the new note,
   explain the clamp, or extend the take? It must not become an invisible note
   outside the requested part.
