@@ -15,25 +15,13 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority
 
-- [ ] **Clear the last three red unit tests and the twelve red browser tests.**
-  The workspace sweep is 2266 passed / 4 failed, and `cargo test -p e2e` is
-  390 passed / 12 failed. It was 2251 / 8 and 388 / 13 at the start of
-  2026-09-07; the mixer, expander, oversized-record and pitch/voice swap
-  failures were all fixed that day, along with one browser test.
-
-  **The finding worth keeping from that triage:** every one of the original
-  eight arrived red with the very commit that introduced the test - `8f47ad2c`,
-  `2194668f`, `8c55ea12`, `bb82db14` - and nothing since had touched them.
-  They were not decayed tests. Two of the three checkpoint branches landed the
-  same day also shipped their own new tests failing. The gap is a landing step
-  that never runs a branch's new test names; `git log -S "<test name>" -- <path>`
-  attributes one in a second, so this is cheap to check and cheap to prevent.
-
-  Of the four the sweep still reports, one is not a failure:
-  `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
-  appears only under a parallel sweep and passes in isolation.
-
-  The three real ones:
+- [ ] **Clear the last three red unit tests.** The workspace sweep is 2266
+  passed / 4 failed and `cargo test -p e2e` is 400 passed / 2 failed. Both
+  suites started 2026-09-07 at 2251 / 8 and 388 / 13; four unit tests and
+  eleven browser tests were fixed that day. The two browser failures left are
+  real defects with their own items above - the `carries` reconciliation and
+  the razor-cut quantize identity - so this item is now only about the three
+  unit ones, and none of them is an ordinary bug:
 
   - `every_persisted_type_survives_its_column` and
     `the_editor_split_is_stored_and_keeps_both_halves_reachable` are one bug and
@@ -49,21 +37,23 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
     writes, most of them `block.*` in `_controls.scss`. Each needs a writer, an
     allowance entry with a reason, or deleting.
 
-  The twelve browser failures are dispatched on `codex/red-browser-tests`. Some
-  real failure text, to save re-running:
-  `tracks::a_lane_names_its_channel_in_the_channels_colour` says "Records and
-  Plays are not one run";
-  `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets` times out
-  waiting for `lane-menu-point` to match 2 nodes;
-  `tracks::a_razor_cut_note_has_one_editable_onset_and_quantizes_once` says "the
-  continuation became a second physical note".
+  **The finding worth keeping from that triage:** every one of the original
+  eight red unit tests, and all twelve red browser tests, arrived red with the
+  very commit that introduced the test, and nothing since had touched them.
+  They were not decayed tests. Two of the three checkpoint branches landed the
+  same day also shipped their own new tests failing. The gap is a landing step
+  that never runs a branch's new test names; `git log -S "<test name>" -- <path>`
+  attributes one in a second, so this is cheap to check and cheap to prevent.
 
-  **Two browser tests fail only under build load** and pass when re-run alone -
+  **Known flakes, which are not failures.** Under a parallel sweep,
+  `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
+  fails and passes in isolation. Three browser tests fail only while something
+  else is compiling on the same cores and pass when re-run alone:
   `tracks::a_lane_draws_a_take_of_each_kind` ("nothing has claimed the page
-  yet") and `tracks::the_roll_stands_in_the_same_column_as_the_timeline`. Both
-  surfaced while a worker was compiling on the same cores. Run the suite with
-  nothing else building, and always re-run with `--last-session` before
-  believing a new name; that is what distinguished them both times.
+  yet"), `tracks::the_roll_stands_in_the_same_column_as_the_timeline` and
+  `tracks::the_editor_fits_a_narrow_window_without_scrolling_sideways`. Run the
+  suite with nothing else building, and always re-run with `--last-session`
+  before believing a new name; that is what distinguished all four.
 
 The stale `keyboard-investigation` worktree and branch were pruned on 2026-09-07,
 and `channel-surface` on the same day; both heads were already carried by `main`.
