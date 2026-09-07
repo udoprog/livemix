@@ -15,107 +15,55 @@ browser check passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority
 
-- [ ] **Attribute the seven red unit tests and twelve red browser tests.**
-  Measured either side of the 2026-09-07 landings: the workspace sweep was
-  2251 passed / 8 failed before the synth-MIDI-input work settled
-  `what_a_port_started_carrying_is_written_down_for_the_mixer`, leaving seven,
-  and `cargo test -p e2e` was 388 passed / 13 failed, now twelve since
-  `midi::a_bridged_keyboard_is_offered_by_its_own_name` was fixed. The seven are
-  `an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee`,
-  `an_oversized_playback_record_does_not_block_later_notes`,
-  `requests_during_either_half_of_a_pitch_swap_reach_the_requested_sound` and its
-  voice twin, `every_persisted_type_survives_its_column`,
-  `the_editor_split_is_stored_and_keeps_both_halves_reachable` and
-  `every_styled_rule_is_written_or_accounted_for`. The two swap tests are *not*
-  answered by the landed low-note period search, which only touched
-  `history_len` and `shortest_peak`; they fail on mode changeover with "latest
-  mode differs from the running frequency shifter". At twenty red the suite
-  can no longer say whether a landing broke something without diffing two full
-  runs, which is why these numbers are written here.
+- [ ] **Clear the last three red unit tests and the twelve red browser tests.**
+  The workspace sweep is 2266 passed / 4 failed, and `cargo test -p e2e` is
+  390 passed / 12 failed. It was 2251 / 8 and 388 / 13 at the start of
+  2026-09-07; the mixer, expander, oversized-record and pitch/voice swap
+  failures were all fixed that day, along with one browser test.
 
-  Every one of the original eight is attributed, and seven to the commit
-  that introduced the test itself, each of which is already on `main`:
+  **The finding worth keeping from that triage:** every one of the original
+  eight arrived red with the very commit that introduced the test - `8f47ad2c`,
+  `2194668f`, `8c55ea12`, `bb82db14` - and nothing since had touched them.
+  They were not decayed tests. Two of the three checkpoint branches landed the
+  same day also shipped their own new tests failing. The gap is a landing step
+  that never runs a branch's new test names; `git log -S "<test name>" -- <path>`
+  attributes one in a second, so this is cheap to check and cheap to prevent.
 
-  - `an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee`
-    came in with `8f47ad2c` *Share the expander gate knee with its optimized
-    boundary*. Measured, by replacing the assertion with a print and running
-    the sweep to the end rather than stopping at the first panic: **every**
-    level above the -30 dB threshold is one ULP low, at both knees and on all
-    64 samples of the block - -29.99 dB reads 1023520020 against its input's
-    1023520021, and -24 dB reads 1031878741 against 1031878742. It is a
-    uniform settled offset, not a knee or boundary artefact, and not a ramp
-    still in flight. The test only ever showed -29.99 because it panicked
-    there first.
+  Of the four the sweep still reports, one is not a failure:
+  `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
+  appears only under a parallel sweep and passes in isolation.
 
-    The desk around it is not the cause: rerunning the same rig with `range`
-    set to 0, which puts the curve in `UnityRegion::All`, deviates on no
-    sample at all. So the ULP enters the expander itself once it has a range
-    to apply, somewhere between `PreparedCurve::gain` - which returns a
-    literal `1.0` on the unity path and is separately pinned bit-exact by
-    `expander_identity_boundary_tracks_the_effective_knee_with_its_guard` -
-    and the sample the plugin writes. `Ramp::step` is the obvious suspect but
-    reading it does not explain the result, because it snaps to the target
-    inside `RAMP_SETTLED` (1e-7) and one ULP below 1.0 is 5.96e-8. Somebody
-    should step through the gain the plugin actually applies rather than
-    reason about it further; two readings of that code have now been wrong.
+  The three real ones:
 
-    Then decide the rule. A gate that rests a ULP below unity is inaudible,
-    so the choice is whether "fully open" means bit-exact - if it does not,
-    the assertion should say what it does mean instead of comparing bits.
-  - `an_oversized_playback_record_does_not_block_later_notes` came in with
-    `2194668f` *Retain MIDI release debt across bounded delivery buffers*.
-  - Both swap tests came in with `8c55ea12` *Honor the latest pitch and voice
-    request after an active transition*.
-  - `what_a_port_started_carrying_is_written_down_for_the_mixer` came in with
-    `bb82db14` and is now green: the assertion, not the behaviour, was wrong.
-    A channel with no audio width gives its chain nothing to render into, so
-    `midi_input()` plus a generator cannot carry audio; the fixture takes a
-    mixed input, which is what it was always about.
+  - `every_persisted_type_survives_its_column` and
+    `the_editor_split_is_stored_and_keeps_both_halves_reachable` are one bug and
+    it is not livemix's. A `TracksConfig` written as `"editor-split":0.6`
+    decodes as `0.6000000000000001`, and `0.35` as `0.35000000000000003`. The
+    serialized text is right, so the loss is on the way in, and both values are
+    exactly what `6.0 * 0.1` and `35.0 * 0.01` give in `f64` while `6.0 / 10.0`
+    and `35.0 / 100.0` give the literals back - musli's JSON number parser is
+    scaling by a power of ten instead of dividing by one. `musli` is a registry
+    dependency at 0.1.5, not vendored here, so the fix is upstream and the
+    user's call.
+  - `every_styled_rule_is_written_or_accounted_for` lists 16 rules nothing
+    writes, most of them `block.*` in `_controls.scss`. Each needs a writer, an
+    allowance entry with a reason, or deleting.
 
-  So these were not decayed tests: each arrived red with the work it was written
-  for, and nothing since has touched them. Treat that as the finding - the gap
-  is a landing that does not run a branch's own new test names, which cost two
-  more repairs during this landing.
+  The twelve browser failures are dispatched on `codex/red-browser-tests`. Some
+  real failure text, to save re-running:
+  `tracks::a_lane_names_its_channel_in_the_channels_colour` says "Records and
+  Plays are not one run";
+  `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets` times out
+  waiting for `lane-menu-point` to match 2 nodes;
+  `tracks::a_razor_cut_note_has_one_editable_onset_and_quantizes_once` says "the
+  continuation became a second physical note".
 
-  The remaining two, `every_persisted_type_survives_its_column`
-  and `the_editor_split_is_stored_and_keeps_both_halves_reachable`, are one bug
-  and it is not livemix's: a `TracksConfig` written as `"editor-split":0.6`
-  decodes as `0.6000000000000001`, and `0.35` as `0.35000000000000003`. The
-  serialized text is right, so the loss is on the way in. Both values are
-  exactly what `6.0 * 0.1` and `35.0 * 0.01` give in `f64`, while `6.0 / 10.0`
-  and `35.0 / 100.0` give the literals back, so musli's JSON number parser is
-  scaling by a power of ten instead of dividing by one and lands a ULP high.
-  `musli` is a registry dependency at 0.1.5, not vendored here, so the fix is
-  upstream and the user's call; nothing in this repo made these red. No branch
-  carries a fix for any of them - checked against each branch's own base,
-  not against `main`.
-
-  What is left is deciding each one's fate, which is work rather than triage,
-  and the browser failures, which are otherwise still unattributed. They are
-  stable, and measured twice that way: a full run measured 387/14 and
-  `--last-session` left thirteen; a later one measured 389/13 and
-  `--last-session` left twelve. **Two browser tests fail only under build
-  load** and pass when re-run alone -
+  **Two browser tests fail only under build load** and pass when re-run alone -
   `tracks::a_lane_draws_a_take_of_each_kind` ("nothing has claimed the page
   yet") and `tracks::the_roll_stands_in_the_same_column_as_the_timeline`. Both
-  surfaced while a worker was compiling on the same cores, so run the suite
-  with nothing else building, and always re-run with `--last-session` before
-  believing a new name. The twelve remaining are
-  `buses::a_bus_of_notes_keeps_the_controls_it_cannot_use`,
-  `dynamics::a_narrow_plugin_keeps_its_controls_inside_the_panel`,
-  `faders::input_trim_fills_from_unity_without_changing_unipolar_settings`,
-  `faders::short_strips_keep_a_usable_plugin_rail`,
-  `faders::very_short_strips_scroll_to_optional_bottom_controls`,
-  `mixer::a_fader_reads_out_its_position_and_its_peak`,
-  `raw_settings::long_raw_keys_leave_room_to_read_and_edit_values`,
-  `settings::solo_listening_settings_persist_without_retired_modes`,
-  `settings::the_settings_pages_stand_open_when_there_is_room`,
-  `tracks::a_lane_names_its_channel_in_the_channels_colour`,
-  `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets`,
-  and `tracks::a_razor_cut_note_has_one_editable_onset_and_quantizes_once`.
-  `shared::state::tracks::partial_and_failed_history_results_reach_the_log_reader`
-  appears only under a parallel sweep and passes in isolation, so it is a
-  load-sensitive flake rather than a regression.
+  surfaced while a worker was compiling on the same cores. Run the suite with
+  nothing else building, and always re-run with `--last-session` before
+  believing a new name; that is what distinguished them both times.
 
 The stale `keyboard-investigation` worktree and branch were pruned on 2026-09-07,
 and `channel-surface` on the same day; both heads were already carried by `main`.
@@ -133,6 +81,14 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   already true of generators and became common on 2026-09-07 when a MIDI-enabled
   channel's own endpoint started feeding its chain. Measure the per-channel cost
   before deciding whether a gate is worth its risk of clipping a tail.
+
+  Include the pitch and voice plugins in whatever gets measured. Since
+  2026-09-07 their frequency-shift Hilbert pair is fed on every frame whether
+  or not that path is the one being heard, matching the harmonic delay line
+  beside it. That is what removed the resync transient when a shift is taken
+  up again, and it made clearing the pair on re-entry unnecessary, but it is
+  an unconditional per-channel, per-sample cost in the harmonic modes that did
+  not pay it before.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
