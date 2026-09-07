@@ -624,13 +624,15 @@ strip-solo-label = S
 strip-analyze = Toggle realtime analyzer (RTA)
 strip-record = Arm this channel for recording
 strip-record-label = R
-# What every control on a strip says while no audio reaches it. They are drawn
-# and greyed rather than taken away: what a bus carries follows what is routed
-# to it, so this is a control waiting for something rather than one that will
-# never apply - and a strip that dropped these rows would stand its mute and
-# solo out of line with its neighbours'.
+# What every control on a strip says while the channel is set up to carry
+# nothing at all: no audio channels, and MIDI support switched off. They are
+# drawn and greyed rather than taken away, so the strip keeps its shape and
+# stays there to be set up - and a strip that dropped these rows would stand its
+# mute and solo out of line with its neighbours'.
+strip-carries-nothing = This channel is not set up to carry anything. Give it audio channels or switch MIDI support on, and this control has something to work on.
+# The same, on a lane's meter and feed points, where the question is whether
+# there is audio at that point of the lane to read or to send.
 strip-no-audio = Nothing is sending audio here. This control has nothing to work on until something does.
-strip-dca-empty = Nothing is riding this group yet. This control has nothing to work on until a channel is assigned to it.
 # The heading of the section holding the meter's tap, and the button in it. One
 # key for both: the section and the menu the button opens are the same question
 # asked twice, and two spellings of it would be two things to keep in step.
@@ -1158,8 +1160,8 @@ config-name = Name
 config-layout = Audio channels
 config-layout-hint-port = Audio channels this port presents. None removes its audio endpoints; MIDI support is independent.
 config-midi-enabled = MIDI support
-config-midi-enabled-hint = Present a MIDI endpoint in Routing, alongside any audio channels. Connect a MIDI device or the virtual instrument to feed notes into this channel.
-config-layout-hint-bus = How wide the mix is. Every route in and out of the bus follows it unless it maps its channels explicitly.
+config-midi-enabled-hint = Present a MIDI endpoint in Routing, alongside any audio channels. Connect a MIDI device or the virtual instrument to feed notes into this channel. The strip draws a MIDI meter while this is on, whether or not anything is playing yet.
+config-layout-hint-bus = How wide the mix is. Every route in and out of the bus follows it unless it maps its channels explicitly. None leaves the bus with no audio at all, which is what a bus of nothing but notes is; MIDI support is independent.
 config-channel = Channel
 config-channel-hint = The position this port carries, as the graph sees it.
 config-colour = Colour
@@ -1212,14 +1214,6 @@ config-device-hint = Whether this port stands in the graph as a node of its own 
 config-device-on = Its own device
 config-device-off = On the livemix node
 config-device-unsupported-hint = { $backend } opens the machine's own devices rather than standing in a graph, so a port cannot be offered as a device somebody picks by name. The setting is kept and comes back if livemix is run on a backend that can publish one; the port is still there to be patched either way.
-config-midi = MIDI meter
-config-midi-hint = Whether this strip draws a MIDI meter beside its level: a flat yellow band, no fader, that jumps to the velocity of each event and falls back over the moment after it. Left on auto it follows what actually reaches the strip. The two answers beside it are for what that cannot settle: a channel fed by something livemix has no port for, a band you would rather hold still while you re-patch, or traffic you would rather not watch at all.
-config-midi-auto = Auto
-config-midi-auto-hint = Follow what reaches the strip: a band while something is playing notes into it, and none while nothing is. A bus takes whichever kind is sent to it, so a keyboard routed into a bus of audio brings the band with it and taking the keyboard away again takes the band.
-config-midi-on = Always
-config-midi-on-hint = Draw one whatever reaches the strip. For a channel played into by something livemix has no port for, and for a band you would rather have stand still than appear and vanish as you change what is routed. Where the strip carries audio too, the band appears beside the level rather than instead of it.
-config-midi-off = Never
-config-midi-off-hint = Draw none, even while notes are reaching the strip. For a channel where notes are beside the point, or one too narrow to spend the width on. The strip keeps everything else it has; what goes is the band.
 config-dcas = DCAs
 config-dcas-hint = The DCAs this strip is under. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's. Press the cross on a row to take this strip back out, and the plus to put it under another one.
 config-dca-connect = Connected
