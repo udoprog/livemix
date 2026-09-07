@@ -325,14 +325,14 @@ impl Tracks {
     /// choice is what to put in it, not how wide to make it. What goes in it is
     /// what the pane is showing and the presses that are the pane's own, with
     /// the keyboard as a strip down its inner edge where it meets the roll.
-    fn editor_head(&self, _ctx: &Context<Self>, track: &Track, pitch: Pitch) -> Html {
+    fn editor_head(&self, ctx: &Context<Self>, track: &Track, pitch: Pitch) -> Html {
         html! {
             <column class="tracks-editor-head gap-sm">
                 <span class="tracks-editor-name" data-test="note-editor-name">
                     {self.lane_name(track)}
                 </span>
                 <span class="tracks-keys" data-test="note-keys">
-                    {self.editor_keys(pitch)}
+                    {self.editor_keys(ctx, pitch)}
                 </span>
             </column>
         }
@@ -552,10 +552,16 @@ impl Tracks {
     /// Only the C at the foot of each octave is named. The rows are the roll's
     /// own height and there is no room for twelve labels in an octave, and a
     /// keyboard is read by counting from a C anyway.
-    fn editor_keys(&self, pitch: Pitch) -> Html {
+    fn editor_keys(&self, ctx: &Context<Self>, pitch: Pitch) -> Html {
         let span = pitch.span.max(1);
         let row = 100.0 / f64::from(span);
         let high = pitch.high();
+        let link = ctx.link();
+
+        let up = link.callback(|e: PointerEvent| {
+            e.stop_propagation();
+            Msg::KeyUp
+        });
 
         (0..span)
             .filter_map(|step| {
@@ -571,10 +577,27 @@ impl Tracks {
                             "piano-key",
                             black.then_some("piano-key-black"),
                             octave.then_some("piano-key-octave"),
+                            self.holding(note).then_some("held"),
                         )}
                         style={format!("top: {top:.4}%; height: {row:.4}%")}
                         data-test="note-key"
                         data-note={note.to_string()}
+                        title={self.l10n.text("tracks-roll-key")}
+                        onpointerdown={link.batch_callback(move |e: PointerEvent| {
+                            if e.button() != 0 {
+                                return None;
+                            }
+
+                            e.stop_propagation();
+
+                            if let Some(key) = e.target_dyn_into::<web_sys::Element>() {
+                                let _ = key.set_pointer_capture(e.pointer_id());
+                            }
+
+                            Some(Msg::KeyDown(note))
+                        })}
+                        onpointerup={up.clone()}
+                        onpointercancel={up.clone()}
                     >
                         if octave {
                             <span class="piano-key-name">{pitch_name(note)}</span>

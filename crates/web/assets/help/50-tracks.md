@@ -170,6 +170,12 @@ above the list answers for the takes. It carries:
 Double-clicking empty roll in the pane draws a note under **Notes**, the way
 it does on a lane.
 
+Down the inner edge of the pane's head is a **keyboard**. Holding one of its
+keys writes a note at the playhead, lasting as long as you hold the key, so a
+line can be played in by hand rather than drawn. The playhead has to be inside
+a take the pane is showing: outside every take there is nothing for the note
+to belong to, and nothing is written.
+
 ## Crossfades
 
 A take is not always one unbroken piece of audio. Cutting and rejoining takes

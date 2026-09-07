@@ -703,7 +703,21 @@ $take-band: $padding-lg;
     left: 0;
     right: 0;
     overflow: hidden;
-    pointer-events: none;
+    cursor: pointer;
+    touch-action: none;
+}
+
+.piano-key:hover {
+    background: theme.lift($background-color, 75%);
+}
+
+.piano-key-black:hover {
+    background: theme.sink($background-color, 40%);
+}
+
+.piano-key.held,
+.piano-key-black.held {
+    background: $primary-color;
 }
 
 .piano-key-black {

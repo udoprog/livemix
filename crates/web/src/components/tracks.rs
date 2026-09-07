@@ -842,6 +842,8 @@ pub(crate) enum Msg {
     },
     DrawNote(MouseEvent),
     PaintNote(MouseEvent),
+    KeyDown(u8),
+    KeyUp,
     SetRollTool(RollTool),
     Painted(bool),
     PitchWheel {
@@ -888,6 +890,7 @@ pub(crate) struct Tracks {
     tool: Tool,
     roll_tool: RollTool,
     note_paint: Option<notes::NotePaint>,
+    key_note: Option<notes::KeyNote>,
     selected: HashSet<SnippetId>,
     drag: Option<Drag>,
     clipboard: Vec<(SnippetId, u64, usize)>,
@@ -993,6 +996,7 @@ impl Component for Tracks {
             tool: Tool::default(),
             roll_tool: RollTool::default(),
             note_paint: None,
+            key_note: None,
             selected: HashSet::new(),
             drag: None,
             picking: None,
@@ -2278,6 +2282,8 @@ impl Component for Tracks {
             }
             Msg::DrawNote(event) => self.draw_note(ctx, &event),
             Msg::PaintNote(event) => self.paint_note(ctx, &event),
+            Msg::KeyDown(pitch) => self.key_down(pitch),
+            Msg::KeyUp => self.key_up(ctx),
             Msg::SetRollTool(tool) => {
                 if self.roll_tool == tool {
                     return false;

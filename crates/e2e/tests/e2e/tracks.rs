@@ -2936,6 +2936,83 @@ pub async fn a_takes_menu_opens_the_editor_on_that_take_alone(
     Ok(())
 }
 
+/// **A key of the pane's keyboard writes a note that lasts as long as it is
+/// held.** The playhead does not move while the transport is stopped, so the
+/// length comes off the browser's own clock; what is asserted is the property
+/// the length has to have, which is that holding longer writes a longer note.
+/// An exact number would be asserting the speed of a socket.
+///
+/// The note is taken back between the two holds. Both are played at the
+/// playhead, and a second note of the same pitch starting on the same frame is
+/// the same note - so without the step back the second hold would have nothing
+/// to add.
+#[tracing::instrument(skip_all)]
+pub async fn a_key_on_the_editors_keyboard_writes_a_held_note(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TO_START, 1).await?;
+    driver.find_one_by(TO_START).await?.click().await?;
+
+    let seeded = editor_notes(driver).await?;
+    let mut lengths = Vec::new();
+
+    for held in [60u64, 400] {
+        let key = driver
+            .find_all(By::Css(EDITOR_KEYS))
+            .await?
+            .into_iter()
+            .next()
+            .context("the pane drew no keyboard to press")?;
+
+        key.drag_by(0, 0).await?;
+        driver.wait_count(EDITOR_KEY_HELD, 1).await?;
+
+        tokio::time::sleep(std::time::Duration::from_millis(held)).await;
+        driver.drop_held().await?;
+        driver.wait_count(EDITOR_KEY_HELD, 0).await?;
+
+        driver
+            .wait_until("the held key to write a note", async || {
+                Ok(editor_notes(driver).await?.len() > seeded.len())
+            })
+            .await?;
+
+        let written = editor_notes(driver)
+            .await?
+            .into_iter()
+            .filter(|note| !seeded.contains(note))
+            .collect::<Vec<_>>();
+
+        ensure!(
+            written.len() == 1,
+            "one hold of one key wrote {written:?}, which is not one note"
+        );
+
+        lengths.push(written[0].1);
+
+        driver.find_one_by(UNDO).await?.click().await?;
+
+        driver
+            .wait_until("the step back to take the note away again", async || {
+                Ok(editor_notes(driver).await? == seeded)
+            })
+            .await?;
+    }
+
+    ensure!(
+        lengths[1] > lengths[0],
+        "holding a key longer did not write a longer note: {lengths:?}"
+    );
+
+    driver.snapshot("tracks-note-played-in").await?;
+
+    Ok(())
+}
+
 /// **What one second of the timeline is worth in pixels, and one grid step in
 /// frames**, both read off the seeded take rather than assumed: a note sounds
 /// for half the gap between two of them, and the gap is
@@ -3316,6 +3393,13 @@ const TAKE_EDIT_NOTES: &str = "[data-test='take-edit-notes']";
 /// One take as the pane draws it, which is what says whether the pane was
 /// opened on a take or on the track it belongs to.
 const EDITOR_TAKE: &str = "[data-test='editor-take']";
+
+/// One key of the pane's keyboard, which writes a note at the playhead for as
+/// long as it is held.
+const EDITOR_KEYS: &str = "[data-test='note-key']";
+
+/// A key of it that is being held, which is what says the press landed at all.
+const EDITOR_KEY_HELD: &str = "[data-test='note-key'].held";
 
 /// Take the roll's own tool up. The pane's picker is a `ChoiceBar` like the
 /// list's, so it is pressed the way the list's tools are.

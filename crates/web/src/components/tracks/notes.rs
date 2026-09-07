@@ -86,6 +86,21 @@ pub(crate) struct NotePaint {
     last: (u64, u8),
 }
 
+/// **A key of the pane's keyboard being held**, and what it will write when it
+/// is let go. `held_from` is a reading of the browser's clock in milliseconds,
+/// which is what says how long the note is: the playhead does not move while
+/// the transport is stopped, and a note of no length is not what a held key
+/// means. While the transport is rolling the two agree, since a second of wall
+/// clock is a second of tape.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct KeyNote {
+    snippet: SnippetId,
+    part: usize,
+    at: u64,
+    pitch: u8,
+    held_from: f64,
+}
+
 /// The notes of one take that are picked, and which take they are of.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Roll {
@@ -336,6 +351,111 @@ impl Tracks {
                     })
             })
             .clone()
+    }
+
+    /// **Take a key of the pane's keyboard down**, opening a note at the
+    /// playhead in whichever take the pane is showing that the playhead is
+    /// inside.
+    ///
+    /// **Outside every take there is nothing to write into and nothing is
+    /// opened.** A note has to belong to a take, and growing one to reach the
+    /// playhead is a take edit that pressing a key did not ask for.
+    pub(crate) fn key_down(&mut self, pitch: u8) -> bool {
+        if self.key_note.is_some() {
+            return false;
+        }
+
+        let Some(editing) = self.editing else {
+            return false;
+        };
+
+        let at = self.global.transport().borrow().transport.position;
+
+        let Some((snippet, part, offset)) = self.take_at(editing, at) else {
+            return false;
+        };
+
+        self.key_note = Some(KeyNote {
+            snippet,
+            part,
+            at: offset,
+            pitch,
+            held_from: now_ms(),
+        });
+
+        true
+    }
+
+    /// Whether a key of the pane's keyboard is being held, which is how it is
+    /// drawn as held: a note being played in is a gesture with a length, and a
+    /// key that looked the same throughout would say nothing about it.
+    pub(crate) fn holding(&self, pitch: u8) -> bool {
+        self.key_note.is_some_and(|held| held.pitch == pitch)
+    }
+
+    /// **Let the key go, which is what says how long the note is.** A press and
+    /// a release that the clock cannot tell apart still writes a note, because
+    /// a key that was struck was struck; [`MIN_LEN`] is what it lasts.
+    pub(crate) fn key_up(&mut self, ctx: &Context<Self>) -> bool {
+        let Some(held) = self.key_note.take() else {
+            return false;
+        };
+
+        let Some((_, offset, span)) = self.part_place(held.snippet, held.part) else {
+            return false;
+        };
+
+        let seconds = ((now_ms() - held.held_from).max(0.0)) / 1000.0;
+        let len = (seconds * self.rate()).round() as u64;
+
+        let last = offset.saturating_add(span);
+        let len = len.min(last.saturating_sub(held.at)).max(MIN_LEN);
+
+        let note = api::Note {
+            at: held.at,
+            len,
+            channel: 0,
+            note: held.pitch,
+            velocity: DRAWN_VELOCITY,
+        };
+
+        self.roll = Some(Roll {
+            snippet: held.snippet,
+            part: held.part,
+            picked: Rc::new(HashSet::from([note.key()])),
+        });
+
+        self.send_edit(ctx, held.snippet, held.part, Vec::new(), vec![note]);
+        true
+    }
+
+    /// **Which take of the pane the playhead is inside**, and where it stands
+    /// in that take's recording. A pane opened on one take answers for that
+    /// take alone, the way everything else it draws does.
+    fn take_at(&self, editing: Editing, at: u64) -> Option<(SnippetId, usize, u64)> {
+        let tracks = self.global.tracks().borrow();
+        let track = tracks.get(&editing.track)?;
+
+        for snippet in track.snippets.values() {
+            if !editing.shows(snippet.id) || !self.is_midi(snippet) {
+                continue;
+            }
+
+            for (part, held) in snippet.parts.iter().enumerate() {
+                let from = snippet.at.saturating_add(held.start);
+                let to = from.saturating_add(held.len);
+
+                if at >= from && at < to.saturating_sub(MIN_LEN).max(from) {
+                    return Some((
+                        snippet.id,
+                        part,
+                        at.saturating_sub(from).saturating_add(held.offset),
+                    ));
+                }
+            }
+        }
+
+        None
     }
 
     /// Take hold of a note, picking it first if it was not already picked.
@@ -1145,6 +1265,15 @@ pub(crate) fn pitch_wheel(link: &html::Scope<Tracks>, track_id: TrackId) -> Call
             pan: e.shift_key(),
         })
     })
+}
+
+/// The browser's own clock, in milliseconds, or zero where there is no window
+/// to ask. See [`KeyNote`] for why a held key is timed by it.
+fn now_ms() -> f64 {
+    web_sys::window()
+        .and_then(|window| window.performance())
+        .map(|performance| performance.now())
+        .unwrap_or_default()
 }
 
 /// How far down the roll under the pointer the pointer is, 0 at the top.

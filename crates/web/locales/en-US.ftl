@@ -554,6 +554,7 @@ tracks-roll-tool-notes = Notes
 tracks-roll-tool-notes-hint = Move, stretch and pick notes. Drag across empty space to pick everything you cover, and double-click empty space to draw a note
 tracks-roll-tool-draw = Draw
 tracks-roll-tool-draw-hint = Draw a note wherever you press, and drag on to lay a run of them, one to a grid step. Without a grid the press draws the one note and the drag adds nothing
+tracks-roll-key = Hold this key to write a note at the playhead, for as long as you hold it. The playhead has to be inside a take the editor is showing
 tracks-roll-out = Show more of the keyboard
 tracks-roll-in = Show fewer notes, larger
 tracks-roll-up = Move the keyboard up to higher notes
