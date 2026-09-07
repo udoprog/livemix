@@ -46,15 +46,21 @@ or live application run still needs explicit authorization.
   Include pitch/voice Hilbert-pair processing: both paths now stay warm on
   every sample to avoid re-entry transients, so an optimization must preserve
   that behavior and cannot simply stop feeding the unselected path.
-- [ ] **Measure the step a voice swap onto a shifting voice makes.** _(dispatched: voice-step worker)_ A plain
-  Chipmunk-to-Giant swap steps about 0.17 in a single sample at 48 kHz, some
-  16 times the settled signal's own slew, roughly 25 ms after the request and
-  mid-block, at every rate tested. It is identical with and without a
-  redirect, so it is not a redirect defect;
-  `voice::a_voice_swap_redirected_to_a_third_voice_costs_nothing` measures it
-  only as a comparison and asserts nothing about it. The pitch equivalent
-  stays within 1.3% of the settled slew, so this is particular to voice.
-  Whether it is audible needs the user.
+- [ ] **Decide what the Alien flanger's lapped hole should cost.**
+  Underwater to Alien steps 0.117 at +20.71 ms (48 kHz), 2.1x to 29.2x the
+  Alien's own slew across 44.1/48/96/192 kHz. It is the same mechanism
+  `9dddecbe` fixed for the shifter, but a different line: the flanger's buffer
+  holds `input + delayed * feedback`, genuinely loop content rather than the
+  dry signal, so keeping it warm means running the feedback loop under every
+  voice and leaving it uncleared means reading audio from whenever Alien last
+  played. Neither is obviously right, so this is a decision about the swap
+  machinery: leave it, lengthen `SWAP_MS` past the longest warm-up any path
+  needs, or run the flanger throughout. It lands at ~21 ms, inside the 24 ms
+  dip at `fade` 0.78, so it is partly attenuated, and it is not swap-specific
+  - the same hole exists the first time Alien runs after a reset. It shows
+  only from Underwater, because that voice leaves the shared sweep mid-travel
+  and gives the flanger a long delay to lap. Whether any of it is audible was
+  not assessed.
 - [ ] **Synth MIDI expression:** add bend with an explicit bend range,
   aftertouch, sustain, and optional MIDI-channel filtering. The current synth
   is omni and handles note on/off and CC 120/123.
