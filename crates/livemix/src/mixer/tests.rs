@@ -6618,11 +6618,12 @@ fn a_mixed_channel_delivers_its_audio_width_and_its_midi_endpoint() {
             .all(|&sample| (sample - 1.0).abs() < 1e-6)
     );
     assert_eq!(rig.published_midi(0), [(7, vec![0x90, 60, 96])]);
-    assert_eq!(rig.meter(Target::Input(0)).midi, 96.0 / 128.0);
+    // The meter includes the first velocity step: 127 reaches unity.
+    assert_eq!(rig.meter(Target::Input(0)).midi, 97.0 / 128.0);
     assert!(rig.meter(Target::Input(0)).left > 0.0);
     assert!(rig.meter(Target::Input(0)).right > 0.0);
     assert!(rig.meter(Target::Output(0)).left > 0.0);
-    assert_eq!(rig.meter(Target::Output(0)).midi, 96.0 / 128.0);
+    assert_eq!(rig.meter(Target::Output(0)).midi, 97.0 / 128.0);
 }
 
 #[test]
@@ -6695,7 +6696,7 @@ fn an_instrument_strike_reaches_every_selected_audio_width_once() {
     rig.cycle().expect("strike cycle");
     for output in 0..3 {
         assert_eq!(rig.published_midi(output), [(0, vec![0x90, 60, 96])]);
-        assert_eq!(rig.meter(Target::Input(output)).midi, 96.0 / 128.0);
+        assert_eq!(rig.meter(Target::Input(output)).midi, 97.0 / 128.0);
     }
 
     rig.cycle().expect("quiet cycle");
