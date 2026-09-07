@@ -115,10 +115,11 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
 - [ ] **A typed number reaches a `NumberField` only when the field is left.**
+ *Dispatched 2026-09-07 to the `roll-editing` worker.*
   Measured in the browser 2026-09-07 against `midi-range-high`: typing a value
   and pressing Enter updates the input and commits nothing; clicking another
-  field commits it. Either make Enter commit, or decide deliberately that blur
-  is the only commit and say so.
+  field commits it. **Enter commits** - user-decided 2026-09-07 - alongside
+  clicking away, which keeps working.
 
   **It costs a test its meaning either way.**
   `midi::a_mapping_is_told_what_to_listen_for` types into
@@ -139,7 +140,14 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   graph below 40k. And `pitch.rs` can shift a high input above Nyquist, up to
   +12 semitones or +1000 Hz - a shifter's aliasing story is resampled input
   rather than a generated waveform, so it is a different question from this one.
-- [ ] **A MIDI take resizes freely.** User-reported 2026-09-07: dragging either
+- [ ] **Name the roll's tools Drag and Paint.** *Dispatched 2026-09-07 to the `roll-editing` worker.* User-decided
+  2026-09-07, over the `Notes` and `Draw` the roll landed with: the roll's two
+  tools take the list's own words, each meaning whatever the surface it is on is
+  made of - Drag selects and moves, Paint makes a take in the list and a note in
+  the roll. The two pickers stay separate, which is a decision already taken;
+  only the words change. Update the help text and any test that reads the old
+  names.
+- [ ] **A MIDI take resizes freely.** *Dispatched 2026-09-07 to the `roll-editing` worker.* User-reported 2026-09-07: dragging either
   edge of a MIDI take should just do what the drag says, with no constraint. It
   is clamped in two places today and both have to give.
 
@@ -165,14 +173,14 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   Keep it consistent with the right-edge item below: a *note* drawn past the end
   of a take is still shortened and said so - that was decided separately, and a
   freely resizing take does not reopen it.
-- [ ] **Say so when a drawn note is shortened at a take's right edge.**
+- [ ] **Say so when a drawn note is shortened at a take's right edge.** *Dispatched 2026-09-07 to the `roll-editing` worker.*
   User-decided 2026-09-07, over extending the take and over the silent clamp it
   does today: the note is still cut to fit, and the page says it was. Extending
   was rejected because drawing a note would quietly change the take's length. It
   must not become an invisible note outside the requested part. Keep the message
   proportionate - this happens often enough that a modal or anything that has to
   be dismissed would be worse than the silence it replaces.
-- [ ] **Let quantize snap starts and lengths, chosen separately.** User-decided
+- [ ] **Let quantize snap starts and lengths, chosen separately.** *Dispatched 2026-09-07 to the `roll-editing` worker.* User-decided
   2026-09-07: two choices, not one. Snapping starts alone stays available and is
   what it does today; snapping lengths is new; both together is the two turned
   on. Do not fold them into a single press. A length snap has an edge the start
