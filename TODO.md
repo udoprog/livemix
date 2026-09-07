@@ -12,8 +12,8 @@ Follow `AGENTS.md` for verification and coordination. Current verification:
   the browser regression, reusing production injection, processing and meters.
 - **channel_contract:** implement the Keyboard → Virtual Instrument → ordinary
   input routing and meter regression in `crates/e2e`.
-- **channel_surface:** review internal-only runtime isolation and fixture risks;
-  keep the isolated development instance available.
+- **channel_surface:** fix Routing hiding input destinations when only a source
+  device exists (and the mirrored sink-only case); keep the dev instance alive.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
@@ -27,6 +27,10 @@ hardware routes.
 
 ## Routing, MIDI and DSP
 
+- [ ] **Show routable destinations with a source-only device inventory.** The
+  keyboard routing baseline fails because the matrix checks the wrong graph
+  direction before showing input columns. A Virtual Instrument alone must offer
+  input destinations; unrelated external sinks must not be needed to reveal them.
 - [ ] **Virtual Instrument must work with hardware audio disabled.** The current
   harness skips the whole engine, and the Null backend never reconciles channels.
   Run real internal processing and metering without platform I/O; prove Keyboard
