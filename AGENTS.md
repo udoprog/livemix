@@ -4177,7 +4177,12 @@ keep, and they are invisible from the prose itself:
   removed is a test that cannot find its control.
 - **The page rail's links are asserted in order** by
   `the_manual_is_a_rail_of_pages_that_link_to_each_other`. Moving a link between
-  pages moves that test with it.
+  pages moves that test with it, and so does adding or removing one *within* a
+  page: it and `control_surface_help_is_reached_from_the_rail_links_and_search`
+  both reach a page by pressing the mixer page's links by position, so a link
+  inserted above the one they want sends them somewhere else. `20-mixer.md`
+  carries two links to `midi`, one above the first heading and one in
+  **Audio and MIDI**, and the asserted list names both.
 
 ## Controllers, protocols, and associated ports
 
