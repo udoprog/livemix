@@ -8,10 +8,15 @@ side by side. A strip's fader, mute and solo work exactly the same whether the
 strip is a channel or a bus - a bus is mixed just like anything else feeding it.
 
 An input or output channel has an audio width of **None, Mono or Stereo** and
-an independent **MIDI** switch. Both can be changed later. The connected signal
-determines which meters appear and whether audio controls can be used; controls
-that have no audio to act on stay visible but greyed. A channel with audio
-channels can have audio effects configured. To turn notes into sound, route
+an independent **MIDI** switch. A bus has the same two, and both can be changed
+later. Together they decide which meters appear: an audio bar where there is an
+audio width, a yellow MIDI bar where the MIDI switch is on, and neither where
+there is nothing. A strip stays fully usable while it carries either of them,
+whether or not anything is routed to it yet - setting a strip up is what you do
+before the routing exists. A strip set to no audio width with MIDI off carries
+nothing at all: its controls stay visible but greyed until one of the two is
+turned back on. A channel with audio channels can have audio effects
+configured. To turn notes into sound, route
 them to a bus hosting a synthesizer; a channel's own effects chain does not
 receive MIDI. See [MIDI](midi).
 

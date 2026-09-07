@@ -219,11 +219,10 @@ pub async fn a_meter_publishes_its_reading_to_the_page(
 /// The strip's own menu, which is where what a strip *is* is edited, and the
 /// setting in the dialog behind it.
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-const CONFIG_MIDI: &str = "[data-test='config-midi']";
-const MIDI_ALWAYS: &str = "[data-test='select-option'][data-choice='on']";
-const MIDI_OPTIONS: &str = "[data-test='select-option']";
+const CONFIG_MIDI_ENABLED: &str = "[data-test='config-midi-enabled']";
 
-/// The parts of an audio channel a meter preference has no business touching.
+/// The parts of an audio channel switching MIDI support on has no business
+/// touching.
 const STRIP_GAIN: &str = "strip[data-target-type='port'] [data-control$='/gain']";
 const STRIP_SOLO: &str = "strip[data-target-type='port'] [data-control$='/solo']";
 const STRIP_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
@@ -233,12 +232,16 @@ const STRIP_POSITION: &str = "strip[data-target-type='port'] [data-test='positio
 /// not turn an audio one into.
 const NOTE_STRIPS: &str = "strip[data-target-type='port'][data-signal='midi']";
 
-/// **A channel can be told to always draw a MIDI meter**, and then it draws the
-/// band whether or not anything livemix can see says so - and carries audio
-/// exactly as it did before, because where the band is drawn is a preference
-/// about the meter and not a statement about the channel.
+/// **A channel told to carry MIDI draws the band with nothing playing into it**,
+/// and carries audio exactly as it did before.
+///
+/// The two answers are independent - an audio layout, and a MIDI flag - and
+/// there is no setting for the band beside them: a band is drawn because the
+/// channel is set up to carry notes, not because notes are arriving. Nothing is
+/// arriving here at all, and the band is there; it is still there after a
+/// reload, because what it follows is stored with the channel.
 #[tracing::instrument(skip_all)]
-pub async fn a_channel_can_be_told_to_draw_a_midi_meter(
+pub async fn a_channel_told_to_carry_midi_draws_the_band_with_nothing_playing(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -253,18 +256,20 @@ pub async fn a_channel_can_be_told_to_draw_a_midi_meter(
     driver.wait_count(STRIP_MIDI_BARS, 0).await?;
     carries_audio(driver).await?;
 
-    driver.snapshot("midi-meter-auto").await?;
+    driver.snapshot("midi-meter-off").await?;
 
     driver.strip_menu(PORT_MENU, 0, "config").await?;
 
-    driver.find_one_by(CONFIG_MIDI).await?.click().await?;
-    driver.wait_count(MIDI_OPTIONS, 3).await?;
-    driver.find_one_by(MIDI_ALWAYS).await?.click().await?;
+    driver.wait_count(CONFIG_MIDI_ENABLED, 1).await?;
+    driver.press_nth(CONFIG_MIDI_ENABLED, 0).await?;
+    driver
+        .wait_count(&format!("{CONFIG_MIDI_ENABLED}[aria-pressed='true']"), 1)
+        .await?;
 
     driver.wait_count(STRIP_MIDI_BARS, 1).await?;
     driver.wait_count(STRIP_AUDIO_BARS, 2).await?;
 
-    driver.snapshot("midi-meter-always").await?;
+    driver.snapshot("midi-meter-enabled").await?;
 
     carries_audio(driver).await?;
 

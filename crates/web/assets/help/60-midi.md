@@ -20,13 +20,16 @@ Neither one has to be plugged into this machine directly - see [Peers](peers).
 Open a channel's settings and turn on **MIDI support**. Routing then shows a
 MIDI endpoint beside its audio endpoints. **Audio channels** can be None,
 Mono or Stereo independently; None makes a channel that carries only MIDI.
-The add button's MIDI choice is a shortcut to that setup.
+The add button's MIDI choice is a shortcut to that setup. A bus is set up the
+same way and from the same two settings.
 
-Audio controls become available when audio reaches the channel. When only
-notes arrive, the fader and audio controls are greyed and the MIDI meter
-shows the activity. A channel with audio channels can host audio effects.
-To turn incoming notes into audio, route the channel's MIDI into a bus with
-a synthesizer in its effects chain; channel effects do not receive MIDI.
+A channel that carries notes keeps every control it has, whether or not
+anything is playing into it yet, and its MIDI meter is drawn because the switch
+is on rather than because something arrived. What is not drawn is an audio bar
+on a channel with no audio channels, because a bar for something that is not
+there would say the wrong thing. A channel with audio channels can host audio
+effects. To turn incoming notes into audio, route the channel's MIDI into a bus
+with a synthesizer in its effects chain; channel effects do not receive MIDI.
 
 Enable the **Virtual Instrument** in Settings, then connect its MIDI output
 to any channel with MIDI support in Routing. Clicking or typing notes in the

@@ -56,9 +56,7 @@ const SURFACE_AUDIO_BARS: &str = "[data-test='surface'] meters .meter[data-midi=
 /// The strip's own menu and the meter preference in the dialog behind it, named
 /// exactly as `meters.rs` names them.
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-const CONFIG_MIDI: &str = "[data-test='config-midi']";
-const MIDI_ALWAYS: &str = "[data-test='select-option'][data-choice='on']";
-const MIDI_OPTIONS: &str = "[data-test='select-option']";
+const CONFIG_MIDI_ENABLED: &str = "[data-test='config-midi-enabled']";
 
 /// The pencil that unlocks a surface, in the surface window's own titlebar.
 const SURFACE_EDIT: &str =
@@ -130,13 +128,14 @@ pub async fn a_right_click_puts_a_control_on_a_surface(
     Ok(())
 }
 
-/// **A borrowed control draws the bands the channel was told to draw**, and the
-/// preference is the channel's rather than the strip's: a surface is a second
-/// place the same control is shown, so a channel set to always draw a MIDI band
-/// has one here too. The band a surface draws is not a statement about the
-/// signal, so the two audio bars stay exactly as they were.
+/// **A borrowed control draws the bands its channel is set up to carry.** A
+/// surface is a second place the same control is shown, so switching MIDI
+/// support on for the channel puts a MIDI band here as well - with nothing
+/// playing into it, because a band follows how the channel is set up and not
+/// what is arriving. Switching it on says nothing about the channel's audio, so
+/// the two audio bars stay exactly as they were.
 #[tracing::instrument(skip_all)]
-pub async fn a_borrowed_control_draws_the_band_its_channel_was_told_to(
+pub async fn a_borrowed_control_draws_the_bands_its_channel_carries(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -153,10 +152,11 @@ pub async fn a_borrowed_control_draws_the_band_its_channel_was_told_to(
 
     raise(driver, MIX_TAB).await?;
     driver.strip_menu(PORT_MENU, 0, "config").await?;
-    driver.find_one_by(CONFIG_MIDI).await?.click().await?;
-    driver.wait_count(MIDI_OPTIONS, 3).await?;
-    driver.find_one_by(MIDI_ALWAYS).await?.click().await?;
-    driver.wait_count(MIDI_OPTIONS, 0).await?;
+    driver.wait_count(CONFIG_MIDI_ENABLED, 1).await?;
+    driver.press_nth(CONFIG_MIDI_ENABLED, 0).await?;
+    driver
+        .wait_count(&format!("{CONFIG_MIDI_ENABLED}[aria-pressed='true']"), 1)
+        .await?;
 
     raise(driver, SURFACE_TAB).await?;
 
