@@ -104,6 +104,15 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   test on the rendered tag the way `block.rs` now does. The `unavailable`
   classes in `strip.rs`'s readouts and `control.rs`'s `meters` are display-only
   and out of scope - nothing presses a meter.
+
+  Swept 2026-09-07: `Toggle`, `InlineToggle`, `MenuItem` and `Switch` already
+  say it, and the rest of the family has no gated interactivity to misreport.
+  **One case is left deliberately.** `Rotary` gates its drag, set and reset
+  messages behind `props.disabled` but renders only the `unavailable` class -
+  the same shape as the `Block` bug. Adding the attribute alone would be a
+  partial fix, because unlike `Slider` it has no keyboard or tabindex story at
+  all, so it needs deciding as a control rather than patching as an
+  attribute.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
