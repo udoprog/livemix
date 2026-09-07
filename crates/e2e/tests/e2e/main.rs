@@ -449,6 +449,7 @@ e2e::harness! {
         quantize_puts_the_notes_on_the_grid_and_leaves_the_ones_on_it,
         a_razor_cut_note_has_one_editable_onset_and_quantizes_once,
         quantize_moves_the_picked_notes_and_leaves_the_rest,
+        quantize_moves_starts_and_lengths_as_they_are_asked_for,
         a_note_is_removed_from_the_editor_by_the_delete_key,
     },
     help::{

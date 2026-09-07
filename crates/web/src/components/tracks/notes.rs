@@ -1082,6 +1082,7 @@ impl Tracks {
         let at = note
             .at
             .clamp(offset, last.saturating_sub(MIN_LEN).max(offset));
+
         let len = note.len.min(last.saturating_sub(at)).max(MIN_LEN);
 
         let note = api::Note { at, len, ..note };
@@ -1107,7 +1108,7 @@ impl Tracks {
     /// **How far apart a run of painted notes stands**, which is one step of
     /// the grid. There is no other spacing to fall back on: a run without a
     /// grid would be a run of notes as short as the pointer is quick.
-    fn grid_step(&self) -> Option<u64> {
+    pub(crate) fn grid_step(&self) -> Option<u64> {
         let config = self.global.tracks_config();
 
         if !config.has_grid() {
@@ -1160,6 +1161,7 @@ impl Tracks {
         let at = note
             .at
             .clamp(offset, last.saturating_sub(MIN_LEN).max(offset));
+
         let len = note.len.min(last.saturating_sub(at)).max(MIN_LEN);
 
         let note = api::Note { at, len, ..note };

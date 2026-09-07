@@ -941,6 +941,7 @@ pub(crate) enum Msg {
     EditTakeNotes(SnippetId),
     EditorSeam(Seamed),
     Quantize,
+    QuantizeWhat(bool),
     RemoveNotes,
     PickAllNotes,
     NudgeVelocity(i32),
@@ -969,6 +970,11 @@ pub(crate) struct Tracks {
     start: f64,
     tool: Tool,
     roll_tool: RollTool,
+    /// What quantize moves. Two answers rather than one, because where a note
+    /// begins and how long it is held are two things about it and a press that
+    /// did both would be a press nobody could ask for half of.
+    quantize_starts: bool,
+    quantize_lengths: bool,
     note_paint: Option<notes::NotePaint>,
     key_note: Option<notes::KeyNote>,
     selected: HashSet<SnippetId>,
@@ -1075,6 +1081,8 @@ impl Component for Tracks {
             start: 0.0,
             tool: Tool::default(),
             roll_tool: RollTool::default(),
+            quantize_starts: true,
+            quantize_lengths: false,
             note_paint: None,
             key_note: None,
             selected: HashSet::new(),
@@ -2377,6 +2385,14 @@ impl Component for Tracks {
             Msg::EditTakeNotes(snippet_id) => self.edit_take_notes(snippet_id),
             Msg::EditorSeam(seamed) => self.editor_seam(seamed),
             Msg::Quantize => self.quantize(ctx),
+            Msg::QuantizeWhat(lengths) => {
+                match lengths {
+                    true => self.quantize_lengths = !self.quantize_lengths,
+                    false => self.quantize_starts = !self.quantize_starts,
+                }
+
+                true
+            }
             Msg::RemoveNotes => {
                 self.menu = None;
                 self.remove_notes(ctx)

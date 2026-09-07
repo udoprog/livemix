@@ -537,13 +537,15 @@ tracks-editor-seam = Drag to resize the note editor; double-click for equal heig
 tracks-editor-empty = Double-click to draw a note, or scroll to an existing take.
 tracks-note-continuation = This note starts in another part. Edit it where it starts.
 
-# Quantize. What a person picks is which notes it moves, so that is what the
-# press says; and the promise that makes it safe to try is the second half of
-# each line - a note that was already on a line is left exactly where it was
-# played, so pressing twice is pressing once.
+# Quantize. What is selected is what it aligns, so that is what the press says.
+# Where a note begins and how long it is held are two things about it, and the
+# two beside the press are which of them it moves.
 tracks-editor-quantize-label = Quantize
-tracks-editor-quantize-all = Align all visible notes to the grid, keeping their lengths
-tracks-editor-quantize-picked = Align selected notes to the grid, keeping their lengths
+tracks-editor-quantize-starts = Align where notes begin
+tracks-editor-quantize-lengths = Align how long notes are held. A note shorter than one grid step is held for one step.
+tracks-editor-quantize-nothing = Turn on Starts or Lengths to choose what this aligns.
+tracks-editor-quantize-all = Align all visible notes to the grid
+tracks-editor-quantize-picked = Align selected notes to the grid
 tracks-editor-quantize-no-grid = Choose a grid spacing in the transport bar first.
 
 # The editor's own bar. Its two tools carry the same words as the bar above the

@@ -107,9 +107,13 @@ around the note under the pointer; Alt-Shift-scroll moves the pitch range.
 
 ### Quantize and enter notes
 
-**Quantize** aligns selected note starts to the grid, keeping their lengths.
-With no selection, it quantizes all notes shown in the editor. Choose a grid
-spacing first.
+**Quantize** aligns notes to the grid: the selected ones, or all the notes the
+editor shows where nothing is selected. Choose a grid spacing first.
+
+**Starts** and **Lengths** beside it choose what it aligns - where each note
+begins, how long it is held, or both. A note already on a line stays where it
+was played, so pressing twice is pressing once, and a note held for less than
+one grid step is held for one step rather than disappearing.
 
 Hold a key on the editor's keyboard to write a note at the playhead for the
 duration of the press. The playhead must be inside a visible take.

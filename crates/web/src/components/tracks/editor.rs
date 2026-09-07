@@ -271,7 +271,7 @@ impl Tracks {
         html! {
             <row class="tracks-editor-bar center wrap gap-sm" data-test="note-editor-bar">
                 {self.roll_tools(ctx)}
-                {block_row([self.quantize_button(ctx)])}
+                {self.quantize_row(ctx)}
                 {keyboard}
                 <span class="tracks-editor-shut">
                     {block_row([
@@ -338,23 +338,62 @@ impl Tracks {
         }
     }
 
+    /// **What quantize moves, and the press that moves it.** Where a note
+    /// begins and how long it is held are two things about it: a press that did
+    /// both would be one nobody could ask for half of, and the two answers are
+    /// the two beside it rather than two presses, so that both at once is
+    /// something a hand can say.
+    ///
+    /// The grid menu's Off choice greys the press; so does turning both of
+    /// these off, which is asking quantize to move nothing.
+    fn quantize_row(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        let what = |lengths: bool, test, title, on| {
+            Block::new("snap", test, self.l10n.text(title))
+                .icon(match lengths {
+                    true => "arrows-right-left",
+                    false => "arrow-long-left",
+                })
+                .pressed(on)
+                .onclick(link.callback(move |_: MouseEvent| Msg::QuantizeWhat(lengths)))
+        };
+
+        block_row([
+            what(
+                false,
+                "note-editor-quantize-starts",
+                "tracks-editor-quantize-starts",
+                self.quantize_starts,
+            ),
+            what(
+                true,
+                "note-editor-quantize-lengths",
+                "tracks-editor-quantize-lengths",
+                self.quantize_lengths,
+            ),
+            self.quantize_button(ctx),
+        ])
+    }
+
     /// **What quantize offers, said before it is pressed.** Which notes it will
     /// move is the whole of the decision a person makes here - the picked ones,
     /// or all of them where nothing is picked - so that is what the press says
     /// rather than a word that means one of the two.
     ///
-    /// Where there is no grid it is drawn and greyed rather than left out, and
-    /// its title is what says so; a press that vanished would leave nothing to
-    /// read the reason off. The grid menu's Off choice reaches this state even
-    /// though its custom spacing field accepts only positive values.
+    /// Where there is no grid, and where neither of the two beside it is on, it
+    /// is drawn and greyed rather than left out, and its title is what says
+    /// which: a press that vanished would leave nothing to read the reason off.
     fn quantize_button(&self, ctx: &Context<Self>) -> Block {
         let grid = self.global.tracks_config().has_grid();
         let picked = self.quantize_pick().is_some();
+        let what = self.quantize_starts || self.quantize_lengths;
 
-        let title = match (grid, picked) {
-            (false, _) => "tracks-editor-quantize-no-grid",
-            (true, true) => "tracks-editor-quantize-picked",
-            (true, false) => "tracks-editor-quantize-all",
+        let title = match (grid, what, picked) {
+            (false, _, _) => "tracks-editor-quantize-no-grid",
+            (true, false, _) => "tracks-editor-quantize-nothing",
+            (true, true, true) => "tracks-editor-quantize-picked",
+            (true, true, false) => "tracks-editor-quantize-all",
         };
 
         Block::new("source", "note-editor-quantize", self.l10n.text(title))
@@ -366,7 +405,7 @@ impl Tracks {
                     {self.l10n.text("tracks-editor-quantize-label")}
                 </span>
             })
-            .unavailable(!grid)
+            .unavailable(!grid || !what)
             .onclick(ctx.link().callback(|_: MouseEvent| Msg::Quantize))
     }
 
@@ -483,33 +522,33 @@ impl Tracks {
 
                 let at = start.saturating_add(note.at.saturating_sub(offset));
 
-                let Some(on) = self.grid_point(at) else {
-                    continue;
+                let want = match self.quantize_starts.then(|| self.grid_point(at)).flatten() {
+                    Some(on) if on != at => note
+                        .at
+                        .saturating_add_signed(on as i64 - at as i64)
+                        .clamp(offset, last.saturating_sub(MIN_LEN).max(offset)),
+                    _ => note.at,
                 };
 
-                if on == at {
+                // **A note is never truncated to its part's end.** That took a
+                // note whose end reached it - what `Take::paired` gives any
+                // recording stopped mid-note - and cut it by exactly the
+                // distance its start moved, silently. A note may sit past its
+                // part's end; the razor already produces them, which is why the
+                // server filter is an overlap test. A snapped length is left
+                // past it for the same reason.
+                let held = match self.quantize_lengths {
+                    true => held_for(note.len, self.grid_step()),
+                    false => note.len,
+                };
+
+                if want == note.at && held == note.len {
                     continue;
                 }
 
-                let want = note
-                    .at
-                    .saturating_add_signed(on as i64 - at as i64)
-                    .clamp(offset, last.saturating_sub(MIN_LEN).max(offset));
-
-                if want == note.at {
-                    continue;
-                }
-
-                // **How long the note was held is not quantize's to change**,
-                // which is what this function's own doc promises. Truncating
-                // to the part end took a note whose end reached it - what
-                // `Take::paired` gives any recording stopped mid-note - and cut
-                // it by exactly the distance its start moved, silently. A note
-                // may sit past its part's end; the razor already produces them,
-                // which is why the server filter is an overlap test.
                 let placed = api::Note {
                     at: want,
-                    len: note.len,
+                    len: held,
                     ..*note
                 };
 
@@ -683,5 +722,79 @@ impl Tracks {
                 }
             })
             .collect()
+    }
+}
+
+/// **How long a note is held once the grid has had its say**, which is the
+/// nearest whole number of steps and never fewer than one.
+///
+/// **A note shorter than a step becomes a step rather than nothing.** Rounding
+/// a length to the nearest line takes anything under half a step to zero, and a
+/// note of no length is a note deleted - which is not what snapping a length
+/// means, and is not something a press called quantize may do. One step is the
+/// shortest a grid has a word for.
+///
+/// Without a grid there is nothing to round to and the note is left as it was
+/// played; the press that reaches here is already greyed in that case.
+fn held_for(len: u64, step: Option<u64>) -> u64 {
+    let Some(step) = step else {
+        return len;
+    };
+
+    let steps = ((len as f64 / step as f64).round() as u64).max(1);
+
+    steps.saturating_mul(step)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::held_for;
+
+    /// **A length snap rounds to the nearest line and stops at one step.**
+    ///
+    /// The floor is the whole of the decision. Rounding alone takes anything
+    /// under half a step to nothing, and a note of no length is a note
+    /// deleted - a press called quantize may move what was played, and may not
+    /// throw it away. So the shortest a snap leaves is one step, which is the
+    /// shortest length a grid has a word for.
+    #[test]
+    fn a_snapped_length_is_never_shorter_than_one_step() {
+        let step = Some(4_800);
+
+        assert_eq!(held_for(4_800, step), 4_800, "a length already on a line");
+        assert_eq!(held_for(5_000, step), 4_800, "rounded down to the nearest");
+        assert_eq!(held_for(7_300, step), 9_600, "and up where that is nearer");
+        assert_eq!(held_for(9_600, step), 9_600);
+
+        for len in [1, 100, 2_399, 2_400] {
+            assert_eq!(
+                held_for(len, step),
+                4_800,
+                "a note of {len} frames is shorter than a step and must not vanish"
+            );
+        }
+
+        assert_eq!(held_for(0, step), 4_800, "and neither may a note of none");
+    }
+
+    /// **Snapping twice is snapping once**, which is what makes the press safe
+    /// to try: a passage already on the grid comes back as it was played.
+    #[test]
+    fn snapping_a_length_twice_is_snapping_it_once() {
+        let step = Some(4_800);
+
+        for len in [0, 1, 2_400, 4_800, 5_000, 7_300, 48_000] {
+            let once = held_for(len, step);
+            assert_eq!(held_for(once, step), once, "{len} frames moved twice");
+        }
+    }
+
+    /// Without a grid there is nothing to round to, and what was played is what
+    /// is left.
+    #[test]
+    fn a_length_with_no_grid_to_snap_to_is_left_alone() {
+        for len in [0, 1, 4_800, 7_300] {
+            assert_eq!(held_for(len, None), len);
+        }
     }
 }

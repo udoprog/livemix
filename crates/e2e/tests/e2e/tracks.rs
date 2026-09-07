@@ -4227,8 +4227,141 @@ pub async fn the_editor_fits_a_narrow_window_without_scrolling_sideways(
     Ok(())
 }
 
-/// Quantize, which is the one gesture the pane adds rather than inherits.
+/// Quantize, which is the one gesture the pane adds rather than inherits, and
+/// the two beside it that say what it moves.
 const EDITOR_QUANTIZE: &str = "[data-test='note-editor-quantize']";
+const QUANTIZE_STARTS: &str = "[data-test='note-editor-quantize-starts']";
+const QUANTIZE_LENGTHS: &str = "[data-test='note-editor-quantize-lengths']";
+
+/// **Quantize moves starts and lengths, and each is asked for on its own.**
+/// Where a note begins and how long it is held are two things about it, so the
+/// press moves whichever of the two beside it are on - and with neither on it
+/// is greyed, because it would move nothing.
+#[tracing::instrument(skip_all)]
+pub async fn quantize_moves_starts_and_lengths_as_they_are_asked_for(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    let (across, grid) = scale(driver).await?;
+    ensure!(grid > 0, "a grid step of no frames");
+
+    // Starts is what quantize did before there was anything to choose, so it is
+    // what the pane opens with; lengths is the new half and is not.
+    ensure!(
+        driver.find_one_by(QUANTIZE_STARTS).await?.pressed().await?,
+        "the pane opened with note starts left out"
+    );
+    ensure!(
+        !driver
+            .find_one_by(QUANTIZE_LENGTHS)
+            .await?
+            .pressed()
+            .await?,
+        "the pane opened already rounding lengths"
+    );
+
+    // With neither on there is nothing for the press to do, and it says so by
+    // being greyed rather than by doing nothing when pressed.
+    driver.find_one_by(QUANTIZE_STARTS).await?.click().await?;
+
+    driver
+        .wait_until("the press to grey with nothing to move", async || {
+            driver.find_one_by(EDITOR_QUANTIZE).await?.disabled().await
+        })
+        .await?;
+
+    driver.find_one_by(QUANTIZE_STARTS).await?.click().await?;
+    driver.wait_count(EDITOR_QUANTIZE, 1).await?;
+
+    // A start off the grid and a length that is not a whole number of steps.
+    shove(driver, 0, ((across * 0.3).round() as i64).max(6)).await?;
+
+    let shoved = editor_starts(driver).await?;
+    ensure!(
+        shoved.first().is_some_and(|at| at % grid != 0),
+        "the shove left the note on a line anyway: {shoved:?}"
+    );
+
+    let held = editor_lengths(driver).await?;
+    ensure!(
+        held.iter().any(|len| len % grid != 0),
+        "the fixture's notes are already a whole number of steps: {held:?}"
+    );
+
+    // Starts alone moves the start and leaves the length exactly as played.
+    driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
+
+    driver
+        .wait_until("the shoved note to be put on a line", async || {
+            Ok(editor_starts(driver)
+                .await?
+                .first()
+                .is_some_and(|at| at % grid == 0))
+        })
+        .await?;
+
+    ensure!(
+        editor_lengths(driver).await? == held,
+        "starts alone changed how long a note is held"
+    );
+
+    // And lengths alone rounds the lengths, leaving the starts where they are.
+    // The shove picked the note it dragged, and quantize moves the pick where
+    // there is one, so the pick is let go first and every note is in scope. A
+    // sweep of no size over empty roll is what lets a note pick go; Escape
+    // clears the takes that are selected and leaves the notes alone.
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+    let over = roll.rect().await?;
+
+    roll.click_by((over.width / 3.0) as i64, -(over.height * 0.4) as i64)
+        .await?;
+
+    driver.drop_held().await?;
+    driver.wait_count(PICKED_NOTE, 0).await?;
+
+    let put = editor_starts(driver).await?;
+
+    driver.find_one_by(QUANTIZE_STARTS).await?.click().await?;
+    driver.find_one_by(QUANTIZE_LENGTHS).await?.click().await?;
+    driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
+
+    driver
+        .wait_until("every length to be a whole number of steps", async || {
+            Ok(editor_lengths(driver)
+                .await?
+                .iter()
+                .all(|len| len % grid == 0))
+        })
+        .await?;
+
+    ensure!(
+        editor_starts(driver).await? == put,
+        "lengths alone moved where a note begins"
+    );
+
+    ensure!(
+        editor_lengths(driver).await?.iter().all(|len| *len >= grid),
+        "a length snap left a note shorter than one step"
+    );
+
+    driver
+        .snapshot("tracks-note-editor-quantize-lengths")
+        .await?;
+
+    Ok(())
+}
+
+/// How long each note the pane is drawing is held, in frames.
+async fn editor_lengths(driver: &TestDriver) -> Result<Vec<u64>> {
+    Ok(driver
+        .find_all_attrs(EDITOR_NOTE, "data-len")
+        .await?
+        .iter()
+        .filter_map(|len| len.parse::<u64>().ok())
+        .collect())
+}
 
 #[tracing::instrument(skip_all)]
 pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
