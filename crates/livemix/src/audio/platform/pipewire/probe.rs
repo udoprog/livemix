@@ -115,10 +115,10 @@ fn a_virtual_instrument_moves_the_input_meter_without_native_links() -> Result<(
 
     // One strike, not a resend loop: queue creation must wake reconciliation,
     // and the daemon must supply cycles without a physical connection.
-    state.virtual_note(60, 96);
+    state.virtual_note(0, 60, 96);
     let heard = wait_until(|| meter.load().midi > 0.0);
     let played = meter.load().message.read();
-    state.virtual_note(60, 0);
+    state.virtual_note(0, 60, 0);
     let released = wait_until(|| {
         matches!(
             meter.load().message.read(),

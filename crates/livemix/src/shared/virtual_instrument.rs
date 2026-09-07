@@ -215,20 +215,26 @@ impl SharedState<'_> {
     }
 
     /// One strike, as the keyboard said it: a note on at `velocity`, or a note
-    /// off where the velocity is zero, as MIDI 1.0 bytes.
+    /// off where the velocity is zero, as MIDI 1.0 bytes on `channel`.
+    ///
+    /// **The channel is the keyboard's to choose and nobody else's**: it is put
+    /// in the status byte exactly as it arrives, counted from zero the way the
+    /// wire counts it. Nothing here reads it back, and nothing downstream
+    /// filters on it yet.
     ///
     /// An unrouted device has nowhere to put a strike, even if no graph cycle
     /// will run to discard it. Availability comes from the authoritative rules,
     /// not the backend's later reconciliation: the first click immediately after
     /// routing is already legitimate. Hold the model before the queue so an
     /// unrouting cannot invalidate it between the decision and the write.
-    pub(crate) fn virtual_note(&self, note: u8, velocity: u8) {
-        self.virtual_note_with(note, velocity, || {}, || {});
+    pub(crate) fn virtual_note(&self, channel: u8, note: u8, velocity: u8) {
+        self.virtual_note_with(channel, note, velocity, || {}, || {});
     }
 
     // Controlled interleavings for the lifecycle guards, without global hooks.
     fn virtual_note_with(
         &self,
+        channel: u8,
         note: u8,
         velocity: u8,
         admitted: impl FnOnce(),
@@ -240,12 +246,13 @@ impl SharedState<'_> {
         }
         admitted();
 
+        let channel = channel & 0x0f;
         let note = note.min(127);
         let velocity = velocity.min(127);
 
         let bytes = match velocity {
-            0 => [0x80, note, 0],
-            _ => [0x90, note, velocity],
+            0 => [0x80 | channel, note, 0],
+            _ => [0x90 | channel, note, velocity],
         };
 
         let created = {
@@ -329,7 +336,7 @@ mod tests {
         let shared = routed_desk();
         let state = shared.shared();
         state.set_virtual_instrument(true);
-        state.virtual_note(60, 96);
+        state.virtual_note(0, 60, 96);
         let old = state.take_virtual_inject().expect("claimed source");
         let link = *state.graph_links().lock().keys().next().expect("route");
         let (paused_tx, paused_rx) = std::sync::mpsc::channel();
@@ -370,7 +377,7 @@ mod tests {
 
         assert!(!old.has_writer(), "a new route rescued the retired source");
         assert_eq!(state.graph_links().lock().len(), 1);
-        state.virtual_note(64, 80);
+        state.virtual_note(0, 64, 80);
         let mut fresh = state.take_virtual_inject().expect("new route's source");
         let mut heard = Vec::new();
         fresh.drain(&mut |bytes| heard.push(bytes.to_vec()));
@@ -394,9 +401,9 @@ mod tests {
                         resume_rx.recv().expect("resume after disabling");
                     };
                     if after_queue {
-                        shared.shared().virtual_note_with(60, 96, || {}, pause);
+                        shared.shared().virtual_note_with(0, 60, 96, || {}, pause);
                     } else {
-                        shared.shared().virtual_note_with(60, 96, pause, || {});
+                        shared.shared().virtual_note_with(0, 60, 96, pause, || {});
                     }
                 });
                 paused_rx.recv().expect("strike reached controlled seam");
@@ -436,6 +443,7 @@ mod tests {
             std::thread::scope(|scope| {
                 let playing = scope.spawn(|| {
                     shared.shared().virtual_note_with(
+                        0,
                         60,
                         96,
                         move || {
@@ -459,7 +467,7 @@ mod tests {
             });
             assert!(state.take_virtual_inject().is_none());
             assert!(!told_about_the_device(&client));
-            state.virtual_note(64, 80);
+            state.virtual_note(0, 64, 80);
             let mut fresh = state.take_virtual_inject().expect("fresh source");
             let mut heard = Vec::new();
             fresh.drain(&mut |bytes| heard.push(bytes.to_vec()));
@@ -578,7 +586,7 @@ mod tests {
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
-        state.virtual_note(60, 96);
+        state.virtual_note(0, 60, 96);
         state.set_virtual_instrument(false);
 
         assert!(!state.virtual_instrument_enabled());
@@ -795,7 +803,7 @@ mod tests {
             "a backend wiring the device before a strike found a queue"
         );
 
-        state.virtual_note(60, 96);
+        state.virtual_note(0, 60, 96);
 
         assert!(told_about_the_device(&client));
 
@@ -804,7 +812,7 @@ mod tests {
         let held = state.take_virtual_inject();
         assert!(held.is_some());
 
-        state.virtual_note(60, 0);
+        state.virtual_note(0, 60, 0);
 
         assert!(
             !told_about_the_device(&client),
@@ -826,13 +834,13 @@ mod tests {
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
-        state.virtual_note(60, 96);
+        state.virtual_note(0, 60, 96);
 
         drop(state.take_virtual_inject().expect("a queue to read"));
 
         let client = shared.notify_client();
 
-        state.virtual_note(62, 80);
+        state.virtual_note(0, 62, 80);
 
         assert!(
             told_about_the_device(&client),
@@ -859,7 +867,7 @@ mod tests {
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
-        state.virtual_note(60, 96);
+        state.virtual_note(0, 60, 96);
 
         drop(state.take_virtual_inject().expect("a queue to read"));
 
@@ -868,7 +876,7 @@ mod tests {
 
         let client = shared.notify_client();
 
-        state.virtual_note(64, 96);
+        state.virtual_note(0, 64, 96);
 
         assert!(told_about_the_device(&client));
 
@@ -885,8 +893,8 @@ mod tests {
         let state = shared.shared();
 
         state.set_virtual_instrument(true);
-        state.virtual_note(60, 96);
-        state.virtual_note(60, 0);
+        state.virtual_note(0, 60, 96);
+        state.virtual_note(0, 60, 0);
 
         let mut received = state.take_virtual_inject().expect("a queue to read");
         let mut heard = Vec::new();
@@ -895,12 +903,55 @@ mod tests {
         assert_eq!(heard, vec![vec![0x90, 60, 96], vec![0x80, 60, 0]]);
     }
 
+    /// **A strike goes out on the channel the keyboard chose**, and its release
+    /// follows it there. The channel lives in the low four bits of the status
+    /// byte, so a release that took a different one would leave the note
+    /// sounding on the channel it was struck on with nothing left to stop it.
+    #[test]
+    fn a_strike_carries_the_channel_it_was_struck_on() {
+        let shared = routed_desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        state.virtual_note(9, 60, 96);
+        state.virtual_note(9, 60, 0);
+        state.virtual_note(15, 64, 80);
+
+        let mut received = state.take_virtual_inject().expect("a queue to read");
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(
+            heard,
+            vec![vec![0x99, 60, 96], vec![0x89, 60, 0], vec![0x9f, 64, 80]]
+        );
+    }
+
+    /// **A channel past the sixteen cannot spill into the message type.** The
+    /// status byte is four bits of kind and four of channel, so an unmasked
+    /// seventeenth channel would turn a note on into a note off.
+    #[test]
+    fn a_channel_past_the_sixteen_stays_a_note_on() {
+        let shared = routed_desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+        state.virtual_note(16, 60, 96);
+
+        let mut received = state.take_virtual_inject().expect("a queue to read");
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(heard, vec![vec![0x90, 60, 96]]);
+    }
+
     #[test]
     fn a_strike_on_a_disabled_instrument_is_nowhere() {
         let shared = desk();
         let state = shared.shared();
 
-        state.virtual_note(60, 96);
+        state.virtual_note(0, 60, 96);
 
         assert!(state.take_virtual_inject().is_none());
     }

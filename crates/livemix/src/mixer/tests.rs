@@ -6567,7 +6567,7 @@ fn struck(notes: &[(u8, u8)]) -> (crate::shared::Shared, crate::network::Receive
         state.add_graph_link(port, 0, crate::shared::virtual_instrument::rule());
 
         for &(note, velocity) in notes {
-            state.virtual_note(note, velocity);
+            state.virtual_note(0, note, velocity);
         }
     }
 
@@ -6714,7 +6714,7 @@ fn an_instrument_strike_reaches_every_selected_audio_width_once() {
         assert!(rig.published_midi(output).is_empty());
     }
 
-    shared.shared().virtual_note(60, 0);
+    shared.shared().virtual_note(0, 60, 0);
     rig.cycle().expect("release cycle");
     for output in 0..3 {
         assert_eq!(rig.published_midi(output), [(0, vec![0x80, 60, 0])]);
@@ -6764,7 +6764,7 @@ fn removing_one_instrument_destination_releases_only_that_channel() {
     assert_eq!(rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
     assert!(rig.published_midi(1).is_empty());
 
-    shared.shared().virtual_note(60, 0);
+    shared.shared().virtual_note(0, 60, 0);
     rig.cycle().expect("remaining destination released");
     assert!(rig.published_midi(0).is_empty());
     assert_eq!(rig.published_midi(1), [(0, vec![0x80, 60, 0])]);
@@ -6833,7 +6833,7 @@ fn changing_audio_width_releases_the_old_virtual_endpoint_and_uses_the_new_one()
             assert_eq!(rig.published_midi(output), [(0, vec![0x80, 60, 0])]);
         }
 
-        shared.shared().virtual_note(62, 80);
+        shared.shared().virtual_note(0, 62, 80);
         rig.cycle().expect("new endpoint played");
         for output in 0..2 {
             assert_eq!(rig.published_midi(output), [(0, vec![0x90, 62, 80])]);
@@ -7007,7 +7007,7 @@ fn a_strike_between_cycles_reaches_the_next_one() {
     rig.cycle().expect("cycle");
     assert_eq!(rig.published_midi(0), [(0, vec![0x90, 60, 96])]);
 
-    shared.shared().virtual_note(60, 0);
+    shared.shared().virtual_note(0, 60, 0);
     rig.cycle().expect("cycle");
 
     assert_eq!(rig.published_midi(0), [(0, vec![0x80, 60, 0])]);
@@ -7034,7 +7034,7 @@ fn a_strike_after_the_reader_went_reaches_a_cycle() {
 
     rig.drop_inject();
 
-    shared.shared().virtual_note(62, 80);
+    shared.shared().virtual_note(0, 62, 80);
 
     let again = shared
         .shared()
@@ -7872,7 +7872,7 @@ fn muting_the_channel_stops_what_the_instrument_plays() {
         "the note the mute took away was left sounding"
     );
 
-    shared.shared().virtual_note(64, 96);
+    shared.shared().virtual_note(0, 64, 96);
     rig.cycle().expect("cycle");
 
     assert!(

@@ -20,6 +20,10 @@ const OCTAVE: &str = "[data-test='keyboard-octave']";
 const OFF: &str = "[data-test='keyboard-off']";
 const RAISE: &str = "[data-test='keyboard-raise']";
 
+/// The channel the keys send on, and the press that shuts the window.
+const CHANNEL: &str = "[data-test='keyboard-channel']";
+const KEYBOARD_CLOSE: &str = "[data-window='keyboard'] [data-test='window-close']";
+
 /// The settings row that mints the device, reached the way every other setting
 /// is.
 const SETTINGS_ENTRY: &str = "toolbar-settings";
@@ -386,6 +390,51 @@ pub async fn raising_the_octave_moves_the_keys_and_drops_what_was_held(
     driver.wait_count(TOP_B, 1).await?;
 
     driver.drop_held().await?;
+
+    Ok(())
+}
+
+/// **The channel is chosen here, it lets go of what is held on the way, and it
+/// is still there the next time the window opens.**
+///
+/// Three claims and one test, because they are one behaviour. A release names a
+/// pitch and a velocity of zero and goes out on whatever channel the keyboard
+/// is set to, so a key left down across a change would be released somewhere it
+/// was never struck and sound until the desk went away - the window lets go of
+/// everything first, and the key coming up is that happening. And the channel is
+/// what the instrument sends as rather than how this window is being played, so
+/// unlike the octave and the velocity beside it, it does not start again.
+#[tracing::instrument(skip_all)]
+pub async fn the_channel_drops_what_is_held_and_is_still_there_next_time(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_keyboard(driver).await?;
+
+    driver.wait_texts(CHANNEL, ["1"]).await?;
+
+    driver.find_one_by(MIDDLE_C).await?.drag_by(0, 0).await?;
+    driver.wait_count(HELD_KEYS, 1).await?;
+
+    driver.choose("keyboard-channel", "10").await?;
+
+    driver.wait_texts(CHANNEL, ["10"]).await?;
+    driver.wait_count(HELD_KEYS, 0).await?;
+
+    driver.drop_held().await?;
+
+    driver.find_one_by(KEYBOARD_CLOSE).await?.click().await?;
+    driver.wait_count(KEYBOARD_WINDOW, 0).await?;
+
+    driver.open_window(KEYBOARD_ENTRY).await?;
+    driver.wait_count(KEYBOARD_WINDOW, 1).await?;
+    driver.wait_count(KEYS, 1).await?;
+
+    driver.wait_texts(CHANNEL, ["10"]).await?;
+
+    // The two beside it are how the window is being played, and a fresh window
+    // is being played from the top.
+    driver.wait_texts(OCTAVE, ["C3"]).await?;
 
     Ok(())
 }

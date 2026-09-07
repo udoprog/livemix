@@ -217,7 +217,7 @@ mod tests {
         let mut backend = super::AudioBackend::new(&shutdown, &notify, &client, None).unwrap();
         let mut alloc = bumpalo::Bump::with_capacity(crate::mixer::PROCESS_ARENA_BYTES);
         backend.reconcile().unwrap();
-        state.virtual_note(60, 96);
+        state.virtual_note(0, 60, 96);
         backend.reconcile().unwrap();
         backend.cycle(&mut alloc).unwrap();
         for (input, output) in pairs {
@@ -273,7 +273,7 @@ mod tests {
         let replacement = state.add_port(Direction::Input, Kind::None, true);
         state.set_port_output_channels(replacement, pairs[0].1, api::ChannelMap::AUTO);
         state.add_graph_link(replacement, 0, crate::shared::virtual_instrument::rule());
-        state.virtual_note(64, 80);
+        state.virtual_note(0, 64, 80);
         backend.reconcile().unwrap();
         backend.cycle(&mut alloc).unwrap();
         let events = backend.inner.outputs[retired_output].channels[0]
@@ -297,7 +297,7 @@ mod tests {
                 .is_empty(),
             "the internal output must not replay the admitted release or strike"
         );
-        state.virtual_note(62, 80);
+        state.virtual_note(0, 62, 80);
         backend.reconcile().unwrap();
         backend.cycle(&mut alloc).unwrap();
         assert!(matches!(
@@ -370,9 +370,9 @@ mod tests {
             }
             false
         };
-        state.virtual_note(60, 100);
+        state.virtual_note(0, 60, 100);
         let played = wait(true);
-        state.virtual_note(60, 0);
+        state.virtual_note(0, 60, 0);
         let released = wait(false);
         shutdown.signal().unwrap();
         worker.join().unwrap().unwrap();

@@ -472,6 +472,7 @@ e2e::harness! {
         a_key_reads_held_for_as_long_as_it_is_held,
         raising_the_octave_moves_the_keys_and_drops_what_was_held,
         a_typed_letter_reaches_the_keys,
+        the_channel_drops_what_is_held_and_is_still_there_next_time,
         the_instrument_is_named_on_a_channel_like_hardware,
         the_picker_separates_what_livemix_supplies_from_the_hardware(graph),
         enabling_the_instrument_adds_no_strip,

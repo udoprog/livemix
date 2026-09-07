@@ -4822,12 +4822,17 @@ impl Global {
     }
 
     /// One strike on the virtual instrument, as the keyboard said it. A
-    /// velocity of zero is the release of the note it names.
+    /// velocity of zero is the release of the note it names, and `channel` is
+    /// the MIDI channel it is generated on, counted from zero.
     #[inline]
-    pub(crate) fn virtual_note(&self, note: u8, velocity: u8) {
+    pub(crate) fn virtual_note(&self, channel: u8, note: u8, velocity: u8) {
         self.send(
             Message::PlayingNote,
-            api::VirtualNoteRequest { note, velocity },
+            api::VirtualNoteRequest {
+                channel,
+                note,
+                velocity,
+            },
         );
     }
 

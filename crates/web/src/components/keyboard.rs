@@ -12,9 +12,15 @@
 //! the pointer leaving the key, or struck by a letter and released when the
 //! window loses the keyboard. The set is what makes a release exactly once,
 //! and it is what lets the window let go of everything when it goes away.
+//!
+//! **The channel the notes go out on is the desk's, not the window's.** Octave
+//! and velocity are how this window is being played and start again every time
+//! it opens; the channel is what the instrument sends as, so it is stored and
+//! comes back.
 
 use std::collections::BTreeSet;
 
+use api::ValueExt;
 use web_sys::{KeyboardEvent, PointerEvent};
 use yew::prelude::*;
 
@@ -22,7 +28,7 @@ use crate::Global;
 use crate::components::{Note, NumberSelect, Toggle, pitch_name};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
-use crate::state::Listener;
+use crate::state::{Change, Listener};
 
 /// How many octaves are drawn. Two is what the item asked for and what a hand
 /// reaches: wider keys matter more here than more of them.
@@ -44,6 +50,136 @@ const HIGHEST: i32 = 7;
 
 /// How hard a key is struck when nothing has said otherwise.
 const VELOCITY: usize = 100;
+
+/// The MIDI channels there are, as a person counts them: sixteen, from one.
+/// What travels on the wire is one less, which is the only place the other
+/// counting appears.
+const FIRST_CHANNEL: usize = 1;
+const LAST_CHANNEL: usize = 16;
+
+/// The channels offered without typing one. The first is where a device that
+/// has never been told otherwise sends; the rest are the corners a person
+/// reaches for.
+const CHANNELS: [usize; 5] = [1, 2, 9, 10, 16];
+
+/// Where the chosen channel is kept. Beside the switch that offers the device,
+/// under `virtual`, because it is a property of the instrument rather than of
+/// one browser's window - which is what makes it come back the next time the
+/// window opens.
+const CHANNEL_KEY: api::ConfigKey = api::ConfigField::Virtual
+    .key()
+    .with_field(api::ConfigField::Channel);
+
+/// The channel the instrument was left playing on, as a person counts it.
+fn stored_channel(global: &Global) -> usize {
+    global
+        .configs()
+        .borrow()
+        .get(&CHANNEL_KEY)
+        .and_then(ValueExt::as_i64)
+        .and_then(|channel| usize::try_from(channel).ok())
+        .unwrap_or(FIRST_CHANNEL)
+        .clamp(FIRST_CHANNEL, LAST_CHANNEL)
+}
+
+/// Remember the channel for the next time the window opens.
+fn store_channel(global: &Global, channel: usize) {
+    global.set_config(
+        CHANNEL_KEY,
+        api::Value::i64(channel as i64),
+        api::ConfigScope::Global,
+    );
+}
+
+/// One message the keyboard has decided to send: which channel it goes out on,
+/// which pitch, and how hard - a velocity of zero being the release of a note
+/// rather than a strike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Struck {
+    channel: u8,
+    pitch: u8,
+    velocity: u8,
+}
+
+/// **What is sounding, and the channel it is sounding on.**
+///
+/// A release names a pitch and a velocity of zero, and the channel it goes out
+/// on is whatever the keyboard is set to at the time - so a channel changed
+/// under a held key would release it somewhere it was never struck and leave it
+/// hanging for as long as the desk is up. Rather than remember a channel per
+/// note, the window lets go of everything before it moves, which is the same
+/// thing it already does when the octave moves and is a behaviour somebody can
+/// see rather than bookkeeping nobody can.
+#[derive(Default)]
+struct Voices {
+    channel: u8,
+    held: BTreeSet<u8>,
+}
+
+impl Voices {
+    /// Everything down, ready to play on `channel` as a person counts it.
+    fn new(channel: usize) -> Self {
+        Self {
+            channel: wire(channel),
+            held: BTreeSet::new(),
+        }
+    }
+
+    /// The channel notes go out on, as it travels.
+    fn channel(&self) -> u8 {
+        self.channel
+    }
+
+    /// Whether this pitch is down.
+    fn holds(&self, pitch: u8) -> bool {
+        self.held.contains(&pitch)
+    }
+
+    /// Take a note down, unless this hand already has it.
+    fn strike(&mut self, pitch: u8, velocity: u8) -> Option<Struck> {
+        self.held.insert(pitch).then_some(Struck {
+            channel: self.channel,
+            pitch,
+            velocity,
+        })
+    }
+
+    /// Let a note up, unless it was never down.
+    fn release(&mut self, pitch: u8) -> Option<Struck> {
+        self.held.remove(&pitch).then_some(Struck {
+            channel: self.channel,
+            pitch,
+            velocity: 0,
+        })
+    }
+
+    /// **Let go of everything**, on the channel it was struck on.
+    fn silence(&mut self) -> Vec<Struck> {
+        let channel = self.channel;
+
+        core::mem::take(&mut self.held)
+            .into_iter()
+            .map(|pitch| Struck {
+                channel,
+                pitch,
+                velocity: 0,
+            })
+            .collect()
+    }
+
+    /// **Play somewhere else from here on**, letting go of everything that is
+    /// down first so nothing is left sounding on the channel being left.
+    fn retune(&mut self, channel: usize) -> Vec<Struck> {
+        let released = self.silence();
+        self.channel = wire(channel);
+        released
+    }
+}
+
+/// One channel as it travels, from the number a person reads.
+fn wire(channel: usize) -> u8 {
+    u8::try_from(channel.clamp(FIRST_CHANNEL, LAST_CHANNEL) - FIRST_CHANNEL).unwrap_or_default()
+}
 
 /// The velocities offered without typing one: as quiet as the desk will hear,
 /// through the one a hand lands with, to as hard as MIDI goes.
@@ -86,6 +222,8 @@ pub(crate) enum Msg {
     Silence,
     Octave(i32),
     Velocity(usize),
+    Channel(usize),
+    ConfigChanged,
     GraphChanged,
 }
 
@@ -98,9 +236,10 @@ pub(crate) struct Keyboard {
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
     _graph: Listener<()>,
+    _configs: Listener<Change<api::ConfigKey>>,
     octave: i32,
     velocity: usize,
-    held: BTreeSet<u8>,
+    voices: Voices,
     keys: NodeRef,
 }
 
@@ -124,40 +263,39 @@ impl Keyboard {
             .filter(|&pitch| pitch <= 127)
     }
 
-    /// Take a note down, and say so, unless this hand already has it.
-    fn strike(&mut self, pitch: u8) -> bool {
-        if !self.held.insert(pitch) {
-            return false;
+    /// Say what the keyboard has decided, in the order it decided it.
+    fn play(&self, struck: impl IntoIterator<Item = Struck>) -> bool {
+        let mut said = false;
+
+        for note in struck {
+            self.global
+                .virtual_note(note.channel, note.pitch, note.velocity);
+
+            said = true;
         }
 
+        said
+    }
+
+    /// Take a note down, and say so, unless this hand already has it.
+    fn strike(&mut self, pitch: u8) -> bool {
         let velocity = u8::try_from(self.velocity).unwrap_or(127);
-        self.global.virtual_note(pitch, velocity);
-        true
+        let struck = self.voices.strike(pitch, velocity);
+        self.play(struck)
     }
 
     /// Let a note up, and say so, unless it was never down.
     fn release(&mut self, pitch: u8) -> bool {
-        if !self.held.remove(&pitch) {
-            return false;
-        }
-
-        self.global.virtual_note(pitch, 0);
-        true
+        let released = self.voices.release(pitch);
+        self.play(released)
     }
 
     /// **Let go of everything.** What the window does when it goes away, when
     /// the instrument is turned off under it, and when the octave moves - a
     /// note struck on one octave has no key to be released on the next.
     fn silence(&mut self) -> bool {
-        if self.held.is_empty() {
-            return false;
-        }
-
-        for pitch in std::mem::take(&mut self.held) {
-            self.global.virtual_note(pitch, 0);
-        }
-
-        true
+        let released = self.voices.silence();
+        self.play(released)
     }
 
     /// One key, white or black. A black one is placed over the seam between
@@ -165,7 +303,7 @@ impl Keyboard {
     /// stays right at any size.
     fn key(&self, ctx: &Context<Self>, pitch: u8, offset: f64, black: bool) -> Html {
         let link = ctx.link();
-        let held = self.held.contains(&pitch);
+        let held = self.voices.holds(pitch);
         let name = pitch_name(pitch);
 
         let style = black.then(|| {
@@ -232,6 +370,18 @@ impl Keyboard {
                 <span class="keyboard-spacer" />
 
                 <NumberSelect
+                    current={usize::from(self.voices.channel()) + FIRST_CHANNEL}
+                    options={CHANNELS.to_vec()}
+                    min={FIRST_CHANNEL}
+                    max={LAST_CHANNEL}
+                    prompt={self.l10n.text("keyboard-channel")}
+                    help={self.l10n.text("keyboard-channel-hint")}
+                    test="keyboard-channel"
+                    headed=true
+                    onchange={link.callback(Msg::Channel)}
+                />
+
+                <NumberSelect
                     current={self.velocity}
                     options={VELOCITIES.to_vec()}
                     min={1}
@@ -239,6 +389,7 @@ impl Keyboard {
                     prompt={self.l10n.text("keyboard-velocity")}
                     help={self.l10n.text("keyboard-velocity-hint")}
                     test="keyboard-velocity"
+                    headed=true
                     onchange={link.callback(Msg::Velocity)}
                 />
             </div>
@@ -255,6 +406,9 @@ impl Component for Keyboard {
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::GraphChanged));
+        let _configs = global.on_config(ctx.link().callback(|_| Msg::ConfigChanged));
+
+        let voices = Voices::new(stored_channel(&global));
 
         Self {
             global,
@@ -262,9 +416,10 @@ impl Component for Keyboard {
             l10n,
             _l10n_handle,
             _graph,
+            _configs,
             octave: OPENS_ON,
             velocity: VELOCITY,
-            held: BTreeSet::new(),
+            voices,
             keys: NodeRef::default(),
         }
     }
@@ -327,6 +482,30 @@ impl Component for Keyboard {
                 }
 
                 self.velocity = velocity;
+                true
+            }
+            Msg::Channel(channel) => {
+                let channel = channel.clamp(FIRST_CHANNEL, LAST_CHANNEL);
+
+                if channel == usize::from(self.voices.channel()) + FIRST_CHANNEL {
+                    return false;
+                }
+
+                let released = self.voices.retune(channel);
+                self.play(released);
+
+                store_channel(&self.global, channel);
+                true
+            }
+            Msg::ConfigChanged => {
+                let stored = stored_channel(&self.global);
+
+                if stored == usize::from(self.voices.channel()) + FIRST_CHANNEL {
+                    return false;
+                }
+
+                let released = self.voices.retune(stored);
+                self.play(released);
                 true
             }
             Msg::GraphChanged => {
@@ -415,5 +594,118 @@ impl Component for Keyboard {
                 </div>
             </div>
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CHANNEL_KEY, FIRST_CHANNEL, Struck, Voices, store_channel, stored_channel, wire};
+    use crate::Global;
+    use crate::error::ErrorSink;
+
+    fn global() -> Global {
+        Global::new(ErrorSink::new(yew::Callback::noop()))
+    }
+
+    /// **Nothing hangs when the channel moves under a held key.** A release
+    /// carries a pitch and a velocity of zero and takes whatever channel the
+    /// keyboard is on, so a note left down across a change would be released on
+    /// a channel it was never struck on - and sound until the desk went away.
+    #[test]
+    fn changing_channel_lets_go_of_everything_first() {
+        let mut voices = Voices::new(1);
+
+        voices.strike(60, 100);
+        voices.strike(64, 100);
+
+        let released = voices.retune(10);
+
+        assert_eq!(
+            released,
+            [
+                Struck {
+                    channel: 0,
+                    pitch: 60,
+                    velocity: 0
+                },
+                Struck {
+                    channel: 0,
+                    pitch: 64,
+                    velocity: 0
+                },
+            ],
+            "the releases went out somewhere other than where the notes were struck"
+        );
+
+        assert!(!voices.holds(60) && !voices.holds(64));
+
+        assert_eq!(
+            voices.strike(60, 100),
+            Some(Struck {
+                channel: 9,
+                pitch: 60,
+                velocity: 100
+            })
+        );
+
+        assert_eq!(
+            voices.release(60),
+            Some(Struck {
+                channel: 9,
+                pitch: 60,
+                velocity: 0
+            })
+        );
+    }
+
+    /// **A release goes out once and a strike goes out once**, whichever hand
+    /// makes it: a key can be taken down by the mouse and let up by the pointer
+    /// leaving it, and both hands reach the same set.
+    #[test]
+    fn a_note_is_struck_once_and_released_once() {
+        let mut voices = Voices::new(1);
+
+        assert!(voices.strike(60, 100).is_some());
+        assert!(voices.strike(60, 100).is_none());
+
+        assert!(voices.release(60).is_some());
+        assert!(voices.release(60).is_none());
+
+        assert!(voices.silence().is_empty());
+    }
+
+    /// **The channel is where the window left it, not where a fresh window
+    /// starts.** Octave and velocity are how the window is being played and
+    /// begin again every time; the channel is what the instrument sends as, so
+    /// it is stored beside the switch that offers the device and read back the
+    /// next time the keys are drawn.
+    #[test]
+    fn the_channel_comes_back_the_next_time_the_window_opens() {
+        let global = global();
+
+        assert_eq!(CHANNEL_KEY.to_string(), "virtual.channel");
+        assert_eq!(stored_channel(&global), FIRST_CHANNEL);
+
+        store_channel(&global, 10);
+
+        assert_eq!(stored_channel(&global), 10);
+        assert_eq!(Voices::new(stored_channel(&global)).channel(), 9);
+    }
+
+    /// **A stored channel outside the sixteen is brought back inside them.**
+    /// The row survives whatever wrote it, and a status byte is only ever four
+    /// bits of channel.
+    #[test]
+    fn a_stored_channel_is_held_inside_the_sixteen() {
+        let global = global();
+
+        store_channel(&global, 99);
+        assert_eq!(stored_channel(&global), 16);
+
+        store_channel(&global, 0);
+        assert_eq!(stored_channel(&global), FIRST_CHANNEL);
+
+        assert_eq!(wire(1), 0);
+        assert_eq!(wire(16), 15);
     }
 }

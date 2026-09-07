@@ -1511,8 +1511,15 @@ pub struct SetVirtualInstrumentRequest {
 
 /// One strike on the virtual instrument. The server synthesizes the MIDI 1.0
 /// bytes: `velocity` other than zero is a note on, zero a note off.
+///
+/// **`channel` is the MIDI channel the event is generated on**, counted from
+/// zero as the wire counts it - not the mixer channel the device is named on.
+/// It is carried here rather than chosen downstream because a release has to go
+/// out on the channel its strike used, and only the keyboard knows which that
+/// was.
 #[derive(Debug, Encode, Decode)]
 pub struct VirtualNoteRequest {
+    pub channel: u8,
     pub note: u8,
     pub velocity: u8,
 }

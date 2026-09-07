@@ -2212,7 +2212,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.virtual_note(request.note, request.velocity);
+                shared.virtual_note(request.channel, request.note, request.velocity);
                 outgoing.write(api::Empty);
             }
             api::Request::SetMidiLearn => {
