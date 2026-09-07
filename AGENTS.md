@@ -2749,7 +2749,7 @@ from anything a person can see.
 **In `crates/livemix/src/mixer/` it is not enough to unit-test a helper.** The
 processing stage is where a fault is silent by construction: nothing on screen
 says a cycle summed the wrong buffer, released the wrong note or spun a thread,
-and the browser suite runs `without_audio` and so cannot see any of it. Drive
+and most browser fixtures run `without_audio` and cannot see it. Drive
 real cycles through the rig — `mixer/tests.rs` and the `Rig` in
 `mixer/testing.rs` — and assert what came out.
 
@@ -2761,10 +2761,10 @@ the easy half is not finished.
 
 **Where a behaviour genuinely cannot be reached, say so and say what would be
 needed.** That is a useful answer and it goes in `TODO.md`; leaving it uncovered
-quietly is not. Two standing examples: `crates/e2e` builds livemix
-`without_audio`, so no browser test exercises the audio backend at all; and
-`Bridge::reconcile_feeds` needs a real PipeWire stream, so the seam between the
-shared state and the backend is read rather than tested.
+quietly is not. `Setup::internal_audio` exercises the real mixer without hardware,
+but cannot prove PipeWire scheduling or native transport. Those need the opt-in
+real-daemon probes in `audio/platform/pipewire/probe.rs`. The virtual-instrument
+probe needs a daemon, not an audio device or an ALSA sequencer.
 
 ## Summarize. Do not explain at length
 
@@ -3120,10 +3120,9 @@ hands them over between cycles - from `settle`, and from the PipeWire loop,
 because a format negotiated outside a reconcile pass moves the answer too.
 **The backend is not told back**: `notify_observers` is `notify` minus the audio
 client, or the surface's answer would buy a reconcile pass that could only
-arrive at the same one. Nothing recomputes it in a `without_audio` build, so a
-bus there stays at `Carries::of(signal)` - which is why the browser suite can
-pin a MIDI bus drawing its greyed fader but not a keyboard routed into an audio
-bus.
+arrive at the same one. Nothing recomputes it with `without_audio`, so those
+fixtures retain `Carries::of(signal)`. Use the internal-engine browser setup
+when testing a signal reaching a bus rather than its seeded presentation.
 
 **The two passes stay separate, and that is the user's instruction rather than
 an implementation detail**: a sampled audio sweep and a MIDI propagation are two
@@ -3365,12 +3364,10 @@ found writing `matrix.rs` and both invisible from the source:
   own pairings, so a test wired that way finds no link crossing to press at all.
   Make MIDI ports (the add button's context menu, `add-signal-midi`) and a MIDI
   bus, or there is nothing on the grid to test.
-- **A graph link cannot be asserted as *made*.** A link is a link in PipeWire,
-  every application is built `.without_audio()` against a synthetic dump, and
-  nothing can bring one into existence — so pressing a link crossing never turns
-  it `.on`. The patchbay never asserted it either. Assert the crossings that are
-  *offered* instead: their arithmetic is what tells a build that wired one arm
-  of the edge from one that wired both.
+- **Synthetic graph fixtures cannot establish native links.** With
+  `.without_audio()`, assert their offered crossings and stored rules, not a
+  PipeWire connection. Internal-device tests are different: use the internal
+  engine and assert that a played note reaches the destination meter.
 
 **A key rename does not need a browser to be checked.** `l10n.rs` has two tests
 that close over each other — `every_key_the_code_asks_for_exists` and
@@ -3381,25 +3378,20 @@ catalogue no longer has, or a key left in the catalogue that nothing asks for.
 no `trunk` — which makes it the gate to reach for on renaming and relabelling
 work, ahead of anything that starts Firefox.
 
-## The browser suite cannot see what a bus carries
+## Browser fixtures and real internal processing
 
-`crates/e2e` builds livemix `.without_audio()`. A bus's `carries` is seeded
-`Carries::of(signal)` in `state/buses.rs` and only ever corrected by
-`refresh_feeds`, which runs on the audio thread — so **in the harness every audio
-bus reads `{audio: true}` and every MIDI bus `{audio: false, events: true}`,
-frozen at the seed for ever.** `api::Carries::of`'s own doc says so.
+The default browser setup uses `.without_audio()`: no processing loop replaces
+the nominal `Carries::of(signal)` seed. It can test presentation, not changing
+signal presence or delivery. Keep those fixtures deterministic; do not make a
+meter assertion pass by seeding a meter value.
 
-That is exactly the pre-`bb82db14` rule, which means **no browser test can reach
-an empty bus, and none should be written pretending to.** What a browser *can*
-see is the drawing, because `carries.audio` is the only input to it: a MIDI bus
-is a channel that greys, so it stands in for the empty one on screen. The rule
-itself is guarded server-side by
-`what_a_bus_started_carrying_is_written_down_for_the_surface`.
-
-The same limit hides one more thing worth knowing: a strip's *Watch MIDI* press
-disappearing when its bus stops carrying cannot be staged in the harness either,
-which is why the traffic window's device list is the guarded route to letting a
-watch go and the transition that makes it necessary is not.
+`Setup::internal_audio` instead runs `Application::with_internal_audio()`. The
+Null backend reconciles the desk and advances the production mixer, injection
+queue and meters without platform devices. This mode stays pinned across backend
+settings changes and server restarts. The session retains that runtime choice,
+not its one-shot graph or controller fixtures. Use it for Keyboard-to-input-meter
+tests and other internal signal transitions; native transport still needs its
+own backend test.
 
 **Two greyings that look alike and are not.** `!audio` used to mean *this is a
 channel of notes*; since `bb82db14` it also means *nothing reaches this yet*, and
@@ -4761,15 +4753,13 @@ Two corollaries worth stating, because both have cost real time here:
   suite wants a Trunk-built `crates/web/dist`.
 - The cheapest complete sweep is two commands, not three:
   `cargo test --workspace -j 4 --no-fail-fast && cargo test -p e2e --lib`.
-- **e2e builds every application `.without_audio()`.** So no browser test
-  touches the real transport — which is why twelve `midi::` tests stayed green
-  through a period when MIDI input was entirely dead.
+- **Default e2e fixtures do not process signals.** Twelve `midi::` tests once
+  stayed green while MIDI input was dead. Use `Setup::internal_audio` for actual
+  internal delivery, and a native-backend probe for transport and scheduling.
 - Fixtures exist for what a browser cannot press: `Setup::graph`,
   `Setup::timings`, `Setup::midi`, `Setup::mapped`, and `Session::send_midi`
-  for an arrival *while the run is going*. A meter's level still cannot be
-  driven: it is written by the audio thread, and a meter is keyed by a
-  `SampleTarget` whose port id is random, so a startup fixture cannot name a
-  port the browser has not created yet.
+  for an arrival *while the run is going*. To test meter levels, run the internal
+  engine and play through the UI into the port the browser created.
 - **A crash during boot reports nothing but a timeout** (`e2e/src/lib.rs`). An
   application that dies while being restored takes the watcher with it, so the
   most explanation-worthy failure has the least to say. The comment recording

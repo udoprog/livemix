@@ -8,12 +8,11 @@ especially real processing-cycle tests for audio/MIDI behavior.
 Follow `AGENTS.md` for verification and coordination. Current verification:
 
 - **lead:** review, merge and run the requested keyboard-to-input-meter e2e test.
-- **channel_backend:** provide real internal processing without platform I/O for
-  the browser regression, reusing production injection, processing and meters.
-- **channel_contract:** implement the Keyboard → Virtual Instrument → ordinary
-  input routing and meter regression in `crates/e2e`.
-- **channel_surface:** fix Routing hiding input destinations when only a source
-  device exists (and the mirrored sink-only case); keep the dev instance alive.
+- **channel_backend:** internal processing merged; targeted backend tests passed.
+- **channel_contract:** Keyboard-to-input-meter regression merged; assist with
+  any failures in the lead's integrated browser run.
+- **channel_surface:** Routing visibility fix merged; review the complete e2e
+  path and keep the dev instance alive.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
@@ -27,14 +26,10 @@ hardware routes.
 
 ## Routing, MIDI and DSP
 
-- [ ] **Show routable destinations with a source-only device inventory.** The
-  keyboard routing baseline fails because the matrix checks the wrong graph
-  direction before showing input columns. A Virtual Instrument alone must offer
-  input destinations; unrelated external sinks must not be needed to reveal them.
-- [ ] **Virtual Instrument must work with hardware audio disabled.** The current
-  harness skips the whole engine, and the Null backend never reconciles channels.
-  Run real internal processing and metering without platform I/O; prove Keyboard
-  UI → virtual graph device → ordinary input MIDI meter in the e2e harness.
+- [ ] **Run the integrated Virtual Instrument e2e regression.** Internal-only
+  processing, source-only routing visibility and the browser test are merged.
+  Verify Keyboard → virtual device → ordinary input MIDI meter, release/decay
+  and saved routing after restart against the rebuilt frontend.
 - [ ] **Windows MIDI transport is missing.** Independent endpoints exist, but
   hardware MIDI and Virtual Instrument injection need a Windows event transport.
 - [ ] **Compile and verify the Windows backend after the endpoint changes.**
