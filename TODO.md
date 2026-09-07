@@ -5,21 +5,12 @@ settled design decisions are in `AGENTS.md`; completed work is in Git history.
 Prune an item when it lands or is rejected. Add tests with implementation,
 especially real processing-cycle tests for audio/MIDI behavior.
 
-Follow `AGENTS.md` for verification and coordination. Unassigned items remain
-backlog. Current batches (each agent works in its own worktree):
-
-- **channel_backend — final review:** independently review the note undo/redo
-  changes before integration, especially partial failures and concurrent edits.
-- **channel_contract — priority 1:** finish note undo/redo integrity and failing-I/O
-  regressions. Keep successful file changes and make only failed parts retryable;
-  build inverse history from actual changes, including concurrent edits.
+Follow `AGENTS.md` for verification and coordination. No implementation batch is
+currently assigned; the remaining items are backlog or external verification.
 
 Open product choices were sent to the user on 2026-09-06. Do not implement their
 alternatives until answered. Builds/tests remain user-run; agents may compile
 test targets with `cargo check` and must report that tests were not executed.
-The user chose partial undo recovery on 2026-09-07: retain successful parts and
-keep failed parts retryable. The unmerged note-history draft is
-`codex/note-undo-integrity` / `743650ee`; its partial-batch handling is not complete.
 
 ## Routing, MIDI and DSP
 
@@ -50,14 +41,6 @@ keep failed parts retryable. The unmerged note-history draft is
 
 ## Tracks, persistence and regression coverage
 
-- [ ] **Test note-file failure during undo/redo.** The failure return/cursor
-  restoration fix exists, but the store rig lacks deterministic failing I/O.
-  Do not count successful undo tests as coverage of this path.
-- [ ] **Build note undo inverses from actual file changes.** `apply_undo` still
-  swaps the requested add/remove lists before file work, unlike the stated
-  actual-result invariant. Also investigate failed apply versus concurrent
-  `remember()` before changing cursor recovery; that residual race was not
-  reproduced by the older review.
 - [ ] **Retire MIDI takes when their last undo reference is evicted.**
   `report_forgotten` announces retirement, but its file task accepts only `.wav`
   and silently skips MIDI recordings. Cover the real file move and retirement

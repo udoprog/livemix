@@ -2270,6 +2270,26 @@ user on 2026-09-07: only the failed parts remain retryable, and the inverse must
 describe what actually changed. Do not attempt more file writes to roll back
 successful parts after an I/O failure. The same rule applies to redo.
 
+A failed note-file step defers later changes to that recording for the same
+press, including across nested batches. Other recordings can continue. Otherwise
+a dependent addition could displace the note a failed removal still names,
+making the promised retry stale. Successful inverses and unapplied remainders
+occupy opposite sides of the history cursor. At the depth limit, preserve both
+halves of the current press; evict the far redo tail if the oldest slot is one
+of those halves.
+
+File publication and remembering its inverse are one serialized transaction.
+Synchronous take edits may still remember meanwhile, so an in-flight history
+claim follows its original slot through truncation and eviction rather than
+trusting a saved cursor index. Clearing or restoring history cancels the claim;
+completion must not resurrect the discarded list.
+
+Note rewrites stage a unique sibling file and rename it over the original only
+after writing and flushing succeeds. Truncating the live file would make a failed
+write destructive. Cleanup targets only that staging file and warns if it fails;
+this is not a power-loss durability guarantee. Partial and failed history
+outcomes are reported in Logs, not through a separate attention notification.
+
 What a modeless roll costs is discoverability, and that is what the velocity
 lane and the `tracks-notes-gesture-*` lines on the lane's own menu are for.
 
@@ -4087,16 +4107,18 @@ network side.
 **The last two are `tokio::sync::Mutex` and the rest are not**, which is the
 distinction to keep in view when reading the list. They joined it on 2026-09-05
 with the fix for two races on the note-edit path, and they are async precisely
-because each is held across an `.await`: `stepping` is one press of undo or redo
-at a time, held from the claim through the apply and the file work to the
-write-back; `note_work` is one rewrite of a `.lmid` at a time, held across the
-blocking task that reads, edits and writes the file.
+because each is held across an `.await`: `stepping` serializes undo, redo and
+complete `edit_notes` transactions, including remembering their actual inverse.
+Acquire it before taking synchronous model guards, then take `note_work` for
+each physical rewrite. Releasing it between file publication and remembering
+would let a later edit publish first and reverse the history order. `note_work`
+is held across the blocking task that reads, edits and publishes the file.
 
 **Neither is reachable from the audio thread** - `undo`, `redo` and `edit_notes`
 are all `async` and all called from the web layer - which is what makes them
-admissible at all. And **no sync guard is bound while either is held**: the two
-sync locks that appear inside those functions (`undo`, `tracks`) are taken and
-dropped between the awaits, not across them. That is the property to check
+admissible at all. **No synchronous guard survives an await**: the model locks
+inside those functions are taken and dropped between awaits, not across them.
+That is the property to check
 before adding a third async lock here, because an async mutex held across an
 await while a sync guard is bound is the one shape this list cannot survive.
 
