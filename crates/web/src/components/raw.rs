@@ -673,7 +673,8 @@ impl Raw {
         true
     }
 
-    /// One DCA's row, which is a fader, a name and a pair of colours. See
+    /// One DCA's row, which is a fader, a name and a pair of colours, plus the
+    /// width, the arrangement and the place it is drawn as a strip with. See
     /// [`Raw::dispatch`].
     fn dca(&self, id: api::DcaId, key: ConfigKey, value: Option<api::Value>) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
@@ -684,9 +685,16 @@ impl Raw {
             ConfigField::Name
             | ConfigField::Color
             | ConfigField::TextColor
-            | ConfigField::Desktop => {
+            | ConfigField::Desktop
+            | ConfigField::Width
+            | ConfigField::StripLayout => {
                 if let Some(value) = value {
                     self.global.set_dca_config(id, key, value);
+                }
+            }
+            ConfigField::Ord => {
+                if let Some(order) = value.and_then(|v| v.as_i64()) {
+                    self.global.set_dca_order(id, order);
                 }
             }
             ConfigField::Gain | ConfigField::Mute | ConfigField::Solo => {

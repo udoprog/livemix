@@ -787,3 +787,90 @@ pub async fn the_arrangement_of_a_strip_is_stored_from_its_own_row(
 
     Ok(())
 }
+
+/// The press that makes a DCA, every DCA strip, and the parts of one this test
+/// reads. The desk this suite is given has no DCA on it, so the pair that gives
+/// one somewhere to be moved to is made here.
+const ADD_DCA: &str = "[data-test='add-dca']";
+const DCA_STRIPS: &str = "strip[data-target-type='dca']";
+const DCA_STRIP_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
+const DCA_STRIP_NAMES: &str = "strip[data-target-type='dca'] > channel > span";
+const DCA_STRIP_MUTES: &str = "strip[data-target-type='dca'] [data-control$='/mute']";
+const DCA_WINDOW: &str = "raw:dca:";
+
+/// **A DCA's width, its place and its arrangement are written from its stored
+/// rows.** A DCA carries no signal, but it is drawn as a strip and keeps all
+/// three the way a port and a bus do, so its window lists all three — and a
+/// window listing a row and refusing the write draws a row that is not one.
+///
+/// The width and the arrangement are keyed settings and go the way the name and
+/// the colours go. A place is not: the desk moves a DCA by a distance and
+/// renumbers everything the move steps over, so a row naming an order has to
+/// become that move, and the other DCA has to end up where a drag would have
+/// left it. That is why the whole run is read back rather than the one strip.
+///
+/// What was stored is then read back from the server rather than from the page
+/// that wrote it, by throwing the page away and asking again.
+#[tracing::instrument(skip_all)]
+pub async fn the_width_place_and_arrangement_of_a_dca_are_stored_from_its_own_rows(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.press_nth(ADD_DCA, 0).await?;
+    driver.press_nth(ADD_DCA, 0).await?;
+    driver.wait_count(DCA_STRIPS, 2).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+
+    let dcas = named(driver, DCA_STRIP_NAMES, 2).await?;
+
+    let mutes = driver.find_all(By::Css(DCA_STRIP_MUTES)).await?.len();
+    ensure!(mutes > 1, "DCAs drawing a mute to take one off: {mutes}");
+
+    driver.strip_menu(DCA_STRIP_MENU, 0, STRIP_CONFIG).await?;
+
+    let cells = format!("{LAYOUT_EDITOR} [data-test='layout-cell']");
+    let before = driver.find_all(By::Css(cells.as_str())).await?.len();
+
+    driver
+        .press_nth(&format!("{LAYOUT_EDITOR} [data-test='layout-add-row']"), 0)
+        .await?;
+
+    driver.wait_count(cells.as_str(), before + 1).await?;
+    driver
+        .find_one_by_xpath(LAYOUT_CLOSE)
+        .await?
+        .click()
+        .await?;
+
+    store_row(driver, DCA_STRIP_MENU, 0, DCA_WINDOW, LAYOUT_KEY, ONE_ROW).await?;
+    driver.wait_count(DCA_STRIP_MUTES, mutes - 1).await?;
+
+    store_row(driver, DCA_STRIP_MENU, 0, DCA_WINDOW, WIDTH_KEY, "4").await?;
+
+    driver
+        .wait_count("strip[data-target-type='dca'][data-units='4']", 1)
+        .await?;
+
+    store_row(driver, DCA_STRIP_MENU, 0, DCA_WINDOW, ORD_KEY, "1").await?;
+
+    let dcas = carried(&dcas, 0, 1);
+    wait_order(driver, DCA_STRIP_NAMES, &dcas).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    wait_order(driver, DCA_STRIP_NAMES, &dcas).await?;
+    driver.wait_count(DCA_STRIP_MUTES, mutes - 1).await?;
+    driver
+        .wait_count("strip[data-target-type='dca'][data-units='4']", 1)
+        .await?;
+
+    ensure!(read_row(driver, DCA_STRIP_MENU, 1, DCA_WINDOW, LAYOUT_KEY).await? == ONE_ROW);
+    ensure!(read_row(driver, DCA_STRIP_MENU, 1, DCA_WINDOW, WIDTH_KEY).await? == "4");
+    ensure!(read_row(driver, DCA_STRIP_MENU, 1, DCA_WINDOW, ORD_KEY).await? == "1");
+
+    Ok(())
+}

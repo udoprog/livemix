@@ -4424,6 +4424,21 @@ impl Global {
         self.reorder_bus(bus_id, order_delta(from, order));
     }
 
+    /// The same for a DCA, which is ordered against every other DCA.
+    pub(crate) fn set_dca_order(&self, dca_id: DcaId, order: i64) {
+        let from = self
+            .dcas()
+            .borrow()
+            .values()
+            .position(|dca| dca.id == dca_id);
+
+        let Some(from) = from else {
+            return;
+        };
+
+        self.reorder_dca(dca_id, order_delta(from, order));
+    }
+
     /// Move a bus by a signed number of places.
     #[inline]
     pub(crate) fn reorder_bus(&self, bus_id: BusId, delta: i32) {
@@ -5416,7 +5431,9 @@ mod tests {
         PortId, Signal, Style,
     };
 
-    use super::{Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port};
+    use super::{
+        BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, StripLayoutConfig,
+    };
     use crate::error::ErrorSink;
 
     /// **A summary only ever grows where the audio it holds leaves off.**
@@ -5659,6 +5676,27 @@ mod tests {
         buses.sort();
     }
 
+    /// A DCA standing at a place in the one run every DCA is ordered within.
+    fn placed_dca(global: &Global, id: DcaId, order: u32) {
+        let mut dcas = global.dcas().borrow_mut();
+
+        if let Entry::Vacant(vacant) = dcas.entry(id) {
+            vacant.insert(Dca {
+                id,
+                order,
+                name: String::new(),
+                style: Style::default(),
+                targets: BTreeSet::new(),
+                fader: Fader::default(),
+                desktop: false,
+                width: api::STRIP_UNITS,
+                layout: None,
+            });
+        }
+
+        dcas.sort();
+    }
+
     /// Where one port stands now.
     fn port_order(global: &Global, id: PortId) -> u32 {
         global.ports().borrow().get(&id).unwrap().order
@@ -5667,6 +5705,11 @@ mod tests {
     /// The same for a bus.
     fn bus_order(global: &Global, id: BusId) -> u32 {
         global.buses().borrow().get(&id).unwrap().order
+    }
+
+    /// The same for a DCA.
+    fn dca_order(global: &Global, id: DcaId) -> u32 {
+        global.dcas().borrow().get(&id).unwrap().order
     }
 
     /// **A stored `ord` names a place, and everything stepped over is
@@ -5797,5 +5840,50 @@ mod tests {
 
         assert!(bus.set_config(ConfigField::Width.key(), &api::Value::i64(4)));
         assert_eq!(bus.width, 4);
+    }
+
+    /// A DCA is ordered against every other DCA, and reads its stored `ord`
+    /// the same way a bus does. A row naming somewhere the run does not reach
+    /// moves it as far that way as there is room for.
+    #[test]
+    fn a_stored_ord_puts_a_dca_where_it_names() {
+        let global = global();
+
+        for (order, id) in [1u64, 2, 3].into_iter().enumerate() {
+            placed_dca(&global, DcaId::new(id), order as u32);
+        }
+
+        global.set_dca_order(DcaId::new(3), 0);
+
+        assert_eq!(dca_order(&global, DcaId::new(3)), 0);
+        assert_eq!(dca_order(&global, DcaId::new(1)), 1);
+        assert_eq!(dca_order(&global, DcaId::new(2)), 2);
+
+        global.set_dca_order(DcaId::new(3), 99);
+        assert_eq!(dca_order(&global, DcaId::new(3)), 2, "as far as it goes");
+
+        global.set_dca_order(DcaId::new(3), -4);
+        assert_eq!(dca_order(&global, DcaId::new(3)), 0, "and back again");
+    }
+
+    /// The same for a DCA, which carries no signal but is still drawn as a
+    /// strip, so the width and the arrangement are its to keep.
+    #[test]
+    fn a_dcas_keyed_rows_land_where_the_strip_reads_them() {
+        let global = global();
+        let id = DcaId::new(1);
+        placed_dca(&global, id, 0);
+
+        let mut dcas = global.dcas().borrow_mut();
+        let dca = dcas.get_mut(&id).unwrap();
+
+        assert!(dca.set_config(ConfigField::Width.key(), &api::Value::i64(4)));
+        assert_eq!(dca.width, 4);
+
+        let arrangement = StripLayoutConfig::default();
+        let stored = arrangement.encode().unwrap();
+
+        assert!(dca.set_config(ConfigField::StripLayout.key(), &stored));
+        assert_eq!(dca.layout.as_ref(), Some(&arrangement));
     }
 }

@@ -268,8 +268,9 @@ impl ConfigField {
     ];
 
     /// Everything one DCA keeps in `dca_config`. A DCA carries no signal, so
-    /// there is no width, no meter, no analyzer and no balance: it is a fader,
-    /// a name and a pair of colours.
+    /// there is no meter, no analyzer and no balance: it is a fader, a name and
+    /// a pair of colours. It is still drawn as a strip, so it keeps the width,
+    /// the arrangement and the place one is drawn with.
     pub const DCA_ROW: [ConfigField; 10] = [
         ConfigField::Width,
         ConfigField::StripLayout,
