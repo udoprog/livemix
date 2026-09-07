@@ -109,6 +109,12 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
+- [ ] **Brighten the virtual piano keys and share colors with the piano roll.**
+  User-reported: the virtual keyboard's keys look unnecessarily muted. Increase
+  their brightness and use the same key colors in the virtual piano view and
+  the piano-roll editor. Reuse shared CSS or color tokens so the two views stay
+  consistent. Check light and dark themes, keeping white/black keys and pressed
+  states clearly distinguishable.
 - [ ] **Make track-header resizing reliable alongside track reordering.**
   User-reported: dragging to resize the track head is unreliable and appears
   to trigger or compete with dragging to reorder tracks. Reproduce the gesture
@@ -198,7 +204,6 @@ or live application run still needs explicit authorization.
   - Resting magenta toggles may dominate the desk; inspect `lit()` and pressed
     states.
   - Off-state `block-variant` pastels may read as active in light theme.
-  - Compare piano-roll key colors with the virtual keyboard.
   - Compare remove icons and drop-target boundaries for equivalent actions.
   - Check title wrapping against fixed title height (`transfer-meters.png`).
   - Check clipping/ellipsis for "Minilab3: MCL" (`routing-output-feeds.png`).
