@@ -1486,6 +1486,21 @@ on the next plug. Both directions of an endpoint carry one alias, which is what
 lets a single rule reach both directions of a controller: one written on the input
 finds its controls, and the same one written on the output finds its feedbacks.
 
+**Verified on a running daemon 2026-09-07.** `Midi-Bridge` carried exactly one
+port pair per sequencer client — `client_14` for the kernel's through-port and
+`client_24` for an interface's MIDI socket — with `port.group` holding that
+client number, one `port.alias` shared by both directions, and `object.path` of
+`alsa:seq:default:client_NN:{playback,capture}_0`, which spells the transient
+number again and so is no better an identity. No node on the machine carried
+`node.group` or `driver.group` apart from the daemon's own dummy and freewheel
+drivers.
+
+**But `Midi-Bridge` is not the only `Midi/Bridge` node.** The same daemon also
+published `bluez_midi.server`, whose single group `group.0` makes it one device
+under the rule above, correctly. Its aliases are the bare strings `in` and `out`,
+which is why a rule must keep naming its node: an alias is unique within a
+bridge and nowhere else.
+
 Nothing on the server needs to know: `audio::control::matching_ports` has always
 matched a rule against a port's properties over its node's
 (`api::GraphPort::matched`), so a rule naming a port resolves exactly as one

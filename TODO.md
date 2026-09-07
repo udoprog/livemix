@@ -77,11 +77,11 @@ its head was already an ancestor of `main`.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
-- [ ] **Verify MIDI driver-group/quantum behavior on a running system.**
-  Controller links are separate from audio, but check the actual Midi-Bridge
-  group and whether `clock.force-quantum=64` still overrides per-node settings.
-  A PipeWire daemon and `pw-cli`/`pw-metadata`/`pw-dump` are available here, so
-  this needs no build.
+- [ ] **Name a second MIDI bridge in the device list.** A running daemon
+  published `bluez_midi.server` beside `Midi-Bridge`, both `Midi/Bridge`.
+  `web::components::midi_devices::offers` handles it correctly as one device, but
+  the prose and the fixtures assumed a single bridge node, so check the list, the
+  written rule and `probe.rs` against two of them.
 
 ## Tracks, persistence and regression coverage
 
@@ -209,6 +209,14 @@ do not re-file it as ordinary work in the meantime.
   runtime version and an executable reproduction log; nothing has been submitted.
   *Parked on external dependency:* the affected upstream version is not installed
   here, and submitting the report upstream is the user's call, not an agent's.
+- **Confirm a forced quantum still overrides per-node settings.** `clock.quantum`
+  was 1024 with a 64/1024 range on the daemon checked 2026-09-07, and
+  `clock.force-quantum` was 0 — nothing forced, and no node on the machine
+  carried `node.force-quantum` or `node.latency` at all, so there was nothing for
+  a forced quantum to override. *Parked on authorization:* proving the override
+  means writing `clock.force-quantum` into the live daemon's metadata, which
+  changes the quantum of the user's running audio interface. The driver-group
+  half of the old item is answered and now in `AGENTS.md`.
 - **Measure network MIDI on two machines for an hour.** Report clock drift and
   fast-path loss on a real network; repository checks cannot substitute. *Parked
   on environment:* only one machine is available to this checkout.
