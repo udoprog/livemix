@@ -89,6 +89,24 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   up again, and it made clearing the pair on re-entry unnecessary, but it is
   an unconditional per-channel, per-sample cost in the harmonic modes that did
   not pay it before.
+- [ ] **Reconcile a port's `carries` after a track is retargeted onto it.**
+  `Tracks::point_has_audio` reads `port.carries.audio`, and after a track's tap
+  is moved onto a freshly added MIDI-only port that still reports audio, so the
+  tap point is never disabled. `Carries::configured` computes the right answer
+  when the port is created; whatever later reconciles `carries` against the
+  desk's actual routing - `SharedState::set_port_carries` - does not keep it
+  once the retarget happens. Found 2026-09-07 while fixing the browser suite;
+  it is the remaining half of
+  `tracks::lane_points_follow_audio_on_their_tap_and_playback_targets`, whose
+  two test-level bugs are already fixed, so that test is a live reproducer.
+- [ ] **Keep a razor-cut note one note across its parts when quantized.**
+  `Tracks::quantize` in `editor.rs` is scoped per `(snippet_id, part)`, so it
+  moves only the owning part's copy of a razor-cut note. The continuation in
+  the next part then loses its "same physical note" identity and reads back as
+  an independent note - five notes become six. Fixing it means making quantize,
+  or the continuation's own reconciliation, follow the owning note's onset
+  across parts, which is a model change rather than a local fix. Reproducer:
+  `tracks::a_razor_cut_note_has_one_editable_onset_and_quantizes_once`.
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
