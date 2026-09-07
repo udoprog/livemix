@@ -9,9 +9,8 @@ Follow `AGENTS.md` for verification and coordination. Current verification:
 
 - **lead:** verify the keyboard-to-input-meter workflow in the built-in browser
   against the fresh development instance, as the user most recently requested.
-- **channel_backend:** fix the reproduced virtual-only processing failure:
-  routing connects, but keyboard presses leave the input's MIDI meter at zero
-  and note readout empty. No native hardware links are configured in the dev desk.
+- **channel_backend:** scheduling fix merged as `1b0514ca`; run its targeted
+  real-daemon regression after the development rebuild releases the build lock.
 - **channel_contract:** browser regression drafting is paused; no source changes.
 - **channel_surface:** run the fresh development instance with an isolated
   database, port and logs; do not alter the installed application's routes.
@@ -28,8 +27,9 @@ verification over the e2e harness. This does not authorize releases or installat
 - [ ] **Finish live Virtual Instrument delivery verification.** On development
   revision `43a486a5`, Virtual Instrument → Ch 1 (audio None, MIDI enabled)
   connects in Routing, but C4 clicks and C3 typing leave MIDI level zero and
-  both note readouts empty. Graph clock remains unknown. Diagnose and fix the
-  processing wakeup, then repeat in the built-in browser before claiming success.
+  both note readouts empty. The unlinked PipeWire node was suspended; `1b0514ca`
+  requests processing without native links. Rebuild and repeat in the built-in
+  browser before claiming success.
 - [ ] **Virtual Instrument must work with hardware audio disabled.** The current
   harness skips the whole engine, and the Null backend never reconciles channels.
   Run real internal processing and metering without platform I/O; prove Keyboard

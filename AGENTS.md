@@ -288,6 +288,12 @@ disable or unrouting, even if that source is restored before the strike resumes.
 A queue-ready notification only wakes the backend; republishing a graph port
 there would let a delayed strike resurrect an already disabled device in the UI.
 
+The main PipeWire mixer requests `node.always-process`: internal sources must
+run without a hardware connection. The daemon supplies the clock; livemix does
+not become a driver. Keep processing after the last route disappears too,
+because note releases, synth tails and meter decay still need cycles. A predicate
+based only on connected routes would suspend the engine before that work finishes.
+
 The typing layout is settled: Z/X change octave. The user chose the familiar
 keyboard layout over using those keys for extra notes; the remaining drawn
 keys are playable with the mouse. Do not reopen that choice as a missing feature.
