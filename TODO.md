@@ -109,6 +109,16 @@ or live application run still needs explicit authorization.
 
 ## UI fixes and investigations
 
+- [ ] **Show a selection marquee in the piano roll.** User-reported: dragging
+  a selection shows no selection box. Draw a visible rectangle while selecting
+  notes so the drag's extent is clear, and keep it aligned during zoom and pan.
+  Match the Tracks editor's selection styling and verify that the marquee
+  disappears when the gesture completes or is cancelled.
+- [ ] **Soften the MIDI-take background in the piano roll.** User-reported:
+  the background within a MIDI take is too intrusive. Use a less saturated
+  color that keeps the take's extent identifiable without competing with notes,
+  the selection marquee, or the playhead. Check light and dark themes and keep
+  the treatment consistent with the Tracks editor.
 - [ ] **Let Quantize choose a time interval or a musical subdivision.**
   Reuse the grid settings interface and terminology for two timing modes:
   **Time** uses a fixed interval in seconds or milliseconds; **Tempo** uses
