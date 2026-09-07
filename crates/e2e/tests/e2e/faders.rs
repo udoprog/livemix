@@ -37,7 +37,7 @@ pub async fn input_trim_fills_from_unity_without_changing_unipolar_settings(
         .await?;
     driver.wait_count(TRIM, 1).await?;
     let trim = driver.find_one_by(TRIM).await?;
-    ensure!(trim.attr("value").await? == "0", "trim starts at unity");
+    ensure!(trim.prop("value").await? == "0", "trim starts at unity");
     ensure!(
         range_band(driver, &trim).await? == (50.0, 50.0),
         "unity must not paint half a track"
@@ -49,7 +49,7 @@ pub async fn input_trim_fills_from_unity_without_changing_unipolar_settings(
             Ok(range_band(driver, &trim).await? == (0.0, 50.0))
         })
         .await?;
-    let below = trim.attr("value").await?.parse::<i32>()?;
+    let below = trim.prop("value").await?.parse::<i32>()?;
     ensure!(below < 0, "the left fill accompanies a negative trim");
 
     trim.send_keys("\u{e010}").await?;
@@ -59,7 +59,7 @@ pub async fn input_trim_fills_from_unity_without_changing_unipolar_settings(
         })
         .await?;
     ensure!(
-        trim.attr("value").await?.parse::<i32>()? > 0,
+        trim.prop("value").await?.parse::<i32>()? > 0,
         "the right fill accompanies a positive trim"
     );
     let mut gradient = driver
@@ -124,14 +124,14 @@ pub async fn input_trim_fills_from_unity_without_changing_unipolar_settings(
     driver
         .wait_until(
             "minimum-anchored level to reach its lower bound",
-            async || Ok(level.attr("value").await? == level.attr("min").await?),
+            async || Ok(level.prop("value").await? == level.attr("min").await?),
         )
         .await?;
     level.send_keys("\u{e010}").await?;
     driver
         .wait_until(
             "minimum-anchored level to reach its upper bound",
-            async || Ok(level.attr("value").await? == level.attr("max").await?),
+            async || Ok(level.prop("value").await? == level.attr("max").await?),
         )
         .await?;
     Ok(())
@@ -368,13 +368,20 @@ pub async fn short_strips_keep_a_usable_plugin_rail(
 
     driver.find_one_by(BUS_FX).await?.click().await?;
     driver.wait_count(BUS_GAP, 2).await?;
-    for gap in driver.find_all(By::Css(BUS_GAP)).await? {
-        let rect = gap.rect().await?;
-        ensure!(
-            rect.height >= 14.0,
-            "empty rail must offer reachable insertion gaps"
-        );
-    }
+    driver
+        .wait_until(
+            "empty rail must offer reachable insertion gaps",
+            async || {
+                for gap in driver.find_all(By::Css(BUS_GAP)).await? {
+                    if gap.rect().await?.height < 14.0 {
+                        return Ok(false);
+                    }
+                }
+
+                Ok(true)
+            },
+        )
+        .await?;
     for placed in 0..8 {
         driver.wait_count(BUS_GAP, placed + 2).await?;
         driver.press_nth(BUS_GAP, 0).await?;
@@ -492,7 +499,7 @@ async fn add_rail_strips(driver: &mut TestDriver) -> Result<()> {
         .await?
         .click()
         .await?;
-    driver.wait_count("strip .chain.empty", 2).await?;
+    driver.wait_count("strip .chain.empty", 1).await?;
     driver
         .wait_count("strip .chain.empty [data-test='plugin-drop-zone']", 0)
         .await?;

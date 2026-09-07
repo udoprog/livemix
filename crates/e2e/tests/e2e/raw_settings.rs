@@ -179,12 +179,24 @@ pub async fn long_raw_keys_leave_room_to_read_and_edit_values(
         .await?
         .click()
         .await?;
+
+    // Maximizing moves the window from the floating fragment to the maximized
+    // one (`crates/web/src/ui/window/mod.rs`'s `view`), which are separate
+    // sibling lists rather than one reordered list - the whole window
+    // subtree is torn down and rebuilt, so every handle taken before this
+    // point (the table, the long key) is stale and must be re-queried.
     driver
         .wait_until("the raw table to use the wider window", async || {
-            Ok(table.rect().await?.width > 800.0)
+            Ok(driver.find_one_by(RAW_TABLE).await?.rect().await?.width > 800.0)
         })
         .await?;
     raw_columns_fit(driver).await?;
+    let table = driver.find_one_by(RAW_TABLE).await?;
+    let key = driver
+        .find_one_by_xpath(
+            "(//*[@data-test='raw-key'][starts-with(text(),'window[')][string-length(text()) >= 24])[1]",
+        )
+        .await?;
     let wide_key = key.rect().await?;
     let simple_key = driver
         .find_one_by_xpath("//*[@data-test='raw-key'][text()='name']")

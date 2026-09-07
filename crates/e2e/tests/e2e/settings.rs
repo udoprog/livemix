@@ -109,14 +109,14 @@ pub async fn solo_listening_settings_persist_without_retired_modes(
     driver.find_one_by(EXCLUSIVE).await?.click().await?;
     let level = driver.find_one_by(LEVEL).await?;
     level.send_keys("\u{e011}\u{e014}\u{e014}\u{e014}").await?;
-    let stored_level = level.attr("value").await?;
+    let stored_level = level.prop("value").await?;
     ensure!(stored_level.parse::<i32>()? == level.attr("min").await?.parse::<i32>()? + 3);
 
     driver.reload().await?;
     open_solo(driver).await?;
     driver
         .wait_until("the server to restate the listening level", async || {
-            Ok(driver.find_one_by(LEVEL).await?.attr("value").await? == stored_level)
+            Ok(driver.find_one_by(LEVEL).await?.prop("value").await? == stored_level)
         })
         .await?;
 
@@ -127,7 +127,7 @@ pub async fn solo_listening_settings_persist_without_retired_modes(
     solo_controls(driver).await?;
     driver.wait_texts(SOLO_TAP, [&tap]).await?;
     ensure!(driver.find_one_by(EXCLUSIVE).await?.pressed().await? == exclusive);
-    ensure!(driver.find_one_by(LEVEL).await?.attr("value").await? == stored_level);
+    ensure!(driver.find_one_by(LEVEL).await?.prop("value").await? == stored_level);
     driver.wait_count(NO_MONITORS, 1).await?;
     Ok(())
 }
@@ -1022,7 +1022,7 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
             1,
         )
         .await?;
-    driver.wait_count(TAB_MENU, 1).await?;
+    driver.wait_count("[data-test='select-option']", 12).await?;
     driver.close_menu().await?;
     driver
         .wait_count("button.settings-page-select[aria-expanded='false']", 1)

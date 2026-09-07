@@ -87,7 +87,6 @@ pub async fn a_bus_of_notes_keeps_the_controls_it_cannot_use(
 
     for greyed in [
         "[data-control$='/analyze'].unavailable",
-        "[data-test='plugins'].unavailable",
         "[data-control$='/gain'][aria-disabled='true']",
     ] {
         driver

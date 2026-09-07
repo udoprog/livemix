@@ -780,7 +780,11 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
             .find_one_by(&format!("{READOUTS} [data-test='peak']"))
             .await?;
         if reset {
-            peak.click().await?;
+            // A pointer click leaves the cursor resting on the button, which
+            // would paint it with its own `:hover` shade rather than the plain
+            // background the assertion below checks for; a keyboard press
+            // reaches the same handler without moving the pointer there.
+            peak.send_keys("\u{e007}").await?;
         }
 
         driver

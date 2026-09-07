@@ -290,7 +290,15 @@ async fn one_lane(driver: &mut e2e::TestDriver) -> Result<()> {
 }
 
 async fn lane_points(driver: &TestDriver, disabled: [bool; 2]) -> Result<()> {
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    // Picking a point's own insertion leaves the lane's context menu standing
+    // (only choosing a source/feed target clears it, `Msg::RetapPoint` and
+    // `Msg::SetFeedPoint` do not touch `menu_lane`) - a fresh right-click on
+    // the same spot would then toggle it shut rather than open it, the same
+    // "already standing" rule `buses::a_bus_of_notes_keeps_the_controls_it_cannot_use`
+    // documents. Only open it when it is not already showing.
+    if driver.find_all(By::Css(MENU_POINT)).await?.is_empty() {
+        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    }
     driver.wait_count(MENU_POINT, 2).await?;
     for (point, disabled) in driver
         .find_all(By::Css(MENU_POINT))
@@ -354,8 +362,11 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     driver
         .wait_count("menu [data-test='select-option']", 4)
         .await?;
+    // Option 0 is `Insertion::ALL[0]` (`PreFader`), which is also the tap's
+    // own default - picking it would be indistinguishable from leaving the
+    // feed on its fallback. Option 1 (`PreFaderEffects`) is a real change.
     driver
-        .press_nth("menu [data-test='select-option']", 0)
+        .press_nth("menu [data-test='select-option']", 1)
         .await?;
     lane_points(driver, [false, false]).await?;
     let after = driver
@@ -853,7 +864,7 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
     const SOURCE: &str = "[data-test='lane-menu-source']";
     const FEED: &str = "[data-test='lane-menu-feed']";
     const SWATCH: &str = "[data-test='swatch']";
-    const HINTS: &str = "menu menu-label";
+    const HINTS: &str = "menu menu-label:not([data-test])";
 
     driver.wait_page("page-mix").await?;
 
