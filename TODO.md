@@ -108,7 +108,7 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   letting it fold down, and test at more than one sample rate, since where the
   limit falls moves with it - a note that is silent at 44.1k may sound at 96k
   and that is correct.
-- [ ] **A stale note fetch overwrites an edit that has already landed.**
+- [ ] **A stale note fetch overwrites an edit that has already landed.** *Dispatched 2026-09-07 to the `roll-editing` worker.*
   User-reported 2026-09-07 as MIDI edits that "quickly snap" back. `Msg::Notes`
   in `tracks.rs` does `self.notes.insert(key, ..)` unconditionally: it never
   checks that the response is the one `asking_notes` is holding for that key.
@@ -129,7 +129,7 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   While in there, check whether an edit is shown before its round trip at all.
   If it is not, some of the "snap" is the note only appearing once the server
   answers, which is a different fix and worth separating from this one.
-- [ ] **Open the roll on one take.** User-reported 2026-09-07: right-clicking a
+- [ ] **Open the roll on one take.** *Dispatched 2026-09-07 to the `roll-editing` worker.* User-reported 2026-09-07: right-clicking a
   take should offer "Edit notes" for that take alone. Today the row is on the
   *lane* menu and opens the whole track - `Msg::EditNotes(track_id)` and
   `edit_notes` in `tracks/editor.rs` are keyed by track throughout, and
@@ -138,7 +138,7 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   shows when it is opened on a take - that take alone, or the track with that
   take brought into view and the others dimmed - and say which in the help text,
   because "edit notes" now means two things.
-- [ ] **Make the roll's gestures direct, and drop the tutorial from the menu.**
+- [ ] **Make the roll's gestures direct, and drop the tutorial from the menu.** *Dispatched 2026-09-07 to the `roll-editing` worker.*
   User-reported 2026-09-07: the lane menu carries an "INSANE amount of text"
   under Edit notes. That is `NOTE_GESTURES` in `tracks.rs`, six lines rendered
   into the menu, and its own comment says why they are there: "All but the
@@ -154,7 +154,26 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   empty roll to sweep, a visible zoom control or plain scroll to zoom - and the
   six lines have nothing left to explain. Removing the text without that leaves
   the features stranded, which is worse than the wall.
-- [ ] **The roll gets a hand tool and a paint tool.** User-reported 2026-09-07:
+- [ ] **The roll gets a toolbar of its own.** *Dispatched 2026-09-07 to the
+  `roll-editing` worker.* User-reported 2026-09-07: the editor pane should carry
+  a bar the way the tracks editor does. That bar is where the hand and paint
+  tools below belong, and where Quantize already is, so build the three together
+  rather than bolting a picker onto a pane with nowhere to put it. The transport
+  bar above the list is the model to follow - `transport.rs` draws the existing
+  tool picker - and the pane's bar answers for the pane, not for the list.
+- [ ] **Double-clicking a velocity resets it to 100.** *Dispatched 2026-09-07 to
+  the `roll-editing` worker.* User-reported 2026-09-07. A double-click on a
+  note's stem in the velocity lane puts it back to the default rather than
+  needing it dragged there.
+
+  **Two defaults disagree and this picks one.** The roll draws a new note at
+  `DRAWN_VELOCITY` in `notes.rs`, which is `MAX_VELOCITY / 2 + 1` - 64, not 100
+  - while the Keyboard window plays at `VELOCITY`, which is 100. The user has
+  named 100 as the default a reset returns to. Say whether a *drawn* note should
+  now start at 100 as well, rather than leaving the roll with one default for
+  drawing and another for resetting; ask before changing the drawing default,
+  since only the reset was asked for.
+- [ ] **The roll gets a hand tool and a paint tool.** *Dispatched 2026-09-07 to the `roll-editing` worker.* User-reported 2026-09-07:
   the hand does what the roll does today - drag, resize, pick - and the paint
   tool paints notes.
 
@@ -176,7 +195,7 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   note is a hand gesture today. Under a paint tool that inverts, and the
   double-click that draws one should keep working under the hand so the change
   takes nothing away.
-- [ ] **A key on the roll's keyboard writes a note at the playhead.**
+- [ ] **A key on the roll's keyboard writes a note at the playhead.** *Dispatched 2026-09-07 to the `roll-editing` worker.*
   User-reported 2026-09-07. Pressing a piano key should add a note at the
   playhead in the take being edited, not only sound the pitch. Decide how long
   the note it writes is - the grid step where there is a grid is the obvious
@@ -223,7 +242,7 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   on. Do not fold them into a single press. A length snap has an edge the start
   snap does not - a note shorter than one step must not vanish or become
   negative - so decide what the shortest a snap can leave is, and test it.
-- [ ] **A bus should say what it carries the way a port does.** User-reported
+- [ ] **A bus should say what it carries the way a port does.** *Dispatched 2026-09-07 to the `channel-carries` worker.* User-reported
   2026-09-07: a bus cannot be given `None` audio channels, and it cannot be told
   to carry MIDI. A port answers two independent questions - a `Kind`, which may
   be `None`, and a `MidiEnabled` flag - and a bus should answer the same two.
@@ -288,7 +307,7 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   shows a physical device, otherwise there is no baseline to compare against.
   Needs a running desk, so it starts with the user or with an explicit
   authorization to build and run one.
-- [ ] **Let the keyboard choose the MIDI channel it generates events on.**
+- [ ] **Let the keyboard choose the MIDI channel it generates events on.** *Dispatched 2026-09-07 to the `mapping-and-keyboard` worker.*
   User-reported 2026-09-07 and confirmed as the MIDI channel of the generated
   events, not the mixer channel the device is named on. There is no control for
   it anywhere today: the Keyboard window offers octave and velocity only,
@@ -360,7 +379,7 @@ test using it proves the rule, not that any real window reaches it.
   before deciding which. The user's reading of it is that the window "is quite
   confused what to do in that instance", so treat the narrowed-from-routing case
   as its own state to get right, not as a styling detail.
-- [ ] **A strip greys only when it carries nothing by configuration.**
+- [ ] **A strip greys only when it carries nothing by configuration.** *Dispatched 2026-09-07 to the `channel-carries` worker.*
   User-decided 2026-09-07: a strip with no active route must stay configurable,
   because configuring it is what you do *before* the route exists. The selective
   greying stays - it is still per control, and what cannot mean anything is
@@ -388,7 +407,7 @@ test using it proves the rule, not that any real window reaches it.
   whether it is drawn as available - check what else reads it before removing
   it. Buses follow the same configured rule as strips, once they have their own
   `Kind` and `MidiEnabled` from the bus item above.
-- [ ] **Meters follow what the channel is configured to carry.** User-decided
+- [ ] **Meters follow what the channel is configured to carry.** *Dispatched 2026-09-07 to the `channel-carries` worker.* User-decided
   2026-09-07, about the "MIDI meter" row in a strip's settings window and its
   `auto` option. The rule is one sentence and applies both ways: a MIDI band is
   drawn when MIDI is enabled on the channel, an audio band when the channel has
@@ -424,7 +443,7 @@ test using it proves the rule, not that any real window reaches it.
   Existing desks have a stored value for the field. Ignoring it on read is
   enough, but say so, and do not keep writing back a row that means nothing.
 
-- [ ] **A mapping's settings window jumps to the bottom when it is enabled or
+- [ ] **A mapping's settings window jumps to the bottom when it is enabled or *Dispatched 2026-09-07 to the `mapping-and-keyboard` worker.*
   disabled.** User-reported 2026-09-07. The switch is `midi-config-enabled` in
   `midi_mapping_config.rs`, whose `SetEnabled` edits the mapping and lets the
   state event redraw the window. Nothing in that file focuses or scrolls
@@ -436,7 +455,7 @@ test using it proves the rule, not that any real window reaches it.
   without anybody asking for it. Reproduce it in the browser before choosing,
   and cover it with a test that toggles the switch and asserts the scroll
   position is where it was.
-- [ ] **Give the mapping range its own widget.** User-reported 2026-09-07 as an
+- [ ] **Give the mapping range its own widget.** *Dispatched 2026-09-07 to the `mapping-and-keyboard` worker.* User-reported 2026-09-07 as an
   odd, slightly offset yellow border. Traced in the source, not yet seen in the
   browser: `midi_mapping_config.rs` draws `RangeStrip` with `always=true`, which
   makes `armed` permanently true, which keeps the `editing` class on it, which
