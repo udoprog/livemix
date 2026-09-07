@@ -68,7 +68,7 @@ or live application run still needs explicit authorization.
   delivery/watch behavior with the user before changing the engine. Do not
   reopen the settled meter presentation or conflate this with the repaired
   MIDI-bus fixture.
-- [ ] **Make raw MIDI-support rows writable for both ports and buses.**
+- [ ] **Make raw MIDI-support rows writable for both ports and buses.** _(dispatched: raw-rows worker)_
   The server exposes `MidiEnabled` in their raw settings, but
   `crates/web/src/components/raw.rs` has no dispatch arm in either `port`
   or `bus` and returns false. Use the existing MIDI-support mutators and
