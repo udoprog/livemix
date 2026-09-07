@@ -1137,6 +1137,11 @@ const RULES_WINDOW: &str = "[data-window^='rules:']";
 const RULE_INPUT: &str = "[data-test='rule-input']";
 
 /// **A MIDI device is not a node, and the menu has to say the device's name.**
+///
+/// The hardware button only stands on a channel with its own MIDI endpoint
+/// (`rules::Rules::section`'s `midi` check), so this makes a MIDI port rather
+/// than pressing `ADD_INPUT` plainly, which is the audio default and would
+/// leave the button absent on every channel of it.
 #[tracing::instrument(skip_all)]
 pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
     driver: &mut TestDriver,
@@ -1145,7 +1150,9 @@ pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
     driver.wait_page("page-mix").await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
     driver.wait_count(PORT_STRIPS, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 

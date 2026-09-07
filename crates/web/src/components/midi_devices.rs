@@ -442,6 +442,101 @@ mod tests {
         );
     }
 
+    /// **A second `Midi/Bridge` node is a second bridge, not a second group on
+    /// the first one.** A running daemon can publish `Midi-Bridge` (the ALSA
+    /// sequencer, grouped by `port.group`) beside `bluez_midi.server` (one
+    /// ungrouped device) at once, and every fixture above only ever put one
+    /// bridge kind in the graph at a time. `offers` walks nodes one at a time,
+    /// so nothing here should need to change to keep them apart - this proves
+    /// it rather than assuming it.
+    #[test]
+    fn two_bridges_on_the_same_graph_are_kept_apart() {
+        let nodes = [named(51, "Midi-Bridge"), named(56, "bluez_midi.server")];
+
+        let ports = [
+            midi_port(
+                52,
+                51,
+                api::Direction::Input,
+                "client_14",
+                "Midi Through: Port-0 (playback)",
+                "Midi Through:Midi Through Port-0",
+            ),
+            midi_port(
+                54,
+                51,
+                api::Direction::Output,
+                "client_14",
+                "Midi Through: Port-0 (capture)",
+                "Midi Through:Midi Through Port-0",
+            ),
+            midi_port(
+                235,
+                51,
+                api::Direction::Input,
+                "client_28",
+                "Minilab3: MIDI (playback)",
+                "Minilab3:Minilab3 MIDI",
+            ),
+            midi_port(
+                154,
+                51,
+                api::Direction::Output,
+                "client_28",
+                "Minilab3: MIDI (capture)",
+                "Minilab3:Minilab3 MIDI",
+            ),
+            midi_port(57, 56, api::Direction::Input, "group.0", "in", "in"),
+            midi_port(58, 56, api::Direction::Output, "group.0", "out", "out"),
+        ];
+
+        let offers = offers(nodes.iter(), ports.iter());
+
+        let labels = offers
+            .iter()
+            .map(|offer| offer.label.as_str())
+            .collect::<Vec<_>>();
+
+        assert_eq!(labels, ["Midi Through", "Minilab3", "bluez_midi.server"]);
+
+        let bluez = offers
+            .iter()
+            .find(|offer| offer.label == "bluez_midi.server")
+            .expect("the BLE server");
+
+        assert_eq!(
+            bluez.rule.as_ref().map(ToString::to_string).as_deref(),
+            Some("node.name = \"bluez_midi.server\"")
+        );
+
+        let minilab = offers
+            .iter()
+            .find(|offer| offer.label == "Minilab3")
+            .expect("the keyboard on the ALSA bridge");
+
+        assert_eq!(
+            minilab.rule.as_ref().map(ToString::to_string).as_deref(),
+            Some(
+                "node.name = \"Midi-Bridge\" and \
+                 port.alias = \"Minilab3:Minilab3 MIDI\""
+            )
+        );
+
+        let bluez_rule = bluez.rule.clone().unwrap();
+        assert!(bluez.matched(&bluez_rule));
+        assert!(
+            !minilab.matched(&bluez_rule),
+            "the BLE server's rule must not also claim the ALSA bridge's keyboard"
+        );
+
+        let minilab_rule = minilab.rule.clone().unwrap();
+        assert!(minilab.matched(&minilab_rule));
+        assert!(
+            !bluez.matched(&minilab_rule),
+            "the keyboard's rule must not also claim the BLE server"
+        );
+    }
+
     /// A node with nothing but audio on it is not a MIDI device, and a node
     /// with no ports at all is nothing to offer.
     #[test]
