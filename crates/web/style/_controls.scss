@@ -24,7 +24,6 @@ block {
     @include segmented-blocks;
 }
 
-block.menu,
 block.plugins,
 block.strip-press {
     @include block-plain;
@@ -113,10 +112,6 @@ block.snap {
     @include block-variant($primary-color, $hover: true);
 }
 
-block.sources {
-    @include block-variant($bus-color, $hover: true);
-}
-
 block.source {
     @include block-plain;
 }
@@ -144,10 +139,6 @@ block.choice {
 
 .choice-bar {
     flex: 0 0 auto;
-}
-
-block.shown {
-    @include block-variant($primary-color, $hover: true);
 }
 
 block.control-plain {

@@ -374,21 +374,6 @@ icon.matrix-filter-effect-icon {
     }
 }
 
-.matrix-col > chain-slot.turned .chain-slot-glyph {
-    height: auto;
-    width: 80%;
-}
-
-.matrix-col > chain-slot.turned {
-    @include vertical-text;
-
-    align-self: flex-end;
-    height: auto;
-    width: 1.35em;
-    padding: $padding-sm 0;
-
-}
-
 .matrix-cell.matrix-axis-cell {
     align-items: flex-end;
 }

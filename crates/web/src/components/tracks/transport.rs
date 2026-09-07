@@ -154,11 +154,15 @@ impl Tracks {
                 .icon("scissors")
                 .onclick(link.callback(|_: MouseEvent| Msg::Cut));
 
-            let remove = Block::new("remove", "remove-snippet", self.l10n.text("tracks-remove"))
-                .icon("trash")
-                .active(self.removing_takes)
-                .anchor(self.remove_takes_anchor.clone())
-                .onclick(link.callback(|_: MouseEvent| Msg::ArmRemoveTakes(true)));
+            let remove = Block::new(
+                "remove-snippet",
+                "remove-snippet",
+                self.l10n.text("tracks-remove"),
+            )
+            .icon("trash")
+            .active(self.removing_takes)
+            .anchor(self.remove_takes_anchor.clone())
+            .onclick(link.callback(|_: MouseEvent| Msg::ArmRemoveTakes(true)));
 
             html! { {block_row([cut, remove])} }
         });

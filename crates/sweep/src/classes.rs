@@ -77,7 +77,65 @@ const ALLOWED: &[(&str, &str)] = &[
 /// `classes!(…)`, a `class` prop and a `format!`, so a real entry here is set
 /// from JS, drawn by a vendored set's own generated stylesheet, or read only by
 /// `crates/e2e` as a selector.
-const STYLED_ONLY: &[(&str, &str)] = &[];
+const STYLED_ONLY: &[(&str, &str)] = &[
+    (
+        "dsp-legend",
+        "`dsp.rs` writes it through `row_with`'s class string, and `row_with` \
+         is not one of the sweep's ANCHORS - only `classes!`, `Block::new`, \
+         `.extra` and a bare `class={...}` prop are read for literals",
+    ),
+    (
+        "turned",
+        "`routing.rs`'s `axis_word` binds it from a bare `Some(\"turned\")` in \
+         a match arm; the binding reader only unwraps `.then_some(...)`, never \
+         a bare `Some(...)` constructor",
+    ),
+    (
+        "connected",
+        "`settings.rs` writes it through `state.short()`, and \
+         `api::PeerState::short` lives in `crates/api/src/protocol.rs`, \
+         outside `crates/web/src` - the only tree the sweep reads",
+    ),
+    (
+        "refused",
+        "the same `state.short()` as `connected` above, and the same reason \
+         the sweep cannot see it",
+    ),
+    (
+        "rta-frequency-label-start",
+        "`rta.rs` binds it from a bare `Some(\"rta-frequency-label-start\")` \
+         in an `if`/`else` chain - the same bare-`Some` blind spot as `turned` \
+         above",
+    ),
+    (
+        "rta-frequency-label-end",
+        "the same `if`/`else` chain as `rta-frequency-label-start` above, its \
+         other arm",
+    ),
+    (
+        "control-plain",
+        "`control.rs`'s `face()` returns `Face { class: \"control-plain\", .. \
+         }`, read back as `Block::new(face.class, ...)` - a struct field, not \
+         one of the literal shapes the sweep resolves",
+    ),
+    (
+        "monitor",
+        "the same `Face { class: \"monitor\", .. }` indirection as \
+         `control-plain` above, for `StripControl::Monitor`'s glyph",
+    ),
+    (
+        "strip-press",
+        "`strip.rs`'s `StripPress { purpose: \"strip-press\", .. }`, read back \
+         as `Block::new(self.purpose, ...)` in `StripPress::block` - the same \
+         struct-field indirection as `control-plain` above",
+    ),
+    (
+        "source-tap",
+        "`strip.rs` passes it as `TapSelect`'s `purpose` prop; `tap_select.rs` \
+         reads it back as `Block::new(purpose, purpose, ...)` from the prop, \
+         not a literal the sweep can trace across the two files",
+    ),
+];
 
 /// Suffixes a mixin paints onto a stem it does not otherwise name, so that
 /// `.btn-danger` is accounted for by the rule for `.btn`.
