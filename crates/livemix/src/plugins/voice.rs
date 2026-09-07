@@ -1427,7 +1427,7 @@ mod tests {
                 let mut heard = Vec::new();
                 let mut settled = Vec::new();
 
-                let mut cycles = |plugin: &mut Voice,
+                let cycles = |plugin: &mut Voice,
                                   reference: &mut Voice,
                                   heard: &mut Vec<f32>,
                                   settled: &mut Vec<f32>,
