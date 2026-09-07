@@ -316,6 +316,13 @@ pub(crate) fn attach_port(
 }
 
 /// Attach one bus's controls to the mixer, making it if it is new.
+///
+/// **A new bus starts where the desk's answer stands**, as a port does. This
+/// copy is what routing delivers, and only a departure from it is published, so
+/// seeding it anywhere else would leave the desk holding an answer the mixer
+/// never disagrees with. `Carries::configured` is the other reading - what the
+/// bus is set up to carry, which is what its strip is drawn from - and is where
+/// the desk's own seed comes from, not this one.
 pub(crate) fn attach_bus(
     mixer: &mut Processor,
     shared: &SharedState<'_>,
@@ -342,7 +349,7 @@ pub(crate) fn attach_bus(
                 balance: Balance::default(),
                 analysis: Analysis::default(),
                 kind: bus.kind,
-                carries: Carries::configured(bus.kind, bus.midi_enabled),
+                carries: bus.carries,
                 events: Events::default(),
                 released: Default::default(),
                 notes: Vec::new(),

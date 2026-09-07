@@ -1717,10 +1717,14 @@ impl Builder {
         self.midi_output()
     }
 
-    /// A bus that merges MIDI rather than summing audio.
+    /// A bus that merges MIDI rather than summing audio: no audio layout and
+    /// messages on, which is the pair `add_bus` is given for one. It used to be
+    /// `Kind::Mono` because `add_bus` forced that on a bus of notes; forcing it
+    /// here after that stopped would make a channel *configured* to carry audio
+    /// it was never asked for.
     pub fn midi_bus(mut self) -> Self {
         self.midi_buses.insert(self.buses.len());
-        self.buses.push(Kind::Mono);
+        self.buses.push(Kind::None);
         self
     }
 

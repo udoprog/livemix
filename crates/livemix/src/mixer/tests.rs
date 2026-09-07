@@ -5370,6 +5370,79 @@ fn what_a_bus_started_carrying_is_written_down_for_the_mixer() {
     );
 }
 
+/// **A bus of notes is the pair `add_bus` makes for one**: no audio layout, and
+/// messages on. What it is configured to carry says no audio, so a microphone
+/// routed into it is a departure the desk has to be told about, and it stays one
+/// while a real cycle runs the merge it was made for.
+///
+/// The rig used to force `Kind::Mono` on such a bus, as `add_bus` once did.
+/// A bus configured to carry audio it was never asked for claims the
+/// microphone's audio before the microphone arrives, so nothing departs and
+/// nothing is written down.
+#[test]
+fn a_cycle_leaves_a_bus_of_notes_saying_a_microphone_reaches_it() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .midi_input()
+        .midi_bus()
+        .midi_output()
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .build();
+
+    let bus = rig.mixer.buses[0].id;
+
+    assert_eq!(
+        rig.mixer.buses[0].kind,
+        Kind::None,
+        "a bus of notes was given an audio layout nobody asked for"
+    );
+
+    let both = api::Carries {
+        audio: true,
+        events: true,
+    };
+
+    assert_eq!(
+        rig.mixer.carries_changed,
+        [(bus, both)],
+        "a bus of notes a microphone reaches did not say so"
+    );
+
+    rig.mixer.carries_changed.clear();
+
+    rig.feed(0, &[0.5; 64]);
+    rig.feed_midi(1, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.published_midi(0),
+        [(0, vec![0x90, 60, 100])],
+        "the merge a bus of notes was made for did not reach its destination"
+    );
+
+    assert_eq!(
+        rig.mixer.buses[0].carries, both,
+        "a cycle took back what the bus said it carries"
+    );
+
+    rig.unroute(0, 0);
+
+    assert_eq!(
+        rig.mixer.carries_changed,
+        [(
+            bus,
+            api::Carries {
+                audio: false,
+                events: true,
+            }
+        )],
+        "taking the microphone off the bus was not written down"
+    );
+}
+
 /// **A port's answer travels the same way a bus's does.** The mixer view used to
 /// fabricate one out of the port's kind, which was right for exactly as long as
 /// a port's chain could not make audio; now the desk says. Only a departure is
