@@ -18,7 +18,10 @@ setting it serves a dist somebody else built, which is how a passing browser
 test can cover none of your work. **Three concurrent trunk builds is the memory
 contention that segfaults `wasm-opt`**, so run e2e once at a settled point
 rather than after every edit, and re-run rather than concluding a defect from a
-crash in the build itself.
+crash in the build itself. The runner now holds a project-wide OS file lock
+through preparation, browser execution and cleanup, shared by Git worktrees.
+This serializes cooperating e2e runners; it does not gate independent Cargo or
+Trunk commands, or old runner binaries without the lock.
 
 Still not an agent's to start without being asked: a full workspace sweep, an
 unfiltered `cargo test -p e2e`, a release build, or an installation. The
@@ -28,10 +31,11 @@ passed, and their details are in Git history and `AGENTS.md`.
 
 ## High priority
 
-Both suites are green. On 2026-09-07 the workspace sweep went from 2251 passed
-/ 8 failed to **2271 passed / 2 failed**, and `cargo test -p e2e` from 388 / 13
+Historical verification, not a result for the current HEAD: on 2026-09-07 the
+workspace sweep went from 2251 passed / 8 failed to **2271 passed / 2 failed**,
+and `cargo test -p e2e` from 388 / 13
 to **402 passed / 0 failed**. The last two were one upstream defect and are
-green as of musli 0.1.6, below; the sweep has not been re-run since, so 2273 is
+green as of musli 0.1.6; the sweep has not been re-run since, so 2273 is
 an expectation and not a measurement.
 
 **The finding worth keeping from that triage.** Every one of the original eight
@@ -58,8 +62,28 @@ else is compiling on the same cores - `tracks::a_lane_draws_a_take_of_each_kind`
 passed in the quiet 402/0 runs. Run the suite with nothing else building, and
 re-run with `--last-session` before believing a new name.
 
-The stale `keyboard-investigation` worktree and branch were pruned on 2026-09-07,
-and `channel-surface` on the same day; both heads were already carried by `main`.
+- [ ] **Verify the interrupted session's final landings on main.** The
+  2026-09-07 wind-down found all eight remaining worktrees clean, including
+  their indexes and untracked files. Their implementation changes are already
+  on main; the surviving side heads are ancestors, identical patches, or older
+  versions superseded on main. No implementation needs merging again.
+  Source/history reconciliation is not fresh runtime verification. In
+  particular, `05349379` explicitly says its lane-points browser test was not
+  run. Run the targeted regressions for `88b3b6dc` (Drag/Paint), `84cbf435`
+  (NumberField Enter and mapping persistence), `b34ee6ee` (MIDI take edges),
+  `72fc8549` (independent quantize choices), `9ab23165` (shortened-note notice),
+  `05349379` (configured lane points), and `fdaf7a6d` (MIDI-bus fixture and
+  processing cycle). The corresponding implementation tasks are closed; this
+  item tracks their integration evidence, not permission to redo them.
+
+  The bus checks include
+  `what_a_bus_started_carrying_is_written_down_for_the_mixer`,
+  `a_cycle_leaves_a_bus_of_notes_saying_a_microphone_reaches_it`, and
+  `a_pass_visits_a_bus_only_where_something_of_its_kind_reaches_it`.
+  Run browser checks together at a quiet point with `E2E_DIST` unset, then
+  `--last-session` for failures. No full sweep or application build was run
+  during the wind-down. The new project-lock subprocess regression was run
+  separately and passed; it does not establish these browser behaviors.
 
 ## Routing, MIDI and DSP
 
@@ -114,48 +138,22 @@ and `channel-surface` on the same day; both heads were already carried by `main`
 - [ ] **Synth MIDI expression:** implement bend with an explicit bend range,
   aftertouch, sustain pedal, and optional MIDI-channel filtering. It is currently
   omni and reads note on/off plus CC 120/123.
-- [ ] **A typed number reaches a `NumberField` only when the field is left.**
- *Dispatched 2026-09-07 to the `roll-editing` worker.*
-  Measured in the browser 2026-09-07 against `midi-range-high`: typing a value
-  and pressing Enter updates the input and commits nothing; clicking another
-  field commits it. **Enter commits** - user-decided 2026-09-07 - alongside
-  clicking away, which keeps working.
+- [ ] **Clarify whether bus MIDI support gates delivery or presentation.**
+  The 2026-09-07 user decision already settles the bands and control greying:
+  they follow configured audio width and MIDI support. Do not reopen that
+  decision because older `AGENTS.md` sections describe `MidiMeter::Auto`.
+  The remaining distinction is that `refresh_feeds` can publish bus events
+  while MIDI support is off, whereas `strip.rs::watchable` follows configured
+  support. The review measured a MIDI-fed mono bus publishing
+  `{audio: false, events: true}` while its configured answer was
+  `{audio: true, events: false}`. Confirm the intended delivery/watch behavior
+  with the user before changing the engine.
 
-  **It costs a test its meaning either way.**
-  `midi::a_mapping_is_told_what_to_listen_for` types into
-  `midi-trigger-channel` and then reads the value back off that same input, so
-  it asserts that an input holds what was typed into it and nothing about
-  whether the mapping ever heard. Fix the test to blur first and assert the
-  mapping, whichever way the commit question is settled.
-- [ ] **Decide what a MIDI bus is, now that a bus has two settings.** Two
-  measurements from the 2026-09-07 review, and they are one question.
-
-  **A keyboard playing into an audio bus draws no MIDI band any more.** Measured:
-  a MIDI input sent to a `Kind::Mono` bus publishes `carries {audio: false,
-  events: true}` while `Carries::configured` answers `{audio: true, events:
-  false}` - exact opposites, and the strip draws the configured one. `AGENTS.md`
-  records the opposite as settled on 2026-09-06: *"`Auto` reads `Carries`, not
-  the signal... before it, *always* was the only way to see a keyboard plainly
-  playing into an audio bus."* That case is broken again, and the `always`
-  escape went with `MidiMeter` in the same landing. `strip.rs::watchable`
-  follows, so the bus cannot be watched in Traffic either. The workaround is to
-  switch MIDI support on for the bus, which may be the intended model - but it
-  reverses a settled decision, so it is the user's to make. Related and probably
-  part of the same answer: `refresh_feeds` masks a bus's `events` by nothing, so
-  `midi_enabled` on a bus is presentational rather than a gate.
-
-  **And the red test is the same question in test form.**
-  `mixer::tests::what_a_bus_started_carrying_is_written_down_for_the_mixer`
-  fails because `testing.rs::attach_bus` now seeds from
-  `Carries::configured(kind, midi_enabled)` while `Builder::midi_bus()` still
-  pushes `Kind::Mono`, so a "MIDI bus" seeds `{audio: true, events: true}` and
-  the departure never happens. The obvious repair - `midi_bus()` builds
-  `Kind::None` - was tried and backed out: it turns one failure into two,
-  because `a_pass_visits_a_bus_only_where_something_of_its_kind_reaches_it`
-  asserts that a MIDI bus a microphone reaches was summed, which a bus of notes
-  cannot do under the new model. Both tests encode what a MIDI bus *is*.
-  Answer the question above and both fall out; repair either test alone and the
-  answer gets decided by accident.
+  The fixture defect is separate and fixed in `fdaf7a6d`: `midi_bus()` now
+  uses `Kind::None`, and the mixer seeds from the bus's published carries.
+  `4dd4abee` had already corrected the audio-pass assertion for a bus without
+  audio width. Do not restore the superseded claim that this repair is still
+  blocked on deciding the meter model.
 - [ ] **`raw.rs` cannot write the bus row it now shows.** `MidiEnabled` joined
   `ConfigField::BUS_ROW`, so `crates/livemix/src/raw.rs` lists a `midi-enabled`
   row for every bus while `crates/web/src/components/raw.rs`'s `bus` has no arm
@@ -167,24 +165,6 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   it asserts holds without proving anything. The author documented that honestly
   in its doc comment rather than leaving it quiet; decide whether it wants a
   reachable pitch or retiring.
-- [ ] **A bus no longer says what a microphone reaching it made it carry.**
-  *Dispatched 2026-09-07 to the `bus-carries-regression` worker.* Red on main
-  since the `channel-carries` landing:
-  `mixer::tests::what_a_bus_started_carrying_is_written_down_for_the_mixer`
-  expects `[(bus, Carries { audio: true, events: true })]` and gets `[]`.
-
-  **Attribution is established, so do not spend anything re-establishing it.**
-  The test is old - `git log -S` puts it at `e5125c58` - and no commit of that
-  branch touched `crates/livemix/src/mixer/tests.rs`, so it is a behaviour
-  change. It was **green at `64d36556`**, the main that branch was cut from, and
-  is red at `5b8a8884`.
-
-  The shape to think about is the distinction that branch drew: `carries` seeded
-  from `Carries::configured` where the mixer previously learned it from what
-  routing delivered. A bus a microphone reaches has audio delivered to it that
-  its configuration does not claim. This test may be the case that says the
-  mixer's own bookkeeping and the surface must not be given the same answer -
-  which would make it a boundary the change did not draw rather than a slip.
 - [ ] **Saw and square alias more than the triangle now does.** Measured at note
   108 with `worst_fold` in `mixer/tests.rs` on 2026-09-07: saw and square read
   -31.9 dB at 44.1k and -30.2 dB at 48k, against the corrected triangle's
@@ -200,63 +180,8 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   capping `freq` at 20000 against a wanted rate of 48000, and `pitch.rs` can
   shift a high input above Nyquist - a shifter's aliasing story is resampled
   input rather than a generated waveform, so it is a different question.
-- [ ] **A lane's tap points grey on configuration too.** *Waiting on
-  `roll-editing-2` to land, which owns `tracks.rs` until it does; then dispatch
-  fresh.* User-decided 2026-09-07: one rule
-  everywhere. After `channel-carries`, `tracks.rs`'s `point_has_audio` is the
-  only thing left on the browser side reading the `carries` the backend
-  publishes, so a lane's meter and feed points still grey on what is arriving
-  while the strip beside them greys on how the channel is set up. Read
-  `Carries::configured` there as well. `strip-no-audio` was kept for this.
-- [ ] **Name the roll's tools Drag and Paint.** *Dispatched 2026-09-07 to the `roll-editing` worker.* User-decided
-  2026-09-07, over the `Notes` and `Draw` the roll landed with: the roll's two
-  tools take the list's own words, each meaning whatever the surface it is on is
-  made of - Drag selects and moves, Paint makes a take in the list and a note in
-  the roll. The two pickers stay separate, which is a decision already taken;
-  only the words change. Update the help text and any test that reads the old
-  names.
-- [ ] **A MIDI take resizes freely.** *Dispatched 2026-09-07 to the `roll-editing` worker.* User-reported 2026-09-07: dragging either
-  edge of a MIDI take should just do what the drag says, with no constraint. It
-  is clamped in two places today and both have to give.
-
-  - **The client couples the left edge to the material.** `resized` in
-    `tracks.rs` pulls `at` and `offset` by the same delta and floors the delta
-    at `-offset`, so once `offset` is zero the left edge cannot move left at
-    all. Growing leftward means `at` moving while `offset` stays at zero and
-    `len` grows, which the current three numbers cannot say - so this is a
-    representation question before it is a clamp to delete. The right edge is
-    only floored at a length of 1, which is not what the user is hitting.
-  - **The server clamps the take to its recording.** `resize_snippet` in
-    `state/tracks.rs` does `offset.min(frames)` and `len.min(frames - offset)`
-    and drops the edit when the result is empty, so no take can extend past the
-    material it was recorded from. For audio that is inherent - there are no
-    samples out there. For MIDI it is the defect: a take is a container of notes
-    and the empty stretch either side of them is meaningful.
-
-  So the clamp becomes conditional on what the take holds, and playback has to
-  answer a take longer than its material by producing nothing there rather than
-  by running off the end. Test both edges past the material on a MIDI take, and
-  test that an audio take still cannot.
-
-  Keep it consistent with the right-edge item below: a *note* drawn past the end
-  of a take is still shortened and said so - that was decided separately, and a
-  freely resizing take does not reopen it.
-- [ ] **Say so when a drawn note is shortened at a take's right edge.** *Dispatched 2026-09-07 to the `roll-editing` worker.*
-  User-decided 2026-09-07, over extending the take and over the silent clamp it
-  does today: the note is still cut to fit, and the page says it was. Extending
-  was rejected because drawing a note would quietly change the take's length. It
-  must not become an invisible note outside the requested part. Keep the message
-  proportionate - this happens often enough that a modal or anything that has to
-  be dismissed would be worse than the silence it replaces.
-- [ ] **Let quantize snap starts and lengths, chosen separately.** *Dispatched 2026-09-07 to the `roll-editing` worker.* User-decided
-  2026-09-07: two choices, not one. Snapping starts alone stays available and is
-  what it does today; snapping lengths is new; both together is the two turned
-  on. Do not fold them into a single press. A length snap has an edge the start
-  snap does not - a note shorter than one step must not vanish or become
-  negative - so decide what the shortest a snap can leave is, and test it.
-- [ ] **The Traffic window displays no traffic at all.** *Dispatched
-  2026-09-07 to the `traffic-window` worker.* User-reported 2026-09-07, and it
-  is not confined to one source: nothing appears for the
+- [ ] **The Traffic window displays no traffic at all.** User-reported
+  2026-09-07, and it is not confined to one source: nothing appears for the
   virtual instrument, for a physical device speaking MCU, or for one sending raw
   MIDI, whether the window is opened plain or narrowed to a device from the
   routing window. Treat it as one defect until a measurement splits it.
@@ -362,25 +287,13 @@ feedback, and the work each gates cannot start before the answer.
   `sweep/src/colours.rs`, tools, network/peer/spectrum, track peaks/import/export,
   and Windows. The old literal `data-test` sweep was completed, not pending;
   passing source audits still does not establish runtime browser behavior.
-- [ ] **Review `codex/e2e-browser-deadlines` and land it or drop it.** Branch
-  restored at `c30e266d` on 2026-09-07 after the rest of that day's stale
-  `codex/*` branches were pruned. It bounds browser startup and cleanup in the
-  e2e harness - 805 lines across `driver.rs`, `harness.rs`, `lib.rs` and a new
-  `lib_tests.rs`, plus two `crates/e2e` dependencies and an edit to the
-  `livemix-team` skill.
-
-  **Why it was kept when its siblings were not.** It is the only one whose
-  subject is still live: "nothing has claimed the page yet, 0 elements mounted
-  under the body" was written off as load by two separate workers on 2026-09-07,
-  and bounding startup is the fix for that class of flake rather than a
-  workaround for it. Nobody has read the branch; that it is relevant is not a
-  claim that it is right.
-
-  Read it against what the harness does now - it was cut before that day's e2e
-  work landed, so check it still applies at all - and be suspicious of the skill
-  edit, which is a shared file it had no business changing. Prove it with the
-  flake rather than with the suite: run the browser tests that failed that way
-  and see whether the bound turns a flake into a legible failure.
+- [ ] **Reconcile stale model explanations in `AGENTS.md`.** The sections
+  "What a strip offers follows what reaches it", "A meter preference is not a
+  capability", and "A bus is not a signal kind" still describe removed
+  `MidiMeter`, `signal`, or transient-carries presentation. The 2026-09-07
+  configured-channel decisions supersede those descriptions. Preserve the
+  reasons for separate audio/MIDI processing and tail demand while updating
+  the obsolete model claims; do not turn them into new feature decisions.
 - [ ] **Review the dark screenshots and remaining UI areas.** The last full
   visual pass reached `3be66b0b`; 169 dark frames were largely unread.
   Tracks/piano roll, plots/analyzers, manual and settings remain review gaps.
