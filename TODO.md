@@ -301,6 +301,25 @@ feedback, and the work each gates cannot start before the answer.
   `sweep/src/colours.rs`, tools, network/peer/spectrum, track peaks/import/export,
   and Windows. The old literal `data-test` sweep was completed, not pending;
   passing source audits still does not establish runtime browser behavior.
+- [ ] **Review `codex/e2e-browser-deadlines` and land it or drop it.** Branch
+  restored at `c30e266d` on 2026-09-07 after the rest of that day's stale
+  `codex/*` branches were pruned. It bounds browser startup and cleanup in the
+  e2e harness - 805 lines across `driver.rs`, `harness.rs`, `lib.rs` and a new
+  `lib_tests.rs`, plus two `crates/e2e` dependencies and an edit to the
+  `livemix-team` skill.
+
+  **Why it was kept when its siblings were not.** It is the only one whose
+  subject is still live: "nothing has claimed the page yet, 0 elements mounted
+  under the body" was written off as load by two separate workers on 2026-09-07,
+  and bounding startup is the fix for that class of flake rather than a
+  workaround for it. Nobody has read the branch; that it is relevant is not a
+  claim that it is right.
+
+  Read it against what the harness does now - it was cut before that day's e2e
+  work landed, so check it still applies at all - and be suspicious of the skill
+  edit, which is a shared file it had no business changing. Prove it with the
+  flake rather than with the suite: run the browser tests that failed that way
+  and see whether the bound turns a flake into a legible failure.
 - [ ] **Review the dark screenshots and remaining UI areas.** The last full
   visual pass reached `3be66b0b`; 169 dark frames were largely unread.
   Tracks/piano roll, plots/analyzers, manual and settings remain review gaps.
