@@ -5,8 +5,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    AddressField, Choice, Confirm, ControlAddress, ControlAddressExt, Number, NumberField,
-    RangeStrip, Select, Switch, Toggle, controllers, form, mcu, midi_mappings, named,
+    AddressField, Choice, Confirm, ControlAddress, ControlAddressExt, MidiRangeField, Number,
+    NumberField, Select, Switch, Toggle, controllers, form, mcu, midi_mappings, named,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -764,12 +764,12 @@ impl MidiMappingConfig {
         }
     }
 
-    /// **How much of the control's travel it reaches.**
+    /// **How much of the control's travel it reaches**, handed to the widget
+    /// that draws the band, the ends and the two presses as one control.
     fn range(&self, ctx: &Context<Self>, mapping: &api::MidiMapping) -> Html {
         let link = ctx.link();
-        let address = mapping.control;
 
-        let Some(reading) = address.read(&self.global) else {
+        let Some(reading) = mapping.control.read(&self.global) else {
             return Html::default();
         };
 
@@ -777,79 +777,12 @@ impl MidiMappingConfig {
             return Html::default();
         }
 
-        let span = (reading.min, reading.max);
-        let range = mapping.range.unwrap_or(api::MidiRange::whole(span));
-        let (low, high) = range.within(span);
-        let narrowed = mapping.range.is_some();
-
         html! {
-            <>
-            <span class="form-heading">{self.l10n.text("midi-config-range")}</span>
-
-            {form::unmarked(
-                &self.l10n,
-                "midi-config-range-low",
-                html! {
-                    <NumberField<i32>
-                        number={
-                            Number::new(Some(low), span.0, span.1)
-                                .title(self.l10n.text("midi-config-range-low-hint"))
-                                .test("midi-range-low")
-                        }
-                        on_commit={link.callback(move |low| {
-                            Msg::SetRange(Some(api::MidiRange { low, high }))
-                        })} />
-                },
-            )}
-
-            {form::unmarked(
-                &self.l10n,
-                "midi-config-range-high",
-                html! {
-                    <NumberField<i32>
-                        number={
-                            Number::new(Some(high), span.0, span.1)
-                                .title(self.l10n.text("midi-config-range-high-hint"))
-                                .test("midi-range-high")
-                        }
-                        on_commit={link.callback(move |high| {
-                            Msg::SetRange(Some(api::MidiRange { low, high }))
-                        })} />
-                },
-            )}
-
-            <div class="form-wide midi-range-preview" data-test="midi-range-preview">
-                <RangeStrip {address} binding={ctx.props().id} min={span.0} max={span.1} always=true />
-            </div>
-
-            {form::unmarked(
-                &self.l10n,
-                "midi-config-invert",
-                html! {
-                    <Switch
-                        on={high < low}
-                        test="midi-range-invert"
-                        title={self.l10n.text("midi-config-invert-hint")}
-                        onchange={link.callback(move |_| {
-                            Msg::SetRange(Some(api::MidiRange {
-                                low: high,
-                                high: low,
-                            }))
-                        })} />
-                },
-            )}
-
-            if narrowed {
-                <button
-                    type="button"
-                    class="btn form-wide"
-                    data-test="midi-range-whole"
-                    onclick={link.callback(|_: MouseEvent| Msg::SetRange(None))}
-                >
-                    {self.l10n.text("midi-config-range-whole")}
-                </button>
-            }
-            </>
+            <MidiRangeField
+                min={reading.min}
+                max={reading.max}
+                range={mapping.range}
+                onchange={link.callback(Msg::SetRange)} />
         }
     }
 

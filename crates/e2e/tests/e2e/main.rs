@@ -505,6 +505,7 @@ e2e::harness! {
         a_transport_control_can_be_learned(controllers),
         a_ranged_control_carries_a_strip_and_an_unmapped_one_does_not(controllers),
         a_range_is_edited_only_when_it_is_asked_for(controllers),
+        a_mapping_sets_its_range_in_the_form_and_stays_put(controllers),
         a_control_with_no_mapping_offers_only_to_learn,
         the_control_being_learned_is_the_one_that_is_marked,
         a_learned_control_ends_up_mapped(controllers),

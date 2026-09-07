@@ -670,6 +670,150 @@ pub async fn a_transport_control_can_be_learned(
     Ok(())
 }
 
+/// The window's own scroller, the widget its range is drawn as, and the two
+/// presses that narrow it and give it back.
+const CONFIG_BODY: &str = "[data-window^='midi-mapping:'] .window-body";
+const CONFIG_RANGE: &str = "[data-window^='midi-mapping:'] [data-test='midi-range-field']";
+const CONFIG_RANGE_BAND: &str = "[data-window^='midi-mapping:'] [data-test='midi-range-band']";
+const CONFIG_STRIP: &str = "[data-window^='midi-mapping:'] [data-test='range-strip']";
+const CONFIG_WHOLE: &str = "[data-test='midi-range-whole']";
+const CONFIG_INVERT: &str = "[data-test='midi-range-invert']";
+const CONFIG_HIGH: &str = "[data-test='midi-range-high']";
+const CONFIG_LOW: &str = "[data-test='midi-range-low']";
+const CONFIG_INVERTED: &str =
+    "[data-window^='midi-mapping:'] [data-test='midi-range-field'][data-inverted='true']";
+
+/// **A range is set in the form, not on an overlay parked in it**, and the
+/// window stays where it was when the switch is pressed.
+///
+/// The range used to be drawn here as the overlay a control wears, armed for as
+/// long as it was on screen: it wore its editing outline permanently, and it
+/// took the focus back on every redraw. Taking focus scrolls what took it into
+/// view, and the range sits near the foot of the form - so every press of the
+/// switch at the top threw the window to the bottom.
+#[tracing::instrument(skip_all)]
+pub async fn a_mapping_sets_its_range_in_the_form_and_stays_put(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver
+        .find_one_by(PORT_FADER)
+        .await?
+        .context_click()
+        .await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(CONTROL_LEARN).await?.click().await?;
+    driver.wait_count(LEARNING, 1).await?;
+
+    session.send_midi(Session::KEYS, &[0xb0, 11, 64]).await?;
+    driver.wait_count(LEARNING, 0).await?;
+
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
+
+    driver.press_nth(MIDI_CONFIGURE, 0).await?;
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+    driver.wait_count(MIDI_CONFIG, 1).await?;
+
+    driver.wait_count(CONFIG_RANGE, 1).await?;
+    driver.wait_count(CONFIG_RANGE_BAND, 1).await?;
+    driver.wait_count(CONFIG_STRIP, 0).await?;
+
+    // A mapping nobody has narrowed already reaches the whole travel, so there
+    // is nothing for the press to give back and nothing turned round.
+    driver.wait_count(CONFIG_WHOLE, 0).await?;
+    driver.wait_count(CONFIG_INVERTED, 0).await?;
+
+    driver.snapshot("midi-range-field").await?;
+
+    // The band, the switch and the press are one control: turning the range
+    // round is a narrowing like any other, and the way back appears with it.
+    driver.find_one_by(CONFIG_INVERT).await?.click().await?;
+
+    driver.wait_count(CONFIG_INVERTED, 1).await?;
+    driver.wait_count(CONFIG_WHOLE, 1).await?;
+
+    driver.snapshot("midi-range-field-inverted").await?;
+
+    driver.find_one_by(CONFIG_WHOLE).await?.click().await?;
+
+    driver.wait_count(CONFIG_WHOLE, 0).await?;
+    driver.wait_count(CONFIG_INVERTED, 0).await?;
+
+    // The numbers narrow it too, and the band is drawn from what they say
+    // rather than kept beside them. The press into the field below is what
+    // takes the typed number: a field commits when it is left, so a test that
+    // reads the value back out of the input it just typed into has asserted
+    // nothing about where that number went.
+    let whole = driver
+        .find_one_by(CONFIG_RANGE_BAND)
+        .await?
+        .rect()
+        .await?
+        .width;
+
+    let high = driver.find_one_by(CONFIG_HIGH).await?;
+    high.clear().await?;
+    high.send_keys("600").await?;
+
+    driver.find_one_by(CONFIG_LOW).await?.click().await?;
+
+    driver.wait_count(CONFIG_WHOLE, 1).await?;
+
+    let narrowed = driver
+        .find_one_by(CONFIG_RANGE_BAND)
+        .await?
+        .rect()
+        .await?
+        .width;
+
+    ensure!(
+        narrowed < whole,
+        "the band still read {narrowed} of {whole} after the top was brought down"
+    );
+
+    let before = driver
+        .find_one_by(CONFIG_BODY)
+        .await?
+        .prop("scrollTop")
+        .await?;
+
+    driver.find_one_by(CONFIG_ENABLED).await?.click().await?;
+
+    driver
+        .wait_until("the switch to move", async || {
+            let now = driver
+                .find_one_by(CONFIG_ENABLED)
+                .await?
+                .attr("aria-pressed")
+                .await?;
+
+            Ok(now == "false")
+        })
+        .await?;
+
+    let after = driver
+        .find_one_by(CONFIG_BODY)
+        .await?
+        .prop("scrollTop")
+        .await?;
+
+    ensure!(
+        before == after,
+        "the window scrolled from {before} to {after} when the switch was pressed"
+    );
+
+    Ok(())
+}
+
 /// **A control's blue strip is its mapping's range, and it is only there when
 /// there is a mapping.**
 #[tracing::instrument(skip_all)]

@@ -17,6 +17,9 @@ pub(crate) use self::midi_mappings::MidiMappings;
 mod range_strip;
 pub(crate) use self::range_strip::RangeStrip;
 
+mod midi_range_field;
+pub(crate) use self::midi_range_field::MidiRangeField;
+
 pub(crate) mod midi_mapping_config;
 pub(crate) use self::midi_mapping_config::MidiMappingConfig;
 

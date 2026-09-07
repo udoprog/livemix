@@ -122,8 +122,6 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) sweep: Option<f64>,
     #[prop_or_default]
-    pub(crate) always: bool,
-    #[prop_or_default]
     pub(crate) binding: Option<api::MidiBindingId>,
 }
 
@@ -177,7 +175,7 @@ impl Component for RangeStrip {
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         self.watch_outside(ctx);
 
-        if !self.armed(ctx) {
+        if !self.armed() {
             return;
         }
 
@@ -215,15 +213,11 @@ impl Component for RangeStrip {
                 true
             }
             Msg::Done => {
-                if ctx.props().always {
-                    return false;
-                }
-
                 self.global.set_midi_range_edit(None);
                 false
             }
             Msg::Shift(id, steps) => {
-                if !self.armed(ctx) {
+                if !self.armed() {
                     return false;
                 }
 
@@ -248,7 +242,7 @@ impl Component for RangeStrip {
                 true
             }
             Msg::Resize(id, steps) => {
-                if !self.armed(ctx) {
+                if !self.armed() {
                     return false;
                 }
 
@@ -258,7 +252,7 @@ impl Component for RangeStrip {
                 false
             }
             Msg::Grab(id, event) => {
-                if !self.armed(ctx) {
+                if !self.armed() {
                     return false;
                 }
 
@@ -370,7 +364,7 @@ impl Component for RangeStrip {
 
         let notch = range_notch(props.address, span);
         let vertical = props.vertical;
-        let armed = self.armed(ctx);
+        let armed = self.armed();
 
         let strip = {
             let range = mapping.range.unwrap_or(api::MidiRange::whole(span));
@@ -476,7 +470,7 @@ impl RangeStrip {
     /// fires no blur, which left the strip armed until a press happened to land
     /// on something focusable.
     fn watch_outside(&mut self, ctx: &Context<Self>) {
-        if ctx.props().always || self.editing.is_none() {
+        if self.editing.is_none() {
             self.unwatch();
             return;
         }
@@ -527,9 +521,11 @@ impl RangeStrip {
             .remove_event_listener_with_callback("pointerdown", closure.as_ref().unchecked_ref());
     }
 
-    /// Whether this strip answers gestures.
-    fn armed(&self, ctx: &Context<Self>) -> bool {
-        ctx.props().always || self.editing.is_some()
+    /// Whether this strip answers gestures. **Only an edit somebody opened
+    /// arms one**: the class it wears while armed is an editing affordance, and
+    /// a strip armed for as long as it is drawn wears it permanently.
+    fn armed(&self) -> bool {
+        self.editing.is_some()
     }
 }
 
