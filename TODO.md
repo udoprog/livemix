@@ -348,34 +348,6 @@ and `channel-surface` on the same day; both heads were already carried by `main`
   shows a physical device, otherwise there is no baseline to compare against.
   Needs a running desk, so it starts with the user or with an explicit
   authorization to build and run one.
-- [ ] **Let the keyboard choose the MIDI channel it generates events on.** *Dispatched 2026-09-07 to the `mapping-and-keyboard` worker.*
-  User-reported 2026-09-07 and confirmed as the MIDI channel of the generated
-  events, not the mixer channel the device is named on. There is no control for
-  it anywhere today: the Keyboard window offers octave and velocity only,
-  `api::VirtualNoteRequest` carries `note` and `velocity` and no channel, and
-  `virtual_note_with` in `virtual_instrument.rs` builds the status bytes
-  `0x90`/`0x80`, which is channel 1 and nothing else. Carry the channel through
-  the request rather than inferring it anywhere downstream.
-
-  Two things to get right, and one to decide.
-
-  - **A release has to go out on the channel its strike used.** `release` and
-    `silence` in `keyboard.rs` send velocity zero with a pitch alone, and `held`
-    is a set of pitches. Changing channel with keys down would otherwise leave
-    every one of them hung on the old channel. Either `held` carries the channel
-    each note struck on, or the window silences what is down before it switches;
-    the second is simpler and is a real behaviour, so test it either way.
-  - **Nothing downstream filters on channel yet.** The synth is omni - see the
-    MIDI expression item above - so a chosen channel changes what the traffic
-    window shows and what a mapping can match, and changes nothing audible until
-    that filtering exists. Say so in the help text rather than implying it
-    routes something.
-  - **The setting persists.** User-decided 2026-09-07: the channel comes back
-    the next time the window opens. Octave and velocity are component state
-    reset to `OPENS_ON` and `VELOCITY` on every open, so the channel does not
-    follow them - store it the way the instrument's own enabled flag is stored.
-
-
 ## UI fixes and investigations
 
 Visual findings below retain their evidence, not a claim of fresh visual
@@ -456,34 +428,6 @@ test using it proves the rule, not that any real window reaches it.
   Existing desks have a stored value for the field. Ignoring it on read is
   enough, but say so, and do not keep writing back a row that means nothing.
 
-- [ ] **A mapping's settings window jumps to the bottom when it is enabled or *Dispatched 2026-09-07 to the `mapping-and-keyboard` worker.*
-  disabled.** User-reported 2026-09-07. The switch is `midi-config-enabled` in
-  `midi_mapping_config.rs`, whose `SetEnabled` edits the mapping and lets the
-  state event redraw the window. Nothing in that file focuses or scrolls
-  anything - it has no `rendered` at all - so the jump comes from something
-  around it. The only scroll calls anywhere near are `Inspector::rendered`,
-  which is guarded by a one-shot `scroll` flag, and `help.rs`. Find out whether
-  `aim` re-arms that flag on a redraw, or whether the redraw drops the element
-  the browser was holding scroll against; either would land at the bottom
-  without anybody asking for it. Reproduce it in the browser before choosing,
-  and cover it with a test that toggles the switch and asserts the scroll
-  position is where it was.
-- [ ] **Give the mapping range its own widget.** *Dispatched 2026-09-07 to the `mapping-and-keyboard` worker.* User-reported 2026-09-07 as an
-  odd, slightly offset yellow border. Traced in the source, not yet seen in the
-  browser: `midi_mapping_config.rs` draws `RangeStrip` with `always=true`, which
-  makes `armed` permanently true, which keeps the `editing` class on it, which
-  in `_range_strip.scss` is `outline: 1px solid $meter-midi-color` with
-  `outline-offset: 2px` - a yellow line held two pixels off the shape, and
-  `$meter-midi-color` is `#ffe14a`. So the border is the editing affordance of
-  an overlay, showing permanently. `range-strip` is `position: absolute` and
-  built to lie over a fader or a rotary, taking the whole control while a drag
-  is in progress "because the control is inert then anyway" - in the mapping
-  form there is no control underneath and nothing to be inert, so both the
-  outline and the takeover are meaningless there. A widget of its own for a low
-  and a high inside a span, drawn like the rest of the form, is the right shape.
-  The two number fields beside it (`midi-range-low`, `midi-range-high`) and the
-  invert and whole-range presses are part of the same control and should be
-  designed with it, not left around a new strip.
 - [ ] **Unify pre/post-fader strength and add a non-hue cue.** The strip,
   chain-drop and routing-matrix treatments use different alpha/wash strengths;
   red/green alone distinguishes signal flow. Keep the matrix's existing
