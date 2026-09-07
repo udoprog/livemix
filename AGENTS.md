@@ -8,7 +8,7 @@ Prefer this file.
 
 **The user runs the builds and the tests. Do not invoke expensive `cargo`
 commands; `check` is fine.** Report what you changed and let them verify. An
-explicit instruction in `TODO.md` overrides this.
+explicit instruction from the user overrides this.
 
 ## Claude.md
 
@@ -63,7 +63,8 @@ What that permits, and what it does not:
 - **A design bent to fit a row that was already written is the thing to undo.**
   A field stored inverted, a parser carrying a second spelling, a fixture that
   exists so a test can write a retired vintage - each of those is weight, and
-  `TODO.md`'s *Compatibility weight to drop* is where they are being taken off.
+  the kanban board's *Compatibility weight to drop* is where they are being
+  taken off.
 - **Silence is the failure to avoid.** Where an old row cannot be read, it must
   fail loudly enough to be seen at load rather than one row at a time; that is
   what the version check buys and why it is preferred to reading both spellings.
@@ -2716,15 +2717,17 @@ under `.claude/worktrees/`. `.claude/skills/livemix-team/` holds the whole of it
 Two facts from it are worth knowing wherever you are, because they decide what
 you are allowed to do rather than merely how the team is arranged:
 
-- **Only the lead writes TODO.md and AGENTS.md, and only the lead merges to
-  main.** Not a convention: a worktree-isolated session's writes to the shared
-  checkout are refused, and its git operations against it are too. A worker
-  sends the lead the text and the lead writes it in.
-- **Ownership is by worker, not by branch.** Each open item in `TODO.md`
-  names the worker that owns it; claim an unowned item by naming yourself on it
-  before starting. Which branch a worker is on is live state and is deliberately
-  not recorded - read it off `git worktree list`. A branch name appears on the
-  list only as part of a finished item's history, beside the SHA that landed.
+- **Only the lead writes AGENTS.md and only the lead merges to main.** Not a
+  convention: a worktree-isolated session's writes to the shared checkout are
+  refused, and its git operations against it are too. A worker sends the lead
+  the text and the lead writes it in. Open work is tracked on the Hermes
+  kanban board (`hermes kanban`, board `livemix`), not in a file in the repo.
+- **Ownership is by worker, not by branch.** Each open item on the kanban
+  board names the worker that owns it; claim an unowned item by naming yourself
+  on it before starting. Which branch a worker is on is live state and is
+  deliberately not recorded - read it off `git worktree list`. A branch name
+  appears on the list only as part of a finished item's history, beside the SHA
+  that landed.
 - **Two files take one writer at a time**, and this constrains who can work on
   what more than difficulty does: `crates/web/src/components/tracks.rs`, and
   `crates/web/locales/en-US.ftl` - `git commit -- <path>` takes the working-tree
@@ -2836,8 +2839,8 @@ A branch whose interesting case is argued in a doc comment while the tests cover
 the easy half is not finished.
 
 **Where a behaviour genuinely cannot be reached, say so and say what would be
-needed.** That is a useful answer and it goes in `TODO.md`; leaving it uncovered
-quietly is not. `Setup::internal_audio` exercises the real mixer without hardware,
+needed.** That is a useful answer and it goes on the kanban board; leaving it
+uncovered quietly is not. `Setup::internal_audio` exercises the real mixer without hardware,
 but cannot prove PipeWire scheduling or native transport. Those need the opt-in
 real-daemon probes in `audio/platform/pipewire/probe.rs`. The virtual-instrument
 probe needs a daemon, not an audio device or an ALSA sequencer.
@@ -2850,8 +2853,8 @@ decide. Stop there.
 
 - **Lead with the answer**, not the reasoning that reached it.
 - **A finding is one or two sentences.** The evidence, the traces and the
-  alternatives that were weighed go in `TODO.md`, `AGENTS.md` or the commit
-  message — all three are read on purpose, by somebody looking for them.
+  alternatives that were weighed go in `AGENTS.md`, the kanban board, or the
+  commit message — all three are read on purpose, by somebody looking for them.
 - **A decision they have to make is stated as a decision**, not buried in prose.
 - **They will ask if they want more.** Volunteering it costs them the time the
   summary was meant to save.
@@ -2861,47 +2864,50 @@ what a worker reports to the lead, or what goes into the files above: those are
 records, and a record that omits its reasoning is worth less than one that keeps
 it.
 
-## The lead keeps this file and TODO.md current
+## The lead keeps this file and the kanban board current
 
-**Only the lead writes `TODO.md` and `AGENTS.md`**, and the obligation that
-comes with that is upkeep rather than authorship. The user asked for it directly
-on 2026-09-06, after a day in which six branches landed and the list said
-nothing about most of them.
+**Only the lead writes `AGENTS.md` and the kanban board**, and the obligation
+that comes with that is upkeep rather than authorship. The user asked for it
+directly on 2026-09-06, after a day in which six branches landed and the list
+said nothing about most of them. TODO.md was retired on 2026-09-07
+(`542d7598`); the kanban board (`hermes kanban`, board `livemix`) is where open
+work lives now.
 
 **Write an item down when it is dispatched, not when it lands.** A worker that
-is running owns an item with its name on it. Otherwise what is in flight lives
+is running owns a card with its name on it. Otherwise what is in flight lives
 in the lead's head, and a lead's head is not readable by the user, by the next
 lead, or by the worker that has to be told what it already owns.
 
-**Prune an item the moment it is done** - not ticked and kept. What landed is
-`git log`, and a list that keeps everything stops being a list of what to do
-next. **Close the body, not just the header**: an item whose scoping prose
-survives its own checkbox reads as an open queue and gets redone by somebody.
+**Prune a card the moment it is done** - not ticked and kept. What landed is
+`git log`, and a board that keeps everything stops being a list of what to do
+next. **Close the body, not just the header**: a card whose scoping prose
+survives its own completion reads as an open queue and gets redone by somebody.
 
 **Prune against what the commits actually say, not against what you remember
 asking for.** The check that catches a stale list is `git log --oneline
-origin/main..main` read against the open items - nothing here is ever pushed, so
-that range is exactly what has landed and nobody outside this machine has seen.
-Ten commits landed on 2026-09-05 and not one of them touched `TODO.md`; the list
-still asked for work that was finished, and the next session started by
+origin/main..main` read against the open cards - nothing here is ever pushed,
+so that range is exactly what has landed and nobody outside this machine has
+seen. Ten commits landed on 2026-09-05 and not one of them touched the list;
+it still asked for work that was finished, and the next session started by
 re-deriving it.
 
 **A decision belongs here, an open question belongs there.** `AGENTS.md` holds
 what has been settled - the rules, the models, the reasons that outlive any one
-item. `TODO.md` holds what is still to do, what is still a question, and what is
-the user's to answer. When a worker reports something worth keeping, decide
-which of the two it is rather than putting it in whichever file is already open.
+item. The kanban board holds what is still to do, what is still a question, and
+what is the user's to answer. When a worker reports something worth keeping,
+decide which of the two it is rather than putting it in whichever is already
+open.
 
-**A worker never writes either file.** It reports the prose and the lead writes
-it in. That is what keeps two sessions from fighting over the same paragraph,
-and it is why a worker's report should say what belongs in them rather than
+**A worker never writes either.** It reports the prose and the lead writes it
+in. That is what keeps two sessions from fighting over the same paragraph, and
+it is why a worker's report should say what belongs in them rather than
 assuming the lead will infer it.
 
-Write TODO items in plain language: the remaining action, its scope, and any
+Write cards in plain language: the remaining action, its scope, and any
 evidence needed to act safely. Do not retain closed investigations, old worker
 status, test totals, or repeated warnings as backlog. Keep unresolved choices
 separate from implementation tasks. Useful settled reasons belong here, not in
-a permanent “not a work item” section of TODO.md.
+a permanent "not a work item" section of the board.
 
 Two settled review boundaries remain relevant after pruning the old reports.
 The plugin rail takes spare strip height; the fader already has a preferred
@@ -3855,9 +3861,10 @@ media-class policy rather than the architecture.
 
 A live mixing desk: a PipeWire client that draws itself in a browser.
 
-**This file is where a decision is written down**; `TODO.md` is what is still to
-be done, still a question, or still the user's to settle. Read this one for why
-something is the way it is, and that one for what to pick up.
+**This file is where a decision is written down**; the kanban board (`hermes
+kanban`, board `livemix`) is what is still to be done, still a question, or
+still the user's to settle. Read this one for why something is the way it is,
+and the board for what to pick up.
 
 ## Moving a worktree, and how git lies while you do
 
