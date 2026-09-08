@@ -135,6 +135,20 @@ help-body {
         margin-bottom: $padding-xl;
     }
 
+    h1 {
+        font-size: $text-xl;
+    }
+
+    h3 {
+        font-size: 1.1em;
+        margin-top: $padding-lg;
+    }
+
+    h4 {
+        font-size: $text-base;
+        font-weight: bold;
+    }
+
     ul {
         list-style: disc;
     }

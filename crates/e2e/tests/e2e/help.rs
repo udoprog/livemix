@@ -204,6 +204,30 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
     turn_to(driver, "mixer").await?;
     driver.wait_texts(TITLE, ["The mixer"]).await?;
 
+    let body = driver.find_one_by(BODY).await?;
+    let prose = body.css("font-size").await?;
+    let prose = prose.trim_end_matches("px").parse::<f64>()?;
+    let mut top_margins = Vec::new();
+
+    for (tag, scale) in [("h2", 1.25), ("h3", 1.1)] {
+        let heading = driver.find_one_by(&format!("{BODY} > {tag}")).await?;
+        let size = heading.css("font-size").await?;
+        let size = size.trim_end_matches("px").parse::<f64>()?;
+        ensure!(
+            (size / prose - scale).abs() < 0.01,
+            "help {tag} is {size}px at {prose}px prose; expected {scale}em"
+        );
+        let margin = heading.css("margin-top").await?;
+        top_margins.push(margin.trim_end_matches("px").parse::<f64>()?);
+    }
+
+    ensure!(
+        top_margins[1] < top_margins[0],
+        "help h3 needs less top spacing than h2: h2={}px, h3={}px",
+        top_margins[0],
+        top_margins[1]
+    );
+
     driver.snapshot("help-manual").await?;
 
     driver
