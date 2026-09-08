@@ -630,8 +630,9 @@ fn route_buses(route: api::RouteAddress) -> Vec<BusId> {
 /// channel is *configured* to carry, exactly as `strip::Look` answers it: a MIDI
 /// band where MIDI is enabled, an audio band where there is an audio layout, and
 /// no setting for either. So a band on a surface neither appears nor vanishes as
-/// routing changes. A DCA holds no configuration of its own and is answered by
-/// `dca_carries`, which sums what its targets are set up to carry.
+/// routing changes. A DCA's width, arrangement and desktop configuration do not
+/// describe a signal. Its meter bands come from `dca_carries`, which sums what
+/// its targets are set up to carry.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Reading {
     pub(crate) position: i32,
