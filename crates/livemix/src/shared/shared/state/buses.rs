@@ -310,9 +310,9 @@ impl<'a> SharedState<'a> {
     /// Write down what the mixer says reaches these buses, and tell every
     /// surface whose answer moved.
     ///
-    /// **The audio backend is not told**, because it is the one that said so:
-    /// a `BusUpdated` sent back to it would reconcile a pass that could only
-    /// arrive at the same answer.
+    /// A lane tapping a changed bus needs another reconciliation: capture
+    /// provisioning ran before this publication and read the previous Carries.
+    /// Keep the event transient so this does not rewrite bus configuration.
     pub(crate) fn set_bus_carries(&self, changed: &[(BusId, Carries)]) {
         let mut moved = Vec::new();
 
@@ -334,7 +334,14 @@ impl<'a> SharedState<'a> {
         }
 
         for bus_id in moved {
-            self.notify_observers(ClientEvent::BusCarriesChanged(bus_id));
+            let captures = self.inner.tracks.lock().values().any(|track| {
+                track.target == Some(api::TrackTarget::Bus { id: bus_id })
+            });
+            if captures {
+                self.notify(ClientEvent::BusCarriesChanged(bus_id));
+            } else {
+                self.notify_observers(ClientEvent::BusCarriesChanged(bus_id));
+            }
         }
     }
 

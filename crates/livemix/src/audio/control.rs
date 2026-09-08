@@ -53,6 +53,8 @@ impl Reconcile {
         event: ClientEvent,
     ) -> Option<ClientEvent> {
         match event {
+            // Only wake capture provisioning in finish; the bus is attached.
+            ClientEvent::BusCarriesChanged(_) => {}
             ClientEvent::BusPlayerChanged(bus_id) => {
                 let shared = client.shared();
                 let buses = shared.shared_buses();
@@ -1065,8 +1067,8 @@ pub(crate) struct TrackScratch {
 ///
 /// So the offer is intersected with what the desk says the target **carries**,
 /// which `refresh_feeds` has already worked out. `refresh_tracks` runs on every
-/// reconcile, so a bus that starts carrying the other kind provisions the lane
-/// for it on the next pass rather than needing anything to notice.
+/// reconcile. Publishing changed bus Carries wakes another pass when a lane
+/// taps that bus, so a late source provisions capture without another edit.
 fn captured(wants: api::TrackCapture, offers: (bool, bool), carries: api::Carries) -> (bool, bool) {
     let (audio, notes) = offers;
     wants.on(audio && carries.audio, notes && carries.events)

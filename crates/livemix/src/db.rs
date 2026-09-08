@@ -3497,6 +3497,12 @@ mod tests {
         let state = client.shared();
         let port = state.add_port(Direction::Input, Kind::Stereo, true);
         let bus = *state.buses().lock().keys().next().unwrap();
+        state
+            .add_track(
+                Some(api::TrackTarget::Bus { id: bus }),
+                api::Insertion::PostFader,
+            )
+            .expect("lane on the existing bus");
         assert!(db.drain(&client));
         db.flush(&client).await?;
         let observer = shared.notify_client();

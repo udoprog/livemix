@@ -614,10 +614,8 @@ mod tests {
         assert!(bus < plugins);
     }
 
-    /// **What a bus carries is the backend's own finding, so the backend is
-    /// not told it.** The surface has to hear it — it is what decides which of
-    /// a strip's controls can mean anything — but handing it back to the mixer
-    /// would buy a reconcile pass that could only arrive at the same answer.
+    /// Without a recording lane, Carries only changes the surface's controls
+    /// and does not require another backend reconciliation.
     #[test]
     fn what_a_bus_carries_reaches_the_surface_and_not_the_backend() {
         let config = Config::new();
@@ -662,6 +660,56 @@ mod tests {
             std::iter::from_fn(|| surface.next()).next().is_none(),
             "an answer that did not move was reported anyway"
         );
+    }
+
+    #[test]
+    fn a_bus_carries_change_reconciles_its_recording_lane() {
+        let config = Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config).unwrap();
+        shared
+            .shared()
+            .add_track(
+                Some(api::TrackTarget::Bus { id: bus_id }),
+                Insertion::PostFader,
+            )
+            .unwrap();
+        let surface = shared.notify_client();
+        let wake = Arc::new(crate::Wake::new().unwrap());
+        let backend = shared.wake_client(wake.clone());
+
+        for carries in [
+            api::Carries {
+                audio: false,
+                events: false,
+            },
+            api::Carries {
+                audio: true,
+                events: false,
+            },
+            api::Carries {
+                audio: true,
+                events: true,
+            },
+            api::Carries {
+                audio: false,
+                events: true,
+            },
+        ] {
+            backend.shared().set_bus_carries(&[(bus_id, carries)]);
+            assert!(wake.take().unwrap(), "capture provisioning must be woken");
+            for client in [&backend, &surface] {
+                let (origin, event) = client.next().expect("Carries notification");
+                assert_eq!(origin, ChannelId::NONE);
+                assert!(matches!(event, ClientEvent::BusCarriesChanged(id) if id == bus_id));
+                assert!(client.next().is_none(), "no configuration event is needed");
+            }
+
+            backend.shared().set_bus_carries(&[(bus_id, carries)]);
+            assert!(!wake.take().unwrap(), "unchanged Carries must settle");
+            assert!(backend.next().is_none());
+            assert!(surface.next().is_none());
+        }
     }
 
     #[test]

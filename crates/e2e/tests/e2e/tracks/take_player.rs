@@ -126,18 +126,8 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
                 .is_none()
         );
         if live {
-            // Capture provisioning uses the bus's published Carries. Wait for
-            // the source to be audible before creating its recording lane.
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                loop {
-                    let packet = samples.recv().await.context("sample stream closed")?
-                        .map_err(|e| anyhow::anyhow!("{e}"))?;
-                    let frame = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?;
-                    if frame.samples.iter().any(|(target, meter)|
-                        *target == api::SampleTarget::Bus { id: bus_id } && meter.peak() > 0.1) { break; }
-                }
-                Ok::<_, anyhow::Error>(())
-            }).await.context("waiting for the source bus to carry audio")??;
+            // Create the lane before waiting for source audio. Late Carries
+            // must provision capture without another mixer edit.
             // Record the completed source player's actual bus output, then
             // monitor that growing file on a separate, otherwise silent bus.
             handle.request().body(api::SetTrackArmRequest {
@@ -159,12 +149,29 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
             let mut take = None;
             let mut observed = None;
             let mut observed_track = None;
+            let mut source_carries = Vec::new();
+            let mut source_peak = 0.0f32;
             tokio::time::timeout(std::time::Duration::from_secs(8), async {
-                while monitor.is_none() || take.is_none() {
-                    let packet = states.recv().await.context("state stream closed")?
+                while monitor.is_none() || take.is_none() || source_peak <= 0.1 {
+                    let packet = tokio::select! {
+                        packet = samples.recv() => {
+                            let packet = packet.context("sample stream closed")?
+                                .map_err(|e| anyhow::anyhow!("{e}"))?;
+                            let frame = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?;
+                            for (target, meter) in frame.samples {
+                                if target == (api::SampleTarget::Bus { id: bus_id }) {
+                                    source_peak = source_peak.max(meter.peak());
+                                }
+                            }
+                            continue;
+                        }
+                        packet = states.recv() => packet,
+                    };
+                    let packet = packet.context("state stream closed")?
                         .map_err(|e| anyhow::anyhow!("{e}"))?;
                     match packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))? {
                         api::StateEvent::BusUpdated(event) if event.bus_id != bus_id => monitor = Some(event.bus_id),
+                        api::StateEvent::BusUpdated(event) => source_carries.push(event.carries),
                         api::StateEvent::RecordingUpdated(event) => {
                             observed = Some((event.file.clone(), event.frames));
                             if Some(&event.file) != file.as_ref() && event.frames >= 48_000 { take = Some(event); }
@@ -174,7 +181,7 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
                     }
                 }
                 Ok::<_, anyhow::Error>(())
-            }).await.with_context(|| format!("waiting for a growing WAV and monitor bus: monitor={monitor:?}, recording={observed:?}, track={observed_track:?}"))??;
+            }).await.with_context(|| format!("waiting for a growing WAV and monitor bus: monitor={monitor:?}, recording={observed:?}, track={observed_track:?}, source_carries={source_carries:?}, source_peak={source_peak}"))??;
             let monitor = monitor.context("monitor bus")?;
             let take = take.context("growing take")?;
             let packet = handle.request().body(api::LoadTakePlayerRequest { bus_id: monitor, path: take.file })
