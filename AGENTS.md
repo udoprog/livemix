@@ -2669,8 +2669,8 @@ For reference only — **the user runs these**:
       cargo test --workspace -j 4 --no-fail-fast && cargo test -p e2e --lib
 
   `cargo test --workspace` already runs e2e's *integration* target — measured,
-  the same 273 tests — so a separate `cargo test -p e2e` after it is a hundred
-  seconds and a browser for nothing. Only `--lib` adds coverage.
+  the same tests and all of them — so a separate `cargo test -p e2e` after it is
+  a hundred seconds and a browser for nothing. Only `--lib` adds coverage.
 
   **Bound every test command with `timeout`, and keep the `-j 4`.** Dropping
   the throttle and running a bare `cargo test --workspace` hung for fourteen
@@ -3415,10 +3415,21 @@ there is still room to run afterwards; inside a 600s bound there usually is
 not.
 
 **Every run writes down what passed and what did not, and `--last-session`
-re-runs only what is left.** This is the way to run the suite once a change is
-in: the whole thing is 445 tests and about ten minutes, which does not fit the
-600s a test command is usually given, and a fix usually wants the six tests it
-broke rather than all of them.
+re-runs only what is left.** This is the way to run it once a change is in:
+the suite is 449 tests and about ten minutes, which does not fit the 600s a
+test command is usually given, and a fix usually wants the six tests it broke
+rather than all of them.
+
+**One sentence carries that figure, and a test keeps it honest.**
+`cargo test -p e2e --lib` counts the names in `tests/e2e/main.rs`'s `harness!`
+block and fails when the figure above has drifted a tenth from them; the module
+is `documented_size` in `crates/e2e/src/lib_tests.rs`. It rotted before — this
+file said 273 tests and four minutes where the suite had reached 445 and 572s,
+and the `--lock-wait` arithmetic above was argued from the stale pair. A tenth
+rather than an exact match because a suite that grows by a test at a time would
+otherwise put every branch through this one line for nothing anybody reads
+differently. **The duration is nobody's to check**, so when the count fires,
+re-measure both and say what the machine was.
 
 ```text
 cargo test -p e2e                          # everything, and write a session

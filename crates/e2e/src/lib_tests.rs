@@ -278,3 +278,116 @@ mod lifecycle {
         gone(pid).await;
     }
 }
+
+mod documented_size {
+    use std::fs;
+
+    use crate::dist::workspace_root;
+
+    /// What sits either side of the figure in the sentence that carries it.
+    const BEFORE: &str = "the suite is ";
+    const AFTER: &str = " tests";
+
+    /// How far the manual's figure may sit from the real one before it is
+    /// stale. Not an exact match: a suite that grows by a test at a time would
+    /// otherwise put every branch through the same line of `AGENTS.md`.
+    const TOLERANCE: f64 = 0.1;
+
+    #[test]
+    fn the_manuals_figure_still_matches_the_suite() {
+        let root = workspace_root().expect("locating the workspace root");
+
+        let agents = fs::read_to_string(root.join("AGENTS.md")).expect("reading AGENTS.md");
+
+        let main = fs::read_to_string(root.join("crates/e2e/tests/e2e/main.rs"))
+            .expect("reading crates/e2e/tests/e2e/main.rs");
+
+        let found = documented(&agents);
+
+        assert_eq!(
+            found.len(),
+            1,
+            "AGENTS.md says \"{BEFORE}<n>{AFTER}\" {} times and should say it once — \
+             one sentence carries the figure so there is only one thing to keep true",
+            found.len()
+        );
+
+        let said = found[0];
+        let real = registered(&main);
+        let drift = (said as f64 - real as f64).abs() / real as f64;
+
+        assert!(
+            drift <= TOLERANCE,
+            "AGENTS.md says the suite is {said} tests where the harness! block names {real} — \
+             re-measure, and update the duration beside the figure too, which nothing here reads"
+        );
+    }
+
+    /// Every figure `AGENTS.md` states as the suite's size, so a second one can
+    /// be told apart from none at all.
+    fn documented(agents: &str) -> Vec<usize> {
+        let mut found = Vec::new();
+
+        for (at, _) in agents.match_indices(BEFORE) {
+            let rest = &agents[at + BEFORE.len()..];
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            let (digits, tail) = rest.split_at(end);
+
+            if !tail.starts_with(AFTER) {
+                continue;
+            }
+
+            if let Ok(count) = digits.parse() {
+                found.push(count);
+            }
+        }
+
+        found
+    }
+
+    /// The tests named in the `harness!` block, which `tests/e2e/main.rs` calls
+    /// the one list saying what is in the suite. Its module names sit a brace
+    /// shallower than its test names, and a setup list is in parentheses.
+    fn registered(main: &str) -> usize {
+        let block = main
+            .split_once("e2e::harness!")
+            .expect("tests/e2e/main.rs no longer declares the suite with e2e::harness!")
+            .1;
+
+        let mut count = 0;
+        let mut depth = 0usize;
+        let mut parens = 0usize;
+        let mut pending = false;
+
+        for c in block.chars() {
+            match c {
+                '(' => parens += 1,
+                ')' => parens = parens.saturating_sub(1),
+                _ if parens > 0 => {}
+                '{' => {
+                    depth += 1;
+                    pending = false;
+                }
+                '}' => {
+                    count += usize::from(depth == 2 && pending);
+                    depth -= 1;
+                    pending = false;
+
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                ',' => {
+                    count += usize::from(depth == 2 && pending);
+                    pending = false;
+                }
+                c if c.is_whitespace() => {}
+                _ => pending = depth == 2,
+            }
+        }
+
+        count
+    }
+}
