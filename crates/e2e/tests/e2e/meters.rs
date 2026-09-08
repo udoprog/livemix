@@ -303,10 +303,10 @@ const MIDI_AMOUNT: &str = "strip[data-target-type='port'] [data-test='midi-amoun
 /// The column is what the rows under it stand on, so a strip without one drew
 /// its meter and everything after it out of line with its neighbours.
 ///
-/// A meter cannot be driven from a browser - it is written by the audio thread
-/// and `crates/e2e` builds the desk with none - so what is checked here is the
-/// shape: the column is there, it holds both rows, and it stands as tall as the
-/// gain and the peak it takes the place of.
+/// A meter is written by the audio thread, which this test's default fixture
+/// does not run - so what is checked here is the shape: the column is there,
+/// it holds both rows, and it stands as tall as the gain and the peak it takes
+/// the place of.
 #[tracing::instrument(skip_all)]
 pub async fn a_channel_of_notes_reads_what_was_played_where_a_fader_reads_its_level(
     driver: &mut TestDriver,

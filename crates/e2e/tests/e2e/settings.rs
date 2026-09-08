@@ -77,8 +77,7 @@ const MIX_EDIT: &str = "[data-test='mix-edit']";
 const ADD_INPUT: &str = "[data-test='add-input']";
 const PORT_STRIP: &str = "strip[data-target-type='port']";
 
-/// The note about there being no monitor, which `e2e::run` produces by
-/// construction: livemix is started `without_audio`, so no output port is one.
+/// The note shown while this fixture has no output port marked Monitor.
 const NO_MONITORS: &str = "[data-test='solo-no-monitors']";
 const NO_MONITORS_MARK: &str = "[data-test='solo-no-monitors'] .form-help";
 

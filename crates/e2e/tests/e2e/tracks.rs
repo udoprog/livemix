@@ -438,10 +438,11 @@ async fn set_kind(driver: &TestDriver, choice: &str, shown: &str) -> Result<()> 
 
 /// **A lane's tap points grey on how its channel is set up, not on what is
 /// reaching it.** One rule everywhere: the same reading the strip beside them
-/// is drawn from. Nothing ever plays into a channel here - no audio thread runs
-/// - so a channel set up for audio has to keep its points usable anyway, and
-/// one set up to carry nothing has to grey them the moment it is set that way,
-/// with no restart to re-publish what is arriving.
+/// is drawn from. Nothing ever plays into a channel here - this test takes the
+/// default fixture, which runs no audio thread - so a channel set up for audio
+/// has to keep its points usable anyway, and one set up to carry nothing has to
+/// grey them the moment it is set that way, with no restart to re-publish what
+/// is arriving.
 #[tracing::instrument(skip_all)]
 pub async fn a_lanes_tap_points_grey_on_how_its_channel_is_set_up(
     driver: &mut TestDriver,
@@ -2316,9 +2317,10 @@ const REDO: &str = "[data-test='redo']";
 /// How many notes the seeded take carries.
 const SEEDED_NOTES: usize = 5;
 
-/// Make a lane and bring a MIDI take of [`SEEDED_NOTES`] notes onto it. The
-/// suite runs without audio and so records nothing; importing is the one way a
-/// browser test can put notes in front of a roll.
+/// Make a lane and bring a MIDI take of [`SEEDED_NOTES`] notes onto it. A test
+/// on the default fixture records nothing, so importing is how it puts notes in
+/// front of a roll; one registered `(internal_audio)` can play them in instead,
+/// as `a_key_on_the_editors_keyboard_records_a_held_note` does below.
 async fn import_midi(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
     one_lane(driver).await?;
     import_midi_onto_lane(driver, session).await

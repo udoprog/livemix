@@ -16,8 +16,8 @@ pub fn application(listener: TcpListener, db: Db) -> Application {
 }
 
 /// The same, with the take storage written to before the desk reads it. A test
-/// that needs a set-aside take has no other way to make one: retiring is a
-/// consequence of recording, and a test does not record.
+/// on the default fixture that needs a set-aside take seeds it here: retiring
+/// is a consequence of recording, and that fixture does not record.
 pub fn seeded(
     listener: TcpListener,
     db: Db,
@@ -36,9 +36,10 @@ pub fn retired_path(name: &str) -> std::path::PathBuf {
     std::path::Path::new(TRACKS).join("removed").join(name)
 }
 
-/// **A MIDI take as a file, for a test that needs one to import.** The browser
-/// suite runs without audio and so records nothing, and this is the one way it
-/// can put notes in front of a piano roll.
+/// **A MIDI take as a file, for a test that needs one to import.** A browser
+/// test on the default fixture records nothing, so this is how it puts notes
+/// in front of a piano roll; one registered `(internal_audio)` records them
+/// itself.
 ///
 /// It goes through the writer the desk itself uses rather than laying the bytes
 /// out again, so a test cannot go on passing against a format that has moved.

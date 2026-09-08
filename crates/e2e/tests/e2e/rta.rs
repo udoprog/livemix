@@ -62,9 +62,10 @@ const RTA_SOURCE: &str = "[data-window='rta'] [data-test='rta-source']";
 const RTA_SOURCE_NAME: &str = "[data-window='rta'] .rta-source-name";
 const RTA_SOURCE_REMOVE: &str = "[data-window='rta'] [data-test='rta-source-remove']";
 
-/// The plot's box standing empty, which is what the panel looks like for the
-/// whole of this suite: nothing here has a soundcard, so no spectrum ever
-/// arrives.
+/// The plot's box standing empty, which is what the panel looks like on the
+/// default fixture: no audio processing runs, so no spectrum arrives. A
+/// test registered `(internal_audio)` runs processing without a soundcard -
+/// see `the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk`.
 const RTA_WAITING: &str = "[data-window='rta'] .rta-empty";
 
 /// **What is being analyzed is listed whether or not anything is arriving.**
@@ -160,11 +161,11 @@ pub async fn a_source_is_filtered_out_of_the_plot_without_being_turned_off(
 }
 
 /// Which readings the panel is drawing. In the toolbar, which stands whether or
-/// not anything is arriving — so these are the half of the spectrogram a suite
-/// with no soundcard can reach. What it *draws*, and the seam that divides the
-/// two readings when both are up, are inside a plot that is waiting for audio
-/// for the whole of this suite; those are checked where they can be, in
-/// `rta.rs`'s own unit tests.
+/// not anything is arriving - so these are the half of the spectrogram a test
+/// on the default fixture can reach, with no audio processing to fill its plot.
+/// What it *draws*, and the seam that divides the two readings when both are
+/// up, are inside a plot that stands empty unless the test asks for
+/// `(internal_audio)`; those are checked in `rta.rs`'s own unit tests.
 const RTA_VIEW_BARS: &str = "[data-window='rta'] [data-test='rta-view-bars']";
 const RTA_VIEW_SPECTROGRAM: &str = "[data-window='rta'] [data-test='rta-view-spectrogram']";
 
