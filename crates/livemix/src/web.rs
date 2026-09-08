@@ -31,7 +31,6 @@ async fn load_take_player(
     let files = shared.track_files();
     let path = files.directory.join(&request.path);
     // Capture authoritative writer state before opening the independent reader.
-    // Following an active take belongs to the incremental player adapter.
     let active: Vec<_> = shared
         .tracks()
         .lock()
@@ -45,10 +44,20 @@ async fn load_take_player(
         active
             .iter()
             .filter_map(|id| recordings.get(id))
-            .any(|recording| files.directory.join(&recording.file) == path)
+            .find(|recording| files.directory.join(&recording.file) == path)
+            .map(|recording| {
+                (
+                    recording.id,
+                    recording.rate,
+                    recording.channels,
+                    recording.frames,
+                )
+            })
     };
-    anyhow::ensure!(!recording, "Take is still recording");
     let player = blocking::spawn("take-player-load", move || {
+        if let Some((id, rate, channels, frames)) = recording {
+            return crate::tracks::player::Buffered::load(files, path, id, rate, channels, frames);
+        }
         crate::tracks::player::Player::load(files.storage(), &path)
     })
     .await??;
@@ -3195,9 +3204,23 @@ mod tests {
             .begin_recording(track, 0, 48_000, api::Signal::Audio, 1, 0)
             .unwrap();
         state.name_recording(recording, "one.wav".into());
-        let error = super::load_take_player(&state, &request).await.unwrap_err();
-        assert_eq!(error.to_string(), "Take is still recording");
-        assert!(state.take_player(id).player.unwrap().playing);
+        super::load_take_player(&state, &request).await.unwrap();
+        let player = state
+            .buses()
+            .lock()
+            .get(&id)
+            .unwrap()
+            .take_player
+            .clone()
+            .unwrap();
+        let mut playback = player.attach();
+        player.command(api::TakePlayerCommand::Play);
+        crate::tracks::player::poll(&shared);
+        let mut scratch = crate::mixer::Scratch::preallocated();
+        scratch.begin(1, 8);
+        playback.inject(&mut scratch, 48_000, 8);
+        assert_eq!(scratch.channels[0], [0.25; 8]);
+        assert!(player.state(48_000).playing, "A flushed header is not EOF");
     }
 
     /// **A refusal keeps its words and a fault does not.** The downcast has to

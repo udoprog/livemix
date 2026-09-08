@@ -54,6 +54,24 @@ pub struct Producer {
 }
 
 impl Producer {
+    /// Copy worker-prepared interleaved samples without changing their layout.
+    pub(crate) fn write_interleaved(&mut self, samples: &[f32]) -> bool {
+        if self.free() < samples.len() {
+            return false;
+        }
+        let head = self.inner.head.load(Ordering::Relaxed);
+        for (i, &sample) in samples.iter().enumerate() {
+            // The producer owns every slot between head and the acquired tail.
+            unsafe {
+                *self.inner.data[(head.wrapping_add(i)) & self.inner.mask].get() = sample;
+            }
+        }
+        self.inner
+            .head
+            .store(head.wrapping_add(samples.len()), Ordering::Release);
+        true
+    }
+
     /// Write one block, interleaved, or nothing at all.
     #[inline]
     pub(crate) fn free(&self) -> usize {

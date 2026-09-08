@@ -1,8 +1,5 @@
 //! A bus's independent take player. File loading happens on a blocking worker;
 //! the processing callback reads only prepared frames and atomic controls.
-//! Completed WAVs are held as interleaved f32 samples for this first source.
-//! A buffered source can replace that storage without changing bus injection
-//! or the independent play/stop/restart controls.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,13 +12,51 @@ use crate::storage::Storage;
 
 pub(crate) use super::file::incremental::ReadResult;
 
+mod buffered;
+pub(crate) use buffered::Buffered;
+
 #[cfg(test)]
 mod tests;
 
 /// Prepared audio and the factory for one backend's playback cursor.
-/// `open` runs on the control plane and must not perform file IO.
+/// `open` runs on the control plane and must not perform file IO. Its initial
+/// position avoids a seek handshake when monitoring or reconstructing a backend.
 pub(crate) trait Source: Send + Sync {
-    fn open(&self) -> Box<dyn Frames>;
+    fn open(&self, position: u64) -> Box<dyn Frames>;
+
+    /// Called only on the track IO worker, with authoritative recording IDs
+    /// copied out of the model. Completed in-memory sources need no polling.
+    fn poll(&self, _active: &std::collections::HashSet<api::RecordingId>) {}
+
+    fn frames(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// Run on the track IO worker, after capture has flushed. No model guard
+/// survives either snapshot, so a reader never holds up a writer's state update.
+pub(crate) fn poll(shared: &crate::shared::Shared) {
+    let state = shared.shared();
+    let players: Vec<_> = state
+        .buses()
+        .lock()
+        .values()
+        .filter_map(|bus| bus.take_player.clone())
+        .collect();
+    if players.is_empty() {
+        return;
+    }
+    let active = state
+        .tracks()
+        .lock()
+        .values()
+        .flat_map(|track| track.snippets.values())
+        .filter(|snippet| snippet.recording)
+        .flat_map(|snippet| snippet.parts.iter().map(|part| part.recording_id))
+        .collect();
+    for player in players {
+        player.source.poll(&active);
+    }
 }
 
 /// A realtime frame source. Never allocate, lock, wait, or read a file here.
@@ -40,7 +75,7 @@ struct Samples {
 }
 
 impl Source for Samples {
-    fn open(&self) -> Box<dyn Frames> {
+    fn open(&self, _position: u64) -> Box<dyn Frames> {
         Box::new(Self {
             data: self.data.clone(),
             channels: self.channels,
@@ -169,7 +204,7 @@ impl Player {
             path: self.path.clone(),
             rate: self.rate,
             channels: self.channels,
-            frames: self.frames,
+            frames: self.source.frames().unwrap_or(self.frames),
             position: self.position.load(Ordering::Acquire),
             playing: self.command.load(Ordering::Acquire) & 1 != 0,
             rate_mismatch: rate != 0 && rate != self.rate,
@@ -177,11 +212,12 @@ impl Player {
     }
 
     pub(crate) fn attach(self: &Arc<Self>) -> Playback {
+        let position = self.position.load(Ordering::Acquire);
         Playback {
             player: self.clone(),
-            source: self.source.open(),
+            source: self.source.open(position),
             command: self.restarted.load(Ordering::Acquire) << 32,
-            position: self.position.load(Ordering::Acquire),
+            position,
             finished: self.finished.load(Ordering::Acquire),
             block: vec![0.0; crate::MAX_BLOCK_FRAMES * usize::from(self.channels)],
         }

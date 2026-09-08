@@ -148,7 +148,7 @@ fn take_player_rate_changes_wait_without_advancing() {
 
 struct Pending(Arc<std::sync::atomic::AtomicBool>);
 impl Source for Pending {
-    fn open(&self) -> Box<dyn Frames> {
+    fn open(&self, _position: u64) -> Box<dyn Frames> {
         Box::new(Self(self.0.clone()))
     }
 }
@@ -193,7 +193,7 @@ fn take_player_source_can_wait_for_frames_without_signalling_eof() {
 
 struct RestartAtEof(Arc<std::sync::OnceLock<std::sync::Weak<Player>>>, bool);
 impl Source for RestartAtEof {
-    fn open(&self) -> Box<dyn Frames> {
+    fn open(&self, _position: u64) -> Box<dyn Frames> {
         Box::new(Self(self.0.clone(), false))
     }
 }

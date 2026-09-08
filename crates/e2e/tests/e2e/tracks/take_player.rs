@@ -36,8 +36,20 @@ pub async fn a_take_player_feeds_a_bus_without_starting_transport(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
+    exercise_player(driver, session, false).await
+}
+
+pub async fn a_live_take_player_follows_recording_and_stops_at_its_final_frame(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    exercise_player(driver, session, true).await
+}
+
+async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: bool) -> Result<()> {
     one_lane(driver).await?;
-    let wav = session.write_wav("player.wav", 48_000, 48_000 * 5)?;
+    let frames = if live { 48_000 * 30 } else { 48_000 * 5 };
+    let wav = session.write_wav("player.wav", 48_000, frames)?;
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
     driver
@@ -73,8 +85,9 @@ pub async fn a_take_player_feeds_a_bus_without_starting_transport(
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let mut bus = None;
         let mut file = None;
+        let mut imported_track = None;
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while bus.is_none() || file.is_none() {
+            while bus.is_none() || file.is_none() || (live && imported_track.is_none()) {
                 let packet = states
                     .recv()
                     .await
@@ -83,6 +96,7 @@ pub async fn a_take_player_feeds_a_bus_without_starting_transport(
                 match packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))? {
                     api::StateEvent::BusUpdated(event) => bus = Some(event.bus_id),
                     api::StateEvent::RecordingUpdated(event) => file = Some(event.file),
+                    api::StateEvent::TrackUpdated(event) => imported_track = Some(event.track_id),
                     _ => {}
                 }
             }
@@ -94,7 +108,7 @@ pub async fn a_take_player_feeds_a_bus_without_starting_transport(
             .request()
             .body(api::LoadTakePlayerRequest {
                 bus_id,
-                path: file.context("recorded file")?,
+                path: file.clone().context("recorded file")?,
             })
             .send()
             .await
@@ -104,13 +118,124 @@ pub async fn a_take_player_feeds_a_bus_without_starting_transport(
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         ensure!(loaded.error.is_none(), "load failed: {:?}", loaded.error);
         let loaded = loaded.player.context("loaded player")?;
-        ensure!(!loaded.playing && loaded.position == 0 && loaded.frames == 240_000);
+        ensure!(!loaded.playing && loaded.position == 0 && loaded.frames == frames as u64);
         ensure!(
             command(&handle, bus_id, api::TakePlayerCommand::Play)
                 .await?
                 .error
                 .is_none()
         );
+        if live {
+            // Capture provisioning uses the bus's published Carries. Wait for
+            // the source to be audible before creating its recording lane.
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let packet = samples.recv().await.context("sample stream closed")?
+                        .map_err(|e| anyhow::anyhow!("{e}"))?;
+                    let frame = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?;
+                    if frame.samples.iter().any(|(target, meter)|
+                        *target == api::SampleTarget::Bus { id: bus_id } && meter.peak() > 0.1) { break; }
+                }
+                Ok::<_, anyhow::Error>(())
+            }).await.context("waiting for the source bus to carry audio")??;
+            // Record the completed source player's actual bus output, then
+            // monitor that growing file on a separate, otherwise silent bus.
+            handle.request().body(api::SetTrackArmRequest {
+                track_id: imported_track.context("imported track")?, armed: false,
+            }).send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            handle.request().body(api::AddTrackRequest {
+                target: Some(api::TrackTarget::Bus { id: bus_id }), insertion: api::Insertion::PostFader,
+            }).send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            handle.request().body(api::SetStripRecordRequest {
+                target: api::TrackTarget::Bus { id: bus_id }, record: true,
+            }).send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            for command in [api::TransportCommand::Record, api::TransportCommand::Play] {
+                handle.request().body(api::SetTransportRequest { command }).send().await
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
+            handle.request().body(api::AddBusRequest { kind: api::Kind::Stereo, midi_enabled: false })
+                .send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            let mut monitor = None;
+            let mut take = None;
+            let mut observed = None;
+            let mut observed_track = None;
+            tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                while monitor.is_none() || take.is_none() {
+                    let packet = states.recv().await.context("state stream closed")?
+                        .map_err(|e| anyhow::anyhow!("{e}"))?;
+                    match packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))? {
+                        api::StateEvent::BusUpdated(event) if event.bus_id != bus_id => monitor = Some(event.bus_id),
+                        api::StateEvent::RecordingUpdated(event) => {
+                            observed = Some((event.file.clone(), event.frames));
+                            if Some(&event.file) != file.as_ref() && event.frames >= 48_000 { take = Some(event); }
+                        }
+                        api::StateEvent::TrackUpdated(event) => observed_track = Some(event),
+                        _ => {}
+                    }
+                }
+                Ok::<_, anyhow::Error>(())
+            }).await.with_context(|| format!("waiting for a growing WAV and monitor bus: monitor={monitor:?}, recording={observed:?}, track={observed_track:?}"))??;
+            let monitor = monitor.context("monitor bus")?;
+            let take = take.context("growing take")?;
+            let packet = handle.request().body(api::LoadTakePlayerRequest { bus_id: monitor, path: take.file })
+                .send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            let loaded = packet.decode_response().map_err(|e| anyhow::anyhow!("{e}"))?;
+            ensure!(loaded.error.is_none(), "live load failed: {:?}", loaded.error);
+            ensure!(command(&handle, monitor, api::TakePlayerCommand::Play).await?.error.is_none());
+            let mut heard = false;
+            let mut grown = false;
+            let mut capturing = false;
+            let mut head = take.frames;
+            tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                while !heard || !grown {
+                    tokio::select! {
+                        packet = samples.recv() => {
+                            let packet = packet.context("sample stream closed")?.map_err(|e| anyhow::anyhow!("{e}"))?;
+                            let frame = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?;
+                            if !capturing && !frame.transport.captures() { continue; }
+                            capturing = true;
+                            ensure!(frame.transport.captures(), "Monitoring stopped recording");
+                            heard |= frame.samples.iter().any(|(target, meter)|
+                                *target == api::SampleTarget::Bus { id: monitor } && meter.peak() > 0.1);
+                        }
+                        packet = states.recv() => {
+                            let packet = packet.context("state stream closed")?.map_err(|e| anyhow::anyhow!("{e}"))?;
+                            if let api::StateEvent::RecordingUpdated(event) = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))? {
+                                if event.recording_id == take.recording_id {
+                                    head = event.frames;
+                                    grown = head >= take.frames + 96_000;
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok::<_, anyhow::Error>(())
+            }).await.with_context(|| format!("waiting for live audio and growth: heard={heard}, grown={grown}, head={head}"))??;
+            let followed = player(&handle, monitor).await?.player.context("live player")?;
+            ensure!(followed.playing && followed.position > take.frames);
+            ensure!(head.abs_diff(followed.position) < 48_000, "Live lag exceeded one second: head={head}, player={}", followed.position);
+            handle.request().body(api::SetTransportRequest { command: api::TransportCommand::Stop })
+                .send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            let final_frames = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let packet = states.recv().await.context("state stream closed")?
+                        .map_err(|e| anyhow::anyhow!("{e}"))?;
+                    if let api::StateEvent::SnippetUpdated(event) = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))? {
+                        if !event.recording {
+                            if let Some(part) = event.parts.iter().find(|part| part.recording_id == take.recording_id) {
+                                return Ok::<_, anyhow::Error>(part.offset + part.len);
+                            }
+                        }
+                    }
+                }
+            }).await.context("waiting for the recorder to publish final length")??;
+            driver.wait_until("live player to drain its final frame", async || {
+                let state = player(&handle, monitor).await?.player.context("live player")?;
+                Ok(!state.playing && state.position == final_frames && state.frames == final_frames)
+            }).await?;
+            ensure!(driver.error_seen().await?.is_none());
+            return Ok(());
+        }
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let packet = samples

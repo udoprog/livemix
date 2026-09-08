@@ -1,0 +1,251 @@
+//! A bounded ring per backend cursor, filled only by the track IO worker.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
+
+use anyhow::{Result, ensure};
+use parking_lot::Mutex;
+
+use super::{Frames, Player, ReadResult, Source};
+use crate::tracks::file::incremental::Reader;
+use crate::tracks::{Consumer, Files, Producer, Ring};
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) struct Buffered {
+    files: Files,
+    path: PathBuf,
+    recording: api::RecordingId,
+    rate: u32,
+    channels: usize,
+    frames: AtomicU64,
+    workers: Mutex<Vec<Worker>>,
+}
+
+impl Buffered {
+    /// Called on a blocking worker, with recording metadata already copied.
+    pub(crate) fn load(
+        files: Files,
+        path: PathBuf,
+        recording: api::RecordingId,
+        rate: u32,
+        channels: u8,
+        frames: u64,
+    ) -> Result<Arc<Player>> {
+        let mut reader = Reader::open(files.storage(), &path)?;
+        reader.read_available(&mut [], true)?;
+        if let Some(spec) = reader.spec() {
+            ensure!(
+                spec.sample_rate == rate && spec.channels == u16::from(channels),
+                "Recording metadata disagrees with WAV format"
+            );
+        }
+        let source = Arc::new(Self {
+            files,
+            path: path.clone(),
+            recording,
+            rate,
+            channels: usize::from(channels),
+            frames: AtomicU64::new(frames),
+            workers: Mutex::new(Vec::new()),
+        });
+        let player = Player::new(path.display().to_string(), rate, channels, frames, source)?;
+        // Monitoring starts just behind the last published recording head.
+        // Restart remains an explicit request to hear the take from zero.
+        player.position.store(
+            frames.saturating_sub(u64::from(rate) / 4),
+            Ordering::Release,
+        );
+        Ok(player)
+    }
+}
+
+impl Source for Buffered {
+    fn open(&self, position: u64) -> Box<dyn Frames> {
+        let (producer, consumer) = Ring::with_seconds(self.rate, self.channels, 1);
+        let control = Arc::new(Control::default());
+        self.workers.lock().push(Worker {
+            control: Arc::downgrade(&control),
+            producer,
+            reader: None,
+            position,
+            generation: 0,
+            failed: false,
+            block: vec![0.0; crate::MAX_BLOCK_FRAMES * self.channels],
+        });
+        Box::new(Cursor {
+            control,
+            consumer,
+            channels: self.channels,
+            position,
+            generation: 0,
+            seeking: false,
+        })
+    }
+
+    fn frames(&self) -> Option<u64> {
+        Some(self.frames.load(Ordering::Acquire))
+    }
+
+    fn poll(&self, active: &HashSet<api::RecordingId>) {
+        let recording = active.contains(&self.recording);
+        self.workers.lock().retain_mut(|worker| {
+            let Some(control) = worker.control.upgrade() else { return false; };
+            if !worker.failed {
+                if let Err(error) = worker.fill(self, &control, recording) {
+                    tracing::warn!(path = %self.path.display(), ?error, "Could not read take player");
+                    worker.failed = true;
+                    control.failed.store(true, Ordering::Release);
+                }
+            }
+            true
+        });
+    }
+}
+
+struct Control {
+    failed: AtomicBool,
+    requested: AtomicU64,
+    generation: AtomicU64,
+    acknowledged: AtomicU64,
+    ready: AtomicU64,
+    /// u64::MAX means the authoritative recorder has not supplied EOF yet.
+    end: AtomicU64,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Self {
+            failed: AtomicBool::new(false),
+            requested: AtomicU64::new(0),
+            generation: AtomicU64::new(0),
+            acknowledged: AtomicU64::new(0),
+            ready: AtomicU64::new(0),
+            end: AtomicU64::new(u64::MAX),
+        }
+    }
+}
+
+struct Cursor {
+    control: Arc<Control>,
+    consumer: Consumer,
+    channels: usize,
+    position: u64,
+    generation: u64,
+    seeking: bool,
+}
+
+impl Frames for Cursor {
+    fn read(&mut self, position: u64, out: &mut [f32]) -> ReadResult {
+        if self.control.failed.load(Ordering::Acquire) {
+            return ReadResult {
+                frames: 0,
+                finished: true,
+            };
+        }
+        if position != self.position {
+            self.position = position;
+            self.generation = self.generation.wrapping_add(1);
+            self.control.requested.store(position, Ordering::Relaxed);
+            self.control
+                .generation
+                .store(self.generation, Ordering::Release);
+            self.seeking = true;
+        }
+        if self.seeking {
+            if self.control.acknowledged.load(Ordering::Acquire) != self.generation {
+                return ReadResult {
+                    frames: 0,
+                    finished: false,
+                };
+            }
+            // The producer has stopped. Clear old samples before allowing it
+            // to write at the requested position, including a second rapid seek.
+            self.consumer.clear();
+            self.control.ready.store(self.generation, Ordering::Release);
+            self.seeking = false;
+        }
+        let count = self.consumer.available().min(out.len()) / self.channels * self.channels;
+        self.consumer.read(&mut out[..count]);
+        self.position += (count / self.channels) as u64;
+        ReadResult {
+            frames: count / self.channels,
+            finished: self.position >= self.control.end.load(Ordering::Acquire),
+        }
+    }
+}
+
+struct Worker {
+    control: Weak<Control>,
+    producer: Producer,
+    reader: Option<Reader>,
+    position: u64,
+    generation: u64,
+    failed: bool,
+    block: Vec<f32>,
+}
+
+impl Worker {
+    fn fill(&mut self, source: &Buffered, control: &Control, recording: bool) -> Result<()> {
+        let generation = control.generation.load(Ordering::Acquire);
+        if generation != self.generation {
+            self.generation = generation;
+            self.position = control.requested.load(Ordering::Relaxed);
+            if let Some(reader) = &mut self.reader {
+                reader.seek(self.position);
+            }
+            control.end.store(u64::MAX, Ordering::Release);
+            control.acknowledged.store(generation, Ordering::Release);
+        }
+        if control.ready.load(Ordering::Acquire) != generation {
+            return Ok(());
+        }
+        if control.end.load(Ordering::Acquire) != u64::MAX {
+            return Ok(());
+        }
+        if self.reader.is_none() {
+            let mut reader = Reader::open(source.files.storage(), &source.path)?;
+            reader.seek(self.position);
+            self.reader = Some(reader);
+        }
+        let Some(reader) = &mut self.reader else {
+            return Ok(());
+        };
+        // Bound a pass even if the consumer is running as fast as the producer.
+        let mut remaining = self.producer.free() / source.channels;
+        while remaining > 0 {
+            let count = remaining.min(self.block.len() / source.channels) * source.channels;
+            let read = reader.read_available(&mut self.block[..count], recording)?;
+            if let Some(spec) = reader.spec() {
+                ensure!(
+                    spec.sample_rate == source.rate
+                        && usize::from(spec.channels) == source.channels,
+                    "Recording metadata disagrees with WAV format"
+                );
+            }
+            let count = read.frames * source.channels;
+            for sample in &mut self.block[..count] {
+                if !sample.is_finite() {
+                    *sample = 0.0;
+                }
+            }
+            ensure!(
+                self.producer.write_interleaved(&self.block[..count]),
+                "Take player buffer is full"
+            );
+            self.position += read.frames as u64;
+            source.frames.fetch_max(self.position, Ordering::Release);
+            remaining -= read.frames;
+            if read.finished {
+                control.end.store(self.position, Ordering::Release);
+            }
+            if read.frames == 0 || read.finished {
+                break;
+            }
+        }
+        Ok(())
+    }
+}

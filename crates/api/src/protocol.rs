@@ -793,7 +793,8 @@ pub struct SetTransportRequest {
     pub command: TransportCommand,
 }
 
-/// Load a completed WAV into a bus's transient player, initially stopped.
+/// Load a WAV into a bus's transient player, initially stopped. An active
+/// recording starts near its published head and follows until finalized.
 /// Relative paths resolve beneath the configured recordings directory.
 #[derive(Debug, Encode, Decode)]
 pub struct LoadTakePlayerRequest {

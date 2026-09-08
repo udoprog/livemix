@@ -198,6 +198,8 @@ impl Store {
         let files = self.shared.shared().track_files();
 
         if files.is_unset() {
+            let shared = self.shared.clone();
+            blocking::spawn("take-player-io", move || super::player::poll(&shared)).await?;
             return Ok(());
         }
 
@@ -205,6 +207,7 @@ impl Store {
 
         self.offload("track-io", move |shared, lanes, scratch| {
             capture(shared, &files, lanes, scratch)?;
+            super::player::poll(shared);
             play(shared, &files, lanes, scratch)
         })
         .await
