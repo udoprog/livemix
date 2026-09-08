@@ -4768,6 +4768,56 @@ const TRANSPORT_BAR: &str = "[data-test='tracks-transport']";
 /// tools inside it.
 const EDITOR_TOOLS: &str = "[data-test='note-editor-tools']";
 
+/// **A key keeps its name in the pane a person usually has.** The name is
+/// withheld once its row is too short to hold it without crowding the rows
+/// either side, and the room asked for has twice now been set just above what
+/// the pane actually draws - so the case most often on screen was the case that
+/// showed no name.
+///
+/// The window here is sized so the rows land between the room asked for now and
+/// the room asked for before it, which is the band the last change bought. A row
+/// outside that band means the pane's geometry has moved and this test is asking
+/// about the wrong thing, so it says which rather than failing as if the name
+/// were missing.
+#[tracing::instrument(skip_all)]
+pub async fn a_key_keeps_its_name_in_the_pane_a_person_usually_has(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(760, 688).await?;
+    open_editor(driver, session).await?;
+
+    let key = driver
+        .find_all(By::Css("[data-test='note-key']"))
+        .await?
+        .into_iter()
+        .next()
+        .context("the pane drew no keys")?;
+
+    let row = key.rect().await?.height;
+
+    ensure!(
+        (8.0..9.0).contains(&row),
+        "the pane draws its rows {row:.3}px here, outside the 8px to 9px band this \
+         test is about - the geometry moved, so re-measure before reading the rest"
+    );
+
+    let name = driver
+        .find_all(By::Css("[data-test='note-key-name']"))
+        .await?
+        .into_iter()
+        .next()
+        .context("the pane drew no key name to read")?;
+
+    ensure!(
+        name.visible().await?,
+        "a {row:.3}px row hid its key name, so the room asked for is above what \
+         the pane draws again"
+    );
+
+    Ok(())
+}
+
 /// **The pane's bar and the list's bar are one bar drawn twice.** They live in
 /// two components with nothing on screen to say they belong together, so what
 /// this guards is the thing a frame cannot see: a second set of rules that
