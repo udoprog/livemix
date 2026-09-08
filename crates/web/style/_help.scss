@@ -114,7 +114,7 @@ help-overlay {
 }
 
 help-body {
-    font-size: $font-size;
+    font-size: $text-detail;
 
     display: block;
     flex: 1 1 auto;
@@ -146,7 +146,7 @@ help-body {
     ul,
     ol {
         margin: 0;
-        padding-left: $padding-xl;
+        padding-left: 2.5em;
     }
 
     li + li {
