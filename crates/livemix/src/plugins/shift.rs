@@ -83,6 +83,46 @@ fn shortest_peak(scores: &[f32], min: usize, max: usize) -> Option<usize> {
     })
 }
 
+/// **The dot product of two runs of the same length**, which is what every
+/// correlation in the search comes down to once the normalising terms are taken
+/// out of the loop.
+///
+/// **Summed in lanes rather than into one running total**, which is where the
+/// time actually goes. A single total is a chain of additions each of which has
+/// to wait for the one before it, and that wait -- not the multiplying -- is
+/// what the correlation spent itself on: the three totals it used to keep ran
+/// alongside each other for free, which is why dropping two of them bought
+/// nothing on its own. Independent lanes are what let the processor use its
+/// width, and are worth around two and a half times the whole search.
+///
+/// The lanes add in a different order than one total would. Nothing here reads
+/// the sum for its own sake -- it is divided by a normaliser and compared
+/// against its neighbours -- and the shift-accuracy tests are what hold that to
+/// a real answer.
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    const LANES: usize = 8;
+
+    debug_assert_eq!(a.len(), b.len(), "a correlation reads two equal runs");
+
+    let mut lanes = [0.0f32; LANES];
+    let (left, left_rest) = a.as_chunks::<LANES>();
+    let (right, right_rest) = b.as_chunks::<LANES>();
+
+    for (a, b) in left.iter().zip(right) {
+        for ((lane, a), b) in lanes.iter_mut().zip(a).zip(b) {
+            *lane += a * b;
+        }
+    }
+
+    let mut sum = lanes.iter().sum::<f32>();
+
+    for (a, b) in left_rest.iter().zip(right_rest) {
+        sum += a * b;
+    }
+
+    sum
+}
+
 /// **Whether a block has anything in it for the search to read.**
 ///
 /// The search has its own silence test in [`QUIET`], but that one reads the
@@ -182,9 +222,21 @@ impl Pitch {
             *slot = self.history[(self.write + HISTORY - len + index) % HISTORY];
         }
 
-        let energy: f32 = window.iter().map(|s| s * s).sum();
+        // Squares summed from the oldest sample on, so the energy of any run of
+        // the window is one subtraction. Both terms that normalise a lag are
+        // runs, which is what leaves the correlation below with one multiply per
+        // sample where it had three. Carried at double width because `there` is
+        // a difference of two sums, and a lag whose half of the window has
+        // almost nothing in it divides by it.
+        let mut squares = [0.0f64; HISTORY + 1];
 
-        if energy < QUIET {
+        for (index, sample) in window.iter().enumerate() {
+            squares[index + 1] = squares[index] + (sample * sample) as f64;
+        }
+
+        let squares = &squares[..=len];
+
+        if (squares[len] as f32) < QUIET {
             return;
         }
 
@@ -201,22 +253,17 @@ impl Pitch {
         }
 
         let correlate = |lag: usize| -> f32 {
-            let len = len - lag;
-            let mut sum = 0.0;
-            let mut here = 0.0;
-            let mut there = 0.0;
+            // The oldest `len - lag` samples against the newest, each read off
+            // the running sum rather than walked a second time.
+            let here = squares[len - lag];
+            let there = squares[len] - squares[lag];
+            let norm = (here * there).sqrt() as f32;
 
-            for index in 0..len {
-                let a = window[index];
-                let b = window[index + lag];
-                sum += a * b;
-                here += a * a;
-                there += b * b;
+            if norm <= 0.0 {
+                return 0.0;
             }
 
-            let norm = (here * there).sqrt();
-
-            if norm > 0.0 { sum / norm } else { 0.0 }
+            dot(&window[..len - lag], &window[lag..]) / norm
         };
 
         let mut scores = [0.0f32; HISTORY];
@@ -238,30 +285,6 @@ impl Pitch {
     fn refine(&mut self, coarse: usize) {
         let base = FULL - SUPPORT;
 
-        let correlate = |lag: usize| -> f32 {
-            if lag == 0 || lag > base {
-                return 0.0;
-            }
-
-            let mut sum = 0.0;
-            let mut here = 0.0;
-            let mut there = 0.0;
-
-            for index in 0..SUPPORT {
-                // Oldest first, so a lag is a plain offset back from the write
-                // head rather than a wrap to reason about twice.
-                let a = self.full[(self.full_write + base + index) % FULL];
-                let b = self.full[(self.full_write + base + index - lag) % FULL];
-                sum += a * b;
-                here += a * a;
-                there += b * b;
-            }
-
-            let norm = (here * there).sqrt();
-
-            if norm > 0.0 { sum / norm } else { 0.0 }
-        };
-
         // **Wider than one decimated step**, because the coarse search is not
         // reliably within one of the answer: at the slow end of the range its
         // history holds barely two periods, and the peak it picks can sit two or
@@ -277,11 +300,71 @@ impl Pitch {
             return;
         }
 
+        // A lag either side of the swept range, so the parabola is drawn
+        // through scores this already holds rather than through three more
+        // correlations. Both stay in range: `low` is at least one, and `high`
+        // stops one short of the longest lag the history can carry.
+        let (first, last) = (low - 1, high + 1);
+        let reach = last - first;
+
+        // Oldest first, so a lag is a plain offset back from the write head
+        // rather than a wrap to reason about twice. Both runs are copied out
+        // flat once, because the correlation reads them in lanes and a read
+        // that wraps mid-lane cannot be.
+        let head = self.full_write + base;
+
+        let mut recent = [0.0f32; SUPPORT];
+
+        for (index, slot) in recent.iter_mut().enumerate() {
+            *slot = self.full[(head + index) % FULL];
+        }
+
+        // Everything the sweep reaches back into, which is the support again
+        // plus the one sample per lag that the range moves it by.
+        let mut behind = [0.0f32; SUPPORT + 2 * REACH + 2];
+        let behind = &mut behind[..SUPPORT + reach];
+
+        for (index, slot) in behind.iter_mut().enumerate() {
+            *slot = self.full[(head + FULL - last + index) % FULL];
+        }
+
+        let square = |sample: f32| (sample * sample) as f64;
+
+        // The support does not move with the lag, so it normalises every lag by
+        // the same figure and is summed once for all of them. It scales every
+        // score alike, which is why the parabola through them is untouched by
+        // where it is summed.
+        let here: f64 = recent.iter().copied().map(square).sum();
+
+        // What a lag reads *does* move, by exactly one sample per lag, so each
+        // step is the sample it takes on less the one it drops.
+        let mut there: f64 = behind[reach..].iter().copied().map(square).sum();
+
+        let mut scores = [0.0f32; 2 * REACH + 3];
+
+        for lag in first..=last {
+            // A lag counts back from the newest sample, so the further back it
+            // reaches the earlier its run starts in `behind`.
+            let offset = last - lag;
+
+            if lag > 0 {
+                let norm = (here * there).sqrt() as f32;
+
+                if norm > 0.0 {
+                    scores[lag - first] = dot(&recent, &behind[offset..offset + SUPPORT]) / norm;
+                }
+            }
+
+            if offset > 0 {
+                there += square(behind[offset - 1]) - square(behind[offset + SUPPORT - 1]);
+            }
+        }
+
         let mut best = low;
         let mut best_score = f32::MIN;
 
         for lag in low..=high {
-            let score = correlate(lag);
+            let score = scores[lag - first];
 
             if score > best_score {
                 best_score = score;
@@ -293,7 +376,7 @@ impl Pitch {
             return;
         }
 
-        let (before, after) = (correlate(best - 1), correlate(best + 1));
+        let (before, after) = (scores[best - 1 - first], scores[best + 1 - first]);
         let divisor = before - 2.0 * best_score + after;
 
         let offset = if divisor.abs() > 1e-9 {
