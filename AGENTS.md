@@ -1069,9 +1069,9 @@ changed before it arrives. Three checks are required:
 - `Peaks::absorb` checks both `origin` and bucket index before appending.
   A cut can renumber buckets, allowing an old response to match a free index
   for the wrong audio.
-- `waveform::drawn_buckets` includes only buckets within the take's range.
-  Extra buckets change the resolution chosen by `per_column`; clipping
-  them visually is insufficient.
+- `waveform::Grid` clips to the played range and visible recording window.
+  Its stride follows viewport span, and groups align to absolute recording
+  frames, so cache growth does not regroup closed visible samples.
 
 While a take is being written its **finest level only** lives in shared state,
 published as appends (the in-progress bucket is never published, so nothing is
