@@ -1,9 +1,15 @@
 //! **Where a controller goes, wherever it is named.**
 //!
-//! Four ways in and nothing else: this opens wherever a controller is drawn,
-//! and every row is somewhere to go, never something to change. Each row wears
-//! the icon of the window it lands in, so the menu and the window agree.
+//! This opens wherever a controller is drawn, and every row is somewhere to go,
+//! never something to change. Each row wears the icon of the window it lands in,
+//! so the menu and the window agree.
+//!
+//! The last two rows are a controller's own ports, and are the only way to what
+//! either of them has stored: a controller's ports are kept out of the mixer, so
+//! neither has a strip, and a strip's menu is where every other port's stored
+//! settings are reached from.
 
+use api::Direction;
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
@@ -18,6 +24,7 @@ pub(crate) enum Msg {
     Configure,
     Mappings,
     Traffic,
+    Raw(api::PortId),
     Close,
     SetGlobal(Global),
     SetL10n(L10n),
@@ -104,6 +111,13 @@ impl Component for ControllerMenu {
                 ctx.props().on_close.emit(());
                 false
             }
+            Msg::Raw(port) => {
+                self.open_windows
+                    .show(WindowKind::Raw(api::RawTarget::Port { id: port }));
+
+                ctx.props().on_close.emit(());
+                false
+            }
             Msg::Close => {
                 ctx.props().on_close.emit(());
                 false
@@ -130,6 +144,22 @@ impl Component for ControllerMenu {
                 </MenuItem>
             }
         };
+
+        let raw = |direction: Direction, key: &'static str| {
+            let port = controllers::side(&self.global, id, direction)?;
+            let window = WindowKind::Raw(api::RawTarget::Port { id: port });
+
+            Some(row(
+                key,
+                window.icon(),
+                key,
+                link.callback(move |_: MouseEvent| Msg::Raw(port)),
+            ))
+        };
+
+        let control = raw(Direction::Input, "controller-menu-raw-control");
+        let feedback = raw(Direction::Output, "controller-menu-raw-feedback");
+        let ports = control.is_some() || feedback.is_some();
 
         html! {
             <ContextMenu
@@ -164,6 +194,12 @@ impl Component for ControllerMenu {
                         link.callback(|_: MouseEvent| Msg::Traffic),
                     )}
                 </menu-group>
+                if ports {
+                    <menu-group>
+                        {control}
+                        {feedback}
+                    </menu-group>
+                }
             </ContextMenu>
         }
     }

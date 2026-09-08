@@ -1579,15 +1579,19 @@ controllers-none-remote = No shared controllers available.
 controllers-narrow-hint = Show this controller on its own. Press again to show all of them.
 controllers-color = Controller colour
 # The menu a controller opens wherever it is named: the controllers page, the
-# mappings window's group headings, and the traffic window's list and log. Four
-# ways in and nothing else: every row is somewhere to go, and what changes a
-# controller is changed there. Named for where each one lands, since the
-# controller is already the subject of the menu and saying so again in every
-# row says nothing.
+# mappings window's group headings, and the traffic window's list and log. Every
+# row is somewhere to go, and what changes a controller is changed there. Named
+# for where each one lands, since the controller is already the subject of the
+# menu and saying so again in every row says nothing.
 controller-menu-controllers = In Controllers
 controller-menu-config = Settings
 controller-menu-mappings = In Mappings
 controller-menu-traffic = In Traffic
+# The last two rows land on one of the controller's own ports, worded the way
+# the window they open titles itself. A controller shared by another machine has
+# no ports here and gets neither row.
+controller-menu-raw-control = Stored: control port
+controller-menu-raw-feedback = Stored: feedback port
 controller-menu-open = Open this controller's menu
 controllers-share-hint = Make this controller available to connected peers.
 controllers-mappings-hint = Show what answers to this controller, in the Mappings window.

@@ -4419,6 +4419,16 @@ and no port appeared anywhere. What replaced it:
   ordered, shared, given its protocol and its feedback switch — with the remote
   half, where a controller another machine shares is taken up, beside it. There
   is nothing to join or detach.
+- **A controller's own menu is where its ports are reached**, and the two rows
+  `ControllerMenu` ends with are the only way to what either port has stored.
+  Every other port on the desk opens its stored rows from its strip's menu;
+  `controllers::owned_ports` keeps a controller's ports out of the mixer, so
+  neither of them has a strip. `ConfigField::Controller` is a row those ports
+  really have — `controllers_config` writes it exactly where a port has
+  controllers, and `Port::set_config` takes it back — and until the menu grew
+  the rows it was stored, drawn, writable and reachable from nowhere. A
+  controller taken up over a link has no local port on either side, so it gets
+  neither row rather than a row that opens nothing.
 - **The rules window** is where a port is pointed at hardware.
   `midi_devices::AddDevice` is the machine's own list of MIDI hardware as a
   press, and what a press writes is an ordinary rule on the port, editable by

@@ -874,3 +874,75 @@ pub async fn the_width_place_and_arrangement_of_a_dca_are_stored_from_its_own_ro
 
     Ok(())
 }
+
+/// The controllers window, one controller in it, and the switch that gives a
+/// controller its feedback port. `controller-wire-out` is drawn only where that
+/// port exists, so it is what says the desk has made one.
+const CONTROLLERS_ENTRY: &str = "toolbar-controllers";
+const CONTROLLER_ROW: &str = "[data-test='controller']";
+const CONTROLLER_FEEDBACK: &str = "[data-test='controller-feedback']";
+const CONTROLLER_WIRE_OUT: &str = "[data-test='controller-wire-out']";
+
+/// The two rows of a controller's menu that open one of its ports, and the
+/// window either lands in - one raw window stands for every target, so which
+/// port it is aimed at is read off it rather than assumed.
+const MENU_RAW_CONTROL: &str = "[data-test='controller-menu-raw-control']";
+const MENU_RAW_FEEDBACK: &str = "[data-test='controller-menu-raw-feedback']";
+const RAW_PORT_WINDOW: &str = "[data-window^='raw:port:']";
+
+/// The row a port keeps its controllers in, which only a controller's port has
+/// and which is the whole reason either menu row is here.
+const CONTROLLER_KEY: &str = "controller";
+
+/// **A controller's ports are reached from the controller.** Every other port on
+/// the desk has a strip and opens its stored rows from that strip's menu; a
+/// controller's ports are kept out of the mixer, so without these two rows the
+/// `controller` row itself is stored, drawn, writable and reachable from
+/// nowhere.
+///
+/// The two rows have to land on two different ports, which is asserted from the
+/// window each opens rather than from the row pressed: a feedback row aimed at
+/// the control port would otherwise look exactly like a working one.
+#[tracing::instrument(skip_all)]
+pub async fn a_controllers_ports_are_reached_from_its_own_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    let listed = raw_row(PORT_WINDOW, CONTROLLER_KEY, "raw-value");
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(CONTROLLERS_ENTRY).await?;
+    driver.wait_count(CONTROLLER_WIRE_OUT, 0).await?;
+
+    driver.context_press_nth(CONTROLLER_ROW, 0).await?;
+    driver.wait_count(MENU_RAW_CONTROL, 1).await?;
+    driver.wait_count(MENU_RAW_FEEDBACK, 0).await?;
+    driver.snapshot("controller-menu").await?;
+    driver.find_one_by(MENU_RAW_CONTROL).await?.click().await?;
+
+    driver.wait_count(By::XPath(&listed), 1).await?;
+    let control = driver.find_one_by(RAW_PORT_WINDOW).await?;
+    let control = control.attr("data-window").await?;
+
+    driver.snapshot("controller-port-raw").await?;
+    close_raw(driver, PORT_WINDOW).await?;
+
+    driver.open_window(CONTROLLERS_ENTRY).await?;
+    driver.press_nth(CONTROLLER_FEEDBACK, 0).await?;
+    driver.wait_count(CONTROLLER_WIRE_OUT, 1).await?;
+
+    driver.context_press_nth(CONTROLLER_ROW, 0).await?;
+    driver.wait_count(MENU_RAW_FEEDBACK, 1).await?;
+    driver.find_one_by(MENU_RAW_FEEDBACK).await?.click().await?;
+
+    driver.wait_count(By::XPath(&listed), 1).await?;
+    let feedback = driver.find_one_by(RAW_PORT_WINDOW).await?;
+    let feedback = feedback.attr("data-window").await?;
+
+    ensure!(
+        control != feedback,
+        "both rows opened {control}, so one of the two ports is still unreachable"
+    );
+
+    Ok(())
+}
