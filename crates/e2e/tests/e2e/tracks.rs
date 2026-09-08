@@ -3821,6 +3821,101 @@ pub async fn a_key_on_the_editors_keyboard_records_a_held_note(
     Ok(())
 }
 
+/// **A held key is on the take while it is still held, and grows there.** The
+/// note is not something the release produces: it is on the tape from the press
+/// onward, and what the hold does is make it longer.
+///
+/// That is read while the key is down and the tape is rolling, never after a
+/// stop. A reading taken once the transport is stopped cannot tell a note that
+/// grew under the hand from one the release wrote all at once, and those are
+/// different products: the second gives a player no sight of what they are
+/// recording until it is too late to stop.
+///
+/// Two readings under one unbroken hold, so what is asserted is growth rather
+/// than presence. The key is still down when the second is taken, checked
+/// rather than assumed, because a note that stopped growing because the press
+/// was dropped would otherwise read as a note that stopped growing.
+///
+/// **And two more after the release**, with the tape still rolling, because
+/// growth that never stops is not a note either. What the release does is end
+/// it: the length settles where the key came up and stays there.
+#[tracing::instrument(skip_all)]
+pub async fn a_held_key_is_on_the_take_before_it_is_let_go(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    let seeded = capturing_midi_lane(driver, session).await?;
+
+    let key = driver.find_one_by(EDITOR_MIDDLE_C).await?;
+
+    key.drag_by(0, 0).await?;
+    driver.wait_count(EDITOR_KEY_HELD, 1).await?;
+
+    driver
+        .wait_until(
+            "the held note to be on the take while it is held",
+            async || Ok(!recorded_notes(driver, &seeded).await?.is_empty()),
+        )
+        .await?;
+
+    let first = recorded_notes(driver, &seeded).await?;
+
+    driver
+        .snapshot("tracks-note-recording-under-the-hand")
+        .await?;
+
+    // Long enough that the growth is the tape moving rather than the jitter of
+    // one round trip.
+    tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+
+    let grown = recorded_notes(driver, &seeded).await?;
+
+    ensure!(
+        driver.find_all(By::Css(EDITOR_KEY_HELD)).await?.len() == 1,
+        "the key was let go of before the second reading, so growth proves nothing"
+    );
+
+    driver.drop_held().await?;
+    driver.wait_count(EDITOR_KEY_HELD, 0).await?;
+
+    ensure!(
+        first.len() == 1 && grown.len() == 1,
+        "one held key put {first:?} on the take and then {grown:?}, which is not one note"
+    );
+
+    ensure!(
+        grown[0].0 == first[0].0,
+        "the held note moved while it was held: {first:?} became {grown:?}"
+    );
+
+    ensure!(
+        grown[0].1 > first[0].1,
+        "the held note did not grow while the key was down: {first:?} against {grown:?}"
+    );
+
+    // And the release is what ends it. The tape is still rolling here, so a note
+    // that went on growing after the key came up would be one nothing closed.
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+
+    let settled = recorded_notes(driver, &seeded).await?;
+
+    tokio::time::sleep(std::time::Duration::from_millis(1_200)).await;
+
+    let after = recorded_notes(driver, &seeded).await?;
+
+    ensure!(
+        settled == after,
+        "the note kept growing after the key was let go: {settled:?} became {after:?}"
+    );
+
+    ensure!(
+        settled.len() == 1 && settled[0].1 >= grown[0].1,
+        "the release cut the note back rather than ending it: {grown:?} became {settled:?}"
+    );
+
+    Ok(())
+}
+
 /// **Nothing is recorded unless all three are open**: the lane armed, the
 /// transport recording, and the tape rolling.
 ///

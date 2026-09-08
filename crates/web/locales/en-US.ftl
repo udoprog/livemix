@@ -554,7 +554,6 @@ tracks-note-shortened = That note was cut to fit the end of its take. Drag the t
 # Quantize. What is selected is what it aligns, so that is what the press says.
 # Where a note begins and how long it is held are two things about it, and the
 # two beside the press are which of them it moves.
-tracks-editor-quantize-label = Quantize
 tracks-editor-quantize-starts = Align where notes begin
 tracks-editor-quantize-lengths = Align how long notes are held. A note shorter than one step is held for one step.
 tracks-editor-quantize-nothing = Turn on Starts or Lengths to choose what this aligns.

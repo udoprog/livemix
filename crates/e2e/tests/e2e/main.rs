@@ -482,6 +482,7 @@ e2e::harness! {
         a_note_is_removed_from_the_editor_by_the_delete_key,
         a_lost_browser_releases_the_pitch_it_was_sounding(internal_audio),
         a_key_on_the_editors_keyboard_records_a_held_note(internal_audio),
+        a_held_key_is_on_the_take_before_it_is_let_go(internal_audio),
         a_key_records_nothing_unless_every_gate_is_open(internal_audio),
     },
     help::{

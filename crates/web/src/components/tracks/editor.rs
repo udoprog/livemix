@@ -528,9 +528,9 @@ impl Tracks {
     /// stands beside the press, and opens what sets it.
     ///
     /// A run of its own rather than the press's, because a segmented run splits
-    /// its width between the blocks that fill it and both of these carry a
-    /// word: sharing one would truncate the longer of the two labels however
-    /// much room the bar had left.
+    /// its width between the blocks that fill it and this one carries a word
+    /// where the presses beside it are glyphs: sharing a run would truncate the
+    /// reading to whatever the bar had left after them.
     fn quantize_grid_button(&self, ctx: &Context<Self>) -> Block {
         let config = self.global.tracks_config();
 
@@ -574,6 +574,10 @@ impl Tracks {
     /// Where there is no grid, and where neither of the two beside it is on, it
     /// is drawn and greyed rather than left out, and its title is what says
     /// which: a press that vanished would leave nothing to read the reason off.
+    ///
+    /// A glyph and no word, like the two presses it stands beside. The title
+    /// carries the whole of what it would have said, and says more than a label
+    /// could: which notes it will move, and the interval it will move them to.
     fn quantize_button(&self, ctx: &Context<Self>) -> Block {
         let config = self.global.tracks_config();
         let grid = config.has_grid();
@@ -596,14 +600,7 @@ impl Tracks {
         );
 
         Block::new("source", "note-editor-quantize", title)
-            .extra("lane-item")
-            .fill()
             .icon("table-cells")
-            .body(html! {
-                <span class="lane-item-label">
-                    {self.l10n.text("tracks-editor-quantize-label")}
-                </span>
-            })
             .unavailable(!grid || !what)
             .onclick(ctx.link().callback(|_: MouseEvent| Msg::Quantize))
     }
