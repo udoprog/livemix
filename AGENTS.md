@@ -832,6 +832,24 @@ history blob that will not decode (`Snippet` is musli-encoded, so its shape
 changing between builds discards the lot), are the two ways ordinary use loses
 audio — both now leave a retired take with a note rather than nothing.
 
+**One gesture is one undo step and one redo step.** Selection move, delete and
+paste each send one batch request (`MoveSnippetsRequest`,
+`RemoveSnippetsRequest`, `CopySnippetsRequest`). Quantize collects the per-part
+note edits into one `EditNotesBatchRequest`. The server records the resulting
+steps in one `Undo::Batch`, rather than remembering each take or part separately.
+A drag that also restacks includes both changes in the same batch.
+`apply_undo` builds a batched inverse for redo and omits empty inverse or retry
+batches. This groups the gesture without changing the partial file-failure rule:
+successful changes remain applied and failed parts remain retryable.
+
+**Capture every affected take before mutating its order.**
+`reorder_snippet_step` in `shared/shared/state/tracks.rs` snapshots the placement
+of every take whose `ord` will change, under the track lock, before assigning
+any new `ord`. Capturing only the selected take before restacking and its
+neighbors afterward records a mixture of old and new order values; undo can
+then restore duplicate orders and the wrong playback priority. Keep capture and
+mutation as separate passes under the same lock.
+
 **A lane's fader, mute and solo are the lane's own** (`SetTrackStateRequest`,
 all three together at knob rate; keyed `ConfigField::{Gain, Armed, Mute, Solo}`
 in `TRACK_ROW`, so no schema change). They were the *tapped strip's* until
