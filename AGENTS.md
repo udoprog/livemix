@@ -279,7 +279,11 @@ A key held down on the device belongs to the connection that struck it, and the
 desk writes the note-off into the queue when that connection goes: a browser
 closed, reloaded or dropped by the network never sends the release itself, and
 retiring the queue answers the device moving rather than the browser going. Two
-browsers playing the device release only their own keys. The same ownership
+browsers playing the device release only their own keys. A note-off the queue
+had no room for is kept as a debt on that queue and written by the next release
+or strike, ahead of it: the connection is gone and will not ask again, so a
+dropped entry is a key held down until the device or its routing next changes.
+The debt goes with the queue it was struck into. The same ownership
 answers a pitch held in the piano roll, one layer down: there what is sounding
 is known only to the audio pass, so the loss is queued for the pass rather than
 worked out on the desk side.

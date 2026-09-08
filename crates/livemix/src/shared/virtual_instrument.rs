@@ -70,7 +70,9 @@ pub(crate) struct Inject {
     /// What is down on the current queue and who is holding it; see [`Held`]
     /// and [`Inject::release`]. It follows what the queue was told rather than
     /// what was asked for: a strike or a release the queue had no room for did
-    /// not happen as far as anything reading it is concerned.
+    /// not happen as far as anything reading it is concerned. A release a lost
+    /// connection cannot ask for again leaves here for [`Inject::owed`] rather
+    /// than leaving altogether.
     ///
     /// Emptied with the queue. What was down on a queue that has been retired
     /// or remade is released by the audio pass when it lets that queue go, so
@@ -81,6 +83,13 @@ pub(crate) struct Inject {
     /// are open: every note-off takes its entry out, and a connection that goes
     /// takes all of its own.
     held: Vec<Held>,
+    /// Note-offs this queue owes: keys whose connection went while the queue
+    /// had no room for the release. Kept in the order the keys went down, and
+    /// written by [`Inject::flush`], which every later release and strike runs.
+    ///
+    /// Bounded by [`Inject::held`], which every entry here came out of, and
+    /// emptied with the queue for the reason [`Inject::held`] is.
+    owed: Vec<Held>,
 }
 
 impl Inject {
@@ -88,6 +97,7 @@ impl Inject {
         self.sender = None;
         self.receiver = None;
         self.held.clear();
+        self.owed.clear();
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -103,17 +113,48 @@ impl Inject {
     /// A queue nothing is reading is left alone rather than remade. A strike is
     /// what mints a queue, and minting one here to write a release into would
     /// let go of a key on a device that has heard nothing.
+    ///
+    /// **A note-off the queue had no room for is a debt, not a lost key.**
+    /// Nothing asks for this release a second time - the connection it belongs
+    /// to is already gone - so an entry dropped on a full queue is the stuck
+    /// note this exists to prevent. It moves to [`Inject::owed`] instead, and
+    /// the next release or strike on this queue writes it; see
+    /// [`Inject::flush`].
     pub(super) fn release(&mut self, owner: usize) {
-        if let Some(sender) = self.sender.as_mut().filter(|sender| sender.has_reader()) {
-            for held in self.held.iter().filter(|held| held.owner == owner) {
-                sender.send(&[0x80 | held.channel, held.note, 0]);
-            }
+        if self.sender.as_ref().is_some_and(Sender::has_reader) {
+            self.owed
+                .extend(self.held.iter().filter(|held| held.owner == owner).copied());
         }
 
-        // Whether or not the note-off found room, the entry goes: nothing will
-        // ask for this release again, and the queue is drained every cycle, so
-        // a handful of keys under one hand has room by construction.
         self.held.retain(|held| held.owner != owner);
+        self.flush();
+    }
+
+    /// **Write what is owed, oldest first, and answer whether nothing is
+    /// left.** A refusal stops the run rather than skipping past it, so the
+    /// keys leave in the order they went down once the queue has room again.
+    ///
+    /// Nothing is owed on a queue nobody is reading. What was down on such a
+    /// queue is released by the audio pass as it lets the queue go, so a debt
+    /// carried past that point would be a second note-off.
+    fn flush(&mut self) -> bool {
+        let Some(sender) = self.sender.as_mut().filter(|sender| sender.has_reader()) else {
+            self.owed.clear();
+            return true;
+        };
+
+        let mut written = 0;
+
+        while let Some(held) = self.owed.get(written) {
+            if !sender.send(&[0x80 | held.channel, held.note, 0]) {
+                break;
+            }
+
+            written += 1;
+        }
+
+        self.owed.drain(..written);
+        self.owed.is_empty()
     }
 }
 
@@ -338,15 +379,20 @@ impl SharedState<'_> {
                 inject.sender = Some(sender);
                 inject.receiver = Some(receiver);
                 // What was down went with the old queue, which the audio pass
-                // releases as it lets that queue go.
+                // releases as it lets that queue go, debts and all.
                 inject.held.clear();
+                inject.owed.clear();
                 true
             };
 
-            let sent = inject
-                .sender
-                .as_mut()
-                .is_some_and(|sender| sender.send(&bytes));
+            // Old releases precede new strikes. A key let go of before this one
+            // went down is one this queue still owes, and a strike admitted
+            // over it would sound under a note-off that has not gone out.
+            let sent = inject.flush()
+                && inject
+                    .sender
+                    .as_mut()
+                    .is_some_and(|sender| sender.send(&bytes));
 
             // What is held follows what the queue was actually told, in both
             // directions. A strike the queue had no room for is one nothing
@@ -1189,6 +1235,106 @@ mod tests {
             heard,
             [vec![0x80, 64, 0]],
             "the key struck into the standing queue was left sounding"
+        );
+    }
+
+    /// Every key on every channel but the first, struck in order. More than a
+    /// 1024-byte ring holds, so a hand that plays all of them fills it.
+    fn every_other_key() -> impl Iterator<Item = (u8, u8)> {
+        (1..16u8).flat_map(|channel| (0..128u8).map(move |note| (channel, note)))
+    }
+
+    /// **A release the full queue refused is written when there is room.** The
+    /// connection it belongs to is already gone and will not ask again, so an
+    /// entry dropped here is a key held down until the device or its routing
+    /// next changes - the very thing the release path exists to prevent.
+    ///
+    /// It goes out ahead of the strike that found the room, because a note
+    /// struck after the key was let go of would otherwise be stopped by a
+    /// note-off arriving behind it.
+    #[test]
+    fn a_release_the_full_queue_refused_goes_out_later() {
+        let shared = routed_desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        let hand = shared.notify_client();
+        let other = shared.notify_client();
+
+        state.virtual_note(hand.index(), 0, 60, 96);
+        state.virtual_note(hand.index(), 0, 64, 80);
+
+        for (channel, note) in every_other_key() {
+            state.virtual_note(other.index(), channel, note, 96);
+        }
+
+        let mut received = state.take_virtual_inject().expect("a queue to read");
+
+        drop(hand);
+
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(heard[..2], [vec![0x90, 60, 96], vec![0x90, 64, 80]]);
+        assert!(
+            heard.iter().all(|data| data[0] & 0xf0 == 0x90),
+            "a full queue found room for the release after all"
+        );
+
+        state.virtual_note(other.index(), 0, 72, 96);
+
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(
+            heard,
+            [vec![0x80, 60, 0], vec![0x80, 64, 0], vec![0x90, 72, 96]],
+            "the keys the full queue refused were left sounding"
+        );
+    }
+
+    /// **A release the queue never took does not follow the next queue.** The
+    /// debt belongs to the queue the strike went into: what was down there is
+    /// let go of by the audio pass as it lets that queue go, and a note-off
+    /// carried across would stop whatever had been struck on that note since.
+    #[test]
+    fn a_refused_release_does_not_outlive_its_queue() {
+        let shared = routed_desk();
+        let state = shared.shared();
+
+        state.set_virtual_instrument(true);
+
+        let hand = shared.notify_client();
+        let other = shared.notify_client();
+
+        state.virtual_note(hand.index(), 0, 60, 96);
+
+        for (channel, note) in every_other_key() {
+            state.virtual_note(other.index(), channel, note, 96);
+        }
+
+        let mut retired = state.take_virtual_inject().expect("a queue to read");
+
+        drop(hand);
+
+        state.set_virtual_instrument(false);
+        state.set_virtual_instrument(true);
+
+        state.virtual_note(other.index(), 0, 72, 96);
+
+        let mut received = state.take_virtual_inject().expect("a queue to read");
+        let mut heard = Vec::new();
+        received.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert_eq!(heard, [vec![0x90, 72, 96]]);
+
+        let mut heard = Vec::new();
+        retired.drain(&mut |data| heard.push(data.to_vec()));
+
+        assert!(
+            heard.iter().all(|data| data[0] & 0xf0 == 0x90),
+            "the retired queue was written into after the device let it go"
         );
     }
 
