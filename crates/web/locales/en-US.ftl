@@ -616,8 +616,10 @@ strip-fx = Plugin chain: { $count ->
         [one] { $count } enabled effect
        *[other] { $count } enabled effects
     }. Click to open the editor.
-strip-chain-slot-engaged = { $effect }: click to open its settings, or the power button to bypass it
-strip-chain-slot-bypassed = { $effect }: click to open its settings, or the power button to engage it
+strip-chain-slot-engaged = { $effect }: { $position }. Click to open its settings, or the power button to bypass it.
+strip-chain-slot-bypassed = { $effect }: { $position }. Click to open its settings, or the power button to engage it.
+strip-chain-before-fader = runs before the fader (striped)
+strip-chain-after-fader = runs after the fader
 strip-chain-fader = FADER
 strip-chain-fader-hint = The strip's fader
 strip-trim = Input trim, applied ahead of the meter and the fader
@@ -1261,7 +1263,7 @@ unit-units = units
 
 ## Plugin chains and the equalizer (strip.rs, plugins.rs, eq.rs)
 
-fx-add-here = Add an effect here
+fx-add-here = Add an effect here: { $position }.
 fx-add-title = Add an effect: { $side }
 fx-gone = This effect has been removed.
 fx-bypass = Bypass

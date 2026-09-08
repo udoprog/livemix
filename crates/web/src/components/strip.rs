@@ -2301,7 +2301,19 @@ impl Component for Strip {
                     } else {
                         "strip-chain-slot-bypassed"
                     },
-                    &args([("effect", plugin.title.as_str())]),
+                    &args([
+                        ("effect", plugin.title.as_str()),
+                        (
+                            "position",
+                            self.l10n
+                                .text(if plugin.post_fader {
+                                    "strip-chain-after-fader"
+                                } else {
+                                    "strip-chain-before-fader"
+                                })
+                                .as_str(),
+                        ),
+                    ]),
                 );
 
                 let side = if plugin.post_fader {
@@ -2423,7 +2435,13 @@ impl Component for Strip {
                             picking.then_some("picking"),
                         )}
                         ref={if picking { self.add_anchor.clone() } else { Default::default() }}
-                        title={adding.then(|| self.l10n.text("fx-add-here"))}
+                        title={adding.then(|| self.l10n.msg("fx-add-here", &args([
+                            ("position", self.l10n.text(if insertion.is_post_fader() {
+                                "strip-chain-after-fader"
+                            } else {
+                                "strip-chain-before-fader"
+                            }).as_str()),
+                        ])))}
                         {ondragover}
                         {ondragleave}
                         {ondrop}

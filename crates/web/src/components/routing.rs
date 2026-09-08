@@ -2712,7 +2712,19 @@ impl Routing {
             } else {
                 "strip-chain-slot-bypassed"
             },
-            &args([("effect", kind.label())]),
+            &args([
+                ("effect", kind.label()),
+                (
+                    "position",
+                    self.l10n
+                        .text(if post_fader {
+                            "strip-chain-after-fader"
+                        } else {
+                            "strip-chain-before-fader"
+                        })
+                        .as_str(),
+                ),
+            ]),
         );
 
         html! {

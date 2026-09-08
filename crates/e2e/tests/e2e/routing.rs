@@ -751,6 +751,26 @@ fn tells_the_sides_apart(where_at: &str, pre: (f64, String), post: (f64, String)
     Ok(())
 }
 
+/// Every tinted slot or gap explains its side of the fader in its tooltip.
+async fn fader_side_titles(driver: &TestDriver, pre: &str, post: &str) -> Result<()> {
+    for (selector, explanation) in [
+        (pre, "runs before the fader (striped)"),
+        (post, "runs after the fader"),
+    ] {
+        let titles = driver.find_all_attrs(selector, "title").await?;
+        ensure!(!titles.is_empty(), "no tinted elements match {selector}");
+
+        for title in titles {
+            ensure!(
+                title.contains(explanation),
+                "{selector} tooltip {title:?} does not explain {explanation:?}"
+            );
+        }
+    }
+
+    Ok(())
+}
+
 /// **Which side of the fader a thing runs on is readable without its hue**, and
 /// is one strength wherever it is drawn.
 ///
@@ -780,6 +800,39 @@ pub async fn each_side_of_the_fader_is_told_apart_without_its_hue(
 
     driver.snapshot("fader-tint-rail").await?;
     tells_the_sides_apart("strip's rail", pre, post)?;
+    fader_side_titles(driver, RAIL_PRE, RAIL_POST).await?;
+
+    // Bypassing an effect changes its action hint, but not its fader side.
+    for selector in [RAIL_PRE, RAIL_POST] {
+        driver
+            .press_nth(&format!("{selector} .chain-power"), 0)
+            .await?;
+    }
+    driver
+        .wait_count("strip [data-test='plugin-slot'].bypassed", 2)
+        .await?;
+    fader_side_titles(driver, RAIL_PRE, RAIL_POST).await?;
+    for selector in [RAIL_PRE, RAIL_POST] {
+        driver
+            .press_nth(&format!("{selector} .chain-power"), 0)
+            .await?;
+    }
+    driver
+        .wait_count("strip [data-test='plugin-slot'].bypassed", 0)
+        .await?;
+
+    let fx = "strip[data-target-type='port'] [data-test='plugins']";
+    driver.press_nth(fx, 0).await?;
+    driver
+        .wait_count(".chain.adding [data-test='plugin-drop-zone']", 4)
+        .await?;
+    fader_side_titles(
+        driver,
+        ".chain.adding chain-drop.pre-fader",
+        ".chain.adding chain-drop.post-fader",
+    )
+    .await?;
+    driver.press_nth(fx, 0).await?;
 
     driver.open_window("toolbar-routing").await?;
     driver.press_nth(SHOW_FX_FROM, 0).await?;
@@ -792,6 +845,21 @@ pub async fn each_side_of_the_fader_is_told_apart_without_its_hue(
 
     driver.snapshot("fader-tint-matrix").await?;
     tells_the_sides_apart("matrix", pre, post)?;
+    fader_side_titles(driver, SLOT_PRE, SLOT_POST).await?;
+
+    for selector in [SLOT_PRE, SLOT_POST] {
+        driver
+            .press_nth(&format!("{selector} [data-test='routing-power']"), 0)
+            .await?;
+    }
+    driver.wait_count(&format!("{SLOT}.bypassed"), 2).await?;
+    fader_side_titles(driver, SLOT_PRE, SLOT_POST).await?;
+    for selector in [SLOT_PRE, SLOT_POST] {
+        driver
+            .press_nth(&format!("{selector} [data-test='routing-power']"), 0)
+            .await?;
+    }
+    driver.wait_count(&format!("{SLOT}.bypassed"), 0).await?;
 
     let off = driver.find_all(By::Css(".link-toggle.off")).await?.len();
     let plus = driver

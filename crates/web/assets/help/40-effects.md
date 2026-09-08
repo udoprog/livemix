@@ -13,6 +13,8 @@ it, drag to reorder it, or use its power button to bypass it.
 
 The fader divides the chain into pre-fader and post-fader processing. Drag an
 effect across the fader to change which side processes it.
+Red striped slots run before the fader and green solid slots run after it;
+stripes keep this distinction from relying on colour alone.
 
 Bypassed effects keep their settings and position. Remove an effect to delete
 it from the chain.
