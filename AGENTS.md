@@ -2283,6 +2283,11 @@ a drag that goes nowhere leaves the grid step a double-click would have left.
 double-click has no release of its own left to wait for. The brush does not lay
 a run of notes, which is what it did before.
 
+Pointer cancellation and Escape abandon `note_paint` and remove its preview.
+Neither writes an edit, and a later mouse-up cannot commit the cancelled note.
+The two `abandons_a_painted_note` browser tests check the preview, stored notes
+after reload, and a subsequent normal paint and undo.
+
 A note in a shared recording is edited from the part containing its onset.
 Later parts draw a clipped continuation, not another editable note: selecting
 the tail must not delete an unseen head across a razor cut. Selection, previews,

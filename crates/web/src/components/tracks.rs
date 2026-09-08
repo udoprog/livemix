@@ -1698,7 +1698,8 @@ impl Component for Tracks {
                 true
             }
             Msg::ClearSelection => {
-                let cancelled = cancel_take(&mut self.pressed, &mut self.drag);
+                let cancelled = self.note_paint.take().is_some();
+                let cancelled = cancel_take(&mut self.pressed, &mut self.drag) || cancelled;
                 if self.selected.is_empty() {
                     return cancelled;
                 }
@@ -1707,6 +1708,10 @@ impl Component for Tracks {
                 true
             }
             Msg::PointerCancelled => {
+                if self.note_paint.take().is_some() {
+                    return true;
+                }
+
                 if cancel_take(&mut self.pressed, &mut self.drag) {
                     true
                 } else {

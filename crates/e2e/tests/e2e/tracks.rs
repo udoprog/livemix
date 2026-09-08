@@ -3586,6 +3586,96 @@ pub async fn the_brush_draws_one_note_from_the_press_to_the_release(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn pointercancel_abandons_a_painted_note(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    abandon_painted_note(driver, session, false).await
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn escape_abandons_a_painted_note(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    abandon_painted_note(driver, session, true).await
+}
+
+/// Cancellation must remove the preview before mouse-up, and leave nothing
+/// to commit when that mouse-up eventually arrives. Reload checks server state.
+async fn abandon_painted_note(
+    driver: &mut TestDriver,
+    session: &mut Session,
+    escape: bool,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+    roll_tool(driver, "paint").await?;
+    let was = editor_notes(driver).await?;
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+    let over = roll.rect().await?;
+    roll.drag_from_by(
+        -(over.width / 3.0) as i64,
+        -(over.height * 0.3) as i64,
+        (over.width / 3.0) as i64,
+        0,
+    )
+    .await?;
+    driver.wait_count(EDITOR_NOTE, was.len() + 1).await?;
+
+    if escape {
+        driver.press_key_on(".tracks-lanes", "Escape").await?;
+    } else {
+        // The editor captures its pointer on the timeline, which owns the
+        // move, release and cancellation handlers for both views.
+        driver
+            .cancel_pointer(&driver.find_one_by(".tracks-lanes").await?)
+            .await?;
+    }
+    driver
+        .wait_until(
+            "cancellation to discard the painted note preview",
+            async || Ok(editor_notes(driver).await? == was),
+        )
+        .await?;
+    driver.drop_held().await?;
+    ensure!(
+        editor_notes(driver).await? == was,
+        "mouse-up wrote a cancelled note"
+    );
+
+    driver.reload().await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR_ROLL, 1).await?;
+    driver.wait_count(EDITOR_NOTE, was.len()).await?;
+    ensure!(
+        editor_notes(driver).await? == was,
+        "cancellation changed stored notes"
+    );
+
+    // A fresh gesture must still commit normally after the cancelled one.
+    roll_tool(driver, "paint").await?;
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+    let over = roll.rect().await?;
+    roll.drag_from_by(
+        -(over.width / 3.0) as i64,
+        -(over.height * 0.3) as i64,
+        (over.width / 3.0) as i64,
+        0,
+    )
+    .await?;
+    driver.drop_held().await?;
+    driver.wait_count(EDITOR_NOTE, was.len() + 1).await?;
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver
+        .wait_until("undo to remove the next committed note", async || {
+            Ok(editor_notes(driver).await? == was)
+        })
+        .await?;
+    Ok(())
+}
+
 /// **How far a drag carries the pointer beyond what it was asked for.** Every
 /// drag the harness makes nudges the pointer first, so that the page sees a
 /// move at all before the one that matters.
