@@ -3497,6 +3497,21 @@ failures and anything the run never reached. That distinction is the point:
   runs of the module at `--timeout 120` under load of 18 to 43 dropped nothing
   at all. So read a 30s drop as slow first, and read the wait it names for where
   the time went. It has since been split in two, 14.3s and 14.8s.
+- **Waiting for a MIDI meter to read zero costs 4.9 seconds, and that is most of
+  what those two tests are.** The meter is a peak meter with a 300ms release
+  (`RELEASE_NANOS`) and its travel is a dB scale floored at silence
+  (`SILENCE`, 6.31e-8, which is `dsp::SILENCE_DB`), so `data-level` reaches 0
+  only once the level has fallen the whole way to the floor rather than merely
+  out of sight. From velocity 100 that is `0.3 * ln((100/128) / 6.31e-8)` =
+  **4.90s**, and it was measured at 4.51s, 5.00s, 4.51s and 5.02s. Timing every
+  step of `keyboard::reading` on 2026-09-08: the two text readings answer in
+  0.01s each and the meter answers in 4.5 to 5.0s, twice per test, which is 9.5s
+  of a 14s test. Nothing else in either test costs more than a tenth of a
+  second, and `-j 1` reads the same as `-j 2`, so it is not contention.
+  **The default observation cap is 5s**, so each of those waits was passing with
+  about two percent to spare and would go red under any load that slowed it —
+  `wait_until_within` now gives that one observation 15s. If a test waits for a
+  meter to fall, give it a deadline that knows how long falling takes.
 - **Ask the session how long a test took; do not time it off the log.** That
   26.2s was first reported as 12.0s, from a script bracketing the log's last
   `Listening on` against its `Shutting down`. A test that restarts its server

@@ -75,11 +75,21 @@ async fn channel_menu(driver: &TestDriver, item: &str) -> Result<()> {
 ///
 /// The readouts are the desk's own reading rather than the browser's, so this
 /// is also what a page arriving after a reload is told.
+///
+/// **Silence is a slow thing to wait for and is given its own deadline.** The
+/// MIDI meter is a peak meter with a 300ms release, and its travel is a dB
+/// scale floored at silence, so it reads zero only once the level has fallen
+/// the whole way there: from velocity 100 that is `0.3 * ln((100/128) / 6.31e-8)`,
+/// which is 4.9s. Measured at 4.5s to 5.0s, against a default observation cap of
+/// 5s -- so every one of these was passing with a couple of percent to spare and
+/// would have gone red under any load that slowed it. The two waits for it are
+/// most of what these tests cost.
 async fn reading(driver: &TestDriver, note: &str, amount: &str, playing: bool) -> Result<()> {
     driver.wait_texts(MIDI_EVENT, [note]).await?;
     driver.wait_texts(MIDI_AMOUNT, [amount]).await?;
     driver
-        .wait_until(
+        .wait_until_within(
+            SILENCE_WAIT,
             format!(
                 "the visible input MIDI meter to be {}",
                 if playing { "active" } else { "silent" }
@@ -92,6 +102,11 @@ async fn reading(driver: &TestDriver, note: &str, amount: &str, playing: bool) -
         )
         .await
 }
+
+/// How long the MIDI meter is given to fall the whole way to silence. Three
+/// times the 4.9s the fall actually takes, so that what fails here is the meter
+/// not falling rather than the machine being busy.
+const SILENCE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// **Make the channel both of these tests play through**: an ordinary input
 /// with the audio taken off it, MIDI turned on, and the instrument linked to it

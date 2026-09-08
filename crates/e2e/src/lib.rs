@@ -388,6 +388,19 @@ macro_rules! common {
             self.wait_for(self.wait_timeout, what, condition).await
         }
 
+        /// [`Self::wait_until`] where the default deadline is the wrong one,
+        /// because what is being waited for has a length of its own that is
+        /// known and is close to it. A wait that habitually lands just inside
+        /// its cap is not passing, it is winning a race.
+        pub async fn wait_until_within(
+            &self,
+            timeout: Duration,
+            what: impl std::fmt::Display,
+            condition: impl AsyncFnMut() -> Result<bool>,
+        ) -> Result<()> {
+            self.wait_for(timeout, what, condition).await
+        }
+
         /// [`Self::wait_until`] against a deadline of the caller's choosing.
         async fn wait_for(
             &self,
