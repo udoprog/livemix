@@ -3417,6 +3417,8 @@ these state indicators steady.
 `crates/e2e` drives a real Firefox through geckodriver; everything about
 running it is written down in this section.
 
+`.plugin-param` rows use `display: contents` and cannot be clicked by WebDriver; target a child element instead.
+
 ### Incremental browser-test runs
 
 **One e2e runner per project, across all its worktrees.** The runner holds
