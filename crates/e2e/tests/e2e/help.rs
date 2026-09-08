@@ -35,6 +35,44 @@ pub async fn the_introduction_is_shown_over_the_workspace(
     driver.wait_count(&format!("{BODY} h2"), 3).await?;
     driver.wait_count(&format!("{BODY} img"), 1).await?;
 
+    let base = driver.find_one_by("body").await?.css("font-size").await?;
+    let base = base.trim_end_matches("px").parse::<f64>()?;
+    let paragraph = driver.find_one_by(&format!("{BODY} > p")).await?;
+    let prose = paragraph.css("font-size").await?;
+    let prose = prose.trim_end_matches("px").parse::<f64>()?;
+    ensure!(
+        (prose / base - 0.8).abs() < 0.01,
+        "help prose is {prose}px against a {base}px base; expected the 0.8 detail scale"
+    );
+
+    let pane = driver.find_one_by(BODY).await?.rect().await?;
+    for (tag, marker) in [("ol", "decimal"), ("ul", "disc")] {
+        let list = driver.find_one_by(&format!("{BODY} > {tag}")).await?;
+        let item = driver
+            .find_one_by(&format!("{BODY} > {tag} > li:first-child"))
+            .await?;
+        let font = item.css("font-size").await?;
+        let font = font.trim_end_matches("px").parse::<f64>()?;
+        let padding = list.css("padding-left").await?;
+        let padding = padding.trim_end_matches("px").parse::<f64>()?;
+        let item = item.rect().await?;
+        ensure!(
+            padding >= 1.5 * font - 0.1,
+            "help {tag} marker gutter is {padding}px at {font}px; expected at least 1.5em"
+        );
+        ensure!(
+            item.x - padding >= pane.x - 0.1,
+            "help {tag} marker gutter starts at {}px, left of pane {}px",
+            item.x - padding,
+            pane.x
+        );
+        let style = list.css("list-style-type").await?;
+        ensure!(
+            style == marker,
+            "help {tag} marker is {style}, expected {marker}"
+        );
+    }
+
     let src = driver
         .find_one_by(&format!("{BODY} img"))
         .await?
