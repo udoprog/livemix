@@ -673,16 +673,169 @@ const SHOW_FX_TO: &str = "[data-axis='to'] [data-test='routing-fx']:not([aria-di
 /// worked on in a row never both sit in add mode at once -- which would leave
 /// nothing to say whose gap `[data-test='plugin-drop-zone']` matches first.
 async fn add_plugin(driver: &TestDriver, index: usize, kind: &str) -> Result<()> {
+    add_plugin_at(driver, index, kind, 0).await
+}
+
+/// The same, through the gap of the caller's choosing rather than the first
+/// one. The rail runs pre-fader gaps, the FADER slot, then post-fader gaps, so
+/// the gap decides which side of the fader the effect lands on.
+async fn add_plugin_at(driver: &TestDriver, index: usize, kind: &str, gap: usize) -> Result<()> {
     let fx = "strip[data-target-type='port'] [data-test='plugins']";
 
     driver.press_nth(fx, index).await?;
     driver
-        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
+        .press_nth(".chain.adding [data-test='plugin-drop-zone']", gap)
         .await?;
     driver
         .press_nth(&format!("[data-test='plugin-pick'][data-kind='{kind}']"), 0)
         .await?;
     driver.press_nth(fx, index).await?;
+
+    Ok(())
+}
+
+/// A slot on the strip's own rail, by the side of the fader it runs on.
+const RAIL_PRE: &str = "strip [data-test='plugin-slot'].pre-fader";
+const RAIL_POST: &str = "strip [data-test='plugin-slot'].post-fader";
+
+/// The same two sides where the matrix draws them, on the row axis alone so
+/// that the count does not depend on how many channels the effect opened out
+/// across the top.
+const SLOT_PRE: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
+     run-band.effect.pre-fader";
+const SLOT_POST: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
+     run-band.effect.post-fader";
+
+/// **The cue that is not a hue.** The pre-fader side is hatched and the
+/// post-fader side is flat, so the two are told apart by a reader who cannot
+/// separate red from green.
+const HATCH: &str = "repeating-linear-gradient";
+
+/// The one strength the tint is drawn at wherever it is drawn. Read back off
+/// the browser's own colour parser, so a `color-mix()` and an `rgba()` are the
+/// same measurement.
+const TINT: f64 = 0.22;
+
+/// What one of these is wearing: how strong its tint is, and whether it is
+/// hatched.
+async fn tint(driver: &TestDriver, selector: &str) -> Result<(f64, String)> {
+    let element = driver.find_one_by(selector).await?;
+
+    let alpha = driver.color_alpha(&element, "background-color").await?;
+    let image = driver.computed(&element, "", "background-image").await?;
+
+    Ok((alpha, image))
+}
+
+/// Both sides carry the same strength, and only the pre-fader side is hatched.
+fn tells_the_sides_apart(where_at: &str, pre: (f64, String), post: (f64, String)) -> Result<()> {
+    for (side, (alpha, _)) in [("pre-fader", &pre), ("post-fader", &post)] {
+        ensure!(
+            (alpha - TINT).abs() < 0.01,
+            "the {side} tint on the {where_at} is {alpha}, not the {TINT} every other one is drawn at"
+        );
+    }
+
+    ensure!(
+        pre.1.contains(HATCH),
+        "the pre-fader side of the {where_at} is painted {:?}, so its hue is the only thing telling it from post-fader",
+        pre.1
+    );
+
+    ensure!(
+        post.1 == "none",
+        "the post-fader side of the {where_at} is painted {:?}, which takes the hatch's meaning away",
+        post.1
+    );
+
+    Ok(())
+}
+
+/// **Which side of the fader a thing runs on is readable without its hue**, and
+/// is one strength wherever it is drawn.
+///
+/// The two washes had drifted apart -- the rail's slots at 8%, its gaps at 25%,
+/// and the matrix at 22% through a rule naming an element the matrix had
+/// stopped drawing, so the matrix showed no tint at all. They are one mixin
+/// now, and the pre-fader side carries a hatch on top of the tint. The
+/// matrix's own glyphs say something else entirely and must go on saying it:
+/// a link for a made route, a plus for an offered one, a minus for a crossing
+/// that cannot be made.
+#[tracing::instrument(skip_all)]
+pub async fn each_side_of_the_fader_is_told_apart_without_its_hue(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 1).await?;
+
+    add_plugin(driver, 0, "builtin:compressor").await?;
+    add_plugin_at(driver, 0, "builtin:compressor", 2).await?;
+
+    driver.wait_count(RAIL_PRE, 1).await?;
+    driver.wait_count(RAIL_POST, 1).await?;
+
+    let pre = tint(driver, RAIL_PRE).await?;
+    let post = tint(driver, RAIL_POST).await?;
+
+    driver.snapshot("fader-tint-rail").await?;
+    tells_the_sides_apart("strip's rail", pre, post)?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
+
+    driver.wait_count(SLOT_PRE, 1).await?;
+    driver.wait_count(SLOT_POST, 1).await?;
+
+    let pre = tint(driver, SLOT_PRE).await?;
+    let post = tint(driver, SLOT_POST).await?;
+
+    driver.snapshot("fader-tint-matrix").await?;
+    tells_the_sides_apart("matrix", pre, post)?;
+
+    let off = driver.find_all(By::Css(".link-toggle.off")).await?.len();
+    let plus = driver
+        .find_all(By::Css(".link-toggle.off icon[name='plus']"))
+        .await?
+        .len();
+
+    ensure!(
+        off > 0 && off == plus,
+        "{off} crossings are offered but {plus} of them draw the plus that says so"
+    );
+
+    let void = driver.find_all(By::Css(VOID_CELL)).await?.len();
+    let minus = driver
+        .find_all(By::Css(&format!("{VOID_CELL} icon[name='minus-small']")))
+        .await?
+        .len();
+
+    ensure!(
+        void == minus,
+        "{void} crossings cannot be made but {minus} of them draw the minus that says so"
+    );
+
+    for element in driver.find_all(By::Css(".link-toggle")).await? {
+        let image = driver.computed(&element, "", "background-image").await?;
+
+        ensure!(
+            image == "none",
+            "a crossing is painted {image:?}, so the hatch that means pre-fader has reached a cell that means something else"
+        );
+    }
+
+    driver.press_nth(".link-toggle.off", 0).await?;
+
+    let on = driver.find_all(By::Css(".link-toggle.on")).await?.len();
+    let link = driver
+        .find_all(By::Css(".link-toggle.on icon[name='link']"))
+        .await?
+        .len();
+
+    ensure!(
+        on > 0 && on == link,
+        "{on} crossings are made but {link} of them draw the link that says so"
+    );
 
     Ok(())
 }

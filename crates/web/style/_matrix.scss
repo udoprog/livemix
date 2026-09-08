@@ -345,32 +345,21 @@ icon.matrix-filter-effect-icon {
     align-self: stretch;
 }
 
-.matrix .matrix-cell > chain-slot {
-    &,
-    &:active {
-        cursor: pointer;
-    }
-
-    background-color: $background-color;
-
+.matrix-cell run-band.effect {
     &.pre-fader {
-        background-color: theme.wash($danger-color, 22%, $background-color);
+        @include pre-fader-tint;
+
+        &:hover {
+            @include pre-fader-tint($fader-tint-keen);
+        }
     }
 
     &.post-fader {
-        background-color: theme.wash($success-color, 22%, $background-color);
-    }
+        @include post-fader-tint;
 
-    &:hover {
-        background-color: $raised-color;
-    }
-
-    &.pre-fader:hover {
-        background-color: theme.wash($danger-color, 22%, $raised-color);
-    }
-
-    &.post-fader:hover {
-        background-color: theme.wash($success-color, 22%, $raised-color);
+        &:hover {
+            @include post-fader-tint($fader-tint-keen);
+        }
     }
 }
 

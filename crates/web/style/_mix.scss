@@ -471,11 +471,11 @@ chain-drop {
     }
 
     &.pre-fader {
-        background: theme.alpha($danger-color, 25%);
+        @include pre-fader-tint;
     }
 
     &.post-fader {
-        background: theme.alpha($success-color, 25%);
+        @include post-fader-tint;
     }
 }
 
@@ -489,11 +489,11 @@ chain-drop {
     }
 
     &.pre-fader {
-        background: theme.alpha($danger-color, 50%);
+        @include pre-fader-tint($fader-tint-keen);
     }
 
     &.post-fader {
-        background: theme.alpha($success-color, 50%);
+        @include post-fader-tint($fader-tint-keen);
     }
 }
 
@@ -543,18 +543,18 @@ chain-slot {
     }
 
     &.pre-fader {
-        background: theme.alpha($danger-color, 8%);
+        @include pre-fader-tint;
 
         &:hover {
-            background: theme.alpha($danger-color, 18%);
+            @include pre-fader-tint($fader-tint-keen);
         }
     }
 
     &.post-fader {
-        background: theme.alpha($success-color, 8%);
+        @include post-fader-tint;
 
         &:hover {
-            background: theme.alpha($success-color, 18%);
+            @include post-fader-tint($fader-tint-keen);
         }
     }
 

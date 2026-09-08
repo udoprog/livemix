@@ -245,6 +245,7 @@ e2e::harness! {
         each_side_of_the_matrix_is_filtered_on_its_own,
         a_bus_is_made_from_the_matrix,
         an_effect_is_shown_on_the_channel_it_runs_on(graph),
+        each_side_of_the_fader_is_told_apart_without_its_hue(graph),
         an_effects_channel_is_not_drawn_where_it_does_not_stand,
         an_effects_slot_carries_the_rails_own_controls(graph),
         a_routing_window_narrows_to_one_effect,
