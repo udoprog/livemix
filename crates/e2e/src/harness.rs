@@ -186,12 +186,21 @@ impl Suite {
                 session.name
             );
 
-            for (name, message) in session.failures() {
+            for (name, message, seconds) in session.failures() {
                 if !chosen.iter().any(|test| test.name == name) {
                     continue;
                 }
 
-                _ = writeln!(prose, "\n---- {name} failed there ----");
+                // How long it took is beside how it ended on purpose: a failure
+                // that took the whole cap is a different thing to read than one
+                // that took a second, and the two are only worth telling apart
+                // where both are in front of you.
+                match seconds {
+                    Some(seconds) => {
+                        _ = writeln!(prose, "\n---- {name} failed there after {seconds:.1}s ----");
+                    }
+                    None => _ = writeln!(prose, "\n---- {name} failed there ----"),
+                }
 
                 for line in message.lines() {
                     _ = writeln!(prose, "    {line}");
@@ -390,16 +399,41 @@ impl Report {
         }
     }
 
-    fn record(&mut self, name: String, result: Result<()>) {
+    /// **What one test cost, measured around the test itself.**
+    ///
+    /// `took` is `None` where nothing ran to time: a browser that would not
+    /// open is not a slow test, and recording the time spent failing to start
+    /// one as the test's own would read as the test being slow.
+    ///
+    /// **It is wall clock, and the run is one thread.** `try_run` drives
+    /// everything from a `current_thread` runtime, so at `--parallel 2` the two
+    /// tests in flight share it and each reading covers whatever its sibling was
+    /// doing at the same time. Nothing here divides that out — a reading is what
+    /// the test cost in the run that wrote it, which is the honest answer for
+    /// "was it slow or was it stuck" and the wrong one for comparing against a
+    /// run at a different `--parallel`.
+    ///
+    /// **How much the sibling costs depends on what it wants, so there is no one
+    /// factor to correct by.** A test that spends its time waiting on a browser
+    /// barely notices one beside it; a test that spends its time restarting a
+    /// server does. Measured on 2026-09-08: `help::` at `--parallel 2` reads
+    /// 1.09x its own `--parallel 1` readings while the run's wall clock falls to
+    /// 0.61x, which is the parallelism working almost for free — against about
+    /// 1.8x reported for `keyboard::`, which restarts a server mid-test. Read a
+    /// reading against others from the same run, not against a remembered
+    /// number.
+    fn record(&mut self, name: String, result: Result<()>, took: Option<Duration>) {
+        let seconds = took.map(|took| took.as_secs_f64());
+
         match result {
             Ok(()) => {
                 self.passed += 1;
-                self.session.record(&name, Outcome::Passed, None);
+                self.session.record(&name, Outcome::Passed, None, seconds);
                 println!("test {name} ... ok");
             }
             Err(error) => {
                 self.session
-                    .record(&name, Outcome::Failed, Some(format!("{error:?}")));
+                    .record(&name, Outcome::Failed, Some(format!("{error:?}")), seconds);
                 println!("test {name} ... FAILED");
                 self.failures.push((name, error));
             }
@@ -455,7 +489,7 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
                 } {
                     Some(Ok(browser)) => browser,
                     Some(Err(error)) => {
-                        report.borrow_mut().record(name, Err(error));
+                        report.borrow_mut().record(name, Err(error), None);
                         continue;
                     }
                     None => {
@@ -472,6 +506,7 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
         };
 
         let waiting = open.driver.waiting();
+        let began = Instant::now();
 
         let running = async {
             let running = crate::run_one(&mut open, start, setup, limit);
@@ -518,7 +553,9 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
             tracing::warn!(?error, "closing a browser that had run its course");
         }
 
-        report.borrow_mut().record(name, result);
+        report
+            .borrow_mut()
+            .record(name, result, Some(began.elapsed()));
     }
 
     if let Some(browser) = browser {

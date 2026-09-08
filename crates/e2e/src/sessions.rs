@@ -39,6 +39,20 @@ pub(crate) struct Ran {
     /// fail, and absent from a session written before this was recorded.
     #[musli(default, skip_encoding_if = Option::is_none)]
     pub(crate) message: Option<String>,
+    /// **How long it took, in seconds**, which is what says whether a test that
+    /// was cut off was stuck or only slow.
+    ///
+    /// **Wall clock, and the whole run is one thread.** The suite drives its
+    /// browsers from a `current_thread` runtime, so at `--parallel 2` two tests
+    /// share it and each one's reading covers whatever its sibling was doing at
+    /// the same time. A reading is therefore what that test cost *in that run*,
+    /// not what it would cost alone: read two runs against each other only when
+    /// they were run at the same `--parallel`.
+    ///
+    /// Absent for a test that never ran, and absent from a session written
+    /// before this was recorded.
+    #[musli(default, skip_encoding_if = Option::is_none)]
+    pub(crate) seconds: Option<f64>,
 }
 
 /// One run of the suite.
@@ -71,25 +85,36 @@ impl Session {
                     name,
                     outcome: Outcome::NotRun,
                     message: None,
+                    seconds: None,
                 })
                 .collect(),
         }
     }
 
-    /// Say how one test ended, and what it said if it failed.
-    pub(crate) fn record(&mut self, name: &str, outcome: Outcome, message: Option<String>) {
+    /// Say how one test ended, what it said if it failed, and how long it took.
+    ///
+    /// `seconds` is `None` where nothing ran to be timed -- a browser that
+    /// would not open is not a slow test.
+    pub(crate) fn record(
+        &mut self,
+        name: &str,
+        outcome: Outcome,
+        message: Option<String>,
+        seconds: Option<f64>,
+    ) {
         if let Some(ran) = self.tests.iter_mut().find(|ran| ran.name == name) {
             ran.outcome = outcome;
             ran.message = message;
+            ran.seconds = seconds;
         }
     }
 
     /// Every test that failed and said why, which is what a run picking the
     /// session up can show of the run that wrote it.
-    pub(crate) fn failures(&self) -> impl Iterator<Item = (&str, &str)> {
+    pub(crate) fn failures(&self) -> impl Iterator<Item = (&str, &str, Option<f64>)> {
         self.tests.iter().filter_map(|ran| {
             let message = ran.message.as_deref()?;
-            (ran.outcome == Outcome::Failed).then_some((ran.name.as_str(), message))
+            (ran.outcome == Outcome::Failed).then_some((ran.name.as_str(), message, ran.seconds))
         })
     }
 
@@ -311,13 +336,21 @@ mod tests {
     fn a_session_hands_on_what_did_not_pass() {
         let mut session = Session::new(["a", "b", "c", "d"].map(String::from));
 
-        session.record("a", Outcome::Passed, None);
-        session.record("b", Outcome::Failed, Some("b said no".to_owned()));
-        session.record("c", Outcome::Passed, None);
+        session.record("a", Outcome::Passed, None, Some(1.0));
+        session.record(
+            "b",
+            Outcome::Failed,
+            Some("b said no".to_owned()),
+            Some(2.5),
+        );
+        session.record("c", Outcome::Passed, None, Some(0.5));
 
         assert_eq!(session.unfinished(), ["b", "d"]);
         assert_eq!(session.counts(), (2, 1, 1));
-        assert_eq!(session.failures().collect::<Vec<_>>(), [("b", "b said no")]);
+        assert_eq!(
+            session.failures().collect::<Vec<_>>(),
+            [("b", "b said no", Some(2.5))]
+        );
     }
 
     /// A session survives being written down and read back, which is the only
@@ -325,7 +358,12 @@ mod tests {
     #[test]
     fn a_session_survives_the_round_trip() {
         let mut session = Session::new(["one", "two"].map(String::from));
-        session.record("one", Outcome::Failed, Some("one said no".to_owned()));
+        session.record(
+            "one",
+            Outcome::Failed,
+            Some("one said no".to_owned()),
+            Some(12.5),
+        );
         session.whole = true;
 
         let text = musli::json::to_string(&session).expect("a session encodes");
@@ -338,8 +376,13 @@ mod tests {
 
         assert_eq!(
             back.failures().collect::<Vec<_>>(),
-            [("one", "one said no")]
+            [("one", "one said no", Some(12.5))]
         );
+
+        // The test that never ran carries no reading, and says so rather than
+        // saying zero: a test that was not reached did not take no time.
+        let two = back.tests.iter().find(|ran| ran.name == "two").unwrap();
+        assert_eq!(two.seconds, None);
     }
 
     /// A session written before a failure carried its message still reads,
@@ -358,5 +401,44 @@ mod tests {
 
         assert_eq!(session.unfinished(), ["one"]);
         assert_eq!(session.failures().count(), 0);
+    }
+
+    /// **A session written before durations were recorded still reads**, and
+    /// says it has none rather than claiming the tests took no time. This is
+    /// what keeps `VERSION` where it is: the field is skipped when absent, so
+    /// the shape did not break and an older session is still worth picking up.
+    #[test]
+    fn a_session_without_durations_still_reads() {
+        let text = format!(
+            concat!(
+                r#"{{"version":{version},"name":"n","started":1,"whole":true,"#,
+                r#""tests":[{{"name":"one","outcome":"failed","message":"one said no"}},"#,
+                r#"{{"name":"two","outcome":"passed"}}]}}"#
+            ),
+            version = VERSION
+        );
+
+        let session: Session = musli::json::from_slice(text.as_bytes()).expect("a session decodes");
+
+        assert_eq!(session.unfinished(), ["one"]);
+        assert_eq!(
+            session.failures().collect::<Vec<_>>(),
+            [("one", "one said no", None)],
+            "an older session reported a duration it never carried"
+        );
+    }
+
+    /// **A test that passed carries its reading too**, not only the ones that
+    /// failed: a pass that took the whole cap is the one worth finding before
+    /// it becomes a failure.
+    #[test]
+    fn a_passing_test_is_timed_as_well() {
+        let mut session = Session::new(["one"].map(String::from));
+        session.record("one", Outcome::Passed, None, Some(3.25));
+
+        let text = musli::json::to_string(&session).expect("a session encodes");
+        let back: Session = musli::json::from_slice(text.as_bytes()).expect("and decodes");
+
+        assert_eq!(back.tests[0].seconds, Some(3.25));
     }
 }

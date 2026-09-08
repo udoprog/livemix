@@ -3421,6 +3421,20 @@ has usually scrolled away or been closed by the time the session is read. A
 session written before this reads as it always did: the field is absent for
 anything that did not fail, and absent throughout an older file.
 
+**Every test that ran keeps how long it took**, under `seconds` beside its
+outcome, and the pick-up prints it for the failures it re-runs — *failed there
+after 12.3s*. That is what tells a test that was cut off at `--timeout` from one
+that was stuck, without re-running it to find out. Absent for a test that was
+never reached, and absent throughout an older file.
+
+**It is wall clock, and the suite runs on one thread**, so at `--parallel 2`
+each reading covers whatever its sibling was doing beside it. How much that
+costs depends on what the sibling wants: measured on 2026-09-08, `help::` reads
+1.09x its own `--parallel 1` figures while the run's wall clock falls to 0.61x,
+where a module that restarts a server mid-test goes to about 1.8x. **Read
+readings against others from the same run**, never against a remembered number
+or a run at a different `--parallel`.
+
 **Beside `--list` that commentary goes to stderr instead**, so the pick-up line
 and the failure messages are still read by whoever is watching while stdout
 stays nothing but `name: test` lines. A listing is somebody's input — the point
