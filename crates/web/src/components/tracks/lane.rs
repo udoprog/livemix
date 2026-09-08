@@ -540,6 +540,7 @@ impl Tracks {
         let link = ctx.link();
         let track_id = track.id;
         let icon = |name: &'static str| html! { <icon name={name} class="lane-glyph" /> };
+        let recording = track.snippets.values().any(|snippet| snippet.recording);
 
         let at = |control| ControlAddress::Track {
             track: track_id,
@@ -713,7 +714,14 @@ impl Tracks {
                     Block::new("reorder", "lane-menu-down", self.l10n.text("tracks-move-down"))
                         .icon("chevron-down")
                         .onclick(link.callback(move |_: MouseEvent| Msg::Reorder(track_id, 1))),
-                    Block::new("remove", "lane-menu-remove", self.l10n.text("tracks-remove-track"))
+                    Block::new("remove", "lane-menu-remove", self.l10n.text(
+                        if recording {
+                            "tracks-remove-track-recording"
+                        } else {
+                            "tracks-remove-track"
+                        }
+                    ))
+                        .unavailable(recording)
                         .extra("lane-item")
                         .fill()
                         .active(self.removing == Some(track_id))

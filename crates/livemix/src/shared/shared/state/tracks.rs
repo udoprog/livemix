@@ -1100,18 +1100,29 @@ impl<'a> SharedState<'a> {
 
     /// Remove a track, and every take on it.
     pub(crate) fn remove_track(&self, track_id: TrackId) {
-        let Some(track) = self.inner.tracks.lock().remove(&track_id) else {
-            return;
+        let track = {
+            let mut tracks = self.inner.tracks.lock();
+            let Some(track) = tracks.get(&track_id) else {
+                return;
+            };
+            // Keep the lane until its writers have published their final takes.
+            if track.snippets.values().any(|snippet| snippet.recording) {
+                return;
+            }
+            let Some(track) = tracks.remove(&track_id) else {
+                return;
+            };
+            track
         };
 
         self.remember(Undo::RestoreTrack {
             track: Box::new(StoredTrack::of(&track)),
         });
 
-        self.notify(ClientEvent::TrackRemoved(track_id));
+        self.notify_created(ClientEvent::TrackRemoved(track_id));
 
         if let Some(target) = track.target {
-            self.sync_strip_record(target);
+            self.as_desk().sync_strip_record(target);
         }
     }
 
@@ -2075,9 +2086,7 @@ impl<'a> SharedState<'a> {
 
     /// Silence one take, or let it play again.
     pub(crate) fn set_snippet_mute(&self, snippet_id: SnippetId, muted: bool) {
-        let step = self.placed(snippet_id);
-
-        {
+        let step = {
             let mut tracks = self.inner.tracks.lock();
 
             let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
@@ -2091,18 +2100,26 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            if snippet.muted == muted {
+            if snippet.recording || snippet.muted == muted {
                 return;
             }
 
+            // Check capture and snapshot placement under the same lock: a writer
+            // finishing between them must not leave unfinished lengths in undo.
+            let step = Undo::PlaceSnippet {
+                track_id,
+                snippet_id,
+                at: snippet.at,
+                ord: snippet.ord,
+                parts: snippet.parts.clone(),
+                muted: snippet.muted,
+            };
             snippet.muted = muted;
-        }
+            step
+        };
 
-        if let Some(step) = step {
-            self.remember(step);
-        }
-
-        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+        self.remember(step);
+        self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
     }
 
     /// **Join two takes into one, crossfading where they overlap.**
@@ -3341,6 +3358,53 @@ mod tests {
         state.extend_take(recording_id, snippet_id, 480, false);
 
         (snippet_id, path)
+    }
+
+    #[tokio::test]
+    async fn capture_rejects_mute_and_lane_removal_until_every_writer_finishes() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let track = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let baseline = state.inner.undo.lock().steps.len();
+        let mut takes = Vec::new();
+        for signal in [api::Signal::Audio, api::Signal::Midi] {
+            let (recording, snippet) = state.begin_recording(track, 0, RATE, signal, 1, 0).unwrap();
+            state.extend_take(recording, snippet, 120, true);
+            state.set_snippet_mute(snippet, true);
+            state.remove_track(track);
+            assert!(state.tracks().lock().contains_key(&track));
+            assert!(!state.tracks().lock()[&track].snippets[&snippet].muted);
+            assert_eq!(state.inner.undo.lock().steps.len(), baseline);
+            state.extend_take(recording, snippet, 600, true);
+            takes.push((recording, snippet));
+        }
+        for (index, &(recording, snippet)) in takes.iter().enumerate() {
+            state.remove_track(track);
+            assert!(state.tracks().lock().contains_key(&track));
+            state.finish_recording(recording, snippet, 960);
+            assert_eq!(state.inner.undo.lock().steps.len(), baseline + index + 1);
+        }
+        for &(_, snippet) in &takes {
+            state.set_snippet_mute(snippet, true);
+            assert!(state.tracks().lock()[&track].snippets[&snippet].muted);
+            assert!(state.undo().await);
+            let tracks = state.tracks().lock();
+            let take = &tracks[&track].snippets[&snippet];
+            assert!(!take.muted);
+            assert!(!take.recording);
+            assert_eq!(take.len(), 960);
+        }
+        state.remove_track(track);
+        assert!(!state.tracks().lock().contains_key(&track));
+        assert!(state.undo().await);
+        for &(_, snippet) in &takes {
+            let tracks = state.tracks().lock();
+            let take = &tracks[&track].snippets[&snippet];
+            assert!(!take.recording);
+            assert_eq!(take.len(), 960);
+        }
+        assert!(state.redo().await);
+        assert!(!state.tracks().lock().contains_key(&track));
     }
 
     #[tokio::test]

@@ -3474,19 +3474,8 @@ impl Global {
 
     /// Silence one take, or let it play again.
     pub(crate) fn set_snippet_mute(&self, snippet_id: SnippetId, muted: bool) {
-        if let Some(track_id) = self.track_of(snippet_id) {
-            let changed = self
-                .tracks()
-                .borrow_mut()
-                .get_mut(&track_id)
-                .and_then(|t| t.snippets.get_mut(&snippet_id))
-                .is_some_and(|s| set(&mut s.muted, Some(muted)));
-
-            if changed {
-                self.track_changed(Change::One(track_id));
-            }
-        }
-
+        // Capture may have started before its update reaches this browser.
+        // Wait for the server to accept the edit before changing local state.
         self.send(
             Message::UpdatingMix,
             api::SetSnippetMuteRequest { snippet_id, muted },
@@ -3495,16 +3484,7 @@ impl Global {
 
     /// Remove a track, and every take on it.
     pub(crate) fn remove_track(&self, track_id: TrackId) {
-        let target = self.tracks().borrow().get(&track_id).and_then(|t| t.target);
-
-        if self.tracks().borrow_mut().remove(&track_id).is_some() {
-            self.track_changed(Change::One(track_id));
-
-            if let Some(target) = target {
-                self.sync_strip_record(target);
-            }
-        }
-
+        // The server can refuse a lane whose writer has not finished yet.
         self.send(Message::UpdatingMix, api::RemoveTrackRequest { track_id });
     }
 

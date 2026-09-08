@@ -4185,6 +4185,140 @@ async fn capturing_midi_lane(
     Ok(seeded)
 }
 
+async fn start_growing_capture(driver: &mut TestDriver) -> Result<()> {
+    capturing_bare_midi_lane(driver).await?;
+    driver
+        .find_one_by(EDITOR_MIDDLE_C)
+        .await?
+        .drag_by(0, 0)
+        .await?;
+    driver.wait_count(EDITOR_NOTE, 1).await?;
+    driver.drop_held().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn capture_rejects_take_mute(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    start_growing_capture(driver).await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    ensure!(
+        driver
+            .find_one_by(TAKE_MUTE)
+            .await?
+            .attr("aria-disabled")
+            .await?
+            == "true"
+    );
+    ensure!(
+        driver
+            .find_one_by(TAKE_MUTE)
+            .await?
+            .attr("title")
+            .await?
+            .contains("Stop recording")
+    );
+    driver.find_one_by(TAKE_MUTE).await?.click().await?;
+    driver.close_menu().await?;
+    let earlier: u64 = driver
+        .find_one_by(TAKE)
+        .await?
+        .attr("data-len")
+        .await?
+        .parse()?;
+    driver
+        .wait_until("capture to grow after the mute request", async || {
+            let len: u64 = driver
+                .find_one_by(TAKE)
+                .await?
+                .attr("data-len")
+                .await?
+                .parse()?;
+            Ok(len > earlier + 4_800)
+        })
+        .await?;
+    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver.reload().await?;
+    driver.wait_count(TAKE, 1).await?;
+    ensure!(
+        driver.find_all(By::Css(TAKE_MUTED)).await?.is_empty(),
+        "mute was accepted during capture and recorded a placement with unfinished lengths"
+    );
+    let len = driver.find_one_by(TAKE).await?.attr("data-len").await?;
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 0).await?;
+    driver.find_one_by(REDO).await?.click().await?;
+    driver.wait_count(TAKE, 1).await?;
+    ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == len);
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    // The same control remains usable after the writer finishes.
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_MUTE).await?.click().await?;
+    driver.wait_count(TAKE_MUTED, 1).await?;
+    driver.close_menu().await?;
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE_MUTED, 0).await?;
+    ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == len);
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn capture_rejects_lane_removal(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    start_growing_capture(driver).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    ensure!(
+        driver
+            .find_one_by(LANE_REMOVE)
+            .await?
+            .attr("aria-disabled")
+            .await?
+            == "true"
+    );
+    ensure!(
+        driver
+            .find_one_by(LANE_REMOVE)
+            .await?
+            .attr("title")
+            .await?
+            .contains("Stop recording")
+    );
+    driver.find_one_by(LANE_REMOVE).await?.click().await?;
+    driver.wait_count(LANE_REMOVE_CONFIRM, 0).await?;
+    driver.close_menu().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    let len = driver.find_one_by(TAKE).await?.attr("data-len").await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_REMOVE).await?.click().await?;
+    driver
+        .find_one_by(LANE_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(LANE_HEAD, 0).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
+    ensure!(
+        !driver
+            .find_one_by("menu block[data-test='record']")
+            .await?
+            .pressed()
+            .await?,
+        "removing the last armed lane left its strip armed in the requesting browser"
+    );
+    driver.close_menu().await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == len);
+    driver.find_one_by(REDO).await?.click().await?;
+    driver.wait_count(LANE_HEAD, 0).await?;
+    Ok(())
+}
+
 /// A completed recording is one undo step, and redo restores its final length and notes.
 #[tracing::instrument(skip_all)]
 pub async fn a_recorded_take_undoes_whole_and_redoes_with_its_notes(

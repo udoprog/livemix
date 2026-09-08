@@ -614,12 +614,16 @@ impl Tracks {
                     menu_block(
                         "mute",
                         "take-mute",
-                        self.l10n.text("tracks-take-mute").to_string(),
+                        self.l10n.text(if snippet.recording {
+                            "tracks-take-mute-recording"
+                        } else {
+                            "tracks-take-mute"
+                        }).to_string(),
                         self.l10n.text("strip-mute-label").to_string(),
                         icon("speaker-x-mark"),
                         Some(snippet.muted),
                         link.callback(move |_: MouseEvent| Msg::ToggleTakeMute(snippet_id)),
-                    ),
+                    ).unavailable(snippet.recording),
                 ])}
 
                 <menu-label>{self.l10n.text("tracks-menu-playhead")}</menu-label>
