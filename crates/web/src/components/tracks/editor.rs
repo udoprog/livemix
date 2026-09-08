@@ -949,7 +949,8 @@ impl Tracks {
                                     part.len as f64 / take * 100.0,
                                 )}
                             >
-                                {self.drawing(ctx, true, true, snippet.id, at, part, pitch)}
+                                {self.drawing(ctx, true, true, snippet.id, at, part, pitch,
+                                    snippet.at.saturating_add(part.start))}
                             </span>
                         })}
                     </section>

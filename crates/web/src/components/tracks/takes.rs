@@ -74,22 +74,23 @@ impl Tracks {
                 {title}
             >
                 if seen {
-                    {for snippet.parts.iter().enumerate().map(|(at, part)| {
+                    {for snippet.parts.iter().enumerate().map(|(index, part)| {
                         let take = snippet.len().max(1) as f64;
 
                         html! {
                             <span
                                 class="tracks-part"
                                 data-test="take-part"
-                                data-part={at.to_string()}
-                                key={at}
+                                data-part={index.to_string()}
+                                key={index}
                                 style={format!(
                                     "left: {:.4}%; width: {:.4}%",
                                     part.start as f64 / take * 100.0,
                                     part.len as f64 / take * 100.0,
                                 )}
                             >
-                                {self.drawing(ctx, midi, velocity, snippet_id, at, part, pitch)}
+                                {self.drawing(ctx, midi, velocity, snippet_id, index, part, pitch,
+                                    at.saturating_add(part.start))}
                             </span>
                         }
                     })}
@@ -123,6 +124,7 @@ impl Tracks {
         at: usize,
         part: &crate::state::Part,
         pitch: Pitch,
+        placed_at: u64,
     ) -> Html {
         if midi {
             let (notes, picked, nudge) = self.roll_of(snippet_id, at);
@@ -144,11 +146,20 @@ impl Tracks {
         }
 
         let held = self.peaks.get(&(snippet_id, at));
+        let span = (self.span * self.rate()).ceil().max(1.0) as u64;
+        let start = (self.start * self.rate()) as u64;
+        let recording_frame = |frame: u64| {
+            (i128::from(part.offset) + i128::from(frame) - i128::from(placed_at))
+                .clamp(0, i128::from(u64::MAX)) as u64
+        };
+        let visible = recording_frame(start)..recording_frame(start.saturating_add(span));
 
         html! {
             <Waveform
                 peaks={held.cloned()}
-                from={held.map_or(0, |p| p.origin as i64 - part.offset as i64)}
+                offset={part.offset}
+                {visible}
+                {span}
                 len={part.len} />
         }
     }

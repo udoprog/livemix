@@ -1826,7 +1826,7 @@ async fn waves_drawn(driver: &e2e::TestDriver, takes: usize, after: &str) -> Res
                 }
 
                 for polygon in &drawn {
-                    let points = polygon.attr("points").await?;
+                    let points = waveform_points(polygon).await?;
                     let (columns, silent) = silent_columns(&points);
 
                     if columns == 0 || !silent.is_empty() || bare_tail(&points) {
@@ -1845,7 +1845,7 @@ async fn waves_drawn(driver: &e2e::TestDriver, takes: usize, after: &str) -> Res
     let mut drawn = Vec::new();
 
     for polygon in driver.find_all(By::Css(WAVE_DRAWN)).await? {
-        let points = polygon.attr("points").await?;
+        let points = waveform_points(&polygon).await?;
         let (columns, silent) = silent_columns(&points);
         drawn.push((columns, silent, reach(&points)));
     }
@@ -1926,8 +1926,37 @@ pub async fn a_takes_waveform_is_drawn_after_either_edge_is_pulled(
     Ok(())
 }
 
-/// **How far across the take a drawing actually reaches**, as `(first, last)` in
-/// the `viewBox`'s own units: the take's box is 0 to 100 whatever it is playing.
+/// Waveform vertices now use recording frames to avoid growth-dependent rounding.
+/// Convert through the actual viewBox so the coverage checks still measure the
+/// fraction of the take drawn, including nonzero offsets after cuts and trims.
+async fn waveform_points(polygon: &e2e::TestElement) -> Result<String> {
+    let view_box = polygon
+        .find_one_by_xpath("..")
+        .await?
+        .attr("viewBox")
+        .await?;
+    let bounds = view_box
+        .split_whitespace()
+        .map(str::parse::<f64>)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    ensure!(
+        bounds.len() == 4 && bounds[2] > 0.0,
+        "invalid waveform viewBox {view_box:?}"
+    );
+    let points = polygon.attr("points").await?;
+    let mut normalized = String::new();
+    for point in points.split_whitespace() {
+        let (x, y) = point
+            .split_once(',')
+            .context("waveform point has no comma")?;
+        let x = (x.parse::<f64>()? - bounds[0]) / bounds[2] * 100.0;
+        use std::fmt::Write;
+        write!(normalized, "{x},{y} ")?;
+    }
+    Ok(normalized)
+}
+
+/// How far across the take a drawing reaches, in normalized percentages.
 fn reach(points: &str) -> (f64, f64) {
     let xs = points
         .split_whitespace()

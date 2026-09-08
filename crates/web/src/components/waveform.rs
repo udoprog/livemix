@@ -1,49 +1,123 @@
 //! A take's waveform, drawn from its peak summary.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use yew::prelude::*;
 
 use crate::state::Peaks;
 
-/// The most columns a take is drawn with.
-const COLUMNS: usize = 4096;
+/// The maximum columns across the viewport, excluding edge neighbours.
+const COLUMNS: u64 = 4096;
 
-/// How many buckets one drawn column stands for.
-fn per_column(buckets: usize) -> usize {
-    let mut per = 1usize;
-
+/// A power-of-two bucket stride chosen by zoom, independent of cached length.
+fn per_column(span: u64, bucket: u32) -> u64 {
+    let buckets = span.div_ceil(u64::from(bucket.max(1)));
+    let mut per = 1;
     while buckets.div_ceil(per) > COLUMNS {
         per *= 2;
     }
-
     per
 }
 
-/// How many of a summary's buckets the take actually plays.
-fn drawn_buckets(len: u64, from: i64, bucket: u32, held: usize) -> usize {
-    let covers = (len as i64 - from).max(0) as u64;
-    held.min(covers.div_ceil(u64::from(bucket.max(1))) as usize)
+/// Recording-frame grid and the cached buckets intersecting the played range.
+struct Grid {
+    groups: Range<u64>,
+    frames: u64,
+    buckets: Range<usize>,
+}
+
+impl Grid {
+    fn new(peaks: &Peaks, offset: u64, len: u64, visible: &Range<u64>, span: u64) -> Self {
+        let bucket = u64::from(peaks.bucket.max(1));
+        let frames = bucket * per_column(span, peaks.bucket);
+        let end = offset.saturating_add(len);
+        let first = offset.saturating_sub(peaks.origin) / bucket;
+        let last = end.saturating_sub(peaks.origin).div_ceil(bucket);
+        let buckets = first.min(peaks.len() as u64) as usize..last.min(peaks.len() as u64) as usize;
+        let near = visible.start.max(offset).max(peaks.origin);
+        let far = visible
+            .end
+            .min(end)
+            .min(peaks.origin.saturating_add(peaks.len() as u64 * bucket));
+
+        // Keep a neighbouring vertex on each side for polygon interpolation.
+        // Groups stay on the recording's grid when a ranged cache starts later.
+        let groups = if near < far && !buckets.is_empty() {
+            let first = (near / frames).saturating_sub(1).max(peaks.origin / frames);
+            let last = far.div_ceil(frames).saturating_add(1).min(
+                peaks
+                    .origin
+                    .saturating_add(buckets.end as u64 * bucket)
+                    .div_ceil(frames),
+            );
+            first..last
+        } else {
+            0..0
+        };
+        Self {
+            groups,
+            frames,
+            buckets,
+        }
+    }
+
+    /// Absolute frame position and envelope, shared by SVG rendering and tests.
+    fn channel(&self, peaks: &Peaks, channel: usize) -> Vec<(u64, f32, f32)> {
+        let bucket = u64::from(peaks.bucket.max(1));
+        self.groups
+            .clone()
+            .filter_map(|group| {
+                let frame = group * self.frames;
+                let first = frame.saturating_sub(peaks.origin).div_ceil(bucket) as usize;
+                let last = frame
+                    .saturating_add(self.frames)
+                    .saturating_sub(peaks.origin)
+                    .div_ceil(bucket) as usize;
+                let from = first.max(self.buckets.start);
+                let to = last.min(self.buckets.end);
+                if from >= to {
+                    return None;
+                }
+                let mut low = 0.0f32;
+                let mut high = 0.0f32;
+                for index in from..to {
+                    if let Some((min, max)) = peaks.channel_column(index, channel) {
+                        if min.is_finite() {
+                            low = low.min(min);
+                        }
+                        if max.is_finite() {
+                            high = high.max(max);
+                        }
+                    }
+                }
+                Some((frame, low, high))
+            })
+            .collect()
+    }
 }
 
 pub(crate) struct Waveform;
 
-/// Derived for the builder alone — the comparison beneath it is the point of
-/// this component and is written out by hand.
 #[derive(Properties)]
 pub(crate) struct WaveformProps {
     pub(crate) peaks: Option<Rc<Peaks>>,
-    pub(crate) from: i64,
+    pub(crate) offset: u64,
     pub(crate) len: u64,
+    /// Visible recording frames; span is the whole viewport width in frames.
+    pub(crate) visible: Range<u64>,
+    pub(crate) span: u64,
 }
 
 impl PartialEq for WaveformProps {
-    #[inline]
     fn eq(&self, other: &Self) -> bool {
-        if self.len != other.len || self.from != other.from {
+        if self.len != other.len
+            || self.offset != other.offset
+            || self.visible != other.visible
+            || self.span != other.span
+        {
             return false;
         }
-
         match (&self.peaks, &other.peaks) {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),
             (None, None) => true,
@@ -60,92 +134,48 @@ impl Component for Waveform {
         Self
     }
 
-    /// Yew hands every render's props to a struct component whether or not they
-    /// differ, so this is where the skip is decided; see [`PartialEq`] above for
-    /// what "differ" means here.
+    // Struct components receive props on every parent render. Compare the cache
+    // by identity so unchanged meter updates do not rebuild waveform geometry.
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         ctx.props() != old
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let Some(peaks) = ctx.props().peaks.as_deref().filter(|p| !p.is_empty()) else {
+        let props = ctx.props();
+        let Some(peaks) = props.peaks.as_deref().filter(|p| !p.is_empty()) else {
             return html! {
                 <svg class="tracks-wave" viewBox="0 0 100 100" preserveAspectRatio="none">
                     <rect x="0" y="45" width="100" height="10" />
                 </svg>
             };
         };
-
-        let buckets = drawn_buckets(ctx.props().len, ctx.props().from, peaks.bucket, peaks.len());
-
-        if buckets == 0 {
-            return html! {
-                <svg class="tracks-wave" viewBox="0 0 100 100" preserveAspectRatio="none">
-                    <rect x="0" y="45" width="100" height="10" />
-                </svg>
-            };
-        }
-
-        let per = per_column(buckets);
-        let columns = buckets.div_ceil(per);
-
-        let frames = u64::from(peaks.bucket.max(1)) * per as u64;
-        let len = ctx.props().len.max(1) as f64;
-        let origin = ctx.props().from as f64;
-
-        let channels = peaks.channels();
-        let band = 100.0 / channels as f32;
-
-        let bands = (0..channels)
+        let grid = Grid::new(peaks, props.offset, props.len, &props.visible, props.span);
+        let band = 100.0 / peaks.channels() as f32;
+        let bands = (0..peaks.channels())
             .map(|channel| {
-                let mut top = String::new();
-                let mut bottom = Vec::with_capacity(columns);
-
+                let columns = grid.channel(peaks, channel);
                 let middle = band * (channel as f32 + 0.5);
                 let reach = band * 0.5;
+                let mut points = String::new();
 
-                for column in 0..columns {
-                    let from = column * per;
-                    let to = (from + per).min(buckets);
-
-                    let mut low = 0.0f32;
-                    let mut high = 0.0f32;
-
-                    for index in from..to {
-                        if let Some((min, max)) = peaks.channel_column(index, channel) {
-                            if min.is_finite() {
-                                low = low.min(min);
-                            }
-
-                            if max.is_finite() {
-                                high = high.max(max);
-                            }
-                        }
-                    }
-
-                    let x = ((origin + (column as u64 * frames) as f64) / len * 100.0) as f32;
-
-                    let y_high = middle - high.clamp(-1.0, 1.0) * reach;
-                    let y_low = middle - low.clamp(-1.0, 1.0) * reach;
-
+                // Integer recording frames avoid percentage rounding as a take grows.
+                for &(frame, _, high) in &columns {
                     use std::fmt::Write;
-                    let _ = write!(top, "{x:.2},{y_high:.2} ");
-                    bottom.push((x, y_low));
+                    let y = middle - high.clamp(-1.0, 1.0) * reach;
+                    let _ = write!(points, "{frame},{y:.2} ");
                 }
-
-                let mut points = top;
-
-                for (x, y) in bottom.into_iter().rev() {
+                for &(frame, low, _) in columns.iter().rev() {
                     use std::fmt::Write;
-                    let _ = write!(points, "{x:.2},{y:.2} ");
+                    let y = middle - low.clamp(-1.0, 1.0) * reach;
+                    let _ = write!(points, "{frame},{y:.2} ");
                 }
-
                 html! { <polygon key={channel} {points} /> }
             })
             .collect::<Html>();
-
         html! {
-            <svg class="tracks-wave" viewBox="0 0 100 100" preserveAspectRatio="none">
+            <svg class="tracks-wave"
+                viewBox={format!("{} 0 {} 100", props.offset, props.len.max(1))}
+                preserveAspectRatio="none">
                 {bands}
             </svg>
         }
@@ -154,128 +184,108 @@ impl Component for Waveform {
 
 #[cfg(test)]
 mod tests {
-    use super::{COLUMNS, drawn_buckets, per_column};
+    use super::*;
 
-    /// Where bucket `index` is drawn, in frames from the start of the take —
-    /// the quantity the `x` in `view` is a share of.
-    fn drawn_at(index: usize, buckets: usize, bucket: u64) -> u64 {
-        let per = per_column(buckets);
-        (index / per * per) as u64 * bucket
-    }
-
-    /// Where a column is drawn, as a share of the take's box.
-    fn column_x(column: usize, origin: i64, frames: u64, len: u64) -> f64 {
-        (origin as f64 + (column as u64 * frames) as f64) / len.max(1) as f64 * 100.0
-    }
-
-    /// **A summary is placed by where it says it starts, not by what was asked
-    /// for.**
-    #[test]
-    fn a_summary_is_placed_by_where_it_says_it_starts() {
-        let origin: i64 = 512;
-
-        assert_eq!(origin - 512, 0);
-
-        assert_eq!(origin - 700, -188);
-
-        assert_eq!(origin - 300, 212);
-    }
-
-    /// **A summary begins where its first bucket does, not where the take
-    /// does.**
-    #[test]
-    fn a_summary_begins_where_its_first_bucket_does() {
-        const FRAMES: u64 = 512;
-
-        let skew = -188;
-
-        let x = column_x(0, skew, FRAMES, 1_000);
-        assert!((x / 100.0 * 1_000.0 + 188.0).abs() < 1e-6);
-
-        assert_eq!(column_x(0, 0, FRAMES, 1_000), 0.0);
-    }
-
-    /// **A resize reveals the summary, it does not carry it.**
-    #[test]
-    fn a_summary_keeps_its_place_as_an_edge_is_pulled() {
-        const FRAMES: u64 = 512;
-
-        let x = column_x(1, 0, FRAMES, 1_000);
-
-        let trimmed = column_x(1, -200, FRAMES, 800);
-        assert!((x / 100.0 * 1_000.0 - 512.0).abs() < 1e-6);
-        assert!((trimmed / 100.0 * 800.0 - 312.0).abs() < 1e-6);
-
-        let grown = column_x(0, 200, FRAMES, 1_200);
-        assert!((grown / 100.0 * 1_200.0 - 200.0).abs() < 1e-6);
-
-        let far = column_x(1, 0, FRAMES, 1_400);
-        assert!((far / 100.0 * 1_400.0 - 512.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn a_column_covers_a_power_of_two_and_the_count_is_bounded() {
-        for buckets in [0, 1, 7, COLUMNS, COLUMNS + 1, 5_600, 337_000] {
-            let per = per_column(buckets);
-
-            assert!(per.is_power_of_two(), "{buckets} buckets gave {per}");
-            assert!(buckets.div_ceil(per) <= COLUMNS, "{buckets} buckets");
+    fn peaks(count: usize, origin: u64) -> Peaks {
+        Peaks {
+            bucket: 512,
+            channels: 1,
+            origin,
+            first: (origin / 512) as usize,
+            min: vec![-0.1; count],
+            max: vec![0.1; count],
         }
     }
 
-    /// **A take being recorded holds still.**
     #[test]
-    fn a_bucket_is_drawn_in_the_same_place_as_the_take_grows() {
-        const BUCKET: u64 = 512;
-
-        for index in [0, 1, 500, 5_000, 40_000] {
-            let mut was = u64::MAX;
-
-            for buckets in (index + 1..200_000).step_by(37) {
-                let at = drawn_at(index, buckets, BUCKET);
-
-                assert!(at <= index as u64 * BUCKET, "never drawn past itself");
-
-                if was != u64::MAX {
-                    assert!(
-                        at <= was,
-                        "bucket {index} moved from {was} to {at} at {buckets} buckets"
-                    );
-
-                    assert_eq!(at % (per_column(buckets) as u64 * BUCKET), 0);
-                }
-
-                was = at;
+    fn appending_across_stride_thresholds_preserves_transient_position_and_envelope() {
+        for count in [4096, 8192] {
+            let mut peaks = peaks(count, 0);
+            peaks.min[101] = -0.75;
+            peaks.max[101] = 1.0;
+            let visible = 0..2048 * 512;
+            let draw = |p: &Peaks| {
+                Grid::new(p, 0, p.len() as u64 * 512, &visible, visible.end).channel(p, 0)
+            };
+            let before = draw(&peaks);
+            assert_eq!(
+                before.iter().find(|p| p.2 == 1.0),
+                Some(&(101 * 512, -0.75, 1.0))
+            );
+            for appended in [1, 37, 4096] {
+                let len = peaks.len();
+                assert!(peaks.absorb(
+                    len,
+                    512,
+                    1,
+                    len as u64 * 512,
+                    &vec![-0.1; appended],
+                    &vec![0.1; appended]
+                ));
+                assert_eq!(
+                    draw(&peaks),
+                    before,
+                    "cache growth from {count} changed visible geometry"
+                );
+                assert_eq!(peaks.channel_column(101, 0), Some((-0.75, 1.0)));
             }
         }
     }
 
-    /// **A take draws what it plays and no more, however much is held.**
     #[test]
-    fn a_take_draws_its_own_stretch_and_not_what_is_held() {
-        const BUCKET: u32 = 512;
-
-        let held = 2_000;
-        let len = held as u64 * u64::from(BUCKET);
-
-        assert_eq!(drawn_buckets(len, 0, BUCKET, held), held);
-
-        assert_eq!(drawn_buckets(len / 2, 0, BUCKET, held), held / 2);
-        assert_ne!(
-            per_column(drawn_buckets(len / 2, 0, BUCKET, 200_000)),
-            per_column(200_000),
-            "the resolution follows the take rather than the summary"
-        );
-
-        assert_eq!(drawn_buckets(len, -(BUCKET as i64), BUCKET, held), held);
+    fn groups_use_recording_frames_when_the_cache_start_changes() {
+        let mut whole = peaks(40_000, 0);
+        whole.max[10_103] = 1.0;
+        let visible = 10_000 * 512..20_000 * 512;
+        let span = visible.end - visible.start;
+        let draw =
+            |p: &Peaks| Grid::new(p, 9000 * 512 + 188, 20_000 * 512, &visible, span).channel(p, 0);
+        let before = draw(&whole);
         assert_eq!(
-            drawn_buckets(len, -1, BUCKET, held + 1),
-            held + 1,
-            "the bucket the take starts inside is one of the take's"
+            before.iter().find(|p| p.2 == 1.0).map(|p| p.0),
+            Some(10_100 * 512)
         );
+        let mut ranged = peaks(0, 9001 * 512);
+        ranged.min = whole.min[9001..].to_vec();
+        ranged.max = whole.max[9001..].to_vec();
+        assert_eq!(draw(&ranged), before);
+    }
 
-        assert_eq!(drawn_buckets(len, 0, BUCKET, 10), 10);
+    #[test]
+    fn rendering_is_bounded_by_the_view_and_clipped_to_the_played_range() {
+        let peaks = peaks(100_000, 0);
+        for span in [1, 512, 4096 * 512, 8193 * 512, 30_000 * 512] {
+            let visible = 5000 * 512 + 188..5000 * 512 + 188 + span;
+            let grid = Grid::new(&peaks, 0, 100_000 * 512, &visible, span);
+            assert!(grid.channel(&peaks, 0).len() <= COLUMNS as usize + 3);
+            assert!(per_column(span, 512).is_power_of_two());
+        }
+        let visible = 0..10_000 * 512;
+        let grid = Grid::new(&peaks, 100 * 512 + 188, 10 * 512, &visible, 2048 * 512);
+        let columns = grid.channel(&peaks, 0);
+        assert_eq!(columns.first().unwrap().0, 100 * 512);
+        assert_eq!(columns.last().unwrap().0, 110 * 512);
+        assert!(
+            Grid::new(&peaks, 0, 0, &visible, visible.end)
+                .channel(&peaks, 0)
+                .is_empty()
+        );
+        assert!(
+            Grid::new(&peaks, 0, 512, &(1024..2048), 1024)
+                .channel(&peaks, 0)
+                .is_empty()
+        );
+    }
 
-        assert_eq!(drawn_buckets(0, 0, BUCKET, held), 0);
+    #[test]
+    fn trimming_or_extending_a_take_does_not_move_its_interior_geometry() {
+        let peaks = peaks(2048, 512);
+        let visible = 400 * 512..500 * 512;
+        let draw =
+            |offset, len| Grid::new(&peaks, offset, len, &visible, 1024 * 512).channel(&peaks, 0);
+        let before = draw(0, 2049 * 512);
+        for (offset, len) in [(188, 2000 * 512), (512, 1800 * 512), (0, 3000 * 512)] {
+            assert_eq!(draw(offset, len), before);
+        }
     }
 }
