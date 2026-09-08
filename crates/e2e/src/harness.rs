@@ -694,10 +694,18 @@ const DEFAULT_TIMEOUT: u16 = 30;
 /// takedown is given, after which the run drops the test where it stands.
 const CLEANUP_MARGIN: Duration = Duration::from_secs(30);
 
-/// How long to wait for a peer runner before giving up. Long enough to sit out
-/// a whole suite, which is about four minutes, and short enough to answer in
-/// the runner's own words while the `timeout` around the command still has
-/// budget left, rather than being taken down mid-wait by its SIGTERM.
+/// How long to wait for a peer runner before giving up.
+///
+/// **Not long enough to sit out a whole suite, and deliberately so.** The suite
+/// is about ten minutes where the `timeout` around the command is usually 600s,
+/// so a wait that covered a peer's whole run would leave nothing to run in --
+/// and a wait as long as that outer bound is worse than none, because SIGTERM
+/// lands at the same moment and takes the runner down mid-wait without a word,
+/// which is the failure this cap exists to remove.
+///
+/// So this is a ceiling on wasted waiting rather than a promise of the lock: it
+/// sits out a short peer run, and answers in the runner's own words while the
+/// outer budget still has room, instead of queueing until it is killed.
 const DEFAULT_LOCK_WAIT: u16 = 300;
 
 /// Where a run's commentary about itself goes. Beside a listing it is stderr,

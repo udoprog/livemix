@@ -2727,6 +2727,18 @@ For reference only — **the user runs these**:
   closed with no change. The hint settles nothing on its own, since rustc always
   asks for exactly twice what failed; the crate is what says whether two crashes
   are one crash.
+- **A `SIGSEGV` with no hint at all is a different animal, and is not evidence
+  the floor is too low.** The hint is what identifies a stack overflow; without
+  one, all that is known is that rustc took a signal. A cold
+  `cargo test -p e2e` in a fresh worktree on 2026-09-08 died compiling
+  `livemix` (lib) with `RUST_MIN_STACK=536870912` exported and printed only
+  `error: rustc interrupted by SIGSEGV, printing backtrace` and the rustc
+  command line — no `help: you can increase rustc's stack size` line anywhere.
+  Under load that shape is likelier the `-j` crash above than a stack overflow,
+  so **retry at the floor before proposing anything**, and say `no hint printed`
+  where the three facts above want the hint. A raised floor that a retry would
+  also have got past proves nothing, which is how the last escalation card
+  closed with no change.
 - The config database defaults to `<config_dir>/livemix.db`.
 
 `--serve <dir>` serves the frontend from a directory and wins over the embedded
@@ -3379,19 +3391,34 @@ for this project-wide exclusion.
 
 **A waiting runner says so every 30s and gives up after `--lock-wait`, 300s by
 default; zero waits for ever.** The wait is not the outermost deadline — every
-test command is wrapped in `timeout` (see **Running it**), which sends SIGTERM
-once its budget is gone. A runner that blocked silently in the kernel until
-that landed died as `cargo: signal 15`, naming neither the lock nor the peer it
-was waiting for, and reading like a crash rather than a queue. The default sits
-out a whole peer suite, which is about four minutes, and still answers in the
-runner's own words inside a 600s outer bound. **Where contention is expected,
-raise the outer `timeout` as well**: waiting out a peer and then running takes
-both runs' time, and only the outer bound can allow for that.
+test command is wrapped in `timeout`, which sends SIGTERM once its budget is
+gone. A runner that blocked silently in the kernel until that landed died as
+`cargo: signal 15`, naming neither the lock nor the peer it was waiting for,
+and reading like a crash rather than a queue.
+
+**The default does not sit out a whole peer suite, and no default could.**
+Measured on 2026-09-08 on 16 cores: the whole suite is 572s, and `tracks::`
+alone held the lock for 241s on a quiet machine and 324s on a busy one.
+Against a 600s outer bound the arithmetic does not close — sitting out a peer's
+whole suite would leave under half a minute to build and run in. **And a
+`--lock-wait` raised to the outer bound is worse than no wait at all**: SIGTERM
+lands at the same moment, so the runner is killed mid-wait and says nothing,
+which is the `cargo: signal 15` this mechanism exists to remove. The 300s
+default is a ceiling on wasted waiting, not a promise of getting the lock.
+
+**So a contended runner is expected to give up having run nothing.** That is a
+queue reporting itself, not a fault, and the answer is to let the peer finish
+and start again — or to narrow the ask, since a module or `--last-session`
+needs far less budget after the wait than the whole suite does. Raising
+`--lock-wait` helps only where the outer `timeout` is raised with it *and*
+there is still room to run afterwards; inside a 600s bound there usually is
+not.
 
 **Every run writes down what passed and what did not, and `--last-session`
 re-runs only what is left.** This is the way to run the suite once a change is
-in: the whole thing is about four minutes, and a fix usually wants the six tests
-it broke rather than all 273.
+in: the whole thing is 445 tests and about ten minutes, which does not fit the
+600s a test command is usually given, and a fix usually wants the six tests it
+broke rather than all of them.
 
 ```text
 cargo test -p e2e                          # everything, and write a session

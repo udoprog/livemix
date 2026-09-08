@@ -89,8 +89,11 @@ pub(crate) fn acquire(root: &Path, wait: Option<Duration>) -> Result<File> {
         {
             bail!(
                 "gave up waiting for the e2e run lock at {} after {}s: another \
-                 runner in this project still holds it. Let it finish, or give \
-                 --lock-wait longer (0 waits for ever)",
+                 runner in this project still holds it. Let it finish and start \
+                 again, or ask for less -- a module or --last-session needs less \
+                 budget after the wait than the whole suite does. A longer \
+                 --lock-wait (0 waits for ever) only helps if the outer timeout \
+                 is raised with it and there is still room to run afterwards",
                 path.display(),
                 waited.as_secs()
             );
