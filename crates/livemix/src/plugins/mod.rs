@@ -119,6 +119,33 @@ pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// **A measurement switch, compiled only for `--features bench`.** The pitch
+/// shifter and the voice changer keep the path they are not playing fed on
+/// every sample, so that taking it up again reads the signal's own recent
+/// history rather than a hole. That is a cost with no audible output, and the
+/// only way to price it is to run the same block with and without it.
+///
+/// No shipped build compiles this: [`warm_unselected`] answers a constant
+/// `true` without it, and the guards it feeds fold away.
+#[cfg(feature = "bench")]
+pub static WARM_UNSELECTED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(true);
+
+/// Whether the path that is not being heard is kept warm. Always yes outside a
+/// benchmark. See [`WARM_UNSELECTED`].
+#[inline]
+pub(crate) fn warm_unselected() -> bool {
+    #[cfg(feature = "bench")]
+    {
+        WARM_UNSELECTED.load(core::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(not(feature = "bench"))]
+    {
+        true
+    }
+}
+
 /// How long a wet path takes to fall to silence and come back when the thing
 /// making it is swapped for another outright. Long enough not to click, short
 /// enough to feel like a switch.

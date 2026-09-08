@@ -28,6 +28,22 @@ use super::{
 /// this file cannot name on every target.
 const MIDI_CONTROL: u32 = 2;
 
+/// A builtin's stored parameters, as `StoredPlugin` holds them.
+type Settings = BTreeMap<ConfigKey, Value>;
+
+/// Parse descriptor keys into the map a stored plugin carries.
+fn values(settings: &[(&str, Value)]) -> Settings {
+    settings
+        .iter()
+        .map(|(key, value)| {
+            (
+                key.parse::<ConfigKey>().expect("descriptor key"),
+                value.clone(),
+            )
+        })
+        .collect()
+}
+
 /// What one source hands an input port for a cycle.
 #[derive(Default)]
 enum Feed {
@@ -435,7 +451,7 @@ pub struct Rig {
     inputs: Vec<Controls>,
     buses: Vec<Controls>,
     outputs: Vec<Controls>,
-    builtins: Vec<(Target, Insertion, PluginKind, PluginId, f32)>,
+    builtins: Vec<(Target, Insertion, PluginKind, PluginId, Settings)>,
     attached: Attached,
     tracks: usize,
     captures: Vec<TestCapture>,
@@ -872,15 +888,8 @@ impl Rig {
     /// flipped in the UI: the chain is rebuilt with the same plugin identity, so
     /// the slot keeps its state.
     pub fn set_builtin_enabled(&mut self, index: usize, enabled: bool) {
-        let (target, insertion, kind, id, makeup_db) = self.builtins[index];
-        let mut settings = BTreeMap::new();
-
-        if makeup_db != 0.0 {
-            settings.insert(
-                "makeup".parse::<ConfigKey>().expect("descriptor key"),
-                Value::f64(makeup_db as f64),
-            );
-        }
+        let (target, insertion, kind, id, ref settings) = self.builtins[index];
+        let settings = settings.clone();
 
         let chain = [Plugin::from_state(
             id,
@@ -1426,6 +1435,17 @@ impl Rig {
         }
     }
 
+    /// **Have nothing reach one input port**: still negotiating, not started, or
+    /// handing over an empty block, which is what a port with no producer
+    /// running is handed. A rig hands every port a silent block by default, and
+    /// a port being delivered to is awake for that reason alone.
+    pub fn idle(&mut self, index: usize) {
+        for channel in 0..self.inputs[index].channels {
+            let port = self.input_port(index, channel);
+            self.transport.inactive(port, 0);
+        }
+    }
+
     pub fn feed(&mut self, index: usize, samples: &[f32]) {
         for channel in 0..self.mixer.inputs[self.inputs[index].slot].audio_channels() {
             let port = self.input_port(index, channel);
@@ -1588,6 +1608,13 @@ impl Rig {
         out
     }
 
+    /// Whether an input port took part in the last cycle: its strip run and its
+    /// chains processed. What `Processor::read_inputs` decided, which for a port
+    /// nothing is delivering to is entirely a question about its chain.
+    pub fn input_walked(&self, index: usize) -> bool {
+        self.mixer.inputs[self.inputs[index].slot].active
+    }
+
     /// Whether an output port took part in the last cycle: mixed into, metered,
     /// and its chains run.
     pub fn walked(&self, index: usize) -> bool {
@@ -1665,7 +1692,7 @@ pub struct Builder {
     analyzed: Vec<Target>,
     plugins: Vec<(Target, Insertion)>,
     active: Vec<(Target, Insertion, usize)>,
-    builtins: Vec<(Target, Insertion, PluginKind, f32)>,
+    builtins: Vec<(Target, Insertion, PluginKind, Settings)>,
 }
 
 impl Builder {
@@ -1805,22 +1832,31 @@ impl Builder {
     /// A compressor with a specific makeup gain, to show what bypassing one
     /// with output gain applied actually does to the signal.
     pub fn compressor_with_makeup(self, target: Target, insertion: Insertion, db: f32) -> Self {
-        self.builtin_with(target, insertion, PluginKind::Compressor, db)
+        self.configured_builtin(
+            target,
+            insertion,
+            PluginKind::Compressor,
+            &[("makeup", Value::f64(db as f64))],
+        )
     }
 
     /// Put a builtin plugin in a target's chain, at its defaults.
     pub fn builtin(self, target: Target, insertion: Insertion, kind: PluginKind) -> Self {
-        self.builtin_with(target, insertion, kind, 0.0)
+        self.configured_builtin(target, insertion, kind, &[])
     }
 
-    fn builtin_with(
+    /// Put a builtin plugin in a target's chain with named parameters set, which
+    /// is what reaches a plugin whose cost depends on which of its paths the
+    /// stored configuration selects.
+    pub fn configured_builtin(
         mut self,
         target: Target,
         insertion: Insertion,
         kind: PluginKind,
-        makeup_db: f32,
+        settings: &[(&str, Value)],
     ) -> Self {
-        self.builtins.push((target, insertion, kind, makeup_db));
+        self.builtins
+            .push((target, insertion, kind, values(settings)));
         self
     }
 
@@ -1944,21 +1980,12 @@ impl Builder {
             attach_direct(&mut mixer, from, slot, port, map);
         }
 
-        for (index, (target, insertion, kind, makeup_db)) in self.builtins.iter().enumerate() {
-            let mut settings = BTreeMap::new();
-
-            if *makeup_db != 0.0 {
-                settings.insert(
-                    "makeup".parse::<ConfigKey>().expect("descriptor key"),
-                    Value::f64(*makeup_db as f64),
-                );
-            }
-
+        for (index, (target, insertion, kind, settings)) in self.builtins.iter().enumerate() {
             let chain = [Plugin::from_state(
                 PluginId::new(2_000 + index as u64),
                 *kind,
                 StoredPlugin {
-                    settings,
+                    settings: settings.clone(),
                     ..StoredPlugin::new(*insertion, 0)
                 },
             )];
@@ -1975,7 +2002,7 @@ impl Builder {
                 *insertion,
                 *kind,
                 PluginId::new(2_000 + index as u64),
-                *makeup_db,
+                settings.clone(),
             ));
         }
 

@@ -211,6 +211,9 @@ impl Plugin for Pitch {
             || param::is_harmonic(self.config.mode)
             || matches!(self.swap, Swap::Falling(mode) if param::is_harmonic(mode));
 
+        // Read once a block; a constant `true` outside a benchmark.
+        let warm = super::warm_unselected();
+
         if searching {
             self.shift.search(rate);
         }
@@ -290,7 +293,7 @@ impl Plugin for Pitch {
                 // Fed whichever path is running, so that taking up the interval
                 // again does not start on a period that stopped being looked for
                 // when the mode last changed.
-                if channel == 0 {
+                if channel == 0 && (warm || harmonic) {
                     self.shift.feed(dry);
                 }
 
@@ -298,15 +301,20 @@ impl Plugin for Pitch {
                 // which path is heard, the same as the line above: taking up
                 // a frequency shift again should not start it from silence
                 // the dry signal never was.
-                let shifted = self
-                    .frequency
-                    .get_mut(channel)
-                    .map(|hilbert| hilbert.process(dry));
+                let shifted = if warm || !harmonic {
+                    self.frequency
+                        .get_mut(channel)
+                        .map(|hilbert| hilbert.process(dry))
+                } else {
+                    None
+                };
 
                 let wet = if harmonic {
                     self.shift.process(channel, dry, ratio, window)
                 } else {
-                    self.shift.hold(channel, dry);
+                    if warm {
+                        self.shift.hold(channel, dry);
+                    }
 
                     match shifted {
                         // The analytic signal against a complex exponential:

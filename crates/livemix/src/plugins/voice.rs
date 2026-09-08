@@ -329,6 +329,7 @@ impl Voice {
             window,
             carrier,
             sweep,
+            warm,
         } = at;
 
         let voice = self.playing;
@@ -341,7 +342,10 @@ impl Voice {
         let shifted = if param::shifts(voice) {
             self.shift.process(channel, dry, ratio, window)
         } else {
-            self.shift.hold(channel, dry);
+            if warm {
+                self.shift.hold(channel, dry);
+            }
+
             dry
         };
 
@@ -405,6 +409,9 @@ struct At {
     window: f32,
     carrier: f32,
     sweep: f32,
+    /// Whether the shifter this voice is not using is kept current. Always yes
+    /// outside a benchmark; see `plugins::warm_unselected`.
+    warm: bool,
 }
 
 impl Plugin for Voice {
@@ -463,6 +470,9 @@ impl Plugin for Voice {
 
         let window = self.shift.window(rate);
         let step = swap_step(rate);
+
+        // Read once a block; a constant `true` outside a benchmark.
+        let warm = super::warm_unselected();
 
         let dry_start = self.applied_dry;
         let dry_end = 1.0 - self.config.mix;
@@ -535,7 +545,7 @@ impl Plugin for Voice {
 
                 input_peak = input_peak.max(dry.abs());
 
-                if channel == 0 {
+                if channel == 0 && (warm || param::shifts(self.playing)) {
                     self.shift.feed(dry);
                 }
 
@@ -546,6 +556,7 @@ impl Plugin for Voice {
                     window,
                     carrier,
                     sweep,
+                    warm,
                 });
                 let out = dry * dry_gain + wet * wet_gain * self.fade;
 

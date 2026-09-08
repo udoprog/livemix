@@ -22,6 +22,7 @@ mod panic_ban;
 #[doc(hidden)]
 pub mod bench {
     pub use crate::mixer::testing::{Availability, Builder, Rig, Target};
+    pub use crate::plugins::WARM_UNSELECTED;
 }
 
 mod plugins;
