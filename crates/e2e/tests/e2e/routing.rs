@@ -751,11 +751,17 @@ fn tells_the_sides_apart(where_at: &str, pre: (f64, String), post: (f64, String)
     Ok(())
 }
 
-/// Every tinted slot or gap explains its side of the fader in its tooltip.
+/// Every tinted slot or gap names its fader side, tint and pattern in text.
 async fn fader_side_titles(driver: &TestDriver, pre: &str, post: &str) -> Result<()> {
     for (selector, explanation) in [
-        (pre, "runs before the fader (striped)"),
-        (post, "runs after the fader"),
+        (
+            pre,
+            "runs before the fader (red tint with diagonal stripes)",
+        ),
+        (
+            post,
+            "runs after the fader (green tint, solid without stripes)",
+        ),
     ] {
         let titles = driver.find_all_attrs(selector, "title").await?;
         ensure!(!titles.is_empty(), "no tinted elements match {selector}");
