@@ -387,8 +387,8 @@ fn quiet_paths(bencher: divan::Bencher, path: Path) {
 /// The pair with `quiet_paths` is what priced `Voice::flanging` and is what
 /// says it still works: before the gate the flanger's loop stood +27.8 us a
 /// cycle above this on `voice-shifting`, about half of what an idle voice
-/// changer cost at all, and after it the two are within a microsecond. What is
-/// was left between them on `voice-plain` included the shifter's delay-line
+/// changer cost at all, and after it the two are within a microsecond. The
+/// remaining cost on `voice-plain` included the shifter's delay-line
 /// feed. Its idle gate removes those writes; pitch-search history still updates.
 /// Retain this arm to detect either delay-line gate regressing.
 #[divan::bench(args = [
