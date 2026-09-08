@@ -748,6 +748,60 @@ impl Rig {
         tx
     }
 
+    /// **Arm a recording track that takes messages off `target` under the
+    /// identifier the desk knows it by**, which is what a test needs when the
+    /// same lane has to be named on the desk and in the cycle: the piano roll
+    /// presses a lane by identifier, and a rig that invented its own would be
+    /// pressing something else.
+    pub fn record_events_as(
+        &mut self,
+        id: api::TrackId,
+        target: Target,
+        at: Insertion,
+    ) -> crate::tracks::EventConsumer {
+        let track = self.track_target(target);
+        self.tracks += 1;
+
+        let (tx, rx) = crate::tracks::EventRing::with_bytes(crate::tracks::EVENT_RING_BYTES);
+
+        let control = crate::shared::AtomicTrack::shared(crate::shared::TrackState {
+            armed: true,
+            gain: 1.0,
+            muted: false,
+            soloed: false,
+        });
+
+        self.captures.push(TestCapture {
+            id,
+            target: track,
+            insertion: at,
+            audio: false,
+            notes: true,
+            control,
+            ring: None,
+            events: Some(tx),
+        });
+
+        self.restate_tracks();
+        rx
+    }
+
+    /// **Arm one of the rig's recording tracks, or disarm it**, which is the
+    /// lane's own half of what decides whether it captures. The transport's
+    /// half is [`Rig::set_transport`].
+    pub fn arm(&mut self, id: api::TrackId, armed: bool) {
+        for capture in &self.captures {
+            if capture.id == id {
+                capture.control.store(crate::shared::TrackState {
+                    armed,
+                    gain: 1.0,
+                    muted: false,
+                    soloed: false,
+                });
+            }
+        }
+    }
+
     /// **Take a lane away**, which is what deleting a track does: the desk
     /// restates the whole set without it, and nothing else says it has gone.
     pub fn drop_lane(&mut self, lane: usize) {

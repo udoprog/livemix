@@ -59,6 +59,7 @@ use crate::tracks::{EventProducer, Producer};
 
 use super::buffers::{PortChannel, Scratch};
 use super::events::Events;
+use super::notes::MIDI_1_0;
 
 /// One track's capture, as the audio thread holds it.
 pub(crate) struct Capture {
@@ -133,7 +134,28 @@ impl Capture {
 
         dropped
     }
+
+    /// Take one pressed pitch, stamped at the head of the cycle. Held to the
+    /// same arm as [`Capture::take_events`], which is what makes a press and a
+    /// message off the wire the same thing to a take.
+    pub(crate) fn take_audition(&mut self, data: &[u8], frame: u64) -> bool {
+        if !self.armed || !self.notes {
+            return true;
+        }
+
+        let Some(ring) = self.events.as_mut() else {
+            return true;
+        };
+
+        ring.write(frame, MIDI_1_0, data)
+    }
 }
+
+/// **How many pressed pitches are held for the next cycle to stamp.** The queue
+/// behind this is emptied into it once a cycle and it is emptied again inside
+/// the same cycle, so reaching this means no cycle is running at all -- and a
+/// press no cycle will stamp is a press nothing can record.
+const AUDITIONED: usize = 64;
 
 /// Every track capturing, and where each of them taps.
 #[derive(Default)]
@@ -141,6 +163,9 @@ pub(crate) struct Captures {
     tracks: Vec<Capture>,
     dropped: u64,
     position: u64,
+    /// Pitches the piano roll has played into a lane, waiting for a cycle to
+    /// say what frame they fell on. See [`Captures::audition`].
+    auditioned: Vec<(TrackId, [u8; 3])>,
 }
 
 impl Captures {
@@ -208,6 +233,55 @@ impl Captures {
 
             capture.armed = capturing && state.armed;
         }
+
+        let Captures {
+            tracks,
+            auditioned,
+            dropped,
+            ..
+        } = self;
+
+        // After the arms and not before them, so a press is answered by the arm
+        // this cycle actually has rather than the one the cycle before it had.
+        for (track, data) in auditioned.drain(..) {
+            let Some(capture) = tracks.iter_mut().find(|c| c.id == track) else {
+                continue;
+            };
+
+            if !capture.take_audition(&data, position) {
+                *dropped = dropped.saturating_add(1);
+            }
+        }
+    }
+
+    /// **One pitch the piano roll played into a lane**, kept for a cycle to
+    /// stamp rather than written where it arrives.
+    ///
+    /// A press lands between cycles, where neither the frame it falls on nor
+    /// whether the lane is capturing is settled yet: [`Captures::poll`] is what
+    /// reads the arm and the transport, and for this cycle it has not run. So
+    /// the message waits, and the poll that decides the lane is capturing is
+    /// the one that stamps it.
+    ///
+    /// **That is the whole of the gate.** A press is recorded on exactly the
+    /// terms a message off the wire is -- the transport rolling and recording,
+    /// and the lane armed -- because it is written through the same arm rather
+    /// than through a second copy of the question. A press that misses any of
+    /// them still sounds: [`super::Playbacks::audition`] is a different path
+    /// and does not read this one.
+    pub(crate) fn audition(&mut self, track: TrackId, note: u8, velocity: u8) {
+        if self.auditioned.len() >= AUDITIONED {
+            return;
+        }
+
+        let note = note & 0x7f;
+
+        let data = match velocity {
+            0 => [0x80, note, 0],
+            velocity => [0x90, note, velocity.min(127)],
+        };
+
+        self.auditioned.push((track, data));
     }
 
     /// Blocks dropped this cycle because the disk did not keep up.

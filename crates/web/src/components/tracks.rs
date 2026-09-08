@@ -2459,7 +2459,7 @@ impl Component for Tracks {
             Msg::PaintNote(event) => self.paint_note(ctx, &event),
             Msg::PressPaintNote(event) => self.press_paint_note(ctx, &event),
             Msg::KeyDown(pitch) => self.key_down(pitch),
-            Msg::KeyUp => self.key_up(ctx),
+            Msg::KeyUp => self.key_up(),
             Msg::SetRollTool(tool) => {
                 if self.roll_tool == tool {
                     return false;

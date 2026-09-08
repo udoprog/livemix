@@ -454,7 +454,6 @@ e2e::harness! {
         the_bar_shows_more_of_the_keyboard_and_fits_it_back,
         a_takes_menu_opens_the_editor_on_that_take_alone,
         a_double_click_on_a_stem_puts_the_velocity_back,
-        a_key_on_the_editors_keyboard_writes_a_held_note,
         a_lane_offers_every_kind_and_disables_what_its_tap_cannot_give,
         a_bus_lane_capture_picker_changes_and_restores_every_kind,
         a_lane_draws_a_take_of_each_kind,
@@ -482,6 +481,8 @@ e2e::harness! {
         a_tempo_grid_quantizes_to_a_note_value_or_its_triplet,
         a_note_is_removed_from_the_editor_by_the_delete_key,
         a_lost_browser_releases_the_pitch_it_was_sounding(internal_audio),
+        a_key_on_the_editors_keyboard_records_a_held_note(internal_audio),
+        a_key_records_nothing_unless_every_gate_is_open(internal_audio),
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

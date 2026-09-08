@@ -656,7 +656,15 @@ pub(crate) fn deliver_auditions(mixer: &mut Processor, shared: &SharedState<'_>)
                 track,
                 note,
                 velocity,
-            } => mixer.playbacks.audition(owner, track, note, velocity),
+            } => {
+                // Offered to both halves, because a pressed key is one gesture
+                // that two things are true of: it sounds where the lane plays
+                // back, and it is recorded if the lane is capturing. Neither
+                // reads the other, and the arm that decides the second is the
+                // one every other capture is held to.
+                mixer.captures.audition(track, note, velocity);
+                mixer.playbacks.audition(owner, track, note, velocity);
+            }
             Auditioned::Gone { owner } => mixer.playbacks.release_auditions(owner),
         }
     }
@@ -2263,6 +2271,131 @@ mod tests {
         assert!(
             rig.published_midi(0).is_empty(),
             "the released press went on saying something"
+        );
+    }
+
+    /// **A pressed key is recorded for exactly as long as it was held.**
+    ///
+    /// The note is never given a length. Both halves of the press are stamped
+    /// against the tape as they arrive, so what comes out is a note that ends
+    /// where the hand let go -- and a press held across a cycle boundary is a
+    /// note that crosses it, rather than one the browser measured with a clock
+    /// of its own.
+    #[test]
+    fn a_pressed_pitch_is_recorded_for_as_long_as_it_is_held() {
+        use crate::mixer::testing::Target;
+
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let track = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane with nothing tapped");
+
+        let mut rig = Rig::builder().duration(64).midi_input().build();
+
+        let mut taken = rig.record_events_as(track, Target::Input(0), api::Insertion::PreFader);
+
+        rig.set_transport(true, true);
+
+        state.audition_note(HAND, track, 62, 100);
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        // Two more cycles of tape under the key before it is let go, which is
+        // the length the note has to come out as.
+        rig.cycle().expect("cycle");
+
+        state.audition_note(HAND, track, 62, 0);
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        let mut out = Vec::new();
+        taken.drain(&mut out);
+
+        let recorded = crate::tracks::midi::records(&out)
+            .map(|m| (m.frame, m.data.to_vec()))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            recorded,
+            [(0, vec![0x90, 62, 100]), (128, vec![0x80, 62, 0])],
+            "a key held across two cycles did not record as a note that long"
+        );
+    }
+
+    /// **All three have to be open before a press is recorded**: the transport
+    /// rolling, the transport recording, and the lane armed.
+    ///
+    /// They are not asked again for the piano roll. A press is written through
+    /// the same arm every other capture is held to, which is what stops the two
+    /// answers from ever disagreeing -- so what this holds is that the roll is
+    /// standing behind that arm rather than beside it.
+    ///
+    /// **A press that is not recorded still sounds.** Playing a pitch and
+    /// recording one are two paths that do not read each other, and a keyboard
+    /// that went silent whenever the tape was stopped would be unusable for the
+    /// thing it is mostly used for.
+    #[test]
+    fn a_pressed_pitch_is_recorded_only_while_the_desk_is_capturing() {
+        use crate::mixer::testing::Target;
+
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let track = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane with nothing tapped");
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .midi_input()
+            .midi_output()
+            .build();
+
+        let taken = rig.record_events_as(track, Target::Input(0), api::Insertion::PreFader);
+        let _feed = rig.play_events_as(track, Target::Output(0), api::Insertion::PostFader);
+
+        for (playing, recording, armed, missing) in [
+            (false, true, true, "the transport standing still"),
+            (true, false, true, "the transport not recording"),
+            (true, true, false, "the lane disarmed"),
+        ] {
+            rig.set_transport(playing, recording);
+            rig.arm(track, armed);
+
+            state.audition_note(HAND, track, 62, 100);
+            super::deliver_auditions(&mut rig.mixer, &state);
+            rig.cycle().expect("cycle");
+
+            assert_eq!(taken.available(), 0, "a press was recorded with {missing}");
+
+            assert_eq!(
+                rig.published_midi(0),
+                [(0, vec![0x90, 62, 100])],
+                "a press that is not recorded stopped sounding, with {missing}"
+            );
+
+            // Let the pitch go before the next turn, or the strike after it has
+            // an audition already open on this lane and never sounds.
+            state.audition_note(HAND, track, 62, 0);
+            super::deliver_auditions(&mut rig.mixer, &state);
+            rig.cycle().expect("cycle");
+        }
+
+        // And with all three open, the same press is recorded.
+        rig.set_transport(true, true);
+        rig.arm(track, true);
+
+        state.audition_note(HAND, track, 62, 100);
+        super::deliver_auditions(&mut rig.mixer, &state);
+        rig.cycle().expect("cycle");
+
+        assert!(
+            taken.available() > 0,
+            "nothing was recorded with every gate open, so the gates prove nothing"
         );
     }
 

@@ -3753,37 +3753,35 @@ pub async fn a_double_click_on_a_stem_puts_the_velocity_back(
     Ok(())
 }
 
-/// **A key of the pane's keyboard writes a note that lasts as long as it is
-/// held.** The playhead does not move while the transport is stopped, so the
-/// length comes off the browser's own clock; what is asserted is the property
-/// the length has to have, which is that holding longer writes a longer note.
-/// An exact number would be asserting the speed of a socket.
+/// **A key of the pane's keyboard records a note that lasts as long as it is
+/// held**, once the desk is capturing.
 ///
-/// The note is taken back between the two holds. Both are played at the
-/// playhead, and a second note of the same pitch starting on the same frame is
-/// the same note - so without the step back the second hold would have nothing
-/// to add.
+/// The keyboard is an input rather than a drawing tool: a press is played into
+/// the lane, and the desk records it on exactly the terms it records a keyboard
+/// plugged into the strip. So this arms the lane, arms the transport and rolls
+/// the tape before pressing anything, which is the whole of what the gate asks
+/// for.
+///
+/// **Two presses at one pitch, and no step back between them**, because the
+/// tape is moving: the second lands further down it than the first and is a
+/// different note for that reason alone. What is asserted is the property the
+/// length has to have, which is that holding longer records a longer note. An
+/// exact number would be asserting the speed of a socket.
 #[tracing::instrument(skip_all)]
-pub async fn a_key_on_the_editors_keyboard_writes_a_held_note(
+pub async fn a_key_on_the_editors_keyboard_records_a_held_note(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    open_editor(driver, session).await?;
+    let seeded = capturing_midi_lane(driver, session).await?;
 
-    driver.find_one_by(TAKE).await?.context_click().await?;
-    driver.wait_count(TO_START, 1).await?;
-    driver.find_one_by(TO_START).await?.click().await?;
-
-    let seeded = editor_notes(driver).await?;
+    // Far apart, because the tape moves while the browser is being driven: a
+    // press and its release are several round trips apart whatever the hold
+    // asks for, and two holds that differ by less than that overhead would be
+    // asserting the speed of a socket rather than the length of a note.
     let mut lengths = Vec::new();
 
-    for held in [60u64, 400] {
-        let key = driver
-            .find_all(By::Css(EDITOR_KEYS))
-            .await?
-            .into_iter()
-            .next()
-            .context("the pane drew no keyboard to press")?;
+    for held in [200u64, 2_500] {
+        let key = driver.find_one_by(EDITOR_MIDDLE_C).await?;
 
         key.drag_by(0, 0).await?;
         driver.wait_count(EDITOR_KEY_HELD, 1).await?;
@@ -3792,42 +3790,192 @@ pub async fn a_key_on_the_editors_keyboard_writes_a_held_note(
         driver.drop_held().await?;
         driver.wait_count(EDITOR_KEY_HELD, 0).await?;
 
-        driver
-            .wait_until("the held key to write a note", async || {
-                Ok(editor_notes(driver).await?.len() > seeded.len())
-            })
-            .await?;
-
-        let written = editor_notes(driver)
-            .await?
-            .into_iter()
-            .filter(|note| !seeded.contains(note))
-            .collect::<Vec<_>>();
-
-        ensure!(
-            written.len() == 1,
-            "one hold of one key wrote {written:?}, which is not one note"
-        );
-
-        lengths.push(written[0].1);
-
-        driver.find_one_by(UNDO).await?.click().await?;
-
-        driver
-            .wait_until("the step back to take the note away again", async || {
-                Ok(editor_notes(driver).await? == seeded)
-            })
-            .await?;
+        lengths.push(held);
     }
 
+    // Stopped before the notes are read: the take is still growing while the
+    // tape rolls, and what it holds is settled when it is closed.
+    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+
+    driver
+        .wait_until("the held keys to be recorded", async || {
+            Ok(recorded_notes(driver, &seeded).await?.len() >= 2)
+        })
+        .await?;
+
+    let recorded = recorded_notes(driver, &seeded).await?;
+
     ensure!(
-        lengths[1] > lengths[0],
-        "holding a key longer did not write a longer note: {lengths:?}"
+        recorded.len() == 2,
+        "two presses recorded {recorded:?}, which is not two notes"
     );
 
-    driver.snapshot("tracks-note-played-in").await?;
+    ensure!(
+        recorded[1].1 > recorded[0].1,
+        "holding a key longer did not record a longer note: {recorded:?} \
+         against holds of {lengths:?}ms"
+    );
+
+    driver.snapshot("tracks-note-recorded-in").await?;
 
     Ok(())
+}
+
+/// **Nothing is recorded unless all three are open**: the lane armed, the
+/// transport recording, and the tape rolling.
+///
+/// Each is taken away on its own and the same press is made, so that what fails
+/// names which one was missing rather than that some combination did not work.
+/// The gates themselves are held to in `livemix`, where the arm the answer is
+/// read off lives; what a browser can say is that a press through the whole
+/// stack lands on the same answer.
+///
+/// **The press still sounds every time**, which is read off the bus's own
+/// reading rather than off the roll: playing a pitch and recording one are two
+/// paths, and a keyboard that went quiet whenever the tape was stopped would be
+/// unusable for what it is mostly used for.
+#[tracing::instrument(skip_all)]
+pub async fn a_key_records_nothing_unless_every_gate_is_open(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    let seeded = capturing_midi_lane(driver, session).await?;
+
+    // Rolling and recording on an armed lane, which is the state the gates are
+    // taken away from one at a time.
+    for missing in [Gate::Arm, Gate::Record, Gate::Play] {
+        set_gate(driver, missing, false).await?;
+
+        let key = driver.find_one_by(EDITOR_MIDDLE_C).await?;
+        key.drag_by(0, 0).await?;
+        driver.wait_count(EDITOR_KEY_HELD, 1).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        driver.drop_held().await?;
+        driver.wait_count(EDITOR_KEY_HELD, 0).await?;
+
+        // The pitch sounded even though nothing recorded it, which is the half
+        // that has to survive the gate.
+        driver.windows_run("toolbar-mixers", "mixers-open").await?;
+        driver.wait_texts(MIDI_EVENT, ["C4"]).await?;
+        driver.wait_texts(MIDI_AMOUNT, ["off"]).await?;
+        driver.open_window(TRACKS_ENTRY).await?;
+        show_pane(driver).await?;
+
+        let recorded = recorded_notes(driver, &seeded).await?;
+
+        ensure!(
+            recorded.is_empty(),
+            "a press was recorded with {missing:?} missing: {recorded:?}"
+        );
+
+        set_gate(driver, missing, true).await?;
+    }
+
+    Ok(())
+}
+
+/// One of the three answers that decide whether a press is recorded, as the
+/// browser reaches it.
+#[derive(Debug, Clone, Copy)]
+enum Gate {
+    /// The lane's own arm, which lives on the strip it taps.
+    Arm,
+    /// The transport's record arm.
+    Record,
+    /// The tape rolling.
+    Play,
+}
+
+const TRANSPORT_PLAY: &str = "[data-test='tracks-transport'] [data-test='play']";
+const TRANSPORT_STOP: &str = "[data-test='tracks-transport'] [data-test='stop']";
+const TRANSPORT_RECORD: &str = "[data-test='tracks-transport'] [data-test='record']";
+
+/// Open one gate or shut it. The lane's arm is on its strip and the other two
+/// are on the tracks bar, which is why this is not three presses of one row.
+async fn set_gate(driver: &mut TestDriver, gate: Gate, open: bool) -> Result<()> {
+    match gate {
+        Gate::Arm => {
+            driver.windows_run("toolbar-mixers", "mixers-open").await?;
+            driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
+            driver
+                .press_nth("menu block[data-test='record']", 0)
+                .await?;
+            driver.press_key(Key::Escape).await?;
+            driver.wait_count("menu", 0).await?;
+            driver.open_window(TRACKS_ENTRY).await?;
+            show_pane(driver).await?;
+        }
+        Gate::Record => {
+            driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
+        }
+        Gate::Play => match open {
+            true => driver.find_one_by(TRANSPORT_PLAY).await?.click().await?,
+            false => driver.find_one_by(TRANSPORT_STOP).await?.click().await?,
+        },
+    }
+
+    Ok(())
+}
+
+/// **The notes of everything the lane recorded**, which is whatever the pane
+/// draws that the seeded import did not put there.
+///
+/// **Taken away by value rather than by position.** The pane draws the take it
+/// recorded before the one that was imported, so counting the seeded notes off
+/// the front reads the wrong end of the list -- and reads it as a pass, because
+/// what is left is still notes.
+async fn recorded_notes(driver: &TestDriver, seeded: &[(u64, u64)]) -> Result<Vec<(u64, u64)>> {
+    let all = editor_notes(driver).await?;
+    Ok(all
+        .into_iter()
+        .filter(|note| !seeded.contains(note))
+        .collect())
+}
+
+/// **Bring the note pane back up**, which going to another window and back
+/// takes down. The gates are not all in one window -- the lane's arm is on its
+/// strip and the reading that says a press sounded is beside it -- so the pane
+/// is re-established rather than assumed.
+async fn show_pane(driver: &TestDriver) -> Result<()> {
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    if driver.find_all(By::Css(EDITOR)).await?.is_empty() {
+        driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    }
+
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(EDITOR_MIDDLE_C, 1).await?;
+    Ok(())
+}
+
+/// **A MIDI lane with every gate open**, which is what a press has to be made
+/// against before it records anything: the lane armed by its strip, the
+/// transport armed, and the tape rolling.
+async fn capturing_midi_lane(
+    driver: &mut TestDriver,
+    session: &e2e::Session,
+) -> Result<Vec<(u64, u64)>> {
+    one_midi_lane(driver, session).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+    driver.wait_count(EDITOR_MIDDLE_C, 1).await?;
+
+    // Read before anything rolls, so what a press adds is told apart from what
+    // the import put there by value rather than by where it is drawn.
+    let seeded = editor_notes(driver).await?;
+
+    driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
+    driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
+
+    driver
+        .wait_until("the tape to be rolling", async || {
+            Ok(driver.find_one_by(TRANSPORT_PLAY).await?.pressed().await?)
+        })
+        .await?;
+
+    Ok(seeded)
 }
 
 /// Making a bus that carries notes and nothing else, and its own strip.
@@ -3923,7 +4071,9 @@ pub async fn a_lost_browser_releases_the_pitch_it_was_sounding(
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
 
-    // A key sounds only where it would write, which is inside a take.
+    // Back to the start, so the press is made somewhere a reading of the take
+    // means something. A key sounds wherever it is pressed -- it is played into
+    // the lane rather than written into whatever is under the playhead.
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TO_START, 1).await?;
     driver.find_one_by(TO_START).await?.click().await?;
