@@ -796,3 +796,64 @@ pub async fn the_row_resets_from_its_slider_and_from_its_name(
 
     Ok(())
 }
+
+/// The plugin's own window, found by the key every plugin panel carries, and
+/// the one-line row its title stands in.
+const PLUGIN_TITLE_ROW: &str = "[data-window^='plugin:'] .window-title-lone";
+const PLUGIN_TITLE_TEXT: &str = "[data-window^='plugin:'] .window-title-text";
+
+/// **A title with more writing than its bar has room for is cut to fit rather
+/// than wrapped past it.** Docked, a panel is a fifth of the screen, and
+/// "Compressor: input1" is wider than the room that leaves; the row it stands
+/// in is a fixed `$title-height`, so a second line had nothing holding it and
+/// spilled over the panel underneath.
+#[tracing::instrument(skip_all)]
+pub async fn a_title_too_long_for_its_bar_is_cut_rather_than_wrapped(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_compressor(driver).await?;
+
+    let text = driver.find_one_by(PLUGIN_TITLE_TEXT).await?;
+    let row = driver.find_one_by(PLUGIN_TITLE_ROW).await?;
+
+    // The premise, in terms that hold whichever way the title is being drawn:
+    // the long name is the one on the bar, and the bar is the narrow one the
+    // dock gives it. Measuring the writing instead would read the same as a
+    // title that fits once it has wrapped onto a second line.
+    let drawn = text.prop("clientWidth").await?.parse::<f64>()?;
+
+    ensure!(
+        text.prop("textContent").await? == "Compressor: input1",
+        "the panel is not the one named after the plugin and its strip"
+    );
+
+    ensure!(
+        drawn < 200.0,
+        "the title has {drawn}px of bar here, which is not the docked panel \
+         this is about"
+    );
+
+    let room = row.prop("clientHeight").await?.parse::<f64>()?;
+    let stack = row.prop("scrollHeight").await?.parse::<f64>()?;
+
+    ensure!(
+        stack <= room,
+        "the title row holds {stack}px of writing in {room}px of bar, so the \
+         title is wrapping past the bar instead of being cut to it"
+    );
+
+    ensure!(
+        text.rect().await?.height <= room,
+        "the title is taller than the {room}px row it stands in"
+    );
+
+    // And it is cut rather than merely fitting: the writing is wider than the
+    // box drawing it, which is what leaves the ellipsis standing.
+    ensure!(
+        text.prop("scrollWidth").await?.parse::<f64>()? > drawn,
+        "the title fits its {drawn}px after all, so nothing here was cut"
+    );
+
+    Ok(())
+}

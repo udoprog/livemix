@@ -292,6 +292,7 @@ const SETTINGS_ENTRY: &str = "toolbar-settings";
 const SETTINGS_TAB: &str = "settings-tab";
 const ANALYZER_PAGE: &str = "analyzer";
 const RTA_TITLE: &str = "RTA";
+const SETTINGS_TITLE: &str = "Settings";
 
 /// **The analyzer's settings are set from the analyzer, and they are the same
 /// settings the page holds.**
@@ -366,6 +367,73 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
             Ok(said.contains("66"))
         })
         .await?;
+
+    Ok(())
+}
+
+/// The readout in the corner of the plot, and the box it is drawn in. It sits
+/// on `--scrim-color`, which is the one ground on this desk that does not move
+/// with the theme.
+const RTA_READOUT: &str = "[data-window='rta'] .rta-readout";
+
+/// **The readout is drawn for the scrim it stands on rather than for the desk
+/// around it.** Its ground is a fixed 80% black in both themes, so ink that
+/// follows the theme turns black-on-black in daylight; the frequency beside it
+/// and the ring around it were already pinned to the scrim, and the body of the
+/// readout has to be pinned the same way.
+#[tracing::instrument(skip_all)]
+pub async fn the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.find_one_by(PORT_ANALYZE).await?.click().await?;
+    driver.wait_count(RTA_WINDOW, 1).await?;
+    driver.wait_count(RTA_PANEL, 1).await?;
+
+    // Snapshot once the readout is up rather than while the plot is still
+    // waiting: the corner it is drawn in is the whole point of the frame.
+    driver.wait_count(RTA_READOUT, 1).await?;
+
+    driver.snapshot("rta-panel").await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver.choose("settings-tab", "layout").await?;
+
+    let mut inks = Vec::new();
+
+    for theme in ["light", "dark"] {
+        // The analyzer and the settings share the dock, so reading the plot
+        // puts the picker behind it and the next answer has to bring it back.
+        driver.raise_tab(SETTINGS_TITLE).await?;
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+
+        driver.raise_tab(RTA_TITLE).await?;
+
+        let readout = driver.find_one_by(RTA_READOUT).await?;
+        inks.push((theme, readout.css("color").await?));
+    }
+
+    let [(first, light), (second, dark)] = inks.as_slice() else {
+        bail!("the readout was read in {} themes, not two", inks.len());
+    };
+
+    ensure!(
+        light == dark,
+        "the readout is {light} on the {first} desk and {dark} on the {second} \
+         one, so it is following the theme rather than the scrim it is drawn on"
+    );
 
     Ok(())
 }

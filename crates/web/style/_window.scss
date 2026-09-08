@@ -185,7 +185,10 @@
 
 .window-title-text {
     flex: 1;
+    min-width: 0;
     color: $heading-color;
+
+    @include truncate;
 }
 
 .window-actions {

@@ -1490,6 +1490,19 @@ fn color_contrast(a: &str, b: &str) -> Result<f64> {
     Ok((a.max(b) + 0.05) / (a.min(b) + 0.05))
 }
 
+/// A token's `#rrggbb` in the spelling a computed `background-color` comes back
+/// in, so the two can be compared without parsing what the browser said.
+fn to_rgb(hex: &str) -> Result<String> {
+    let color = u32::from_str_radix(hex.trim_start_matches('#'), 16)?;
+
+    Ok(format!(
+        "rgb({}, {}, {})",
+        (color >> 16) & 255,
+        (color >> 8) & 255,
+        color & 255
+    ))
+}
+
 /// Where a knob's ring starts and stops, in the degrees its face is drawn in.
 async fn ring(driver: &TestDriver, selector: &str) -> Result<(f64, f64)> {
     let dial = driver.find_one_by(selector).await?;
@@ -1644,6 +1657,86 @@ pub async fn a_surfaces_settings_are_behind_its_cog(
 
     driver.open_windows_run("toolbar-surfaces").await?;
     driver.wait_texts(ROW, ["Studio"]).await?;
+
+    Ok(())
+}
+
+/// The bin on an unlocked cell, and the glyph inside it. The glyph is what
+/// changes colour under the pointer; the button is what the pointer has to be
+/// on for it to.
+const SURFACE_REMOVE: &str = "[data-test='surface-remove']";
+const SURFACE_REMOVE_GLYPH: &str = "[data-test='surface-remove'] .surface-remove-glyph";
+
+/// **The bin's glyph reads against the ground it is standing on once the
+/// pointer is on it.** Hovering the bin fills it with `--danger-color`, so the
+/// glyph has to wear the ink meant for an accent rather than the theme's
+/// emphasis text: those are near enough the same colour in the dark and
+/// opposite ones in daylight, so taking the wrong one leaves a near-black
+/// glyph on a dark red bin.
+#[tracing::instrument(skip_all)]
+pub async fn the_bins_glyph_reads_against_the_bin_under_the_pointer(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+    mute_onto_a_new_surface(driver).await?;
+
+    raise(driver, SURFACE_TAB).await?;
+    driver
+        .find_one_by_xpath(SURFACE_EDIT)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(SURFACE_REMOVE, 1).await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver.choose("settings-tab", "layout").await?;
+
+    for theme in ["light", "dark"] {
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+
+        raise(driver, SURFACE_TAB).await?;
+
+        // Answering the picker rebuilt the surface under a pointer that never
+        // moved, and a browser does not hand `:hover` to a fresh element until
+        // it does. Park it on the grid first so the step onto the bin is a real
+        // one; without this the second desk reads the bin's resting ink.
+        driver.find_one_by(SURFACE).await?.hover().await?;
+        driver.find_one_by(SURFACE_REMOVE).await?.hover().await?;
+
+        driver
+            .wait_until("the bin to take the pointer", async || {
+                let bin = driver.find_one_by(SURFACE_REMOVE).await?;
+                let danger = driver.computed(&bin, "", "--danger-color").await?;
+                Ok(bin.css("background-color").await? == to_rgb(&danger)?)
+            })
+            .await?;
+
+        let glyph = driver.find_one_by(SURFACE_REMOVE_GLYPH).await?;
+        let ink = driver.computed(&glyph, "", "--icon-color").await?;
+        let accent = driver.computed(&glyph, "", "--dark-text-color").await?;
+        let bin = driver.computed(&glyph, "", "--danger-color").await?;
+
+        // Which token was taken, so a regression says that rather than only
+        // that a ratio dropped.
+        ensure!(
+            ink == accent,
+            "{theme}: the hovered bin draws its glyph in {ink}, and the ink for \
+             an accent ground is {accent}"
+        );
+
+        // And why that is the token: the ratio is what the wrong one costs.
+        ensure!(
+            color_contrast(&ink, &bin)? >= 4.5,
+            "{theme}: glyph {ink} on the hovered bin {bin} is too faint to read"
+        );
+    }
 
     Ok(())
 }

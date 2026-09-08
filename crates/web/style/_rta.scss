@@ -185,12 +185,11 @@
     font-size: $text-sm;
     pointer-events: none;
 
-    color: $plot-rule-color;
+    color: rgba($light-color, 0.45);
 
     @include ring(rgba($light-color, 0.18));
 
     &-idle {
-        color: $plot-rule-color;
         font-style: italic;
     }
 }

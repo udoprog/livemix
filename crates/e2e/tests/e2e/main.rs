@@ -96,6 +96,7 @@ e2e::harness! {
         an_abandoned_edit_puts_the_reading_back,
         the_row_resets_from_its_slider_and_from_its_name,
         a_plugin_is_removed_from_the_strip_through_confirm,
+        a_title_too_long_for_its_bar_is_cut_rather_than_wrapped,
     },
     dsp::{
         signal_legend_squares_follow_text_without_resizing_entity_swatches(timings),
@@ -283,6 +284,7 @@ e2e::harness! {
         a_source_is_filtered_out_of_the_plot_without_being_turned_off,
         the_analyzer_remembers_which_reading_is_showing,
         the_analyzer_is_configured_from_the_analyzer,
+        the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk(internal_audio),
     },
     sessions::{
         joining_a_session_puts_the_surface_back,
@@ -362,6 +364,7 @@ e2e::harness! {
     },
     surface::{
         a_rotary_keeps_unfilled_travel_visible_in_both_themes,
+        the_bins_glyph_reads_against_the_bin_under_the_pointer,
         a_right_click_puts_a_control_on_a_surface,
         a_second_right_click_is_the_browsers,
         a_right_click_over_nothing_offers_nothing,
