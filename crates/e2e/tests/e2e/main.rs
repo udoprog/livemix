@@ -140,6 +140,8 @@ e2e::harness! {
         every_channel_shows_what_it_sends_to_and_what_feeds_it,
         an_input_ports_sends_survive_the_lock,
         a_route_strips_menu_watches_another_strips_routes,
+        a_route_strips_menu_watches_the_named_bus_sends,
+        a_route_strips_menu_watches_the_named_bus_feeds,
         one_mixer_shows_whichever_routes_were_asked_for,
         a_route_says_where_it_is_taken_from,
         a_midi_channel_stays_configurable_and_greys_only_carrying_nothing,

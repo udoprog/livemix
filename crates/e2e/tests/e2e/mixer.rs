@@ -450,11 +450,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     Ok(())
 }
 
-/// **A route strip's menu watches routes like any other strip's.** Right-
-/// clicking a send inside a mixer that is already showing routes has to give
-/// that section over to a different strip's routes, the same as right-clicking
-/// a strip on the desk does — the menu is the one way to get from one strip's
-/// routes to another's without backing out first.
+/// Route menus switch the filtered mixer to the strip named on the clicked row.
 #[tracing::instrument(skip_all)]
 pub async fn a_route_strips_menu_watches_another_strips_routes(
     driver: &mut TestDriver,
@@ -473,32 +469,86 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
         .await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    // Give the inputs section over to what the input port sends to.
+    const DIRECT_MENU: &str = "strip[data-target-type='direct'] [data-test='strip-menu']";
+    const TITLE: &str = ".window-title-text";
+
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
-    driver.wait_count(SENDS_TITLE, 1).await?;
-    driver.wait_texts(SENDS_TITLE, ["input1"]).await?;
-    driver.wait_count(INPUT_STRIPS, 1).await?;
+    driver.wait_texts(TITLE, ["Sends: input1"]).await?;
+    driver
+        .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main", "output1"])
+        .await?;
 
-    // The route strip in that section offers the same watching rows its own
-    // strip would: watching sends for the port it routes *for*.
-    driver
-        .context_press_nth(
-            "strip[data-target-type='bus-input'] [data-test='strip-menu']",
-            0,
-        )
-        .await?;
-    driver.wait_count("[data-test='sends']", 1).await?;
-    driver
-        .wait_count("[data-test='sends'].disabled", 0)
-        .await?;
-    driver.press_nth("[data-test='sends']", 0).await?;
+    // Repeat the cross-strip navigation without clearing the filter in between.
+    for _ in 0..2 {
+        driver.context_press_nth(DIRECT_MENU, 0).await?;
+        for action in ["config", "raw", "routes-in", "routes-out", "receives"] {
+            driver
+                .wait_count(&format!("menu [data-test='{action}']"), 1)
+                .await?;
+            driver
+                .wait_count(&format!("menu [data-test='{action}'].disabled"), 0)
+                .await?;
+        }
+        driver.wait_count("menu [data-test='sends'].disabled", 1).await?;
+        driver.wait_count("menu [data-test='strip-remove']", 0).await?;
+        driver.press_nth("menu [data-test='receives']", 0).await?;
+        driver.wait_texts(TITLE, ["Feeds: output1"]).await?;
+        driver
+            .wait_texts(By::XPath(ROUTE_NAMES), ["main", "input1", "output1"])
+            .await?;
 
-    // And pressing it gives the section over to that strip's sends.
-    driver.wait_texts(SENDS_TITLE, ["input1"]).await?;
-    driver.wait_count(INPUT_STRIPS, 1).await?;
+        driver.strip_menu(BUS_OUT_MENU, 0, "sends").await?;
+        driver.wait_texts(TITLE, ["Sends: main"]).await?;
+        driver
+            .wait_texts(By::XPath(ROUTE_NAMES), ["main", "output1"])
+            .await?;
+
+        // Both actions on the current anchor still work in the filtered mixer.
+        driver.strip_menu(BUS_MENU, 0, "receives").await?;
+        driver.wait_texts(TITLE, ["Feeds: main"]).await?;
+        driver
+            .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main"])
+            .await?;
+        driver.strip_menu(BUS_MENU, 0, "sends").await?;
+        driver.wait_texts(TITLE, ["Sends: main"]).await?;
+
+        driver.strip_menu(BUS_OUT_MENU, 0, "receives").await?;
+        driver.wait_texts(TITLE, ["Feeds: output1"]).await?;
+        driver.strip_menu(DIRECT_MENU, 0, "sends").await?;
+        driver.wait_texts(TITLE, ["Sends: input1"]).await?;
+    }
+
+    driver.strip_menu(DIRECT_MENU, 0, "config").await?;
+    driver.wait_count("[data-window='config']", 1).await?;
+    ensure!(
+        driver
+            .find_one_by("[data-test='config-name']")
+            .await?
+            .value()
+            .await? == "output1",
+        "the direct route's configuration must target the displayed output"
+    );
     driver
-        .wait_count("strip[data-target-type='bus-input']", 1)
+        .press_nth("[data-window='config'] [data-test='window-close']", 0)
         .await?;
+    driver.wait_page("page-mix").await?;
+    // An unconnected candidate has no stored route for the raw window to read.
+    driver.press_nth(EDIT, 0).await?;
+    driver
+        .press_nth("strip[data-target-type='direct'] [data-test='strip-link']", 0)
+        .await?;
+    driver
+        .wait_count("strip[data-target-type='direct'] [data-test='strip-link'].active", 1)
+        .await?;
+    driver.press_nth(EDIT, 0).await?;
+    driver.strip_menu(DIRECT_MENU, 0, "raw").await?;
+    driver
+        .wait_count("[data-window^='raw:direct:'] [data-test='raw-table']", 1)
+        .await?;
+    driver
+        .press_nth("[data-window^='raw:direct:'] [data-test='window-close']", 0)
+        .await?;
+    driver.wait_page("page-mix").await?;
 
     driver
         .find_one_by("[data-test='mix-showing-clear']")
@@ -507,7 +557,74 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
         .await?;
     driver.wait_count(SENDS_TITLE, 0).await?;
 
+    // Main-mixer actions must resolve to the same target and route contents.
+    driver.strip_menu(By::XPath(PORT_MENUS), 1, "receives").await?;
+    driver.wait_texts(TITLE, ["Feeds: output1"]).await?;
+    driver
+        .wait_texts(By::XPath(ROUTE_NAMES), ["main", "input1", "output1"])
+        .await?;
+    driver.press_nth("[data-test='mix-showing-clear']", 0).await?;
+    driver.strip_menu(BUS_MENU, 0, "sends").await?;
+    driver.wait_texts(TITLE, ["Sends: main"]).await?;
+    driver
+        .wait_texts(By::XPath(ROUTE_NAMES), ["main", "output1"])
+        .await?;
+
     Ok(())
+}
+
+async fn watch_bus_from_input_sends(
+    driver: &TestDriver,
+    action: &str,
+    title: &str,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.press_nth(EDIT, 0).await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 2).await?;
+    driver.press_nth(EDIT, 0).await?;
+    driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
+    driver
+        .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main", "output1"])
+        .await?;
+
+    driver
+        .context_press_nth(
+            "strip[data-target-type='bus-input'] [data-test='strip-menu']",
+            0,
+        )
+        .await?;
+    driver.snapshot(&format!("send-menu-{action}")).await?;
+    ensure!(
+        driver
+            .find_all(By::Css(format!("menu [data-test='{action}'].disabled")))
+            .await?
+            .is_empty(),
+        "the send row named main must offer {action} for that bus"
+    );
+    driver
+        .press_nth(&format!("menu [data-test='{action}']"), 0)
+        .await?;
+    driver.wait_texts(".window-title-text", [title]).await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn a_route_strips_menu_watches_the_named_bus_sends(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    watch_bus_from_input_sends(driver, "sends", "Sends: main").await
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn a_route_strips_menu_watches_the_named_bus_feeds(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    watch_bus_from_input_sends(driver, "receives", "Feeds: main").await
 }
 
 /// **A route that is wired survives the mixer being locked, read from either
