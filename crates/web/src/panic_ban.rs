@@ -46,9 +46,36 @@ mod tests {
         "unimplemented!",
     ];
 
+    /// Where a file's own test code starts, as a line index: its first
+    /// `#[cfg(test)]` (or `#[cfg(any(test, ...))]`) that opens test code
+    /// rather than gating a `mod name;` declaration. The difference is a whole
+    /// file: `main.rs` declares `panic_ban` that way on its twelfth line, and
+    /// stopping there left `main` itself - logger panic and all - unread.
+    fn test_code_starts_at(lines: &[&str]) -> usize {
+        for (index, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+
+            if !trimmed.starts_with("#[cfg(test)]") && !trimmed.starts_with("#[cfg(any(test") {
+                continue;
+            }
+
+            let gates_a_declaration = lines[index + 1..]
+                .iter()
+                .map(|line| line.trim())
+                .find(|line| !line.is_empty())
+                .is_some_and(|line| line.contains("mod ") && line.ends_with(';'));
+
+            if !gates_a_declaration {
+                return index;
+            }
+        }
+
+        lines.len()
+    }
+
     /// Every panicking-shaped line under `src`, skipping test code: a whole
-    /// file on [`EXEMPT_FILES`], or anything from a file's own first
-    /// `#[cfg(test)]` (or `#[cfg(any(test`) marker onward.
+    /// file on [`EXEMPT_FILES`], or anything from where
+    /// [`test_code_starts_at`] says the file's own test code begins.
     fn scan(root: &Path, dir: &Path, scanned: &mut usize, into: &mut Vec<(String, usize, String)>) {
         let entries = std::fs::read_dir(dir).expect("the crate's own sources");
 
@@ -77,14 +104,10 @@ mod tests {
             }
 
             let source = std::fs::read_to_string(&path).expect("a source file");
+            let lines = source.lines().collect::<Vec<_>>();
+            let cut = test_code_starts_at(&lines);
 
-            let cut = ["#[cfg(test)]", "#[cfg(any(test"]
-                .iter()
-                .filter_map(|marker| source.find(marker))
-                .min()
-                .unwrap_or(source.len());
-
-            for (index, line) in source[..cut].lines().enumerate() {
+            for (index, line) in lines[..cut].iter().enumerate() {
                 let trimmed = line.trim();
 
                 if trimmed.starts_with("//") {
@@ -112,9 +135,9 @@ mod tests {
              working rather than that the crate stopped having any",
         );
 
-        for (file, line, text) in hits {
+        for (file, line, text) in &hits {
             let allowed = ALLOWED.iter().any(|(allowed_file, allowed_text, _)| {
-                *allowed_file == file && *allowed_text == text
+                *allowed_file == file.as_str() && *allowed_text == text.as_str()
             });
 
             assert!(
@@ -124,6 +147,21 @@ mod tests {
                  unreachable, write the proof beside the call (see \
                  ui/markdown.rs) and add it to ALLOWED here with the same \
                  reason.",
+            );
+        }
+
+        for (allowed_file, allowed_text, _) in ALLOWED {
+            let still_there = hits.iter().any(|(file, _, text)| {
+                file.as_str() == *allowed_file && text.as_str() == *allowed_text
+            });
+
+            assert!(
+                still_there,
+                "{allowed_file} no longer shows `{allowed_text}` to the scan, \
+                 so its ALLOWED entry stands for nothing. Either the line went \
+                 away and the entry should go with it, or the scan stopped \
+                 reaching the line, which is the worse of the two and reads \
+                 exactly like a pass.",
             );
         }
     }

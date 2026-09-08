@@ -2471,6 +2471,16 @@ is empty. web's carries the exceptions that were argued rather than assumed: the
 boot-time logger panic, `ui/markdown.rs`'s provable `unreachable!`, and
 `components/eq.rs`'s descriptor lookup.
 
+**Where a file's test code starts is a judgement, and it was wrong once.** The
+scan used to stop at a file's first `#[cfg(test)]`, which is also how a
+`#[cfg(test)] mod panic_ban;` declaration is spelled - so `crates/web`'s
+`main.rs` was read as far as its twelfth line and no further, and the logger
+panic the allow-list claims to cover was never actually seen. A gated `mod
+name;` is a one-line statement about another file and no longer ends the scan.
+Every allow-list entry is now also checked to still match a line the scan
+found: an entry that stands for nothing means either the line went away or the
+scan stopped reaching it, and the second reads exactly like a pass.
+
 **That last one is settled and should not be re-filed.** `eq::param` unwraps the
 `Option` from `descriptor(PluginKind::Eq).param(index)`, and three separate
 bounds hold it: `eq::bands` clamps a stored count to `MAX_BANDS`,
