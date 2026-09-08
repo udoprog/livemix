@@ -4678,14 +4678,15 @@ is a property of the controller and never of a link or a device, and "which
 protocol is this device speaking" is not a question the model asks - it is
 answered by which controller the device belongs to.
 
-Note what that does **not** say. It is one controller with many devices, not one
-port shared by many controllers; the latter is what `Connection` was and it stays
-retired.
+Each controller has one protocol even when a port's `controllers` list names
+several controllers. Each reads the port in its own protocol. The retired
+`Connection` type is not needed to represent those joins.
 
-**A controller's ports are ordinary ports, and the routing window treats them so
-- verified in code 2026-09-02.** `control` exists always and `mouth` exactly when
-`feedback` is on (`shared/midi.rs:232`, `reconcile_controller_ports`, which
-branches on `held.feedback` for the mouth). In the matrix they are
+**A controller's ports are ordinary ports, and the routing window treats them so.**
+For an unsubscribed controller, `reconcile_controller_ports` supplies a missing
+input and, when `feedback` is on, a missing output. Subscription and feedback-off
+retire only automatically managed ports; explicitly written joins remain.
+In the matrix they are
 `RoutingKind::Control(Input)` for the ear and `Control(Output)` for the mouth, and
 `probes` builds them **identically** to `RoutingKind::Ports(direction)` - the same
 `End::Port(own)` with a side - differing only by `control: true` on the `Line`.
@@ -4710,36 +4711,39 @@ There are two links, not three:
 - A **`Controller`** (`api::controller`) is what a person means by "my
   Minilab": a name, a colour, an order, whether it is shared, which protocol it
   speaks and whether it has feedback. **It names no ports** - that reference
-  runs the other way, and `api::Port::controllers` is the list. The ports in the
-  middle are not things anybody makes or joins by hand.
-- **`Connection` is gone**, and with it a port joined to a controller by hand. A
-  controller still *has* a control port, and a mouth exactly when `feedback` is
-  on; what changed is who says so. See *Controllers, protocols, and associated ports*, which is the authoritative statement.
-- **The server owns the lifecycle**, the way `Bridge::reconcile_ears` restates
-  the ears: `SharedState::reconcile_controller_ports` makes sure every
-  controller has its control port, has a mouth exactly when it asks for one, and
-  that a port whose controller has gone goes with it. A port identifier is the
-  server's to draw, which is why this cannot be a browser writing a config row
-  and hoping.
-  - **A client cannot say what a controller's ports are**, and since the row
-    carries nothing about ports it could not if it tried -
-    `set_controller_config` existed only to stop that and is gone.
-    `a_stale_row_cannot_take_a_controllers_ports_away` stays anyway, because the
-    pass that follows a client's write is still free to get it wrong: writing
-    the row and reconciling used to make a second pair and orphan the first.
+  runs the other way, and `api::Port::controllers` is the list. The raw window's
+  `controller` row is writable through `set_port_config`.
+- **An explicit write owns the entire join list**, including a write of the
+  same list. The stored `controller-managed` key records whether reconcile
+  created the row and still manages it. A controller-row write clears that
+  marker; a client cannot set the marker itself. A missing marker defaults to
+  false, preserving an existing join whose author is unknown as explicit.
+- **Reconcile manages only its own rows.** It creates missing ports as above
+  and names, colours and retires only managed ports. Explicit joins take
+  precedence over subscription and feedback settings. Controller removal also
+  retires only managed ports, leaving explicit joins available if the same
+  controller is added again. Ownership persists across reloads.
+  - **Write an empty controller list as `[]`.** Omitting its stored value would
+    leave the previous join in the database and restore it on reload.
+  - `a_raw_controller_join_survives_reconcile` covers explicit writes and
+    automatic retirement in the same pass;
+    `raw_controller_joins_keep_their_authorship_after_restart` covers stored
+    ownership, multiple controllers and clearing a join.
+    `a_stale_row_cannot_take_a_controllers_ports_away` still guards a different
+    operation: updating the controller's own settings must not replace its
+    existing ports with a second pair.
   - `retire_port` is `remove_port` with origin `ChannelId::NONE`, so a
     desk-initiated removal reaches **everybody including the client that
     pressed**. `remove_port` excludes the asker, which is right for a removal
     the asker performed and wrong for one the desk decided.
 - **`MidiMapping` and `Subscription::local` name a `ControllerId`**, not a port.
   A controller is the mapping namespace, so controller 7 on one desk cannot
-  collide with controller 7 on another; and a controller taken up over a link
-  has no local port at all, which is why nothing downstream has to know the word
-  "peer".
+  collide with controller 7 on another. A controller taken up over a link needs
+  no local port, though an explicit local join may remain.
 - `SharedState::on_midi_message(port, data)` notes the traffic against the port
   and then fans out to `on_controller_message(controller, data)` for every
-  controller that owns it. A remote controller has no port, so the message path
-  could not go on taking one.
+  controller that owns it. Peer traffic addresses the controller directly,
+  without requiring a local port.
 - The backend still has `Bridge::reconcile_ears`, restating
   `Processor::set_ears` from `SharedState::control_ports` every pass.
 
@@ -4772,7 +4776,8 @@ and no port appeared anywhere. What replaced it:
   `WindowKind::Controllers`) is where a controller is made, named, coloured,
   ordered, shared, given its protocol and its feedback switch — with the remote
   half, where a controller another machine shares is taken up, beside it. There
-  is nothing to join or detach.
+  are no join or detach controls on that page; explicit joins are edited in a
+  port's raw controller row.
 - **A controller's own menu is where its ports are reached**, and the two rows
   `ControllerMenu` ends with are the only way to what either port has stored.
   Every other port on the desk opens its stored rows from its strip's menu;
@@ -4781,8 +4786,9 @@ and no port appeared anywhere. What replaced it:
   really have — `controllers_config` writes it exactly where a port has
   controllers, and `Port::set_config` takes it back — and until the menu grew
   the rows it was stored, drawn, writable and reachable from nowhere. A
-  controller taken up over a link has no local port on either side, so it gets
-  neither row rather than a row that opens nothing.
+  controller taken up over a link normally has no local ports. The menu offers
+  a raw row for each direction that has a joined port, including an explicit
+  join retained after subscription.
 - **The rules window** is where a port is pointed at hardware.
   `midi_devices::AddDevice` is the machine's own list of MIDI hardware as a
   press, and what a press writes is an ordinary rule on the port, editable by
