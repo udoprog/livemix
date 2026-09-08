@@ -289,6 +289,188 @@ async fn one_lane(driver: &mut e2e::TestDriver) -> Result<()> {
     Ok(())
 }
 
+async fn export_import(driver: &TestDriver, path: &std::path::Path, count: usize) -> Result<()> {
+    // Separate imports on the timeline so export numbering does not depend on
+    // the order of randomly generated take IDs at the same position.
+    let before = driver.find_all_texts(CLOCK).await?;
+    driver.find_one_by("body").await?.send_keys(END).await?;
+    driver
+        .wait_until(
+            "the playhead to reach the existing takes' end",
+            async || Ok(driver.find_all_texts(CLOCK).await? != before),
+        )
+        .await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&path.display().to_string())
+        .await?;
+    driver.wait_count(TAKE, count).await
+}
+
+async fn export_name(driver: &TestDriver) -> Result<String> {
+    let name = driver
+        .find_one_by("[data-test='lane-name']")
+        .await?
+        .attr("placeholder")
+        .await?;
+    ensure!(!name.is_empty(), "the export fixture needs a named lane");
+    Ok(name)
+}
+
+async fn export_select(driver: &TestDriver, count: usize) -> Result<()> {
+    take_up(driver, "hand").await?;
+    let mut takes = Vec::new();
+    for take in driver.find_all(By::Css(TAKE)).await? {
+        takes.push((take.attr("data-at").await?.parse::<u64>()?, take));
+    }
+    takes.sort_by_key(|(at, _)| *at);
+    for (index, (_, take)) in takes.iter().take(count).enumerate() {
+        let snippet = take.attr("data-snippet").await?;
+        let rows = driver
+            .find_all(By::Css(&format!(
+                "{TAKE}[data-snippet='{snippet}'] .piano-row"
+            )))
+            .await?;
+        let grab = rows.first().unwrap_or(take);
+        if index == 0 {
+            grab.drag_by(0, 0).await?;
+            driver.drop_held().await?;
+        } else {
+            grab.extend_click().await?;
+        }
+    }
+    driver.wait_count(&format!("{TAKE}.selected"), count).await
+}
+
+async fn export_file(driver: &TestDriver, name: &str) -> Result<Vec<u8>> {
+    let path = driver.downloads().join(name);
+    driver
+        .wait_until(format!("completed download {name}"), async || {
+            let files = std::fs::read_dir(driver.downloads())?
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect::<std::io::Result<Vec<_>>>()?;
+            Ok(files.len() == 1 && path.is_file() && std::fs::metadata(&path)?.len() > 0)
+        })
+        .await?;
+    // Attachments keep the mixer document open; a response without attachment
+    // disposition would instead navigate to the resource.
+    driver.wait_count(LANE_HEAD, 1).await?;
+    Ok(std::fs::read(path)?)
+}
+
+fn exported_wav(bytes: &[u8], frames: u32) -> Result<()> {
+    let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes))?;
+    ensure!(
+        wav.spec().channels == 1 && wav.spec().sample_rate == 44_100,
+        "export changed the imported audio format: {:?}",
+        wav.spec()
+    );
+    ensure!(
+        wav.duration() == frames,
+        "export has {} frames, expected {frames}",
+        wav.duration()
+    );
+    let samples = wav
+        .samples::<f32>()
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (n, sample) in samples.into_iter().enumerate() {
+        let expected = ((n % 2_000) as i32 * 16 - 16_000) as f32 / 32768.0;
+        ensure!(
+            (sample - expected).abs() < 0.00001,
+            "exported sample {n}: {sample}, expected {expected}"
+        );
+    }
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn export_download_single_audio_take(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 441_000).await?;
+    let name = export_name(driver).await?;
+    export_select(driver, 1).await?;
+    driver.press_nth("[data-test='export-takes']", 0).await?;
+    exported_wav(
+        &export_file(driver, &format!("{name} 1.wav")).await?,
+        441_000,
+    )
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn export_download_selected_takes_as_zip(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 441_000).await?;
+    let name = export_name(driver).await?;
+    for (count, frames) in [(2, 882_000), (3, 1_323_000)] {
+        let path = session.write_wav(&format!("take-{count}.wav"), 44_100, frames)?;
+        export_import(driver, &path, count).await?;
+    }
+    export_select(driver, 2).await?;
+    driver.press_nth("[data-test='export-takes']", 0).await?;
+    let bytes = export_file(driver, "tracks.zip").await?;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+    ensure!(
+        zip.len() == 2,
+        "only the two selected takes belong in the zip"
+    );
+    for (index, frames) in [(1, 441_000), (2, 882_000)] {
+        use std::io::Read as _;
+        let mut file = zip.by_name(&format!("{name} {index}.wav"))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        exported_wav(&bytes, frames)?;
+    }
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn export_download_midi_refusal_names_the_take(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+    let name = export_name(driver).await?;
+    export_select(driver, 1).await?;
+    driver.press_nth("[data-test='export-takes']", 0).await?;
+    // window.location displays the server's plain-text 400 response in Firefox.
+    // Assert the actual document, without replacing navigation with a fetch.
+    driver
+        .wait_texts(
+            "body",
+            [&format!("{name} 1: MIDI takes cannot be exported as WAV")],
+        )
+        .await?;
+    ensure!(
+        std::fs::read_dir(driver.downloads())?.next().is_none(),
+        "a refused MIDI take must not create a download"
+    );
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn export_download_mixed_selection_keeps_audio(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 441_000).await?;
+    let name = export_name(driver).await?;
+    let midi = session.write_midi("notes.lmid", 2)?;
+    export_import(driver, &midi, 2).await?;
+    export_select(driver, 2).await?;
+    driver.press_nth("[data-test='export-takes']", 0).await?;
+    exported_wav(
+        &export_file(driver, &format!("{name} 1.wav")).await?,
+        441_000,
+    )
+}
+
 async fn lane_points(driver: &TestDriver, disabled: [bool; 2]) -> Result<()> {
     // Picking a point's own insertion leaves the lane's context menu standing
     // (only choosing a source/feed target clears it, `Msg::RetapPoint` and

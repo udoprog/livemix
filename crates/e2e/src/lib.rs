@@ -91,9 +91,47 @@ impl Browser {
 
     async fn connect(
         mut webdriver: Driver,
-        caps: Capabilities,
+        mut caps: Capabilities,
         deadline: time::Instant,
     ) -> Result<Self> {
+        let downloads = tempfile::tempdir().context("creating browser download directory")?;
+        let directory = downloads.path().to_string_lossy().into_owned();
+        let key = match webdriver.engine() {
+            Engine::Firefox => "moz:firefoxOptions",
+            Engine::Chrome => "goog:chromeOptions",
+        };
+        if !caps.contains_key(key) {
+            caps.set(key, serde_json::json!({}))?;
+        }
+        match webdriver.engine() {
+            Engine::Firefox => {
+                let options = caps
+                    .get_mut("moz:firefoxOptions")
+                    .context("Firefox capabilities have no options")?;
+                let prefs = options
+                    .as_object_mut()
+                    .context("Firefox options")?
+                    .entry("prefs")
+                    .or_insert_with(|| serde_json::json!({}));
+                let prefs = prefs.as_object_mut().context("Firefox preferences")?;
+                prefs.insert("browser.download.folderList".into(), 2.into());
+                prefs.insert("browser.download.dir".into(), directory.into());
+                prefs.insert("browser.download.useDownloadDir".into(), true.into());
+                prefs.insert(
+                    "browser.helperApps.neverAsk.saveToDisk".into(),
+                    "audio/wav,application/zip".into(),
+                );
+            }
+            Engine::Chrome => {
+                let options = caps
+                    .get_mut("goog:chromeOptions")
+                    .context("Chrome capabilities have no options")?;
+                options["prefs"] = serde_json::json!({
+                    "download.default_directory": directory,
+                    "download.prompt_for_download": false,
+                });
+            }
+        }
         tracing::info!(
             "{} address: {:?}",
             webdriver.engine().driver(),
@@ -118,6 +156,7 @@ impl Browser {
                 wait_timeout: WAIT_TIMEOUT,
                 load_timeout: LOAD_TIMEOUT,
                 waiting: Waiting::default(),
+                downloads,
             },
         })
     }
@@ -125,6 +164,9 @@ impl Browser {
     /// Put the window back the way a test expects to find it and go to `url`.
     async fn reset(&mut self, url: &str) -> Result<()> {
         self.driver.waiting.clear();
+        for file in std::fs::read_dir(self.driver.downloads.path())? {
+            std::fs::remove_file(file?.path())?;
+        }
         self.driver.set_window_size(WINDOW.0, WINDOW.1).await?;
         self.driver.inner.goto(url).await?;
         Ok(())
@@ -836,12 +878,18 @@ impl TestElement {
 /// Wrapper for `WebDriver` which adds convenience methods for testing.
 pub struct TestDriver {
     inner: WebDriver,
+    downloads: tempfile::TempDir,
     wait_timeout: Duration,
     load_timeout: Duration,
     waiting: Waiting,
 }
 
 impl TestDriver {
+    /// Files saved by this browser, cleared before each test and removed when it closes.
+    pub fn downloads(&self) -> &std::path::Path {
+        self.downloads.path()
+    }
+
     /// What this browser's test was last waiting for, for the runner to hang
     /// off a report of giving up on it.
     pub(crate) fn waiting(&self) -> Waiting {

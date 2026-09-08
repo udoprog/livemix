@@ -399,6 +399,10 @@ e2e::harness! {
         two_untitled_surfaces_are_told_apart_by_colour,
     },
     tracks::{
+        export_download_single_audio_take,
+        export_download_selected_takes_as_zip,
+        export_download_midi_refusal_names_the_take,
+        export_download_mixed_selection_keeps_audio,
         a_takes_waveform_is_drawn_after_either_edge_is_pulled,
         both_halves_of_a_cut_take_draw_their_waveforms,
         a_grown_take_asks_for_what_it_grew_into,
