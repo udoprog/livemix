@@ -839,6 +839,7 @@ fn ruler_ticks(width: f64) -> usize {
 const MAX_TICKS: usize = 10;
 
 pub(crate) enum Msg {
+    LaneScrolled,
     SetL10n(L10n),
     Changed,
     Frame,
@@ -1030,6 +1031,8 @@ pub(crate) struct Tracks {
     pressed: Option<Gesture>,
     band: Option<Band>,
     lanes: NodeRef,
+    /// Saved CSS-pixel offset, pending until the initial lane list is ready.
+    restore_scroll: Option<i32>,
     width: SizeWatch,
     ruler_width: f64,
     shifted: bool,
@@ -1167,6 +1170,7 @@ impl Component for Tracks {
             pressed: None,
             band: None,
             lanes: NodeRef::default(),
+            restore_scroll: Some(view::load_scroll()),
             width: SizeWatch::new(),
             ruler_width: 0.0,
             shifted: false,
@@ -1197,7 +1201,7 @@ impl Component for Tracks {
             notes: HashMap::new(),
             asks: notes::Asks::default(),
             note_presses: RefCell::new(HashMap::new()),
-            pitch: HashMap::new(),
+            pitch: view::load_pitch(),
             fitted: HashMap::new(),
             roll: None,
             editing: None,
@@ -1217,6 +1221,15 @@ impl Component for Tracks {
 
     /// Ask for the waveforms and the notes of whatever is already there.
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
+        // The initial state arrives asynchronously. Applying scroll to an
+        // empty lane list would clamp it to zero before its lanes are drawn.
+        if ctx.props().ready {
+            if let Some(lanes) = self.lanes.cast::<web_sys::Element>() {
+                if let Some(top) = self.restore_scroll.take() {
+                    lanes.set_scroll_top(top);
+                }
+            }
+        }
         if first_render {
             self.want_peaks(ctx);
             self.want_notes(ctx);
@@ -1228,6 +1241,14 @@ impl Component for Tracks {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
+            Msg::LaneScrolled => {
+                if self.restore_scroll.is_none() {
+                    if let Some(lanes) = self.lanes.cast::<web_sys::Element>() {
+                        view::store_scroll(lanes.scroll_top());
+                    }
+                }
+                false
+            }
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 self.titles.borrow_mut().clear();
@@ -1313,7 +1334,13 @@ impl Component for Tracks {
                         self.roll = None;
                     }
 
-                    self.pitch.retain(|id, _| tracks.get(id).is_some());
+                    if ctx.props().ready {
+                        let before = self.pitch.len();
+                        self.pitch.retain(|id, _| tracks.get(id).is_some());
+                        if self.pitch.len() != before {
+                            view::store_pitch(&self.pitch);
+                        }
+                    }
 
                     self.lane_presses
                         .borrow_mut()
@@ -2814,6 +2841,7 @@ impl Component for Tracks {
                         matches!(self.tool, Tool::Paint).then_some("painting"),
                     )}
                     style={self.lanes_style()}
+                    onscroll={link.callback(|_: Event| Msg::LaneScrolled)}
                     tabindex="0"
                     {onpointerdown}
                     {onpointermove}

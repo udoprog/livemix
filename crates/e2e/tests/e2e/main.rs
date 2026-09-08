@@ -415,6 +415,8 @@ e2e::harness! {
         a_takes_reading_follows_what_it_reads,
         panning_the_timeline_moves_it_by_what_the_wheel_gave,
         the_tracks_view_survives_reload_and_is_shared_on_tab_open,
+        lane_scroll_survives_reload,
+        pitch_view_survives_reload,
         restored_tracks_view_keeps_editing_usable,
         tracks_view_defaults_when_storage_is_obsolete_or_blocked,
         restored_tracks_view_keeps_lane_reordering(desk),

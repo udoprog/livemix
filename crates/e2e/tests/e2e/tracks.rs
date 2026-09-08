@@ -6,6 +6,9 @@ use e2e::prelude::*;
 mod peaks_verification;
 pub use peaks_verification::a_quiet_bucket_append_preserves_the_earlier_transient;
 
+mod vertical_view;
+pub use vertical_view::{lane_scroll_survives_reload, pitch_view_survives_reload};
+
 /// The tracks row of the toolbar's windows menu, and the grid button in the
 /// window it opens.
 const TRACKS_ENTRY: &str = "toolbar-tracks";

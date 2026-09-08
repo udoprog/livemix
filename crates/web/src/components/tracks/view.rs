@@ -4,11 +4,82 @@
 //! they move with every wheel tick and drag, so they live in this browser's
 //! localStorage rather than the session-config table the other tracks settings
 //! use - see `crate::session` and `crate::l10n` for the same pattern.
+//!
+//! Lane scroll and explicit pitch ranges use separate versioned entries, so
+//! scrolling does not rewrite the pitch map or replace the horizontal view.
+//! Pitch ranges follow track identifiers; automatic note fitting is not stored.
+//! An unsupported version or invalid range rejects the whole entry.
 
+use std::collections::HashMap;
+use std::fmt::Write;
+
+use api::TrackId;
 use web_sys::Storage;
+
+use crate::components::Pitch;
 
 /// localStorage key under which the view transform is remembered.
 const STORAGE_KEY: &str = "tracks-view";
+const SCROLL_KEY: &str = "tracks-lane-scroll";
+const PITCH_KEY: &str = "tracks-pitch-view";
+
+pub(super) fn load_scroll() -> i32 {
+    read(SCROLL_KEY)
+        .and_then(|raw| parse_scroll(&raw))
+        .unwrap_or_default()
+}
+
+fn parse_scroll(raw: &str) -> Option<i32> {
+    raw.strip_prefix("1 ")?.parse().ok().filter(|top| *top >= 0)
+}
+
+pub(super) fn store_scroll(top: i32) {
+    write(SCROLL_KEY, &format!("1 {}", top.max(0)));
+}
+
+/// Only explicit ranges are stored. Missing lanes continue to fit their notes.
+pub(super) fn load_pitch() -> HashMap<TrackId, Pitch> {
+    read(PITCH_KEY)
+        .and_then(|raw| parse_pitch(&raw))
+        .unwrap_or_default()
+}
+
+fn parse_pitch(raw: &str) -> Option<HashMap<TrackId, Pitch>> {
+    let mut fields = raw.split_whitespace();
+    if fields.next()? != "1" {
+        return None;
+    }
+    let mut pitch = HashMap::new();
+    while let Some(id) = fields.next() {
+        let id: TrackId = id.parse().ok()?;
+        let range = Pitch {
+            low: fields.next()?.parse().ok()?,
+            span: fields.next()?.parse().ok()?,
+        };
+        if id == TrackId::EMPTY || range.held() != range || pitch.insert(id, range).is_some() {
+            return None;
+        }
+    }
+    Some(pitch)
+}
+
+pub(super) fn store_pitch(pitch: &HashMap<TrackId, Pitch>) {
+    let mut raw = String::from("1");
+    for (id, range) in pitch {
+        let _ = write!(raw, " {id} {} {}", range.low, range.span);
+    }
+    write(PITCH_KEY, &raw);
+}
+
+fn read(key: &str) -> Option<String> {
+    storage()?.get_item(key).ok().flatten()
+}
+
+fn write(key: &str, raw: &str) {
+    if let Some(storage) = storage() {
+        let _ = storage.set_item(key, raw);
+    }
+}
 
 /// The view transform: how much of the timeline is on screen, and where its
 /// left edge sits.
@@ -66,6 +137,28 @@ fn parse(raw: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vertical_views_reject_obsolete_or_invalid_payloads() {
+        assert_eq!(parse_scroll("1 240"), Some(240));
+        for raw in ["240", "0 240", "1 -1", "1 NaN", "1 2147483648"] {
+            assert_eq!(parse_scroll(raw), None, "{raw}");
+        }
+        let id = TrackId::new(1);
+        let valid = format!("1 {id} 48 24");
+        assert_eq!(parse_pitch(&valid).unwrap()[&id], Pitch::default());
+        for raw in [
+            format!("0 {id} 48 24"),
+            format!("1 {id} 48 0"),
+            format!("1 {id} 127 4"),
+            format!("1 {id} 48"),
+            format!("1 {id} 48 24 {id} 48 24"),
+            "1 invalid 48 24".into(),
+        ] {
+            assert!(parse_pitch(&raw).is_none(), "{raw}");
+        }
+        assert!(parse_pitch("1").unwrap().is_empty());
+    }
 
     /// `parse` stands in for the whole of what `load` may trust: a payload that
     /// parses to a non-finite number is corrupt, not a position.

@@ -1401,12 +1401,17 @@ impl Tracks {
         }
 
         self.pitch.insert(track_id, now);
+        view::store_pitch(&self.pitch);
         true
     }
 
     /// Give a lane's keyboard back to the notes that are on it.
     pub(crate) fn fit_pitch(&mut self, track_id: TrackId) -> bool {
-        self.pitch.remove(&track_id).is_some()
+        let changed = self.pitch.remove(&track_id).is_some();
+        if changed {
+            view::store_pitch(&self.pitch);
+        }
+        changed
     }
 }
 
