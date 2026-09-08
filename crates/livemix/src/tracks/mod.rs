@@ -76,6 +76,16 @@ pub(crate) struct Format {
     pub(crate) channels: u8,
 }
 
+impl Format {
+    fn audio_format(self) -> Option<(u32, u8)> {
+        self.audio.then_some((self.rate, self.channels))
+    }
+
+    fn notes_rate(self) -> Option<u32> {
+        self.notes.then_some(self.rate)
+    }
+}
+
 /// What a track's rings are built for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Formats {
@@ -130,7 +140,8 @@ struct DiskClaimPause {
 }
 
 impl Exchange {
-    /// Make a pair of rings for one track, discarding whatever was there.
+    /// Replace only streams whose format changed. The other rings may hold
+    /// queued capture or playback and must remain connected to their owners.
     pub(crate) fn provision(&self, track_id: TrackId, formats: Formats) {
         let ring = |format: Format| match format.audio {
             true => {
@@ -152,25 +163,23 @@ impl Exchange {
             false => (None, None),
         };
 
-        let (capture_tx, capture_rx) = ring(formats.capture);
-        let (playback_tx, playback_rx) = ring(formats.playback);
-        let (capture_events_tx, capture_events_rx) = events(formats.capture);
-        let (playback_events_tx, playback_events_rx) = events(formats.playback);
+        let mut tracks = self.tracks.lock();
+        let ends = tracks.entry(track_id).or_default();
+        let old = ends.formats;
 
-        self.tracks.lock().insert(
-            track_id,
-            Ends {
-                formats: Some(formats),
-                capture_tx,
-                capture_rx,
-                playback_tx,
-                playback_rx,
-                capture_events_tx,
-                capture_events_rx,
-                playback_events_tx,
-                playback_events_rx,
-            },
-        );
+        if old.map(|f| f.capture.audio_format()) != Some(formats.capture.audio_format()) {
+            (ends.capture_tx, ends.capture_rx) = ring(formats.capture);
+        }
+        if old.map(|f| f.playback.audio_format()) != Some(formats.playback.audio_format()) {
+            (ends.playback_tx, ends.playback_rx) = ring(formats.playback);
+        }
+        if old.map(|f| f.capture.notes_rate()) != Some(formats.capture.notes_rate()) {
+            (ends.capture_events_tx, ends.capture_events_rx) = events(formats.capture);
+        }
+        if old.map(|f| f.playback.notes_rate()) != Some(formats.playback.notes_rate()) {
+            (ends.playback_events_tx, ends.playback_events_rx) = events(formats.playback);
+        }
+        ends.formats = Some(formats);
     }
 
     /// What a track's rings were built for, if it has any.
@@ -332,9 +341,6 @@ mod tests {
         println!("rate,lanes,format,capture_bytes,playback_bytes,total_bytes");
         for rate in [48_000, 96_000] {
             for lanes in [1, 16, 64, 128] {
-                let exchange = Exchange::default();
-                // Reuse identifiers across format changes, including removing
-                // capture while keeping both playback formats available.
                 for (
                     name,
                     capture_audio,
@@ -351,6 +357,9 @@ mod tests {
                     ("midi-capture/mixed-playback", false, true, true, true, 2),
                     ("no-capture/mixed-playback", false, false, true, true, 2),
                 ] {
+                    // Each measurement owns fresh rings; unchanged streams
+                    // otherwise stay with the endpoints claimed last time.
+                    let exchange = Exchange::default();
                     let formats = Formats {
                         capture: Format {
                             rate,
@@ -400,7 +409,7 @@ mod tests {
                         capture_bytes + playback_bytes
                     );
                     // All lanes remain allocated together until measured.
-                    // Check both directions after every format replacement.
+                    // Check both directions of every measured format.
                     for (device, disk) in claimed {
                         roundtrip(formats, device, disk, 60);
                     }

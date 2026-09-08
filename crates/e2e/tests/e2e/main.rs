@@ -509,6 +509,8 @@ e2e::harness! {
         a_recorded_take_undoes_whole_and_redoes_with_its_notes(internal_audio),
         capture_rejects_take_mute(internal_audio),
         capture_rejects_lane_removal(internal_audio),
+        audio_capture_survives_disarming_a_midi_track(internal_audio),
+        audio_capture_survives_disabling_midi_capture(internal_audio),
         a_held_key_is_on_the_take_before_it_is_let_go(internal_audio),
         a_key_records_nothing_unless_every_gate_is_open(internal_audio),
     },

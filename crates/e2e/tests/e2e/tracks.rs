@@ -5192,6 +5192,127 @@ const CAPTURE: &str = "[data-test='lane-menu-capture']";
 const CAPTURE_ON: &str = "[data-test='lane-menu-capture'].active";
 const CAPTURE_OFF: &str = "[data-test='lane-menu-capture'].unavailable";
 
+/// Keep the audio take's identity and growth across a MIDI capture change.
+async fn audio_survives_midi_toggle(driver: &mut TestDriver, separate: bool) -> Result<()> {
+    one_lane(driver).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    if separate {
+        driver.press_nth(EDIT, 0).await?;
+        driver.context_press_nth(ADD_INPUT, 0).await?;
+        driver.press_nth(ADD_MIDI, 0).await?;
+        driver.wait_count(PORT_STRIPS, 2).await?;
+        driver.press_nth(EDIT, 0).await?;
+        arm(driver, 1).await?;
+    } else {
+        driver.strip_menu(STRIP_MENU, 0, "config").await?;
+        driver
+            .press_nth("[data-test='config-midi-enabled']", 0)
+            .await?;
+        driver
+            .wait_count("[data-test='config-midi-enabled'][aria-pressed='true']", 1)
+            .await?;
+    }
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver
+        .wait_count(LANE_HEAD, if separate { 2 } else { 1 })
+        .await?;
+    driver.press_nth(TRANSPORT_RECORD, 0).await?;
+    driver.press_nth(TRANSPORT_PLAY, 0).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 2).await?;
+
+    let audio = format!("{TAKE}:not(:has([data-test='piano-roll']))");
+    driver.wait_count(&audio, 1).await?;
+    let id = driver
+        .find_one_by(&audio)
+        .await?
+        .attr("data-snippet")
+        .await?;
+    let original = format!("{TAKE}[data-snippet='{id}']");
+    let before: u64 = driver
+        .find_one_by(&original)
+        .await?
+        .attr("data-len")
+        .await?
+        .parse()?;
+    driver
+        .context_press_nth(LANE_HEAD, usize::from(separate))
+        .await?;
+    if separate {
+        driver.press_nth("[data-test='lane-menu-arm']", 0).await?;
+    } else {
+        driver.press_nth(CAPTURE, 1).await?;
+        driver.wait_texts(CAPTURE_ON, ["Audio"]).await?;
+    }
+    driver.close_menu().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    audio_take_keeps_growing(driver, &original, before).await?;
+    driver.wait_count(TAKE, 2).await?;
+
+    let count = if separate {
+        2
+    } else {
+        // Re-enable MIDI, then stop just that stream again. Only MIDI gets a
+        // new take; the audio identity and its producer remain in place.
+        for (choice, active, text) in [(0, 2, "Both"), (1, 1, "Audio")] {
+            let before = driver
+                .find_one_by(&original)
+                .await?
+                .attr("data-len")
+                .await?
+                .parse()?;
+            driver.context_press_nth(LANE_HEAD, 0).await?;
+            driver.press_nth(CAPTURE, choice).await?;
+            driver.wait_texts(CAPTURE_ON, [text]).await?;
+            driver.close_menu().await?;
+            driver
+                .wait_count(&format!("{TAKE}.recording"), active)
+                .await?;
+            audio_take_keeps_growing(driver, &original, before).await?;
+            driver.wait_count(TAKE, 3).await?;
+            driver.wait_count(&audio, 1).await?;
+        }
+        3
+    };
+    ensure!(driver.find_one_by(TRANSPORT_PLAY).await?.pressed().await?);
+    driver.press_nth(TRANSPORT_STOP, 0).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver.wait_count(TAKE, count).await?;
+    driver.reload().await?;
+    driver.wait_count(&original, 1).await?;
+    driver.wait_count(TAKE, count).await?;
+    Ok(())
+}
+
+async fn audio_take_keeps_growing(driver: &TestDriver, original: &str, before: u64) -> Result<()> {
+    driver
+        .wait_until("the original audio take to keep recording", async || {
+            let take = driver.find_one_by(original).await?;
+            let len: u64 = take.attr("data-len").await?.parse()?;
+            ensure!(
+                take.attr("class").await?.contains("recording"),
+                "MIDI toggle finalized the audio take"
+            );
+            Ok(len > before + 24_000)
+        })
+        .await
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn audio_capture_survives_disarming_a_midi_track(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    audio_survives_midi_toggle(driver, true).await
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn audio_capture_survives_disabling_midi_capture(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    audio_survives_midi_toggle(driver, false).await
+}
+
 /// **A lane says what it records, and the answers its channel cannot give are
 /// drawn unavailable rather than left out.** A channel carries one kind, so a
 /// lane on one is offered all three and can press only the one that applies;

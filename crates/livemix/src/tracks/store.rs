@@ -306,23 +306,12 @@ impl Store {
         });
 
         for &track_id in &live {
-            let Some(formats) = exchange.formats(track_id) else {
+            // Claim under one lock even when the advertised format is equal:
+            // a stream can be disabled and re-enabled between disk passes.
+            let (formats, ends) = exchange.claim_disk(track_id);
+            let Some(formats) = formats else {
                 continue;
             };
-
-            if self
-                .lanes
-                .get(&track_id)
-                .is_some_and(|l| l.formats != formats)
-                && let Some(mut old) = self.lanes.remove(&track_id)
-            {
-                for recording in [old.writing_audio.take(), old.writing_notes.take()]
-                    .into_iter()
-                    .flatten()
-                {
-                    finish_take(&state, &files, recording);
-                }
-            }
 
             let lane = self.lanes.entry(track_id).or_insert_with(|| Lane {
                 formats,
@@ -338,27 +327,38 @@ impl Store {
                 takes: HashMap::new(),
             });
 
-            let unclaimed = (formats.capture.audio && lane.capture.is_none())
-                || (formats.playback.audio && lane.playback.is_none())
-                || (formats.capture.notes && lane.capture_events.is_none())
-                || (formats.playback.notes && lane.playback_events.is_none());
-
-            if unclaimed {
-                let (claimed, ends) = exchange.claim_disk(track_id);
-
-                // The ends and the formats they were built for come from one
-                // guard, so a `provision` landing between the two questions
-                // cannot leave this lane holding one and stamped with the
-                // other. If it moved, the lane takes what was actually claimed.
-                if let Some(claimed) = claimed {
-                    lane.formats = claimed;
+            let old = lane.formats;
+            if old.capture.audio_format() != formats.capture.audio_format()
+                || ends.capture.is_some()
+            {
+                if let Some(recording) = lane.writing_audio.take() {
+                    finish_take(&state, &files, recording);
                 }
-
-                lane.capture = lane.capture.take().or(ends.capture);
-                lane.capture_events = lane.capture_events.take().or(ends.capture_events);
-                lane.playback = lane.playback.take().or(ends.playback);
-                lane.playback_events = lane.playback_events.take().or(ends.playback_events);
+                lane.capture = ends.capture;
             }
+            if old.capture.notes_rate() != formats.capture.notes_rate()
+                || ends.capture_events.is_some()
+            {
+                if let Some(recording) = lane.writing_notes.take() {
+                    finish_take(&state, &files, recording);
+                }
+                lane.capture_events = ends.capture_events;
+            }
+            if old.playback.audio_format() != formats.playback.audio_format()
+                || ends.playback.is_some()
+            {
+                lane.playback = ends.playback;
+                lane.audio = Cursor::default();
+                lane.readers.clear();
+            }
+            if old.playback.notes_rate() != formats.playback.notes_rate()
+                || ends.playback_events.is_some()
+            {
+                lane.playback_events = ends.playback_events;
+                lane.notes = NoteCursor::default();
+                lane.takes.clear();
+            }
+            lane.formats = formats;
         }
     }
 }
@@ -2365,6 +2365,63 @@ mod tests {
              before the store got to it was thrown away"
         );
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn disabling_midi_capture_preserves_the_audio_take_and_queued_samples()
+    -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let (track, mut ends) = rig.both_lane()?;
+        rig.shared.shared().set_track_arm(track, true);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        Rig::feed_with(&mut ends.capture, 512, 0.25);
+        rig.at(512);
+        rig.store.work().await?;
+        let original = rig.store.lanes[&track]
+            .writing_audio
+            .as_ref()
+            .unwrap()
+            .snippet_id;
+
+        // Samples queued before the toggle and written after it must reach
+        // the same consumer. Keeping only the file would silently lose these.
+        Rig::feed_with(&mut ends.capture, 256, 0.5);
+        let mut formats = rig.store.lanes[&track].formats;
+        formats.capture.notes = false;
+        rig.shared.exchange().provision(track, formats);
+        let replacement = rig.shared.exchange().claim_audio(track);
+        assert!(replacement.capture.is_none(), "audio producer was replaced");
+        assert!(
+            replacement.playback.is_none(),
+            "audio playback was replaced"
+        );
+        assert!(
+            replacement.playback_events.is_none(),
+            "MIDI playback was replaced"
+        );
+        Rig::feed_with(&mut ends.capture, 256, 0.5);
+        rig.at(1024);
+        rig.store.work().await?;
+        let lane = &rig.store.lanes[&track];
+        assert_eq!(lane.writing_audio.as_ref().unwrap().snippet_id, original);
+        assert!(lane.writing_notes.is_none());
+        assert_eq!(rig.takes(track), 2);
+
+        rig.rolling(false, false);
+        rig.store.work().await?;
+        assert!(rig.store.lanes[&track].writing_audio.is_none());
+        let files = rig.shared.shared().track_files();
+        let wavs = rig.files_with("wav")?;
+        assert_eq!(wavs.len(), 1);
+        let bytes = files.storage().read(&wavs[0])?;
+        let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes))?;
+        let samples = wav.samples::<f32>().collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(samples.len(), 2048);
+        assert!(samples[..1024].iter().all(|&sample| sample == 0.25));
+        assert!(samples[1024..].iter().all(|&sample| sample == 0.5));
         Ok(())
     }
 

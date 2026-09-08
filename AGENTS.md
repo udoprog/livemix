@@ -755,6 +755,20 @@ other's restart. On the audio thread `Playback::sums` is the sample half and
 `Playback::sends` the note half: one readiness for the two would let the samples
 answer for the messages.
 
+Changing a lane's capture selection replaces only the affected stream's ring
+and finishes only that stream's take. The exchange compares audio rate/width
+separately from MIDI timestamp rate, for capture and playback independently.
+The disk side claims formats and replacement ends together on each pass; a
+replacement end also detects a disable/re-enable between passes whose final
+format equals the old one. Retain the unchanged rings as well as the takes:
+replacing an audio ring while keeping its file would lose queued samples.
+
+Reproduction: add and arm a stereo input, enable MIDI in its configuration,
+open Tracks, start recording, then choose Audio from the lane menu's capture
+selection while it is recording Both. Previously this finalized the audio take
+and opened another. Disarming a separate MIDI lane already worked; browser
+regressions cover both actions and deliberate transport stop.
+
 **Determine capture availability separately for audio and MIDI.** The picker draws
 all three answers and greys the ones the point cannot give, and **what is lit is
 what would be recorded now rather than what is stored** - a lane left at both on
