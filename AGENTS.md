@@ -3566,7 +3566,9 @@ failures and anything the run never reached. That distinction is the point:
   (`RELEASE_NANOS`) and its travel is a dB scale floored at silence
   (`SILENCE`, 6.31e-8, which is `dsp::SILENCE_DB`), so `data-level` reaches 0
   only once the level has fallen the whole way to the floor rather than merely
-  out of sight. From velocity 100 that is `0.3 * ln((100/128) / 6.31e-8)` =
+  out of sight. `mixer::event_velocity` maps both note-on and note-off velocity
+  to `((velocity & 0x7f) + 1) / 128`, preserving a visible reading at zero
+  velocity. From velocity 100 that is `0.3 * ln((101/128) / 6.31e-8)` =
   **4.90s**, and it was measured at 4.51s, 5.00s, 4.51s and 5.02s. Timing every
   step of `keyboard::reading` on 2026-09-08: the two text readings answer in
   0.01s each and the meter answers in 4.5 to 5.0s, twice per test, which is 9.5s
@@ -3580,9 +3582,10 @@ failures and anything the run never reached. That distinction is the point:
   size the deadline off that.** The default observation cap is 5s and it is not
   a measurement of anything; a wait whose natural length lands near it is a race
   rather than a test. The length is arithmetic: for a peak meter it is
-  `RELEASE_NANOS * ln(start / SILENCE)`, which for a MIDI note at velocity 100
-  is 4.90s. Where that comes within about twice the cap, say the deadline with
-  `wait_until_within` and give it roughly three times the computed length.
+  `RELEASE_NANOS * ln(start / SILENCE)`, with `start = 101/128` for a MIDI note
+  at velocity 100, giving 4.90s. Where that comes within about twice the cap,
+  say the deadline with `wait_until_within` and give it roughly three times
+  the computed length.
   **This is deadline sizing and nothing else** — an assertion that waits for
   silence should keep waiting for silence.
   Three things tell a wait that needs this from one that does not, and the whole
