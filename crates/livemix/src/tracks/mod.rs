@@ -323,6 +323,92 @@ mod tests {
         );
     }
 
+    /// Run explicitly to measure live ring backing storage, counted once per
+    /// producer/consumer pair. This excludes allocator overhead and mixer/disk
+    /// scratch buffers; it is not a measurement of process RSS.
+    #[test]
+    #[ignore = "allocates rings for up to 128 lanes; run for provisioning measurements"]
+    fn measure_lane_ring_provisioning() {
+        println!("rate,lanes,format,capture_bytes,playback_bytes,total_bytes");
+        for rate in [48_000, 96_000] {
+            for lanes in [1, 16, 64, 128] {
+                let exchange = Exchange::default();
+                // Reuse identifiers across format changes, including removing
+                // capture while keeping both playback formats available.
+                for (
+                    name,
+                    capture_audio,
+                    capture_notes,
+                    playback_audio,
+                    playback_notes,
+                    channels,
+                ) in [
+                    ("mono", true, false, true, false, 1),
+                    ("stereo", true, false, true, false, 2),
+                    ("midi", false, true, false, true, 2),
+                    ("stereo+midi", true, true, true, true, 2),
+                    ("audio-capture/mixed-playback", true, false, true, true, 2),
+                    ("midi-capture/mixed-playback", false, true, true, true, 2),
+                    ("no-capture/mixed-playback", false, false, true, true, 2),
+                ] {
+                    let formats = Formats {
+                        capture: Format {
+                            rate,
+                            audio: capture_audio,
+                            notes: capture_notes,
+                            channels,
+                        },
+                        playback: Format {
+                            rate,
+                            audio: playback_audio,
+                            notes: playback_notes,
+                            channels,
+                        },
+                    };
+                    for id in 1..=lanes {
+                        exchange.provision(TrackId::new(id), formats);
+                    }
+                    let mut capture_bytes = 0;
+                    let mut playback_bytes = 0;
+                    let mut claimed = Vec::new();
+                    for id in 1..=lanes {
+                        let device = exchange.claim_audio(TrackId::new(id));
+                        let (held, disk) = exchange.claim_disk(TrackId::new(id));
+                        assert_eq!(held, Some(formats));
+                        // Fresh audio producers are empty, so free() is their
+                        // allocated sample count. The other end shares it.
+                        capture_bytes += device
+                            .capture
+                            .as_ref()
+                            .map_or(0, |p| p.free() * size_of::<f32>())
+                            + device
+                                .capture_events
+                                .as_ref()
+                                .map_or(0, EventProducer::capacity);
+                        playback_bytes += disk
+                            .playback
+                            .as_ref()
+                            .map_or(0, |p| p.free() * size_of::<f32>())
+                            + disk
+                                .playback_events
+                                .as_ref()
+                                .map_or(0, EventProducer::capacity);
+                        claimed.push((device, disk));
+                    }
+                    println!(
+                        "{rate},{lanes},{name},{capture_bytes},{playback_bytes},{}",
+                        capture_bytes + playback_bytes
+                    );
+                    // All lanes remain allocated together until measured.
+                    // Check both directions after every format replacement.
+                    for (device, disk) in claimed {
+                        roundtrip(formats, device, disk, 60);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn reprovision_cannot_split_a_disk_claims_formats_from_its_ring_ends() {
         let exchange = Exchange::default();
