@@ -1774,6 +1774,7 @@ impl<'a> SharedState<'a> {
         let Applied { back, retry } = self.apply_undo(step, &mut HashSet::new()).await;
         let applied = back.is_some();
         let failed = retry.is_some();
+        let mut attempted = None;
         let (dropped, retryable, changed) = (|| {
             let mut undo = self.inner.undo.lock();
             // Replacing/clearing history cancels its claim too. The file result
@@ -1781,6 +1782,9 @@ impl<'a> SharedState<'a> {
             let Some(claim) = undo.claim.take() else {
                 return (None, false, false);
             };
+            if failed {
+                attempted = Some(claim.step);
+            }
             let Some(back) = back else {
                 return (None, failed && claim.index.is_some(), false);
             };
@@ -1824,17 +1828,20 @@ impl<'a> SharedState<'a> {
             match (applied, retryable) {
                 (true, true) => tracing::warn!(
                     action,
+                    step = ?attempted,
                     "Only part of the history step was applied. Successful changes were kept; \
                      only the unapplied parts remain available for the same action to retry."
                 ),
                 (false, true) => tracing::warn!(
                     action,
+                    step = ?attempted,
                     "The history step could not be applied. Nothing changed; the step remains \
                      available for the same action to retry."
                 ),
                 _ => tracing::warn!(
                     action,
                     applied,
+                    step = ?attempted,
                     "History work failed, but its retry was discarded by a newer edit or \
                      replacement of the history. Any successful changes were kept."
                 ),
@@ -4324,30 +4331,65 @@ mod tests {
     async fn partial_and_failed_history_results_reach_the_log_reader() {
         crate::logging::collecting();
 
+        let pending_step = |state: &SharedState<'_>| {
+            let history = state.inner.undo.lock();
+            format!("step={:?}", Some(&history.steps[history.at - 1]))
+        };
+        let matches = |entry: &api::LogEntry, message: &str, step: &str| {
+            entry.level == api::LogLevel::Warn
+                && entry.message.contains(message)
+                && entry.message.contains("action=undo")
+                && entry.message.ends_with(step)
+        };
+
         let after = crate::logging::since(0).next.saturating_sub(1);
+
+        // Produce the sibling's failed undo in this test too, so rejecting its
+        // warning does not depend on the test runner scheduling it beside us.
+        let sibling = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let sibling_state = sibling.shared();
+        let sibling_storage = Arc::new(Failing::default());
+        let sibling_takes = note_batch(&sibling_state, &sibling_storage, 1).await;
+        sibling_storage.fail_write(&sibling_takes[0].1);
+        assert!(!sibling_state.undo().await);
+        let sibling_logs = crate::logging::since(after);
+        let failed = "Nothing changed; the step remains";
+        assert!(sibling_logs.entries.iter().any(|entry| {
+            entry.level == api::LogLevel::Warn
+                && entry.message.contains(failed)
+                && entry.message.contains("action=undo")
+        }));
+
         let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
         let state = shared.shared();
         let storage = Arc::new(Failing::default());
         let takes = note_batch(&state, &storage, 2).await;
+        let partial_step = pending_step(&state);
         storage.fail_write(&takes[0].1);
         assert!(
             state.undo().await,
             "true means partial progress here, not full completion"
         );
+        let failed_step = pending_step(&state);
+        assert!(
+            !sibling_logs
+                .entries
+                .iter()
+                .any(|entry| matches(entry, failed, &failed_step)),
+            "another history's failed undo must not satisfy this press"
+        );
         storage.fail_write(&takes[0].1);
         assert!(!state.undo().await, "this retry made no progress");
         let logs = crate::logging::since(after);
-        for message in [
-            "Successful changes were kept",
-            "Nothing changed; the step remains",
+        for (message, step) in [
+            ("Successful changes were kept", partial_step),
+            (failed, failed_step),
         ] {
             assert!(
                 logs.entries
                     .iter()
-                    .any(|entry| entry.level == api::LogLevel::Warn
-                        && entry.message.contains(message)
-                        && entry.message.contains("undo")),
-                "batch outcome was not available to the Logs endpoint: {message} \
+                    .any(|entry| matches(entry, message, &step)),
+                "batch outcome was not available to the Logs endpoint: {message}, {step} \
                  ({} kept, {} dropped from the ring)",
                 logs.entries.len(),
                 logs.missed
