@@ -220,6 +220,8 @@ e2e::harness! {
         a_strips_stored_settings_are_reached_from_its_menu(desk),
         a_controllers_ports_are_reached_from_its_own_menu(controllers),
         an_open_controller_menu_follows_feedback_port_changes(controllers),
+        an_open_controller_menu_follows_feedback_port_changes_in_a_second_tab(controllers),
+        an_open_controller_menu_follows_feedback_port_changes_in_a_second_window(controllers),
         the_midi_flag_is_stored_from_a_port_row_and_from_a_bus_row(desk),
         the_width_and_place_of_a_strip_are_stored_from_a_port_row_and_from_a_bus_row(desk),
         the_arrangement_of_a_strip_is_stored_from_its_own_row(desk),

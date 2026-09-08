@@ -1507,6 +1507,98 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Run in a second tab showing `window`, then close it and return.
+    pub async fn in_new_tab(
+        &self,
+        window: &str,
+        run: impl AsyncFnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.in_new_context(window, true, run).await
+    }
+
+    /// Run in a second window showing `window`, then close it and return.
+    pub async fn in_new_window(
+        &self,
+        window: &str,
+        run: impl AsyncFnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.in_new_context(window, false, run).await
+    }
+
+    async fn in_new_context(
+        &self,
+        window: &str,
+        tab: bool,
+        run: impl AsyncFnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let original = self.inner.window().await?;
+        let url = self.inner.current_url().await?;
+        let opened = if tab {
+            self.inner.new_tab().await?
+        } else {
+            self.inner.new_window().await?
+        };
+
+        let result = async {
+            self.inner.switch_to_window(opened.clone()).await?;
+            self.set_window_size(WINDOW.0, WINDOW.1).await?;
+            self.inner.goto(url.as_str()).await?;
+            self.wait_window(window).await?;
+            run().await?;
+            match self.error_seen().await? {
+                Some(threw) => bail!("the page threw: {threw}"),
+                None => Ok(()),
+            }
+        }
+        .await;
+
+        let cleanup = async {
+            self.inner.switch_to_window(opened).await?;
+            self.inner.close_window().await?;
+            self.inner.switch_to_window(original).await?;
+            Ok(())
+        }
+        .await;
+
+        match result {
+            Ok(()) => cleanup,
+            Err(error) => Err(with_cleanup(error, cleanup)),
+        }
+    }
+
+    /// Wait for a visible window named by its `data-window` value.
+    /// A second context restores the session's view, which may have no mixer
+    /// to publish `page-mix`.
+    pub async fn wait_window(&self, window: &str) -> Result<()> {
+        let selector = By::Css(format!("[data-window='{window}']"));
+        let arrived = self
+            .wait_for(
+                self.load_timeout,
+                format_args!("window {window}"),
+                async || {
+                    for element in self
+                        .find_all_within(self.load_timeout, selector.clone())
+                        .await?
+                    {
+                        if element.visible().await.unwrap_or(false) {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                },
+            )
+            .await;
+
+        if let Err(error) = arrived {
+            bail!(
+                "{error}{}",
+                self.what_the_page_says().await.unwrap_or_default()
+            );
+        }
+
+        self.watch_for_errors().await
+    }
+
     /// Go to another livemix and wait for its mixer to be up.
     pub async fn visit(&self, url: &str) -> Result<String> {
         let was = self.inner.current_url().await?;

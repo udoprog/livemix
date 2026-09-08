@@ -1019,6 +1019,36 @@ pub async fn an_open_controller_menu_follows_feedback_port_changes(
         .await
         .context("opening the menu window")?;
     driver.open_window(CONTROLLERS_ENTRY).await?;
+    feedback_menu_follows_port_changes(driver).await
+}
+
+pub async fn an_open_controller_menu_follows_feedback_port_changes_in_a_second_tab(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(CONTROLLERS_ENTRY).await?;
+    driver
+        .in_new_tab("controllers", async || {
+            feedback_menu_follows_port_changes(driver).await
+        })
+        .await
+}
+
+pub async fn an_open_controller_menu_follows_feedback_port_changes_in_a_second_window(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(CONTROLLERS_ENTRY).await?;
+    driver
+        .in_new_window("controllers", async || {
+            feedback_menu_follows_port_changes(driver).await
+        })
+        .await
+}
+
+async fn feedback_menu_follows_port_changes(driver: &TestDriver) -> Result<()> {
     driver.context_press_nth(CONTROLLER_ROW, 0).await?;
     driver.wait_count(MENU_RAW_CONTROL, 1).await?;
     driver.wait_count(MENU_RAW_FEEDBACK, 0).await?;
