@@ -3530,6 +3530,30 @@ failures and anything the run never reached. That distinction is the point:
   about two percent to spare and would go red under any load that slowed it —
   `wait_until_within` now gives that one observation 15s. If a test waits for a
   meter to fall, give it a deadline that knows how long falling takes.
+- **Before waiting on anything with an envelope, work out how long it takes and
+  size the deadline off that.** The default observation cap is 5s and it is not
+  a measurement of anything; a wait whose natural length lands near it is a race
+  rather than a test. The length is arithmetic: for a peak meter it is
+  `RELEASE_NANOS * ln(start / SILENCE)`, which for a MIDI note at velocity 100
+  is 4.90s. Where that comes within about twice the cap, say the deadline with
+  `wait_until_within` and give it roughly three times the computed length.
+  **This is deadline sizing and nothing else** — an assertion that waits for
+  silence should keep waiting for silence.
+  Three things tell a wait that needs this from one that does not, and the whole
+  suite was swept on 2026-09-08 with only `keyboard::reading` needing it:
+  - **A rise is not a fall.** Attack is immediate and release is not, so
+    `wait_until` on a level *becoming* non-zero is already fast — `help.rs`
+    waiting for a note to arrive on a MIDI meter, and `midi.rs` waiting for a
+    hit meter to read a velocity, both answer at once.
+  - **A fed meter has no ballistics.** `Meter::hold` places a reading handed in
+    from outside directly on the travel, because whoever feeds it redraws only
+    while its own window is open. `midi-hit` is a `LineMeter` fed `touched`, so
+    its level is zero the moment the touch window closes rather than decaying
+    to zero after it — which is why asserting the level right after waiting for
+    the light to go out is sound and not a race.
+  - **A value is not a level.** Fader trim fills, ratio sliders and the rest read
+    a control's value and follow it in one frame; only something with
+    attack/release ballistics behind it is slow.
 - **Ask the session how long a test took; do not time it off the log.** That
   26.2s was first reported as 12.0s, from a script bracketing the log's last
   `Listening on` against its `Shutting down`. A test that restarts its server
