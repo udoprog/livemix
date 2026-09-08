@@ -3355,6 +3355,17 @@ let a third runner lock a different inode and defeat the exclusion. Startup
 and cleanup deadlines remain safeguards for a hung browser, not a substitute
 for this project-wide exclusion.
 
+**A waiting runner says so every 30s and gives up after `--lock-wait`, 300s by
+default; zero waits for ever.** The wait is not the outermost deadline — every
+test command is wrapped in `timeout` (see **Running it**), which sends SIGTERM
+once its budget is gone. A runner that blocked silently in the kernel until
+that landed died as `cargo: signal 15`, naming neither the lock nor the peer it
+was waiting for, and reading like a crash rather than a queue. The default sits
+out a whole peer suite, which is about four minutes, and still answers in the
+runner's own words inside a 600s outer bound. **Where contention is expected,
+raise the outer `timeout` as well**: waiting out a peer and then running takes
+both runs' time, and only the outer bound can allow for that.
+
 **Every run writes down what passed and what did not, and `--last-session`
 re-runs only what is left.** This is the way to run the suite once a change is
 in: the whole thing is about four minutes, and a fix usually wants the six tests
@@ -3387,6 +3398,12 @@ only copy of a flake's error was the terminal of the run that produced it, which
 has usually scrolled away or been closed by the time the session is read. A
 session written before this reads as it always did: the field is absent for
 anything that did not fail, and absent throughout an older file.
+
+**Beside `--list` that commentary goes to stderr instead**, so the pick-up line
+and the failure messages are still read by whoever is watching while stdout
+stays nothing but `name: test` lines. A listing is somebody's input — the point
+of `--last-session --list` is to be fed to something — and prose interleaved
+into it is not parseable.
 
 **What `--last-session` picks up is everything that did not pass**, which is the
 failures and anything the run never reached. That distinction is the point:

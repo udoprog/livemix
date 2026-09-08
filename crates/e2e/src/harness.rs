@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::future::Future;
+use std::io::Write as _;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -146,7 +147,15 @@ impl Suite {
         let _run_lock = if options.list {
             None
         } else {
-            Some(crate::run_lock::acquire(&crate::dist::workspace_root()?)?)
+            let wait = match options.lock_wait {
+                0 => None,
+                seconds => Some(Duration::from_secs(u64::from(seconds))),
+            };
+
+            Some(crate::run_lock::acquire(
+                &crate::dist::workspace_root()?,
+                wait,
+            )?)
         };
 
         let picked = match (options.last_session, options.session.as_deref()) {
@@ -161,13 +170,18 @@ impl Suite {
             .filter(|test| options.wants(&test.name))
             .collect::<Vec<_>>();
 
+        // A listing is somebody else's input, so under --list the commentary
+        // goes to stderr and stdout stays nothing but the names.
+        let mut prose = commentary(options.list);
+
         if let Some(session) = &picked {
             let left = session.unfinished();
             let (passed, failed, missed) = session.counts();
 
             chosen.retain(|test| left.contains(&test.name.as_str()));
 
-            println!(
+            _ = writeln!(
+                prose,
                 "picking up {}: {passed} passed, {failed} failed, {missed} not run",
                 session.name
             );
@@ -177,17 +191,17 @@ impl Suite {
                     continue;
                 }
 
-                println!("\n---- {name} failed there ----");
+                _ = writeln!(prose, "\n---- {name} failed there ----");
 
                 for line in message.lines() {
-                    println!("    {line}");
+                    _ = writeln!(prose, "    {line}");
                 }
 
-                println!();
+                _ = writeln!(prose);
             }
 
             if chosen.is_empty() {
-                println!("nothing left to run in {}", session.name);
+                _ = writeln!(prose, "nothing left to run in {}", session.name);
                 return Ok(true);
             }
         }
@@ -608,6 +622,22 @@ const DEFAULT_GRACE: u16 = 30;
 /// this long is stuck rather than slow.
 const DEFAULT_TIMEOUT: u16 = 30;
 
+/// How long to wait for a peer runner before giving up. Long enough to sit out
+/// a whole suite, which is about four minutes, and short enough to answer in
+/// the runner's own words while the `timeout` around the command still has
+/// budget left, rather than being taken down mid-wait by its SIGTERM.
+const DEFAULT_LOCK_WAIT: u16 = 300;
+
+/// Where a run's commentary about itself goes. Beside a listing it is stderr,
+/// so that what a caller parses out of stdout is only the test names.
+fn commentary(listing: bool) -> Box<dyn std::io::Write> {
+    if listing {
+        Box::new(std::io::stderr())
+    } else {
+        Box::new(std::io::stdout())
+    }
+}
+
 /// What the run was asked for.
 #[derive(Parser)]
 #[command(
@@ -660,6 +690,11 @@ struct Options {
     /// How long one test may run before it is failed. Zero waits for ever.
     #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_TIMEOUT)]
     timeout: u16,
+
+    /// How long to wait for another runner in this project to finish. Zero
+    /// waits for ever.
+    #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_LOCK_WAIT)]
+    lock_wait: u16,
 
     #[arg(long, hide = true)]
     nocapture: bool,
