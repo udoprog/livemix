@@ -710,6 +710,8 @@ impl Processor {
 
             let notes = channels.iter().any(|c| carries_events(c.format));
 
+            // PipeWire clears an audio port's format after its last unlink.
+            // Its generator must keep running even when visits fail format_matches.
             *active = delivered
                 || played
                 || (super::audio_channels(channels) != 0 && inserts.produces_audio(notes));

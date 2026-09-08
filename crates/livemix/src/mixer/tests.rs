@@ -5251,6 +5251,48 @@ fn what_a_generator_carries_does_not_follow_its_knobs() {
     );
 }
 
+#[test]
+fn an_input_generator_keeps_sounding_after_its_format_is_removed() {
+    for at in [Insertion::PreFader, Insertion::PostFader] {
+        let make = || {
+            Rig::builder()
+                .duration(64)
+                .input(Kind::Mono)
+                .output(Kind::Mono)
+                .direct(0, 0)
+                .builtin(Target::Input(0), at, api::PluginKind::Generator)
+                .build()
+        };
+        let mut linked = make();
+        let mut unnegotiated = make();
+
+        linked.cycle().expect("linked cycle");
+        unnegotiated.cycle().expect("initial cycle");
+
+        // Keep transport visits, as PipeWire does after removing the last mix.
+        unnegotiated.connected(0, false, false);
+        let port = PortIndex::new(unnegotiated.input_port(0, 0) as u32);
+        unnegotiated.mixer.set_format(Direction::Input, port, None);
+
+        for cycle in 0..4 {
+            linked.cycle().expect("reference cycle");
+            unnegotiated.cycle().expect("unnegotiated cycle");
+
+            assert!(!unnegotiated.mixer.inputs[0].channels[0].active);
+            assert!(unnegotiated.input_walked(0), "{at:?}, cycle {cycle}");
+            assert!(
+                unnegotiated.published(0, 0).iter().any(|&v| v != 0.0),
+                "{at:?}, cycle {cycle}: generator stopped after format removal"
+            );
+            assert_eq!(
+                unnegotiated.published(0, 0),
+                linked.published(0, 0),
+                "{at:?}, cycle {cycle}: format removal interrupted the generator"
+            );
+        }
+    }
+}
+
 /// A generator needs an audio width; MIDI capability alone supplies no samples.
 #[test]
 fn a_ports_own_chain_decides_what_it_carries() {
