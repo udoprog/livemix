@@ -3339,6 +3339,20 @@ like something other than what it is:
   Pass `WIN_MOUNT='Z:\livemix\.claude\worktrees\<name>'` with its own `WIN_SRC`
   and `WIN_TARGET`.
 
+- **A Linux cross-check is not a substitute for it, and cannot be made one.**
+  `rustup target add x86_64-pc-windows-msvc` followed by
+  `cargo check -p livemix --target x86_64-pc-windows-msvc` looks like it would
+  type-check the WASAPI backend with no guest running, on the reasoning that
+  `check` never links. It does not get that far. `sqll-sys` builds a bundled
+  SQLite from C, so cargo runs its build script *for the target* and `cc-rs`
+  stops at `failed to find tool "lib.exe"` — the MSVC archiver — before
+  anything of livemix's own is looked at. Skipping the link does not help when
+  a dependency has native C in it: that C still has to be compiled and archived
+  for the target. Tried 2026-09-08, target added and all; nothing of the
+  backend was reached. Getting past it means a full MSVC cross toolchain
+  (`cargo-xwin` and the SDK headers it fetches), which is a bigger decision
+  than the check is worth while the guest exists.
+
 - **Nothing may resolve the workspace root with `env!("CARGO_MANIFEST_DIR")`.**
   `env!` resolves when the binary is *compiled*, and cargo does not rebuild a
   binary whose sources have not changed — so a path baked in this way is the
