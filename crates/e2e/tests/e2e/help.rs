@@ -171,16 +171,10 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
     driver
         .wait_texts(
             LINK,
-            [
-                "MIDI",
-                "MIDI",
-                "Port matching",
-                "Effects",
-                "Control surfaces",
-            ],
+            ["MIDI", "Port matching", "Effects", "Control surfaces"],
         )
         .await?;
-    driver.press_nth(LINK, 2).await?;
+    driver.press_nth(LINK, 1).await?;
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
     Ok(())
@@ -205,7 +199,7 @@ pub async fn control_surface_help_is_reached_from_the_rail_links_and_search(
     driver.wait_texts(LINK, ["the mixer", "MIDI"]).await?;
     driver.press_nth(LINK, 0).await?;
     driver.wait_texts(TITLE, ["The mixer"]).await?;
-    driver.press_nth(LINK, 4).await?;
+    driver.press_nth(LINK, 3).await?;
     driver.wait_texts(TITLE, ["Control surfaces"]).await?;
     driver.press_nth(LINK, 1).await?;
     driver.wait_texts(TITLE, ["MIDI"]).await?;

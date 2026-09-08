@@ -6,19 +6,16 @@ version: 0.0.0
 Each strip controls an input, output, bus, send or DCA. Use its fader for level,
 **Mute** to silence it, and **Solo** to listen to selected audio.
 
-Channels and buses have an audio width of **None, Mono or Stereo** and an
-independent **MIDI** switch. A strip stays usable while it carries either one,
-before anything is routed to it; with no width and MIDI off, its controls are
-greyed until one is turned back on. See [MIDI](midi).
-
 Right-click a strip's name for settings, connections and related windows.
 Unlock the mixer with the pencil button to add, remove or hide strips.
 
 ## Audio and MIDI
 
-Input and output ports have **None**, **Mono** or **Stereo** audio channels
-and an independent **MIDI support** switch. Configure these in the strip's
-settings.
+Channels and buses have **None**, **Mono** or **Stereo** audio channels and an
+independent **MIDI support** switch. Configure these in the strip's settings.
+A strip stays usable while it carries either one, before anything is routed to
+it; with no audio channels and MIDI off, its controls are greyed until one is
+turned back on.
 
 To turn MIDI notes into sound, add a synthesizer to a bus's chain and send the
 notes to that bus, or add one to an input channel that has both MIDI support

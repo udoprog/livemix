@@ -4309,8 +4309,9 @@ keep, and they are invisible from the prose itself:
   page: it and `control_surface_help_is_reached_from_the_rail_links_and_search`
   both reach a page by pressing the mixer page's links by position, so a link
   inserted above the one they want sends them somewhere else. `20-mixer.md`
-  carries two links to `midi`, one above the first heading and one in
-  **Audio and MIDI**, and the asserted list names both.
+  carries one link to `midi`, in **Audio and MIDI**; it used to carry a second
+  above the first heading, restating the same audio-channels/MIDI-support
+  sentence, and removing that duplicate moved both tests' indices.
 
 ## Controllers, protocols, and associated ports
 
