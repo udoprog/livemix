@@ -558,7 +558,21 @@ Naming these explicitly so they don't get "unified" by accident later.
   moved a type selector to a class one in both directions: `_mix.scss`'s
   `chain.adding` became `.chain.adding`, and so did the five e2e files that
   named the bare tag (`dynamics`, `eq`, `keys` — then `sidechain` —, `surface`,
-  `routing`).
+  `routing`). The fader-side cue is shared: pre-fader slots and visible insertion
+  gaps have a red tint with diagonal stripes; post-fader ones have a green tint,
+  solid without stripes. `pre-fader-tint` and `post-fader-tint` in
+  `crates/web/style/_mixins.scss` also style the matrix's `run-band.effect`, using
+  `$fader-tint` (22%) normally and `$fader-tint-keen` (44%) for hover or active
+  insertion targets. Reuse these mixins to keep the cue consistent. The pre-fader hatch
+  uses `--toward-fore` to contrast in light and dark themes, so colour perception
+  is not required to distinguish the sides; the post-fader mixin clears it.
+  Routing crossings retain their own connection-state glyphs without the hatch.
+  The tooltip and screen-reader explanation comes from the shared
+  `crates/web/locales/en-US.ftl` strings `strip-chain-before-fader` (“runs before
+  the fader (red tint with diagonal stripes)”) and `strip-chain-after-fader`
+  (“runs after the fader (green tint, solid without stripes)”). Strip slots and
+  matrix effect bands use them in engaged/bypassed `title` tooltips with the
+  effect name and action; insertion gaps use them in `fx-add-here` while adding.
 - **The piano roll** (`components/piano_roll.rs`, `components/tracks/notes.rs`,
   added 2026-09-05) — absolutely positioned rows and notes inside a take,
   velocity carried as a `--velocity` custom property, which the note's opacity

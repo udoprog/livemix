@@ -1821,6 +1821,31 @@ handles use the same row-action sizing, padding, and hover treatment as their
 neighboring controls. Put explanations in `<Help>` or `<Note>` details
 instead of inserting long paragraphs among controls.
 
+### Pre/post-fader visual cue and tooltip text
+
+Chain slots, visible insertion gaps and routing-matrix effect bands use the
+same cue: pre-fader is red with diagonal stripes; post-fader is green and solid
+without stripes. The hatch distinguishes the sides without relying on red/green
+colour perception. `pre-fader-tint` and `post-fader-tint` in
+`crates/web/style/_mixins.scss` own both the tint and pattern. Reuse them with
+`$fader-tint` (22%) normally and `$fader-tint-keen` (44%) for hover or active
+insertion targets so the cue has consistent strength across these surfaces. The pre-fader
+hatch uses `--toward-fore`, making it dark on light themes and light on dark
+themes; the post-fader mixin clears the background image.
+
+In the matrix, apply the cue to `run-band.effect`, not the former `chain-slot`
+markup. Keep it off routing crossings: their link, plus and minus glyphs describe
+connection state, not position relative to the fader.
+
+Keep the tooltip and screen-reader explanation in the shared
+`crates/web/locales/en-US.ftl` strings: `strip-chain-before-fader` says
+“runs before the fader (red tint with diagonal stripes)” and
+`strip-chain-after-fader` says “runs after the fader (green tint, solid without
+stripes)”. Strip slots and matrix effect bands insert this text into their
+engaged/bypassed `title` tooltips alongside the effect name and action; insertion
+gaps use it in `fx-add-here` while adding. Preserve both the processing order and
+the visual description so the cue has an explicit textual meaning.
+
 ### Menu rows with `ui::MenuItem`
 
 Build menu rows through `ui::MenuItem`, which renders `<menu-item>`.
