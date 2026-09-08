@@ -230,12 +230,13 @@ pub async fn virtual_instrument_reaches_a_regular_input_without_hardware(
 /// dropped for it about one run in eight.
 ///
 /// **The page goes back to the mixers before it is reloaded**, which is where
-/// the one test always was when it restarted, and not an incidental tidy-up: a
-/// reload made while the rules window is the open one never reaches `page-mix`
-/// at all, deterministically, and spends the whole page-load timeout finding
-/// that out. That is a bug in what a restored rules window does rather than
-/// something a test should be arranging around; see AGENTS.md, and this line
-/// goes when it is fixed.
+/// the one test always was when it restarted, and is a precondition rather than
+/// a tidy-up: `page-mix` is published by a mix view rendering and by nothing
+/// else, and reading the channel's rules leaves the rules and config windows
+/// open with no mix view behind them. The reload below would then restore
+/// exactly that and wait out the whole page-load timeout for a marker nothing
+/// was going to publish. It reads as a page that failed to mount and is not
+/// one; see AGENTS.md.
 #[tracing::instrument(skip_all)]
 pub async fn the_instruments_channel_outlives_a_restart_and_still_plays(
     driver: &mut TestDriver,

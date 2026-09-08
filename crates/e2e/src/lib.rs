@@ -1435,7 +1435,13 @@ impl TestDriver {
         Ok(was.to_string())
     }
 
-    /// Wait for `page` to have rendered everything it has.
+    /// **Wait for `page` to have rendered everything it has.**
+    ///
+    /// `page-mix`, which is every caller, is published by a mix view rendering
+    /// and by nothing else. A page that never claims it is therefore usually a
+    /// page with no mix view open rather than a page that failed to start, and
+    /// the report says so: the two look identical from here and are nothing
+    /// alike to chase.
     pub async fn wait_page(&self, page: &str) -> Result<()> {
         tracing::trace!(page, "Waiting for page");
 
@@ -1452,7 +1458,15 @@ impl TestDriver {
 
         if let Err(error) = arrived {
             let told = self.what_the_page_says().await.unwrap_or_default();
-            bail!("{error}{told}");
+            let why = match told.contains("nothing has claimed the page yet") {
+                true => format!(
+                    "; nothing publishes '{page}' but a mix view rendering, so \
+                     check one is open before reading for it"
+                ),
+                false => String::new(),
+            };
+
+            bail!("{error}{told}{why}");
         }
 
         self.watch_for_errors().await

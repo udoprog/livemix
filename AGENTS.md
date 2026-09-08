@@ -3610,16 +3610,30 @@ single test and the older input-routing regression passed on Chromium on
 2026-09-07. Firefox crashed in its graphics process before returning a test
 result; that run is not a pass.
 
-**A reload while the rules window is the open one never reaches `page-mix`.**
-Deterministic, 5 runs of 5 on 2026-09-08: the bundle is fetched and something
-mounts under the body, but no page ever claims it, so the reload spends the
-whole 15s page-load timeout and fails. Going back to the mixers first and
-reloading is fine, which is the only reason the one test never met this — its
-first pass always returned to the mixers before restarting. Unfixed, and worth
-fixing: a person reloading with rules open sees whatever the browser shows for a
-page that never mounted. `the_instruments_channel_outlives_a_restart_and_still_plays`
-carries a `windows_run("toolbar-mixers", "mixers-open")` before its reload for
-exactly this reason, and that line goes when this does.
+**`data-page` says a mix view has rendered, not that one is showing.** It was
+read the other way on 2026-09-08 and cost a card. `crate::e2e::page` has exactly
+one caller — a mix view that has rendered everything it has — and nothing ever
+clears the attribute, so it survives the last mix window being closed and is
+still there while no mix view is open at all. `wait_page("page-mix")`, which is
+what all 367 of its call sites ask for, therefore passes on a marker left behind
+earlier in the same document and fails after a reload that opens no mix view.
+
+That is what
+`keyboard::the_instruments_channel_outlives_a_restart_and_still_plays` met.
+Opening a channel's rules from the strip menu leaves the rules and config
+windows open and no mix window; the page still said `page-mix` from earlier, so
+nothing looked wrong until the reload started a fresh document, restored exactly
+the same two windows, and had nothing to publish the marker. **The reload is
+faithful and there is no mounting bug**: the same windows come back, the toolbar
+renders, nothing throws, and `ready` is true — the WindowManager only draws at
+all once it is. The test carries a `windows_run("toolbar-mixers", "mixers-open")`
+before its reload because `wait_page("page-mix")` needs a mix view to be open to
+mean anything, which is a precondition rather than a workaround.
+
+Reported as a product bug first, on the strength of the reload failing 10/10
+with the same window open. What that actually proved was the precondition being
+false 10 times. Confirm what a marker *means* before reading a failure to
+publish it as a failure to work.
 
 **Distinguish MIDI-only channels from channels with no signal.** `!audio` used to mean *this is a
 channel of notes*; since `bb82db14` it also means *nothing reaches this yet*, and
