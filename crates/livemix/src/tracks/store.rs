@@ -666,7 +666,7 @@ fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording:
         }
     }
 
-    state.extend_take(recording_id, snippet_id, frames, false);
+    state.finish_recording(recording_id, snippet_id, frames);
     state.forget_live_peaks(snippet_id);
 }
 

@@ -1339,6 +1339,27 @@ impl<'a> SharedState<'a> {
         frames: u64,
         writing: bool,
     ) {
+        self.update_recorded_take(recording_id, snippet_id, frames, writing, false);
+    }
+
+    /// Finish a capture as one undo step, after its writer has finalized.
+    pub(crate) fn finish_recording(
+        &self,
+        recording_id: RecordingId,
+        snippet_id: SnippetId,
+        frames: u64,
+    ) {
+        self.update_recorded_take(recording_id, snippet_id, frames, false, true);
+    }
+
+    fn update_recorded_take(
+        &self,
+        recording_id: RecordingId,
+        snippet_id: SnippetId,
+        frames: u64,
+        writing: bool,
+        record_undo: bool,
+    ) {
         let grew = {
             let mut recordings = self.inner.recordings.lock();
 
@@ -1355,7 +1376,7 @@ impl<'a> SharedState<'a> {
             self.notify(ClientEvent::RecordingUpdated(recording_id));
         }
 
-        {
+        let finished = {
             let mut tracks = self.inner.tracks.lock();
 
             let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
@@ -1373,8 +1394,15 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
+            let finished = snippet.recording && !writing;
             snippet.set_recorded_len(frames);
             snippet.recording = writing;
+            finished
+        };
+
+        if record_undo && finished {
+            // Undo captures the finalized take for redo when it removes it.
+            self.remember(Undo::DropSnippet { snippet_id });
         }
 
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
@@ -3298,6 +3326,51 @@ mod tests {
         state.extend_take(recording_id, snippet_id, 480, false);
 
         (snippet_id, path)
+    }
+
+    #[tokio::test]
+    async fn completed_recordings_undo_individually_and_redo_at_their_final_length() {
+        for signal in [api::Signal::Audio, api::Signal::Midi] {
+            let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+            let state = shared.shared();
+            let track = state.add_track(None, api::Insertion::PostFader).unwrap();
+            let baseline = state.inner.undo.lock().steps.len();
+            let mut takes = Vec::new();
+
+            for at in [0, 960] {
+                let (recording, snippet) = state
+                    .begin_recording(track, at, RATE, signal, 1, 0)
+                    .unwrap();
+                for frames in [120, 240, 480] {
+                    state.extend_take(recording, snippet, frames, true);
+                }
+                assert_eq!(state.inner.undo.lock().steps.len(), baseline + takes.len());
+                state.finish_recording(recording, snippet, 600);
+                state.finish_recording(recording, snippet, 600);
+                takes.push((snippet, at));
+                assert_eq!(state.inner.undo.lock().steps.len(), baseline + takes.len());
+            }
+
+            for &(snippet, _) in takes.iter().rev() {
+                assert!(state.undo().await);
+                assert!(
+                    !state.tracks().lock()[&track]
+                        .snippets
+                        .contains_key(&snippet)
+                );
+            }
+            assert!(state.tracks().lock()[&track].snippets.is_empty());
+
+            for &(snippet, at) in &takes {
+                assert!(state.redo().await);
+                let tracks = state.tracks().lock();
+                let take = &tracks[&track].snippets[&snippet];
+                assert_eq!(take.at, at);
+                assert_eq!(take.len(), 600);
+                assert!(!take.recording);
+            }
+            assert!(!state.redo().await);
+        }
     }
 
     fn retirement_take(

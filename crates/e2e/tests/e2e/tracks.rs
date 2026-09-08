@@ -4183,6 +4183,63 @@ async fn capturing_midi_lane(
     Ok(seeded)
 }
 
+/// A completed recording is one undo step, and redo restores its final length and notes.
+#[tracing::instrument(skip_all)]
+pub async fn a_recorded_take_undoes_whole_and_redoes_with_its_notes(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    capturing_bare_midi_lane(driver).await?;
+    let key = driver.find_one_by(EDITOR_MIDDLE_C).await?;
+    key.drag_by(0, 0).await?;
+    driver.wait_count(EDITOR_KEY_HELD, 1).await?;
+    driver.wait_count(EDITOR_NOTE, 1).await?;
+    let first = editor_notes(driver).await?;
+    driver
+        .wait_until("the recording to grow while the key is held", async || {
+            let notes = editor_notes(driver).await?;
+            Ok(notes.len() == 1 && notes[0].1 > first[0].1)
+        })
+        .await?;
+    driver.drop_held().await?;
+    driver.wait_count(EDITOR_KEY_HELD, 0).await?;
+    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver.wait_count(TAKE, 1).await?;
+    let take = driver.find_one_by(TAKE).await?;
+    let id = take.attr("data-snippet").await?;
+    let len = take.attr("data-len").await?;
+    ensure!(len.parse::<u64>()? > 0);
+    let notes = editor_notes(driver).await?;
+    ensure!(notes.len() == 1 && notes[0].1 > 0);
+
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 0).await?;
+    driver.wait_count(EDITOR_NOTE, 0).await?;
+    driver.find_one_by(REDO).await?.click().await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.find_one_by(TAKE).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(EDITOR_NOTE, 1).await?;
+    let restored_notes = editor_notes(driver).await?;
+    // The live note fetch can still be showing the held note's earlier length
+    // when Stop arrives. The finalized note must preserve all of that material.
+    ensure!(restored_notes[0].0 == notes[0].0);
+    ensure!(restored_notes[0].1 >= notes[0].1);
+    let restored = driver.find_one_by(TAKE).await?;
+    ensure!(restored.attr("data-snippet").await? == id);
+    ensure!(restored.attr("data-len").await? == len);
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 0).await?;
+    driver.find_one_by(REDO).await?.click().await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.find_one_by(TAKE).await?.double_click().await?;
+    driver.wait_count(EDITOR_NOTE, 1).await?;
+    ensure!(editor_notes(driver).await? == restored_notes);
+    Ok(())
+}
+
 /// **Every gate open on a lane with nothing on it**, for the one thing
 /// [`capturing_midi_lane`] cannot be used to ask: what the desk *heard*.
 ///
