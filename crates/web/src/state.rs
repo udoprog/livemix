@@ -211,8 +211,10 @@ pub(crate) struct Bus {
     /// neither answer forces the other.
     pub(crate) midi_enabled: bool,
     /// What actually reaches this bus, as the desk works it out. Held so a
-    /// window that wants to say what is arriving can; a strip is drawn from
-    /// [`Bus::capabilities`] instead - see [`Carries`].
+    /// window that wants to say what is arriving can, and so the strip can
+    /// offer the traffic window on a bus that is carrying messages without
+    /// being laid out for them; everything else a strip draws comes from
+    /// [`Bus::capabilities`] - see [`Carries`].
     pub(crate) carries: Carries,
     pub(crate) analyze: bool,
     pub(crate) meter: Insertion,

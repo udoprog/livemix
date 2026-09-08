@@ -566,6 +566,7 @@ e2e::harness! {
         the_traffic_window_lists_the_ports_it_listens_on(graph),
         a_midi_channel_is_watched_from_its_own_menu,
         a_bus_is_watched_from_its_strip_and_let_go_from_the_list,
+        a_bus_with_midi_off_is_watched_once_messages_reach_it(internal_audio),
         traffic_is_grouped_by_the_device_that_sent_it(midi),
         an_mcu_surface_is_read_in_its_own_vocabulary(mcu),
         the_log_narrows_to_one_source_and_back(midi),

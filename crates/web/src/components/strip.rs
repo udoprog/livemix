@@ -188,26 +188,28 @@ impl StripTarget {
     /// **The channel the traffic window can be attached to**, or `None` for a
     /// strip there is nothing to listen to on.
     ///
-    /// A bus answers this the way a port does, out of its own MIDI flag: it is
-    /// watchable because it is set up to take messages, so it can be pointed at
-    /// before anything is routed into it. See [`Carries`].
+    /// **A bus is offered the watch on what reaches it, not on its MIDI flag.**
+    /// A bus with MIDI support off is one that was not laid out for messages,
+    /// not one that refuses them: the mixer's `refresh_feeds` is never told the
+    /// flag, so such a bus goes on merging whatever is routed into it and
+    /// passing it to any destination with a message endpoint. Reading the flag
+    /// here left those messages with nothing to listen to them with, so the row
+    /// follows the live [`Carries::events`] the desk publishes instead. The
+    /// cost is that the row arrives and leaves as sources are patched in and
+    /// out; a watch already taken is let go of from the traffic window's own
+    /// list, so a row that goes away strands nothing.
     ///
-    /// **That is the configured answer, and the desk's is not the same.** The
-    /// mixer's `refresh_feeds` never masks a bus's events by MIDI support - it
-    /// is not told the flag - so a bus with support off goes on merging whatever
-    /// is routed into it and passing it to any destination with a message
-    /// endpoint. A port diverges nowhere, because its mask is the negotiated
-    /// format and no MIDI channel is negotiated with the flag off. What the
-    /// divergence costs on a bus is a window and not a route: messages move
-    /// through, and there is nothing to listen to them with until the flag is
-    /// turned on.
+    /// A port answers out of its own flag. It diverges nowhere, because its
+    /// mask is the negotiated format and no MIDI channel is negotiated with the
+    /// flag off. See [`Carries`].
     fn watchable(self, global: &Global) -> Option<api::MidiWatchTarget> {
         if let StripTarget::Bus(id) = self {
             let buses = global.buses().borrow();
 
             return buses
                 .get(&id)?
-                .midi_enabled
+                .carries
+                .events
                 .then_some(api::MidiWatchTarget::Bus { id });
         }
 

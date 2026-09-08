@@ -2902,6 +2902,20 @@ strip offers. A control that comes and goes as sources are patched in and out is
 the thing the greying was chosen to avoid, so answering the strip's question
 from a live arrival would put back what this rule takes away.
 
+**The Watch MIDI row is the one exception, and it is deliberate** (user
+decision, 2026-09-08). A bus with MIDI support off is one that was not laid out
+for messages rather than one that refuses them: `refresh_feeds` is never told
+the flag, so such a bus merges whatever is routed into it and delivers it to
+every destination with a message endpoint. Reading the flag in
+`StripTarget::watchable` left that traffic with nothing to listen to it with, so
+the row follows `Bus::carries.events` and appears when messages actually arrive.
+The row therefore comes and goes with the routing, which the user accepted in
+exchange for reaching the traffic. A watch already taken is let go of from the
+traffic window's own list, so a row that goes away strands nothing. A port's
+half of `watchable` still reads its own flag: a port diverges nowhere, because
+its mask is the negotiated format and no MIDI channel is negotiated with the
+flag off. Do not extend this to any other control.
+
 ## Meter bands follow configured capabilities
 
 **A strip's meter bands say what its channel is configured to carry and nothing

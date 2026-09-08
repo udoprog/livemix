@@ -2062,3 +2062,76 @@ pub async fn a_bus_is_watched_from_its_strip_and_let_go_from_the_list(
 
     Ok(())
 }
+
+/// The two crossings this arrangement is made of: the one that hands the
+/// instrument to a channel, and the one that sends that channel into the bus.
+const INSTRUMENT_LINK: &str = "[data-test='routing-link-cell'] .link-toggle";
+const SEND_CELL: &str = "[data-test='routing-send-cell'] .link-toggle";
+const SEND_ON: &str = "[data-test='routing-send-cell'] .link-toggle.on";
+
+/// **A bus that was never laid out for messages is offered the ear once they
+/// reach it.**
+///
+/// MIDI support off says a bus has no message layout of its own, not that it
+/// refuses what is sent: nothing in the engine masks a bus's event claim, so
+/// such a bus merges whatever is routed into it and hands it to every
+/// destination with a message endpoint. The strip used to read the flag, which
+/// left that traffic with nothing to listen to it with, so the Watch MIDI row
+/// follows the live reading the desk publishes instead (user decision,
+/// 2026-09-08). It stands here on the desk's own audio bus.
+///
+/// **The engine has to be running for there to be a live reading at all.** A
+/// browser fixture without audio never recomputes what a bus carries, so a bus
+/// there only ever reads back the seed it was made with - which is the flag,
+/// and would make this test pass while proving nothing. The virtual instrument
+/// is the one source of messages the internal engine has without hardware, so
+/// it is what feeds the channel that is sent into the bus.
+#[tracing::instrument(skip_all)]
+pub async fn a_bus_with_midi_off_is_watched_once_messages_reach_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1600, 1000).await?;
+    super::keyboard::enable_instrument(driver).await?;
+
+    driver.press_nth(EDIT, 0).await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.press_nth(ADD_MIDI, 0).await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.press_nth(EDIT, 0).await?;
+
+    // Nothing reaches the desk's own bus yet and it was never laid out for
+    // messages, so there is nothing on it to listen to.
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.context_press_nth(AUDIO_BUS_MENU, 0).await?;
+    driver.wait_count(STRIP_MENU_OPEN, 1).await?;
+    driver.wait_count(WATCH_ROW, 0).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(STRIP_MENU_OPEN, 0).await?;
+
+    // Give the channel the instrument, then send the channel into the bus.
+    // Neither gesture says anything about MIDI support: the bus is left as it
+    // was made.
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(INSTRUMENT_LINK, 1).await?;
+    driver.press_nth(INSTRUMENT_LINK, 0).await?;
+    driver.wait_count(SEND_CELL, 1).await?;
+    driver.press_nth(SEND_CELL, 0).await?;
+    driver.wait_count(SEND_ON, 1).await?;
+
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.context_press_nth(AUDIO_BUS_MENU, 0).await?;
+    driver.wait_count(WATCH_ROW, 1).await?;
+    driver.wait_count(WATCH_ON, 0).await?;
+    driver.press_nth(WATCH_ROW, 0).await?;
+
+    driver.wait_count(TRAFFIC_WINDOW, 1).await?;
+    driver.wait_count(WATCHED_BUS, 1).await?;
+    driver.wait_count(DETACH_BUS, 1).await?;
+    driver.wait_count(TRAFFIC_NONE, 0).await?;
+
+    driver.snapshot("midi-watch-a-carrying-bus").await?;
+
+    Ok(())
+}

@@ -1086,15 +1086,16 @@ impl Processor {
     /// messages at all: `attach_bus` copies the [`Kind`] and leaves the MIDI
     /// flag on the desk. So a bus with MIDI support off claims events the moment
     /// something routes them in, merges them, and delivers them to every
-    /// destination that has a message endpoint - the flag gates what is drawn,
-    /// not what moves. What the surface makes of that is the other half:
-    /// `StripTarget::watchable` follows the configured flag, so the traffic
-    /// window refuses a bus this pass says is carrying.
+    /// destination that has a message endpoint - the flag says the bus was not
+    /// laid out for messages, not that it refuses them. The surface follows this
+    /// answer rather than the flag for the one control that listens to messages:
+    /// `StripTarget::watchable` reads the `events` written here, so the Watch
+    /// MIDI row stands on any bus this pass says is carrying.
     ///
-    /// A channel whose answer moved is written down so the surface can be told,
-    /// though only a window that reports what is arriving reads it: a strip is
-    /// drawn from `Carries::configured` instead. This is the only place that has
-    /// routes, chains and formats all in view.
+    /// A channel whose answer moved is written down so the surface can be told.
+    /// Everything else a strip draws still comes from `Carries::configured`,
+    /// which does not come and go as sources are patched. This is the only place
+    /// that has routes, chains and formats all in view.
     pub(crate) fn refresh_feeds(&mut self) {
         let Processor {
             inputs,
