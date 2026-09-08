@@ -279,6 +279,10 @@ mod lifecycle {
     }
 }
 
+/// The suite's size as `AGENTS.md` states it, against the list that declares
+/// it. How long the suite takes is deliberately unguarded: a test cannot time a
+/// run it is not part of, so `AGENTS.md` states that figure once, with the date
+/// and the machine, and it is re-measured by hand when this one fires.
 mod documented_size {
     use std::fs;
 
@@ -319,7 +323,7 @@ mod documented_size {
         assert!(
             drift <= TOLERANCE,
             "AGENTS.md says the suite is {said} tests where the harness! block names {real} — \
-             re-measure, and update the duration beside the figure too, which nothing here reads"
+             re-measure both figures it carries: this one, and the duration nothing here can read"
         );
     }
 
