@@ -7328,9 +7328,18 @@ fn worst_fold(rate: u32, waveform: usize, note: u8) -> f32 {
 
     let mut worst = 0.0f32;
 
-    // Odd partials only, which is what a triangle and a square are made of, and
-    // far enough up that everything left has folded at least once.
-    for partial in (3u32..=31).step_by(2) {
+    // **A saw is every partial; a triangle and a square are the odd ones.**
+    // Reading a saw on the odd grid alone skips half of what it folds, and the
+    // half it skips is not the quiet half: measured at note 108, an odd-only
+    // scan puts the saw 6.0 dB better than it is at 44.1k and 5.0 dB at 48k.
+    // Far enough up either way that everything left has folded at least once.
+    let step = if waveform == dsp::generator::SAW {
+        1
+    } else {
+        2
+    };
+
+    for partial in (3u32..=31).step_by(step) {
         let at = folded(hz, partial, rate);
 
         // A partial that fits is not a fold, and asking about it would answer
@@ -7392,9 +7401,17 @@ fn a_triangle_no_longer_folds_its_corners_into_the_band() {
 /// jump is what `poly_blep` is for and they already have it.
 ///
 /// What pins that here is the gap. At note 108 the triangle now folds back
-/// 0.0036 of its fundamental at 44.1k and saw and square still fold back 0.0255,
-/// so the two answers stand seven times apart. Were saw and square band-limited
+/// 0.0036 of its fundamental at 44.1k where saw and square still fold back much
+/// more, so the answers stand far apart. Were saw and square band-limited
 /// further, or the triangle's correction dropped, this closes.
+///
+/// **The gap is the waveform and not the correction**, which was measured
+/// rather than assumed for t_68e51540: at 44.1k the square's `poly_blep` and
+/// the triangle's `poly_blamp` remove the same 15.0 dB, and 12.2 dB at 48k and
+/// 10.4 dB at 96k -- the same figures to a decimal. What differs is where each
+/// starts, a naive square folding back -16.9 dB against a triangle's -33.8 dB.
+/// So a saw and a square reading worse here says they are brighter, not that
+/// they are corrected worse.
 ///
 /// Confirmed the harder way at the time of the change: the samples off the desk
 /// for sine, saw and square are bit-identical before and after it, at 44.1k, 48k
