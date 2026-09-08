@@ -101,7 +101,8 @@ pub async fn the_synths_expression_controls_are_named_in_its_window(
         );
     }
 
-    driver.wait_texts(BEND_VALUE, ["2"]).await?;
+    // Bend range now uses Unit::Semitones, including the displayed unit.
+    driver.wait_texts(BEND_VALUE, ["2 st"]).await?;
     driver.wait_texts(PRESSURE_VALUE, ["0 %"]).await?;
     driver.wait_texts(CHANNEL_READING, ["Omni"]).await?;
 
@@ -123,7 +124,8 @@ pub async fn the_synths_expression_settings_are_taken_and_come_back(
     add_input(driver).await?;
     open_synth(driver).await?;
 
-    driver.wait_texts(BEND_VALUE, ["2"]).await?;
+    // Check the semitone display before editing and after restoration.
+    driver.wait_texts(BEND_VALUE, ["2 st"]).await?;
 
     let held = driver
         .find_one_by(BEND_SLIDER)
@@ -140,7 +142,7 @@ pub async fn the_synths_expression_settings_are_taken_and_come_back(
         .await?;
     driver.press_key(Key::Enter).await?;
 
-    driver.wait_texts(BEND_VALUE, ["12"]).await?;
+    driver.wait_texts(BEND_VALUE, ["12 st"]).await?;
     driver.wait_count(BEND_FIELD, 0).await?;
 
     let moved = driver
@@ -180,7 +182,7 @@ pub async fn the_synths_expression_settings_are_taken_and_come_back(
     driver.wait_page("page-mix").await?;
     reopen_synth(driver).await?;
 
-    driver.wait_texts(BEND_VALUE, ["12"]).await?;
+    driver.wait_texts(BEND_VALUE, ["12 st"]).await?;
     driver.wait_texts(PRESSURE_VALUE, ["50 %"]).await?;
     driver.wait_texts(CHANNEL_READING, ["10"]).await?;
 

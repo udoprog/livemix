@@ -37,7 +37,10 @@ pub async fn the_introduction_is_shown_over_the_workspace(
 
     let base = driver.find_one_by("body").await?.css("font-size").await?;
     let base = base.trim_end_matches("px").parse::<f64>()?;
-    let paragraph = driver.find_one_by(&format!("{BODY} > p")).await?;
+    // The rewritten introduction has several paragraphs; sample its prose scale.
+    let paragraph = driver
+        .find_one_by(&format!("{BODY} > p:first-of-type"))
+        .await?;
     let prose = paragraph.css("font-size").await?;
     let prose = prose.trim_end_matches("px").parse::<f64>()?;
     ensure!(
@@ -210,7 +213,10 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
     let mut top_margins = Vec::new();
 
     for (tag, scale) in [("h2", 1.25), ("h3", 1.1)] {
-        let heading = driver.find_one_by(&format!("{BODY} > {tag}")).await?;
+        // A manual page has multiple sections; sample each heading level's style.
+        let heading = driver
+            .find_one_by(&format!("{BODY} > {tag}:first-of-type"))
+            .await?;
         let size = heading.css("font-size").await?;
         let size = size.trim_end_matches("px").parse::<f64>()?;
         ensure!(
