@@ -1,5 +1,10 @@
 //! Cycle-level tests: a whole `process` call driven over a synthetic transport,
 //! asserting on the samples that actually come out.
+//!
+//! The rig delivers silent blocks to inputs by default, keeping them active.
+//! `Rig::idle` reports inactive deliveries, but the transport still visits the
+//! input and keeps it active. Use `Rig::unplug` for an input the graph does not
+//! visit. Connection capabilities alone do not stop delivery.
 
 use api::{ChannelMap, Direction, Insertion, Kind};
 
@@ -753,7 +758,7 @@ fn the_meter_attacks_and_then_releases() {
     assert_eq!(
         rig.meter(Target::Input(0)).left,
         0.0,
-        "a meter with nothing feeding it must fall to silence"
+        "a meter fed silent blocks must fall to silence"
     );
 }
 
@@ -1520,9 +1525,10 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
     assert!(with_key > 0.0, "the programme was silenced outright");
 }
 
-/// A key from a port that is never fed is *silence*, not the plugin's own input.
+/// Silent blocks, inactive deliveries and an unvisited key all remain silence
+/// rather than falling back to the plugin's own input.
 #[test]
-fn a_key_from_a_port_that_never_runs_is_silence() {
+fn a_silent_or_unvisited_key_does_not_fall_back_to_the_programme() {
     use std::collections::BTreeMap;
 
     use api::{PluginKind, Value};
@@ -1564,35 +1570,51 @@ fn a_key_from_a_port_that_never_runs_is_silence() {
     let programme = vec![0.9f32; 64];
     let peak = |block: &[f32]| block.iter().fold(0.0f32, |a, b| a.max(b.abs()));
 
-    let mut keyed = build();
-    keyed.key_builtin(
+    let mut internal = build();
+    internal.attach_builtin(
         Target::Input(0),
         PluginKind::Compressor,
         config.clone(),
-        1,
-        Insertion::PreFader,
+        Vec::new(),
     );
-    keyed.feed(0, &programme);
-    settle(&mut keyed);
-
-    let mut internal = build();
-    internal.attach_builtin(Target::Input(0), PluginKind::Compressor, config, Vec::new());
     internal.feed(0, &programme);
     settle(&mut internal);
-
-    let with_dead_key = peak(keyed.published(0, 0));
     let detecting_itself = peak(internal.published(0, 0));
 
-    assert!(
-        detecting_itself < with_dead_key * 0.9,
-        "the programme did not trip the compressor on its own, so this proves nothing: \
-         {detecting_itself} against {with_dead_key}"
-    );
+    for source in ["silent", "inactive", "unplugged"] {
+        let mut keyed = build();
+        keyed.key_builtin(
+            Target::Input(0),
+            PluginKind::Compressor,
+            config.clone(),
+            1,
+            Insertion::PreFader,
+        );
+        match source {
+            "inactive" => keyed.idle(1),
+            "unplugged" => keyed.unplug(1),
+            _ => {}
+        }
+        keyed.feed(0, &programme);
+        settle(&mut keyed);
+        assert!(keyed.input_walked(0));
+        assert_eq!(
+            keyed.input_walked(1),
+            source != "unplugged",
+            "key input: {source}"
+        );
 
-    assert!(
-        (with_dead_key - 0.9).abs() < 0.01,
-        "a key that cannot be resolved still ducked the programme: {with_dead_key}"
-    );
+        let with_silent_key = peak(keyed.published(0, 0));
+        assert!(
+            detecting_itself < with_silent_key * 0.9,
+            "the programme did not trip the compressor on its own, so this proves nothing: \
+             {detecting_itself} against {with_silent_key}, source={source}"
+        );
+        assert!(
+            (with_silent_key - 0.9).abs() < 0.01,
+            "a silent key ducked the programme: {with_silent_key}, source={source}"
+        );
+    }
 }
 
 /// A pre-fader analyzer keeps reading a muted strip, and a post-fader one does
@@ -5263,7 +5285,12 @@ fn a_ports_own_chain_decides_what_it_carries() {
     );
 
     generated.connected(0, false, true);
+    generated.unplug(0);
     generated.cycle().expect("generated cycle");
+    assert!(
+        generated.input_walked(0),
+        "the generator must run without delivery"
+    );
     assert!(
         generated
             .published(0, 0)
@@ -8603,6 +8630,7 @@ fn a_synth_carries_an_unrouted_midi_channel() {
         .build();
 
     rig.connected(0, false, false);
+    rig.idle(0);
 
     assert!(
         rig.mixer.inputs[0].carries.audio,
@@ -8620,6 +8648,10 @@ fn a_synth_carries_an_unrouted_midi_channel() {
         rig.cycle().expect("sounding cycle");
     }
 
+    assert_eq!(
+        rig.mixer.window.input_inactive, 8,
+        "no audio producer delivers"
+    );
     let loud = peak(rig.published(0, 0));
 
     assert!(loud > 0.0, "the channel's own synth put out no samples");
@@ -8696,6 +8728,7 @@ fn a_midi_lane_plays_into_the_synth_on_the_channel_it_feeds() {
         .build();
 
     rig.connected(0, false, false);
+    rig.unplug(0);
 
     let (_samples, mut into) = rig.play_both(Target::Input(0), Insertion::PreFader);
 
@@ -8707,6 +8740,10 @@ fn a_midi_lane_plays_into_the_synth_on_the_channel_it_feeds() {
         rig.cycle().expect("sounding cycle");
     }
 
+    assert!(
+        rig.input_walked(0),
+        "playback must keep the input processing"
+    );
     assert!(
         peak(rig.published(0, 0)) > 0.0,
         "a MIDI take played into a pre-fader tap did not reach the channel's own synth"

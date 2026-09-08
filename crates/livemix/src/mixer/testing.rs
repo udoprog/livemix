@@ -1424,7 +1424,6 @@ impl Rig {
             .tell(ApiPortId::new(OUTPUT_ID_BASE + output as u64 + 1), data)
     }
 
-    /// Feed every channel of an input port the same block.
     /// Take a port out of the graph, as a livemix port with no links is.
     pub fn unplug(&mut self, index: usize) {
         let channels = self.inputs[index].channels;
@@ -1489,10 +1488,9 @@ impl Rig {
         }
     }
 
-    /// **Have nothing reach one input port**: still negotiating, not started, or
-    /// handing over an empty block, which is what a port with no producer
-    /// running is handed. A rig hands every port a silent block by default, and
-    /// a port being delivered to is awake for that reason alone.
+    /// Report an inactive delivery on every endpoint instead of the default
+    /// silent block. The transport still visits the input, so `read_inputs`
+    /// keeps it active. Use `unplug` when the graph must not visit it at all.
     pub fn idle(&mut self, index: usize) {
         for channel in 0..self.inputs[index].channels {
             let port = self.input_port(index, channel);
@@ -1500,6 +1498,7 @@ impl Rig {
         }
     }
 
+    /// Feed every audio channel of an input port the same block.
     pub fn feed(&mut self, index: usize, samples: &[f32]) {
         for channel in 0..self.mixer.inputs[self.inputs[index].slot].audio_channels() {
             let port = self.input_port(index, channel);
@@ -1605,6 +1604,8 @@ impl Rig {
         self.mixer.refresh_feeds();
     }
 
+    /// Change the connection capabilities used to derive carries. Transport
+    /// deliveries are unchanged; use `unplug` to stop visits to the input.
     pub fn connected(&mut self, index: usize, audio: bool, events: bool) {
         self.mixer.inputs[self.inputs[index].slot].connected = api::Carries { audio, events };
         self.mixer.refresh_feeds();
@@ -1664,7 +1665,7 @@ impl Rig {
 
     /// Whether an input port took part in the last cycle: its strip run and its
     /// chains processed. What `Processor::read_inputs` decided, which for a port
-    /// nothing is delivering to is entirely a question about its chain.
+    /// the graph does not visit depends on playback and its chain.
     pub fn input_walked(&self, index: usize) -> bool {
         self.mixer.inputs[self.inputs[index].slot].active
     }
