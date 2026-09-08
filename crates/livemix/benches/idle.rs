@@ -19,7 +19,10 @@
 //! The `warm_paths` and `cold_paths` pair prices the other half of the question:
 //! the pitch shifter and the voice changer keep the path they are not playing
 //! fed on every sample so that taking it up again does not start from a hole,
-//! and that warmth is what a sleeping port would stop paying.
+//! and that warmth is what a sleeping port would stop paying. The voice
+//! changer keeps two such paths, and the three `Voice` arms are arranged so
+//! each is read alone: the flanger's loop under `voice-shifting`, the
+//! shifter's feed under `voice-alien`, and both under `voice-plain`.
 
 use std::sync::atomic::Ordering;
 
@@ -216,18 +219,24 @@ enum Path {
     PitchHarmonic,
     /// The all-pass pair is heard; the delay line is warm.
     PitchFrequency,
-    /// A voice that shifts, so the delay line behind it is the one it is using.
-    /// Nothing is warm behind this arm and it should show no difference.
+    /// A voice that shifts, so the delay line behind it is the one it is using
+    /// and only the flanger's loop is warm. What the flanger costs, alone.
     VoiceShifting,
-    /// A voice that does not shift, so the delay line behind it is warm.
+    /// A voice that neither shifts nor flanges, so the delay line and the
+    /// flanger's loop are both warm behind it. What a voice changer pays at
+    /// most for a path it is not playing.
     VoicePlain,
+    /// The one voice the flanger's loop is heard through, so only the delay
+    /// line is warm. What the shifter's feed costs on this plugin, alone, and
+    /// the arm that says the loop is not paid for twice when it is the voice.
+    VoiceAlien,
 }
 
 impl Path {
     fn plugin(self) -> PluginKind {
         match self {
             Path::PitchHarmonic | Path::PitchFrequency => PluginKind::Pitch,
-            Path::VoiceShifting | Path::VoicePlain => PluginKind::Voice,
+            Path::VoiceShifting | Path::VoicePlain | Path::VoiceAlien => PluginKind::Voice,
         }
     }
 
@@ -237,6 +246,7 @@ impl Path {
             Path::PitchFrequency => ("mode", dsp::descriptor::pitch::FREQUENCY as i64),
             Path::VoiceShifting => ("voice", dsp::descriptor::voice::CHIPMUNK as i64),
             Path::VoicePlain => ("voice", dsp::descriptor::voice::ROBOT as i64),
+            Path::VoiceAlien => ("voice", dsp::descriptor::voice::ALIEN as i64),
         }
     }
 }
@@ -316,6 +326,7 @@ fn warm_rig(path: Path, signal: Signal) -> Rig {
     Path::PitchFrequency,
     Path::VoiceShifting,
     Path::VoicePlain,
+    Path::VoiceAlien,
 ])]
 fn warm_paths(bencher: divan::Bencher, path: Path) {
     WARM_UNSELECTED.store(true, Ordering::Relaxed);
@@ -330,6 +341,7 @@ fn warm_paths(bencher: divan::Bencher, path: Path) {
     Path::PitchFrequency,
     Path::VoiceShifting,
     Path::VoicePlain,
+    Path::VoiceAlien,
 ])]
 fn cold_paths(bencher: divan::Bencher, path: Path) {
     WARM_UNSELECTED.store(false, Ordering::Relaxed);
@@ -354,6 +366,7 @@ fn cold_paths(bencher: divan::Bencher, path: Path) {
     Path::PitchFrequency,
     Path::VoiceShifting,
     Path::VoicePlain,
+    Path::VoiceAlien,
 ])]
 fn quiet_paths(bencher: divan::Bencher, path: Path) {
     WARM_UNSELECTED.store(true, Ordering::Relaxed);
@@ -381,6 +394,7 @@ impl core::fmt::Display for Path {
             Path::PitchFrequency => "pitch-frequency",
             Path::VoiceShifting => "voice-shifting",
             Path::VoicePlain => "voice-plain",
+            Path::VoiceAlien => "voice-alien",
         })
     }
 }

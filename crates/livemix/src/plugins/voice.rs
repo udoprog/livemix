@@ -20,6 +20,11 @@ use super::{
 };
 
 /// The longest delay the flanger sweeps to.
+///
+/// It is the same number as [`super::SWAP_MS`] by coincidence, and nothing
+/// reads the two as one. Worth saying only because the equality used to put the
+/// flanger's longest lap exactly where a swap's fade finished rising, which is
+/// what made a hole in the line audible at full gain rather than under the dip.
 const FLANGE_MS: f32 = 12.0;
 
 /// How much of the flanger's own output goes back into it.
@@ -52,6 +57,12 @@ const PHASER_FEEDBACK: f32 = 0.6;
 ///
 /// Both work out to the same number of milliseconds whatever the sample rate,
 /// which is why this answers in seconds and the caller converts.
+///
+/// **The same number is also how long the loop takes to fill**, which is the
+/// use [`Voice::voice_sample`] puts it to. A loop that has been running for
+/// less than this holds less of itself than a settled one, so a line filled at
+/// a swap is not a warm line however long the swap is given: the alien wants
+/// 132 ms, against the 12 ms of the single lap [`FLANGE_MS`] describes.
 ///
 /// **Measured** against a full-scale tone, worst over sweep position, sweep
 /// speed and rate: the underwater falls 60 dB in 92 ms and the alien in 120 ms,
@@ -148,6 +159,26 @@ impl Flange {
     }
 }
 
+/// **How fast a voice walks the shared sweep, in Hz.** Only the two voices
+/// that sweep answer anything; the rest leave it wherever the last one that
+/// swept it stopped, which is what decides how far behind the write head the
+/// flanger's tap sits when the alien is taken up.
+#[inline]
+fn sweep_hz(voice: usize, amount: f32) -> f32 {
+    match voice {
+        param::UNDERWATER => lerp(0.3, 3.0, amount),
+        param::ALIEN => lerp(0.1, 2.0, amount),
+        _ => 0.0,
+    }
+}
+
+/// Where the flanger's read tap sits this frame, in samples: a millisecond of
+/// fixed delay that the sweep walks the rest of [`FLANGE_MS`] out from.
+#[inline]
+fn flange_delay(rate: f32, sweep: f32) -> f32 {
+    rate * 0.001 + rate * (FLANGE_MS - 1.0) * 0.001 * sweep
+}
+
 /// One first-order all-pass, which passes everything and turns the phase. A
 /// chain of them swept by an oscillator is a phaser.
 #[derive(Default, Clone, Copy)]
@@ -203,9 +234,24 @@ impl Channel {
         }
     }
 
+    /// Forget everything this channel is carrying, which is what a plugin
+    /// handed a different signal wants. A plugin that only took up a different
+    /// voice over the same signal wants [`Channel::land`] instead.
     fn clear(&mut self) {
         self.flange.clear();
+        self.land();
+    }
 
+    /// **Forget the paths a voice makes, but not the flanger's line.** The line
+    /// is fed under every voice rather than only under the alien, so there is
+    /// never anything stale in it to throw away -- and throwing it away leaves
+    /// a hole that the read tap sits in until the write head laps it, which is
+    /// up to [`FLANGE_MS`] later and so out from under the dip.
+    ///
+    /// The line cannot be filled at the landing instead: it holds what the loop
+    /// made of the signal, not the signal, and a loop takes
+    /// [`feedback_seconds`] to hold itself.
+    fn land(&mut self) {
         for stage in &mut self.stages {
             stage.clear();
         }
@@ -353,6 +399,18 @@ impl Voice {
             return dry;
         };
 
+        // The flanger's line wants more than the shifter's does. A delay line
+        // holds the signal that arrived, so one write a sample keeps it current;
+        // this one holds what the loop made of the signal, and a loop that has
+        // only just started running holds a fraction of itself. So the whole
+        // loop runs whether or not the alien is the voice being heard, and it
+        // has been running for as long as the plugin has by the time it is.
+        if voice != param::ALIEN && warm {
+            state
+                .flange
+                .process(dry, flange_delay(rate, sweep), FLANGE_FEEDBACK);
+        }
+
         match voice {
             param::CHIPMUNK | param::GIANT => shifted,
             // The growl is the beating between the shifted voice and the one
@@ -387,11 +445,10 @@ impl Voice {
                 (dry + out) * 0.5
             }
             param::ALIEN => {
-                let base = rate * 0.001;
-                let depth = rate * (FLANGE_MS - 1.0) * 0.001;
-                let delay = base + depth * sweep;
+                let wet = state
+                    .flange
+                    .process(dry, flange_delay(rate, sweep), FLANGE_FEEDBACK);
 
-                let wet = state.flange.process(dry, delay, FLANGE_FEEDBACK);
                 (dry + wet) * 0.5
             }
             _ => dry,
@@ -409,8 +466,9 @@ struct At {
     window: f32,
     carrier: f32,
     sweep: f32,
-    /// Whether the shifter this voice is not using is kept current. Always yes
-    /// outside a benchmark; see `plugins::warm_unselected`.
+    /// Whether the paths this voice is not using are kept current -- the
+    /// shifter's delay line and the flanger's loop. Always yes outside a
+    /// benchmark; see `plugins::warm_unselected`.
     warm: bool,
 }
 
@@ -489,11 +547,7 @@ impl Plugin for Voice {
         // The oscillators and the swap are shared, so they are advanced once per
         // frame rather than once per channel.
         let carrier_step = lerp(40.0, 160.0, self.config.amount) / rate;
-        let sweep_step = match self.playing {
-            param::UNDERWATER => lerp(0.3, 3.0, self.config.amount) / rate,
-            param::ALIEN => lerp(0.1, 2.0, self.config.amount) / rate,
-            _ => 0.0,
-        };
+        let sweep_step = sweep_hz(self.playing, self.config.amount) / rate;
 
         for frame in 0..frames {
             let position = frame as f32 / frames as f32;
@@ -524,7 +578,7 @@ impl Plugin for Voice {
                         self.swap = Swap::Rising;
 
                         for channel in &mut self.channels {
-                            channel.clear();
+                            channel.land();
                         }
                     }
                 }
@@ -1519,6 +1573,142 @@ mod tests {
                     "at {rate} Hz the swap from {from} to {to} stepped {across} \
                      with the dip long over, against the {alone} that voice \
                      slews on its own"
+                );
+            }
+        }
+    }
+
+    /// **A swap onto the alien does not step once the fall is over.**
+    ///
+    /// The alien is a flanger reading its own output back, and the read tap
+    /// sits up to [`super::FLANGE_MS`] behind the write head. A landing that
+    /// left the line empty put a hole there for the tap to sit in until the
+    /// write head lapped it, and crossing out of that hole is a step from
+    /// silence into full-scale audio in one sample.
+    ///
+    /// **The landing phase is swept, and that is the point of this test.** How
+    /// far behind the write head the tap sits is where the shared sweep happens
+    /// to be when the voice lands, and the underwater is the voice that leaves
+    /// it mid-travel. At the bottom of the sweep the delay is a millisecond and
+    /// the lap is over before the fade has risen a tenth; near the top it is
+    /// twelve, and the lap arrives at 23 to 24 ms with the fade at 0.92 to
+    /// 1.00 -- out from under the dip entirely, because [`super::FLANGE_MS`]
+    /// and `SWAP_MS` happen to be the same number.
+    ///
+    /// **A test that lands once misses it, and this one is exactly that test
+    /// with the phase swept.** Run against a line left cold, the worst landing
+    /// steps 0.193 at 44.1 kHz, 0.229 at 48, 0.219 at 96 and 0.197 at 192 --
+    /// eight to thirty-seven times what a settled alien slews. But only 37 of
+    /// the 64 phases fail at 44.1 kHz, 42 at 48, 53 at 96 and 61 at 192: a
+    /// single landing would let this through two times in five at the rate
+    /// most desks run at.
+    ///
+    /// The reading is from the end of the fall rather than from the request,
+    /// because that is where the voice being left stops contributing anything:
+    /// the fade is zero there, and everything after it is the alien alone.
+    /// `alone` is what a plugin left on the alien throughout slews at its own
+    /// worst over a whole turn of its sweep, because a fixed number cannot say
+    /// what a sweeping voice is allowed to do.
+    #[test]
+    fn a_voice_swap_onto_the_alien_does_not_step_once_the_fall_is_over() {
+        const BLOCK: usize = 256;
+        const SETTLE: f32 = 0.20;
+        const AFTER: f32 = 0.060;
+        const PHASES: usize = 64;
+        const AMOUNT: f32 = 50.0;
+
+        // The fall is `SWAP_MS`, and the lap this is looking for arrives during
+        // the rise after it.
+        const AFTER_FALL: f32 = 0.012;
+
+        let step = |block: &[f32]| {
+            block
+                .windows(2)
+                .fold(0.0f32, |worst, pair| worst.max((pair[1] - pair[0]).abs()))
+        };
+
+        for rate in [44_100.0f32, 48_000.0, 96_000.0, 192_000.0] {
+            let control = Ctx { rate, frames: 0 };
+            let pick =
+                |voice: usize| settings(&[(param::VOICE, voice as f32), (param::AMOUNT, AMOUNT)]);
+
+            let tone = |at: usize, frames: usize| -> Vec<f32> {
+                (at..at + frames)
+                    .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                    .collect()
+            };
+
+            let run = |plugin: &mut Voice, at: &mut usize, heard: &mut Vec<f32>, frames: usize| {
+                let mut left = frames;
+
+                while left > 0 {
+                    let take = left.min(BLOCK);
+                    let mut block = tone(*at, take);
+
+                    *at += take;
+                    left -= take;
+                    run_at(plugin, &mut block, rate);
+                    heard.extend_from_slice(&block);
+                }
+            };
+
+            let settle = (rate * SETTLE) as usize;
+            let after = (rate * AFTER) as usize;
+            let turn = (rate / super::sweep_hz(param::UNDERWATER, AMOUNT * 0.01)) as usize;
+
+            // One turn of the alien's own sweep is the widest a settled alien
+            // gets to slew, and it is what every landing below is judged by.
+            let mut reference = Voice::default();
+            reference.reconfigure(&pick(param::ALIEN), &control);
+
+            let mut at = 0usize;
+            let mut settled = Vec::new();
+            run(&mut reference, &mut at, &mut settled, settle + turn + after);
+            let alone = step(&settled[settle..]);
+
+            assert!(
+                alone > 0.0,
+                "at {rate} Hz a settled alien slews nothing, so there is nothing \
+                 to judge a landing against"
+            );
+
+            for phase in 0..PHASES {
+                let mut plugin = Voice::default();
+                plugin.reconfigure(&pick(param::UNDERWATER), &control);
+
+                let mut at = 0usize;
+                let mut heard = Vec::new();
+                run(
+                    &mut plugin,
+                    &mut at,
+                    &mut heard,
+                    settle + turn * phase / PHASES,
+                );
+
+                let requested = heard.len();
+                plugin.reconfigure(&pick(param::ALIEN), &control);
+                run(&mut plugin, &mut at, &mut heard, after);
+
+                assert_eq!(
+                    plugin.playing,
+                    param::ALIEN,
+                    "at {rate} Hz the landing at phase {phase} never arrived"
+                );
+                assert_eq!(plugin.swap, super::Swap::Settled);
+
+                assert!(
+                    heard.iter().all(|sample| sample.is_finite()),
+                    "at {rate} Hz the landing at phase {phase} left the numbers behind"
+                );
+
+                let open = requested + (rate * AFTER_FALL) as usize;
+                let across = step(&heard[open..]);
+
+                assert!(
+                    across < alone * 1.5,
+                    "at {rate} Hz the landing at phase {phase} of {PHASES} stepped \
+                     {across} with the fall over, against the {alone} a settled \
+                     alien slews at its own worst"
                 );
             }
         }
