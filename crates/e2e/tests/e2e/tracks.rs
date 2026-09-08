@@ -3766,6 +3766,132 @@ pub async fn a_key_on_the_editors_keyboard_writes_a_held_note(
     Ok(())
 }
 
+/// Making a bus that carries notes and nothing else, and its own strip.
+///
+/// **A bus rather than an input**, because an input strip's reading is of what
+/// *arrives* at it: `event_last` is accumulated from the deliveries the graph
+/// hands the port, and what a lane plays into that port is injected after it
+/// has been read and never appears there. A bus reads its own event buffer
+/// after playback has been summed into it, so a pitch played by hand is
+/// something it can say it heard.
+const ADD_BUS: &str = "[data-test='add-bus']";
+const ADD_MIDI: &str = "[data-test='add-signal-midi']";
+const MIDI_BUS: &str = "strip[data-target-type='bus'][data-signal='midi']";
+const MIDI_BUS_MENU: &str =
+    "strip[data-target-type='bus'][data-signal='midi'] [data-test='strip-menu']";
+
+/// That reading. It is the desk's own and not the browser's - the audio pass
+/// latches the last message into the meter cell it publishes every frame - so
+/// it is what a page arriving after a reload is told, and the only place a note
+/// off that no hand on screen asked for can be seen.
+const MIDI_EVENT: &str =
+    "strip[data-target-type='bus'][data-signal='midi'] [data-test='midi-event']";
+const MIDI_AMOUNT: &str =
+    "strip[data-target-type='bus'][data-signal='midi'] [data-test='midi-amount']";
+
+/// Middle C of the pane's own keyboard, named rather than counted along the
+/// row: the reading says the pitch it heard in the same words.
+const EDITOR_MIDDLE_C: &str = "[data-test='note-key'][data-note='60']";
+
+/// **A lane tapping a channel that carries notes and nothing else**, with the
+/// seeded take on it. A pitch is heard where its lane plays back, so a lane
+/// whose destination cannot take messages has nowhere to sound and nothing to
+/// read; arming the bus is what makes the lane, the same way arming an input
+/// makes one.
+async fn one_midi_lane(driver: &mut TestDriver, session: &e2e::Session) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_BUS).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(MIDI_BUS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // What [`arm`] does, said again for a bus: the row is the same one, and the
+    // strip it is on is the only difference.
+    driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
+    driver
+        .press_nth("menu block[data-test='record']", 0)
+        .await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count("menu", 0).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    import_midi_onto_lane(driver, session).await
+}
+
+/// **A browser that goes while a pitch is down leaves nothing sounding.**
+///
+/// A key of the pane's keyboard sounds through the lane's own playback feed,
+/// and the release is the one message a browser cannot send for itself: a page
+/// closed, reloaded or dropped by the network sends nothing at all. The
+/// desk-side releases answer the *lane* moving out from under the press -
+/// repointed, silenced, deleted - and a lost browser does none of those, so on
+/// a desk left alone nothing else would ever close the note.
+///
+/// **The reload is the gesture**, because it is what a lost browser actually
+/// looks like from the desk: a socket closing with a pitch still down, rather
+/// than a release asked for by another name. It is also the only way to ask
+/// what the *server* holds, which is the whole of what is asserted here - the
+/// reading is the desk's, and what it says is what the desk heard while no
+/// page was there at all.
+///
+/// The reading is empty before the key goes down, which is what makes the off
+/// at the end an answer rather than a default.
+#[tracing::instrument(skip_all)]
+pub async fn a_lost_browser_releases_the_pitch_it_was_sounding(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_midi_lane(driver, session).await?;
+
+    // Nothing has been played into the channel yet, on the way past.
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.wait_texts(MIDI_EVENT, ["-"]).await?;
+    driver.wait_texts(MIDI_AMOUNT, ["-"]).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+
+    // A key sounds only where it would write, which is inside a take.
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TO_START, 1).await?;
+    driver.find_one_by(TO_START).await?.click().await?;
+
+    driver.wait_count(EDITOR_MIDDLE_C, 1).await?;
+    driver
+        .find_one_by(EDITOR_MIDDLE_C)
+        .await?
+        .drag_by(0, 0)
+        .await?;
+    driver.wait_count(EDITOR_KEY_HELD, 1).await?;
+
+    // The socket goes with the page, and the pitch is down when it does. The
+    // pointer is held through all of this: nothing on the page that comes back
+    // is holding the key, and nothing on it asks for the release being
+    // asserted.
+    driver.reload().await?;
+
+    // The window layout comes back with the page, so the tracks window is what
+    // claims it: the mixer has to be asked for before there is a strip to read.
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(MIDI_BUS, 1).await?;
+
+    driver.wait_texts(MIDI_EVENT, ["C4"]).await?;
+    driver.wait_texts(MIDI_AMOUNT, ["off"]).await?;
+
+    driver.drop_held().await?;
+
+    Ok(())
+}
+
 /// **What one second of the timeline is worth in pixels, and one grid step in
 /// frames**, both read off the seeded take rather than assumed: a note sounds
 /// for half the gap between two of them, and the gap is

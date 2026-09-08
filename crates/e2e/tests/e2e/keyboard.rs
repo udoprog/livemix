@@ -47,6 +47,15 @@ const OFFERED: &str = "[data-test='rule-hardware-row']";
 /// there is something on both sides of the line.
 const HEADING: &str = "[data-test='rule-hardware-menu'] menu-label";
 
+/// What one strip says it last heard, which is the pair of readouts a strip
+/// carrying notes and no audio draws in place of a level and a peak. It is the
+/// desk's own reading rather than the browser's - the audio pass latches the
+/// last message into the meter cell it publishes every frame - so it is what a
+/// page arriving after a reload is told, and the only place a note off nobody
+/// on screen asked for can be seen.
+const MIDI_EVENT: &str = "strip[data-target-type='port'] [data-test='midi-event']";
+const MIDI_AMOUNT: &str = "strip[data-target-type='port'] [data-test='midi-amount']";
+
 const MIDI_ENABLED: &str = "[data-test='config-midi-enabled']";
 const INPUT_AUDIO: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port'][data-side='input'][data-signal='audio']";
 const INPUT_MIDI: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port'][data-side='input'][data-signal='midi']";
@@ -66,12 +75,10 @@ pub async fn virtual_instrument_reaches_a_regular_input_without_hardware(
 ) -> Result<()> {
     const INPUT: &str = "strip[data-target-type='port']";
     const BAR: &str = "strip[data-target-type='port'] meters .meter[data-midi='true']";
-    const EVENT: &str = "strip[data-target-type='port'] [data-test='midi-event']";
-    const AMOUNT: &str = "strip[data-target-type='port'] [data-test='midi-amount']";
 
     async fn reading(driver: &TestDriver, note: &str, amount: &str, playing: bool) -> Result<()> {
-        driver.wait_texts(EVENT, [note]).await?;
-        driver.wait_texts(AMOUNT, [amount]).await?;
+        driver.wait_texts(MIDI_EVENT, [note]).await?;
+        driver.wait_texts(MIDI_AMOUNT, [amount]).await?;
         driver
             .wait_until(
                 format!(
@@ -587,6 +594,88 @@ pub async fn the_keyboard_says_so_when_the_instrument_is_off(
     driver.wait_count(KEYS, 0).await?;
     driver.wait_count(WHITE_KEYS, 0).await?;
     driver.wait_count(OFF, 1).await?;
+
+    Ok(())
+}
+
+/// **The instrument playing into a channel that carries notes and nothing
+/// else**, which is where a key can be read: a strip with no audio draws the
+/// pair of readouts saying what it last heard in place of a level and a peak.
+///
+/// The same arrangement
+/// [`virtual_instrument_reaches_a_regular_input_without_hardware`] builds and
+/// asserts every step of, reached in fewer gestures: the add button's own menu
+/// mints a MIDI input outright, where that test makes an audio one and takes
+/// the audio off it so it can assert what a regular input starts as.
+async fn instrument_on_a_midi_input(driver: &TestDriver) -> Result<()> {
+    enable_instrument(driver).await?;
+
+    driver.press_nth(EDIT, 0).await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.press_nth(ADD_MIDI, 0).await?;
+    driver.wait_count(MIDI_STRIPS, 1).await?;
+    driver.press_nth(EDIT, 0).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(INSTRUMENT_LINK, 1).await?;
+    driver.press_nth(INSTRUMENT_LINK, 0).await?;
+
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.wait_count(MIDI_STRIPS, 1).await
+}
+
+/// **A browser that goes holding a key leaves nothing sounding.**
+///
+/// The release is the one message a browser cannot send for itself: a page
+/// closed, reloaded or dropped by the network sends nothing at all, and the
+/// desk-side sweeps that answer a device moving out from under a key - switched
+/// off, unrouted - are none of them what happened. So the desk writes the
+/// note off when the connection goes, and on a desk left alone that is the only
+/// thing that ever will.
+///
+/// **The reload is the gesture.** It is what a lost browser actually looks like
+/// from the desk, a socket closing with a key still down, rather than a release
+/// asked for by another name - and it is also the only way to ask what the
+/// *server* holds, which is the whole of what is being asserted here. The
+/// reading is the desk's own: the audio pass latches the last message it saw
+/// into the meter cell it publishes every frame, so the page that arrives after
+/// the reload is told what the desk heard while no page was there at all.
+///
+/// The reading is empty before the key goes down, which is what makes the off
+/// at the end an answer rather than a default.
+#[tracing::instrument(skip_all)]
+pub async fn a_lost_browser_releases_the_key_it_was_holding(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.set_window_size(1600, 1000).await?;
+    instrument_on_a_midi_input(driver).await?;
+
+    driver.wait_texts(MIDI_EVENT, ["-"]).await?;
+    driver.wait_texts(MIDI_AMOUNT, ["-"]).await?;
+
+    driver.open_window(KEYBOARD_ENTRY).await?;
+    driver.wait_count(KEYS, 1).await?;
+    driver.wait_count(MIDDLE_C, 1).await?;
+
+    driver.find_one_by(MIDDLE_C).await?.drag_by(0, 0).await?;
+    driver.wait_count(HELD_KEYS, 1).await?;
+
+    driver.wait_texts(MIDI_EVENT, ["C4"]).await?;
+    driver.wait_texts(MIDI_AMOUNT, ["100"]).await?;
+
+    // The socket goes with the page, and the key is down when it does. The
+    // pointer is still held through all of this: nothing on the new page is
+    // holding the key, and nothing on it asks for the release being asserted.
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.wait_count(MIDI_STRIPS, 1).await?;
+
+    driver.wait_texts(MIDI_EVENT, ["C4"]).await?;
+    driver.wait_texts(MIDI_AMOUNT, ["off"]).await?;
+
+    driver.drop_held().await?;
 
     Ok(())
 }

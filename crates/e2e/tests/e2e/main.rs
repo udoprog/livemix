@@ -476,6 +476,7 @@ e2e::harness! {
         quantize_uses_the_interval_chosen_beside_it,
         a_tempo_grid_quantizes_to_a_note_value_or_its_triplet,
         a_note_is_removed_from_the_editor_by_the_delete_key,
+        a_lost_browser_releases_the_pitch_it_was_sounding(internal_audio),
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),
@@ -511,6 +512,7 @@ e2e::harness! {
         the_picker_separates_what_livemix_supplies_from_the_hardware(graph),
         enabling_the_instrument_adds_no_strip,
         the_keyboard_says_so_when_the_instrument_is_off,
+        a_lost_browser_releases_the_key_it_was_holding(internal_audio),
     },
     language::{
         the_language_picker_lists_the_locales_livemix_ships,
