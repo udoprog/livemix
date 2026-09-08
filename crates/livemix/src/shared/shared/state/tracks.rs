@@ -3135,6 +3135,81 @@ mod tests {
     const RATE: u32 = 48_000;
     const DIRECTORY: &str = "/takes";
 
+    /// Measures the synchronous publication after a note edit, without file IO
+    /// or competing lock holders. Run explicitly; timing is not a CI assertion.
+    #[test]
+    #[ignore = "explicit restate_lanes measurement"]
+    fn measure_restate_lanes() {
+        use std::hint::black_box;
+        use std::sync::atomic::Ordering;
+        use std::time::Instant;
+
+        println!("lanes,snippets_per_lane,total_snippets,min_us,median_us,p95_us,max_us");
+        for lanes in [1, 32, 128, 512] {
+            for snippets in [0, 8, 64] {
+                let config = crate::config::Config::new();
+                let shared = Shared::from_config(&config).unwrap();
+                let state = shared.shared();
+                {
+                    let mut tracks = state.inner.tracks.lock();
+                    tracks.clear();
+                    for lane in 1..=lanes {
+                        let id = TrackId::new(lane);
+                        let mut track =
+                            Track::new(id, lane as u32, String::new(), None, Insertion::PostFader);
+                        for index in 0..snippets {
+                            let snippet_id = SnippetId::new(lane * 1000 + index);
+                            track.snippets.insert(
+                                snippet_id,
+                                Snippet::one(
+                                    snippet_id,
+                                    RecordingId::new(lane),
+                                    index * 48_000,
+                                    0,
+                                    48_000,
+                                    index as u32,
+                                    false,
+                                ),
+                            );
+                        }
+                        tracks.insert(id, track);
+                    }
+                }
+                // A recording unique to lane 1 would affect only that lane,
+                // but the global note revision republishes all of them.
+                let mut times = Vec::with_capacity(100);
+                for revision in 1..=110 {
+                    state.inner.note_revision.store(revision, Ordering::Relaxed);
+                    let start = Instant::now();
+                    state.restate_lanes();
+                    let elapsed = start.elapsed();
+                    if revision > 10 {
+                        times.push(elapsed.as_secs_f64() * 1e6);
+                    }
+                    // Validate every publication outside the timed section.
+                    let tracks = state.inner.tracks.lock();
+                    assert_eq!(tracks.len(), lanes as usize);
+                    for track in tracks.values() {
+                        assert_eq!(track.snippets.len(), snippets as usize);
+                        assert_eq!(
+                            black_box(track.arrangement.load(Ordering::Relaxed)),
+                            arrangement_of(&track.snippets, revision)
+                        );
+                    }
+                }
+                times.sort_by(f64::total_cmp);
+                println!(
+                    "{lanes},{snippets},{},{:.3},{:.3},{:.3},{:.3}",
+                    lanes * snippets,
+                    times[0],
+                    (times[49] + times[50]) / 2.0,
+                    times[94],
+                    times[99]
+                );
+            }
+        }
+    }
+
     #[derive(Default)]
     struct Failing {
         inner: Memory,
