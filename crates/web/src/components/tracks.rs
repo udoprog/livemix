@@ -2437,7 +2437,12 @@ impl Component for Tracks {
                 true
             }
             Msg::PressNote { event, .. } | Msg::PressNoteBand { event, .. }
-                if matches!(self.tool, Tool::Paint) =>
+                if notes::in_editor(&event) && matches!(self.roll_tool, RollTool::Paint) =>
+            {
+                self.press_paint_note(ctx, event.unchecked_ref())
+            }
+            Msg::PressNote { event, .. } | Msg::PressNoteBand { event, .. }
+                if !notes::in_editor(&event) && matches!(self.tool, Tool::Paint) =>
             {
                 let (Some(at), Some(y)) = (
                     fraction_of(&self.ruler, &event),

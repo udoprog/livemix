@@ -4869,6 +4869,94 @@ pub async fn the_editors_paint_cursor_follows_its_own_tool(
     Ok(())
 }
 
+/// Existing notes and stems answer the editor's tool even when the list paints
+/// takes. Paint leaves a note alone and resets a stem; Drag still moves notes.
+#[tracing::instrument(skip_all)]
+pub async fn editor_note_presses_use_the_roll_tool_not_the_list_tool(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+    let takes = driver.find_all_attrs(TAKE, "data-snippet").await?;
+
+    for list in ["hand", "paint"] {
+        take_up(driver, list).await?;
+        roll_tool(driver, "drag").await?;
+        first_stem(driver).await?.drag_by(0, -20).await?;
+        driver.drop_held().await?;
+        driver
+            .wait_until(
+                "a non-default velocity before painting the stem",
+                async || {
+                    Ok(editor_velocities(driver)
+                        .await?
+                        .first()
+                        .is_some_and(|value| value != DEFAULT_VELOCITY))
+                },
+            )
+            .await?;
+        let velocities = editor_velocities(driver).await?;
+        let notes = editor_notes(driver).await?;
+        roll_tool(driver, "paint").await?;
+
+        first(driver, EDITOR_NOTE).await?.drag_by(60, 0).await?;
+        driver.wait_count(PAINT_MARK, 0).await?;
+        driver.drop_held().await?;
+        ensure!(
+            editor_notes(driver).await? == notes,
+            "Paint moved an existing note with list {list}"
+        );
+        ensure!(
+            driver.find_all_attrs(TAKE, "data-snippet").await? == takes,
+            "an editor press painted a lane take with list {list}"
+        );
+
+        first_stem(driver).await?.click().await?;
+        driver
+            .wait_until("Paint to reset the stem velocity", async || {
+                Ok(editor_velocities(driver)
+                    .await?
+                    .first()
+                    .is_some_and(|value| value == DEFAULT_VELOCITY))
+            })
+            .await?;
+        let reset = editor_velocities(driver).await?;
+        ensure!(
+            reset.len() == velocities.len() && reset[1..] == velocities[1..],
+            "Paint changed other stems with list {list}"
+        );
+        driver.wait_count(PAINT_MARK, 0).await?;
+        ensure!(
+            driver.find_all_attrs(TAKE, "data-snippet").await? == takes,
+            "a stem press painted a lane take with list {list}"
+        );
+
+        driver.find_one_by(UNDO).await?.click().await?;
+        driver
+            .wait_until("undo to restore the stem", async || {
+                Ok(editor_velocities(driver).await? == velocities)
+            })
+            .await?;
+
+        roll_tool(driver, "drag").await?;
+        first(driver, EDITOR_NOTE).await?.drag_by(60, 0).await?;
+        driver.wait_count(PAINT_MARK, 0).await?;
+        driver.drop_held().await?;
+        driver
+            .wait_until("Drag to move the editor note", async || {
+                Ok(editor_notes(driver).await? != notes)
+            })
+            .await?;
+        driver.find_one_by(UNDO).await?.click().await?;
+        driver
+            .wait_until("undo to restore the note", async || {
+                Ok(editor_notes(driver).await? == notes)
+            })
+            .await?;
+    }
+    Ok(())
+}
+
 /// The roll's Paint tool adds a note at the chosen pitch, with its own undo step.
 #[tracing::instrument(skip_all)]
 pub async fn the_roll_paint_tool_adds_a_note_at_the_chosen_pitch(

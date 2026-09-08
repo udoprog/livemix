@@ -1448,6 +1448,14 @@ fn fitted(at: u64, len: u64, last: u64) -> (u64, bool) {
     (held, held < len)
 }
 
+/// Editor presses use the roll's tool, independently of the list's tool.
+pub(crate) fn in_editor(event: &PointerEvent) -> bool {
+    event
+        .target_dyn_into::<web_sys::Element>()
+        .and_then(|target| target.closest(".tracks-editor").ok().flatten())
+        .is_some()
+}
+
 /// One of an element's numbers, where a `data-` attribute is how the element
 /// says which note it draws.
 fn said_as<T: std::str::FromStr>(element: &web_sys::Element, name: &str) -> Option<T> {
