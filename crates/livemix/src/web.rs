@@ -23,6 +23,9 @@ use crate::{Shared, SharedClient, SpectraFrame};
 
 mod moving;
 
+#[cfg(test)]
+mod concurrent_take_tests;
+
 async fn load_take_player(
     shared: &shared::SharedState<'_>,
     request: &api::LoadTakePlayerRequest,

@@ -221,6 +221,50 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
             let followed = player(&handle, monitor).await?.player.context("live player")?;
             ensure!(followed.playing && followed.position > take.frames);
             ensure!(head.abs_diff(followed.position) < 48_000, "Live lag exceeded one second: head={head}, player={}", followed.position);
+            let mut lags = vec![head as i128 - followed.position as i128];
+            for cycle in 0..3 {
+                let stopped = command(&handle, monitor, api::TakePlayerCommand::Stop).await?;
+                ensure!(stopped.error.is_none(), "stop failed: {:?}", stopped.error);
+                ensure!(!stopped.player.context("stopped live player")?.playing);
+                // Let an in-flight audio block finish, then require a stationary
+                // player across another recorder flush while capture continues.
+                let mut paused_position = None;
+                let mut publications = 0;
+                let wanted = head + 24_000;
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    while head < wanted || publications < 2 {
+                        let packet = states.recv().await.context("state stream closed")?
+                            .map_err(|e| anyhow::anyhow!("{e}"))?;
+                        if let api::StateEvent::RecordingUpdated(event) = packet.decode_event()
+                            .map_err(|e| anyhow::anyhow!("{e}"))? {
+                            if event.recording_id != take.recording_id || event.frames <= head { continue; }
+                            head = event.frames;
+                            publications += 1;
+                            let paused = player(&handle, monitor).await?.player.context("paused player")?;
+                            ensure!(!paused.playing, "playback resumed by itself");
+                            if let Some(position) = paused_position {
+                                ensure!(paused.position == position, "stopped playback advanced");
+                            } else {
+                                paused_position = Some(paused.position);
+                            }
+                        }
+                    }
+                    Ok::<_, anyhow::Error>(())
+                }).await.context("recording must keep growing while live playback is stopped")??;
+                let paused = paused_position.context("paused position")?;
+                let resumed = command(&handle, monitor, api::TakePlayerCommand::Play).await?;
+                ensure!(resumed.error.is_none(), "resume failed: {:?}", resumed.error);
+                driver.wait_until("live player to resume from its paused frame", async || {
+                    let state = player(&handle, monitor).await?.player.context("resumed live player")?;
+                    Ok(state.playing && state.position > paused)
+                }).await?;
+                let resumed = player(&handle, monitor).await?.player.context("resumed player")?;
+                lags.push(head as i128 - resumed.position as i128);
+                tracing::info!(cycle, write_head = head, playback_head = resumed.position,
+                    "Live playback resumed while recording continued");
+            }
+            tracing::info!(lag_frames = ?lags, rate = 48_000,
+                "Observed live lag against the latest recorder publication, including intentional pauses");
             handle.request().body(api::SetTransportRequest { command: api::TransportCommand::Stop })
                 .send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
             let final_frames = tokio::time::timeout(std::time::Duration::from_secs(5), async {
