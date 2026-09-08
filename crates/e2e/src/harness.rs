@@ -343,6 +343,21 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
         elapsed.as_secs_f64()
     );
 
+    // After the count and before the session's name, so a run read from the
+    // bottom answers "did it pass" first and "what is getting slow" second.
+    // `--list` returned long before this, so nothing here reaches a listing.
+    let slowest = session.slowest(SLOWEST);
+
+    if !slowest.is_empty() {
+        let said = slowest
+            .iter()
+            .map(|(name, seconds)| format!("{name} {seconds:.1}s"))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        println!("slowest: {said}");
+    }
+
     match session.save() {
         Ok(path) => println!("session {} written to {}", session.name, path.display()),
         Err(error) => eprintln!("the session could not be written: {error:?}"),
@@ -672,6 +687,10 @@ const DEFAULT_PARALLEL: u16 = 2;
 /// before it is dropped. Long enough for a test that is waiting on one last
 /// observation, short enough that a hung one does not hold the run open.
 const DEFAULT_GRACE: u16 = 30;
+
+/// How many of the slowest tests a finished run names. Enough to show a cluster
+/// rather than one outlier, short enough to stay one line.
+const SLOWEST: usize = 3;
 
 /// **How long one test may run before the suite stops waiting for it**, and the
 /// only cap on a test: raising it with `--timeout` raises the whole of it, and

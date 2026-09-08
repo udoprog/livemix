@@ -118,6 +118,26 @@ impl Session {
         })
     }
 
+    /// **The few that cost the most, longest first**, which is what says a test
+    /// is drifting towards its cap while it is still passing. A run only ever
+    /// reported the ones that had already gone over.
+    ///
+    /// Anything without a reading is left out rather than sorted as a zero: a
+    /// test that never ran did not take no time, it took no time *because it
+    /// did not run*, and sorting it against the ones that did would put it at
+    /// the wrong end of the list.
+    pub(crate) fn slowest(&self, most: usize) -> Vec<(&str, f64)> {
+        let mut timed = self
+            .tests
+            .iter()
+            .filter_map(|ran| Some((ran.name.as_str(), ran.seconds?)))
+            .collect::<Vec<_>>();
+
+        timed.sort_by(|a, b| b.1.total_cmp(&a.1));
+        timed.truncate(most);
+        timed
+    }
+
     /// Every test this session did not see pass, which is what a run picking it
     /// up should do: the ones that failed, and the ones it never reached.
     pub(crate) fn unfinished(&self) -> Vec<&str> {
@@ -383,6 +403,41 @@ mod tests {
         // saying zero: a test that was not reached did not take no time.
         let two = back.tests.iter().find(|ran| ran.name == "two").unwrap();
         assert_eq!(two.seconds, None);
+    }
+
+    /// **The slowest few are the timed ones, longest first**, and a test with no
+    /// reading is left out rather than sorted to the fast end. The point of the
+    /// line is to name what is drifting towards the cap while it still passes,
+    /// so an untimed test appearing in it would be noise in the one place there
+    /// is no room for any.
+    #[test]
+    fn the_slowest_are_the_timed_ones_longest_first() {
+        let mut session =
+            Session::new(["quick", "slow", "middling", "never-ran"].map(String::from));
+
+        session.record("quick", Outcome::Passed, None, Some(1.5));
+        session.record("slow", Outcome::Passed, None, Some(30.25));
+        session.record(
+            "middling",
+            Outcome::Failed,
+            Some("no".to_owned()),
+            Some(9.0),
+        );
+
+        assert_eq!(
+            session.slowest(3),
+            [("slow", 30.25), ("middling", 9.0), ("quick", 1.5)]
+        );
+
+        // Fewer than asked for is what there is, and the cap is a cap.
+        assert_eq!(session.slowest(2), [("slow", 30.25), ("middling", 9.0)]);
+        assert_eq!(session.slowest(10).len(), 3);
+
+        // Nothing timed at all says nothing rather than naming everything at
+        // zero, which is what keeps the line off a run that was interrupted
+        // before it timed anything.
+        let untimed = Session::new(["one".to_owned()]);
+        assert!(untimed.slowest(3).is_empty());
     }
 
     /// A session written before a failure carried its message still reads,
