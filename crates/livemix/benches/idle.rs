@@ -351,9 +351,11 @@ fn cold_paths(bencher: divan::Bencher, path: Path) {
 
 /// **The same arms with nothing going through them**, which is every strip on a
 /// desk but the one being played. The lock and the delay lines are the ones the
-/// tone left, and the warm feed is still paid on every sample; what these arms
-/// do not pay is the period search, which a block under the noise floor cannot
-/// tell anything the last one did not.
+/// tone left. What these arms do not pay is the period search, which a block
+/// under the noise floor cannot tell anything the last one did not -- nor,
+/// since `Voice::flanging`, the flanger's loop, which a strip whose signal has
+/// been gone longer than the loop takes to decay is not keeping anything warm
+/// by running.
 ///
 /// **Read against `warm_paths` for what the search costs, not for what gating
 /// it saves.** By the time a strip has settled this far its *history* is empty
@@ -361,6 +363,10 @@ fn cold_paths(bencher: divan::Bencher, path: Path) {
 /// gate is what covers the several blocks between a strip stopping and its
 /// history draining. The spread against `warm_paths` is therefore the whole
 /// search on a strip that is playing, which is the term a rig actually pays.
+///
+/// **Read against `quiet_cold_paths` for whether the flanger's gate is still
+/// working.** The shifter's feed is not gated and is the whole of what should
+/// be left between them on a voice arm.
 #[divan::bench(args = [
     Path::PitchHarmonic,
     Path::PitchFrequency,
@@ -370,6 +376,28 @@ fn cold_paths(bencher: divan::Bencher, path: Path) {
 ])]
 fn quiet_paths(bencher: divan::Bencher, path: Path) {
     WARM_UNSELECTED.store(true, Ordering::Relaxed);
+    let mut rig = warm_rig(path, Signal::Quiet);
+    bencher.bench_local(move || rig.cycle().expect("cycle"));
+}
+
+/// **The idle arms with the warm feed switched off**, which is the floor a
+/// strip carrying one of these plugins could ever idle at.
+///
+/// The pair with `quiet_paths` is what priced `Voice::flanging` and is what
+/// says it still works: before the gate the flanger's loop stood +27.8 us a
+/// cycle above this on `voice-shifting`, about half of what an idle voice
+/// changer cost at all, and after it the two are within a microsecond. What is
+/// left between them on `voice-plain` is the shifter's feed, which is one store
+/// a sample and is not gated.
+#[divan::bench(args = [
+    Path::PitchHarmonic,
+    Path::PitchFrequency,
+    Path::VoiceShifting,
+    Path::VoicePlain,
+    Path::VoiceAlien,
+])]
+fn quiet_cold_paths(bencher: divan::Bencher, path: Path) {
+    WARM_UNSELECTED.store(false, Ordering::Relaxed);
     let mut rig = warm_rig(path, Signal::Quiet);
     bencher.bench_local(move || rig.cycle().expect("cycle"));
 }

@@ -290,6 +290,13 @@ pub(crate) struct Voice {
     applied_dry: f32,
     applied_wet: f32,
     tail: usize,
+    /// How many frames the input has been under [`sounding`] for, saturating.
+    /// What the flanger's loop is kept running by; see [`Voice::flanging`].
+    quiet_for: usize,
+    /// Whether the flanger's lines have been zeroed for the quiet stretch they
+    /// are in, so that stopping the loop costs one pass over them rather than
+    /// one a block.
+    flange_zeroed: bool,
 }
 
 impl Default for Voice {
@@ -308,6 +315,8 @@ impl Default for Voice {
             applied_dry: 0.0,
             applied_wet: 0.0,
             tail: 0,
+            quiet_for: 0,
+            flange_zeroed: false,
         }
     }
 }
@@ -363,6 +372,70 @@ impl Voice {
         }
     }
 
+    /// **Whether the flanger's loop is worth running on a block nothing is
+    /// going through.**
+    ///
+    /// The loop is kept running under every voice because taking up the alien
+    /// reads a line that has to have been running for [`feedback_seconds`] to
+    /// hold itself. None of that applies once the input has gone: what a
+    /// flanger fed silence holds is silence, so the work has an answer that is
+    /// known without doing it.
+    ///
+    /// **What it cannot do is stop on the first quiet block**, the way
+    /// `Shift::search` is gated. That leaves the line holding the last loud
+    /// thing that went through, frozen rather than decaying, for the alien to
+    /// read as a ghost of it. **Measured** against this gate, on a 220 Hz tone
+    /// at `amount` 50: stopping on the first quiet block differs by 0.082, or
+    /// -21.8 dBFS, at both 48 and 192 kHz.
+    ///
+    /// It is a narrow window -- the alien has to be taken up within
+    /// [`FLANGE_MS`] of the signal stopping, since its own arm runs the loop
+    /// whatever this says and flushes the line within one lap. Asked with the
+    /// signal returning to a strip that had been quiet for longer than that,
+    /// the two agree to -121 dBFS. Narrow is not none, and the sound it makes
+    /// is the one keeping the line warm exists to avoid, arriving from the
+    /// other side.
+    ///
+    /// So this counts the input out rather than the block: the loop runs until
+    /// the signal has been gone for as long as the loop takes to fall to
+    /// [`SILENT`], the line is zeroed once at that point, and only then does
+    /// the work stop. A zeroed line and a frozen write head read as silence at
+    /// every delay, which is what belongs there.
+    ///
+    /// **The count is read as it stood when the block began, not as it will
+    /// stand when the block ends.** A block can be longer than the decay --
+    /// `a_feedback_voice_rings_out_inside_the_tail_it_declares` hands the
+    /// plugin the whole of one -- and reading it the other way round wipes a
+    /// ring-out that this same block has still to render. Late by up to a block
+    /// is free; early by any amount is the artefact.
+    ///
+    /// Returns whether the loop should run, and zeroes the lines once when it
+    /// stops.
+    fn flanging(&mut self, sounding: bool, frames: usize, rate: f32) -> bool {
+        if sounding {
+            self.quiet_for = 0;
+            self.flange_zeroed = false;
+            return true;
+        }
+
+        let was = self.quiet_for;
+        self.quiet_for = was.saturating_add(frames);
+
+        if was <= tail_frames(feedback_seconds(param::ALIEN), rate) {
+            return true;
+        }
+
+        if !self.flange_zeroed {
+            for channel in &mut self.channels {
+                channel.flange.clear();
+            }
+
+            self.flange_zeroed = true;
+        }
+
+        false
+    }
+
     /// One channel of the wet path, sample by sample. `dry` is what arrived,
     /// and what comes back is what the voice makes of it before any mix.
     /// `carrier` and `sweep` are this frame's oscillator readings, shared across
@@ -376,6 +449,7 @@ impl Voice {
             carrier,
             sweep,
             warm,
+            flanging,
         } = at;
 
         let voice = self.playing;
@@ -403,9 +477,10 @@ impl Voice {
         // holds the signal that arrived, so one write a sample keeps it current;
         // this one holds what the loop made of the signal, and a loop that has
         // only just started running holds a fraction of itself. So the whole
-        // loop runs whether or not the alien is the voice being heard, and it
-        // has been running for as long as the plugin has by the time it is.
-        if voice != param::ALIEN && warm {
+        // loop runs whether or not the alien is the voice being heard, for as
+        // long as there is a signal whose history is worth holding -- which is
+        // what `Voice::flanging` answers.
+        if voice != param::ALIEN && flanging {
             state
                 .flange
                 .process(dry, flange_delay(rate, sweep), FLANGE_FEEDBACK);
@@ -456,9 +531,9 @@ impl Voice {
     }
 }
 
-/// **What one sample of one channel is worked against.** Six arguments through a
-/// call made once per sample per channel is a signature nobody reads twice; this
-/// is the same six named where they are set.
+/// **What one sample of one channel is worked against.** This many arguments
+/// through a call made once per sample per channel is a signature nobody reads
+/// twice; this is the same ones named where they are set.
 struct At {
     channel: usize,
     dry: f32,
@@ -466,10 +541,14 @@ struct At {
     window: f32,
     carrier: f32,
     sweep: f32,
-    /// Whether the paths this voice is not using are kept current -- the
-    /// shifter's delay line and the flanger's loop. Always yes outside a
-    /// benchmark; see `plugins::warm_unselected`.
+    /// Whether the shifter's delay line is kept current behind a voice that is
+    /// not reading it. Always yes outside a benchmark; see
+    /// `plugins::warm_unselected`.
     warm: bool,
+    /// Whether the flanger's loop is kept running behind a voice that is not
+    /// reading it. `warm` and something to keep warm for; see
+    /// [`Voice::flanging`].
+    flanging: bool,
 }
 
 impl Plugin for Voice {
@@ -526,7 +605,9 @@ impl Plugin for Voice {
             || param::shifts(self.config.voice)
             || matches!(self.swap, Swap::Falling(next) if param::shifts(next));
 
-        if shifting && audio.get(0).is_some_and(sounding) {
+        let carrying = audio.get(0).is_some_and(sounding);
+
+        if shifting && carrying {
             self.shift.search(rate);
         }
 
@@ -535,6 +616,11 @@ impl Plugin for Voice {
 
         // Read once a block; a constant `true` outside a benchmark.
         let warm = super::warm_unselected();
+
+        // Also once a block: what the loop is worth is a property of the block,
+        // not of the sample. Asked before `warm` is applied, because the count
+        // it keeps has to advance whatever the benchmark switch is set to.
+        let flanging = self.flanging(carrying, frames, rate) && warm;
 
         let dry_start = self.applied_dry;
         let dry_end = 1.0 - self.config.mix;
@@ -615,6 +701,7 @@ impl Plugin for Voice {
                     carrier,
                     sweep,
                     warm,
+                    flanging,
                 });
                 let out = dry * dry_gain + wet * wet_gain * self.fade;
 
@@ -653,6 +740,8 @@ impl Plugin for Voice {
         self.playing = self.config.voice;
         self.applied_dry = 0.0;
         self.applied_wet = 0.0;
+        self.quiet_for = 0;
+        self.flange_zeroed = false;
     }
 }
 
@@ -1709,6 +1798,252 @@ mod tests {
                     "at {rate} Hz the landing at phase {phase} of {PHASES} stepped \
                      {across} with the fall over, against the {alone} a settled \
                      alien slews at its own worst"
+                );
+            }
+        }
+    }
+
+    /// **The flanger's loop stops being run once what it holds has decayed, and
+    /// not before.**
+    ///
+    /// Both halves matter. Stopping early leaves the line holding the last loud
+    /// thing that went through, to be spliced in when the strip comes back;
+    /// never stopping pays a feedback loop on every idle strip on a desk, which
+    /// is what `benches/idle.rs` reads as the gap between `quiet_paths` and
+    /// `quiet_cold_paths` -- 27.8 us a cycle over eight stereo strips, about
+    /// half of what an idle voice changer costs at all.
+    #[test]
+    fn the_flanger_loop_stops_once_what_it_holds_has_decayed() {
+        const BLOCK: usize = 256;
+
+        for rate in [44_100.0f32, 48_000.0, 96_000.0, 192_000.0] {
+            let control = Ctx { rate, frames: 0 };
+            let mut plugin = Voice::default();
+            plugin.reconfigure(
+                &settings(&[
+                    (param::VOICE, param::UNDERWATER as f32),
+                    (param::AMOUNT, 50.0),
+                ]),
+                &control,
+            );
+
+            let held = |plugin: &Voice| {
+                plugin
+                    .channels
+                    .iter()
+                    .flat_map(|channel| channel.flange.buffer.iter())
+                    .fold(0.0f32, |worst, sample| worst.max(sample.abs()))
+            };
+
+            let mut at = 0usize;
+            let tone = |plugin: &mut Voice, at: &mut usize, frames: usize| {
+                let mut left = frames;
+
+                while left > 0 {
+                    let take = left.min(BLOCK);
+                    let mut block: Vec<_> = (*at..*at + take)
+                        .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                        .collect();
+
+                    *at += take;
+                    left -= take;
+                    run_at(plugin, &mut block, rate);
+                }
+            };
+
+            let hush = |plugin: &mut Voice, frames: usize| {
+                let mut left = frames;
+
+                while left > 0 {
+                    let take = left.min(BLOCK);
+                    let mut block = vec![0.0; take];
+
+                    left -= take;
+                    run_at(plugin, &mut block, rate);
+                }
+            };
+
+            tone(&mut plugin, &mut at, (rate * 0.20) as usize);
+
+            assert!(
+                held(&plugin) > 0.0,
+                "at {rate} Hz the loop held nothing after a fifth of a second of \
+                 tone, so there is nothing for the gate to be judged on"
+            );
+
+            // The loop is worth running for as long as what is in it takes to
+            // fall to `SILENT`, which is what `feedback_seconds` answers.
+            let decayed = super::tail_frames(super::feedback_seconds(param::ALIEN), rate);
+
+            hush(&mut plugin, decayed / 2);
+
+            assert!(
+                held(&plugin) > 0.0,
+                "at {rate} Hz the loop was dropped half way through its own decay, \
+                 which leaves the line holding what was going through to be spliced \
+                 in when the strip comes back"
+            );
+
+            hush(&mut plugin, decayed / 2 + BLOCK * 2);
+
+            assert_eq!(
+                held(&plugin),
+                0.0,
+                "at {rate} Hz the loop was still being run with the signal gone \
+                 longer than the loop takes to fall to silence"
+            );
+
+            // And it stays stopped rather than filling again on the next block.
+            hush(&mut plugin, decayed);
+
+            assert_eq!(
+                held(&plugin),
+                0.0,
+                "at {rate} Hz the loop started again on a strip that is still quiet"
+            );
+
+            // The signal coming back takes it up again.
+            tone(&mut plugin, &mut at, (rate * 0.05) as usize);
+
+            assert!(
+                held(&plugin) > 0.0,
+                "at {rate} Hz the loop did not come back with the signal"
+            );
+        }
+    }
+
+    /// **A strip that goes quiet and comes back lands on the alien without a
+    /// step.**
+    ///
+    /// The gate zeroes the flanger's line and stops running it once the signal
+    /// has been gone long enough for what it held to have decayed. That is the
+    /// one thing that could put back the splice keeping the line warm exists to
+    /// avoid, so it is landed on from the far side of an idle stretch here:
+    /// tone, silence for longer than the loop's own decay, tone again, and then
+    /// the swap.
+    ///
+    /// The signal is given the loop's decay to come back in before the landing,
+    /// because a line that has only just started running holds a fraction of
+    /// itself whether or not a gate stopped it -- a strip that has been playing
+    /// for ten milliseconds has a cold loop either way, and that is the plugin's
+    /// own warm-up rather than anything this gate does.
+    ///
+    /// `amount` is 100 rather than 50 so a whole turn of the sweep is a third of
+    /// a second rather than six tenths, which is what makes sweeping the landing
+    /// phase across all of it affordable twice over.
+    #[test]
+    fn a_strip_that_goes_quiet_and_comes_back_lands_on_the_alien_without_a_step() {
+        const BLOCK: usize = 256;
+        const WARM: f32 = 0.15;
+        const AFTER: f32 = 0.060;
+        const PHASES: usize = 64;
+        const AMOUNT: f32 = 100.0;
+        const AFTER_FALL: f32 = 0.012;
+
+        let step = |block: &[f32]| {
+            block
+                .windows(2)
+                .fold(0.0f32, |worst, pair| worst.max((pair[1] - pair[0]).abs()))
+        };
+
+        for rate in [48_000.0f32, 192_000.0] {
+            let control = Ctx { rate, frames: 0 };
+            let pick =
+                |voice: usize| settings(&[(param::VOICE, voice as f32), (param::AMOUNT, AMOUNT)]);
+
+            let run = |plugin: &mut Voice,
+                       at: &mut usize,
+                       heard: &mut Vec<f32>,
+                       frames: usize,
+                       playing: bool| {
+                let mut left = frames;
+
+                while left > 0 {
+                    let take = left.min(BLOCK);
+                    let mut block: Vec<_> = match playing {
+                        true => (*at..*at + take)
+                            .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                            .collect(),
+                        false => vec![0.0; take],
+                    };
+
+                    *at += take;
+                    left -= take;
+                    run_at(plugin, &mut block, rate);
+                    heard.extend_from_slice(&block);
+                }
+            };
+
+            let warm = (rate * WARM) as usize;
+            let after = (rate * AFTER) as usize;
+            let turn = (rate / super::sweep_hz(param::UNDERWATER, AMOUNT * 0.01)) as usize;
+
+            // Longer than the loop takes to fall to silence, so the gate has
+            // certainly fired by the time the signal comes back.
+            let idle = super::tail_frames(super::feedback_seconds(param::ALIEN), rate) + warm;
+
+            let mut reference = Voice::default();
+            reference.reconfigure(&pick(param::ALIEN), &control);
+
+            let mut at = 0usize;
+            let mut settled = Vec::new();
+            run(
+                &mut reference,
+                &mut at,
+                &mut settled,
+                warm + turn + after,
+                true,
+            );
+            let alone = step(&settled[warm..]);
+
+            assert!(alone > 0.0, "at {rate} Hz a settled alien slews nothing");
+
+            for phase in 0..PHASES {
+                let mut plugin = Voice::default();
+                plugin.reconfigure(&pick(param::UNDERWATER), &control);
+
+                let mut at = 0usize;
+                let mut heard = Vec::new();
+
+                run(&mut plugin, &mut at, &mut heard, warm, true);
+                run(&mut plugin, &mut at, &mut heard, idle, false);
+
+                assert_eq!(
+                    plugin
+                        .channels
+                        .iter()
+                        .flat_map(|channel| channel.flange.buffer.iter())
+                        .fold(0.0f32, |worst, sample| worst.max(sample.abs())),
+                    0.0,
+                    "at {rate} Hz the gate never fired, so this is not landing from \
+                     the far side of anything"
+                );
+
+                // The phase of the sweep at the landing is walked by giving the
+                // signal a different stretch of the turn to come back in.
+                run(
+                    &mut plugin,
+                    &mut at,
+                    &mut heard,
+                    warm + turn * phase / PHASES,
+                    true,
+                );
+
+                let requested = heard.len();
+                plugin.reconfigure(&pick(param::ALIEN), &control);
+                run(&mut plugin, &mut at, &mut heard, after, true);
+
+                assert_eq!(plugin.playing, param::ALIEN);
+                assert_eq!(plugin.swap, super::Swap::Settled);
+
+                let open = requested + (rate * AFTER_FALL) as usize;
+                let across = step(&heard[open..]);
+
+                assert!(
+                    across < alone * 1.5,
+                    "at {rate} Hz the landing at phase {phase} of {PHASES}, from the \
+                     far side of an idle stretch, stepped {across} against the \
+                     {alone} a settled alien slews at its own worst"
                 );
             }
         }
