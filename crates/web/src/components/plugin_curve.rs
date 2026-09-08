@@ -33,6 +33,14 @@ fn bounded(value: f64, size: f64) -> f64 {
     value.clamp(-overshoot, size + overshoot)
 }
 
+/// Where a plotted point may sit vertically: nowhere below the square. The
+/// curve is allowed to overshoot so its shape stays readable, but the live
+/// point means "this level now", so a zero transfer bottoms out on the bottom
+/// edge rather than floating outside the plot.
+fn point_y_of(y: f64) -> f64 {
+    y.clamp(0.0, SQ)
+}
+
 /// How a curve maps frequency and level onto a plot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Viewport {
@@ -457,7 +465,7 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
 
     let point = live.then(|| {
         let x = x_of(props.detector_db as f64);
-        let y = y_of(curve_out as f64);
+        let y = point_y_of(y_of(curve_out as f64));
 
         html! {
             <>
@@ -639,7 +647,7 @@ pub(crate) fn live_transfer(props: &LiveTransferProps) -> Html {
 
 #[cfg(test)]
 mod tests {
-    use super::{Viewport, apply_makeup, level_fraction, reduction_fraction};
+    use super::{SQ, Viewport, apply_makeup, level_fraction, point_y_of, reduction_fraction};
 
     #[test]
     fn zero_origin_frequency_mapping_is_invertible() {
@@ -696,5 +704,19 @@ mod tests {
     fn makeup_shifts_the_dynamics_output() {
         assert_eq!(apply_makeup(-18.0, 6.0), -12.0);
         assert_eq!(apply_makeup(-18.0, -3.0), -21.0);
+    }
+
+    #[test]
+    fn the_live_point_never_leaves_the_square() {
+        // A zero transfer bottoms out on the bottom edge, not below it.
+        assert_eq!(point_y_of(SQ * 2.0), SQ);
+        assert_eq!(point_y_of(SQ), SQ);
+
+        // Levels inside the square are untouched.
+        assert_eq!(point_y_of(SQ / 2.0), SQ / 2.0);
+        assert_eq!(point_y_of(0.0), 0.0);
+
+        // Nowhere above the top edge either.
+        assert_eq!(point_y_of(-SQ), 0.0);
     }
 }
