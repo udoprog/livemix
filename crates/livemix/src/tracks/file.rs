@@ -36,6 +36,8 @@ use api::RecordingId;
 
 use crate::storage::{Handle, Storage};
 
+pub(crate) mod incremental;
+
 /// A take being written, and one being read.
 pub(crate) type Writer = hound::WavWriter<BufWriter<Box<dyn Handle>>>;
 pub(crate) type Reader = hound::WavReader<BufReader<Box<dyn Handle>>>;
