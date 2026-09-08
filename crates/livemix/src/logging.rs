@@ -381,6 +381,36 @@ fn previous(index: usize) -> String {
     format!("livemix.{index}.log")
 }
 
+/// **Whether a `warn!` is emitted at all is one answer for the whole binary.**
+/// It is worked out the first time any thread reaches that line and then kept
+/// for everybody, so a thread that gets there with no subscriber of its own has
+/// "never" written down for every later thread, whatever subscriber that one is
+/// running under. A collector installed for one test's thread therefore only
+/// works while that test is the first to arrive: run beside
+/// `failed_note_publication_never_replaces_the_original_take`, which fails the
+/// same history press and reaches the same line,
+/// `partial_and_failed_history_results_reach_the_log_reader` lost its events
+/// every time and passed alone every time.
+///
+/// So the collector goes in for the binary rather than for the thread. It is
+/// then the default everywhere, which is also what that answer is worked out
+/// against however late it is set. Other tests putting their own lines in the
+/// ring is what the sequence number a caller starts from is for.
+///
+/// It sits at the foot of the file because the panic ban stops reading one
+/// where its test code starts, and everything above here is production code it
+/// still has to see.
+#[cfg(test)]
+pub(crate) fn collecting() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+
+    ONCE.call_once(|| {
+        _ = tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(collector()),
+        );
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
