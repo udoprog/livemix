@@ -412,3 +412,71 @@ pub async fn a_narrow_panels_values_stay_inside_it(
 
     Ok(())
 }
+
+/// The average series, and the ground it is drawn on. The bands either side of
+/// it are themed through `--dsp-band-color`; the line over them has to move
+/// with the same ground.
+const AVERAGE: &str = "[data-window='dsp'] .dsp-chart-column:first-of-type .dsp-chart-average";
+const CHART: &str = "[data-window='dsp'] .dsp-chart";
+
+/// The tab titles, as `raise_tab` matches them - exactly, and it no-ops rather
+/// than failing when nothing matches, so a wrong name here would be a test that
+/// silently reads the wrong window.
+const DSP_TITLE: &str = "DSP health";
+const SETTINGS_TITLE: &str = "Settings";
+
+/// **The average is drawn for the desk it stands on, which is the opposite of
+/// what the analyzer's readout wants.** The readout sits on `--scrim-color`, a
+/// fixed 80% black, so its ink is pinned and must *not* move
+/// (`rta::the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk`). This
+/// chart has no scrim: its ground is `--sunken-deep-color`, which is `#17181b`
+/// in the dark and `#dae0e9` in daylight. A pinned white was 17.75 against the
+/// first and 1.33 against the second, so the line the panel exists to show was
+/// not there at all on the light desk while the bands under it stayed readable.
+///
+/// So the assertion is the inverse of the readout's: this ink has to differ
+/// between the two desks, because its ground does.
+#[tracing::instrument(skip_all)]
+pub async fn the_charts_average_is_drawn_for_the_desk_it_stands_on(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_dsp(driver).await?;
+
+    driver.wait_count(CHART, 1).await?;
+    driver.wait_count(AVERAGE, 1).await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver.choose("settings-tab", "layout").await?;
+
+    let mut inks = Vec::new();
+
+    for theme in ["light", "dark"] {
+        // The panel and the settings share the dock, so reading the chart puts
+        // the picker behind it and the next answer has to bring it back.
+        driver.raise_tab(SETTINGS_TITLE).await?;
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+
+        driver.raise_tab(DSP_TITLE).await?;
+
+        let average = driver.find_one_by(AVERAGE).await?;
+        inks.push((theme, average.css("fill").await?));
+    }
+
+    let [(first, light), (second, dark)] = inks.as_slice() else {
+        bail!("the average was read in {} themes, not two", inks.len());
+    };
+
+    ensure!(
+        light != dark,
+        "the average is {light} on both the {first} and {second} desks, so it is \
+         pinned to something rather than following the ground it is drawn on"
+    );
+
+    Ok(())
+}
