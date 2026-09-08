@@ -712,7 +712,7 @@ impl Tracks {
                 .any(|(key, _)| *key == (roll.snippet, roll.part))
         });
 
-        let mut moved = false;
+        let mut edits = Vec::new();
         let mut visited = HashSet::new();
 
         for (key, recording) in parts {
@@ -805,10 +805,18 @@ impl Tracks {
                 });
             }
 
-            self.send_edit(ctx, key.0, key.1, remove, add.into_values().collect());
-            moved = true;
+            edits.push(api::EditNotesRequest {
+                snippet_id: key.0,
+                part: key.1 as u32,
+                remove,
+                add: add.into_values().collect(),
+            });
         }
 
+        let moved = !edits.is_empty();
+        if moved {
+            self.send_edits(ctx, edits);
+        }
         moved
     }
 

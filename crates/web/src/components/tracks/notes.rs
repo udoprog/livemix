@@ -836,6 +836,32 @@ impl Tracks {
             .edit_notes(snippet_id, part, remove, add, on_taken);
     }
 
+    pub(crate) fn send_edits(&mut self, ctx: &Context<Self>, edits: Vec<api::EditNotesRequest>) {
+        let keys = edits
+            .iter()
+            .map(|edit| {
+                let key = (edit.snippet_id, edit.part as usize);
+                if let Some(notes) = self.notes.get(&key) {
+                    self.notes
+                        .insert(key, Rc::new(edited(notes, &edit.remove, &edit.add)));
+                }
+                key
+            })
+            .collect::<Vec<_>>();
+        let link = ctx.link().clone();
+        self.global.edit_notes_batch(
+            edits,
+            Callback::from(move |taken: Vec<bool>| {
+                for (index, key) in keys.iter().enumerate() {
+                    link.send_message(Msg::Edited(
+                        *key,
+                        taken.get(index).copied().unwrap_or(false),
+                    ));
+                }
+            }),
+        );
+    }
+
     /// **What a refused edit costs.** Nothing was written, so the recording's
     /// revision has not moved and [`Self::want_notes`] would ask for nothing -
     /// which would leave the roll's pick on notes the take does not carry.

@@ -3554,7 +3554,24 @@ impl Global {
     }
 
     /// Slide a take along its lane.
-    pub(crate) fn move_snippet(&self, snippet_id: SnippetId, at: u64, to: Option<TrackId>) {
+    pub(crate) fn move_snippets(
+        &self,
+        snippets: Vec<api::MoveSnippetRequest>,
+        restack: Option<api::ReorderSnippetRequest>,
+    ) {
+        if let Some(restack) = &restack {
+            self.reorder_snippet_local(restack.snippet_id, restack.delta);
+        }
+        for snippet in &snippets {
+            self.move_snippet_local(snippet.snippet_id, snippet.at, snippet.track_id);
+        }
+        self.send(
+            Message::UpdatingMix,
+            api::MoveSnippetsRequest { snippets, restack },
+        );
+    }
+
+    fn move_snippet_local(&self, snippet_id: SnippetId, at: u64, to: Option<TrackId>) {
         if let Some(track_id) = self.track_of(snippet_id) {
             let mut tracks = self.tracks().borrow_mut();
 
@@ -3585,15 +3602,6 @@ impl Global {
                 }
             }
         }
-
-        self.send(
-            Message::UpdatingMix,
-            api::MoveSnippetRequest {
-                snippet_id,
-                at,
-                track_id: to,
-            },
-        );
     }
 
     /// Pull one edge of a take in or out.
@@ -3675,19 +3683,20 @@ impl Global {
         self.send(Message::UpdatingMix, api::UndoRequest { redo });
     }
 
-    pub(crate) fn copy_snippet(&self, snippet_id: SnippetId, at: u64, to: Option<TrackId>) {
-        self.send(
-            Message::UpdatingMix,
-            api::CopySnippetRequest {
-                snippet_id,
-                at,
-                track_id: to,
-            },
-        );
+    pub(crate) fn copy_snippets(&self, snippets: Vec<api::CopySnippetRequest>) {
+        self.send(Message::UpdatingMix, api::CopySnippetsRequest { snippets });
     }
 
     /// Move a take up or down its lane's stack.
     pub(crate) fn reorder_snippet(&self, snippet_id: SnippetId, delta: i32) {
+        self.reorder_snippet_local(snippet_id, delta);
+        self.send(
+            Message::UpdatingMix,
+            api::ReorderSnippetRequest { snippet_id, delta },
+        );
+    }
+
+    fn reorder_snippet_local(&self, snippet_id: SnippetId, delta: i32) {
         if let Some(track_id) = self.track_of(snippet_id) {
             let mut tracks = self.tracks().borrow_mut();
 
@@ -3721,11 +3730,6 @@ impl Global {
                 }
             }
         }
-
-        self.send(
-            Message::UpdatingMix,
-            api::ReorderSnippetRequest { snippet_id, delta },
-        );
     }
 
     /// Cut a take in two.
@@ -3970,23 +3974,33 @@ impl Global {
     }
 
     /// Remove a take.
-    pub(crate) fn remove_snippet(&self, snippet_id: SnippetId) {
+    pub(crate) fn remove_snippets(&self, snippets: Vec<SnippetId>) {
+        for &snippet_id in &snippets {
+            self.remove_snippet_local(snippet_id);
+        }
+        self.send(
+            Message::UpdatingMix,
+            api::RemoveSnippetsRequest { snippets },
+        );
+    }
+
+    fn remove_snippet_local(&self, snippet_id: SnippetId) {
         if let Some(track_id) = self.track_of(snippet_id) {
             let changed = self
                 .tracks()
                 .borrow_mut()
                 .get_mut(&track_id)
-                .is_some_and(|t| t.snippets.remove(&snippet_id).is_some());
+                .is_some_and(|t| {
+                    if t.snippets.get(&snippet_id).is_some_and(|s| s.recording) {
+                        return false;
+                    }
+                    t.snippets.remove(&snippet_id).is_some()
+                });
 
             if changed {
                 self.track_changed(Change::One(track_id));
             }
         }
-
-        self.send(
-            Message::UpdatingMix,
-            api::RemoveSnippetRequest { snippet_id },
-        );
     }
 
     /// Ask for a take's waveform.
@@ -4124,6 +4138,25 @@ impl Global {
         add: Vec<api::Note>,
         on_taken: Callback<bool>,
     ) {
+        self.edit_notes_batch(
+            vec![api::EditNotesRequest {
+                snippet_id,
+                part: part as u32,
+                remove,
+                add,
+            }],
+            Callback::from(move |taken: Vec<bool>| {
+                on_taken.emit(taken.first().copied().unwrap_or(false));
+            }),
+        );
+    }
+
+    pub(crate) fn edit_notes_batch(
+        &self,
+        edits: Vec<api::EditNotesRequest>,
+        on_taken: Callback<Vec<bool>>,
+    ) {
+        let count = edits.len();
         self.when_open(move |state| {
             let key = state.next_request.get();
             state.next_request.set(key.wrapping_add(1));
@@ -4134,12 +4167,7 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::EditNotesRequest {
-                    snippet_id,
-                    part: part as u32,
-                    remove,
-                    add,
-                })
+                .body(api::EditNotesBatchRequest { edits })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {
@@ -4148,11 +4176,13 @@ impl Global {
 
                         state.requests.borrow_mut().remove(&key);
 
-                        match result.and_then(|packet| packet.decode::<api::EditNotesResponse>()) {
+                        match result
+                            .and_then(|packet| packet.decode::<api::EditNotesBatchResponse>())
+                        {
                             Ok(response) => on_taken.emit(response.taken),
                             Err(error) => {
                                 state.errors.emit(Error::new(Message::UpdatingMix, error));
-                                on_taken.emit(false);
+                                on_taken.emit(vec![false; count]);
                             }
                         }
                     },

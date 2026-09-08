@@ -589,6 +589,30 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type MoveSnippets;
+    impl Endpoint for MoveSnippets {
+        impl Request for MoveSnippetsRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type CopySnippets;
+    impl Endpoint for CopySnippets {
+        impl Request for CopySnippetsRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemoveSnippets;
+    impl Endpoint for RemoveSnippets {
+        impl Request for RemoveSnippetsRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type EditNotesBatch;
+    impl Endpoint for EditNotesBatch {
+        impl Request for EditNotesBatchRequest;
+        type Response<'de> = EditNotesBatchResponse;
+    }
+
     pub type CutSnippet;
     impl Endpoint for CutSnippet {
         impl Request for CutSnippetRequest;

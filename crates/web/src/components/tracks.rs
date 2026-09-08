@@ -1882,9 +1882,9 @@ impl Component for Tracks {
                     return false;
                 }
 
-                for snippet_id in self.selected.drain() {
-                    self.global.remove_snippet(snippet_id);
-                }
+                let mut snippets = self.selected.drain().collect::<Vec<_>>();
+                snippets.sort_unstable();
+                self.global.remove_snippets(snippets);
 
                 true
             }
@@ -2057,13 +2057,24 @@ impl Component for Tracks {
                     .track
                     .and_then(|id| column.iter().position(|&other| other == id));
 
-                for &(snippet_id, from, lane) in &self.clipboard {
-                    let to = aimed
-                        .map(|aimed| column.get((aimed + lane).min(column.len().saturating_sub(1))))
-                        .and_then(|id| id.copied());
+                let snippets = self
+                    .clipboard
+                    .iter()
+                    .map(|&(snippet_id, from, lane)| {
+                        let to = aimed
+                            .map(|aimed| {
+                                column.get((aimed + lane).min(column.len().saturating_sub(1)))
+                            })
+                            .and_then(|id| id.copied());
 
-                    self.global.copy_snippet(snippet_id, playhead + from, to);
-                }
+                        api::CopySnippetRequest {
+                            snippet_id,
+                            at: playhead + from,
+                            track_id: to,
+                        }
+                    })
+                    .collect();
+                self.global.copy_snippets(snippets);
 
                 false
             }
@@ -2614,11 +2625,7 @@ impl Component for Tracks {
 
                 let lanes = self.lane_delta(drag);
 
-                if drag.restack != 0 {
-                    self.global.reorder_snippet(drag.snippet, drag.restack);
-                }
-
-                if delta == 0 && lanes == 0 {
+                if delta == 0 && lanes == 0 && drag.restack == 0 {
                     return true;
                 }
 
@@ -2632,11 +2639,11 @@ impl Component for Tracks {
 
                         for snippet in track.snippets.values() {
                             if self.selected.contains(&snippet.id) {
-                                moves.push((
-                                    snippet.id,
-                                    snippet.at.saturating_add_signed(delta),
-                                    to,
-                                ));
+                                moves.push(api::MoveSnippetRequest {
+                                    snippet_id: snippet.id,
+                                    at: snippet.at.saturating_add_signed(delta),
+                                    track_id: to,
+                                });
                             }
                         }
                     }
@@ -2644,9 +2651,13 @@ impl Component for Tracks {
                     moves
                 };
 
-                for (snippet_id, at, to) in moves {
-                    self.global.move_snippet(snippet_id, at, to);
-                }
+                self.global.move_snippets(
+                    moves,
+                    (drag.restack != 0).then_some(api::ReorderSnippetRequest {
+                        snippet_id: drag.snippet,
+                        delta: drag.restack,
+                    }),
+                );
 
                 true
             }

@@ -2614,6 +2614,35 @@ impl ws::Handler for MyHandler {
                 shared.move_snippet(request.snippet_id, request.at, request.track_id);
                 outgoing.write(api::Empty);
             }
+            api::Request::MoveSnippets => {
+                let Some(request) = incoming.read::<api::MoveSnippetsRequest>() else {
+                    return Ok(());
+                };
+                shared.move_snippets(&request.snippets, request.restack.as_ref());
+                outgoing.write(api::Empty);
+            }
+            api::Request::CopySnippets => {
+                let Some(request) = incoming.read::<api::CopySnippetsRequest>() else {
+                    return Ok(());
+                };
+                shared.copy_snippets(&request.snippets);
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemoveSnippets => {
+                let Some(request) = incoming.read::<api::RemoveSnippetsRequest>() else {
+                    return Ok(());
+                };
+                shared.remove_snippets(&request.snippets);
+                outgoing.write(api::Empty);
+            }
+            api::Request::EditNotesBatch => {
+                let Some(request) = incoming.read::<api::EditNotesBatchRequest>() else {
+                    return Ok(());
+                };
+                outgoing.write(api::EditNotesBatchResponse {
+                    taken: shared.edit_notes_batch(&request.edits).await,
+                });
+            }
             api::Request::CutSnippet => {
                 let Some(request) = incoming.read::<api::CutSnippetRequest>() else {
                     return Ok(());

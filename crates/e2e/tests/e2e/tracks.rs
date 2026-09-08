@@ -6869,6 +6869,7 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
 
     let source = By::XPath("(//*[@data-test='lane'])[1]//*[@data-test='take']");
     let target = By::XPath("(//*[@data-test='lane'])[2]//*[@data-test='take']");
+    let before = take_placements(driver).await?;
     // First watch the source lose the whole selection, then the destination
     // gain it. Cancelling either preview leaves both stored owners untouched.
     for (edited, cancel) in [(0, true), (1, true), (1, false)] {
@@ -6921,8 +6922,67 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
         driver.wait_count(EDITOR, 0).await?;
     }
     driver.reload().await?;
-    driver.wait_count(source, 0).await?;
-    driver.wait_count(target, 2).await?;
+    driver.wait_count(source.clone(), 0).await?;
+    driver.wait_count(target.clone(), 2).await?;
+    let moved = take_placements(driver).await?;
+    ensure!(
+        moved != before,
+        "positive control: the selection moved in time"
+    );
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(source.clone(), 2).await?;
+    driver.wait_count(target.clone(), 0).await?;
+    ensure!(
+        take_placements(driver).await? == before,
+        "one undo restores both exact placements"
+    );
+    driver.find_one_by(REDO).await?.click().await?;
+    driver.wait_count(source.clone(), 0).await?;
+    driver.wait_count(target.clone(), 2).await?;
+    ensure!(
+        take_placements(driver).await? == moved,
+        "one redo restores both moved placements"
+    );
+
+    take_grab(driver, &snippets[0]).await?.drag_by(0, 0).await?;
+    driver.drop_held().await?;
+    take_grab(driver, &snippets[1])
+        .await?
+        .extend_click()
+        .await?;
+    driver.wait_count(&format!("{TAKE}.selected"), 2).await?;
+    driver.press_key_with_ctrl(".tracks-lanes", "c").await?;
+    driver.press_key_with_ctrl(".tracks-lanes", "v").await?;
+    driver.wait_count(TAKE, 4).await?;
+    let pasted = take_placements(driver).await?;
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 2).await?;
+    ensure!(
+        take_placements(driver).await? == moved,
+        "one undo removes both pasted takes only"
+    );
+    driver.find_one_by(REDO).await?.click().await?;
+    driver.wait_count(TAKE, 4).await?;
+    ensure!(
+        take_placements(driver).await? == pasted,
+        "one redo restores both pasted identities and placements"
+    );
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 2).await?;
+
+    driver.press_key_on(".tracks-lanes", "Delete").await?;
+    driver.wait_count(TAKE, 0).await?;
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 2).await?;
+    ensure!(
+        take_placements(driver).await? == moved,
+        "one undo restores both deleted takes"
+    );
+    driver.find_one_by(REDO).await?.click().await?;
+    driver.wait_count(TAKE, 0).await?;
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 2).await?;
+    ensure!(take_placements(driver).await? == moved);
     driver.find_all(By::Css(LANE_HEAD)).await?[1]
         .double_click()
         .await?;
@@ -6931,6 +6991,19 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
         aligned_take(driver, snippet).await?;
     }
     Ok(())
+}
+
+async fn take_placements(driver: &TestDriver) -> Result<Vec<(String, u64, u64)>> {
+    let mut placements = Vec::new();
+    for take in driver.find_all(By::Css(TAKE)).await? {
+        placements.push((
+            take.attr("data-snippet").await?,
+            take.attr("data-at").await?.parse()?,
+            take.attr("data-len").await?.parse()?,
+        ));
+    }
+    placements.sort_unstable();
+    Ok(placements)
 }
 
 /// **The gestures the roll already had reach the pane.** A note dragged upward
@@ -7729,6 +7802,90 @@ pub async fn quantize_puts_the_notes_on_the_grid_and_leaves_the_ones_on_it(
     driver.snapshot("tracks-note-editor-quantize").await?;
 
     Ok(())
+}
+
+/// Two recordings require two part edits, but the button is one history step.
+#[tracing::instrument(skip_all)]
+pub async fn quantize_undo_and_redo_cover_every_take(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    for (index, pitch) in [60u8, 67].into_iter().enumerate() {
+        let path = session.write_midi(&format!("quantize-{index}.lmid"), 1)?;
+        let messages = [
+            (16_000, [0x90, pitch, 100]),
+            (40_000, [0x80, pitch, 0]),
+            (112_000, [0x90, pitch + 1, 80]),
+            (136_000, [0x80, pitch + 1, 0]),
+        ];
+        let messages = messages
+            .iter()
+            .map(|(at, data)| (*at, livemix::testing::MIDI_1_0, &data[..]))
+            .collect::<Vec<_>>();
+        std::fs::write(&path, livemix::testing::midi_take(48_000, &messages)?)?;
+        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+        driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+        driver
+            .find_one_by(IMPORT_FILE)
+            .await?
+            .send_keys(&path.display().to_string())
+            .await?;
+        driver.wait_count(TAKE, index + 1).await?;
+    }
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR_NOTE, 4).await?;
+    pick_quantize(driver, QUANTIZE_SPACING, "1s").await?;
+    let before = quantize_note_data(driver).await?;
+    ensure!(
+        before.iter().all(|(_, at, _, _)| at % 48_000 != 0),
+        "positive control: both takes need quantizing"
+    );
+    driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
+    driver
+        .wait_until("every take to quantize", async || {
+            let notes = quantize_note_data(driver).await?;
+            Ok(notes.len() == 4 && notes.iter().all(|(_, at, _, _)| at % 48_000 == 0))
+        })
+        .await?;
+    let after = quantize_note_data(driver).await?;
+    let expected = before
+        .iter()
+        .map(|&(pitch, at, len, velocity)| {
+            (pitch, ((at + 24_000) / 48_000) * 48_000, len, velocity)
+        })
+        .collect::<Vec<_>>();
+    ensure!(
+        after == expected,
+        "quantize changed data beyond the requested starts"
+    );
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver
+        .wait_until("one undo to restore notes in both takes", async || {
+            Ok(quantize_note_data(driver).await? == before)
+        })
+        .await?;
+    driver.find_one_by(REDO).await?.click().await?;
+    driver
+        .wait_until("one redo to quantize both takes", async || {
+            Ok(quantize_note_data(driver).await? == after)
+        })
+        .await?;
+    Ok(())
+}
+
+async fn quantize_note_data(driver: &TestDriver) -> Result<Vec<(u8, u64, u64, u8)>> {
+    let mut notes = Vec::new();
+    for note in driver.find_all(By::Css(EDITOR_NOTE)).await? {
+        notes.push((
+            note.attr("data-note").await?.parse()?,
+            note.attr("data-at").await?.parse()?,
+            note.attr("data-len").await?.parse()?,
+            note.attr("data-velocity").await?.parse()?,
+        ));
+    }
+    notes.sort_unstable();
+    Ok(notes)
 }
 
 /// **Quantize moves the notes that are picked, and only those.** With nothing

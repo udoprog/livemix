@@ -743,6 +743,37 @@ pub struct MoveSnippetRequest {
     pub track_id: Option<TrackId>,
 }
 
+/// Move a selection in one history step.
+#[derive(Debug, Encode, Decode)]
+pub struct MoveSnippetsRequest {
+    pub snippets: Vec<MoveSnippetRequest>,
+    pub restack: Option<ReorderSnippetRequest>,
+}
+
+/// Paste a selection in one history step.
+#[derive(Debug, Encode, Decode)]
+pub struct CopySnippetsRequest {
+    pub snippets: Vec<CopySnippetRequest>,
+}
+
+/// Remove a selection in one history step.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveSnippetsRequest {
+    pub snippets: Vec<SnippetId>,
+}
+
+/// Edit the parts touched by one quantize gesture in one history step.
+#[derive(Debug, Encode, Decode)]
+pub struct EditNotesBatchRequest {
+    pub edits: Vec<EditNotesRequest>,
+}
+
+/// Admission for each edit, in request order. Successful edits undo together.
+#[derive(Debug, Encode, Decode)]
+pub struct EditNotesBatchResponse {
+    pub taken: Vec<bool>,
+}
+
 /// Cut a snippet in two at a point on the transport.
 #[derive(Debug, Encode, Decode)]
 pub struct CutSnippetRequest {

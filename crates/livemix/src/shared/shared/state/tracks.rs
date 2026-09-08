@@ -1517,6 +1517,29 @@ impl<'a> SharedState<'a> {
         at: u64,
         to: Option<TrackId>,
     ) -> Option<SnippetId> {
+        let (copy_id, step) = self.copy_snippet_step(snippet_id, at, to)?;
+        self.remember(step);
+        self.notify_created(ClientEvent::SnippetUpdated(copy_id));
+        Some(copy_id)
+    }
+
+    pub(crate) fn copy_snippets(&self, snippets: &[api::CopySnippetRequest]) {
+        let (copies, steps): (Vec<_>, Vec<_>) = snippets
+            .iter()
+            .filter_map(|s| self.copy_snippet_step(s.snippet_id, s.at, s.track_id))
+            .unzip();
+        self.remember_batch(steps);
+        for copy_id in copies {
+            self.notify_created(ClientEvent::SnippetUpdated(copy_id));
+        }
+    }
+
+    fn copy_snippet_step(
+        &self,
+        snippet_id: SnippetId,
+        at: u64,
+        to: Option<TrackId>,
+    ) -> Option<(SnippetId, Undo)> {
         let copy_id = SnippetId::random();
 
         {
@@ -1543,12 +1566,18 @@ impl<'a> SharedState<'a> {
             tracks.get_mut(&to)?.snippets.insert(copy_id, copy);
         }
 
-        self.remember(Undo::DropSnippet {
-            snippet_id: copy_id,
-        });
+        Some((
+            copy_id,
+            Undo::DropSnippet {
+                snippet_id: copy_id,
+            },
+        ))
+    }
 
-        self.notify_created(ClientEvent::SnippetUpdated(copy_id));
-        Some(copy_id)
+    fn remember_batch(&self, steps: Vec<Undo>) {
+        if !steps.is_empty() {
+            self.remember(Undo::Batch(steps));
+        }
     }
 
     /// The history, encoded for the `cache` row it is stored in.
@@ -2037,30 +2066,70 @@ impl<'a> SharedState<'a> {
 
     /// Slide a take along its lane, and across to another.
     pub(crate) fn move_snippet(&self, snippet_id: SnippetId, at: u64, to: Option<TrackId>) {
-        let step = self.placed(snippet_id);
+        if let Some(step) = self.move_snippet_step(snippet_id, at, to) {
+            self.remember(step);
+            self.notify(ClientEvent::SnippetUpdated(snippet_id));
+        }
+    }
 
+    pub(crate) fn move_snippets(
+        &self,
+        snippets: &[api::MoveSnippetRequest],
+        restack: Option<&api::ReorderSnippetRequest>,
+    ) {
+        let mut steps = Vec::new();
+        let mut changed = Vec::new();
+        if let Some((step, restacked)) =
+            restack.and_then(|r| self.reorder_snippet_step(r.snippet_id, r.delta))
+        {
+            steps.push(step);
+            changed.extend(restacked);
+        }
+        for snippet in snippets {
+            if let Some(step) =
+                self.move_snippet_step(snippet.snippet_id, snippet.at, snippet.track_id)
+            {
+                steps.push(step);
+                changed.push(snippet.snippet_id);
+            }
+        }
+        self.remember_batch(steps);
+        for snippet_id in changed {
+            self.notify(ClientEvent::SnippetUpdated(snippet_id));
+        }
+    }
+
+    fn move_snippet_step(
+        &self,
+        snippet_id: SnippetId,
+        at: u64,
+        to: Option<TrackId>,
+    ) -> Option<Undo> {
         let mut crossed = None;
 
-        {
+        let step = {
             let mut tracks = self.inner.tracks.lock();
 
-            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
-                return;
-            };
+            let track_id = Self::track_of(&tracks, snippet_id)?;
 
             let to = to.filter(|to| tracks.contains_key(to)).unwrap_or(track_id);
 
-            let Some(snippet) = tracks
+            let snippet = tracks
                 .get_mut(&track_id)
-                .and_then(|t| t.snippets.get_mut(&snippet_id))
-            else {
-                return;
-            };
+                .and_then(|t| t.snippets.get_mut(&snippet_id))?;
 
             if snippet.recording || (snippet.at == at && to == track_id) {
-                return;
+                return None;
             }
 
+            let step = Undo::PlaceSnippet {
+                track_id,
+                snippet_id,
+                at: snippet.at,
+                ord: snippet.ord,
+                parts: snippet.parts.clone(),
+                muted: snippet.muted,
+            };
             snippet.at = at;
 
             if to != track_id {
@@ -2068,27 +2137,24 @@ impl<'a> SharedState<'a> {
                     .get_mut(&track_id)
                     .and_then(|t| t.snippets.remove(&snippet_id))
                 else {
-                    return;
+                    return None;
                 };
 
                 let Some(track) = tracks.get_mut(&to) else {
-                    return;
+                    return None;
                 };
 
                 track.snippets.insert(snippet_id, snippet);
                 crossed = Some(track_id);
             }
-        }
+            step
+        };
 
         if let Some(from) = crossed {
             self.restate_lane(from);
         }
 
-        if let Some(step) = step {
-            self.remember(step);
-        }
-
-        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+        Some(step)
     }
 
     /// Silence one take, or let it play again.
@@ -2495,36 +2561,51 @@ impl<'a> SharedState<'a> {
 
     /// Remove a take.
     pub(crate) fn remove_snippet(&self, snippet_id: SnippetId) {
+        if let Some((track_id, step)) = self.remove_snippet_step(snippet_id) {
+            self.remember(step);
+            self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
+        }
+    }
+
+    pub(crate) fn remove_snippets(&self, snippets: &[SnippetId]) {
+        let (removed, steps): (Vec<_>, Vec<_>) = snippets
+            .iter()
+            .filter_map(|id| {
+                self.remove_snippet_step(*id)
+                    .map(|(track_id, step)| ((track_id, *id), step))
+            })
+            .unzip();
+        self.remember_batch(steps);
+        for (track_id, snippet_id) in removed {
+            self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
+        }
+    }
+
+    fn remove_snippet_step(&self, snippet_id: SnippetId) -> Option<(TrackId, Undo)> {
         let (track_id, removed) = {
             let mut tracks = self.inner.tracks.lock();
 
-            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
-                return;
-            };
-
-            let Some(track) = tracks.get_mut(&track_id) else {
-                return;
-            };
+            let track_id = Self::track_of(&tracks, snippet_id)?;
+            let track = tracks.get_mut(&track_id)?;
 
             match track.snippets.get(&snippet_id) {
-                Some(snippet) if snippet.recording => return,
+                Some(snippet) if snippet.recording => return None,
                 Some(_) => {}
-                None => return,
+                None => return None,
             }
 
-            let Some(removed) = track.snippets.remove(&snippet_id) else {
-                return;
-            };
+            let removed = track.snippets.remove(&snippet_id)?;
 
             (track_id, removed)
         };
 
-        self.remember(Undo::RestoreSnippet {
+        Some((
             track_id,
-            snippet: Box::new(removed),
-        });
-
-        self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
+            Undo::RestoreSnippet {
+                track_id,
+                snippet: Box::new(removed),
+            },
+        ))
     }
 
     /// Append what a take being written has added to its waveform.
@@ -2671,17 +2752,54 @@ impl<'a> SharedState<'a> {
         // File publication and remembering its inverse are one transaction.
         // A second editor or history press must not fit between them.
         let _held = self.inner.stepping.lock().await;
+        let Some(step) = self.edit_notes_step(snippet_id, part, remove, add).await else {
+            return false;
+        };
+
+        #[cfg(test)]
+        if let Some((entered, resume)) = pause {
+            entered.notify_one();
+            resume.notified().await;
+        }
+
+        self.remember(step);
+        true
+    }
+
+    pub(crate) async fn edit_notes_batch(&self, edits: &[api::EditNotesRequest]) -> Vec<bool> {
+        let _held = self.inner.stepping.lock().await;
+        let mut steps = Vec::new();
+        let mut taken = Vec::with_capacity(edits.len());
+        for edit in edits {
+            let step = self
+                .edit_notes_step(edit.snippet_id, edit.part as usize, &edit.remove, &edit.add)
+                .await;
+            taken.push(step.is_some());
+            steps.extend(step);
+        }
+        self.remember_batch(steps);
+        taken
+    }
+
+    /// The caller holds `stepping` until every inverse in the gesture is remembered.
+    async fn edit_notes_step(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+        remove: &[api::Note],
+        add: &[api::Note],
+    ) -> Option<Undo> {
         let (recording_id, offset, len) = {
             let tracks = self.inner.tracks.lock();
             let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id));
 
             match snippet {
-                Some(snippet) if snippet.recording => return false,
+                Some(snippet) if snippet.recording => return None,
                 Some(snippet) => match snippet.parts.get(part) {
                     Some(held) => (held.recording_id, held.offset, held.len),
-                    None => return false,
+                    None => return None,
                 },
-                None => return false,
+                None => return None,
             }
         };
 
@@ -2696,7 +2814,7 @@ impl<'a> SharedState<'a> {
                     || !(1..=127).contains(&note.velocity)
             })
         {
-            return false;
+            return None;
         }
 
         let work = NoteWork {
@@ -2705,23 +2823,12 @@ impl<'a> SharedState<'a> {
             add: add.to_vec(),
         };
 
-        let Some(done) = self.run_note_work(work).await else {
-            return false;
-        };
-
-        #[cfg(test)]
-        if let Some((entered, resume)) = pause {
-            entered.notify_one();
-            resume.notified().await;
-        }
-
-        self.remember(Undo::Notes {
+        let done = self.run_note_work(work).await?;
+        Some(Undo::Notes {
             recording_id,
             remove: done.add,
             add: done.remove,
-        });
-
-        true
+        })
     }
 
     /// **Rewrite one MIDI take's file**, and say what it actually took out.
@@ -2930,16 +3037,27 @@ impl<'a> SharedState<'a> {
 
     /// Move a take up or down its lane's stack.
     pub(crate) fn reorder_snippet(&self, snippet_id: SnippetId, delta: i32) {
-        let step = self.placed(snippet_id);
+        if let Some((step, restacked)) = self.reorder_snippet_step(snippet_id, delta) {
+            self.remember(step);
+            for snippet_id in restacked {
+                self.notify(ClientEvent::SnippetUpdated(snippet_id));
+            }
+        }
+    }
 
-        let (track_id, restacked) = {
+    fn reorder_snippet_step(
+        &self,
+        snippet_id: SnippetId,
+        delta: i32,
+    ) -> Option<(Undo, Vec<SnippetId>)> {
+        let (steps, restacked) = {
             let mut tracks = self.inner.tracks.lock();
 
             let Some(track) = tracks
                 .values_mut()
                 .find(|t| t.snippets.contains_key(&snippet_id))
             else {
-                return;
+                return None;
             };
 
             let mut order: Vec<SnippetId> = track.snippets.values().map(|s| s.id).collect();
@@ -2952,18 +3070,35 @@ impl<'a> SharedState<'a> {
             });
 
             let Some(from) = order.iter().position(|id| *id == snippet_id) else {
-                return;
+                return None;
             };
 
             let to = (from as i64 + i64::from(delta)).clamp(0, order.len() as i64 - 1) as usize;
 
             if to == from {
-                return;
+                return None;
             }
 
             let moved = order.remove(from);
             order.insert(to, moved);
 
+            // Snapshot all affected placements under this lock before changing
+            // any ord; otherwise undo can restore duplicate playback priorities.
+            let steps = order
+                .iter()
+                .enumerate()
+                .filter_map(|(ord, id)| {
+                    let snippet = track.snippets.get(id)?;
+                    (snippet.ord != ord as u32).then(|| Undo::PlaceSnippet {
+                        track_id: track.id,
+                        snippet_id: *id,
+                        at: snippet.at,
+                        ord: snippet.ord,
+                        parts: snippet.parts.clone(),
+                        muted: snippet.muted,
+                    })
+                })
+                .collect::<Vec<_>>();
             let mut restacked = Vec::with_capacity(order.len());
 
             for (ord, id) in order.into_iter().enumerate() {
@@ -2977,36 +3112,10 @@ impl<'a> SharedState<'a> {
                 }
             }
 
-            (track.id, restacked)
+            (steps, restacked)
         };
 
-        if let Some(step) = step {
-            let mut steps = vec![step];
-
-            steps.extend(
-                self.inner
-                    .tracks
-                    .lock()
-                    .get(&track_id)
-                    .into_iter()
-                    .flat_map(|t| t.snippets.values())
-                    .filter(|s| s.id != snippet_id)
-                    .map(|s| Undo::PlaceSnippet {
-                        track_id,
-                        snippet_id: s.id,
-                        at: s.at,
-                        ord: s.ord,
-                        parts: s.parts.clone(),
-                        muted: s.muted,
-                    }),
-            );
-
-            self.remember(Undo::Batch(steps));
-        }
-
-        for snippet_id in restacked {
-            self.notify(ClientEvent::SnippetUpdated(snippet_id));
-        }
+        (!steps.is_empty()).then_some((Undo::Batch(steps), restacked))
     }
 
     fn recording_references(&self) -> HashSet<RecordingId> {
@@ -3493,6 +3602,331 @@ mod tests {
         }
         assert!(state.redo().await);
         assert!(!state.tracks().lock().contains_key(&track));
+    }
+
+    fn gesture_selection(state: &SharedState<'_>) -> Vec<(TrackId, Snippet)> {
+        let mut selected = state
+            .tracks()
+            .lock()
+            .values()
+            .flat_map(|track| track.snippets.values().map(|s| (track.id, s.clone())))
+            .collect::<Vec<_>>();
+        selected.sort_by_key(|(track, snippet)| (*track, snippet.id));
+        selected
+    }
+
+    /// Distinct placement, ordering and part data make a partial restore observable.
+    fn gesture_takes(state: &SharedState<'_>) -> Vec<(TrackId, Snippet)> {
+        let storage = Arc::new(Memory::new());
+        for index in 0..3 {
+            let (id, _) = take_on_storage(state, &[], storage.clone());
+            let mut tracks = state.tracks().lock();
+            let snippet = tracks
+                .values_mut()
+                .find_map(|t| t.snippets.get_mut(&id))
+                .unwrap();
+            snippet.at = 120 * (index + 1);
+            snippet.ord = (index * 3 + 2) as u32;
+            snippet.muted = index == 1;
+            snippet.parts[0].offset = index * 7;
+            snippet.parts[0].len = 400 - index * 19;
+            snippet.parts[0].fade_in = index * 5;
+        }
+        gesture_selection(state)
+    }
+
+    #[tokio::test]
+    async fn gesture_move_undo_and_redo_restore_the_whole_selection() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let before = gesture_takes(&state);
+        let moves = before
+            .iter()
+            .enumerate()
+            .map(|(index, (_, s))| api::MoveSnippetRequest {
+                snippet_id: s.id,
+                at: s.at + 900,
+                track_id: Some(before[(index + 1) % before.len()].0),
+            })
+            .collect::<Vec<_>>();
+        state.move_snippets(&moves, None);
+        let after = gesture_selection(&state);
+        for request in &moves {
+            let (track, snippet) = after
+                .iter()
+                .find(|(_, s)| s.id == request.snippet_id)
+                .unwrap();
+            let original = &before.iter().find(|(_, s)| s.id == snippet.id).unwrap().1;
+            assert_eq!(Some(*track), request.track_id);
+            assert_eq!(snippet.at, original.at + 900);
+            assert_eq!(snippet.parts, original.parts);
+        }
+        assert_ne!(before, after, "positive control: every take moved");
+        assert!(state.undo().await);
+        assert_eq!(
+            gesture_selection(&state),
+            before,
+            "one undo restores every take"
+        );
+        assert!(state.redo().await);
+        assert_eq!(
+            gesture_selection(&state),
+            after,
+            "one redo restores every take"
+        );
+    }
+
+    #[tokio::test]
+    async fn gesture_delete_undo_and_redo_restore_the_whole_selection() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let before = gesture_takes(&state);
+        let ids = before.iter().map(|(_, s)| s.id).collect::<Vec<_>>();
+        state.remove_snippets(&ids);
+        assert!(
+            gesture_selection(&state).is_empty(),
+            "positive control: all takes removed"
+        );
+        assert!(state.undo().await);
+        assert_eq!(
+            gesture_selection(&state),
+            before,
+            "one undo restores all part data and order"
+        );
+        assert!(state.redo().await);
+        assert!(
+            gesture_selection(&state).is_empty(),
+            "one redo removes the whole selection"
+        );
+    }
+
+    #[tokio::test]
+    async fn gesture_paste_undo_and_redo_restore_the_whole_selection() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let before = gesture_takes(&state);
+        let copies = before
+            .iter()
+            .map(|(track, s)| api::CopySnippetRequest {
+                snippet_id: s.id,
+                at: s.at + 1200,
+                track_id: Some(*track),
+            })
+            .collect::<Vec<_>>();
+        state.copy_snippets(&copies);
+        let after = gesture_selection(&state);
+        assert_eq!(after.len(), before.len() * 2);
+        for (track, original) in &before {
+            let copied = &after
+                .iter()
+                .find(|(t, s)| t == track && s.id != original.id)
+                .unwrap()
+                .1;
+            let mut expected = original.clone();
+            expected.id = copied.id;
+            expected.at += 1200;
+            expected.ord += 1;
+            assert_eq!(
+                copied, &expected,
+                "positive control: each pasted take preserves its parts"
+            );
+        }
+        assert!(state.undo().await);
+        assert_eq!(
+            gesture_selection(&state),
+            before,
+            "one undo removes all copies only"
+        );
+        assert!(state.redo().await);
+        assert_eq!(
+            gesture_selection(&state),
+            after,
+            "one redo restores the same copies"
+        );
+    }
+
+    #[tokio::test]
+    async fn gesture_restack_undo_and_redo_restore_every_order() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let takes = gesture_takes(&state);
+        for (_, snippet) in &takes[1..] {
+            state.move_snippet(snippet.id, snippet.at, Some(takes[0].0));
+        }
+        let before = gesture_selection(&state);
+        let selected = takes.iter().min_by_key(|(_, s)| s.ord).unwrap().1.id;
+        state.reorder_snippet(selected, 2);
+        let after = gesture_selection(&state);
+        let mut order = after.iter().map(|(_, s)| (s.ord, s.id)).collect::<Vec<_>>();
+        order.sort_unstable();
+        assert_eq!(
+            order.iter().map(|(ord, _)| *ord).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert_eq!(
+            order.last().unwrap().1,
+            selected,
+            "positive control: selected take is on top"
+        );
+        assert!(state.undo().await);
+        assert_eq!(
+            gesture_selection(&state),
+            before,
+            "one undo restores every original ord"
+        );
+        assert!(state.redo().await);
+        assert_eq!(
+            gesture_selection(&state),
+            after,
+            "one redo restores every restacked ord"
+        );
+    }
+
+    #[tokio::test]
+    async fn gesture_quantize_undo_and_redo_restore_every_part() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let storage = Arc::new(Memory::new());
+        let mut paths = Vec::new();
+        let mut edits = Vec::new();
+        for pitch in [60, 64, 67] {
+            let (id, path) = take_on_storage(
+                &state,
+                &[(30, &[0x90, pitch, 100]), (150, &[0x80, pitch, 0])],
+                storage.clone(),
+            );
+            paths.push(path);
+            edits.push(api::EditNotesRequest {
+                snippet_id: id,
+                part: 0,
+                remove: vec![note(30, 120, pitch, 100)],
+                add: vec![note(0, 120, pitch, 100)],
+            });
+        }
+        // Two edited parts belong to one take; another take shares its first
+        // recording. Quantize must remember the physical edits together.
+        {
+            let mut tracks = state.tracks().lock();
+            let part = tracks
+                .values()
+                .find_map(|t| t.snippets.get(&edits[0].snippet_id))
+                .unwrap()
+                .parts[0]
+                .clone();
+            let snippet = tracks
+                .values_mut()
+                .find_map(|t| t.snippets.get_mut(&edits[1].snippet_id))
+                .unwrap();
+            snippet.parts.push(part);
+        }
+        edits[0].snippet_id = edits[1].snippet_id;
+        edits[0].part = 1;
+        let read = || {
+            paths
+                .iter()
+                .map(|path| midi::open(&*storage, path).unwrap().notes(480))
+                .collect::<Vec<_>>()
+        };
+        let before = read();
+        let placements = gesture_selection(&state);
+        assert_eq!(state.edit_notes_batch(&edits).await, [true, true, true]);
+        let after = read();
+        assert_eq!(
+            after,
+            edits
+                .iter()
+                .map(|edit| edit.add.clone())
+                .collect::<Vec<_>>(),
+            "positive control: every part changed"
+        );
+        assert!(state.undo().await);
+        assert_eq!(read(), before, "one undo restores notes in every part");
+        assert!(state.redo().await);
+        assert_eq!(read(), after, "one redo quantizes every part");
+        assert_eq!(
+            gesture_selection(&state),
+            placements,
+            "note edits preserve all placement data"
+        );
+    }
+
+    #[tokio::test]
+    async fn gesture_empty_or_refused_batches_preserve_redo() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let before = gesture_takes(&state);
+        state.move_snippets(
+            &[api::MoveSnippetRequest {
+                snippet_id: before[0].1.id,
+                at: 999,
+                track_id: None,
+            }],
+            None,
+        );
+        let after = gesture_selection(&state);
+        assert!(state.undo().await);
+        let history = state.history_blob().unwrap();
+        state.move_snippets(&[], None);
+        state.copy_snippets(&[]);
+        state.remove_snippets(&[SnippetId::new(0)]);
+        assert_eq!(
+            state
+                .edit_notes_batch(&[api::EditNotesRequest {
+                    snippet_id: SnippetId::new(0),
+                    part: 0,
+                    remove: vec![],
+                    add: vec![],
+                }])
+                .await,
+            [false]
+        );
+        assert_eq!(state.history_blob().unwrap(), history);
+        assert!(state.redo().await);
+        assert_eq!(gesture_selection(&state), after);
+    }
+
+    #[tokio::test]
+    async fn gesture_drag_restacks_and_moves_in_one_step() {
+        let shared = crate::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let state = shared.shared();
+        let takes = gesture_takes(&state);
+        for (_, snippet) in &takes[1..] {
+            state.move_snippet(snippet.id, snippet.at, Some(takes[0].0));
+        }
+        let before = gesture_selection(&state);
+        let selected = takes.iter().min_by_key(|(_, s)| s.ord).unwrap().1.id;
+        let moves = before
+            .iter()
+            .map(|(_, s)| api::MoveSnippetRequest {
+                snippet_id: s.id,
+                at: s.at + 900,
+                track_id: None,
+            })
+            .collect::<Vec<_>>();
+        state.move_snippets(
+            &moves,
+            Some(&api::ReorderSnippetRequest {
+                snippet_id: selected,
+                delta: 2,
+            }),
+        );
+        let after = gesture_selection(&state);
+        for (_, snippet) in &after {
+            let original = &before.iter().find(|(_, s)| s.id == snippet.id).unwrap().1;
+            assert_eq!(snippet.at, original.at + 900);
+        }
+        assert_eq!(
+            after.iter().find(|(_, s)| s.id == selected).unwrap().1.ord,
+            2
+        );
+        assert!(state.undo().await);
+        assert_eq!(
+            gesture_selection(&state),
+            before,
+            "one undo restores position and every order"
+        );
+        assert!(state.redo().await);
+        assert_eq!(gesture_selection(&state), after);
     }
 
     #[tokio::test]
