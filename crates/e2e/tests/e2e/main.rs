@@ -66,6 +66,7 @@ mod rules;
 mod sessions;
 mod settings;
 mod surface;
+mod synth;
 mod tracks;
 mod voice;
 
@@ -347,6 +348,10 @@ e2e::harness! {
     pitch::{
         a_mode_offers_the_controls_it_reads,
         a_chosen_mode_is_stored_and_comes_back,
+    },
+    synth::{
+        the_synths_expression_controls_are_named_in_its_window,
+        the_synths_expression_settings_are_taken_and_come_back,
     },
     chain::{
         a_notes_only_bus_picker_follows_the_gap_before_and_after_its_sources,
