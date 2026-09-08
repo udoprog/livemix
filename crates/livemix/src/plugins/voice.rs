@@ -448,7 +448,7 @@ impl Voice {
             window,
             carrier,
             sweep,
-            warm,
+            holding,
             flanging,
         } = at;
 
@@ -462,7 +462,7 @@ impl Voice {
         let shifted = if param::shifts(voice) {
             self.shift.process(channel, dry, ratio, window)
         } else {
-            if warm {
+            if holding {
                 self.shift.hold(channel, dry);
             }
 
@@ -542,9 +542,9 @@ struct At {
     carrier: f32,
     sweep: f32,
     /// Whether the shifter's delay line is kept current behind a voice that is
-    /// not reading it. Always yes outside a benchmark; see
-    /// `plugins::warm_unselected`.
-    warm: bool,
+    /// not reading it. `plugins::warm_unselected`, and a signal whose history
+    /// is worth holding; see [`Shift::holding`].
+    holding: bool,
     /// Whether the flanger's loop is kept running behind a voice that is not
     /// reading it. `warm` and something to keep warm for; see
     /// [`Voice::flanging`].
@@ -617,10 +617,15 @@ impl Plugin for Voice {
         // Read once a block; a constant `true` outside a benchmark.
         let warm = super::warm_unselected();
 
-        // Also once a block: what the loop is worth is a property of the block,
-        // not of the sample. Asked before `warm` is applied, because the count
-        // it keeps has to advance whatever the benchmark switch is set to.
+        // Also once a block: what a path that is not being heard is worth
+        // keeping is a property of the block, not of the sample. Both are asked
+        // before `warm` is applied, because the counts they keep have to advance
+        // whatever the benchmark switch is set to.
         let flanging = self.flanging(carrying, frames, rate) && warm;
+        // The search reads channel zero, but every channel has a delay line.
+        let holding_signal =
+            carrying || (1..channels).any(|ch| audio.get(ch).is_some_and(sounding));
+        let holding = self.shift.holding(holding_signal, frames, rate) && warm;
 
         let dry_start = self.applied_dry;
         let dry_end = 1.0 - self.config.mix;
@@ -700,7 +705,7 @@ impl Plugin for Voice {
                     window,
                     carrier,
                     sweep,
-                    warm,
+                    holding,
                     flanging,
                 });
                 let out = dry * dry_gain + wet * wet_gain * self.fade;
@@ -2047,6 +2052,149 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// **The shifter's lines stop being kept once the signal they hold has
+    /// gone, and not before.**
+    ///
+    /// The mirror of `the_flanger_loop_stops_once_what_it_holds_has_decayed`
+    /// for the other path a voice keeps warm behind itself, and simpler for the
+    /// reason [`Shift::holding`] gives: the line holds the signal rather than
+    /// what a loop made of it, so what has to elapse is the length of the read
+    /// rather than the life of a feedback path.
+    ///
+    /// The line is much longer than it is ever read over -- it is provisioned
+    /// for [`super::super::delay_line::MAX_RATE`] -- so "still holds something"
+    /// is asked of the whole of it. That is enough to catch a gate that zeroed
+    /// early, which is the failure that matters, because zeroing is all at once.
+    #[test]
+    fn the_shifters_lines_stop_being_kept_once_the_signal_has_gone() {
+        const BLOCK: usize = 256;
+
+        for rate in [44_100.0f32, 48_000.0, 96_000.0, 192_000.0] {
+            let control = Ctx { rate, frames: 0 };
+            let mut plugin = Voice::default();
+
+            // A voice that does not shift, so the line behind it is held rather
+            // than read: what this gate is about.
+            plugin.reconfigure(
+                &settings(&[(param::VOICE, param::ROBOT as f32), (param::AMOUNT, 50.0)]),
+                &control,
+            );
+
+            let held = |plugin: &Voice| {
+                plugin
+                    .shift
+                    .channels
+                    .iter()
+                    .flat_map(|shifter| shifter.buffer.iter())
+                    .fold(0.0f32, |worst, sample| worst.max(sample.abs()))
+            };
+
+            let mut at = 0usize;
+            let tone = |plugin: &mut Voice, at: &mut usize, frames: usize| {
+                let mut left = frames;
+
+                while left > 0 {
+                    let take = left.min(BLOCK);
+                    let mut block: Vec<_> = (*at..*at + take)
+                        .map(|i| (i as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5)
+                        .collect();
+
+                    *at += take;
+                    left -= take;
+                    run_at(plugin, &mut block, rate);
+                }
+            };
+
+            let hush = |plugin: &mut Voice, frames: usize| {
+                let mut left = frames;
+
+                while left > 0 {
+                    let take = left.min(BLOCK);
+                    let mut block = vec![0.0; take];
+
+                    left -= take;
+                    run_at(plugin, &mut block, rate);
+                }
+            };
+
+            tone(&mut plugin, &mut at, (rate * 0.20) as usize);
+
+            assert!(
+                held(&plugin) > 0.0,
+                "at {rate} Hz the line held nothing after a fifth of a second of \
+                 tone, so there is nothing for the gate to be judged on"
+            );
+
+            // How far behind the write head the line can still be read, which
+            // is how long what is in it stays worth keeping.
+            let read = plugin.shift.tail(rate);
+
+            hush(&mut plugin, read / 2);
+
+            assert!(
+                held(&plugin) > 0.0,
+                "at {rate} Hz the line was dropped half way through the stretch it \
+                 can still be read over, which leaves what was going through in it \
+                 to be spliced in when a shifting voice is taken up"
+            );
+
+            hush(&mut plugin, read / 2 + BLOCK * 2);
+
+            assert_eq!(
+                held(&plugin),
+                0.0,
+                "at {rate} Hz the line was still being kept with the signal gone \
+                 longer than the line is ever read over"
+            );
+
+            hush(&mut plugin, read);
+
+            assert_eq!(
+                held(&plugin),
+                0.0,
+                "at {rate} Hz the line started being kept again on a strip that is \
+                 still quiet"
+            );
+
+            tone(&mut plugin, &mut at, (rate * 0.05) as usize);
+
+            assert!(
+                held(&plugin) > 0.0,
+                "at {rate} Hz the line did not come back with the signal"
+            );
+        }
+    }
+
+    #[test]
+    fn a_right_only_signal_keeps_the_unselected_voice_shifter_fed() {
+        let mut plugin = configured(&[(param::VOICE, param::ROBOT as f32)]);
+        let ctx = Ctx {
+            rate: RATE,
+            frames: 128,
+        };
+
+        for at in (0..RATE as usize / 4).step_by(ctx.frames) {
+            let mut left = [0.0; 128];
+            let mut right = std::array::from_fn::<_, 128, _>(|i| {
+                ((at + i) as f32 * core::f32::consts::TAU * 220.0 / RATE).sin() * 0.5
+            });
+            plugin.process(
+                &mut Blocks::new([left.as_mut_slice(), right.as_mut_slice()].into_iter()),
+                &Aux::default(),
+                &mut Outs::default(),
+                &ctx,
+                &mut Levels::default(),
+            );
+        }
+
+        assert!(
+            plugin.shift.channels[1]
+                .buffer
+                .iter()
+                .any(|sample| sample.abs() > 0.1)
+        );
     }
 
     #[test]

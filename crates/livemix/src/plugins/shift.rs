@@ -413,10 +413,15 @@ impl Shifter {
     }
 
     fn clear(&mut self) {
-        self.buffer.fill(0.0);
+        self.hush();
         self.write = 0;
         self.phase = 0.0;
         self.window = 0.0;
+    }
+
+    /// Zero the line while preserving the write head, phase and window.
+    fn hush(&mut self) {
+        self.buffer.fill(0.0);
     }
 
     /// **Take one sample into the line without reading it**, which is what a
@@ -544,6 +549,12 @@ fn envelope(phase: f32, window: f32) -> f32 {
 pub(crate) struct Shift {
     pitch: Pitch,
     pub(super) channels: [Shifter; MAX_CHANNELS],
+    /// How many frames the input has been under [`sounding`] for, saturating.
+    /// What the lines are kept current by; see [`Shift::holding`].
+    quiet_for: usize,
+    /// Whether the lines have been zeroed for the quiet stretch they are in, so
+    /// that stopping costs one pass over them rather than one a block.
+    hushed: bool,
 }
 
 impl Default for Shift {
@@ -551,6 +562,8 @@ impl Default for Shift {
         Self {
             pitch: Pitch::new(),
             channels: std::array::from_fn(|_| Shifter::new()),
+            quiet_for: 0,
+            hushed: false,
         }
     }
 }
@@ -561,10 +574,44 @@ impl Shift {
     /// the same signal wants neither: see [`Shift::hold`].
     pub(crate) fn clear(&mut self) {
         self.pitch.clear();
+        self.quiet_for = 0;
+        self.hushed = false;
 
         for channel in &mut self.channels {
             channel.clear();
         }
+    }
+
+    /// Keep unselected delay lines fed until their readable history has drained,
+    /// then zero them once and stop writing. Unlike a feedback loop, these lines
+    /// retain only input samples, so the wait is the maximum read delay.
+    ///
+    /// Use the quiet duration at the start of the block: a block can exceed the
+    /// entire delay, and clearing at its end time would erase audio that the
+    /// same block still needs to render if it switches to the shifter.
+    pub(crate) fn holding(&mut self, sounding: bool, frames: usize, rate: f32) -> bool {
+        if sounding {
+            self.quiet_for = 0;
+            self.hushed = false;
+            return true;
+        }
+
+        let was = self.quiet_for;
+        self.quiet_for = was.saturating_add(frames);
+
+        if was <= self.tail(rate) {
+            return true;
+        }
+
+        if !self.hushed {
+            for channel in &mut self.channels {
+                channel.hush();
+            }
+
+            self.hushed = true;
+        }
+
+        false
     }
 
     /// Take one sample of the signal whose pitch is being searched for, which is
@@ -681,6 +728,64 @@ mod tests {
     };
 
     const RATE: f32 = 48_000.0;
+
+    /// Switching to the shifter during its read window must retain the recent
+    /// signal. After a longer idle gap it must agree with a continuously fed
+    /// line, including when one block exceeds the entire read window.
+    #[test]
+    fn a_shifter_keeps_recent_audio_across_short_and_long_idle_gaps() {
+        for rate in [44_100.0, RATE, 96_000.0, MAX_RATE] {
+            let tail = Shift::default().tail(rate);
+
+            for quiet in [0, 64, tail / 2, tail + 512, tail * 2] {
+                for block in [128, tail * 2] {
+                    let mut gated = Shift::default();
+                    let mut reference = Shift::default();
+                    let window = gated.window(rate);
+
+                    for at in 0..tail * 2 {
+                        let input = (at as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5;
+                        gated.hold(0, input);
+                        reference.hold(0, input);
+                    }
+
+                    let mut remaining = quiet;
+                    while remaining > 0 {
+                        let frames = remaining.min(block);
+                        let holding = gated.holding(false, frames, rate);
+                        for _ in 0..frames {
+                            if holding {
+                                gated.hold(0, 0.0);
+                            }
+                            reference.hold(0, 0.0);
+                        }
+                        remaining -= frames;
+                    }
+
+                    let mut difference = 0.0f32;
+                    let mut heard = 0.0f32;
+                    for _ in 0..tail {
+                        let actual = gated.process(0, 0.0, 1.6, window);
+                        let expected = reference.process(0, 0.0, 1.6, window);
+                        difference = difference.max((actual - expected).abs());
+                        heard = heard.max(expected.abs());
+                    }
+
+                    if quiet <= tail / 2 {
+                        assert!(
+                            heard > 0.01,
+                            "the reference must still contain audible history"
+                        );
+                    }
+                    assert!(
+                        difference < 1e-6,
+                        "at {rate} Hz after {quiet} quiet frames in {block}-frame blocks, \
+                         switching to the shifter differs by {difference} from continuous feeding"
+                    );
+                }
+            }
+        }
+    }
 
     /// **The search finds the note, not one of its octaves.** Every whole
     /// multiple of a period correlates about as well as the period, so the

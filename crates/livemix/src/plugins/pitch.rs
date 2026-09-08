@@ -217,9 +217,20 @@ impl Plugin for Pitch {
         // The channel the search reads is the one it is fed, which is the
         // first; a block under the noise floor there can only tell it what the
         // last one already did. See [`sounding`].
-        if searching && audio.get(0).is_some_and(sounding) {
+        let carrying = audio.get(0).is_some_and(sounding);
+
+        if searching && carrying {
             self.shift.search(rate);
         }
+
+        // Also once a block, and asked before `warm` is applied so the count it
+        // keeps advances whatever the benchmark switch is set to: a line whose
+        // signal has been gone longer than the line is read over holds silence,
+        // and there is nothing to keep current in that.
+        // The search reads channel zero, but every channel has a delay line.
+        let holding_signal =
+            carrying || (1..channels).any(|ch| audio.get(ch).is_some_and(sounding));
+        let holding = self.shift.holding(holding_signal, frames, rate) && warm;
 
         let window = self.shift.window(rate);
 
@@ -315,7 +326,7 @@ impl Plugin for Pitch {
                 let wet = if harmonic {
                     self.shift.process(channel, dry, ratio, window)
                 } else {
-                    if warm {
+                    if holding {
                         self.shift.hold(channel, dry);
                     }
 
@@ -525,6 +536,36 @@ mod tests {
             &mut Outs::default(),
             &ctx,
             &mut Levels::default(),
+        );
+    }
+
+    #[test]
+    fn a_right_only_signal_keeps_the_unselected_pitch_shifter_fed() {
+        let mut plugin = configured(&[(param::MODE, param::FREQUENCY as f32)]);
+        let ctx = Ctx {
+            rate: RATE,
+            frames: 128,
+        };
+
+        for at in (0..RATE as usize / 4).step_by(ctx.frames) {
+            let mut left = [0.0; 128];
+            let mut right = std::array::from_fn::<_, 128, _>(|i| {
+                ((at + i) as f32 * core::f32::consts::TAU * 220.0 / RATE).sin() * 0.5
+            });
+            plugin.process(
+                &mut Blocks::new([left.as_mut_slice(), right.as_mut_slice()].into_iter()),
+                &Aux::default(),
+                &mut Outs::default(),
+                &ctx,
+                &mut Levels::default(),
+            );
+        }
+
+        assert!(
+            plugin.shift.channels[1]
+                .buffer
+                .iter()
+                .any(|sample| sample.abs() > 0.1)
         );
     }
 

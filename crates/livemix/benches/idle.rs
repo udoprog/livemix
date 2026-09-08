@@ -364,9 +364,9 @@ fn cold_paths(bencher: divan::Bencher, path: Path) {
 /// history draining. The spread against `warm_paths` is therefore the whole
 /// search on a strip that is playing, which is the term a rig actually pays.
 ///
-/// **Read against `quiet_cold_paths` for whether the flanger's gate is still
-/// working.** The shifter's feed is not gated and is the whole of what should
-/// be left between them on a voice arm.
+/// Compare with `quiet_cold_paths` to detect regressions in the flanger and
+/// shifter idle gates. Both unselected paths stop after their retained signal
+/// has drained, so neither should leave a per-sample cost on an idle voice.
 #[divan::bench(args = [
     Path::PitchHarmonic,
     Path::PitchFrequency,
@@ -387,8 +387,8 @@ fn quiet_paths(bencher: divan::Bencher, path: Path) {
 /// says it still works: before the gate the flanger's loop stood +27.8 us a
 /// cycle above this on `voice-shifting`, about half of what an idle voice
 /// changer cost at all, and after it the two are within a microsecond. What is
-/// left between them on `voice-plain` is the shifter's feed, which is one store
-/// a sample and is not gated.
+/// was left between them on `voice-plain` was the shifter's feed. Its idle gate
+/// now removes that cost too; retain this arm to detect either gate regressing.
 #[divan::bench(args = [
     Path::PitchHarmonic,
     Path::PitchFrequency,
