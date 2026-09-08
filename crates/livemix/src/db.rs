@@ -4055,6 +4055,139 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn joined_takes_undo_redo_and_restart_with_every_original_part() -> Result<()> {
+        async fn restart(
+            db: &Db,
+            client: &SharedClient,
+            track_id: TrackId,
+            expected: &BTreeMap<SnippetId, crate::shared::Snippet>,
+        ) -> Result<Shared> {
+            assert_eq!(
+                &client.shared().tracks().lock()[&track_id].snippets,
+                expected
+            );
+            assert!(db.drain(client));
+            db.flush(client).await?;
+            let config = db.load().await?;
+            let actual = config.tracks[&track_id]
+                .snippets
+                .iter()
+                .map(|(&id, s)| (id, s.to_shared()))
+                .collect::<BTreeMap<_, _>>();
+            assert_eq!(&actual, expected);
+            for snippet in expected.values() {
+                for part in &snippet.parts {
+                    assert!(config.recordings.contains_key(&part.recording_id));
+                }
+            }
+            let shared = Shared::from_config(&config)?;
+            let history = db.load_cache(ConfigField::History).await?.unwrap();
+            shared
+                .shared()
+                .restore_history(musli::storage::from_slice(&history)?);
+            Ok(shared)
+        }
+
+        for signal in [api::Signal::Audio, api::Signal::Midi] {
+            for count in [2, 3] {
+                for reverse in [false, true] {
+                    let db = Db::open(memory_db())?.without_default_desk();
+                    let config = db.load().await?;
+                    let mut shared = Shared::from_config(&config)?;
+                    let client = shared.notify_client();
+                    let state = client.shared();
+                    let track_id = state.add_track(None, Insertion::PostFader).unwrap();
+                    let mut ids = Vec::new();
+                    for index in 0..count {
+                        let (recording, snippet) = state
+                            .begin_recording(track_id, 1000 + index * 3000, 48_000, signal, 1, 0)
+                            .unwrap();
+                        state.name_recording(
+                            recording,
+                            format!(
+                                "take-{index}.{}",
+                                if signal == api::Signal::Audio {
+                                    "wav"
+                                } else {
+                                    "lmid"
+                                }
+                            ),
+                        );
+                        state.finish_recording(recording, snippet, 5000);
+                        state.fade_snippet(snippet, 0, false, 100 + index);
+                        state.fade_snippet(snippet, 0, true, 200 + index);
+                        state.shape_snippet(snippet, 0, api::FadeShape::SCurve, true);
+                        state.set_snippet_mute(snippet, index != 0);
+                        ids.push(snippet);
+                    }
+
+                    // Isolate join history so exhausted undo also detects a
+                    // retained failed placement inverse for a deleted input.
+                    state.restore_history(Default::default());
+                    let original = state.tracks().lock()[&track_id].snippets.clone();
+                    let recordings = original
+                        .values()
+                        .flat_map(|s| s.parts.iter().map(|p| p.recording_id))
+                        .collect::<std::collections::HashSet<_>>();
+                    assert_eq!(recordings.len(), count as usize);
+                    let mut stages = vec![original.clone()];
+                    for &id in &ids[1..] {
+                        let mut next = stages.last().unwrap().clone();
+                        let taken = next.remove(&id).unwrap();
+                        let kept = next.get_mut(&ids[0]).unwrap();
+                        let mut part = taken.parts[0].clone();
+                        part.start = taken.at - kept.at;
+                        part.fade_in = 0;
+                        part.shape = api::FadeShape::Linear;
+                        kept.parts.push(part);
+                        stages.push(next);
+                    }
+                    shared = restart(&db, &client, track_id, &original).await?;
+
+                    let client = shared.notify_client();
+                    let state = client.shared();
+                    if count == 2 {
+                        let (from, onto) = if reverse {
+                            (ids[0], ids[1])
+                        } else {
+                            (ids[1], ids[0])
+                        };
+                        assert_eq!(
+                            state.join_snippets(from, onto, api::FadeShape::Linear),
+                            Some(ids[0])
+                        );
+                    } else {
+                        let mut selection = ids.clone();
+                        if reverse {
+                            selection.reverse();
+                        }
+                        state.join_run(&selection, api::FadeShape::Linear);
+                    }
+                    shared = restart(&db, &client, track_id, stages.last().unwrap()).await?;
+
+                    // Repeat the complete cycle to check the inverses generated
+                    // by undo and redo, including each pair of a multi-input join.
+                    for _ in 0..2 {
+                        for expected in stages[..stages.len() - 1].iter().rev() {
+                            let client = shared.notify_client();
+                            assert!(client.shared().undo().await);
+                            shared = restart(&db, &client, track_id, expected).await?;
+                        }
+                        assert!(!shared.shared().undo().await);
+                        for expected in &stages[1..] {
+                            let client = shared.notify_client();
+                            assert!(client.shared().redo().await);
+                            shared = restart(&db, &client, track_id, expected).await?;
+                        }
+                        assert!(!shared.shared().redo().await);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn unsupported_snippet_parts_are_dropped_as_a_whole_at_load() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("parts.db");

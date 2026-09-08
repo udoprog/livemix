@@ -2139,9 +2139,7 @@ impl<'a> SharedState<'a> {
             return None;
         }
 
-        let steps = vec![self.placed(snippet_id)?, self.placed(onto)?];
-
-        let (kept, dropped, track_id) = {
+        let (kept, dropped, track_id, steps) = {
             let mut tracks = self.inner.tracks.lock();
 
             let track_id = Self::track_of(&tracks, snippet_id)?;
@@ -2177,6 +2175,23 @@ impl<'a> SharedState<'a> {
                 return None;
             }
 
+            // The later take is removed, so its inverse must recreate it.
+            // Capture both inputs under the same lock as the join.
+            let steps = vec![
+                Undo::PlaceSnippet {
+                    track_id,
+                    snippet_id: first,
+                    at: kept.at,
+                    ord: kept.ord,
+                    parts: kept.parts.clone(),
+                    muted: kept.muted,
+                },
+                Undo::RestoreSnippet {
+                    track_id,
+                    snippet: Box::new(taken.clone()),
+                },
+            ];
+
             for (at, mut part) in taken.parts.into_iter().enumerate() {
                 part.start = part.start.saturating_add(start);
                 part.fade_in = 0;
@@ -2189,7 +2204,7 @@ impl<'a> SharedState<'a> {
             }
 
             kept.parts.sort_by_key(|part| part.start);
-            (first, second, track_id)
+            (first, second, track_id, steps)
         };
 
         self.remember(Undo::Batch(steps));
