@@ -676,5 +676,6 @@ impl Tracks {
 
         self.span = next;
         self.focus_view(playhead, held);
+        self.store_view();
     }
 }

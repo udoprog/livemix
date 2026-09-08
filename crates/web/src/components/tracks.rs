@@ -35,6 +35,7 @@ mod lane;
 mod notes;
 mod takes;
 mod transport;
+mod view;
 mod waveform;
 
 use self::editor::Editing;
@@ -1120,6 +1121,10 @@ impl Component for Tracks {
 
         let ruler = NodeRef::default();
 
+        // Where this browser last left the view, before anything is drawn:
+        // restoring after the first paint would be a visible jump.
+        let view = view::load();
+
         Self {
             global,
             errors,
@@ -1134,8 +1139,8 @@ impl Component for Tracks {
             _ports,
             _buses,
             _connection,
-            span: DEFAULT_SPAN,
-            start: 0.0,
+            span: view.span,
+            start: view.start,
             tool: Tool::default(),
             roll_tool: RollTool::default(),
             quantize_starts: true,
@@ -1350,6 +1355,7 @@ impl Component for Tracks {
 
                 self.span = next;
                 self.focus_view(focus, held);
+                self.store_view();
                 true
             }
             Msg::ZoomMenu(at) => {
@@ -1379,6 +1385,7 @@ impl Component for Tracks {
 
                 self.span = (end * FIT_MARGIN).clamp(MIN_SPAN, MAX_SPAN);
                 self.start = 0.0;
+                self.store_view();
                 true
             }
             Msg::SetZoomFocus(focus) => {
@@ -2155,6 +2162,7 @@ impl Component for Tracks {
                 }
 
                 self.start = start;
+                self.store_view();
                 true
             }
             Msg::Moved {
@@ -2331,6 +2339,7 @@ impl Component for Tracks {
                         }
 
                         self.start = start;
+                        self.store_view();
                         true
                     }
                     Some(Gesture::Paint { lane, from, .. }) => {
@@ -3017,6 +3026,11 @@ impl Tracks {
             self.global
                 .set_config(api::TracksConfig::KEY, payload, api::TracksConfig::SCOPE);
         }
+    }
+
+    /// Remember where the view is looking, so a reload lands back on it.
+    fn store_view(&self) {
+        view::store(self.span, self.start);
     }
 
     fn picker(&self, ctx: &Context<Self>) -> Html {
