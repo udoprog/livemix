@@ -954,8 +954,7 @@ pub(crate) enum Msg {
         snippet: SnippetId,
         event: PointerEvent,
     },
-    DrawNote(MouseEvent),
-    PaintNote(MouseEvent),
+    OpenTakeAt(MouseEvent),
     PressPaintNote(MouseEvent),
     KeyDown(u8),
     KeyUp,
@@ -2455,8 +2454,7 @@ impl Component for Tracks {
                 self.note_band = self.press_band(snippet, &event);
                 true
             }
-            Msg::DrawNote(event) => self.draw_note(ctx, &event),
-            Msg::PaintNote(event) => self.paint_note(ctx, &event),
+            Msg::OpenTakeAt(event) => self.open_take_at(ctx, &event),
             Msg::PressPaintNote(event) => self.press_paint_note(ctx, &event),
             Msg::KeyDown(pitch) => self.key_down(pitch),
             Msg::KeyUp => self.key_up(),
@@ -2792,7 +2790,7 @@ impl Component for Tracks {
                     {onpointerup}
                     onpointercancel={link.callback(|_: PointerEvent| Msg::PointerCancelled)}
                     onpointerleave={link.callback(|_: PointerEvent| Msg::LeftTimeline)}
-                    ondblclick={link.callback(Msg::DrawNote)}
+                    ondblclick={link.callback(Msg::OpenTakeAt)}
                     {onkeydown}
                 >
                     {self.ruler(ctx, &self.ruler, "tracks-ruler", self.wheel.clone())}
@@ -2908,12 +2906,8 @@ impl Tracks {
         true
     }
 
-    /// **Ask the desk for the take that was painted out.**
-    ///
-    /// A press that never moved is a take one step of the grid long, the way a
-    /// double-click on empty roll draws a note one step long: a gesture that
-    /// answered with nothing at all would read as a tool that does not work,
-    /// and the edge is there to be pulled afterwards.
+    /// Create the take at the drawn endpoints. The server rejects zero-length
+    /// takes, so only a draw whose endpoints coincide needs a one-frame floor.
     fn paint(&mut self, ctx: &Context<Self>, lane: usize, from: u64, to: u64) -> bool {
         let Some(track_id) = self
             .global
@@ -2926,10 +2920,8 @@ impl Tracks {
             return true;
         };
 
-        let step = (self.global.tracks_config().grid() * self.rate()).round() as u64;
-
         let at = from.min(to);
-        let len = from.abs_diff(to).max(step.max(1));
+        let len = from.abs_diff(to).max(1);
 
         self.global.draw_take(
             track_id,

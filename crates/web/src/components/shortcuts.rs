@@ -344,8 +344,14 @@ pub(crate) const BINDINGS: &[Binding] = &[
     Binding {
         id: "draw-note",
         area: Area::Notes,
-        chords: &[Chord::new(BARE, Act::DoublePress)],
+        chords: &[Chord::on(BARE, Act::Press, On::Editor)],
         description: "shortcuts-draw-note",
+    },
+    Binding {
+        id: "open-take",
+        area: Area::Timeline,
+        chords: &[Chord::on(BARE, Act::DoublePress, On::Take)],
+        description: "shortcuts-open-take",
     },
     Binding {
         id: "move-note",
@@ -386,16 +392,16 @@ pub(crate) const BINDINGS: &[Binding] = &[
     Binding {
         id: "zoom-pitch",
         area: Area::Notes,
-        chords: &[Chord::new(ALT, Act::Wheel)],
+        chords: &[
+            Chord::new(ALT, Act::Wheel),
+            Chord::on(BARE, Act::Wheel, On::Editor),
+        ],
         description: "shortcuts-zoom-pitch",
     },
     Binding {
         id: "pan-pitch",
         area: Area::Notes,
-        chords: &[
-            Chord::new(ALT_SHIFT, Act::Wheel),
-            Chord::on(CTRL, Act::Wheel, On::Editor),
-        ],
+        chords: &[Chord::new(ALT_SHIFT, Act::Wheel)],
         description: "shortcuts-pan-pitch",
     },
     Binding {

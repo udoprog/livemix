@@ -535,7 +535,7 @@ tracks-take-edit-notes-label = Edit notes
 tracks-editor-open-label = Edit notes
 tracks-editor-close = Close the note editor
 tracks-editor-seam = Drag to resize the note editor; double-click for equal heights
-tracks-editor-empty = Double-click to draw a note, or scroll to an existing take.
+tracks-editor-empty = Double-click to draw a note, or adjust the timeline to show an existing take.
 
 # The head beside the roll. It says what the pane is showing: one take's
 # recording, place and contents when the pane was opened on a take, and the
@@ -567,7 +567,7 @@ tracks-editor-quantize-no-grid = Choose a grid spacing in the transport bar firs
 # down here. The hints are where that is said in words.
 tracks-roll-tool = Note editing tool
 tracks-roll-tool-drag = Drag
-tracks-roll-tool-drag-hint = Select, move and resize notes. Drag empty space to select; double-click to add a note.
+tracks-roll-tool-drag-hint = Select, move and resize notes. Drag empty space to select; double-click a take to open it.
 tracks-roll-tool-paint = Paint
 tracks-roll-tool-paint-hint = Click to paint a note. Drag to set how long it is before you let go.
 tracks-roll-key = Hold to record a note at the playhead. The playhead must be inside a visible take.
@@ -2328,7 +2328,8 @@ shortcuts-copy = Copy the selection
 shortcuts-paste = Paste at the playhead
 shortcuts-restack = Move a take to the track above or below
 shortcuts-let-go = Clear the selection
-shortcuts-draw-note = Add a MIDI note
+shortcuts-draw-note = Add a MIDI note with the Paint tool
+shortcuts-open-take = Open a MIDI take in the note editor
 shortcuts-move-note = Move a note in time and pitch
 shortcuts-trim-note = Resize a note
 shortcuts-add-note = Add a note to the selection

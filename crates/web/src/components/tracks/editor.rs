@@ -197,7 +197,7 @@ impl Tracks {
         });
 
         let ondblclick = link.batch_callback(move |e: MouseEvent| {
-            matches!(tool, RollTool::Drag).then(|| Msg::PaintNote(e))
+            matches!(tool, RollTool::Drag).then(|| Msg::OpenTakeAt(e))
         });
 
         html! {
@@ -213,7 +213,7 @@ impl Tracks {
                     <section
                         class="tracks-editor-body"
                         tabindex="0"
-                        onwheel={notes::editor_wheel(link, &self.editor_ruler, track.id)}
+                        onwheel={notes::editor_wheel(link, track.id)}
                         onkeydown={self.surface_keys(ctx)}
                         {ondblclick}
                         {onpointerdown}
@@ -444,14 +444,28 @@ impl Tracks {
         html! {
             <column class="tracks-editor-take gap-sm" data-test="note-editor-take">
                 if let Some(recording) = recording {
-                    <data
-                        class="tracks-editor-file"
-                        data-test="note-editor-file"
-                        value={recording.file.clone()}
-                        title={self.take_path(recording)}
-                    >
-                        {recording.file.clone()}
-                    </data>
+                    <row class="center gap-sm">
+                        <data
+                            class="tracks-editor-file fill"
+                            data-test="note-editor-file"
+                            value={recording.file.clone()}
+                            title={self.take_path(recording)}
+                        >
+                            {recording.file.clone()}
+                        </data>
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="note-editor-copy-path"
+                            title={self.l10n.text("tracks-take-copy-path")}
+                            onclick={{
+                                let path = self.take_path(recording);
+                                Callback::from(move |_: MouseEvent| crate::ui::copy(&path))
+                            }}
+                        >
+                            <icon name="clipboard-document" />
+                        </button>
+                    </row>
                 }
                 <div class="segmented-column format" data-test="note-editor-take-info">
                     {field(

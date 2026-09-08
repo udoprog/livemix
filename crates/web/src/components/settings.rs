@@ -2307,6 +2307,11 @@ impl Settings {
 
         let rows = takes.iter().map(|take| {
             let file = take.file.clone();
+            let path = format!(
+                "{}/removed/{}",
+                self.retired_directory.trim_end_matches('/'),
+                file
+            );
             let armed = self.confirm_retired == Some(RetiredTarget::One(file.clone()));
 
             let confirm = armed.then(|| {
@@ -2345,7 +2350,7 @@ impl Settings {
 
             html! {
                 <div class="entity-row" data-test="retired-row">
-                    <span class="entity-name" title={take.file.clone()}>
+                    <span class="entity-name" data-test="retired-file" title={path.clone()}>
                         {take.file.clone()}
                     </span>
 
@@ -2364,6 +2369,15 @@ impl Settings {
                     <span class="entity-cell" data-test="retired-size">{size(take.bytes)}</span>
 
                     <span class="actions entity-actions">
+                        <button
+                            type="button"
+                            class="entity-action"
+                            data-test="retired-copy-path"
+                            title={self.l10n.text("tracks-take-copy-path")}
+                            onclick={Callback::from(move |_: MouseEvent| crate::ui::copy(&path))}
+                        >
+                            <icon name="clipboard-document" />
+                        </button>
                         <button
                             type="button"
                             class="entity-action"

@@ -47,8 +47,9 @@ A take whose format differs from its destination is marked:
 | Forward / Back | Change which overlapping take plays. |
 | Mute take | Silence that take and play the take beneath it. |
 
-A paint click without a drag creates one grid step. Resize it by dragging its
-edges.
+A painted take keeps the drawn extent, including lengths shorter than one grid
+step. A click without a drag creates a one-frame take. Resize it by dragging
+its edges.
 
 A MIDI take can be longer than the notes it holds: dragging either edge out
 leaves empty space, which is where more notes go. An audio take cannot, because
@@ -73,15 +74,17 @@ Scroll over a lane to zoom in time. The zoom menu offers preset spans and
 
 MIDI takes display notes in a piano roll. Use **Edit notes** on a track to open
 all its MIDI takes in the lower editor, or on a take to edit that take alone.
+Double-click a MIDI take with the Drag tool to open that take in the editor.
 See [MIDI](midi) for routing notes to instruments.
 
 Drag the divider to resize the editor. It shares the tracks' time axis and
 carries a ruler of its own above the notes. Click or drag that ruler to move
 the playhead, the same as the ruler above the track list.
 
-Scroll over the editor to zoom in time, and scroll sideways to move along it.
-Hold Ctrl and scroll to move up and down through the pitches. Each gesture
-works the editor alone and leaves the rest of the window where it is.
+Scroll over the editor to zoom the pitch range. Zooming out reveals more
+pitches. Modifiers do not change this gesture, and horizontal scrolling over
+the editor does not move the timeline. Use the track list to adjust the time
+view.
 
 ### Select, draw and resize
 
@@ -91,17 +94,18 @@ In the lower editor, select **Drag**:
 - Drag a note to change its time and pitch.
 - Drag either edge to change its start or end.
 - Drag empty space to select a group.
-- Double-click empty space to add a note.
 - A note drawn over the end of its take is cut to fit, and the transport bar
   says so until the next note that fits. Drag the take's end out first to
   make room.
 - Press Delete or Backspace to remove selected notes.
 
-Select **Paint** to add notes with a single click. With a grid, dragging adds
-one note per step. Without a grid, only the initial note is painted.
+Select **Paint** to add a note with a single click, or drag to set its length.
+One gesture creates one note. Double-click empty editor space outside any take
+to create a take with its first note.
 
 The compact roll on a track supports the same edits, but plain dragging moves
-the take. Hold Alt to edit its notes; double-click to draw one.
+the take. Hold Alt to edit its notes; double-click to open the take in the
+lower editor.
 
 ### Velocity and pitch range
 
@@ -110,10 +114,10 @@ adjust selected notes together, or hold Alt and drag a note for finer changes.
 **Louder** and **Softer** adjust velocity in steps. Double-click a stem to reset
 its note to the default drawing velocity.
 
-Use the editor's pitch buttons to zoom or scroll vertically. Ctrl-scroll and
-Alt-Shift-scroll both move the pitch range, and Alt-scroll zooms it around the
-note under the pointer. **Fit notes** restores a view of the track's note
-range.
+Use the editor's pitch buttons to zoom or scroll vertically. Scrolling over
+the editor zooms around the pitch under the pointer. In the compact lane roll,
+Alt-scroll zooms pitch and Alt-Shift-scroll moves the pitch range. **Fit notes**
+restores a view of the track's note range.
 
 ### Quantize and enter notes
 

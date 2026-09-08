@@ -1272,6 +1272,17 @@ pub async fn a_set_aside_take_is_listed_with_the_way_to_remove_it(
     driver.wait_count(RETIRED_REMOVE_ALL, 1).await?;
     driver.wait_count(RETIRED_EMPTY, 0).await?;
 
+    let name = driver.find_one_by("[data-test='retired-file']").await?;
+    let path = name.attr("title").await?;
+    ensure!(path.starts_with('/') && path.ends_with(&format!("/removed/{}", name.text().await?)));
+    driver.capture_clipboard().await?;
+    driver
+        .find_one_by("[data-test='retired-copy-path']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_copied(&path).await?;
+
     driver.snapshot("retired-page").await?;
 
     Ok(())

@@ -988,6 +988,29 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Capture clipboard writes in this page without accessing the system clipboard.
+    pub async fn capture_clipboard(&self) -> Result<()> {
+        self.inner
+            .execute(
+                "const inject = document.createElement('script'); \
+                 inject.textContent = `navigator.clipboard.writeText = async text => { \
+                     document.body.setAttribute('data-copied', text); \
+                 };`; \
+                 document.documentElement.appendChild(inject); inject.remove();",
+                Vec::new(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Wait for the copy affordance to pass the complete text to the clipboard API.
+    pub async fn wait_copied(&self, text: &str) -> Result<()> {
+        self.wait_until("the full text to be copied", async || {
+            Ok(self.find_one_by("body").await?.attr("data-copied").await? == text)
+        })
+        .await
+    }
+
     /// Start watching for anything the page throws.
     pub async fn watch_for_errors(&self) -> Result<()> {
         tracing::trace!("Listening for uncaught errors in the page");

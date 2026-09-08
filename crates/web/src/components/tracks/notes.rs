@@ -1062,11 +1062,37 @@ impl Tracks {
         Some((snippet.at.saturating_add(held.start), held.offset, held.len))
     }
 
-    /// **A double-click on empty roll draws a note**, wherever the roll is
-    /// drawn. On the lanes it is the list's hand that says so, because the
-    /// razor and the take brush want the same press for something else.
-    pub(crate) fn draw_note(&mut self, ctx: &Context<Self>, event: &MouseEvent) -> bool {
-        matches!(self.tool, Tool::Hand) && self.paint_note(ctx, event)
+    /// Open a MIDI take without changing its notes. Velocity stems retain
+    /// their reset gesture; empty editor space can create its first note.
+    pub(crate) fn open_take_at(&mut self, ctx: &Context<Self>, event: &MouseEvent) -> bool {
+        let Some(under) = element_at(event) else {
+            return false;
+        };
+        let in_editor = under.closest(".tracks-editor").ok().flatten().is_some();
+        if !in_editor && !matches!(self.tool, Tool::Hand) {
+            return false;
+        }
+        if let Some(stem) = under.closest(".piano-stem").ok().flatten() {
+            return self.reset_velocity(ctx, &stem);
+        }
+        let Some(snippet) = snippet_of(&under) else {
+            return in_editor && self.paint_note(ctx, event);
+        };
+        if !self.global.tracks().borrow().values().any(|track| {
+            track
+                .snippets
+                .get(&snippet)
+                .is_some_and(|take| self.is_midi(take))
+        }) {
+            return false;
+        }
+        if self
+            .editing
+            .is_some_and(|editing| editing.take == Some(snippet))
+        {
+            return false;
+        }
+        self.edit_take_notes(snippet)
     }
 
     /// **Draw a note onto a take.**
@@ -1386,45 +1412,12 @@ pub(crate) fn pitch_wheel(link: &html::Scope<Tracks>, track_id: TrackId) -> Call
     })
 }
 
-/// **The wheel over the note editor**, where the roll has both of the window's
-/// axes under it and so has to answer for both.
-///
-/// A bare turn zooms time and a sideways one pans it, which is what the same
-/// turn already does over the list. The pane draws the list's own time axis and
-/// now its own ruler over it, so a wheel that meant anything else here would
-/// leave the readings above the notes disagreeing with the notes. What the pane
-/// adds is `ctrl`, which walks the pitch range up and down - pitch is the axis
-/// the list has no room to offer - and `alt` stays the keyboard's own zoom, the
-/// same gesture as over a lane's roll.
-///
-/// Every turn it answers is taken from the browser. The pane is a scrolling box
-/// standing in a scrolling window, and a notch left to fall through would zoom
-/// the roll and scroll the box under it in one gesture.
-pub(crate) fn editor_wheel(
-    link: &html::Scope<Tracks>,
-    ruler: &NodeRef,
-    track_id: TrackId,
-) -> Callback<WheelEvent> {
-    let ruler = ruler.clone();
-
+/// Zoom pitch regardless of modifiers. Consume horizontal wheel input too,
+/// so neither the time axis nor the surrounding scroll container moves.
+pub(crate) fn editor_wheel(link: &html::Scope<Tracks>, track_id: TrackId) -> Callback<WheelEvent> {
     link.batch_callback(move |e: WheelEvent| {
-        let across = e.delta_x();
-
-        if across != 0.0 {
-            e.prevent_default();
-            e.stop_propagation();
-
-            let width = ruler
-                .cast::<web_sys::Element>()
-                .map(|ruler| ruler.get_bounding_client_rect().width())
-                .unwrap_or_default();
-
-            if width <= 0.0 {
-                return None;
-            }
-
-            return Some(Msg::PanAcross(across / width));
-        }
+        e.prevent_default();
+        e.stop_propagation();
 
         let delta = e.delta_y();
 
@@ -1432,30 +1425,13 @@ pub(crate) fn editor_wheel(
             return None;
         }
 
-        e.prevent_default();
-        e.stop_propagation();
-
         let steps = if delta > 0.0 { 1 } else { -1 };
-
-        if e.ctrl_key() {
-            return Some(Msg::PitchWheel {
-                track_id,
-                steps,
-                held: 0.5,
-                pan: true,
-            });
-        }
-
-        if e.alt_key() {
-            return Some(Msg::PitchWheel {
-                track_id,
-                steps,
-                held: held_in(&e).unwrap_or(0.5),
-                pan: e.shift_key(),
-            });
-        }
-
-        Some(Msg::Zoom(steps, fraction_of(&ruler, &e).unwrap_or(0.5)))
+        Some(Msg::PitchWheel {
+            track_id,
+            steps,
+            held: held_in(&e).unwrap_or(0.5),
+            pan: false,
+        })
     })
 }
 

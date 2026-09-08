@@ -592,6 +592,10 @@ pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
 
     let copy = driver.find_one_by(TAKE_COPY_PATH).await?;
 
+    driver.capture_clipboard().await?;
+    copy.click().await?;
+    driver.wait_copied(&recording.attr("title").await?).await?;
+
     ensure!(
         copy.attr("title").await?.contains("Copy"),
         "the copy button does not say what it does"
@@ -1337,10 +1341,89 @@ pub async fn the_picker_names_the_tool_in_hand(
 /// The stretch the paint tool is drawing out, before it is let go.
 const PAINT_MARK: &str = "[data-test='paint-mark']";
 
-/// **The paint tool drags out a take that was never recorded, and the roll
-/// then fills it in.** This is the whole point of it: the take has to reach the
-/// desk as a MIDI take with a file behind it, or the double-click that draws
-/// the first note has nothing to write into.
+/// Each drawn region is removed and restored by its own history step.
+#[tracing::instrument(skip_all)]
+pub async fn each_drawn_region_has_its_own_undo_step(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    take_up(driver, "paint").await?;
+    let lane = driver.find_one_by(".tracks-timeline").await?;
+    lane.drag_by(80, 0).await?;
+    driver.drop_held().await?;
+    driver.wait_count(TAKE, 1).await?;
+    let first = driver.find_one_by(TAKE).await?.attr("data-snippet").await?;
+
+    lane.drag_by(-80, 0).await?;
+    driver.drop_held().await?;
+    driver.wait_count(TAKE, 2).await?;
+    let both = driver.find_all_attrs(TAKE, "data-snippet").await?;
+
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 1).await?;
+    ensure!(driver.find_one_by(TAKE).await?.attr("data-snippet").await? == first);
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 0).await?;
+
+    driver.find_one_by(REDO).await?.click().await?;
+    driver.wait_count(TAKE, 1).await?;
+    ensure!(driver.find_one_by(TAKE).await?.attr("data-snippet").await? == first);
+    driver.find_one_by(REDO).await?.click().await?;
+    driver.wait_count(TAKE, 2).await?;
+    ensure!(driver.find_all_attrs(TAKE, "data-snippet").await? == both);
+    Ok(())
+}
+
+/// A sub-grid drag keeps both drawn endpoints, including after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn a_drawn_region_keeps_its_extent_below_one_grid_step(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    if driver.find_one_by(SNAP).await?.pressed().await? {
+        snapping(driver, false).await?;
+    }
+    take_up(driver, "paint").await?;
+    for distance in [5, -5] {
+        driver
+            .find_one_by(".tracks-timeline")
+            .await?
+            .drag_by(distance, 0)
+            .await?;
+        driver.wait_count(PAINT_MARK, 1).await?;
+        let mark = driver.find_one_by(PAINT_MARK).await?.rect().await?;
+        driver.drop_held().await?;
+        driver.wait_count(TAKE, 1).await?;
+        let take = driver.find_one_by(TAKE).await?;
+        let drawn = take.rect().await?;
+        ensure!((drawn.x - mark.x).abs() < 1.0);
+        ensure!(
+            (drawn.width - mark.width).abs() < 1.0,
+            "a {distance}px draw became {}px instead of {}px",
+            drawn.width,
+            mark.width
+        );
+        let len = take.attr("data-len").await?;
+        driver.reload().await?;
+        driver.wait_count(TAKE, 1).await?;
+        ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == len);
+        driver.find_one_by(UNDO).await?.click().await?;
+        driver.wait_count(TAKE, 0).await?;
+        take_up(driver, "paint").await?;
+    }
+    driver
+        .find_one_by(".tracks-timeline")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(TAKE, 1).await?;
+    ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == "1");
+    Ok(())
+}
+
+/// The take brush creates a MIDI recording that the roll's Paint tool can edit.
 #[tracing::instrument(skip_all)]
 pub async fn the_paint_tool_drags_out_a_take_to_play_notes_into(
     driver: &mut TestDriver,
@@ -1377,10 +1460,7 @@ pub async fn the_paint_tool_drags_out_a_take_to_play_notes_into(
 
     take_up(driver, "hand").await?;
 
-    let roll = driver.find_one_by(ROLL).await?;
-    let over = roll.rect().await?;
-
-    roll.double_click_by(0, -(over.height * 0.2) as i64).await?;
+    paint_editor_note(driver, 0.0, -0.2).await?;
 
     driver.wait_count(NOTE, 1).await?;
     driver.snapshot("tracks-painted-take").await?;
@@ -4354,11 +4434,7 @@ pub async fn note_edits_land_on_the_grid_when_snapping_is_on(
         "a snapped resize left the note ending off the grid: {ends:?} against {grid}"
     );
 
-    let roll = driver.find_one_by(ROLL).await?;
-    let over = roll.rect().await?;
-
-    roll.double_click_by(-(over.width / 4.0) as i64, -(over.height * 0.3) as i64)
-        .await?;
+    paint_editor_note(driver, -0.25, -0.3).await?;
 
     driver.wait_count(NOTE, SEEDED_NOTES + 1).await?;
 
@@ -4453,11 +4529,7 @@ pub async fn a_note_drawn_over_the_end_of_a_take_is_cut_and_said_so(
     // A quarter of a second inside the take's right edge: clear of the grip
     // that resizes it, and nowhere near the room a note one whole grid step
     // long would need.
-    roll.double_click_by(
-        (over.width / 2.0 - across * 0.25) as i64,
-        -(over.height * 0.3) as i64,
-    )
-    .await?;
+    paint_editor_note(driver, 0.5 - across * 0.25 / over.width, -0.3).await?;
 
     driver.wait_count(NOTE, SEEDED_NOTES + 1).await?;
     driver.wait_count(SHORTENED, 1).await?;
@@ -4471,8 +4543,7 @@ pub async fn a_note_drawn_over_the_end_of_a_take_is_cut_and_said_so(
     driver.snapshot("tracks-note-shortened").await?;
 
     // And a note with room takes the line away again, with nothing pressed.
-    roll.double_click_by(-(over.width / 4.0) as i64, -(over.height * 0.4) as i64)
-        .await?;
+    paint_editor_note(driver, -0.25, -0.4).await?;
 
     driver.wait_count(NOTE, SEEDED_NOTES + 2).await?;
     driver.wait_count(SHORTENED, 0).await?;
@@ -4480,12 +4551,9 @@ pub async fn a_note_drawn_over_the_end_of_a_take_is_cut_and_said_so(
     Ok(())
 }
 
-/// **A double-click on empty roll draws a note there**, which is the one
-/// gesture creation had no press for. It is aimed above every note the take
-/// carries, so a note arriving at a pitch none of them has is one the gesture
-/// made rather than one that was already there.
+/// The roll's Paint tool adds a note at the chosen pitch, with its own undo step.
 #[tracing::instrument(skip_all)]
-pub async fn a_double_click_on_empty_roll_draws_a_note(
+pub async fn the_roll_paint_tool_adds_a_note_at_the_chosen_pitch(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
@@ -4494,11 +4562,7 @@ pub async fn a_double_click_on_empty_roll_draws_a_note(
     let was = pitches(driver).await?;
     let highest = was.last().copied().context("the roll drew no notes")?;
 
-    let roll = driver.find_one_by(ROLL).await?;
-    let over = roll.rect().await?;
-
-    roll.double_click_by(-(over.width / 4.0) as i64, -(over.height * 0.3) as i64)
-        .await?;
+    paint_editor_note(driver, -0.25, -0.3).await?;
 
     driver.wait_count(NOTE, SEEDED_NOTES + 1).await?;
 
@@ -4691,6 +4755,7 @@ const EDITOR_CLOSE: &str = "[data-test='note-editor-close']";
 /// and readouts inside it.
 const EDITOR_TAKE_HEAD: &str = "[data-test='note-editor-take']";
 const EDITOR_TAKE_FILE: &str = "[data-test='note-editor-file']";
+const EDITOR_COPY_PATH: &str = "[data-test='note-editor-copy-path']";
 const EDITOR_TAKE_READOUT: &str = "[data-test='note-editor-take-info'] .form-value";
 /// The track's own mute, as the pane's head carries it. The lane head above
 /// carries one too, so this is deliberately scoped to the pane.
@@ -4750,6 +4815,81 @@ async fn roll_tool(driver: &TestDriver, tool: &str) -> Result<()> {
             0,
         )
         .await
+}
+
+/// Paint in the enlarged editor, then return to measuring the lane alone.
+async fn paint_editor_note(driver: &TestDriver, x: f64, y: f64) -> Result<()> {
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR_ROLL, 1).await?;
+    roll_tool(driver, "paint").await?;
+    let count = driver.find_all(By::Css(EDITOR_NOTE)).await?.len();
+    let roll = driver.find_one_by(EDITOR_ROLL).await?;
+    let rect = roll.rect().await?;
+    roll.click_by((rect.width * x) as i64, (rect.height * y) as i64)
+        .await?;
+    driver.wait_count(EDITOR_NOTE, count + 1).await?;
+    driver.find_one_by(EDITOR_CLOSE).await?.click().await?;
+    driver.wait_count(EDITOR, 0).await
+}
+
+/// A take double-click selects that take in the editor without editing its notes.
+#[tracing::instrument(skip_all)]
+pub async fn a_double_click_opens_the_midi_take_without_adding_a_note(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+    let second = session.write_midi("second.lmid", SEEDED_NOTES as u8)?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&second.display().to_string())
+        .await?;
+    driver.wait_count(TAKE, 2).await?;
+    driver.wait_count(NOTE, SEEDED_NOTES * 2).await?;
+    let snippets = driver.find_all_attrs(TAKE, "data-snippet").await?;
+    for snippet in snippets {
+        let take = driver
+            .find_one_by(&format!("{TAKE}[data-snippet='{snippet}'] .piano-roll"))
+            .await?;
+        let rect = take.rect().await?;
+        take.double_click_by(0, -(rect.height * 0.3) as i64).await?;
+        driver.wait_count(EDITOR_TAKE, 1).await?;
+        ensure!(
+            driver
+                .find_one_by(EDITOR_TAKE)
+                .await?
+                .attr("data-snippet")
+                .await?
+                == snippet
+        );
+        driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+        driver.wait_count(NOTE, SEEDED_NOTES * 3).await?;
+
+        let file = driver.find_one_by(EDITOR_TAKE_FILE).await?;
+        let path = file.attr("title").await?;
+        ensure!(path.ends_with(&file.text().await?) && path.starts_with('/'));
+        driver.capture_clipboard().await?;
+        driver.find_one_by(EDITOR_COPY_PATH).await?.click().await?;
+        driver.wait_copied(&path).await?;
+
+        let roll = driver.find_one_by(EDITOR_ROLL).await?;
+        let rect = roll.rect().await?;
+        roll.double_click_by(0, -(rect.height * 0.3) as i64).await?;
+        driver.wait_count(EDITOR_TAKE, 1).await?;
+        driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+        ensure!(
+            driver
+                .find_one_by(EDITOR_TAKE)
+                .await?
+                .attr("data-snippet")
+                .await?
+                == snippet
+        );
+    }
+    Ok(())
 }
 
 /// The lane menu's own route to the pane, which is what makes the double-click
@@ -5314,19 +5454,9 @@ pub async fn the_panes_ruler_is_the_lists_ruler_drawn_again(
     Ok(())
 }
 
-/// **Each turn of the wheel over the pane works one thing and nothing else.**
-///
-/// The roll has both of the window's axes under it, so a turn that meant two of
-/// them would be a gesture nobody could aim: zooming while the pitches walked,
-/// or panning while the box the roll sits in scrolled out from under the
-/// pointer. So each turn is asserted to move what it is for *and* to leave the
-/// other two where they were.
-///
-/// The turn is also asserted to have been taken from the browser. The pane is a
-/// scrolling box, and a notch it answered but did not claim would zoom the roll
-/// and scroll the box under it in one gesture.
+/// Wheel input over the editor only zooms pitch, including with modifiers.
 #[tracing::instrument(skip_all)]
-pub async fn the_wheel_over_the_pane_works_one_axis_at_a_time(
+pub async fn the_wheel_over_the_pane_only_zooms_pitch(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
@@ -5345,93 +5475,44 @@ pub async fn the_wheel_over_the_pane_works_one_axis_at_a_time(
         Ok((note.x, note.width, note.y))
     }
 
-    /// The lowest pitch the pane shades, which is where its keyboard begins.
-    async fn lowest(driver: &TestDriver) -> Result<u8> {
-        pitch_bands(driver, EDITOR_BLACK_ROW)
-            .await?
-            .first()
-            .map(|&(note, ..)| note)
-            .context("the pane shades no row to read the keyboard off")
-    }
-
     open_editor(driver, session).await?;
 
     let roll = driver.find_one_by(EDITOR_ROLL).await?;
     let body = driver.find_one_by(".tracks-editor-body").await?;
 
-    // Ctrl and the wheel walks the pitches.
     let (x, width, _) = note_at(driver).await?;
-    let pitch = lowest(driver).await?;
-
-    for _ in 0..3 {
+    let clock = driver.find_all_texts(CLOCK).await?;
+    for modifier in 0..4 {
+        let count = driver.find_all(By::Css(EDITOR_KEYS)).await?.len();
+        match modifier {
+            0 | 1 => ensure!(driver.wheel_over(&roll, 0.0, 120.0, modifier == 1).await?),
+            _ => driver.wheel_alt(&roll, 120.0, modifier == 3).await?,
+        }
+        driver
+            .wait_until("zooming out to reveal more pitches", async || {
+                Ok(driver.find_all(By::Css(EDITOR_KEYS)).await?.len() > count)
+            })
+            .await?;
+        let (now, held, _) = note_at(driver).await?;
         ensure!(
-            driver.wheel_over(&roll, 0.0, 120.0, true).await?,
-            "the pane let a held turn of the wheel fall through to the page"
+            (now - x).abs() <= 1.0 && (held - width).abs() <= 1.0,
+            "pitch zoom changed the time axis"
         );
     }
-
+    let count = driver.find_all(By::Css(EDITOR_KEYS)).await?.len();
+    ensure!(driver.wheel_over(&roll, 40.0, 0.0, false).await?);
+    ensure!(driver.find_all(By::Css(EDITOR_KEYS)).await?.len() == count);
+    let (now, held, _) = note_at(driver).await?;
+    ensure!((now - x).abs() <= 1.0 && (held - width).abs() <= 1.0);
+    ensure!(driver.wheel_over(&roll, 40.0, -120.0, false).await?);
     driver
-        .wait_until("the pitches to have walked under the notes", async || {
-            Ok(lowest(driver).await? != pitch)
+        .wait_until("zooming in to show fewer pitches", async || {
+            Ok(driver.find_all(By::Css(EDITOR_KEYS)).await?.len() < count)
         })
         .await?;
-
-    let (moved, still, _) = note_at(driver).await?;
-
     ensure!(
-        (moved - x).abs() <= 1.0 && (still - width).abs() <= 1.0,
-        "walking the pitches moved the note along time as well: \
-         {moved} by {still} against {x} by {width}"
-    );
-
-    // A sideways turn moves along time.
-    let (x, width, y) = note_at(driver).await?;
-    let pitch = lowest(driver).await?;
-
-    ensure!(
-        driver.wheel_over(&roll, 40.0, 0.0, false).await?,
-        "the pane let a sideways turn of the wheel fall through to the page"
-    );
-
-    driver
-        .wait_until("the notes to have moved with the view", async || {
-            Ok(note_at(driver).await?.0 < x - 1.0)
-        })
-        .await?;
-
-    let (panned, still, level) = note_at(driver).await?;
-
-    ensure!(
-        (x - panned - 40.0).abs() <= 2.0,
-        "the wheel was turned 40px across and the note moved {}px",
-        x - panned
-    );
-
-    ensure!(
-        (still - width).abs() <= 1.0 && (level - y).abs() <= 1.0 && lowest(driver).await? == pitch,
-        "panning along time zoomed the view or walked the pitches as well"
-    );
-
-    // A plain turn zooms.
-    let (_, width, y) = note_at(driver).await?;
-    let pitch = lowest(driver).await?;
-
-    ensure!(
-        driver.wheel_over(&roll, 0.0, 120.0, false).await?,
-        "the pane let a plain turn of the wheel fall through to the page"
-    );
-
-    driver
-        .wait_until("the view to have zoomed out around the notes", async || {
-            Ok(note_at(driver).await?.1 < width - 1.0)
-        })
-        .await?;
-
-    let (_, _, level) = note_at(driver).await?;
-
-    ensure!(
-        (level - y).abs() <= 1.0 && lowest(driver).await? == pitch,
-        "zooming in time walked the pitches as well"
+        driver.find_all_texts(CLOCK).await? == clock,
+        "the wheel moved the playhead"
     );
 
     ensure!(
