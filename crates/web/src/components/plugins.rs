@@ -1371,7 +1371,7 @@ impl Plugins {
             return html! {
                 <div
                     class="plugin-param"
-                    title={format!("{}, click to cycle", param.key)}
+                    title={format!("{}, select from the menu", param.key)}
                     data-control={address}
                 >
                     {reading}
