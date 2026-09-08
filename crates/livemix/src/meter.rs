@@ -59,6 +59,30 @@ impl PeakMeter {
 mod tests {
     use super::{PeakMeter, RELEASE_NANOS, SILENCE};
 
+    // Share the browser wait without exposing meter internals or copying constants.
+    include!("../../e2e/tests/e2e/keyboard_timing.rs");
+
+    #[test]
+    fn keyboard_silence_wait_allows_three_meter_fall_times() {
+        let release = std::time::Duration::from_nanos(RELEASE_NANOS).as_secs_f64();
+        // The keyboard currently strikes at 100; cover the largest MIDI velocity too.
+        for velocity in [100, 127] {
+            let start = f64::from(crate::mixer::event_velocity(
+                crate::mixer::MIDI_1_0,
+                &[0x90, 60, velocity],
+            ));
+            let fall = release * (start / f64::from(SILENCE)).ln();
+            let wait = SILENCE_WAIT.as_secs_f64();
+
+            assert!(
+                fall.is_finite() && fall > 0.0 && 3.0 * fall < wait,
+                "velocity {velocity}: meter fall {fall:.3}s needs three times that \
+                 within keyboard::SILENCE_WAIT ({wait:.3}s); release={release}s, \
+                 silence={SILENCE}"
+            );
+        }
+    }
+
     /// **The floor is one number, and this is it in another unit.**
     #[test]
     fn silence_is_the_floor_everything_else_uses() {

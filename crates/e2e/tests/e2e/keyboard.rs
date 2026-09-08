@@ -103,10 +103,7 @@ async fn reading(driver: &TestDriver, note: &str, amount: &str, playing: bool) -
         .await
 }
 
-/// How long the MIDI meter is given to fall the whole way to silence. Three
-/// times the 4.9s the fall actually takes, so that what fails here is the meter
-/// not falling rather than the machine being busy.
-const SILENCE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+include!("keyboard_timing.rs");
 
 /// **Make the channel both of these tests play through**: an ordinary input
 /// with the audio taken off it, MIDI turned on, and the instrument linked to it
