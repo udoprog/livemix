@@ -5043,6 +5043,16 @@ both callers use them. Keeping this code separate from `tools` allows
 
 ## Testing
 
+For suspected livemix lib flakes, run `scripts/repeat-livemix-lib.sh 60`.
+It repeats only `cargo test -p livemix --lib`, with normal test parallelism,
+and stops on the first failure, printing its output and retaining each run's
+log in the reported temporary directory. The default is 10 runs; add
+`-- history` to narrow the harness to a test-name filter. Cargo reuses its
+build artifacts between runs. The runner defaults `RUST_MIN_STACK` to
+`536870912` unless it is already set. This is an explicit flake probe, not
+part of the workspace sweep. Check the runner itself without building Rust
+with `python3 scripts/test_repeat_livemix_lib.py`.
+
 When test execution is authorized and other sessions are working, run only
 suites covering the current change. Sessions share target directories and build
 locks, so broad runs delay other work. Use `cargo test -p <crate> <filter>`
