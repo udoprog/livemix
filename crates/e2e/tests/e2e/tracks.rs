@@ -2305,6 +2305,118 @@ pub async fn panning_the_timeline_moves_it_by_what_the_wheel_gave(
     Ok(())
 }
 
+/// Stored transform plus rendered take positions, so unchanged storage alone
+/// cannot pass a reload that failed to restore the view.
+async fn view_reading(driver: &TestDriver) -> Result<(String, Vec<(f64, f64)>)> {
+    let stored = driver
+        .local_storage("tracks-view")
+        .await?
+        .context("no stored view")?;
+    Ok((stored, take_boxes(driver).await?))
+}
+
+async fn reload_view(driver: &TestDriver) -> Result<()> {
+    let before = view_reading(driver).await?;
+    ensure!(
+        driver.error_seen().await?.is_none(),
+        "page error before reload"
+    );
+    driver.reload().await?;
+    driver.wait_window("tracks").await?;
+    driver
+        .wait_until("the exact stored and rendered view to return", async || {
+            Ok(view_reading(driver).await? == before)
+        })
+        .await?;
+    ensure!(
+        driver.error_seen().await?.is_none(),
+        "page error after reload"
+    );
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn the_tracks_view_survives_reload_and_is_shared_on_tab_open(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    ensure!(driver.local_storage("tracks-view").await?.is_none());
+    open_editor(driver, session).await?;
+    driver.wait_texts(SPAN, ["1.0m"]).await?;
+    ensure!(
+        take_boxes(driver).await?[0].0 == 0.0,
+        "default pan is not zero"
+    );
+    ensure!(driver.error_seen().await?.is_none());
+    tracing::info!("PASS empty-storage defaults: 60s span, zero pan, no page errors");
+
+    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    driver.wheel_across(&timeline, 100.0).await?;
+    let pan = view_reading(driver).await?;
+    ensure!(pan.0.starts_with("60 ") && pan.1[0].0 < 0.0);
+    reload_view(driver).await?;
+    tracing::info!(view = ?pan, "PASS pan restore");
+
+    fit(driver).await?;
+    let zoom = view_reading(driver).await?;
+    ensure!(zoom.0.ends_with(" 0") && !zoom.0.starts_with("60 "));
+    reload_view(driver).await?;
+    tracing::info!(view = ?zoom, "PASS zoom restore");
+
+    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    driver.wheel_across(&timeline, 45.0).await?;
+    let combined = view_reading(driver).await?;
+    ensure!(combined != zoom);
+    reload_view(driver).await?;
+    tracing::info!(view = ?combined, "PASS combined pan and zoom restore");
+
+    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    for _ in 0..6 {
+        driver.wheel(&timeline, -12.0).await?;
+        driver.wheel_across(&timeline, 17.0).await?;
+    }
+    let rapid = view_reading(driver).await?;
+    ensure!(rapid != combined);
+    reload_view(driver).await?;
+    tracing::info!(view = ?rapid, "PASS rapid wheel changes and immediate reload");
+
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR_RULER, 1).await?;
+    let ticks = driver.find_all_texts(LIST_TICK).await?;
+    ensure!(!ticks.is_empty() && driver.find_all_texts(EDITOR_TICK).await? == ticks);
+    driver
+        .in_new_tab("tracks", async || {
+            driver.watch_for_errors().await?;
+            driver
+                .wait_until("the second tab to restore the same view", async || {
+                    Ok(view_reading(driver).await? == rapid)
+                })
+                .await?;
+            let timeline = driver.find_one_by(".tracks-timeline").await?;
+            driver.wheel_across(&timeline, 30.0).await?;
+            ensure!(view_reading(driver).await? != rapid);
+            Ok(())
+        })
+        .await?;
+    // Tabs share persistence, but an already open view keeps its own transform.
+    ensure!(take_boxes(driver).await? == rapid.1);
+    let latest = driver.local_storage("tracks-view").await?;
+    ensure!(latest.as_deref() != Some(rapid.0.as_str()));
+    driver.reload().await?;
+    driver.wait_window("tracks").await?;
+    driver
+        .wait_until(
+            "reload to adopt the other tab's last stored pan",
+            async || Ok(take_boxes(driver).await? != rapid.1),
+        )
+        .await?;
+    ensure!(driver.local_storage("tracks-view").await? == latest);
+    ensure!(driver.error_seen().await?.is_none());
+    tracing::info!("PASS shared rulers and last-writer persistence across tabs");
+    Ok(())
+}
+
 /// The mark that says where a cut would land, which is the playhead's own ghost.
 const GHOST: &str = ".tracks-ghost";
 

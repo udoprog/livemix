@@ -413,6 +413,7 @@ e2e::harness! {
         a_grown_take_asks_for_what_it_grew_into,
         a_takes_reading_follows_what_it_reads,
         panning_the_timeline_moves_it_by_what_the_wheel_gave,
+        the_tracks_view_survives_reload_and_is_shared_on_tab_open,
         a_grid_can_be_any_interval_in_seconds,
         the_readout_says_bars_and_opens_the_grid,
         a_lane_names_its_channel_in_the_channels_colour(desk),

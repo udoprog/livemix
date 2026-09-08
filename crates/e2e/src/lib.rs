@@ -1488,6 +1488,18 @@ impl TestDriver {
         }
     }
 
+    /// Read a browser-persisted setting without changing it.
+    pub async fn local_storage(&self, key: &str) -> Result<Option<String>> {
+        let value = self
+            .inner
+            .execute(
+                "return localStorage.getItem(arguments[0]);",
+                vec![serde_json::json!(key)],
+            )
+            .await?;
+        Ok(value.json().as_str().map(str::to_owned))
+    }
+
     /// Reload the page, which is the only way to ask what the *server* holds.
     pub async fn reload(&self) -> Result<()> {
         tracing::trace!("Reloading the page");
