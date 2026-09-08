@@ -37,6 +37,11 @@ const RATE: u32 = 48_000;
 /// How many input strips each arm carries.
 const PORTS: usize = 8;
 
+/// Cycles of silence to run before measuring a quiet arm, on top of
+/// `WARM_CYCLES`: half a second, against a longest window of forty
+/// milliseconds and delay lines twice that.
+const QUIET_CYCLES: usize = 200;
+
 /// Cycles to run before measuring, so ramps and filters are settled.
 const WARM_CYCLES: usize = 8;
 
@@ -236,9 +241,20 @@ impl Path {
     }
 }
 
-/// A rig of strips each carrying one two-path plugin, fed a tone so the period
-/// search has something to lock to.
-fn warm_rig(path: Path) -> Rig {
+/// What the strips are carrying while they are measured, once they have all
+/// settled the same way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Signal {
+    /// A tone, so the period search has something to lock to and runs in full.
+    Tone,
+    /// Nothing, after settling on the same tone: a strip between takes, which
+    /// is the block the search has no reason to run on.
+    Quiet,
+}
+
+/// A rig of strips each carrying one two-path plugin, settled on a tone so the
+/// period search has something to lock to, and then left carrying `signal`.
+fn warm_rig(path: Path, signal: Signal) -> Rig {
     let mut builder = Rig::builder().rate(RATE).duration(DURATION);
 
     for _ in 0..PORTS {
@@ -271,6 +287,23 @@ fn warm_rig(path: Path) -> Rig {
         rig.feed(input, &tone);
     }
 
+    let mut rig = settle(rig);
+
+    if signal == Signal::Quiet {
+        let quiet = vec![0.0; DURATION];
+
+        for input in 0..PORTS {
+            rig.feed(input, &quiet);
+        }
+
+        // Long enough for the longest window and the delay lines behind it to
+        // have rung all the way out, so the arm reads a strip that is over
+        // rather than one that is still fading.
+        for _ in 0..QUIET_CYCLES {
+            rig.cycle().expect("cycle");
+        }
+    }
+
     settle(rig)
 }
 
@@ -286,7 +319,7 @@ fn warm_rig(path: Path) -> Rig {
 ])]
 fn warm_paths(bencher: divan::Bencher, path: Path) {
     WARM_UNSELECTED.store(true, Ordering::Relaxed);
-    let mut rig = warm_rig(path);
+    let mut rig = warm_rig(path, Signal::Tone);
     bencher.bench_local(move || rig.cycle().expect("cycle"));
 }
 
@@ -300,7 +333,31 @@ fn warm_paths(bencher: divan::Bencher, path: Path) {
 ])]
 fn cold_paths(bencher: divan::Bencher, path: Path) {
     WARM_UNSELECTED.store(false, Ordering::Relaxed);
-    let mut rig = warm_rig(path);
+    let mut rig = warm_rig(path, Signal::Tone);
+    bencher.bench_local(move || rig.cycle().expect("cycle"));
+}
+
+/// **The same arms with nothing going through them**, which is every strip on a
+/// desk but the one being played. The lock and the delay lines are the ones the
+/// tone left, and the warm feed is still paid on every sample; what these arms
+/// do not pay is the period search, which a block under the noise floor cannot
+/// tell anything the last one did not.
+///
+/// **Read against `warm_paths` for what the search costs, not for what gating
+/// it saves.** By the time a strip has settled this far its *history* is empty
+/// too, and the search's own `QUIET` test already turns it away; the block-level
+/// gate is what covers the several blocks between a strip stopping and its
+/// history draining. The spread against `warm_paths` is therefore the whole
+/// search on a strip that is playing, which is the term a rig actually pays.
+#[divan::bench(args = [
+    Path::PitchHarmonic,
+    Path::PitchFrequency,
+    Path::VoiceShifting,
+    Path::VoicePlain,
+])]
+fn quiet_paths(bencher: divan::Bencher, path: Path) {
+    WARM_UNSELECTED.store(true, Ordering::Relaxed);
+    let mut rig = warm_rig(path, Signal::Quiet);
     bencher.bench_local(move || rig.cycle().expect("cycle"));
 }
 

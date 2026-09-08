@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::pitch as param;
 
-use super::shift::Shift;
+use super::shift::{Shift, sounding};
 use super::{
     Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, lerp, setting, setting_i64, swap_step,
 };
@@ -214,7 +214,10 @@ impl Plugin for Pitch {
         // Read once a block; a constant `true` outside a benchmark.
         let warm = super::warm_unselected();
 
-        if searching {
+        // The channel the search reads is the one it is fed, which is the
+        // first; a block under the noise floor there can only tell it what the
+        // last one already did. See [`sounding`].
+        if searching && audio.get(0).is_some_and(sounding) {
             self.shift.search(rate);
         }
 

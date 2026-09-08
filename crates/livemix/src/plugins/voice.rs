@@ -13,7 +13,7 @@ use dsp::biquad::{Biquad, Coeffs, Pass};
 use dsp::descriptor::voice as param;
 
 use super::delay_line::memory_for;
-use super::shift::Shift;
+use super::shift::{Shift, sounding};
 use super::{
     Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, SILENT, lerp, setting, setting_i64,
     swap_step, tail_frames,
@@ -458,13 +458,17 @@ impl Plugin for Voice {
         }
 
         // The search is the expensive part, so it runs once a block rather than
-        // once a sample, and only for a voice that reads it. The window is
-        // answered whatever the voice is, because a swap can take up a shifting
-        // voice part-way through this block.
-        if param::shifts(self.playing)
+        // once a sample, and only for a voice that reads it, and only on a
+        // block with something in it: the channel the search is fed is the
+        // first, and one under the noise floor there can only tell it what the
+        // last block already did. See [`sounding`]. The window is answered
+        // whatever the voice is, because a swap can take up a shifting voice
+        // part-way through this block.
+        let shifting = param::shifts(self.playing)
             || param::shifts(self.config.voice)
-            || matches!(self.swap, Swap::Falling(next) if param::shifts(next))
-        {
+            || matches!(self.swap, Swap::Falling(next) if param::shifts(next));
+
+        if shifting && audio.get(0).is_some_and(sounding) {
             self.shift.search(rate);
         }
 

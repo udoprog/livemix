@@ -35,6 +35,17 @@ const MAX_HZ: f32 = 1000.0;
 /// avoid.
 const QUIET: f32 = 1e-4;
 
+/// The peak below which a block is taken as carrying nothing.
+///
+/// Read off [`QUIET`] rather than off the desk's own [`super::SILENT`]: a
+/// history of nothing but samples this size sums to `HISTORY * FLOOR * FLOOR`,
+/// which is an order under the energy the search wants before it will look at a
+/// window at all. So the block gate can only ever turn away work the energy
+/// test was going to turn away anyway -- which is what
+/// `the_block_gate_sits_under_every_level_the_search_still_reads` holds it to.
+/// Well under anything audible either way, at -80 dBFS.
+const FLOOR: f32 = 1e-4;
+
 /// How close to the best correlation a shorter lag has to come before it is
 /// taken instead. High enough that only a real period displaces the winner, low
 /// enough that the small loss a true fundamental takes against its own octave --
@@ -70,6 +81,21 @@ fn shortest_peak(scores: &[f32], min: usize, max: usize) -> Option<usize> {
             && value >= right
             && (value > left || value > right)
     })
+}
+
+/// **Whether a block has anything in it for the search to read.**
+///
+/// The search has its own silence test in [`QUIET`], but that one reads the
+/// *history*, which holds tens of milliseconds and so stays above the floor for
+/// a good many blocks after a strip has stopped. Every one of those blocks pays
+/// the coarse correlation to be told what the block before it was told. This
+/// asks the block instead, so a strip that has stopped stops paying at once.
+///
+/// The threshold is [`FLOOR`], which is set from [`QUIET`] so that a block
+/// failing this could not have moved the lock however long it went on for. It
+/// short-circuits, so a block that is playing pays one comparison.
+pub(crate) fn sounding(block: &[f32]) -> bool {
+    block.iter().any(|sample| sample.abs() > FLOOR)
 }
 
 /// **The period the shifter locks its window to.**
@@ -567,8 +593,8 @@ impl Shift {
 #[cfg(test)]
 mod tests {
     use super::{
-        DECIMATE, FULL, HISTORY, MAX_HZ, MAX_RATE, MIN_HZ, SUPPORT, Shift, history_len,
-        shortest_peak,
+        DECIMATE, FLOOR, FULL, HISTORY, MAX_HZ, MAX_RATE, MIN_HZ, QUIET, SUPPORT, Shift,
+        history_len, shortest_peak, sounding,
     };
 
     const RATE: f32 = 48_000.0;
@@ -654,6 +680,64 @@ mod tests {
         assert_eq!(shortest_peak(&[0.8, 0.94, 0.95, 1.0], 1, 2), None);
         assert_eq!(shortest_peak(&[1.0; 4], 1, 2), None);
         assert_eq!(shortest_peak(&[0.1, 0.2, 0.1, 0.0], 1, 2), None);
+    }
+
+    /// **The gate never skips a block the search would have read.** It stands
+    /// in front of the search's own energy test, so every level that still
+    /// moves the lock has to get past it first. The bound above it is stated
+    /// first, and the sweep below is what holds the two to it in practice.
+    #[test]
+    fn the_block_gate_sits_under_every_level_the_search_still_reads() {
+        assert!(HISTORY as f32 * FLOOR * FLOOR < QUIET);
+
+        for step in 0..14 {
+            let amplitude = 0.5 / (1u32 << step) as f32;
+            let mut shift = Shift::default();
+            let mut block = [0.0f32; 256];
+
+            for (index, slot) in block.iter_mut().enumerate() {
+                *slot = (index as f32 * core::f32::consts::TAU * 220.0 / RATE).sin() * amplitude;
+            }
+
+            for index in 0..(RATE as usize / 4) {
+                let at = index as f32 * core::f32::consts::TAU * 220.0 / RATE;
+                shift.feed(at.sin() * amplitude);
+            }
+
+            shift.search(RATE);
+
+            if shift.fundamental(RATE).is_some() {
+                assert!(
+                    sounding(&block),
+                    "a {amplitude} tone still locks but reads as silent"
+                );
+            }
+        }
+    }
+
+    /// **A block with nothing in it has nothing to say about the period**,
+    /// which is what makes skipping the search on one safe: the search already
+    /// keeps the lock it has through silence rather than falling back to a
+    /// window of its own.
+    #[test]
+    fn silence_leaves_the_lock_where_the_tone_left_it() {
+        let mut shift = Shift::default();
+
+        for index in 0..(RATE as usize / 4) {
+            let at = index as f32 * core::f32::consts::TAU * 220.0 / RATE;
+            shift.feed(at.sin() * 0.3);
+        }
+
+        shift.search(RATE);
+        let locked = shift.fundamental(RATE).expect("a tone has a period");
+
+        for _ in 0..(RATE as usize / 4) {
+            shift.feed(0.0);
+        }
+
+        shift.search(RATE);
+
+        assert_eq!(shift.fundamental(RATE), Some(locked));
     }
 
     /// Silence has no note in it, and nothing is what that reads as.
