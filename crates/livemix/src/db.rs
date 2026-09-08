@@ -150,7 +150,7 @@ struct Read {
     #[sql = "SELECT id, track_id, recording_id FROM snippets"]
     select_snippets: TypedStatement<(), (SnippetId, TrackId, RecordingId)>,
     #[sql = "SELECT snippet_id, key, value FROM snippet_config"]
-    select_snippet_config: TypedStatement<(), (SnippetId, ConfigKey, String)>,
+    select_snippet_config: TypedStatement<(), (SnippetId, String, String)>,
     #[sql = "SELECT id FROM recordings"]
     select_recordings: TypedStatement<(), (RecordingId,)>,
     #[sql = "SELECT recording_id, key, value FROM recording_config"]
@@ -2022,17 +2022,15 @@ fn track_ops(t: &crate::shared::Track, ops: &mut Vec<Op>) {
 pub(crate) fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::At => Value::i64(s.at as i64),
-        ConfigField::Offset => Value::i64(s.offset() as i64),
-        ConfigField::Len => Value::i64(s.len() as i64),
+        ConfigField::Parts => api::parts::encode(&s.parts)?,
         ConfigField::Ord => Value::i64(i64::from(s.ord)),
         ConfigField::Mute => Value::i64(i64::from(s.muted)),
         _ => return None,
     })
 }
 
-/// Everything one take is, as the rows that hold it: the `snippets` row — which
-/// is the lane it is on and the recording it plays — and one keyed row per field
-/// of [`ConfigField::SNIPPET_ROW`].
+/// Write the lane and first recording, then the scalar settings and complete
+/// parts envelope listed in [`ConfigField::SNIPPET_ROW`].
 fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>) {
     ops.push(Op::UpsertSnippet {
         id: s.id,
@@ -2045,37 +2043,6 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
             ops.push(Op::UpsertSnippetConfig {
                 id: s.id,
                 key: field.key(),
-                value,
-            });
-        }
-    }
-
-    for (at, part) in s.parts.iter().enumerate() {
-        let key = |field| {
-            ConfigKey::field(ConfigField::Part)
-                .with_index(at)
-                .with_field(field)
-        };
-
-        for (field, value) in [
-            (
-                ConfigField::Recording,
-                Value::from(part.recording_id.to_string()),
-            ),
-            (ConfigField::Start, Value::i64(part.start as i64)),
-            (ConfigField::Offset, Value::i64(part.offset as i64)),
-            (ConfigField::Len, Value::i64(part.len as i64)),
-            (ConfigField::FadeIn, Value::i64(part.fade_in as i64)),
-            (ConfigField::FadeOut, Value::i64(part.fade_out as i64)),
-            (ConfigField::Shape, Value::from(part.shape.key().to_owned())),
-            (
-                ConfigField::FadeShape,
-                Value::from(part.fade_shape.key().to_owned()),
-            ),
-        ] {
-            ops.push(Op::UpsertSnippetConfig {
-                id: s.id,
-                key: key(field),
                 value,
             });
         }
@@ -2722,13 +2689,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
             id,
             Snippet {
                 id,
-                recording_id,
                 at: 0,
-                offset: 0,
-                len: 0,
                 ord: 0,
                 muted: false,
-                parts: Vec::new(),
+                parts: None,
             },
         );
 
@@ -2738,6 +2702,12 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_snippet_config.query()?;
 
     while let Some((id, key, value)) = q.next()? {
+        // Obsolete indexed-part keys are not in ConfigField. Ignore them here;
+        // the missing supported envelope rejects their snippet below.
+        let Ok(key) = key.parse() else {
+            continue;
+        };
+
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -2751,6 +2721,22 @@ fn load_all(r: &mut Read) -> Result<Config> {
         };
 
         snippet.set_config(key, &value);
+    }
+
+    for track in tracks.values_mut() {
+        track.snippets.retain(|id, snippet| {
+            let Some(parts) = &snippet.parts else {
+                tracing::warn!(?id, "Skipping snippet with missing, invalid or unsupported parts envelope");
+                return false;
+            };
+
+            if let Some(part) = parts.iter().find(|part| !recordings.contains_key(&part.recording_id)) {
+                tracing::warn!(?id, recording_id = ?part.recording_id, "Skipping snippet with unreadable part recording");
+                return false;
+            }
+
+            true
+        });
     }
 
     Ok(Config {
@@ -3967,6 +3953,172 @@ mod tests {
 
         assert_eq!(moved.at, 1_000, "carrying where it was dropped");
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shrinking_snippet_parts_survive_split_undo_redo_and_restart() -> Result<()> {
+        for separate in [false, true] {
+            let db = Db::open(memory_db())?.without_default_desk();
+            let config = db.load().await?;
+            let bus_id = *config.buses.keys().next().unwrap();
+            let shared = Shared::from_config(&config)?;
+            let client = shared.notify_client();
+            let state = client.shared();
+            let track_id = state
+                .add_track(
+                    Some(api::TrackTarget::Bus { id: bus_id }),
+                    Insertion::PostFader,
+                )
+                .unwrap();
+
+            let (first, head) = state
+                .begin_recording(track_id, 1000, 48_000, api::Signal::Audio, 2, 0)
+                .unwrap();
+            state.name_recording(first, "first.wav".into());
+            state.extend_take(first, head, 4000, false);
+            let (second, other) = state
+                .begin_recording(track_id, 4000, 48_000, api::Signal::Audio, 2, 0)
+                .unwrap();
+            state.name_recording(second, "second.wav".into());
+            state.extend_take(second, other, 5000, false);
+            assert_ne!(first, second);
+            assert_eq!(
+                state.join_snippets(other, head, api::FadeShape::Linear),
+                Some(head)
+            );
+
+            let a = api::parts::whole(first, 0, 4000);
+            let mut b = api::parts::whole(second, 0, 5000);
+            b.start = 3000;
+            b.shape = api::FadeShape::Linear;
+            let joined = BTreeMap::from([(head, (1000, vec![a.clone(), b.clone()]))]);
+            let read = |config: &Config| {
+                config.tracks[&track_id]
+                    .snippets
+                    .iter()
+                    .map(|(&id, s)| {
+                        let s = s.to_shared();
+                        (id, (s.at, s.parts))
+                    })
+                    .collect::<BTreeMap<_, _>>()
+            };
+
+            // The longer collection must already be on disk before it shrinks.
+            assert!(db.drain(&client));
+            db.flush(&client).await?;
+            assert_eq!(read(&db.load().await?), joined);
+
+            let split = if separate {
+                let ids = state.part_snippet(head).unwrap();
+                assert_eq!(ids.len(), 2);
+                b.start = 0;
+                BTreeMap::from([(head, (1000, vec![a])), (ids[1], (4000, vec![b]))])
+            } else {
+                let tail = state.cut_snippet(head, 3000).unwrap();
+                b.start = 1000;
+                BTreeMap::from([
+                    (head, (1000, vec![api::parts::whole(first, 0, 2000)])),
+                    (tail, (3000, vec![api::parts::whole(first, 2000, 2000), b])),
+                ])
+            };
+
+            assert!(db.drain(&client));
+            db.flush(&client).await?;
+            let config = db.load().await?;
+            assert_eq!(read(&config), split, "split reload, separate={separate}");
+
+            let restarted = Shared::from_config(&config)?;
+            let client = restarted.notify_client();
+            let state = client.shared();
+            let history = db.load_cache(ConfigField::History).await?.unwrap();
+            state.restore_history(musli::storage::from_slice(&history)?);
+
+            assert!(state.undo().await);
+            assert!(db.drain(&client));
+            db.flush(&client).await?;
+            assert_eq!(
+                read(&db.load().await?),
+                joined,
+                "undo reload, separate={separate}"
+            );
+
+            assert!(state.redo().await);
+            assert!(db.drain(&client));
+            db.flush(&client).await?;
+            let config = db.load().await?;
+            assert_eq!(read(&config), split, "redo reload, separate={separate}");
+            assert!(config.recordings.contains_key(&first));
+            assert!(config.recordings.contains_key(&second));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unsupported_snippet_parts_are_dropped_as_a_whole_at_load() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("parts.db");
+        let db = Db::open(&path)?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared = Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        let track_id = state
+            .add_track(
+                Some(api::TrackTarget::Bus { id: bus_id }),
+                Insertion::PostFader,
+            )
+            .unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
+        state.name_recording(recording_id, "take.wav".into());
+        state.extend_take(recording_id, snippet_id, 4800, false);
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        // The obsolete format must not be reconstructed from either scalar
+        // placement fields or indexed part rows when the envelope is absent.
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute("DELETE FROM snippet_config WHERE key = 'parts'")?;
+            c.execute("INSERT INTO snippet_config SELECT id, 'offset', '64' FROM snippets")?;
+            c.execute("INSERT INTO snippet_config SELECT id, 'len', '4800' FROM snippets")?;
+            c.execute(&format!("INSERT INTO snippet_config SELECT id, 'part[0].recording', '\"{recording_id}\"' FROM snippets"))?;
+            c.execute("INSERT INTO snippet_config SELECT id, 'part[0].len', '4800' FROM snippets")?;
+        }
+        assert!(db.load().await?.tracks[&track_id].snippets.is_empty());
+
+        let parts = vec![api::parts::whole(recording_id, 64, 4800)];
+        let mut unreadable = parts.clone();
+        unreadable.push(api::parts::whole(api::RecordingId::random(), 0, 100));
+        for (value, expected) in [
+            (stored(r#"{"version":2,"parts":[]}"#), None),
+            (stored(r#"{"parts":[]}"#), None),
+            (api::parts::encode(&unreadable).unwrap(), None),
+            (api::parts::encode(&parts).unwrap(), Some(parts)),
+            (api::parts::encode(&[]).unwrap(), Some(vec![])),
+        ] {
+            {
+                let mut w = db.pool.clone().exclusive().await?;
+                apply_ops(
+                    &mut w,
+                    vec![Op::UpsertSnippetConfig {
+                        id: snippet_id,
+                        key: ConfigField::Parts.key(),
+                        value,
+                    }],
+                )?;
+            }
+            let config = db.load().await?;
+            let actual = config.tracks[&track_id]
+                .snippets
+                .get(&snippet_id)
+                .map(|s| s.to_shared().parts);
+            assert_eq!(actual, expected);
+            assert!(config.recordings.contains_key(&recording_id));
+        }
         Ok(())
     }
 

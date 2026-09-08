@@ -1,6 +1,31 @@
 //! What a take plays, and the edits that change it.
 
-use crate::SnippetPart;
+use musli::{Decode, Encode};
+
+use crate::{SnippetPart, Value, ValueExt};
+
+/// The first complete-list format replaces unversioned indexed part rows.
+const VERSION: u32 = 1;
+
+#[derive(Encode, Decode)]
+struct Stored<T> {
+    version: u32,
+    parts: T,
+}
+
+/// Store the complete collection in one value so a shorter list replaces it.
+pub fn encode(parts: &[SnippetPart]) -> Option<Value> {
+    crate::value_of(&Stored {
+        version: VERSION,
+        parts,
+    })
+}
+
+/// Reject unsupported collections as a whole; no indexed-row fallback exists.
+pub fn decode(value: &Value) -> Option<Vec<SnippetPart>> {
+    let stored: Stored<Vec<SnippetPart>> = value.decode()?;
+    (stored.version == VERSION).then_some(stored.parts)
+}
 
 impl SnippetPart {
     /// Where this part ends inside the take.
@@ -162,6 +187,35 @@ mod tests {
             fade_out: 0,
             shape: FadeShape::default(),
             fade_shape: FadeShape::default(),
+        }
+    }
+
+    #[test]
+    fn stored_parts_replace_the_complete_collection() {
+        for parts in [
+            vec![part(0, 64, 1000), part(800, 128, 1000)],
+            vec![part(0, 64, 400)],
+            vec![],
+        ] {
+            let value = super::encode(&parts).unwrap();
+            let json = crate::ValueExt::to_json(&value).unwrap();
+            let read = crate::value_from_json(&json).unwrap();
+            assert_eq!(super::decode(&read), Some(parts));
+        }
+    }
+
+    #[test]
+    fn unsupported_parts_envelopes_are_rejected_as_a_whole() {
+        for json in [
+            r#"{"version":0,"parts":[]}"#,
+            r#"{"version":2,"parts":[]}"#,
+            r#"{"parts":[]}"#,
+            r#"{"version":1}"#,
+            r#"{"version":1,"parts":[{}]}"#,
+            "[]",
+        ] {
+            let value = crate::value_from_json(json).unwrap();
+            assert!(super::decode(&value).is_none(), "accepted {json}");
         }
     }
 

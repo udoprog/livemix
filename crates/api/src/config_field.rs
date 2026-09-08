@@ -152,13 +152,7 @@ fields! {
     Tutorial = "tutorial",
     MidiWatch = "midi-watch",
     Bus = "bus",
-    Part = "part",
-    Start = "start",
-    Shape = "shape",
-    FadeShape = "fade-shape",
-    FadeIn = "fade-in",
-    FadeOut = "fade-out",
-    Recording = "recording",
+    Parts = "parts",
     Voices = "voices",
     Sustain = "sustain",
     Cutoff = "cutoff",
@@ -393,12 +387,11 @@ impl ConfigField {
         ConfigField::Solo,
     ];
 
-    /// Everything one take keeps in `snippet_config`, which is everything
-    /// about it except the two rows it names — its lane and its recording.
-    pub const SNIPPET_ROW: [ConfigField; 5] = [
+    /// A take's settings, including its complete versioned parts collection.
+    /// Its lane and first recording remain in the identity row.
+    pub const SNIPPET_ROW: [ConfigField; 4] = [
         ConfigField::At,
-        ConfigField::Offset,
-        ConfigField::Len,
+        ConfigField::Parts,
         ConfigField::Ord,
         ConfigField::Mute,
     ];

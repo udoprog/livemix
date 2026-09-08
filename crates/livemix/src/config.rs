@@ -936,36 +936,15 @@ impl Track {
     }
 }
 
-/// The most parts one take is read as having. A take is one part or a handful;
-/// this is only here so that a row naming `part[4000000000]` cannot ask for a
-/// table that size.
-const MAX_PARTS: usize = 64;
-
-/// One part of a take as it was stored, under `part[0].offset` and its
-/// fellows. See [`shared::Part`].
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Part {
-    pub(crate) recording_id: Option<RecordingId>,
-    pub(crate) start: u64,
-    pub(crate) offset: u64,
-    pub(crate) len: u64,
-    pub(crate) fade_in: u64,
-    pub(crate) fade_out: u64,
-    pub(crate) shape: api::FadeShape,
-    pub(crate) fade_shape: api::FadeShape,
-}
-
 /// One take as it was stored.
 #[derive(Clone, Debug)]
 pub(crate) struct Snippet {
     pub(crate) id: SnippetId,
-    pub(crate) recording_id: RecordingId,
     pub(crate) at: u64,
-    pub(crate) offset: u64,
-    pub(crate) len: u64,
     pub(crate) ord: u32,
     pub(crate) muted: bool,
-    pub(crate) parts: Vec<Part>,
+    /// None means the collection was missing or rejected; the load drops the take.
+    pub(crate) parts: Option<Vec<shared::Part>>,
 }
 
 /// One recording as it was stored.
@@ -1047,16 +1026,6 @@ impl Recording {
 impl Snippet {
     /// Apply one stored configuration value. See [`Port::set_config`].
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
-        if let [
-            api::ConfigSegment::Field(ConfigField::Part),
-            api::ConfigSegment::Index(at),
-            api::ConfigSegment::Field(field),
-        ] = key.as_slice()
-        {
-            self.set_part(*at, *field, value);
-            return;
-        }
-
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -1067,16 +1036,7 @@ impl Snippet {
                     self.at = at.max(0) as u64;
                 }
             }
-            ConfigField::Offset => {
-                if let Some(offset) = value.as_i64() {
-                    self.offset = offset.max(0) as u64;
-                }
-            }
-            ConfigField::Len => {
-                if let Some(len) = value.as_i64() {
-                    self.len = len.max(0) as u64;
-                }
-            }
+            ConfigField::Parts => self.parts = api::parts::decode(value),
             ConfigField::Ord => {
                 if let Some(ord) = value.as_i64() {
                     self.ord = ord.clamp(0, i64::from(u32::MAX)) as u32;
@@ -1091,103 +1051,14 @@ impl Snippet {
         }
     }
 
-    /// One field of one part, grown to fit: the rows arrive in whatever order
-    /// the query hands them over, so a part is made where it is first named
-    /// rather than in a pass of its own.
-    fn set_part(&mut self, at: usize, field: ConfigField, value: &Value) {
-        if at >= MAX_PARTS {
-            return;
-        }
-
-        if self.parts.len() <= at {
-            self.parts.resize_with(at + 1, Part::default);
-        }
-
-        let Some(part) = self.parts.get_mut(at) else {
-            return;
-        };
-
-        match field {
-            ConfigField::Recording => {
-                part.recording_id = value.as_string().and_then(|id| id.parse().ok());
-            }
-            ConfigField::Start => {
-                if let Some(start) = value.as_i64() {
-                    part.start = start.max(0) as u64;
-                }
-            }
-            ConfigField::Offset => {
-                if let Some(offset) = value.as_i64() {
-                    part.offset = offset.max(0) as u64;
-                }
-            }
-            ConfigField::Len => {
-                if let Some(len) = value.as_i64() {
-                    part.len = len.max(0) as u64;
-                }
-            }
-            ConfigField::FadeIn => {
-                if let Some(frames) = value.as_i64() {
-                    part.fade_in = frames.max(0) as u64;
-                }
-            }
-            ConfigField::FadeOut => {
-                if let Some(frames) = value.as_i64() {
-                    part.fade_out = frames.max(0) as u64;
-                }
-            }
-            ConfigField::Shape => {
-                if let Some(shape) = value
-                    .as_string()
-                    .as_deref()
-                    .and_then(api::FadeShape::of_key)
-                {
-                    part.shape = shape;
-                    part.fade_shape = shape;
-                }
-            }
-            ConfigField::FadeShape => {
-                if let Some(shape) = value
-                    .as_string()
-                    .as_deref()
-                    .and_then(api::FadeShape::of_key)
-                {
-                    part.fade_shape = shape;
-                }
-            }
-            _ => {}
-        }
-    }
-
     pub(crate) fn to_shared(&self) -> shared::Snippet {
-        let mut parts = self
-            .parts
-            .iter()
-            .filter_map(|part| {
-                Some(shared::Part {
-                    recording_id: part.recording_id?,
-                    start: part.start,
-                    offset: part.offset,
-                    len: part.len,
-                    fade_in: part.fade_in,
-                    fade_out: part.fade_out,
-                    shape: part.shape,
-                    fade_shape: part.fade_shape,
-                })
-            })
-            .collect::<Vec<_>>();
-
-        if parts.is_empty() {
-            parts.push(api::parts::whole(self.recording_id, self.offset, self.len));
-        }
-
         shared::Snippet {
             id: self.id,
             at: self.at,
             ord: self.ord,
             muted: self.muted,
             recording: false,
-            parts,
+            parts: self.parts.clone().unwrap_or_default(),
         }
     }
 }
@@ -1221,8 +1092,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use api::{
-        BusId, Carries, Color, ConfigField, ConfigKey, Insertion, Kind, RecordingId, Signal,
-        SnippetId, Style, Value,
+        BusId, Carries, Color, ConfigField, Insertion, Kind, RecordingId, Signal, SnippetId, Style,
+        Value,
     };
 
     use super::{Bus, Config, Snippet};
@@ -1326,78 +1197,46 @@ mod tests {
 
     /// A stored take with nothing said about it, which is what the `snippets`
     /// row alone leaves standing.
-    fn stored(recording_id: RecordingId) -> Snippet {
+    fn stored() -> Snippet {
         Snippet {
             id: SnippetId::new(1),
-            recording_id,
             at: 0,
-            offset: 0,
-            len: 0,
             ord: 0,
             muted: false,
-            parts: Vec::new(),
+            parts: None,
         }
     }
 
-    /// **A take written before a take could play more than one recording still
-    /// comes back playing it.**
+    /// Scalar fields alone do not supply a supported parts collection.
     #[test]
-    fn a_take_of_the_older_shape_is_read_as_the_one_part_it_is() {
-        let recording_id = RecordingId::new(7);
-        let mut snippet = stored(recording_id);
+    fn a_take_without_a_parts_envelope_is_not_reconstructed() {
+        let mut snippet = stored();
 
         snippet.set_config(ConfigField::At.key(), &Value::i64(1_000));
         snippet.set_config(ConfigField::Offset.key(), &Value::i64(64));
         snippet.set_config(ConfigField::Len.key(), &Value::i64(4_096));
 
-        let shared = snippet.to_shared();
-
-        assert_eq!(shared.at, 1_000);
-        assert_eq!(shared.len(), 4_096);
-
-        let [part] = &shared.parts[..] else {
-            panic!("expected one part, got {}", shared.parts.len());
-        };
-
-        assert_eq!(part.recording_id, recording_id);
-        assert_eq!(part.start, 0);
-        assert_eq!(part.offset, 64);
-        assert_eq!(part.len, 4_096);
+        assert!(snippet.parts.is_none());
     }
 
-    /// **And a take that plays two comes back playing two**, in the order the
-    /// rows number them and with the overlap that is its crossfade.
+    /// The whole collection preserves order, overlap and independent fade shapes.
     #[test]
     fn a_take_of_two_parts_keeps_its_overlap() {
         let first = RecordingId::new(7);
         let second = RecordingId::new(9);
 
-        let mut snippet = stored(first);
-
-        let key = |at: usize, field| {
-            ConfigKey::field(ConfigField::Part)
-                .with_index(at)
-                .with_field(field)
-        };
-
-        snippet.set_config(
-            key(1, ConfigField::Recording),
-            &Value::from(second.to_string()),
-        );
-        snippet.set_config(key(1, ConfigField::Start), &Value::i64(3_000));
-        snippet.set_config(key(1, ConfigField::Len), &Value::i64(5_000));
-        snippet.set_config(
-            key(1, ConfigField::Shape),
-            &Value::from("linear".to_owned()),
-        );
-
-        snippet.set_config(
-            key(0, ConfigField::Recording),
-            &Value::from(first.to_string()),
-        );
-        snippet.set_config(key(0, ConfigField::Len), &Value::i64(4_000));
+        let mut snippet = stored();
+        let mut parts = vec![
+            api::parts::whole(first, 64, 4_000),
+            api::parts::whole(second, 128, 5_000),
+        ];
+        parts[1].start = 3_000;
+        parts[1].shape = api::FadeShape::Linear;
+        let value = api::parts::encode(&parts).unwrap();
+        snippet.set_config(ConfigField::Parts.key(), &value);
 
         let shared = snippet.to_shared();
+        assert_eq!(shared.parts, parts);
 
         let [a, b] = &shared.parts[..] else {
             panic!("expected two parts, got {}", shared.parts.len());

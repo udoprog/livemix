@@ -414,14 +414,11 @@ CREATE TABLE recording_config (
     PRIMARY KEY (recording_id, key)
 ) STRICT;
 
--- One take: a stretch of one recording, placed on one lane.
+-- One take: a collection of recording parts, placed on one lane.
 --
--- **The two rows it names and nothing else**; where it sits, the stretch it
--- plays, where it stands in the stack and whether it is silenced are keyed in
--- `snippet_config`. Those two stay columned because they are foreign keys —
--- a take whose keys failed to read is in the wrong place on the tape, where one
--- whose lane failed to read is a take nothing can find — and because both
--- indexes are on them.
+-- The lane and first recording remain foreign keys. The complete ordered part
+-- list is one versioned `parts` value in `snippet_config`; every recording it
+-- names is checked on load. A missing or unsupported envelope rejects the take.
 --
 -- Editing is non-destructive and these rows are the whole of what an edit
 -- writes: **no recorded file is ever rewritten**, which is why the recording is
@@ -436,10 +433,9 @@ CREATE TABLE snippets (
 CREATE INDEX snippets_track ON snippets (track_id);
 CREATE INDEX snippets_recording ON snippets (recording_id);
 
--- What a take *is*: where it sits, what stretch it plays, where it stands in the
--- stack and whether it is heard (`api::ConfigField::SNIPPET_ROW`). These are
--- numbers a hand moves, so the flush coalescing them by key is worth having
--- twice over.
+-- Position, complete parts collection, order and mute
+-- (`api::ConfigField::SNIPPET_ROW`). Replacing the single parts value also
+-- replaces a shorter collection; omitted indexed rows cannot survive an edit.
 CREATE TABLE snippet_config (
     snippet_id INTEGER NOT NULL REFERENCES snippets (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
