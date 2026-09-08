@@ -365,8 +365,9 @@ fn cold_paths(bencher: divan::Bencher, path: Path) {
 /// search on a strip that is playing, which is the term a rig actually pays.
 ///
 /// Compare with `quiet_cold_paths` to detect regressions in the flanger and
-/// shifter idle gates. Both unselected paths stop after their retained signal
-/// has drained, so neither should leave a per-sample cost on an idle voice.
+/// shifter delay-line gates. Their writes stop after retained signal drains.
+/// The pitch-search history still updates under an unselected shifter, so a
+/// plain voice can retain a gap without either delay-line gate regressing.
 #[divan::bench(args = [
     Path::PitchHarmonic,
     Path::PitchFrequency,
@@ -387,8 +388,9 @@ fn quiet_paths(bencher: divan::Bencher, path: Path) {
 /// says it still works: before the gate the flanger's loop stood +27.8 us a
 /// cycle above this on `voice-shifting`, about half of what an idle voice
 /// changer cost at all, and after it the two are within a microsecond. What is
-/// was left between them on `voice-plain` was the shifter's feed. Its idle gate
-/// now removes that cost too; retain this arm to detect either gate regressing.
+/// was left between them on `voice-plain` included the shifter's delay-line
+/// feed. Its idle gate removes those writes; pitch-search history still updates.
+/// Retain this arm to detect either delay-line gate regressing.
 #[divan::bench(args = [
     Path::PitchHarmonic,
     Path::PitchFrequency,
