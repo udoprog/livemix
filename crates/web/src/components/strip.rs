@@ -720,10 +720,9 @@ impl Look {
                     record: None,
                     width,
                     layout: StripLayout::default(),
-                    // A route strip stands for the strip it routes *for*, so
-                    // its menu offers the same watching rows that strip's own
-                    // menu would: here the input port it sends from.
-                    receives: Some(false),
+                    // In Sends the row names the bus, which offers both
+                    // directions; in Feeds it names the input port.
+                    receives: Some(matches!(flow, Flow::Sends)),
                     sends: Some(true),
                     linked: editing.then_some(routed),
                     shown: None,
@@ -1571,15 +1570,24 @@ impl Component for Strip {
 
                 let feeding = match target {
                     StripTarget::Dca(dca_id) => Feeding::Dca(dca_id),
-                    StripTarget::Port(..) | StripTarget::Bus(_) => {
-                        Feeding::Routes(target.key(), flow)
+                    StripTarget::Send(bus, port) => {
+                        // The displayed endpoint depends on the current view,
+                        // while key() keeps the send's input identity.
+                        let viewing = self
+                            .view
+                            .feeding(view_id)
+                            .and_then(Feeding::routes)
+                            .map_or(Flow::Receives, |(_, flow)| flow);
+                        let key = match viewing {
+                            Flow::Sends => StripKey::Bus(bus),
+                            Flow::Receives => StripKey::Port(Direction::Input, port),
+                        };
+                        Feeding::Routes(key, flow)
                     }
-                    StripTarget::Send(..) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {
-                        // A route strip stands for the strip it routes *for*,
-                        // so watching routes from one means watching the
-                        // routes of that strip, which is what its key names.
-                        Feeding::Routes(target.key(), flow)
-                    }
+                    StripTarget::Port(..)
+                    | StripTarget::Bus(_)
+                    | StripTarget::BusOut(..)
+                    | StripTarget::Direct(..) => Feeding::Routes(target.key(), flow),
                 };
 
                 self.view
