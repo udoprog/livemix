@@ -139,6 +139,7 @@ e2e::harness! {
         receives_give_the_inputs_section_over_and_are_wired_up_in_place,
         every_channel_shows_what_it_sends_to_and_what_feeds_it,
         an_input_ports_sends_survive_the_lock,
+        a_route_strips_menu_watches_another_strips_routes,
         one_mixer_shows_whichever_routes_were_asked_for,
         a_route_says_where_it_is_taken_from,
         a_midi_channel_stays_configurable_and_greys_only_carrying_nothing,

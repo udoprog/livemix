@@ -450,6 +450,66 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     Ok(())
 }
 
+/// **A route strip's menu watches routes like any other strip's.** Right-
+/// clicking a send inside a mixer that is already showing routes has to give
+/// that section over to a different strip's routes, the same as right-clicking
+/// a strip on the desk does — the menu is the one way to get from one strip's
+/// routes to another's without backing out first.
+#[tracing::instrument(skip_all)]
+pub async fn a_route_strips_menu_watches_another_strips_routes(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 2)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // Give the inputs section over to what the input port sends to.
+    driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
+    driver.wait_count(SENDS_TITLE, 1).await?;
+    driver.wait_texts(SENDS_TITLE, ["input1"]).await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+
+    // The route strip in that section offers the same watching rows its own
+    // strip would: watching sends for the port it routes *for*.
+    driver
+        .context_press_nth(
+            "strip[data-target-type='bus-input'] [data-test='strip-menu']",
+            0,
+        )
+        .await?;
+    driver.wait_count("[data-test='sends']", 1).await?;
+    driver
+        .wait_count("[data-test='sends'].disabled", 0)
+        .await?;
+    driver.press_nth("[data-test='sends']", 0).await?;
+
+    // And pressing it gives the section over to that strip's sends.
+    driver.wait_texts(SENDS_TITLE, ["input1"]).await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+    driver
+        .wait_count("strip[data-target-type='bus-input']", 1)
+        .await?;
+
+    driver
+        .find_one_by("[data-test='mix-showing-clear']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(SENDS_TITLE, 0).await?;
+
+    Ok(())
+}
+
 /// **A route that is wired survives the mixer being locked, read from either
 /// end.** The bus's own side of that is asserted above; this is the same link
 /// seen from the input port feeding it, which is the reading with no test until

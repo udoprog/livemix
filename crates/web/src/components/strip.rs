@@ -720,8 +720,11 @@ impl Look {
                     record: None,
                     width,
                     layout: StripLayout::default(),
-                    receives: None,
-                    sends: None,
+                    // A route strip stands for the strip it routes *for*, so
+                    // its menu offers the same watching rows that strip's own
+                    // menu would: here the input port it sends from.
+                    receives: Some(false),
+                    sends: Some(true),
                     linked: editing.then_some(routed),
                     shown: None,
                     removable: false,
@@ -848,8 +851,12 @@ impl Look {
                     record: None,
                     width,
                     layout: StripLayout::default(),
-                    receives: None,
-                    sends: None,
+                    // A route strip stands for the strip it routes *for*, so
+                    // its menu offers the same watching rows that strip's own
+                    // menu would: watching sends names the output port, and
+                    // watching receives names the bus itself.
+                    receives: Some(true),
+                    sends: Some(matches!(flow, Flow::Receives)),
                     linked: editing.then(|| {
                         !bus.output_delivery(to)
                             .is_empty(bus.kind.channels().max(1), to.kind.channels().max(1))
@@ -894,8 +901,11 @@ impl Look {
                     record: None,
                     width: far.width,
                     layout: StripLayout::default(),
-                    receives: None,
-                    sends: None,
+                    // A route strip stands for the strip it routes *for*, so
+                    // its menu offers the same watching rows that strip's own
+                    // menu would: here the port on the far side of the route.
+                    receives: Some(matches!(flow, Flow::Sends)),
+                    sends: Some(matches!(flow, Flow::Receives)),
                     linked: editing.then(|| {
                         !from
                             .direct_delivery(to)
@@ -1565,7 +1575,10 @@ impl Component for Strip {
                         Feeding::Routes(target.key(), flow)
                     }
                     StripTarget::Send(..) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {
-                        return false;
+                        // A route strip stands for the strip it routes *for*,
+                        // so watching routes from one means watching the
+                        // routes of that strip, which is what its key names.
+                        Feeding::Routes(target.key(), flow)
                     }
                 };
 
