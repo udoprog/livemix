@@ -81,6 +81,15 @@
     }
 }
 
+.tracks-editor.painting {
+    .tracks-editor-roll,
+    .tracks-take,
+    .piano-note,
+    .piano-stem {
+        cursor: cell;
+    }
+}
+
 .tracks-empty {
     padding: $padding-xl;
     text-align: center;

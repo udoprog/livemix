@@ -4834,6 +4834,41 @@ pub async fn a_note_drawn_over_the_end_of_a_take_is_cut_and_said_so(
     Ok(())
 }
 
+/// The editor's cursor follows its own tool, independently of the take list.
+#[tracing::instrument(skip_all)]
+pub async fn the_editors_paint_cursor_follows_its_own_tool(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    open_editor(driver, session).await?;
+
+    for (list, roll, painting) in [
+        ("hand", "drag", false),
+        ("paint", "drag", false),
+        ("hand", "paint", true),
+        ("paint", "paint", true),
+        ("paint", "drag", false),
+    ] {
+        take_up(driver, list).await?;
+        roll_tool(driver, roll).await?;
+
+        for (selector, dragging) in [(EDITOR_NOTE, "grab"), (EDITOR_STEM, "ns-resize")] {
+            let elements = driver.find_all(By::Css(selector)).await?;
+            ensure!(!elements.is_empty(), "no elements for {selector}");
+            for element in elements {
+                let cursor = driver.computed(&element, "", "cursor").await?;
+                let expected = if painting { "cell" } else { dragging };
+                ensure!(
+                    cursor == expected,
+                    "{selector}: list {list}, roll {roll}: {cursor}, expected {expected}"
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// The roll's Paint tool adds a note at the chosen pitch, with its own undo step.
 #[tracing::instrument(skip_all)]
 pub async fn the_roll_paint_tool_adds_a_note_at_the_chosen_pitch(

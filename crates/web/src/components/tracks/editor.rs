@@ -169,6 +169,7 @@ impl Tracks {
         let pitch = self.pitch_of(track);
         let lanes = self.lanes.clone();
         let takes = self.editor_takes(ctx, &tracks, track, pitch, editing);
+        // The editor is a sibling of the lanes and owns its tool and cursor.
         let tool = self.roll_tool;
 
         let onpointerdown = link.batch_callback(move |e: PointerEvent| {
@@ -208,7 +209,10 @@ impl Tracks {
                     max={api::TracksConfig::MAX_EDITOR_SPLIT}
                     title={self.l10n.text("tracks-editor-seam")}
                     onseam={link.callback(Msg::EditorSeam)} />
-                <section class="tracks-editor" data-test="note-editor">
+                <section
+                    class={classes!("tracks-editor", matches!(tool, RollTool::Paint).then_some("painting"))}
+                    data-test="note-editor"
+                >
                     {self.editor_bar(ctx, track)}
                     <section
                         class="tracks-editor-body"

@@ -447,6 +447,7 @@ e2e::harness! {
         a_selection_of_notes_moves_in_time_as_one,
         a_notes_head_is_dragged_without_moving_its_end,
         the_roll_paint_tool_adds_a_note_at_the_chosen_pitch,
+        the_editors_paint_cursor_follows_its_own_tool,
         pointercancel_abandons_a_painted_note,
         escape_abandons_a_painted_note,
         a_double_click_opens_the_midi_take_without_adding_a_note,
