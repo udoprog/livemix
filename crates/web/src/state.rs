@@ -2486,6 +2486,41 @@ impl Global {
         );
     }
 
+    /// Move to a stored chain index, clamped to the requested side of the fader.
+    pub(crate) fn set_plugin_position(
+        &self,
+        host: ChainHost,
+        plugin_id: PluginId,
+        insertion: Insertion,
+        order: i64,
+    ) {
+        let insertion = insertion.to_chain();
+        let plugins = self.plugins().borrow();
+        let chain = plugins.chain(host);
+        let Some(source) = chain.iter().position(|p| p.id == plugin_id) else {
+            return;
+        };
+        let wanted = usize::try_from(order.max(0)).unwrap_or(usize::MAX);
+        // PlacePlugin addresses a gap before removal, while ord is the final index.
+        let gap = wanted.saturating_add(usize::from(
+            chain[source].insertion.to_chain() == insertion && source < wanted,
+        ));
+        let position = chain
+            .iter()
+            .take(gap)
+            .filter(|p| p.insertion.to_chain() == insertion)
+            .count();
+        drop(plugins);
+        self.place_plugin(
+            host,
+            plugin_id,
+            host,
+            insertion,
+            position as u32,
+            api::Transfer::Move,
+        );
+    }
+
     /// Engage or bypass one effect.
     #[inline]
     pub(crate) fn set_plugin_enabled(&self, host: ChainHost, plugin_id: PluginId, enabled: bool) {
@@ -3486,6 +3521,19 @@ impl Global {
     pub(crate) fn remove_track(&self, track_id: TrackId) {
         // The server can refuse a lane whose writer has not finished yet.
         self.send(Message::UpdatingMix, api::RemoveTrackRequest { track_id });
+    }
+
+    /// Move a track to its stored index within the lanes.
+    pub(crate) fn set_track_order(&self, track_id: TrackId, order: i64) {
+        let from = self
+            .tracks()
+            .borrow()
+            .values()
+            .position(|track| track.id == track_id);
+        let Some(from) = from else {
+            return;
+        };
+        self.reorder_track(track_id, order_delta(from, order));
     }
 
     /// Move a track within the lanes.

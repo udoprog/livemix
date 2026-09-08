@@ -820,13 +820,32 @@ impl Raw {
         };
 
         match field {
+            ConfigField::Insertion | ConfigField::Ord => {
+                if let Some(value) = value.and_then(|v| v.as_i64()) {
+                    let plugins = self.global.plugins().borrow();
+                    let Some(plugin) = plugins.chain(host).iter().find(|p| p.id == id) else {
+                        return false;
+                    };
+                    let (insertion, order) = match field {
+                        ConfigField::Insertion => {
+                            (Insertion::from_stored(value), i64::from(plugin.order))
+                        }
+                        _ => (plugin.insertion, value),
+                    };
+                    drop(plugins);
+                    self.global.set_plugin_position(host, id, insertion, order);
+                }
+            }
             ConfigField::Enabled => {
                 if let Some(enabled) = value.and_then(|v| v.as_bool()) {
                     self.global.set_plugin_enabled(host, id, enabled);
                 }
             }
             ConfigField::ChainIn | ConfigField::ChainOut => {
-                let Some(mask) = value.and_then(|v| v.as_i64()) else {
+                let Some(value) = value else {
+                    return true;
+                };
+                let Some(mask) = value.as_i64() else {
                     return false;
                 };
 
@@ -861,14 +880,20 @@ impl Raw {
                 }
             }
             ConfigField::Name => {
-                let Some(name) = value.and_then(|v| v.as_string()) else {
+                let Some(value) = value else {
+                    return true;
+                };
+                let Some(name) = value.as_string() else {
                     return false;
                 };
 
                 self.global.set_plugin_name(host, id, &name);
             }
             ConfigField::PluginWidth => {
-                let Some(width) = value.and_then(|v| v.as_i64()) else {
+                let Some(value) = value else {
+                    return true;
+                };
+                let Some(width) = value.as_i64() else {
                     return false;
                 };
 
@@ -876,7 +901,10 @@ impl Raw {
                     .set_plugin_width(host, id, api::PluginWidth::from_stored(width));
             }
             ConfigField::ChainInChannels | ConfigField::ChainOutChannels => {
-                let Some(bits) = value.and_then(|v| v.as_i64()) else {
+                let Some(value) = value else {
+                    return true;
+                };
+                let Some(bits) = value.as_i64() else {
                     return false;
                 };
 
@@ -944,6 +972,17 @@ impl Raw {
         };
 
         match field {
+            ConfigField::Ord => {
+                if let Some(order) = value.and_then(|v| v.as_i64()) {
+                    self.global.set_track_order(id, order);
+                }
+            }
+            ConfigField::Capture => {
+                if let Some(capture) = value.and_then(|v| v.as_i64()) {
+                    self.global
+                        .set_track_capture(id, api::TrackCapture::from_stored(capture));
+                }
+            }
             ConfigField::Name
             | ConfigField::Color
             | ConfigField::TextColor
@@ -1081,5 +1120,254 @@ fn hint_of(target: api::RawTarget) -> &'static str {
         api::RawTarget::Global => "raw-global-hint",
         api::RawTarget::Session => "raw-session-hint",
         _ => "raw-thing-hint",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw() -> Raw {
+        let global = Global::new(crate::error::ErrorSink::new(Callback::noop()));
+        Raw {
+            _ports: global.on_ports(Callback::noop()),
+            _buses: global.on_buses(Callback::noop()),
+            _dcas: global.on_dcas(Callback::noop()),
+            _tracks: global.on_tracks(Callback::noop()),
+            _plugins: global.on_plugins(Callback::noop()),
+            _config: global.on_config(Callback::noop()),
+            _sessions: global.on_sessions(Callback::noop()),
+            _connection: global.on_connection(Callback::noop()),
+            global,
+            _global_handle: None,
+            l10n: L10n::new(api::Locale::EN_US),
+            _l10n_handle: None,
+            entries: Vec::new(),
+            present: true,
+            asked: false,
+            waiting: false,
+            owed: false,
+            drafts: BTreeMap::new(),
+            expanded: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn send_plugin_and_track_rows_offer_their_save_action() {
+        let raw = raw();
+        let host = api::ChainHost::Bus {
+            id: api::BusId::new(1),
+        };
+        let rows = [
+            (
+                api::RawTarget::Send {
+                    bus: api::BusId::new(1),
+                    port: api::PortId::new(1),
+                },
+                ConfigField::SEND_ROW.as_slice(),
+            ),
+            (
+                api::RawTarget::Plugin {
+                    host,
+                    id: api::PluginId::new(1),
+                },
+                ConfigField::PLUGIN_ROW.as_slice(),
+            ),
+            (
+                api::RawTarget::Track {
+                    id: api::TrackId::new(1),
+                },
+                ConfigField::TRACK_ROW.as_slice(),
+            ),
+        ];
+        let mut readonly = Vec::new();
+        for (target, fields) in rows {
+            for field in fields {
+                if !raw.settable(target, field.key()) {
+                    readonly.push(format!("{target:?}: {field:?}"));
+                }
+            }
+        }
+        assert!(
+            readonly.is_empty(),
+            "stored rows have no save action: {readonly:?}"
+        );
+    }
+
+    #[test]
+    fn plugin_rows_write_settings_and_move_to_stored_positions() {
+        let raw = raw();
+        let host = api::ChainHost::Bus {
+            id: api::BusId::new(1),
+        };
+        let id = api::PluginId::new(1);
+        let target = api::RawTarget::Plugin { host, id };
+        for (index, insertion) in [
+            Insertion::PreFader,
+            Insertion::PreFader,
+            Insertion::PostFader,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            raw.global.plugins().borrow_mut().update(
+                host,
+                crate::state::Plugin {
+                    id: api::PluginId::new(index as u64 + 1),
+                    kind: api::PluginKind::Eq,
+                    name: String::new(),
+                    insertion,
+                    order: index as u32,
+                    enabled: true,
+                    width: api::PluginWidth::FOLLOW,
+                    settings: BTreeMap::new(),
+                    keys: Vec::new(),
+                    ports: api::ChainPorts::DEFAULT,
+                    taps: Vec::new(),
+                },
+            );
+        }
+        let write =
+            |field: ConfigField, value| assert!(raw.dispatch(target, field.key(), Some(value)));
+        write(ConfigField::Name, api::value_of(&"Raw EQ").unwrap());
+        write(ConfigField::PluginWidth, api::Value::i64(1));
+        write(ConfigField::Enabled, api::Value::i64(0));
+        for field in [
+            ConfigField::ChainIn,
+            ConfigField::ChainOut,
+            ConfigField::ChainInChannels,
+            ConfigField::ChainOutChannels,
+        ] {
+            let bits = match field {
+                ConfigField::ChainInChannels | ConfigField::ChainOutChannels => {
+                    i64::from(ChannelMap::NONE.to_bits())
+                }
+                _ => 0,
+            };
+            write(field, api::Value::i64(bits));
+        }
+        {
+            let plugins = raw.global.plugins().borrow();
+            let plugin = plugins.chain(host).iter().find(|p| p.id == id).unwrap();
+            assert_eq!(plugin.name, "Raw EQ");
+            assert_eq!(plugin.width, api::PluginWidth::fixed(1));
+            assert!(!plugin.enabled);
+            for side in [Direction::Input, Direction::Output] {
+                assert_eq!(plugin.ports.mask(side), 0);
+                assert_eq!(plugin.ports.channels(side, 0), ChannelMap::NONE);
+            }
+        }
+        let standing = || {
+            raw.global
+                .plugins()
+                .borrow()
+                .chain(host)
+                .iter()
+                .map(|p| (p.id, p.insertion, p.order))
+                .collect::<Vec<_>>()
+        };
+        let ids = |values: Vec<_>| values.into_iter().map(|(id, _, _)| id).collect::<Vec<_>>();
+        let one = api::PluginId::new(1);
+        let two = api::PluginId::new(2);
+        let three = api::PluginId::new(3);
+        write(ConfigField::Ord, api::Value::i64(1));
+        assert_eq!(ids(standing()), [two, one, three]);
+        write(ConfigField::Ord, api::Value::i64(i64::MAX));
+        assert_eq!(
+            ids(standing()),
+            [two, one, three],
+            "ord stays on its fader side"
+        );
+        write(
+            ConfigField::Insertion,
+            api::Value::i64(Insertion::PostFaderEffects.to_stored()),
+        );
+        assert_eq!(standing()[1], (one, Insertion::PostFader, 1));
+        write(ConfigField::Ord, api::Value::i64(i64::MAX));
+        assert_eq!(ids(standing()), [two, three, one]);
+        write(
+            ConfigField::Insertion,
+            api::Value::i64(Insertion::PreFaderEffects.to_stored()),
+        );
+        assert_eq!(standing()[1], (one, Insertion::PreFader, 1));
+        write(ConfigField::Ord, api::Value::i64(-99));
+        assert_eq!(ids(standing()), [one, two, three]);
+        assert_eq!(
+            standing().iter().map(|p| p.2).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+    }
+
+    #[test]
+    fn track_rows_write_capture_and_renumber_lanes() {
+        let raw = raw();
+        for order in 0..3 {
+            let id = api::TrackId::new(u64::from(order) + 1);
+            let mut tracks = raw.global.tracks().borrow_mut();
+            let crate::state::Entry::Vacant(entry) = tracks.entry(id) else {
+                unreachable!()
+            };
+            entry.insert(crate::state::Track {
+                id,
+                order,
+                name: String::new(),
+                style: Default::default(),
+                target: None,
+                insertion: Insertion::PreFader,
+                channels: ChannelMap::AUTO,
+                feed: None,
+                fold: Default::default(),
+                capture: api::TrackCapture::Both,
+                armed: false,
+                gain: 1.0,
+                muted: false,
+                soloed: false,
+                height: 0,
+                snippets: BTreeMap::new(),
+            });
+        }
+        let id = api::TrackId::new(3);
+        let target = api::RawTarget::Track { id };
+        for capture in api::TrackCapture::ALL {
+            assert!(raw.dispatch(
+                target,
+                ConfigField::Capture.key(),
+                Some(api::Value::i64(capture.to_stored()))
+            ));
+            assert_eq!(
+                raw.global.tracks().borrow().get(&id).unwrap().capture,
+                capture
+            );
+        }
+        let order = || {
+            raw.global
+                .tracks()
+                .borrow()
+                .values()
+                .map(|t| (t.id, t.order))
+                .collect::<Vec<_>>()
+        };
+        assert!(raw.dispatch(target, ConfigField::Ord.key(), Some(api::Value::i64(-99))));
+        assert_eq!(
+            order(),
+            [
+                (id, 0),
+                (api::TrackId::new(1), 1),
+                (api::TrackId::new(2), 2)
+            ]
+        );
+        assert!(raw.dispatch(
+            target,
+            ConfigField::Ord.key(),
+            Some(api::Value::i64(i64::MAX))
+        ));
+        assert_eq!(
+            order(),
+            [
+                (api::TrackId::new(1), 0),
+                (api::TrackId::new(2), 1),
+                (id, 2)
+            ]
+        );
     }
 }

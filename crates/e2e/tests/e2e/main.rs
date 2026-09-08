@@ -223,6 +223,7 @@ e2e::harness! {
         the_width_and_place_of_a_strip_are_stored_from_a_port_row_and_from_a_bus_row(desk),
         the_arrangement_of_a_strip_is_stored_from_its_own_row(desk),
         the_width_place_and_arrangement_of_a_dca_are_stored_from_its_own_rows(desk),
+        a_plugins_structural_rows_offer_save_and_survive_reload(desk),
     },
     matrix::{
         a_device_is_wired_to_this_desk_from_the_matrix(graph),

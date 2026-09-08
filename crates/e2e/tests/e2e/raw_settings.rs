@@ -56,6 +56,125 @@ fn retype(text: &str) -> String {
     format!("\u{e010}{}{text}", "\u{e003}".repeat(40))
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const WINDOW: &str = "raw:plugin:";
+    const SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:eq']";
+    driver.wait_page("page-mix").await?;
+    driver
+        .press_nth("strip[data-target-type='port'] [data-test='plugins']", 0)
+        .await?;
+    driver
+        .press_nth(".chain.adding [data-test='plugin-drop-zone']", 0)
+        .await?;
+    driver
+        .find_one_by("[data-test='plugin-pick'][data-kind='builtin:eq']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(SLOT, 1).await?;
+    driver.find_one_by(SLOT).await?.click().await?;
+    driver.wait_count("[data-test='plugin-editor']", 1).await?;
+    driver
+        .find_one_by_xpath(
+            "//*[@data-window][.//*[@data-test='plugin-editor']]//*[@data-test='show-raw']",
+        )
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count(By::XPath(&raw_row(WINDOW, "name", "raw-value")), 1)
+        .await?;
+
+    for field in api::ConfigField::PLUGIN_ROW {
+        let key = field.key().to_string();
+        let value = driver
+            .find_one_by_xpath(&raw_row(WINDOW, &key, "raw-value"))
+            .await?;
+        ensure!(
+            value.attr("readonly").await?.is_empty(),
+            "{key} is readonly"
+        );
+        driver
+            .wait_count(By::XPath(&raw_row(WINDOW, &key, "raw-save")), 1)
+            .await?;
+    }
+
+    let mut written = vec![
+        ("name", "\"Raw EQ\"".to_owned()),
+        ("plugin-width", "1".to_owned()),
+        ("insertion", "3".to_owned()),
+        ("enabled", "0".to_owned()),
+        ("chain-in", "0".to_owned()),
+        ("chain-out", "0".to_owned()),
+    ];
+    for key in ["chain-in-channels", "chain-out-channels"] {
+        let bits: i64 = driver
+            .find_one_by_xpath(&raw_row(WINDOW, key, "raw-value"))
+            .await?
+            .value()
+            .await?
+            .parse()?;
+        written.push((
+            key,
+            ((bits & !0xffff) | i64::from(api::ChannelMap::NONE.to_bits())).to_string(),
+        ));
+    }
+    for (key, payload) in &written {
+        driver
+            .find_one_by_xpath(&raw_row(WINDOW, key, "raw-value"))
+            .await?
+            .send_keys(&rewrite(payload))
+            .await?;
+        driver
+            .find_one_by_xpath(&raw_row(WINDOW, key, "raw-save"))
+            .await?
+            .click()
+            .await?;
+        driver
+            .wait_until(format!("{key} to finish saving"), async || {
+                Ok(!driver
+                    .find_one_by_xpath(&raw_row(WINDOW, key, "raw-save"))
+                    .await?
+                    .enabled()
+                    .await?)
+            })
+            .await?;
+    }
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver
+        .wait_count(By::XPath(&raw_row(WINDOW, "name", "raw-value")), 1)
+        .await?;
+    for (key, payload) in written {
+        driver
+            .wait_until(format!("stored {key} to survive reload"), async || {
+                Ok(driver
+                    .find_one_by_xpath(&raw_row(WINDOW, key, "raw-value"))
+                    .await?
+                    .value()
+                    .await?
+                    == payload)
+            })
+            .await?;
+    }
+    driver
+        .wait_count("[data-test='plugin-slot'].post-fader.bypassed", 1)
+        .await?;
+    ensure!(
+        driver
+            .find_one_by("[data-test='plugin-slot'] .chain-name")
+            .await?
+            .text()
+            .await?
+            == "Raw EQ"
+    );
+    Ok(())
+}
+
 /// Open the window on what this session has stored, which is reached from the
 /// session's own window: a client reads and writes the settings of the session
 /// it has joined and of no other, so that is the one window that can offer it.
