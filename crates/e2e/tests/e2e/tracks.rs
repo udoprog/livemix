@@ -3393,21 +3393,28 @@ async fn editor_notes(driver: &TestDriver) -> Result<Vec<(u64, u64)>> {
         .collect())
 }
 
-/// **The brush lays a run of notes, one to a grid step.** Painting is for a
-/// line of them at a time, so the press puts one down and the drag carries on
-/// laying them; a run is not one note as long as the drag.
+/// **The brush draws one note, from the press to the release.** A press puts a
+/// note down where it landed and the drag stretches that same note out to
+/// wherever the button is let go; painting is not a way to lay a line of notes
+/// at once.
 ///
-/// The count is read rather than named: how many cells the drag crosses
-/// depends on how wide the pane is drawn, so the check is that a drag lays more
-/// than the press did and that every note it laid is a grid step long.
+/// The bounds are checked against the gesture in pixels rather than in frames,
+/// because that is what the claim is about: the note the pane draws stands
+/// between the two points the pointer named. Snapping rounds each end to the
+/// nearest grid line, so a whole step is what either end is allowed to have
+/// moved.
+///
+/// One press is also one step of the history, which is what the undo at the end
+/// says: a gesture that had written a note per grid cell would need a press of
+/// it per cell to take back.
 #[tracing::instrument(skip_all)]
-pub async fn the_brush_lays_a_run_of_notes_one_to_a_grid_step(
+pub async fn the_brush_draws_one_note_from_the_press_to_the_release(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
     open_editor(driver, session).await?;
 
-    let (_, grid) = scale(driver).await?;
+    let (across, grid) = scale(driver).await?;
     ensure!(grid > 0, "a grid step of no frames");
 
     roll_tool(driver, "paint").await?;
@@ -3417,46 +3424,66 @@ pub async fn the_brush_lays_a_run_of_notes_one_to_a_grid_step(
     let roll = driver.find_one_by(EDITOR_ROLL).await?;
     let over = roll.rect().await?;
 
-    roll.click_by(-(over.width / 3.0) as i64, -(over.height * 0.3) as i64)
+    let was = editor_notes(driver).await?;
+
+    let from = -(over.width / 3.0) as i64;
+    let by = (over.width / 3.0) as i64;
+
+    let press = over.x + over.width / 2.0 + from as f64;
+    let release = press + (by + NUDGE_BY) as f64;
+
+    roll.drag_from_by(from, -(over.height * 0.3) as i64, by, 0)
         .await?;
 
-    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
-
-    let one = editor_notes(driver).await?;
-
-    roll.drag_by((over.width / 3.0) as i64, 0).await?;
     driver.drop_held().await?;
+
+    let laid = async || Ok::<_, anyhow::Error>(new_notes(editor_notes(driver).await?, &was));
+
+    driver
+        .wait_until("the brush to draw a note as long as the drag", async || {
+            Ok(laid().await?.iter().any(|(_, len)| *len > grid))
+        })
+        .await?;
+
+    let drawn = laid().await?;
+
+    ensure!(
+        drawn.len() == 1,
+        "the brush laid {} note(s) where one press is one note: {drawn:?}",
+        drawn.len()
+    );
+
+    driver.snapshot("tracks-note-painted-one").await?;
+
+    let (_, len) = drawn[0];
+    let (left, right) = new_note(driver, &was).await?;
+
+    let slack = across / 2.0 + 4.0;
+
+    ensure!(
+        (left - press).abs() <= slack,
+        "the note was drawn from {left} where the press landed at {press}"
+    );
+
+    ensure!(
+        (right - release).abs() <= slack,
+        "the note was drawn to {right} where the button was let go at {release}"
+    );
+
+    ensure!(
+        len > grid,
+        "a drag across {} grid steps drew a note of {len} frames",
+        (by as f64 / across).round()
+    );
+
+    driver.find_one_by(UNDO).await?.click().await?;
 
     driver
         .wait_until(
-            "the drag to lay more notes than the press did",
-            async || Ok(editor_notes(driver).await?.len() > one.len()),
+            "one step back to take the whole painted note away",
+            async || Ok(editor_notes(driver).await? == was),
         )
         .await?;
-
-    let laid = editor_notes(driver).await?;
-    let run = laid
-        .iter()
-        .filter(|note| !one.contains(note))
-        .collect::<Vec<_>>();
-
-    ensure!(
-        run.len() > 1,
-        "a drag across the roll laid {} note(s), which is not a run",
-        run.len()
-    );
-
-    ensure!(
-        run.iter().all(|(_, len)| *len <= grid),
-        "a note the run laid is longer than a grid step: {run:?} against {grid}"
-    );
-
-    ensure!(
-        run.iter().filter(|(_, len)| *len == grid).count() > 1,
-        "the run laid nothing a whole grid step long: {run:?} against {grid}"
-    );
-
-    driver.snapshot("tracks-note-painted-run").await?;
 
     roll_tool(driver, "drag").await?;
     driver.wait_count(&roll_lit("drag"), 1).await?;
@@ -3475,6 +3502,41 @@ pub async fn the_brush_lays_a_run_of_notes_one_to_a_grid_step(
     );
 
     Ok(())
+}
+
+/// **How far a drag carries the pointer beyond what it was asked for.** Every
+/// drag the harness makes nudges the pointer first, so that the page sees a
+/// move at all before the one that matters.
+const NUDGE_BY: i64 = 8;
+
+/// Which of the notes the pane is drawing were not there before the gesture.
+fn new_notes(notes: Vec<(u64, u64)>, was: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    notes
+        .into_iter()
+        .filter(|note| !was.contains(note))
+        .collect()
+}
+
+/// **Which pixels the pane draws the one new note between**, left edge and
+/// right, which is what says whether the gesture landed where it was aimed.
+async fn new_note(driver: &TestDriver, was: &[(u64, u64)]) -> Result<(f64, f64)> {
+    for note in driver.find_all(By::Css(EDITOR_NOTE)).await? {
+        let at = note.attr("data-at").await?.parse();
+        let len = note.attr("data-len").await?.parse();
+
+        let (Ok(at), Ok(len)) = (at, len) else {
+            continue;
+        };
+
+        if was.contains(&(at, len)) {
+            continue;
+        }
+
+        let rect = note.rect().await?;
+        return Ok((rect.x, rect.x + rect.width));
+    }
+
+    bail!("the pane is drawing no note the brush did not draw")
 }
 
 /// How tall one semitone is drawn in the pane, read off the first note the

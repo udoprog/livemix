@@ -956,6 +956,7 @@ pub(crate) enum Msg {
     },
     DrawNote(MouseEvent),
     PaintNote(MouseEvent),
+    PressPaintNote(MouseEvent),
     KeyDown(u8),
     KeyUp,
     SetRollTool(RollTool),
@@ -2165,7 +2166,7 @@ impl Component for Tracks {
                         return Component::update(self, ctx, Msg::Released);
                     }
 
-                    return self.paint_run(ctx, at, y);
+                    return self.paint_drag(at);
                 }
 
                 if self.note_drag.is_some() || self.note_band.is_some() {
@@ -2456,6 +2457,7 @@ impl Component for Tracks {
             }
             Msg::DrawNote(event) => self.draw_note(ctx, &event),
             Msg::PaintNote(event) => self.paint_note(ctx, &event),
+            Msg::PressPaintNote(event) => self.press_paint_note(ctx, &event),
             Msg::KeyDown(pitch) => self.key_down(pitch),
             Msg::KeyUp => self.key_up(ctx),
             Msg::SetRollTool(tool) => {
@@ -2514,7 +2516,7 @@ impl Component for Tracks {
                 false => Component::update(self, ctx, Msg::RemoveSnippet),
             },
             Msg::Released => {
-                if self.note_paint.take().is_some() {
+                if self.drop_paint(ctx) {
                     return true;
                 }
 

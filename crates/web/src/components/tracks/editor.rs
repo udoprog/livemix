@@ -191,7 +191,7 @@ impl Tracks {
             }
 
             match tool {
-                RollTool::Paint => Some(Msg::PaintNote(e.unchecked_into())),
+                RollTool::Paint => Some(Msg::PressPaintNote(e.unchecked_into())),
                 RollTool::Drag => Some(Msg::PressNoteBand { snippet, event: e }),
             }
         });
@@ -633,8 +633,8 @@ impl Tracks {
 
     /// **How far apart the lines quantize puts a note on are, in frames.**
     ///
-    /// Not [`Tracks::grid_step`], which is the spacing of the lines that are
-    /// drawn and is what a painted run is laid on: quantize is asked for an
+    /// Not [`api::TracksConfig::grid`], which is the spacing of the lines that
+    /// are drawn and what a note is placed against: quantize is asked for an
     /// interval of its own, so a grid drawn every beat can still be quantized
     /// against sixteenths. Whole frames, so that a start and a length are
     /// rounded to the same step and pressing twice stays pressing once.

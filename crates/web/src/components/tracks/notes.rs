@@ -94,14 +94,26 @@ impl NoteBand {
     }
 }
 
-/// **A paint drag under way**, and the cell it last laid a note in, so that
-/// carrying the pointer across one cell does not lay the same note twice.
+/// **A paint drag under way**, and the note it is drawing. `from` is where the
+/// press landed, which is the end the drag does not move; `least` is how long
+/// the press alone drew it, which is as short as the drag can pull it back to.
+///
+/// The note is drawn from here rather than from the take's own notes until the
+/// release, so that a gesture nobody has finished writes nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct NotePaint {
     snippet: SnippetId,
     part: usize,
-    roll: RollBox,
-    last: (u64, u8),
+    from: u64,
+    least: u64,
+    note: api::Note,
+}
+
+/// **What a press with the brush turned out to be**: a note the gesture will go
+/// on to draw, or a press the roll has already answered for.
+enum Painting {
+    Note(NotePaint),
+    Done(bool),
 }
 
 /// **A key of the pane's keyboard being held**, and what it will write when it
@@ -337,7 +349,9 @@ impl Tracks {
         }
     }
 
-    /// The notes one take's roll draws, and which of them are picked.
+    /// **The notes one take's roll draws, and which of them are picked.** The
+    /// note under the brush is not on the take until the release, so it is
+    /// drawn from the gesture until then.
     pub(crate) fn roll_of(
         &self,
         snippet_id: SnippetId,
@@ -353,7 +367,20 @@ impl Tracks {
             _ => Nudge::default(),
         };
 
-        (self.notes.get(&(snippet_id, part)).cloned(), picked, nudge)
+        let notes = self.notes.get(&(snippet_id, part)).cloned();
+
+        let notes = match self.note_paint {
+            Some(paint) if paint.snippet == snippet_id && paint.part == part => {
+                let mut drawn = notes.map_or_else(Vec::new, |notes| (*notes).clone());
+
+                drawn.push(paint.note);
+                drawn.sort_by_key(api::Note::key);
+                Some(Rc::new(drawn))
+            }
+            _ => notes,
+        };
+
+        (notes, picked, nudge)
     }
 
     /// One take's note press, made the first time its roll is drawn and kept
@@ -1112,45 +1139,77 @@ impl Tracks {
     ///
     /// A drawn note is one step of the grid long, which is the unit the snap
     /// that placed it works in, and is struck as hard as the take's last note
-    /// was so that drawing into a part matches what is already there.
+    /// was so that drawing into a part matches what is already there. This is
+    /// the whole of a double-click, which has no release of its own left to
+    /// wait for; the brush begins the same note and lets the drag have its say
+    /// first.
     pub(crate) fn paint_note(&mut self, ctx: &Context<Self>, event: &MouseEvent) -> bool {
+        let paint = match self.begin_paint(ctx, event) {
+            Painting::Note(paint) => paint,
+            Painting::Done(taken) => return taken,
+        };
+
+        self.send_edit(ctx, paint.snippet, paint.part, Vec::new(), vec![paint.note]);
+        true
+    }
+
+    /// **The brush's own press, which is the head of a gesture.** Nothing is
+    /// written yet: the note is drawn where the press landed and the release is
+    /// what puts it on the take, so that one gesture is one edit and one step
+    /// of the history however far the drag wandered.
+    pub(crate) fn press_paint_note(&mut self, ctx: &Context<Self>, event: &MouseEvent) -> bool {
+        let paint = match self.begin_paint(ctx, event) {
+            Painting::Note(paint) => paint,
+            Painting::Done(taken) => return taken,
+        };
+
+        self.note_paint = Some(paint);
+        true
+    }
+
+    /// **What a press on the roll draws**, before anything is done with it.
+    ///
+    /// A press that is not on a take's roll at all is answered here rather than
+    /// deferred: a stem is a velocity to put back, and empty pane is a take to
+    /// make. Neither is a note being drawn, so neither leaves a gesture behind.
+    fn begin_paint(&mut self, ctx: &Context<Self>, event: &MouseEvent) -> Painting {
         let Some(under) = element_at(event) else {
-            return false;
+            return Painting::Done(false);
         };
 
         if let Some(stem) = under.closest(".piano-stem").ok().flatten() {
-            return self.reset_velocity(ctx, &stem);
+            return Painting::Done(self.reset_velocity(ctx, &stem));
         }
 
         if under.closest(".piano-note").ok().flatten().is_some() {
-            return false;
+            return Painting::Done(false);
         }
 
         let (Some(snippet_id), Some(part)) = (snippet_of(&under), part_of(&under)) else {
-            return self.draw_editor_note(ctx, event, &under);
+            return Painting::Done(self.draw_editor_note(ctx, event, &under));
         };
 
         let Some(roll) = under.closest(".piano-roll").ok().flatten() else {
-            return false;
+            return Painting::Done(false);
         };
 
         if !self.draggable(snippet_id) {
-            return false;
+            return Painting::Done(false);
         }
 
         let (Some(roll), Some(y)) = (
             self.roll_box_of(snippet_id, &roll),
             down_of(&self.lanes, event),
         ) else {
-            return false;
+            return Painting::Done(false);
         };
 
         let Some(fraction) = fraction_of(&self.ruler, event) else {
-            return false;
+            return Painting::Done(false);
         };
 
         let Some((start, offset, span)) = self.part_place(snippet_id, part) else {
-            return false;
+            return Painting::Done(false);
         };
 
         let note = self.drawn_note(snippet_id, part, roll.pitch_at(y), {
@@ -1178,46 +1237,29 @@ impl Tracks {
             picked: Rc::new(HashSet::from([note.key()])),
         });
 
-        self.note_paint = Some(NotePaint {
+        Painting::Note(NotePaint {
             snippet: snippet_id,
             part,
-            roll,
-            last: (note.at, note.note),
-        });
-
-        self.send_edit(ctx, snippet_id, part, Vec::new(), vec![note]);
-
-        true
+            from: at,
+            least: len,
+            note,
+        })
     }
 
-    /// **How far apart a run of painted notes stands**, which is one step of
-    /// the grid. There is no other spacing to fall back on: a run without a
-    /// grid would be a run of notes as short as the pointer is quick.
-    pub(crate) fn grid_step(&self) -> Option<u64> {
-        let config = self.global.tracks_config();
-
-        if !config.has_grid() {
-            return None;
-        }
-
-        let step = (config.grid() * self.rate()).round() as u64;
-
-        (step >= 1).then_some(step)
-    }
-
-    /// **Carry a paint drag on**, laying a note in every grid cell it reaches.
+    /// **Carry a paint drag on**, stretching the note the press began until it
+    /// reaches wherever the pointer is.
     ///
-    /// Painting is for a line of notes at a time - a hi-hat's worth - so the
-    /// drag lays a run rather than stretching one note, and a cell that is
-    /// overshot is taken back by deleting rather than by dragging back. With no
-    /// grid there is no step to lay them on, and the drag adds nothing to the
-    /// note the press made.
-    pub(crate) fn paint_run(&mut self, ctx: &Context<Self>, at: f64, y: f64) -> bool {
+    /// One press is one note: the press says where it starts and the release
+    /// says where it ends, the way the list's own brush drags a take out. The
+    /// pitch is the press's and is not the drag's to move - a drag that slid
+    /// off its row would be a note nobody aimed at - and a drag back past the
+    /// press turns the note around rather than writing nothing, which is what
+    /// makes the gesture readable in either direction.
+    ///
+    /// A note is never shorter than the press alone drew, so a drag that goes
+    /// nowhere leaves exactly what a double-click would have left.
+    pub(crate) fn paint_drag(&mut self, at: f64) -> bool {
         let Some(paint) = self.note_paint else {
-            return false;
-        };
-
-        let Some(step) = self.grid_step() else {
             return false;
         };
 
@@ -1226,49 +1268,30 @@ impl Tracks {
         };
 
         let frame = self.frames_of(at);
-        let cell = (frame / step).saturating_mul(step);
-
-        let pitch = paint
-            .roll
-            .pitch_at(y)
-            .ceil()
-            .clamp(0.0, f64::from(MAX_PITCH)) as u8;
-
-        let note = self.drawn_note(
-            paint.snippet,
-            paint.part,
-            f64::from(pitch),
-            cell.saturating_sub(start).saturating_add(offset),
-        );
+        let frame = self.snap_point(frame, Landing::Note).unwrap_or(frame);
+        let to = frame.saturating_sub(start).saturating_add(offset);
 
         let last = offset.saturating_add(span);
 
-        let at = note
-            .at
+        let at = paint
+            .from
+            .min(to)
             .clamp(offset, last.saturating_sub(MIN_LEN).max(offset));
 
-        let (len, cut) = fitted(at, note.len, last);
+        let (len, cut) = fitted(at, paint.from.abs_diff(to).max(paint.least), last);
+
+        let note = api::Note {
+            at,
+            len,
+            ..paint.note
+        };
+
+        if note == paint.note {
+            return false;
+        }
 
         self.shortened = cut;
-
-        let note = api::Note { at, len, ..note };
-
-        if (note.at, note.note) == paint.last {
-            return false;
-        }
-
-        self.note_paint = Some(NotePaint {
-            last: (note.at, note.note),
-            ..paint
-        });
-
-        if self
-            .notes
-            .get(&(paint.snippet, paint.part))
-            .is_some_and(|notes| notes.iter().any(|held| held.key() == note.key()))
-        {
-            return false;
-        }
+        self.note_paint = Some(NotePaint { note, ..paint });
 
         self.roll = Some(Roll {
             snippet: paint.snippet,
@@ -1276,8 +1299,17 @@ impl Tracks {
             picked: Rc::new(HashSet::from([note.key()])),
         });
 
-        self.send_edit(ctx, paint.snippet, paint.part, Vec::new(), vec![note]);
+        true
+    }
 
+    /// **Put the painted note on the take**, which is what the release of the
+    /// brush is for. Until now it was only drawn.
+    pub(crate) fn drop_paint(&mut self, ctx: &Context<Self>) -> bool {
+        let Some(paint) = self.note_paint.take() else {
+            return false;
+        };
+
+        self.send_edit(ctx, paint.snippet, paint.part, Vec::new(), vec![paint.note]);
         true
     }
 

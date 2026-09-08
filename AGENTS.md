@@ -2266,9 +2266,22 @@ left exact rather than held to `MIN_GRID`: a sixty-fourth-note triplet at 400bpm
 is shorter than the narrowest grid livemix draws, and rounding it would quantize
 to something nobody asked for.
 
-Note that `Tracks::grid_step` and `Tracks::quantize_step` are two different
-questions - the spacing a painted run is laid on, and the interval quantize
+Note that `TracksConfig::grid` and `Tracks::quantize_step` are two different
+questions - the spacing a note is placed against, and the interval quantize
 rounds to - and a press called quantize reads the second.
+
+The roll's brush draws one note per press, and one edit per gesture.
+`Tracks::press_paint_note` works out the note the press landed on and keeps it
+in `NotePaint`, `Tracks::paint_drag` stretches it to wherever the pointer has
+reached, and `Tracks::drop_paint` is what writes it - so the press says where
+the note starts, the release says how long it is, and the history gets one step
+however far the drag wandered. Until the release the note is not on the take at
+all: `Tracks::roll_of` draws it out of the gesture. The pitch is the press's and
+the drag does not move it; a drag back past the press turns the note around, and
+a drag that goes nowhere leaves the grid step a double-click would have left.
+`Tracks::paint_note` is the double-click's way in and writes at once, since a
+double-click has no release of its own left to wait for. The brush does not lay
+a run of notes, which is what it did before.
 
 A note in a shared recording is edited from the part containing its onset.
 Later parts draw a clipped continuation, not another editable note: selecting
