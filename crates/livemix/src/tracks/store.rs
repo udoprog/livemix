@@ -2811,10 +2811,13 @@ mod tests {
         Ok(())
     }
 
-    /// **A render reads the audio a lane holds and nothing else.** A `.lmid` is
-    /// not a WAV, so a lane holding only notes has nothing to render — where a
-    /// render that counted it would hand back a file of silence and call it the
-    /// take, which is a wrong answer rather than a refusal.
+    /// **A render reads the audio a lane holds and nothing else, and says so
+    /// where that is none of it.** A `.lmid` is not a WAV, so counting one
+    /// would hand back a file of silence and call it the take. Dropping it is
+    /// right where audio remains beside it; where it was the whole lane there
+    /// is nothing to hand back and the lane is refused by name, because
+    /// "nothing recorded" is a false thing to say about a lane somebody has
+    /// recorded onto.
     #[tokio::test]
     async fn rendering_a_lane_reads_the_audio_it_holds_and_no_notes() -> anyhow::Result<()> {
         const MIDI: u32 = 2;
@@ -2840,9 +2843,20 @@ mod tests {
         rig.rolling(false, false);
         rig.store.work().await?;
 
+        let refused = super::super::export::render(&rig.shared, notes_only)
+            .err()
+            .expect("a lane of notes is refused rather than answered empty");
+
         assert!(
-            super::super::export::render(&rig.shared, notes_only)?.is_none(),
-            "a lane of notes rendered a WAV of something"
+            refused.is::<super::super::export::MidiTakeUnsupported>(),
+            "a lane of notes rendered a WAV of something: {refused}"
+        );
+
+        assert!(
+            refused
+                .to_string()
+                .ends_with("MIDI takes cannot be exported as WAV"),
+            "the refusal did not say what it was: {refused}"
         );
 
         let rendered = super::super::export::render(&rig.shared, both)?
@@ -2852,6 +2866,90 @@ mod tests {
 
         assert_eq!(spec.sample_rate, 48_000);
         assert_eq!(spec.channels, 2);
+
+        Ok(())
+    }
+
+    /// **A selection is not all-or-nothing.** Asking for a MIDI take beside an
+    /// audio one used to answer with neither: `take` returned the refusal
+    /// through `?`, so the whole loop ended on it and the WAV that had already
+    /// rendered went out with it. What rendered is the person's work and is
+    /// kept whatever is refused beside it.
+    ///
+    /// The MIDI take is named first on purpose - that is the order the defect
+    /// needed, and a selection that happens to render everything before it
+    /// fails would pass either way.
+    #[tokio::test]
+    async fn a_refused_take_does_not_take_the_rendered_ones_with_it() -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let (track, mut ends) = rig.both_lane()?;
+        let state = rig.shared.shared();
+
+        state.set_track_arm(track, true);
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        Rig::feed_with(&mut ends.capture, 4_800, 0.25);
+        assert!(ends.capture_events.write(0, 2, &[0x90, 60, 100]));
+        assert!(ends.capture_events.write(2_400, 2, &[0x80, 60, 0]));
+
+        rig.at(4_800);
+        rig.store.work().await?;
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        let all: Vec<_> = state.tracks().lock()[&track]
+            .snippets
+            .keys()
+            .copied()
+            .collect();
+
+        assert_eq!(all.len(), 2, "the lane did not take one of each kind");
+
+        let mut notes = Vec::new();
+        let mut audio = Vec::new();
+
+        for snippet in all {
+            let (_, _, _, _, _, _, _, signal) =
+                state.snippet_export(snippet).expect("finished take");
+
+            if signal.is_midi() {
+                notes.push(snippet);
+            } else {
+                audio.push(snippet);
+            }
+        }
+
+        assert_eq!((notes.len(), audio.len()), (1, 1));
+
+        let selection = [notes[0], audio[0]];
+        let (rendered, refused) = crate::web::gather(&rig.shared, &[], &selection);
+
+        assert_eq!(
+            rendered.len(),
+            1,
+            "the audio take was dropped along with the refusal"
+        );
+
+        assert!(rendered[0].name.ends_with(".wav"));
+
+        let mut reader = hound::WavReader::new(std::io::Cursor::new(rendered[0].bytes.clone()))?;
+        assert_eq!(reader.spec().sample_rate, 48_000);
+        assert_eq!(
+            reader.samples::<f32>().collect::<Result<Vec<_>, _>>()?,
+            vec![0.25; 9_600],
+            "the take that rendered is not the one that was asked for"
+        );
+
+        assert_eq!(refused.len(), 1, "the MIDI take was not accounted for");
+
+        let said = crate::web::Refused::answer(&refused).expect("a reason worth quoting");
+
+        assert!(
+            said.ends_with("MIDI takes cannot be exported as WAV"),
+            "the refusal did not say what it was: {said}"
+        );
 
         Ok(())
     }
@@ -2892,7 +2990,12 @@ mod tests {
                     .err()
                     .expect("explicit MIDI refusal");
                 assert!(error.is::<MidiTakeUnsupported>());
-                assert_eq!(error.to_string(), "MIDI takes cannot be exported as WAV");
+                assert!(
+                    error
+                        .to_string()
+                        .ends_with("MIDI takes cannot be exported as WAV"),
+                    "the refusal did not say what it was: {error}"
+                );
                 assert_eq!(files.storage().read(&path)?, original);
             } else {
                 let rendered = take(&rig.shared, snippet)?.expect("audio WAV");

@@ -1,3 +1,4 @@
+use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -196,29 +197,12 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
 
     let shared = state.shared.clone();
 
-    let rendered = match blocking::spawn("track-export", move || {
-        let mut rendered = Vec::new();
-
-        for track_id in query.tracks {
-            if let Some(file) = crate::tracks::export::render(&shared, track_id)? {
-                rendered.push(file);
-            }
-        }
-
-        for snippet_id in query.snippets {
-            if let Some(file) = crate::tracks::export::take(&shared, snippet_id)? {
-                rendered.push(file);
-            }
-        }
-
-        anyhow::Ok(rendered)
+    let (mut rendered, refused) = match blocking::spawn("track-export", move || {
+        gather(&shared, &query.tracks, &query.snippets)
     })
     .await
     {
-        Ok(Ok(rendered)) => rendered,
-        Ok(Err(error)) => {
-            return export_failure(error);
-        }
+        Ok(both) => both,
         Err(error) => {
             tracing::error!("Export failed: {error}");
             return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
@@ -226,10 +210,14 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
     };
 
     if rendered.is_empty() {
-        return (StatusCode::NO_CONTENT, "nothing recorded").into_response();
+        return match Refused::answer(&refused) {
+            Some(said) => (StatusCode::BAD_REQUEST, said).into_response(),
+            None if refused.is_empty() => {
+                (StatusCode::NO_CONTENT, "nothing recorded").into_response()
+            }
+            None => (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response(),
+        };
     }
-
-    let mut rendered = rendered;
 
     if rendered.len() == 1 {
         let Some(first) = rendered.pop() else {
@@ -268,15 +256,85 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
     }
 }
 
-fn export_failure(error: anyhow::Error) -> Response {
-    use axum::http::StatusCode;
+/// Render every item of a selection, keeping what came out and why the rest
+/// did not.
+///
+/// **One item failing is not the selection failing.** Rendering used to stop at
+/// the first error and hand back nothing, so one lane of notes among a dozen
+/// takes cost all twelve; what rendered is the person's work and is kept
+/// whatever happened beside it.
+pub(crate) fn gather(
+    shared: &crate::shared::Shared,
+    tracks: &[api::TrackId],
+    snippets: &[api::SnippetId],
+) -> (Vec<crate::tracks::export::Rendered>, Vec<Refused>) {
+    let mut rendered = Vec::new();
+    let mut refused = Vec::new();
 
-    if let Some(reason) = error.downcast_ref::<crate::tracks::export::MidiTakeUnsupported>() {
-        return (StatusCode::BAD_REQUEST, reason.to_string()).into_response();
+    for &track_id in tracks {
+        match crate::tracks::export::render(shared, track_id) {
+            Ok(Some(file)) => rendered.push(file),
+            Ok(None) => {}
+            Err(error) => refused.push(Refused::of(track_id, &error)),
+        }
     }
 
-    tracing::error!("Export failed: {error}");
-    (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response()
+    for &snippet_id in snippets {
+        match crate::tracks::export::take(shared, snippet_id) {
+            Ok(Some(file)) => rendered.push(file),
+            Ok(None) => {}
+            Err(error) => refused.push(Refused::of(snippet_id, &error)),
+        }
+    }
+
+    (rendered, refused)
+}
+
+/// Why one item of an export selection produced no file.
+pub(crate) enum Refused {
+    /// Something the caller asked for and can do something about, in words
+    /// meant for them.
+    Told(String),
+    /// Anything else. A path, an io error or a corrupt file is a fault rather
+    /// than an answer, so it goes to the log and the caller is told only that
+    /// the export failed.
+    Hidden,
+}
+
+impl Refused {
+    /// Classify one item's error, logging the ones that must not be quoted
+    /// back. `item` names the thing only in the log, because a refusal worth
+    /// quoting already carries what the person called it.
+    pub(crate) fn of(item: impl fmt::Display, error: &anyhow::Error) -> Self {
+        if let Some(reason) = error.downcast_ref::<crate::tracks::export::MidiTakeUnsupported>() {
+            return Refused::Told(reason.to_string());
+        }
+
+        tracing::error!("Export failed for {item}: {error}");
+        Refused::Hidden
+    }
+
+    /// What to say when nothing rendered at all: every refusal's own words
+    /// where every one of them has some, and nothing where any single fault is
+    /// in the list - one unquotable error makes the whole answer generic
+    /// rather than a partial account with a hole in it.
+    pub(crate) fn answer(refused: &[Refused]) -> Option<String> {
+        if refused.is_empty() {
+            return None;
+        }
+
+        let mut said = Vec::with_capacity(refused.len());
+
+        for one in refused {
+            let Refused::Told(reason) = one else {
+                return None;
+            };
+
+            said.push(reason.as_str());
+        }
+
+        Some(said.join("\n"))
+    }
 }
 
 /// Where this process is listening, and what it was told to listen on.
@@ -2993,31 +3051,74 @@ async fn snippet_notes(
 mod tests {
     use super::Export;
 
-    #[tokio::test]
-    async fn unsupported_midi_exports_are_bad_requests_not_audio_failures() {
-        use axum::http::StatusCode;
+    /// **A refusal keeps its words and a fault does not.** The downcast has to
+    /// survive the context `render` and `take` are called through, which is
+    /// what `anyhow`'s chain search is for and what this pins.
+    #[test]
+    fn a_refusal_is_quoted_back_and_a_fault_is_not() {
+        use super::Refused;
 
-        let unsupported = anyhow::Error::new(crate::tracks::export::MidiTakeUnsupported)
-            .context("Rendering a selection");
-        for (error, status, text) in [
-            (
-                unsupported,
-                StatusCode::BAD_REQUEST,
-                "MIDI takes cannot be exported as WAV",
+        let unsupported = anyhow::Error::new(crate::tracks::export::MidiTakeUnsupported::new(
+            "Drum notes",
+        ))
+        .context("Rendering a selection");
+
+        assert!(matches!(
+            Refused::of(api::SnippetId::new(7), &unsupported),
+            Refused::Told(said) if said == "Drum notes: MIDI takes cannot be exported as WAV"
+        ));
+
+        assert!(matches!(
+            Refused::of(
+                api::SnippetId::new(7),
+                &anyhow::anyhow!("Reading a private take path"),
             ),
-            (
-                anyhow::anyhow!("Reading a private take path"),
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "export failed",
-            ),
-        ] {
-            let response = super::export_failure(error);
-            assert_eq!(response.status(), status);
-            let body = axum::body::to_bytes(response.into_body(), 1024)
-                .await
-                .expect("response body");
-            assert_eq!(body.as_ref(), text.as_bytes());
-        }
+            Refused::Hidden
+        ));
+    }
+
+    /// **One unquotable fault makes the whole answer generic.** A list that
+    /// names two items and silently omits a third reads as a complete account
+    /// of what went wrong, and is not one.
+    #[test]
+    fn an_answer_is_every_reason_or_none_of_them() {
+        use super::Refused;
+
+        assert_eq!(Refused::answer(&[]), None);
+
+        assert_eq!(
+            Refused::answer(&[Refused::Told(String::from("a: not WAV"))]),
+            Some(String::from("a: not WAV"))
+        );
+
+        assert_eq!(
+            Refused::answer(&[
+                Refused::Told(String::from("a: not WAV")),
+                Refused::Told(String::from("b: not WAV")),
+            ]),
+            Some(String::from("a: not WAV\nb: not WAV"))
+        );
+
+        assert_eq!(
+            Refused::answer(&[Refused::Told(String::from("a: not WAV")), Refused::Hidden]),
+            None
+        );
+    }
+
+    /// **An unnamed refusal still says what it is about.** `MidiTakeUnsupported`
+    /// carries the name so that one refusal out of several is identifiable, and
+    /// a lane nobody has named must not answer with a bare colon.
+    #[test]
+    fn a_nameless_refusal_reads_as_a_sentence() {
+        assert_eq!(
+            crate::tracks::export::MidiTakeUnsupported::new("").to_string(),
+            "MIDI takes cannot be exported as WAV"
+        );
+
+        assert_eq!(
+            crate::tracks::export::MidiTakeUnsupported::new("Lead").to_string(),
+            "Lead: MIDI takes cannot be exported as WAV"
+        );
     }
 
     /// **A MIDI take answers with its notes, an edit changes them on the disk,

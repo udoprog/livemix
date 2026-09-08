@@ -16,12 +16,29 @@ pub(crate) struct Rendered {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// A take, or a whole lane of them, that holds notes where a WAV needs audio.
+/// It carries what the person called the thing so that one refusal out of a
+/// selection of several says which one it is about.
 #[derive(Debug)]
-pub(crate) struct MidiTakeUnsupported;
+pub(crate) struct MidiTakeUnsupported {
+    named: String,
+}
+
+impl MidiTakeUnsupported {
+    pub(crate) fn new(named: impl Into<String>) -> Self {
+        Self {
+            named: named.into(),
+        }
+    }
+}
 
 impl std::fmt::Display for MidiTakeUnsupported {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("MIDI takes cannot be exported as WAV")
+        if self.named.is_empty() {
+            return f.write_str("MIDI takes cannot be exported as WAV");
+        }
+
+        write!(f, "{}: MIDI takes cannot be exported as WAV", self.named)
     }
 }
 
@@ -57,7 +74,10 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
         (end, snippets)
     };
 
-    let name = sanitize(&state.track_name(track_id).unwrap_or_default());
+    let named = state.track_name(track_id).unwrap_or_default();
+    let name = sanitize(&named);
+
+    let mut notes = 0usize;
 
     let snippets: Vec<(String, u64, u64, u64, api::SampleFormat)> = {
         let recordings = state.recordings().lock();
@@ -71,6 +91,7 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
                 // WAV. Left in, it would decide the rate and width of the whole
                 // render and then be skipped a block at a time as unreadable.
                 if recording.signal.is_midi() {
+                    notes += 1;
                     return None;
                 }
 
@@ -78,6 +99,14 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
             })
             .collect()
     };
+
+    // **A lane of nothing but notes is refused, not answered empty.** Dropping
+    // the MIDI is right where audio remains to render beside it, and is the
+    // whole of the lane where none does - and "nothing recorded" is then a
+    // false thing to say about a lane somebody has recorded onto.
+    if snippets.is_empty() && notes > 0 {
+        return Err(MidiTakeUnsupported::new(named).into());
+    }
 
     let Some((rate, channels)) = state
         .recordings()
@@ -174,7 +203,7 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
     };
 
     if signal.is_midi() {
-        return Err(MidiTakeUnsupported.into());
+        return Err(MidiTakeUnsupported::new(name).into());
     }
 
     let name = sanitize(&name);
