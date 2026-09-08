@@ -3935,6 +3935,12 @@ pub async fn a_held_key_is_on_the_take_before_it_is_let_go(
 /// the tape rolling, so a seeded take would be playing its own notes into the
 /// same cell and the press would only be read there when it happened to land
 /// last. See [`capturing_bare_midi_lane`].
+///
+/// **It ends with every gate open and the press recording**, which is what
+/// makes the three refusals mean anything. Each of them asserts an absence, and
+/// an absence is what a press that never reached the desk would produce as
+/// well - so a test with only those three would pass just as happily against a
+/// keyboard wired to nothing at all.
 #[tracing::instrument(skip_all)]
 pub async fn a_key_records_nothing_unless_every_gate_is_open(
     driver: &mut TestDriver,
@@ -3971,6 +3977,24 @@ pub async fn a_key_records_nothing_unless_every_gate_is_open(
 
         set_gate(driver, missing, true).await?;
     }
+
+    // And with all three open, the same press records. Without this the three
+    // above prove nothing: a press that never reached the desk at all would
+    // record nothing every time and pass each of them.
+    let key = driver.find_one_by(EDITOR_MIDDLE_C).await?;
+
+    key.drag_by(0, 0).await?;
+    driver.wait_count(EDITOR_KEY_HELD, 1).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    driver.drop_held().await?;
+    driver.wait_count(EDITOR_KEY_HELD, 0).await?;
+
+    driver
+        .wait_until(
+            "the press to be recorded with every gate open",
+            async || Ok(!editor_notes(driver).await?.is_empty()),
+        )
+        .await?;
 
     Ok(())
 }
