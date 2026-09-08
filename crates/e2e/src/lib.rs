@@ -937,6 +937,20 @@ impl TestDriver {
                  : '; nothing has claimed the page yet'; \
              out += `, ${mounted} element(s) are mounted under the body`; \
              if (threw) { out += `, and the page threw: ${threw}`; } \
+             out += `, the document is ${document.readyState}`; \
+             out += `, the bundle's exports are ${typeof window.wasmBindings}`; \
+             try { new WebAssembly.Module( \
+                 new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); \
+                 out += ', an empty module still compiles'; } \
+             catch (e) { out += ', and an empty module will not compile: ' + e; } \
+             out += ', history=' + history.length; \
+             const nav = performance.getEntriesByType('navigation')[0]; \
+             if (nav) { out += `, the document was answered after \
+                 ${Math.max(0, Math.round(nav.responseEnd))}ms`; } \
+             for (const got of performance.getEntriesByType('resource')) { \
+                 if (!/\\.(wasm|js)(\\?|$)/.test(got.name)) { continue; } \
+                 out += `, ${got.name.split('/').pop()} was fetched in \
+                     ${Math.round(got.duration)}ms`; } \
              return out;";
 
         let told = self.inner.execute(script, Vec::new()).await?;

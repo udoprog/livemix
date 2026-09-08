@@ -433,6 +433,7 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
     mut open_browser: impl FnMut() -> F,
 ) -> Result<()> {
     let mut browser = None;
+    let mut used = 0usize;
 
     while !cancel.stopped() {
         let Some(Test { name, start, setup }) = queue.borrow_mut().pop_front() else {
@@ -442,6 +443,7 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
         let mut open = match browser.take() {
             Some(browser) => browser,
             None => {
+                used = 0;
                 let opening = open_browser();
                 let stopped = async {
                     cancel.wait().await;
@@ -500,11 +502,18 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
             break;
         };
 
-        if result.is_ok() {
+        used += 1;
+
+        if result.is_err() {
+            if let Err(error) = open.close().await {
+                tracing::warn!(?error, "closing the browser after a failing test");
+                result =
+                    result.map_err(|original| crate::driver::with_cleanup(original, Err(error)));
+            }
+        } else if keeps_browser(used) {
             browser = Some(open);
         } else if let Err(error) = open.close().await {
-            tracing::warn!(?error, "closing the browser after a failing test");
-            result = result.map_err(|original| crate::driver::with_cleanup(original, Err(error)));
+            tracing::warn!(?error, "closing a browser that had run its course");
         }
 
         report.borrow_mut().record(name, result);
@@ -520,6 +529,14 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[test]
+    fn a_browser_is_replaced_once_it_has_run_its_course() {
+        assert!(keeps_browser(1));
+        assert!(keeps_browser(BROWSER_LIFE - 1));
+        assert!(!keeps_browser(BROWSER_LIFE));
+        assert!(!keeps_browser(BROWSER_LIFE + 1));
+    }
 
     fn queue() -> Rc<RefCell<VecDeque<Test>>> {
         Rc::new(RefCell::new(
@@ -636,6 +653,27 @@ fn commentary(listing: bool) -> Box<dyn std::io::Write> {
     } else {
         Box::new(std::io::stdout())
     }
+}
+
+/// How many tests one browser takes before it is replaced.
+///
+/// A browser is reused between tests, and every test navigates it to a fresh
+/// port. What that costs is not paid back: the pages behind it stay in session
+/// history, each holding its own copy of an unoptimised bundle, and past about
+/// thirty of them Firefox stops being able to find room for the next one -
+/// `WebAssembly.compile` answers `InternalError: out of memory`, `init` never
+/// finishes, and the page mounts nothing at all. Measured, the drops came at 34,
+/// 37 and 40 navigations at `--parallel 2`, and at 50 with a single browser,
+/// which is the point: halving how many browsers are alive at once did not
+/// prevent it, so what accumulates is per browser and not machine-wide. Twenty
+/// is comfortably clear of the shallowest of those, and costs one browser start
+/// per twenty tests.
+const BROWSER_LIFE: usize = 20;
+
+/// Whether a browser that has just carried a test through is kept for the next
+/// one, given how many it has carried already.
+fn keeps_browser(used: usize) -> bool {
+    used < BROWSER_LIFE
 }
 
 /// What the run was asked for.

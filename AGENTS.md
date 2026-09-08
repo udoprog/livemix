@@ -3431,6 +3431,42 @@ fix again narrows each time.
 The runner prints the `--last-session` command itself when a run leaves
 something behind.
 
+**A page that mounts nothing is a browser out of room, and the browser is
+replaced every twenty tests to stop it.** One `tracks::` test per full run used
+to drop with *nothing has claimed the page yet, 0 element(s) are mounted under
+the body*, and pass on a solo re-run, the name varying each time. None of the
+obvious readings survived measurement, and each is worth not re-testing:
+
+- **The 15s budget is not too short.** A load that works is 0.4s to 1.7s. The
+  failure is 15s+, which is a different thing happening, not that distribution's
+  tail.
+- **The bytes arrive.** At the moment of the timeout the document is `complete`
+  after a few ms and the whole bundle has been fetched, status 200, all
+  76,762,712 bytes of it, in about 200ms. `serve_dir` is answering fine.
+- **Nothing is thrown.** With the error watcher armed *before* the wait there is
+  no uncaught error, no unhandled rejection and no `console.error`. The failure
+  is inside the module script's top-level await, where none of those can see it.
+- **Going to the page again does not clear it.** A retry was written on that
+  assumption and the second attempt failed identically; the code is gone.
+
+What is actually happening is that `WebAssembly.compile` answers `InternalError:
+out of memory`, so `init` never finishes and Yew never mounts. An *empty* module
+still compiles at that moment, so the process is not at its ceiling outright -
+it is the one large allocation failing against a heap that has no room left for
+it. The room goes because a browser is reused between tests and every test
+navigates it to a fresh port, leaving the pages behind it in session history,
+each holding its own copy of an unoptimised bundle. Measured, the drops came at
+34, 37 and 40 navigations at `--parallel 2`, and at 50 with a single browser -
+halving how many browsers are alive at once did not prevent it, which is what
+says the accumulation is per browser rather than machine-wide.
+
+So `BROWSER_LIFE` in `harness.rs` retires a browser after twenty tests, clear of
+the shallowest drop measured, for one browser start per twenty tests. A run that
+still shows this shape has found something new: the message carries
+`readyState`, whether the bundle's exports arrived, whether an empty module will
+compile, `history.length`, and how long the wasm took to fetch, which between
+them separate every reading listed above.
+
 **Two things about the rig that each cost a full browser cycle to learn**, both
 found writing `matrix.rs` and both invisible from the source:
 
