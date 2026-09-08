@@ -3419,17 +3419,17 @@ And one that looks like a stale number and is not:
   strip tables.** The count is the *point* of that test, so a column added
   there is a deliberate edit to it and not a number to bump.
 
-**After changing sources in a worktree, force an explicit rebuild of the
-touched crate before trusting test or e2e results.** All worktrees share one
-`CARGO_TARGET_DIR` (`/home/me/repo/livemix/target`), so a worktree can run a
-test executable built from another tree's sources: a runner selected zero
-tests because the executable lacked the new test, and a browser run reported
-old frontend behavior from stale Rust. `cargo clean -p <crate>` in the
-worktree (or `--locked` on the test command) forces the rebuild. Zero tests
-selected is never a pass — treat it as a stale-artifact signal and recompile
-explicitly. Namespacing the target per worktree was considered and rejected:
-the shared target is ~60 GB across ~25 worktrees and the shared incremental
-cache is load-bearing for the sequential-handover workflow.
+**Worktrees build into their own `target/`; do not set `CARGO_TARGET_DIR` to
+another tree's target.** The one exception is e2e: its `e2e-dist`, session
+records and `livemix-e2e.lock` all live under the target directory, and the
+suite is defined as one runner per project across all its worktrees — so an
+e2e run sets `CARGO_TARGET_DIR=/home/me/repo/livemix/target` explicitly.
+Everything else (cargo check, lib tests, builds) uses the worktree's own
+target; pointing it at the main checkout runs test executables built from
+another tree's sources, which produced a runner selecting zero tests (the
+executable lacked the new test) and a browser run reporting old frontend
+behavior. Zero tests selected is never a pass — treat it as a stale-artifact
+signal and rebuild in the tree being tested.
 
 ## Browser tests
 
