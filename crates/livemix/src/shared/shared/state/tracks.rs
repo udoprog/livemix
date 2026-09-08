@@ -2557,21 +2557,27 @@ impl<'a> SharedState<'a> {
     }
 
     /// A stretch of the waveform of a take that is still being written, at
-    /// whatever resolution the asker can use.
+    /// whatever resolution is available. Resolve the requested bucket indices
+    /// to frames before selecting buckets from a possibly decimated summary.
     pub(crate) fn live_peaks(
         &self,
         snippet_id: SnippetId,
         want: u32,
         from: usize,
         to: usize,
-    ) -> Option<(u32, u8, Vec<f32>, Vec<f32>)> {
+    ) -> Option<(u32, u8, usize, Vec<f32>, Vec<f32>)> {
         let live = self.inner.live_peaks.lock();
         let peaks = live.get(&snippet_id)?;
 
         let level = crate::tracks::file::level_for(peaks.bucket, want);
-        let (min, max) = peaks.fold_from(level, from, to);
+        let bucket = peaks.bucket_at(level);
+        let stride = u64::from(bucket.max(1));
+        let want = u64::from(want.max(1));
+        let start = ((from as u64).saturating_mul(want) / stride) as usize;
+        let end = (to as u64).saturating_mul(want).div_ceil(stride) as usize;
+        let (min, max) = peaks.fold_from(level, start, end);
 
-        Some((peaks.bucket_at(level), peaks.channels, min, max))
+        Some((bucket, peaks.channels, start, min, max))
     }
 
     /// Forget a take's live waveform, which the file beside it now holds.

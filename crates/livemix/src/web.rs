@@ -2882,6 +2882,7 @@ async fn snippet_peaks(
     request: &api::SnippetPeaksRequest,
 ) -> api::SnippetPeaksResponse {
     let from = request.from as usize;
+    let mut first = request.from;
 
     let to = match request.to {
         0 => usize::MAX,
@@ -2893,8 +2894,9 @@ async fn snippet_peaks(
     let answer = match shared.snippet_placement(request.snippet_id, request.part as usize) {
         Some(placement) if placement.recording => shared
             .live_peaks(request.snippet_id, want, from, to)
-            .map(|(bucket, channels, min, max)| {
-                let origin = from as u64 * u64::from(bucket.max(1));
+            .map(|(bucket, channels, start, min, max)| {
+                first = start as u32;
+                let origin = start as u64 * u64::from(bucket.max(1));
                 (bucket, channels, origin, min, max)
             }),
         Some(placement) => {
@@ -2970,7 +2972,7 @@ async fn snippet_peaks(
     api::SnippetPeaksResponse {
         bucket,
         channels,
-        first: request.from,
+        first,
         origin,
         min,
         max,
@@ -3075,6 +3077,58 @@ mod tests {
             ),
             Refused::Hidden
         ));
+    }
+
+    #[tokio::test]
+    async fn live_peaks_keep_frame_coordinates_after_decimation() {
+        use crate::shared::Shared;
+        use crate::tracks::peaks::Cache;
+
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+        let track = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
+        state.extend_peaks(snippet_id, 64, 2, &[-0.1; 16], &[0.1; 16]);
+
+        // The writer republishes the complete finest level when it decimates.
+        let min = [-0.1, -0.2, -0.3, -0.4, -0.5, -0.6, -0.7, -0.8];
+        let max = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+        state.extend_peaks(snippet_id, 128, 2, &min, &max);
+        let cache = Cache::default();
+
+        for (bucket, from, to, first, end) in [
+            (64, 0, 8, 0, 4),
+            (64, 5, 7, 2, 4),
+            (64, 5, 0, 2, 4),
+            (128, 1, 3, 1, 3),
+        ] {
+            let answer = super::snippet_peaks(
+                &state,
+                &cache,
+                &api::SnippetPeaksRequest {
+                    snippet_id,
+                    recording_id,
+                    part: 0,
+                    offset: 0,
+                    len: 512,
+                    bucket,
+                    from,
+                    to,
+                },
+            )
+            .await;
+
+            assert!(answer.answered);
+            assert_eq!(answer.bucket, 128);
+            assert_eq!(answer.channels, 2);
+            assert_eq!(answer.first, first as u32);
+            assert_eq!(answer.origin, first as u64 * 128);
+            assert_eq!(answer.min, min[first * 2..end * 2]);
+            assert_eq!(answer.max, max[first * 2..end * 2]);
+        }
     }
 
     /// **One unquotable fault makes the whole answer generic.** A list that

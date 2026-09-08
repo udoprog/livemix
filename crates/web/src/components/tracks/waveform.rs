@@ -1,5 +1,59 @@
 use super::*;
 
+/// Continue in the request's units, provided the held window still covers its
+/// beginning. A decimated tail alone must first be replaced by the full window.
+fn continuation_from(held: &Peaks, ask: &Ask) -> Option<u32> {
+    let stride = u64::from(held.bucket.max(1));
+    let want = u64::from(ask.bucket.max(1));
+    let start = ask.offset.saturating_add(u64::from(ask.from) * want);
+
+    if held.bucket < ask.bucket || held.origin > start / stride * stride {
+        return None;
+    }
+
+    let end = held.origin.saturating_add(held.len() as u64 * stride);
+    Some((end.saturating_sub(ask.offset) / want).min(u64::from(u32::MAX)) as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_peaks_continue_in_requested_units() {
+        let mut ask = Ask {
+            recording_id: api::RecordingId::new(1),
+            offset: 0,
+            len: 1024,
+            bucket: 64,
+            from: 3,
+            to: 16,
+        };
+        let mut held = Peaks {
+            bucket: 128,
+            channels: 2,
+            first: 1,
+            origin: 128,
+            min: vec![-0.5; 6],
+            max: vec![0.5; 6],
+        };
+        assert_eq!(continuation_from(&held, &ask), Some(8));
+
+        ask.bucket = 128;
+        ask.from = 1;
+        assert_eq!(continuation_from(&held, &ask), Some(4));
+
+        ask.from = 0;
+        assert_eq!(continuation_from(&held, &ask), None);
+        held.origin = 0;
+        held.first = 0;
+        assert_eq!(continuation_from(&held, &ask), Some(3));
+
+        ask.bucket = 256;
+        assert_eq!(continuation_from(&held, &ask), None);
+    }
+}
+
 impl Tracks {
     /// Where a take begins and what stretch of its recording it plays.
     pub(crate) fn stretch(&self, snippet_id: SnippetId) -> Option<Stretch> {
@@ -382,12 +436,10 @@ impl Tracks {
                         let held = self.peaks.get(&key);
 
                         let carries_on = snippet.recording
-                            && self.drawn.get(&key).is_some_and(|was| {
-                                continues(was, &ask) && held.is_some_and(|p| p.bucket == ask.bucket)
-                            });
+                            && self.drawn.get(&key).is_some_and(|was| continues(was, &ask));
 
                         let from = match (carries_on, held) {
-                            (true, Some(held)) => (held.first + held.len()) as u32,
+                            (true, Some(held)) => continuation_from(held, &ask).unwrap_or(ask.from),
                             _ => ask.from,
                         };
 
