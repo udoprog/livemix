@@ -400,6 +400,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pitch_notes_read_in_semitones_and_keep_signed_whole_steps() {
+        let p = param(PluginKind::Pitch, dsp::pitch::NOTES);
+        assert_eq!(p.unit, Unit::Semitones);
+        assert!(p.unit.is_discrete());
+        assert_eq!(format_value(p, -12.0), "-12 st");
+        assert_eq!(format_value(p, 0.0), "0 st");
+        assert_eq!(parse_setting(p, "-2.6 ST"), Some(Setting::Int(-3)));
+        assert_eq!(parse_setting(p, "-999 st"), Some(Setting::Int(p.min_i64())));
+        assert_eq!(parse_setting(p, "999 st"), Some(Setting::Int(p.max_i64())));
+        assert_eq!(super::steps(p), (p.max_i64() - p.min_i64()) as i32);
+
+        for value in p.min_i64()..=p.max_i64() {
+            let position = super::position_of(p, value as f32);
+            assert_eq!(position, (value - p.min_i64()) as i32);
+            assert_eq!(super::setting_at(p, position), Setting::Int(value));
+            assert_eq!(super::value_at(p, position), value as f32);
+            assert_eq!(
+                parse_setting(p, &format_value(p, value as f32)),
+                Some(Setting::Int(value))
+            );
+        }
+    }
+
     /// A parameter of one unit, wide enough that nothing a test types lands on
     /// an end by accident.
     const fn real(unit: Unit, min: f32, max: f32) -> ParamDesc {

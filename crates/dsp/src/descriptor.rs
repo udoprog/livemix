@@ -1080,7 +1080,13 @@ pub mod pitch {
 // never all three.
 static PITCH_PARAMS: &[ParamDesc] = &[
     ParamDesc::choice("mode", pitch::MODES, pitch::TWELVE_TET),
-    ParamDesc::whole("notes", -pitch::MAX_NOTES, pitch::MAX_NOTES, 0, Unit::Count),
+    ParamDesc::whole(
+        "notes",
+        -pitch::MAX_NOTES,
+        pitch::MAX_NOTES,
+        0,
+        Unit::Semitones,
+    ),
     ParamDesc::new(
         "cents",
         -pitch::MAX_CENTS,
