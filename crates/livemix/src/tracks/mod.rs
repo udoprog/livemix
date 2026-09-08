@@ -8,6 +8,8 @@ pub(crate) use self::ring::{
 
 pub(crate) mod file;
 
+pub(crate) mod player;
+
 pub(crate) mod midi;
 
 pub(crate) mod store;

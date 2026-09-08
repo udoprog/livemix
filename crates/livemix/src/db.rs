@@ -646,6 +646,7 @@ impl Pending {
                 ClientEvent::RecordingUpdated(id) => (Key::Recording(id), Tense::Present),
                 ClientEvent::RecordingRemoved(id) => (Key::Recording(id), Tense::Removed),
                 ClientEvent::PortCarriesChanged(_)
+                | ClientEvent::BusPlayerChanged(_)
                 | ClientEvent::BusCarriesChanged(_)
                 | ClientEvent::GraphNodeUpdated(_)
                 | ClientEvent::GraphNodeRemoved(_)

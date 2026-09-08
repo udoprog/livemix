@@ -53,6 +53,13 @@ impl Reconcile {
         event: ClientEvent,
     ) -> Option<ClientEvent> {
         match event {
+            ClientEvent::BusPlayerChanged(bus_id) => {
+                let shared = client.shared();
+                let buses = shared.shared_buses();
+                if let Some(bus) = buses.get(&bus_id) {
+                    attach_bus(mixer, &shared, dcas, bus_id, bus);
+                }
+            }
             ClientEvent::BusUpdated(bus_id) => {
                 let shared = client.shared();
                 let buses = shared.shared_buses();
@@ -339,6 +346,7 @@ pub(crate) fn attach_bus(
 
             mixer.buses.push(BusData {
                 id: bus_id,
+                take_player: None,
                 inputs: Vec::new(),
                 input_slots: Vec::new(),
                 outputs: Vec::new(),
@@ -379,6 +387,14 @@ pub(crate) fn attach_bus(
     d.inserts.attach_meters(&bus.chain_meters);
 
     d.kind = bus.kind;
+    match &bus.take_player {
+        Some(player)
+            if d.take_player
+                .as_ref()
+                .is_some_and(|p| Arc::ptr_eq(&p.player, player)) => {}
+        Some(player) => d.take_player = Some(player.attach()),
+        None => d.take_player = None,
+    }
 }
 
 /// Attach one route *into* a bus, at the slot the backend resolved for its port.

@@ -56,6 +56,7 @@ impl BusId {
 /// same. The two are separate accumulators filled by separate passes; see
 /// [`Carries`].
 pub(crate) struct BusData {
+    pub(crate) take_player: Option<crate::tracks::player::Playback>,
     pub(crate) id: ApiBusId,
     pub(crate) inputs: Vec<BusInputMix>,
     pub(crate) input_slots: Vec<usize>,
@@ -257,6 +258,9 @@ impl BusData {
         cue(solo, scratch, Insertion::PreFader);
         captures.capture_scratch(track, scratch, duration, Insertion::PreFader);
         playbacks.play_at(track, scratch, Insertion::PreFader);
+        if let Some(player) = &mut self.take_player {
+            player.inject(scratch, spectrum.rate, duration);
+        }
 
         if inserts.pre.is_active() {
             inserts.pre.process(

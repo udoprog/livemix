@@ -23,6 +23,38 @@ use crate::{Shared, SharedClient, SpectraFrame};
 
 mod moving;
 
+async fn load_take_player(
+    shared: &shared::SharedState<'_>,
+    request: &api::LoadTakePlayerRequest,
+) -> Result<()> {
+    let revision = shared.begin_take_player_load(request.bus_id)?;
+    let files = shared.track_files();
+    let path = files.directory.join(&request.path);
+    // Capture authoritative writer state before opening the independent reader.
+    // Following an active take belongs to the incremental player adapter.
+    let active: Vec<_> = shared
+        .tracks()
+        .lock()
+        .values()
+        .flat_map(|track| track.snippets.values())
+        .filter(|snippet| snippet.recording)
+        .flat_map(|snippet| snippet.parts.iter().map(|part| part.recording_id))
+        .collect();
+    let recording = {
+        let recordings = shared.recordings().lock();
+        active
+            .iter()
+            .filter_map(|id| recordings.get(id))
+            .any(|recording| files.directory.join(&recording.file) == path)
+    };
+    anyhow::ensure!(!recording, "Take is still recording");
+    let player = blocking::spawn("take-player-load", move || {
+        crate::tracks::player::Player::load(files.storage(), &path)
+    })
+    .await??;
+    shared.attach_take_player(request.bus_id, revision, player)
+}
+
 /// What a websocket is served from: the mixer's own state, and the things
 /// alongside it which are not part of the model everyone is sharing.
 #[derive(Clone)]
@@ -831,6 +863,7 @@ async fn handler(
                     server.broadcast(snippet_event(track_id, snippet))?;
                 }
                 ClientEvent::HistoryChanged => {}
+                ClientEvent::BusPlayerChanged(_) => {}
                 ClientEvent::SnippetRemoved(track_id, snippet_id) => {
                     server.broadcast(api::StateEvent::SnippetRemoved(
                         api::SnippetRemovedEvent {
@@ -2718,6 +2751,34 @@ impl ws::Handler for MyHandler {
                 shared.set_transport(request.command);
                 outgoing.write(api::Empty);
             }
+            api::Request::LoadTakePlayer => {
+                let Some(request) = incoming.read::<api::LoadTakePlayerRequest>() else {
+                    return Ok(());
+                };
+                let result = load_take_player(&shared, &request).await;
+                let mut response = shared.take_player(request.bus_id);
+                if let Err(error) = result {
+                    response.error = Some(error.to_string());
+                }
+                outgoing.write(response);
+            }
+            api::Request::TakePlayer => {
+                let Some(request) = incoming.read::<api::TakePlayerRequest>() else {
+                    return Ok(());
+                };
+                outgoing.write(shared.take_player(request.bus_id));
+            }
+            api::Request::ControlTakePlayer => {
+                let Some(request) = incoming.read::<api::ControlTakePlayerRequest>() else {
+                    return Ok(());
+                };
+                let result = shared.control_take_player(request.bus_id, request.command);
+                let mut response = shared.take_player(request.bus_id);
+                if let Err(error) = result {
+                    response.error = Some(error.to_string());
+                }
+                outgoing.write(response);
+            }
             api::Request::ResizeSnippet => {
                 let Some(request) = incoming.read::<api::ResizeSnippetRequest>() else {
                     return Ok(());
@@ -3081,6 +3142,63 @@ async fn snippet_notes(
 #[cfg(test)]
 mod tests {
     use super::Export;
+
+    #[tokio::test]
+    async fn take_player_load_uses_the_configured_storage_and_keeps_a_working_player_on_error() {
+        use crate::storage::Storage;
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        state.set_storage(memory.clone());
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+        let mut writer = hound::WavWriter::new(
+            memory
+                .create(std::path::Path::new("/takes/one.wav"))
+                .unwrap(),
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for _ in 0..8 {
+            writer.write_sample(0.25f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        let id = *state.buses().lock().keys().next().unwrap();
+        let request = api::LoadTakePlayerRequest {
+            bus_id: id,
+            path: "one.wav".into(),
+        };
+        super::load_take_player(&state, &request).await.unwrap();
+        let loaded = state.take_player(id).player.unwrap();
+        assert_eq!(loaded.path, "/takes/one.wav");
+        assert_eq!(loaded.frames, 8);
+        assert!(!loaded.playing);
+        state
+            .control_take_player(id, api::TakePlayerCommand::Play)
+            .unwrap();
+        let missing = api::LoadTakePlayerRequest {
+            bus_id: id,
+            path: "missing.wav".into(),
+        };
+        assert!(super::load_take_player(&state, &missing).await.is_err());
+        assert!(state.take_player(id).player.unwrap().playing);
+        // The finalized prefix of a recording is not proof that its writer stopped.
+        let track = state
+            .add_track(Some(api::TrackTarget::Bus { id }), api::Insertion::PreFader)
+            .unwrap();
+        let (recording, _) = state
+            .begin_recording(track, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.name_recording(recording, "one.wav".into());
+        let error = super::load_take_player(&state, &request).await.unwrap_err();
+        assert_eq!(error.to_string(), "Take is still recording");
+        assert!(state.take_player(id).player.unwrap().playing);
+    }
 
     /// **A refusal keeps its words and a fault does not.** The downcast has to
     /// survive the context `render` and `take` are called through, which is

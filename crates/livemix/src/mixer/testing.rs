@@ -2299,6 +2299,7 @@ fn attach_bus(
     while mixer.buses.len() <= index {
         mixer.buses.push(BusData {
             id,
+            take_player: None,
             inputs: Vec::new(),
             input_slots: Vec::new(),
             outputs: Vec::new(),

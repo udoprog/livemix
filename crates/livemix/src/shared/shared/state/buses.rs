@@ -88,6 +88,8 @@ pub struct BusOutput {
 /// A bus: a mix of the sources routed into it, delivered to the ports routed out
 /// of it.
 pub struct Bus {
+    pub(crate) take_player: Option<Arc<crate::tracks::player::Player>>,
+    pub(crate) player_revision: u64,
     pub(crate) id: BusId,
     pub(crate) order: u32,
     pub(crate) name: String,
@@ -196,6 +198,8 @@ impl Bus {
             kind,
             midi_enabled,
             carries: Carries::configured(kind, midi_enabled),
+            take_player: None,
+            player_revision: 0,
             state,
             balance,
             meter_insertion,
@@ -216,6 +220,80 @@ impl Bus {
 }
 
 impl<'a> SharedState<'a> {
+    /// Reserve a load without replacing a working player until file IO succeeds.
+    pub(crate) fn begin_take_player_load(&self, id: BusId) -> Result<u64> {
+        let mut buses = self.buses().lock();
+        let bus = buses
+            .get_mut(&id)
+            .ok_or_else(|| anyhow::anyhow!("No such bus"))?;
+        anyhow::ensure!(bus.kind.channels() != 0, "Bus has no audio channels");
+        bus.player_revision = bus.player_revision.wrapping_add(1);
+        Ok(bus.player_revision)
+    }
+
+    pub(crate) fn attach_take_player(
+        &self,
+        id: BusId,
+        revision: u64,
+        player: Arc<crate::tracks::player::Player>,
+    ) -> Result<()> {
+        {
+            let mut buses = self.buses().lock();
+            let bus = buses
+                .get_mut(&id)
+                .ok_or_else(|| anyhow::anyhow!("Bus was removed while loading"))?;
+            anyhow::ensure!(
+                bus.player_revision == revision,
+                "Player load was superseded"
+            );
+            anyhow::ensure!(bus.kind.channels() != 0, "Bus has no audio channels");
+            bus.take_player = Some(player);
+        }
+        self.notify(ClientEvent::BusPlayerChanged(id));
+        Ok(())
+    }
+
+    pub(crate) fn take_player(&self, id: BusId) -> api::TakePlayerResponse {
+        let buses = self.buses().lock();
+        let Some(bus) = buses.get(&id) else {
+            return api::TakePlayerResponse {
+                player: None,
+                error: Some("No such bus".into()),
+            };
+        };
+        api::TakePlayerResponse {
+            player: bus.take_player.as_ref().map(|p| p.state(self.graph_rate())),
+            error: None,
+        }
+    }
+
+    pub(crate) fn control_take_player(
+        &self,
+        id: BusId,
+        command: api::TakePlayerCommand,
+    ) -> Result<()> {
+        {
+            let mut buses = self.buses().lock();
+            let bus = buses
+                .get_mut(&id)
+                .ok_or_else(|| anyhow::anyhow!("No such bus"))?;
+            if matches!(command, api::TakePlayerCommand::Unload) {
+                bus.player_revision = bus.player_revision.wrapping_add(1);
+                if let Some(player) = bus.take_player.take() {
+                    player.command(command);
+                }
+            } else {
+                let player = bus
+                    .take_player
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("No take is loaded"))?;
+                player.command(command);
+            }
+        }
+        self.notify(ClientEvent::BusPlayerChanged(id));
+        Ok(())
+    }
+
     /// Get buses.
     #[inline]
     pub(crate) fn buses(&self) -> &Mutex<HashMap<BusId, Bus>> {

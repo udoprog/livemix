@@ -1,0 +1,172 @@
+use super::*;
+use musli_web::api::Format;
+use musli_web::tungstenite029::prelude::*;
+
+async fn command(
+    handle: &ws::Handle,
+    bus_id: api::BusId,
+    command: api::TakePlayerCommand,
+) -> Result<api::TakePlayerResponse> {
+    let packet = handle
+        .request()
+        .body(api::ControlTakePlayerRequest { bus_id, command })
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(packet
+        .decode_response()
+        .map_err(|e| anyhow::anyhow!("{e}"))?)
+}
+
+async fn player(handle: &ws::Handle, bus_id: api::BusId) -> Result<api::TakePlayerResponse> {
+    let packet = handle
+        .request()
+        .body(api::TakePlayerRequest { bus_id })
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(packet
+        .decode_response()
+        .map_err(|e| anyhow::anyhow!("{e}"))?)
+}
+
+/// Exercise the real websocket, control reconciliation and internal audio pass.
+/// The browser imports the take; the player UI belongs to its separate card.
+pub async fn a_take_player_feeds_a_bus_without_starting_transport(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    let wav = session.write_wav("player.wav", 48_000, 48_000 * 5)?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    let mut service = ws::connect(format!("ws://127.0.0.1:{}/ws", session.port()))
+        .format(Format::Descriptive)
+        .reconnect(false)
+        .build();
+    let handle = service.handle().clone();
+    let mut states = handle.on_broadcast::<api::State>();
+    let mut samples = handle.on_broadcast::<api::Samples>();
+    let running = tokio::spawn(async move {
+        let _ = service.run().await;
+    });
+    let result = async {
+        handle
+            .wait_until_open()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        handle
+            .request()
+            .body(api::AddBusRequest {
+                kind: api::Kind::Stereo,
+                midi_enabled: false,
+            })
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut bus = None;
+        let mut file = None;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while bus.is_none() || file.is_none() {
+                let packet = states
+                    .recv()
+                    .await
+                    .context("state stream closed")?
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                match packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))? {
+                    api::StateEvent::BusUpdated(event) => bus = Some(event.bus_id),
+                    api::StateEvent::RecordingUpdated(event) => file = Some(event.file),
+                    _ => {}
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+        let bus_id = bus.context("bus")?;
+        let packet = handle
+            .request()
+            .body(api::LoadTakePlayerRequest {
+                bus_id,
+                path: file.context("recorded file")?,
+            })
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let loaded = packet
+            .decode_response()
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        ensure!(loaded.error.is_none(), "load failed: {:?}", loaded.error);
+        let loaded = loaded.player.context("loaded player")?;
+        ensure!(!loaded.playing && loaded.position == 0 && loaded.frames == 240_000);
+        ensure!(
+            command(&handle, bus_id, api::TakePlayerCommand::Play)
+                .await?
+                .error
+                .is_none()
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let packet = samples
+                    .recv()
+                    .await
+                    .context("samples stream closed")?
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                let frame = packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?;
+                ensure!(
+                    !frame.transport.playing,
+                    "player started the track transport"
+                );
+                if frame.samples.iter().any(|(target, meter)| {
+                    *target == api::SampleTarget::Bus { id: bus_id } && meter.peak() > 0.1
+                }) {
+                    break;
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+        driver
+            .wait_until("player to advance independently", async || {
+                Ok(player(&handle, bus_id)
+                    .await?
+                    .player
+                    .context("player")?
+                    .position
+                    > 24_000)
+            })
+            .await?;
+        let stopped = command(&handle, bus_id, api::TakePlayerCommand::Stop)
+            .await?
+            .player
+            .context("stopped player")?;
+        ensure!(!stopped.playing && stopped.position > 24_000);
+        ensure!(
+            command(&handle, bus_id, api::TakePlayerCommand::Restart)
+                .await?
+                .error
+                .is_none()
+        );
+        driver
+            .wait_until("restart to begin before the stopped frame", async || {
+                let state = player(&handle, bus_id).await?.player.context("player")?;
+                Ok(state.playing && state.position > 0 && state.position < stopped.position)
+            })
+            .await?;
+        let unloaded = command(&handle, bus_id, api::TakePlayerCommand::Unload).await?;
+        ensure!(unloaded.error.is_none() && unloaded.player.is_none());
+        ensure!(player(&handle, bus_id).await?.player.is_none());
+        ensure!(driver.error_seen().await?.is_none());
+        Ok(())
+    }
+    .await;
+    handle.close();
+    let _ = running.await;
+    result
+}

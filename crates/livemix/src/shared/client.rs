@@ -67,6 +67,8 @@ pub enum ClientEvent {
     PortRemoved(PortId),
     PortsReordered,
     BusUpdated(BusId),
+    /// Transient playback control; never a configuration or persistence write.
+    BusPlayerChanged(BusId),
     BusCarriesChanged(BusId),
     BusConfigChanged(BusId, ConfigKey),
     BusRemoved(BusId),

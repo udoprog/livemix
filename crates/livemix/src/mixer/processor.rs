@@ -1144,6 +1144,7 @@ impl Processor {
             // sent to it still has an audio pass to run where one of those
             // names it.
             let fed_audio = playbacks.points_audio_at(track)
+                || bus.take_player.is_some()
                 || captures.records_audio(track)
                 || taps.feeds_bus(bus.id);
 

@@ -793,6 +793,53 @@ pub struct SetTransportRequest {
     pub command: TransportCommand,
 }
 
+/// Load a completed WAV into a bus's transient player, initially stopped.
+/// Relative paths resolve beneath the configured recordings directory.
+#[derive(Debug, Encode, Decode)]
+pub struct LoadTakePlayerRequest {
+    pub bus_id: BusId,
+    pub path: String,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct TakePlayerRequest {
+    pub bus_id: BusId,
+}
+
+#[derive(Debug, Clone, Copy, Encode, Decode)]
+pub enum TakePlayerCommand {
+    Play,
+    /// Pause at the current frame; Play resumes there.
+    Stop,
+    /// Play from frame zero, independently of the track transport.
+    Restart,
+    Unload,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct ControlTakePlayerRequest {
+    pub bus_id: BusId,
+    pub command: TakePlayerCommand,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct TakePlayerState {
+    pub path: String,
+    pub rate: u32,
+    pub channels: u8,
+    pub frames: u64,
+    pub position: u64,
+    pub playing: bool,
+    /// Playback waits while the graph runs at a different sample rate.
+    pub rate_mismatch: bool,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct TakePlayerResponse {
+    pub player: Option<TakePlayerState>,
+    pub error: Option<String>,
+}
+
 /// Ask for a take's waveform, from `from` onwards.
 #[derive(Debug, Encode, Decode)]
 pub struct ReorderSnippetRequest {

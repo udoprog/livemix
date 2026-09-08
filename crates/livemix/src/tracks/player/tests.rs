@@ -1,0 +1,314 @@
+use super::*;
+use crate::mixer::testing::{Rig, Target};
+use crate::storage::Memory;
+use api::{Kind, TakePlayerCommand as Command};
+
+fn wav(memory: &Memory, path: &Path, channels: u16, samples: &[f32]) {
+    let mut writer = hound::WavWriter::new(
+        memory.create(path).unwrap(),
+        hound::WavSpec {
+            channels,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        },
+    )
+    .unwrap();
+    for &sample in samples {
+        writer.write_sample(sample).unwrap();
+    }
+    writer.finalize().unwrap();
+}
+
+fn loaded(samples: &[f32], channels: u16) -> Arc<Player> {
+    let memory = Memory::new();
+    let path = Path::new("/takes/player.wav");
+    wav(&memory, path, channels, samples);
+    Player::load(&memory, path).unwrap()
+}
+
+fn render(playback: &mut Playback, rate: u32) -> Vec<f32> {
+    let mut scratch = Scratch::preallocated();
+    scratch.begin(1, 4);
+    playback.inject(&mut scratch, rate, 4);
+    scratch.channels[0].clone()
+}
+
+#[test]
+fn completed_take_player_stops_resumes_restarts_and_finishes_partial_blocks() {
+    let samples: Vec<_> = (1..=10).map(|n| n as f32 / 16.0).collect();
+    let player = loaded(&samples, 1);
+    let mut playback = player.attach();
+    assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
+    player.command(Command::Play);
+    assert_eq!(render(&mut playback, 48_000), samples[..4]);
+    player.command(Command::Stop);
+    assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
+    assert_eq!(player.state(48_000).position, 4);
+    player.command(Command::Play);
+    assert_eq!(render(&mut playback, 48_000), samples[4..8]);
+    player.command(Command::Restart);
+    assert_eq!(render(&mut playback, 48_000), samples[..4]);
+    assert_eq!(render(&mut playback, 48_000), samples[4..8]);
+    assert_eq!(
+        render(&mut playback, 48_000),
+        [samples[8], samples[9], 0.0, 0.0]
+    );
+    assert!(!player.state(48_000).playing);
+    assert_eq!(player.state(48_000).position, 10);
+    assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
+    // A fresh backend must retain the EOF and Play must start the take again.
+    let mut playback = player.attach();
+    player.command(Command::Play);
+    assert_eq!(render(&mut playback, 48_000), samples[..4]);
+    player.command(Command::Restart);
+    player.command(Command::Stop);
+    assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
+    assert_eq!(player.state(48_000).position, 0);
+    player.command(Command::Play);
+    assert_eq!(render(&mut playback, 48_000), samples[..4]);
+}
+
+#[test]
+fn take_player_reaches_each_bus_through_its_real_mix() {
+    for selected in 0..2 {
+        let player = loaded(&[0.25, 0.75, 0.5, 0.125, 0.25, 0.75, 0.5, 0.125], 2);
+        let mut rig = Rig::builder()
+            .rate(48_000)
+            .duration(4)
+            .output(Kind::Stereo)
+            .output(Kind::Stereo)
+            .bus(Kind::Stereo)
+            .bus(Kind::Stereo)
+            .send(0, 0)
+            .send(1, 1)
+            .build();
+        rig.mixer.buses[selected].take_player = Some(player.attach());
+        rig.mixer.refresh_feeds();
+        assert!(rig.mixer.buses[selected].carries.audio);
+        player.command(Command::Play);
+        rig.cycle().unwrap();
+        assert_eq!(rig.published(selected, 0), [0.25, 0.5, 0.25, 0.5]);
+        assert_eq!(rig.published(selected, 1), [0.75, 0.125, 0.75, 0.125]);
+        assert!(rig.published(1 - selected, 0).iter().all(|&v| v == 0.0));
+        assert!(
+            !rig.mixer.transport.playing,
+            "player started the track transport"
+        );
+    }
+}
+
+#[test]
+fn take_player_uses_bus_gain_mute_and_natural_channel_mapping() {
+    let player = loaded(&vec![0.5; 48_000], 1);
+    let mut rig = Rig::builder()
+        .rate(48_000)
+        .duration(256)
+        .output(Kind::Stereo)
+        .bus(Kind::Stereo)
+        .send(0, 0)
+        .build();
+    rig.mixer.buses[0].take_player = Some(player.attach());
+    rig.mixer.refresh_feeds();
+    player.command(Command::Play);
+    rig.set_gain(Target::Bus(0), 0.5);
+    // Settle the normal bus smoothing for 0.1 seconds, independently of reads.
+    for _ in 0..20 {
+        rig.cycle().unwrap();
+    }
+    for channel in 0..2 {
+        assert!(
+            rig.published(0, channel)
+                .iter()
+                .all(|&v| (v - 0.25).abs() < 0.001)
+        );
+    }
+    rig.set_mute(Target::Bus(0), 0.5, true);
+    for _ in 0..20 {
+        rig.cycle().unwrap();
+    }
+    assert!(rig.published(0, 0).iter().all(|&v| v.abs() < 0.001));
+    assert_eq!(
+        player.state(48_000).position,
+        40 * 256,
+        "mute must not pause the player"
+    );
+}
+
+#[test]
+fn take_player_rate_changes_wait_without_advancing() {
+    let player = loaded(&[0.5; 8], 1);
+    let mut playback = player.attach();
+    player.command(Command::Play);
+    assert_eq!(render(&mut playback, 44_100), [0.0; 4]);
+    assert!(player.state(44_100).rate_mismatch);
+    assert_eq!(player.state(44_100).position, 0);
+    assert_eq!(render(&mut playback, 48_000), [0.5; 4]);
+}
+
+struct Pending(Arc<std::sync::atomic::AtomicBool>);
+impl Source for Pending {
+    fn open(&self) -> Box<dyn Frames> {
+        Box::new(Self(self.0.clone()))
+    }
+}
+impl Frames for Pending {
+    fn read(&mut self, position: u64, out: &mut [f32]) -> ReadResult {
+        if !self.0.load(Ordering::Acquire) {
+            return ReadResult {
+                frames: 0,
+                finished: false,
+            };
+        }
+        assert_eq!(position, 0, "starvation moved the cursor");
+        out[0] = 0.75;
+        ReadResult {
+            frames: 1,
+            finished: true,
+        }
+    }
+}
+
+#[test]
+fn take_player_source_can_wait_for_frames_without_signalling_eof() {
+    let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let player = Player::new(
+        "pending.wav".into(),
+        48_000,
+        1,
+        1,
+        Arc::new(Pending(ready.clone())),
+    )
+    .unwrap();
+    let mut playback = player.attach();
+    player.command(Command::Play);
+    for _ in 0..3 {
+        assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
+    }
+    assert!(player.state(48_000).playing);
+    ready.store(true, Ordering::Release);
+    assert_eq!(render(&mut playback, 48_000), [0.75, 0.0, 0.0, 0.0]);
+    assert!(!player.state(48_000).playing);
+}
+
+struct RestartAtEof(Arc<std::sync::OnceLock<std::sync::Weak<Player>>>, bool);
+impl Source for RestartAtEof {
+    fn open(&self) -> Box<dyn Frames> {
+        Box::new(Self(self.0.clone(), false))
+    }
+}
+impl Frames for RestartAtEof {
+    fn read(&mut self, position: u64, out: &mut [f32]) -> ReadResult {
+        assert_eq!(position, 0);
+        if !self.1 {
+            self.1 = true;
+            self.0
+                .get()
+                .unwrap()
+                .upgrade()
+                .unwrap()
+                .command(Command::Restart);
+        }
+        out[0] = 0.5;
+        ReadResult {
+            frames: 1,
+            finished: true,
+        }
+    }
+}
+
+#[test]
+fn take_player_eof_cannot_cancel_a_restart_requested_during_the_read() {
+    let target = Arc::new(std::sync::OnceLock::new());
+    let player = Player::new(
+        "race.wav".into(),
+        48_000,
+        1,
+        1,
+        Arc::new(RestartAtEof(target.clone(), false)),
+    )
+    .unwrap();
+    assert!(target.set(Arc::downgrade(&player)).is_ok());
+    let mut playback = player.attach();
+    player.command(Command::Play);
+    assert_eq!(render(&mut playback, 48_000), [0.5, 0.0, 0.0, 0.0]);
+    assert!(
+        player.state(48_000).playing,
+        "old EOF cancelled the new restart"
+    );
+    assert_eq!(render(&mut playback, 48_000), [0.5, 0.0, 0.0, 0.0]);
+    assert!(!player.state(48_000).playing);
+}
+
+#[test]
+fn take_player_load_errors_and_nonfinite_samples_do_not_reach_the_mix() {
+    let memory = Memory::new();
+    assert!(Player::load(&memory, Path::new("/missing.wav")).is_err());
+    memory
+        .write(Path::new("/broken.wav"), b"not a wav")
+        .unwrap();
+    assert!(Player::load(&memory, Path::new("/broken.wav")).is_err());
+    let player = loaded(&[f32::NAN, f32::INFINITY, 0.5], 1);
+    player.command(Command::Play);
+    assert_eq!(render(&mut player.attach(), 48_000), [0.0, 0.0, 0.5, 0.0]);
+}
+
+#[tokio::test]
+async fn take_player_load_and_control_preserve_bus_identity_and_reject_stale_loads() {
+    let config = crate::config::Config::new();
+    let shared = crate::shared::Shared::from_config(&config).unwrap();
+    let state = shared.shared();
+    state.add_bus(Kind::Stereo, false);
+    let id = *state.buses().lock().keys().next().unwrap();
+    let revision = state.begin_take_player_load(id).unwrap();
+    let newer = state.begin_take_player_load(id).unwrap();
+    assert!(
+        state
+            .attach_take_player(id, revision, loaded(&[0.5], 1))
+            .is_err()
+    );
+    state
+        .attach_take_player(id, newer, loaded(&[0.5; 8], 1))
+        .unwrap();
+    state.control_take_player(id, Command::Play).unwrap();
+    assert!(state.take_player(id).player.unwrap().playing);
+    let count = state.buses().lock().len();
+    state.control_take_player(id, Command::Unload).unwrap();
+    assert!(state.take_player(id).player.is_none());
+    assert_eq!(state.buses().lock().len(), count);
+    assert!(
+        state
+            .attach_take_player(id, newer, loaded(&[0.5], 1))
+            .is_err()
+    );
+    state.remove_bus(id);
+    assert!(state.take_player(id).error.is_some());
+    assert!(state.control_take_player(id, Command::Play).is_err());
+}
+
+#[test]
+fn take_player_sums_with_lane_playback_without_seeking_it() {
+    let player = loaded(&[0.25; 32], 1);
+    let mut rig = Rig::builder()
+        .rate(48_000)
+        .duration(4)
+        .output(Kind::Mono)
+        .bus(Kind::Mono)
+        .send(0, 0)
+        .build();
+    let mut lane = rig.play(Target::Bus(0), api::Insertion::PreFader);
+    rig.mixer.buses[0].take_player = Some(player.attach());
+    rig.mixer.refresh_feeds();
+    rig.set_transport(true, false);
+    player.command(Command::Play);
+    assert!(lane.write(&[&[0.5; 16]], 16));
+    rig.cycle().unwrap();
+    assert_eq!(rig.published(0, 0), [0.75; 4]);
+    player.command(Command::Stop);
+    rig.cycle().unwrap();
+    assert_eq!(rig.published(0, 0), [0.5; 4]);
+    assert!(rig.mixer.transport.playing);
+    player.command(Command::Restart);
+    rig.cycle().unwrap();
+    assert_eq!(rig.published(0, 0), [0.75; 4]);
+}

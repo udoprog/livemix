@@ -1,0 +1,243 @@
+//! A bus's independent take player. File loading happens on a blocking worker;
+//! the processing callback reads only prepared frames and atomic controls.
+//! Completed WAVs are held as interleaved f32 samples for this first source.
+//! A buffered source can replace that storage without changing bus injection
+//! or the independent play/stop/restart controls.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use anyhow::{Result, ensure};
+
+use crate::mixer::Scratch;
+use crate::storage::Storage;
+
+pub(crate) use super::file::incremental::ReadResult;
+
+#[cfg(test)]
+mod tests;
+
+/// Prepared audio and the factory for one backend's playback cursor.
+/// `open` runs on the control plane and must not perform file IO.
+pub(crate) trait Source: Send + Sync {
+    fn open(&self) -> Box<dyn Frames>;
+}
+
+/// A realtime frame source. Never allocate, lock, wait, or read a file here.
+/// An incremental-reader adapter must buffer on a worker and return an empty,
+/// unfinished result while waiting for data. `position` can return to zero
+/// after Restart; advance only by the number of whole frames returned.
+/// Fill the returned prefix with interleaved samples at the player's channel
+/// width, returning no more frames than fit in `out`.
+pub(crate) trait Frames: Send {
+    fn read(&mut self, position: u64, out: &mut [f32]) -> ReadResult;
+}
+
+struct Samples {
+    data: Arc<[f32]>,
+    channels: usize,
+}
+
+impl Source for Samples {
+    fn open(&self) -> Box<dyn Frames> {
+        Box::new(Self {
+            data: self.data.clone(),
+            channels: self.channels,
+        })
+    }
+}
+
+impl Frames for Samples {
+    fn read(&mut self, position: u64, out: &mut [f32]) -> ReadResult {
+        let at = usize::try_from(position)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(self.channels)
+            .min(self.data.len());
+        let count = out.len().min(self.data.len() - at) / self.channels * self.channels;
+        out[..count].copy_from_slice(&self.data[at..at + count]);
+        ReadResult {
+            frames: count / self.channels,
+            finished: at + count == self.data.len(),
+        }
+    }
+}
+
+/// Loaded material survives backend reconstruction; each backend claims a
+/// fresh cursor, starting at the last published frame. Nothing is persisted.
+pub(crate) struct Player {
+    path: String,
+    rate: u32,
+    channels: u8,
+    frames: u64,
+    source: Arc<dyn Source>,
+    /// Low bit is playing, bits 1..31 revise commands, high bits count restarts.
+    /// One atomic snapshot
+    /// prevents an old EOF acknowledgement from stopping a newer command.
+    command: AtomicU64,
+    restarted: AtomicU64,
+    position: AtomicU64,
+    finished: AtomicBool,
+}
+
+impl Player {
+    pub(crate) fn new(
+        path: String,
+        rate: u32,
+        channels: u8,
+        frames: u64,
+        source: Arc<dyn Source>,
+    ) -> Result<Arc<Self>> {
+        ensure!(rate != 0, "WAV sample rate is zero");
+        ensure!(
+            (1..=api::MAX_CHANNELS).contains(&usize::from(channels)),
+            "unsupported player channel count"
+        );
+        Ok(Arc::new(Self {
+            path,
+            rate,
+            channels,
+            frames,
+            source,
+            command: AtomicU64::new(0),
+            restarted: AtomicU64::new(0),
+            position: AtomicU64::new(0),
+            finished: AtomicBool::new(false),
+        }))
+    }
+
+    /// Read a completed take in full. Never called from the processing callback
+    /// or while holding a shared-model lock.
+    pub(crate) fn load(storage: &dyn Storage, path: &Path) -> Result<Arc<Self>> {
+        let mut reader = super::file::incremental::Reader::open(storage, path)?;
+        let mut block = vec![0.0; crate::MAX_BLOCK_FRAMES * api::MAX_CHANNELS];
+        let mut samples = Vec::new();
+        loop {
+            let read = reader.read_available(&mut block, false)?;
+            let spec = reader
+                .spec()
+                .ok_or_else(|| anyhow::anyhow!("WAV header is unavailable"))?;
+            ensure!(
+                (1..=api::MAX_CHANNELS).contains(&usize::from(spec.channels)),
+                "unsupported player channel count"
+            );
+            let count = read.frames * usize::from(spec.channels);
+            samples.try_reserve(count)?;
+            samples.extend(
+                block[..count]
+                    .iter()
+                    .map(|&sample| if sample.is_finite() { sample } else { 0.0 }),
+            );
+            if read.finished {
+                break;
+            }
+            ensure!(read.frames != 0, "completed WAV stopped yielding frames");
+        }
+        let spec = reader
+            .spec()
+            .ok_or_else(|| anyhow::anyhow!("WAV header is unavailable"))?;
+        let channels = usize::from(spec.channels);
+        Self::new(
+            path.display().to_string(),
+            spec.sample_rate,
+            spec.channels as u8,
+            (samples.len() / channels) as u64,
+            Arc::new(Samples {
+                data: samples.into(),
+                channels,
+            }),
+        )
+    }
+
+    pub(crate) fn command(&self, command: api::TakePlayerCommand) {
+        use api::TakePlayerCommand::*;
+        let _ = self
+            .command
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+                let revision = (old as u32).wrapping_add(2) & !1;
+                let restart = old >> 32;
+                Some(match command {
+                    Play => (restart << 32) | u64::from(revision) | 1,
+                    Stop | Unload => (restart << 32) | u64::from(revision),
+                    Restart => (restart.wrapping_add(1) << 32) | u64::from(revision) | 1,
+                })
+            });
+    }
+
+    pub(crate) fn state(&self, rate: u32) -> api::TakePlayerState {
+        api::TakePlayerState {
+            path: self.path.clone(),
+            rate: self.rate,
+            channels: self.channels,
+            frames: self.frames,
+            position: self.position.load(Ordering::Acquire),
+            playing: self.command.load(Ordering::Acquire) & 1 != 0,
+            rate_mismatch: rate != 0 && rate != self.rate,
+        }
+    }
+
+    pub(crate) fn attach(self: &Arc<Self>) -> Playback {
+        Playback {
+            player: self.clone(),
+            source: self.source.open(),
+            command: self.restarted.load(Ordering::Acquire) << 32,
+            position: self.position.load(Ordering::Acquire),
+            finished: self.finished.load(Ordering::Acquire),
+            block: vec![0.0; crate::MAX_BLOCK_FRAMES * usize::from(self.channels)],
+        }
+    }
+}
+
+pub(crate) struct Playback {
+    pub(crate) player: Arc<Player>,
+    source: Box<dyn Frames>,
+    command: u64,
+    position: u64,
+    finished: bool,
+    block: Vec<f32>,
+}
+
+impl Playback {
+    pub(crate) fn inject(&mut self, out: &mut Scratch, rate: u32, duration: usize) {
+        let command = self.player.command.load(Ordering::Acquire);
+        if command != self.command {
+            if command >> 32 != self.command >> 32 || (command & 1 != 0 && self.finished) {
+                self.position = 0;
+                self.finished = false;
+                self.player.position.store(0, Ordering::Release);
+                self.player.finished.store(false, Ordering::Release);
+            }
+            self.command = command;
+            self.player
+                .restarted
+                .store(command >> 32, Ordering::Release);
+        }
+        if command & 1 == 0 || rate != self.player.rate || out.len == 0 {
+            return;
+        }
+        let channels = usize::from(self.player.channels);
+        let count = duration.min(crate::MAX_BLOCK_FRAMES) * channels;
+        let read = self.source.read(self.position, &mut self.block[..count]);
+        let frames = read.frames.min(count / channels);
+        let delivery = api::ChannelMap::AUTO.resolve(channels, out.len);
+        for d in 0..out.len {
+            for s in (0..channels).filter(|&s| delivery.get(s, d)) {
+                for (frame, sample) in out.channels[d].iter_mut().take(frames).enumerate() {
+                    *sample += self.block[frame * channels + s];
+                }
+            }
+        }
+        self.position = self.position.saturating_add(frames as u64);
+        self.player.position.store(self.position, Ordering::Release);
+        self.finished = read.finished;
+        self.player.finished.store(read.finished, Ordering::Release);
+        if read.finished {
+            let _ = self.player.command.compare_exchange(
+                command,
+                command & !1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+    }
+}

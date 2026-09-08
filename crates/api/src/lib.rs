@@ -661,6 +661,24 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type LoadTakePlayer;
+    impl Endpoint for LoadTakePlayer {
+        impl Request for LoadTakePlayerRequest;
+        type Response<'de> = TakePlayerResponse;
+    }
+
+    pub type TakePlayer;
+    impl Endpoint for TakePlayer {
+        impl Request for TakePlayerRequest;
+        type Response<'de> = TakePlayerResponse;
+    }
+
+    pub type ControlTakePlayer;
+    impl Endpoint for ControlTakePlayer {
+        impl Request for ControlTakePlayerRequest;
+        type Response<'de> = TakePlayerResponse;
+    }
+
     pub type SnippetPeaks;
     impl Endpoint for SnippetPeaks {
         impl Request for SnippetPeaksRequest;
