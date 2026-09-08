@@ -2,6 +2,7 @@ use std::fmt::Write;
 use std::panic::AssertUnwindSafe;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures_util::FutureExt;
@@ -32,6 +33,44 @@ pub mod prelude {
     /// The two things every test is handed, so its signature can be written
     /// without a `use` per file saying so.
     pub use crate::{Session, TestDriver};
+}
+
+/// **What a test last asked to wait for**, in the words the test used.
+///
+/// A test that is given up on has to say what it was doing, and how long it
+/// took says nothing: the run is left reading a name and a number of seconds
+/// against a suite of tests that all wait on something. One browser carries one
+/// test at a time, so this hangs off the browser's driver and is that test's
+/// own; it is cleared as each test begins so that a test which never waited on
+/// anything does not inherit the last one's words.
+#[derive(Clone, Default)]
+pub(crate) struct Waiting(Arc<Mutex<Option<String>>>);
+
+impl Waiting {
+    /// Note what is being waited for now.
+    fn on(&self, what: impl std::fmt::Display) {
+        *self.held() = Some(what.to_string());
+    }
+
+    /// Forget it, which is what the start of a test does.
+    fn clear(&self) {
+        *self.held() = None;
+    }
+
+    /// **The clause a report hangs off a timeout**, and nothing at all where
+    /// the test never named a wait.
+    pub(crate) fn clause(&self) -> String {
+        match &*self.held() {
+            Some(what) => format!(", last waiting for {what}"),
+            None => String::new(),
+        }
+    }
+
+    /// A panic while a test held this says nothing about the words in it, which
+    /// are only ever replaced whole.
+    fn held(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.0.lock().unwrap_or_else(|held| held.into_inner())
+    }
 }
 
 /// One browser, kept for as long as there are tests to run in it.
@@ -78,12 +117,14 @@ impl Browser {
                 inner: driver,
                 wait_timeout: WAIT_TIMEOUT,
                 load_timeout: LOAD_TIMEOUT,
+                waiting: Waiting::default(),
             },
         })
     }
 
     /// Put the window back the way a test expects to find it and go to `url`.
     async fn reset(&mut self, url: &str) -> Result<()> {
+        self.driver.waiting.clear();
         self.driver.set_window_size(WINDOW.0, WINDOW.1).await?;
         self.driver.inner.goto(url).await?;
         Ok(())
@@ -191,13 +232,14 @@ pub(crate) async fn run_one(
     browser: &mut Browser,
     start: crate::harness::Start,
     setup: crate::harness::Setup,
+    limit: Option<Duration>,
 ) -> Result<()> {
     let mut session = Session::new(setup).await?;
 
     let mut errors = String::new();
 
     let result = match browser.reset(&session.url()).await {
-        Ok(()) => drive_one(browser, &mut session, start).await,
+        Ok(()) => drive_one(browser, &mut session, start, limit).await,
         Err(error) => Err(error),
     };
 
@@ -242,16 +284,31 @@ pub(crate) async fn run_one(
     Ok(())
 }
 
-/// The test itself, against a deadline and with the driver's output being read
-/// the whole time.
+/// **The test itself, against `--timeout` and with the driver's output being
+/// read the whole time.**
+///
+/// The cap is here rather than around the whole run so that a test which
+/// overruns is still followed by the session being taken down: a run that
+/// dropped the session where it stood would leave its livemix serving for the
+/// rest of the suite. What the report says is the same either way, and names
+/// what the test was last waiting for, which is the only thing on hand to say
+/// where it stopped.
 async fn drive_one(
     browser: &mut Browser,
     session: &mut Session,
     start: crate::harness::Start,
+    limit: Option<Duration>,
 ) -> Result<()> {
-    let mut timeout = pin!(time::sleep(TEST_TIMEOUT));
+    let mut timeout = pin!(async move {
+        match limit {
+            Some(limit) => time::sleep(limit).await,
+            None => std::future::pending::<()>().await,
+        }
+    });
 
     let Browser { webdriver, driver } = browser;
+
+    let waiting = driver.waiting.clone();
 
     let outcome = {
         let task = AssertUnwindSafe(start(driver, session)).catch_unwind();
@@ -260,14 +317,14 @@ async fn drive_one(
         loop {
             tokio::select! {
                 _ = timeout.as_mut() => {
-                    break Err("test timed out");
+                    break Err(overran(limit, &waiting));
                 }
                 result = task.as_mut() => {
                     break Ok(result);
                 }
                 result = webdriver.io() => {
                     if !result? {
-                        break Err("the WebDriver server's output ended");
+                        break Err("the WebDriver server's output ended".to_string());
                     }
                 }
             }
@@ -283,6 +340,17 @@ async fn drive_one(
         Ok(Err(panicked)) => bail!("the test panicked: {}", panic_message(&panicked)),
         Err(error) => bail!(error),
     }
+}
+
+/// **What a test that ran out of time is reported as.** The runner and the run
+/// itself both have a way of giving up on a test, and both say it this way.
+pub(crate) fn overran(limit: Option<Duration>, waiting: &Waiting) -> String {
+    let seconds = limit.map_or(0, |limit| limit.as_secs());
+
+    format!(
+        "the test was still running after {seconds}s, which is --timeout{}",
+        waiting.clause()
+    )
 }
 
 /// What a caught panic said, for the one line the report has room for.
@@ -309,10 +377,6 @@ const WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 /// happened when [`TestDriver::wait_page`] is called.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The cap on one test, after which it is reported as hung rather than as
-/// whatever it was waiting for.
-const TEST_TIMEOUT: Duration = Duration::from_secs(30);
-
 macro_rules! common {
     () => {
         /// Repeat `condition` until it holds, or the wait timeout passes.
@@ -332,6 +396,8 @@ macro_rules! common {
             mut condition: impl AsyncFnMut() -> Result<bool>,
         ) -> Result<()> {
             let deadline = time::Instant::now() + timeout;
+
+            self.waiting.on(&what);
 
             loop {
                 if condition().await? {
@@ -469,7 +535,7 @@ macro_rules! common {
                     Err(anyhow!("find_elements({by:?}) timed out after {timeout:?}"))
                 }
                 result = task => {
-                    Ok(result?.into_iter().map(|inner| TestElement { inner, wait_timeout: self.wait_timeout }).collect::<Vec<_>>())
+                    Ok(result?.into_iter().map(|inner| TestElement { inner, wait_timeout: self.wait_timeout, waiting: self.waiting.clone() }).collect::<Vec<_>>())
                 }
             }
         }
@@ -480,6 +546,7 @@ macro_rules! common {
 pub struct TestElement {
     inner: WebElement,
     wait_timeout: Duration,
+    waiting: Waiting,
 }
 
 impl TestElement {
@@ -758,9 +825,16 @@ pub struct TestDriver {
     inner: WebDriver,
     wait_timeout: Duration,
     load_timeout: Duration,
+    waiting: Waiting,
 }
 
 impl TestDriver {
+    /// What this browser's test was last waiting for, for the runner to hang
+    /// off a report of giving up on it.
+    pub(crate) fn waiting(&self) -> Waiting {
+        self.waiting.clone()
+    }
+
     /// Resize the browser window.
     pub async fn set_window_size(&self, width: u32, height: u32) -> Result<()> {
         tracing::trace!(width, height, "Sizing the window");

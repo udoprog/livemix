@@ -3438,11 +3438,26 @@ failures and anything the run never reached. That distinction is the point:
   again, and a test still running when the grace is up is dropped the same way:
   *not run*, not a failure it did not earn.
 - **One test cannot hold the run open.** A test has `--timeout`, 30s by default,
-  to answer in; past that the suite fails it naming `--timeout` and moves on,
-  and `--timeout 0` waits for ever. A test here waits on observations that each
-  carry a deadline of their own, so one running this long is stuck rather than
-  slow — and a stuck one should not keep a browser away from the tests behind
-  it.
+  to answer in; past that the suite fails it naming `--timeout` and the last
+  thing the test asked to wait for, and moves on — a test that will not finish
+  should not keep a browser away from the tests behind it.
+- **`--timeout` is the only cap on a test**, so raising it raises the whole of
+  it and `--timeout 0` really does wait for ever. There was a second cap of its
+  own inside `drive_one` for a while, also 30s, which meant a run raising
+  `--timeout` to tell a slow test from a stuck one was still cut off at 30
+  seconds — by a different message, from the cap it had not been told about.
+  Read a drop against what the run asked for, not against the default.
+- **A test cut off at `--timeout` was not necessarily stuck.** The cap is room
+  rather than a measurement: most tests wait on observations with deadlines of
+  their own and cannot come near it, but the longest test in a module can.
+  Measured on 2026-09-08, `keyboard::` at `--parallel 1` spends 12.0s of its
+  37.4s in `virtual_instrument_reaches_a_regular_input_without_hardware` — five
+  times the median test — because that one runs its whole body twice around a
+  `stop_server`/`start_server` and a second full page mount. Under load it
+  stretched to 13.6s while the module went 37.4s to 51.4s. Twelve runs at
+  `--timeout 120` under load of 18 to 43 dropped nothing at all, where the same
+  module at the default drops that one test about one run in eight. So read a
+  30s drop there as slow first, and the wait it names for where the time went.
 - **An interrupted run is not a pass**, however many tests passed inside it. The
   exit code says so and the session says so, because a suite that reports green
   on a run that stopped early is the erosion this file exists to catch.

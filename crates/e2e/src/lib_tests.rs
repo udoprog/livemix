@@ -42,7 +42,7 @@ mod browser_death {
     fn anything_else_stays_an_ordinary_failure() {
         for said in [
             "the log to be showing [\"e2e-log\"] did not agree, last read []",
-            "test timed out",
+            "the test was still running after 30s, which is --timeout",
             "the page threw: something a component said",
             "no such element: unable to locate the strip",
         ] {

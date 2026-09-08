@@ -471,18 +471,20 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
             tokio::time::sleep(grace).await;
         };
 
+        let waiting = open.driver.waiting();
+
         let running = async {
-            let running = crate::run_one(&mut open, start, setup);
+            let running = crate::run_one(&mut open, start, setup, limit);
 
             let Some(limit) = limit else {
                 return running.await;
             };
 
-            match tokio::time::timeout(limit, running).await {
+            match tokio::time::timeout(limit + CLEANUP_MARGIN, running).await {
                 Ok(result) => result,
                 Err(_) => Err(anyhow::anyhow!(
-                    "the test was still running after {}s, which is --timeout",
-                    limit.as_secs()
+                    "{}, and did not stop when it was told to",
+                    crate::overran(Some(limit), &waiting)
                 )),
             }
         };
@@ -634,10 +636,25 @@ const DEFAULT_PARALLEL: u16 = 2;
 /// observation, short enough that a hung one does not hold the run open.
 const DEFAULT_GRACE: u16 = 30;
 
-/// How long one test may run before the suite stops waiting for it. A test here
-/// waits on observations that each have a deadline of their own, so one running
-/// this long is stuck rather than slow.
+/// **How long one test may run before the suite stops waiting for it**, and the
+/// only cap on a test: raising it with `--timeout` raises the whole of it, and
+/// `--timeout 0` really does wait for ever.
+///
+/// Thirty seconds is room, not a measurement of stuckness. A test waits on
+/// observations that each carry a deadline of their own, so most of them cannot
+/// approach this - but the longest test in the suite is not most of them.
+/// `keyboard::virtual_instrument_reaches_a_regular_input_without_hardware` runs
+/// its whole body twice around a server restart and a second page mount, and
+/// measured 12.0s on a quiet machine against 13.6s on a loaded one: a test can
+/// therefore be cut off here while it was only slow. Read a drop as *how long
+/// it took*, and read the wait it names for where the time went.
 const DEFAULT_TIMEOUT: u16 = 30;
+
+/// **How much longer than `--timeout` the runner waits before it stops asking
+/// nicely.** The cap is applied inside the run, so that a test which overruns
+/// is still followed by its session being taken down; this is the room that
+/// takedown is given, after which the run drops the test where it stands.
+const CLEANUP_MARGIN: Duration = Duration::from_secs(30);
 
 /// How long to wait for a peer runner before giving up. Long enough to sit out
 /// a whole suite, which is about four minutes, and short enough to answer in
