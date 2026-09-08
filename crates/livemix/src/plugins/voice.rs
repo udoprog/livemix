@@ -621,10 +621,11 @@ impl Plugin for Voice {
         // keeping is a property of the block, not of the sample. Both are asked
         // before `warm` is applied, because the counts they keep have to advance
         // whatever the benchmark switch is set to.
-        let flanging = self.flanging(carrying, frames, rate) && warm;
-        // The search reads channel zero, but every channel has a delay line.
+        // The search reads channel zero, but every channel has shifter and
+        // flanger delay lines that must retain its signal.
         let holding_signal =
             carrying || (1..channels).any(|ch| audio.get(ch).is_some_and(sounding));
+        let flanging = self.flanging(holding_signal, frames, rate) && warm;
         let holding = self.shift.holding(holding_signal, frames, rate) && warm;
 
         let dry_start = self.applied_dry;
@@ -1914,6 +1915,61 @@ mod tests {
                 held(&plugin) > 0.0,
                 "at {rate} Hz the loop did not come back with the signal"
             );
+        }
+    }
+
+    #[test]
+    fn a_right_only_signal_keeps_the_unselected_flanger_fed() {
+        const BLOCK: usize = 128;
+
+        for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+            for voice in [
+                param::CHIPMUNK,
+                param::GIANT,
+                param::DEMON,
+                param::ROBOT,
+                param::RADIO,
+                param::UNDERWATER,
+            ] {
+                let mut plugin = Voice::default();
+                let ctx = Ctx {
+                    rate,
+                    frames: BLOCK,
+                };
+                plugin.reconfigure(
+                    &settings(&[(param::VOICE, voice as f32), (param::AMOUNT, 50.0)]),
+                    &ctx,
+                );
+
+                // Outlast the gate's entire decay with channel zero silent.
+                // Every non-alien voice must keep the right flanger ready for
+                // a later switch to the alien.
+                let frames =
+                    super::tail_frames(super::feedback_seconds(param::ALIEN), rate) + BLOCK * 4;
+
+                for at in (0..frames).step_by(BLOCK) {
+                    let mut left = [0.0; BLOCK];
+                    let mut right = std::array::from_fn::<_, BLOCK, _>(|i| {
+                        ((at + i) as f32 * core::f32::consts::TAU * 220.0 / rate).sin() * 0.5
+                    });
+                    plugin.process(
+                        &mut Blocks::new([left.as_mut_slice(), right.as_mut_slice()].into_iter()),
+                        &Aux::default(),
+                        &mut Outs::default(),
+                        &ctx,
+                        &mut Levels::default(),
+                    );
+                }
+
+                assert!(
+                    plugin.channels[1]
+                        .flange
+                        .buffer
+                        .iter()
+                        .any(|sample| sample.abs() > 0.1),
+                    "voice {voice} at {rate} Hz lost the right-only flanger history"
+                );
+            }
         }
     }
 
