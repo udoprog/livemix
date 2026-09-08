@@ -5515,6 +5515,45 @@ mod tests {
         assert_eq!(peaks.origin, 9_999);
     }
 
+    #[test]
+    fn a_decimated_live_tail_keeps_data_through_an_empty_continuation() {
+        let mut peaks = Peaks::default();
+        peaks.absorb(0, 64, 2, 0, &[-0.1; 16], &[0.1; 16]);
+
+        // The handler's fine from=5, to=7 request after 64 -> 128 decimation.
+        let response = api::SnippetPeaksResponse {
+            first: 2,
+            origin: 256,
+            bucket: 128,
+            channels: 2,
+            min: vec![-0.5, -0.6, -0.7, -0.8],
+            max: vec![0.5, 0.6, 0.7, 0.8],
+            answered: true,
+        };
+        assert!(!peaks.absorb(
+            response.first as usize,
+            response.bucket,
+            response.channels,
+            response.origin,
+            &response.min,
+            &response.max,
+        ));
+        assert!(!peaks.is_empty());
+        assert_eq!(
+            (peaks.first, peaks.origin, peaks.bucket, peaks.len()),
+            (2, 256, 128, 2)
+        );
+        assert_eq!(peaks.min, response.min);
+        assert_eq!(peaks.max, response.max);
+
+        let held = peaks.clone();
+        assert!(peaks.absorb(4, 128, 2, 512, &[], &[]));
+        assert_eq!(
+            peaks, held,
+            "no completed next bucket must leave the cache intact"
+        );
+    }
+
     fn global() -> Global {
         Global::new(ErrorSink::new(yew::Callback::noop()))
     }

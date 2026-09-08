@@ -411,6 +411,7 @@ e2e::harness! {
         a_takes_waveform_is_drawn_after_either_edge_is_pulled,
         both_halves_of_a_cut_take_draw_their_waveforms,
         a_grown_take_asks_for_what_it_grew_into,
+        a_quiet_bucket_append_preserves_the_earlier_transient,
         a_takes_reading_follows_what_it_reads,
         panning_the_timeline_moves_it_by_what_the_wheel_gave,
         the_tracks_view_survives_reload_and_is_shared_on_tab_open,

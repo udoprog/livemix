@@ -174,6 +174,8 @@ impl Component for Waveform {
             .collect::<Html>();
         html! {
             <svg class="tracks-wave"
+                data-peak-count={peaks.len().to_string()}
+                data-peak-bucket={peaks.bucket.to_string()}
                 viewBox={format!("{} 0 {} 100", props.offset, props.len.max(1))}
                 preserveAspectRatio="none">
                 {bands}
