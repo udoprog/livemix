@@ -56,6 +56,11 @@ const HEADING: &str = "[data-test='rule-hardware-menu'] menu-label";
 const MIDI_EVENT: &str = "strip[data-target-type='port'] [data-test='midi-event']";
 const MIDI_AMOUNT: &str = "strip[data-target-type='port'] [data-test='midi-amount']";
 
+/// One channel strip as the mixer draws it, and the MIDI meter on it. A strip
+/// carrying notes and no audio draws that meter in place of a level.
+const PORT_STRIP: &str = "strip[data-target-type='port']";
+const MIDI_METER: &str = "strip[data-target-type='port'] meters .meter[data-midi='true']";
+
 const MIDI_ENABLED: &str = "[data-test='config-midi-enabled']";
 const INPUT_AUDIO: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port'][data-side='input'][data-signal='audio']";
 const INPUT_MIDI: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port'][data-side='input'][data-signal='midi']";
@@ -66,40 +71,43 @@ async fn channel_menu(driver: &TestDriver, item: &str) -> Result<()> {
     driver.strip_menu(STRIP_MENU, 0, item).await
 }
 
-/// No device, output or synthesizer drives this reading: both gestures travel
-/// through the virtual graph source and the production internal mixer.
-#[tracing::instrument(skip_all)]
-pub async fn virtual_instrument_reaches_a_regular_input_without_hardware(
-    driver: &mut TestDriver,
-    session: &mut Session,
-) -> Result<()> {
-    const INPUT: &str = "strip[data-target-type='port']";
-    const BAR: &str = "strip[data-target-type='port'] meters .meter[data-midi='true']";
+/// **What the strip says it last heard**, and whether its meter agrees.
+///
+/// The readouts are the desk's own reading rather than the browser's, so this
+/// is also what a page arriving after a reload is told.
+async fn reading(driver: &TestDriver, note: &str, amount: &str, playing: bool) -> Result<()> {
+    driver.wait_texts(MIDI_EVENT, [note]).await?;
+    driver.wait_texts(MIDI_AMOUNT, [amount]).await?;
+    driver
+        .wait_until(
+            format!(
+                "the visible input MIDI meter to be {}",
+                if playing { "active" } else { "silent" }
+            ),
+            async || {
+                let meter = driver.find_one_by(MIDI_METER).await?;
+                let level = meter.attr("data-level").await?.parse::<u32>()?;
+                Ok(meter.visible().await? && if playing { level > 0 } else { level == 0 })
+            },
+        )
+        .await
+}
 
-    async fn reading(driver: &TestDriver, note: &str, amount: &str, playing: bool) -> Result<()> {
-        driver.wait_texts(MIDI_EVENT, [note]).await?;
-        driver.wait_texts(MIDI_AMOUNT, [amount]).await?;
-        driver
-            .wait_until(
-                format!(
-                    "the visible input MIDI meter to be {}",
-                    if playing { "active" } else { "silent" }
-                ),
-                async || {
-                    let meter = driver.find_one_by(BAR).await?;
-                    let level = meter.attr("data-level").await?.parse::<u32>()?;
-                    Ok(meter.visible().await? && if playing { level > 0 } else { level == 0 })
-                },
-            )
-            .await
-    }
-
+/// **Make the channel both of these tests play through**: an ordinary input
+/// with the audio taken off it, MIDI turned on, and the instrument linked to it
+/// from Routing.
+///
+/// The input is made as an audio one and then has its audio taken away rather
+/// than being minted as MIDI outright, because what a *regular* input starts as
+/// is one of the things being asserted. The link is read back as the stored
+/// rule instead of by assuming a hardware graph link exists.
+async fn a_regular_input_playing_the_instrument(driver: &TestDriver) -> Result<()> {
     driver.set_window_size(1600, 1000).await?;
     enable_instrument(driver).await?;
-    driver.wait_count(INPUT, 0).await?;
+    driver.wait_count(PORT_STRIP, 0).await?;
     driver.press_nth(EDIT, 0).await?;
     driver.press_nth(ADD_INPUT, 0).await?;
-    driver.wait_count(INPUT, 1).await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
     driver.press_nth(EDIT, 0).await?;
 
     channel_menu(driver, "config").await?;
@@ -121,58 +129,140 @@ pub async fn virtual_instrument_reaches_a_regular_input_without_hardware(
     driver.wait_count("[data-test='routing-line'][data-axis='from'][data-kind='device'][data-node='Virtual Instrument'][data-signal='midi']", 1).await?;
     driver.wait_count(INSTRUMENT_LINK, 1).await?;
     driver.press_nth(INSTRUMENT_LINK, 0).await?;
-    // Read the stored rule instead of assuming a hardware graph link exists.
+
+    channel_menu(driver, "rules").await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+    Ok(())
+}
+
+/// **One note played with the mouse and one typed**, and which readings each
+/// should produce.
+///
+/// The two tests play different pitches so that neither can be read as the
+/// other: what a strip says it last heard survives a reload, and a test that
+/// reused the pitches would be agreeing with a reading it did not cause.
+struct Played {
+    mouse: u32,
+    mouse_name: &'static str,
+    letter: char,
+    typed: u32,
+    typed_name: &'static str,
+}
+
+/// **Play the channel both ways the keyboard offers**, holding a key with the
+/// mouse and then typing one, and read each back off the strip.
+///
+/// The strip is asked for a silent reading first: a note that was never played
+/// cannot be what the meter is showing.
+async fn plays_both_ways(driver: &TestDriver, played: Played) -> Result<()> {
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.wait_count("[data-test='plugin-slot']", 0).await?;
+    driver.open_window(KEYBOARD_ENTRY).await?;
+    driver.wait_count(KEYS, 1).await?;
+    driver.wait_count(MIDI_METER, 1).await?;
+    reading(driver, "-", "-", false).await?;
+
+    let Played {
+        mouse,
+        mouse_name,
+        letter,
+        typed,
+        typed_name,
+    } = played;
+
+    let key = format!("[data-test='keyboard-key-{mouse}']");
+    driver.find_one_by(&key).await?.drag_by(0, 0).await?;
+    let heard = reading(driver, mouse_name, "100", true).await;
+    driver.drop_held().await?;
+    heard?;
+    driver.wait_count(HELD_KEYS, 0).await?;
+    reading(driver, mouse_name, "off", false).await?;
+
+    driver.find_one_by(KEYS).await?.focus().await?;
+    driver.hold_key(letter).await?;
+    let heard = async {
+        driver
+            .wait_count(&format!("[data-test='keyboard-key-{typed}'].held"), 1)
+            .await?;
+        reading(driver, typed_name, "100", true).await
+    }
+    .await;
+    driver.release_key(letter).await?;
+    heard?;
+    driver.wait_count(HELD_KEYS, 0).await?;
+    reading(driver, typed_name, "off", false).await
+}
+
+/// **A key reaches a regular input with no hardware anywhere.** No device,
+/// output or synthesizer drives this reading: both gestures travel through the
+/// virtual graph source and the production internal mixer, and what comes back
+/// is the desk's own meter rather than anything the page arranged.
+#[tracing::instrument(skip_all)]
+pub async fn virtual_instrument_reaches_a_regular_input_without_hardware(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    a_regular_input_playing_the_instrument(driver).await?;
+
+    plays_both_ways(
+        driver,
+        Played {
+            mouse: 60,
+            mouse_name: "C4",
+            letter: 'a',
+            typed: 48,
+            typed_name: "C3",
+        },
+    )
+    .await
+}
+
+/// **The channel and its rule outlive a restart, and the keyboard still plays
+/// through them.** Neither the device, nor the channel, nor the rule joining
+/// them is recreated by the restart: the rule is read back before a note is
+/// played, and then the same two gestures are asked for again, which is what
+/// says the processing loop came back rather than only the arrangement.
+///
+/// [`virtual_instrument_reaches_a_regular_input_without_hardware`] is the same
+/// arrangement without the restart. The two were one test until they were not:
+/// together they ran to 26.2s on a quiet machine against a cap of 30, and were
+/// dropped for it about one run in eight.
+///
+/// **The page goes back to the mixers before it is reloaded**, which is where
+/// the one test always was when it restarted, and not an incidental tidy-up: a
+/// reload made while the rules window is the open one never reaches `page-mix`
+/// at all, deterministically, and spends the whole page-load timeout finding
+/// that out. That is a bug in what a restored rules window does rather than
+/// something a test should be arranging around; see AGENTS.md, and this line
+/// goes when it is fixed.
+#[tracing::instrument(skip_all)]
+pub async fn the_instruments_channel_outlives_a_restart_and_still_plays(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    a_regular_input_playing_the_instrument(driver).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
     channel_menu(driver, "rules").await?;
     driver.wait_count(RULE_INPUT, 1).await?;
 
-    for restarted in [false, true] {
-        if restarted {
-            session.stop_server().await?;
-            session.start_server().await?;
-            driver.reload().await?;
-            driver.wait_page("page-mix").await?;
-            // Neither the device nor the channel nor its rule is recreated.
-            channel_menu(driver, "rules").await?;
-            driver.wait_count(RULE_INPUT, 1).await?;
-        }
-        driver.windows_run("toolbar-mixers", "mixers-open").await?;
-        driver.wait_count(INPUT, 1).await?;
-        driver.wait_count("[data-test='plugin-slot']", 0).await?;
-        driver.open_window(KEYBOARD_ENTRY).await?;
-        driver.wait_count(KEYS, 1).await?;
-        driver.wait_count(BAR, 1).await?;
-        reading(driver, "-", "-", false).await?;
-
-        // Use different pitches after restart so a stale last-note reading
-        // cannot masquerade as a restarted processing loop.
-        let (mouse_pitch, mouse_name, letter, typed_pitch, typed_name) = if restarted {
-            (62, "D4", 's', 50, "D3")
-        } else {
-            (60, "C4", 'a', 48, "C3")
-        };
-        let mouse = format!("[data-test='keyboard-key-{mouse_pitch}']");
-        driver.find_one_by(&mouse).await?.drag_by(0, 0).await?;
-        let heard = reading(driver, mouse_name, "100", true).await;
-        driver.drop_held().await?;
-        heard?;
-        driver.wait_count(HELD_KEYS, 0).await?;
-        reading(driver, mouse_name, "off", false).await?;
-
-        driver.find_one_by(KEYS).await?.focus().await?;
-        driver.hold_key(letter).await?;
-        let heard = async {
-            driver
-                .wait_count(&format!("[data-test='keyboard-key-{typed_pitch}'].held"), 1)
-                .await?;
-            reading(driver, typed_name, "100", true).await
-        }
-        .await;
-        driver.release_key(letter).await?;
-        heard?;
-        driver.wait_count(HELD_KEYS, 0).await?;
-        reading(driver, typed_name, "off", false).await?;
-    }
-    Ok(())
+    plays_both_ways(
+        driver,
+        Played {
+            mouse: 62,
+            mouse_name: "D4",
+            letter: 's',
+            typed: 50,
+            typed_name: "D3",
+        },
+    )
+    .await
 }
 
 #[tracing::instrument(skip_all)]

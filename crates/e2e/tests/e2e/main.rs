@@ -508,6 +508,7 @@ e2e::harness! {
     },
     keyboard::{
         virtual_instrument_reaches_a_regular_input_without_hardware(internal_audio),
+        the_instruments_channel_outlives_a_restart_and_still_plays(internal_audio),
         an_existing_audio_channel_can_take_the_virtual_instrument,
         a_channel_can_gain_audio_channels_before_a_synthesizer_is_added,
         the_keyboard_is_two_octaves_of_keys,

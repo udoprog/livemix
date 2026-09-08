@@ -679,12 +679,13 @@ const DEFAULT_GRACE: u16 = 30;
 ///
 /// Thirty seconds is room, not a measurement of stuckness. A test waits on
 /// observations that each carry a deadline of their own, so most of them cannot
-/// approach this - but the longest test in the suite is not most of them.
-/// `keyboard::virtual_instrument_reaches_a_regular_input_without_hardware` runs
-/// its whole body twice around a server restart and a second page mount, and
-/// measured 12.0s on a quiet machine against 13.6s on a loaded one: a test can
-/// therefore be cut off here while it was only slow. Read a drop as *how long
-/// it took*, and read the wait it names for where the time went.
+/// approach this - but the longest test in a module is not most of them.
+/// `keyboard::virtual_instrument_reaches_a_regular_input_without_hardware` used
+/// to run its whole body twice around a server restart and a second page mount,
+/// and measured 26.2s on a quiet machine and 30.3s on a loaded one: it was cut
+/// off here about one run in eight while it was only slow. Splitting it in two
+/// settled that one, and the lesson stands for the next such test. Read a drop
+/// as *how long it took*, and read the wait it names for where the time went.
 const DEFAULT_TIMEOUT: u16 = 30;
 
 /// **How much longer than `--timeout` the runner waits before it stops asking

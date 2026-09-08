@@ -3464,14 +3464,19 @@ failures and anything the run never reached. That distinction is the point:
 - **A test cut off at `--timeout` was not necessarily stuck.** The cap is room
   rather than a measurement: most tests wait on observations with deadlines of
   their own and cannot come near it, but the longest test in a module can.
-  Measured on 2026-09-08, `keyboard::` at `--parallel 1` spends 12.0s of its
-  37.4s in `virtual_instrument_reaches_a_regular_input_without_hardware` — five
-  times the median test — because that one runs its whole body twice around a
-  `stop_server`/`start_server` and a second full page mount. Under load it
-  stretched to 13.6s while the module went 37.4s to 51.4s. Twelve runs at
-  `--timeout 120` under load of 18 to 43 dropped nothing at all, where the same
-  module at the default drops that one test about one run in eight. So read a
-  30s drop there as slow first, and the wait it names for where the time went.
+  Measured on 2026-09-08, `keyboard::virtual_instrument_reaches_a_regular_input_without_hardware`
+  ran 26.2s on a quiet machine and 30.3s on a loaded one against a cap of 30,
+  and was dropped about one run in eight — for being long, not stuck. Twelve
+  runs of the module at `--timeout 120` under load of 18 to 43 dropped nothing
+  at all. So read a 30s drop as slow first, and read the wait it names for where
+  the time went. It has since been split in two, 14.3s and 14.8s.
+- **Ask the session how long a test took; do not time it off the log.** That
+  26.2s was first reported as 12.0s, from a script bracketing the log's last
+  `Listening on` against its `Shutting down`. A test that restarts its server
+  says `Listening on` twice, so the bracket timed only the part after the
+  restart and hid half the test — the half that made it the outlier. Sessions
+  carry `seconds` per test since `e2958e7f`, and the pick-up prints it above a
+  re-run; read that instead of inventing a bracket.
 - **An interrupted run is not a pass**, however many tests passed inside it. The
   exit code says so and the session says so, because a suite that reports green
   on a run that stopped early is the erosion this file exists to catch.
@@ -3567,10 +3572,27 @@ own backend test.
 `keyboard::virtual_instrument_reaches_a_regular_input_without_hardware` creates
 an ordinary input through the UI, chooses audio None and MIDI on, connects the
 Virtual Instrument in Routing, and observes the real meter while holding mouse
-and typing keys. It also checks note-off, decay and distinct notes after a server
-restart without recreating the route. It and the older input-routing regression
-passed on Chromium on 2026-09-07. Firefox crashed in its graphics process before
-returning a test result; that run is not a pass.
+and typing keys, checking note-off and decay.
+`keyboard::the_instruments_channel_outlives_a_restart_and_still_plays` makes the
+same arrangement, restarts the server under it, and asserts that neither the
+device nor the channel nor the rule joining them is recreated and that distinct
+notes still reach the meter afterwards. They were one test until 2026-09-08 and
+share the arrangement through `a_regular_input_playing_the_instrument`; each
+plays its own pitches, so neither can pass on a reading the other caused. The
+single test and the older input-routing regression passed on Chromium on
+2026-09-07. Firefox crashed in its graphics process before returning a test
+result; that run is not a pass.
+
+**A reload while the rules window is the open one never reaches `page-mix`.**
+Deterministic, 5 runs of 5 on 2026-09-08: the bundle is fetched and something
+mounts under the body, but no page ever claims it, so the reload spends the
+whole 15s page-load timeout and fails. Going back to the mixers first and
+reloading is fine, which is the only reason the one test never met this — its
+first pass always returned to the mixers before restarting. Unfixed, and worth
+fixing: a person reloading with rules open sees whatever the browser shows for a
+page that never mounted. `the_instruments_channel_outlives_a_restart_and_still_plays`
+carries a `windows_run("toolbar-mixers", "mixers-open")` before its reload for
+exactly this reason, and that line goes when this does.
 
 **Distinguish MIDI-only channels from channels with no signal.** `!audio` used to mean *this is a
 channel of notes*; since `bb82db14` it also means *nothing reaches this yet*, and
