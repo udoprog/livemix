@@ -3365,6 +3365,13 @@ so `ls target/e2e-sessions` is in the order the runs happened and the newest is
 last. The record is one JSON file per run, written with musli, holding every
 test the run *chose* and how it ended.
 
+**A failure keeps the message it failed with**, under `message` beside its
+outcome, and picking the session up prints it above the re-run. Without it the
+only copy of a flake's error was the terminal of the run that produced it, which
+has usually scrolled away or been closed by the time the session is read. A
+session written before this reads as it always did: the field is absent for
+anything that did not fail, and absent throughout an older file.
+
 **What `--last-session` picks up is everything that did not pass**, which is the
 failures and anything the run never reached. That distinction is the point:
 

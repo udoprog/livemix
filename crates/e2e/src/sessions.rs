@@ -34,6 +34,11 @@ pub(crate) enum Outcome {
 pub(crate) struct Ran {
     pub(crate) name: String,
     pub(crate) outcome: Outcome,
+    /// What it failed with, kept because the run that saw it is gone by the
+    /// time anyone reads the session back. Absent for anything that did not
+    /// fail, and absent from a session written before this was recorded.
+    #[musli(default, skip_encoding_if = Option::is_none)]
+    pub(crate) message: Option<String>,
 }
 
 /// One run of the suite.
@@ -65,16 +70,27 @@ impl Session {
                 .map(|name| Ran {
                     name,
                     outcome: Outcome::NotRun,
+                    message: None,
                 })
                 .collect(),
         }
     }
 
-    /// Say how one test ended.
-    pub(crate) fn record(&mut self, name: &str, outcome: Outcome) {
+    /// Say how one test ended, and what it said if it failed.
+    pub(crate) fn record(&mut self, name: &str, outcome: Outcome, message: Option<String>) {
         if let Some(ran) = self.tests.iter_mut().find(|ran| ran.name == name) {
             ran.outcome = outcome;
+            ran.message = message;
         }
+    }
+
+    /// Every test that failed and said why, which is what a run picking the
+    /// session up can show of the run that wrote it.
+    pub(crate) fn failures(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.tests.iter().filter_map(|ran| {
+            let message = ran.message.as_deref()?;
+            (ran.outcome == Outcome::Failed).then_some((ran.name.as_str(), message))
+        })
     }
 
     /// Every test this session did not see pass, which is what a run picking it
@@ -295,12 +311,13 @@ mod tests {
     fn a_session_hands_on_what_did_not_pass() {
         let mut session = Session::new(["a", "b", "c", "d"].map(String::from));
 
-        session.record("a", Outcome::Passed);
-        session.record("b", Outcome::Failed);
-        session.record("c", Outcome::Passed);
+        session.record("a", Outcome::Passed, None);
+        session.record("b", Outcome::Failed, Some("b said no".to_owned()));
+        session.record("c", Outcome::Passed, None);
 
         assert_eq!(session.unfinished(), ["b", "d"]);
         assert_eq!(session.counts(), (2, 1, 1));
+        assert_eq!(session.failures().collect::<Vec<_>>(), [("b", "b said no")]);
     }
 
     /// A session survives being written down and read back, which is the only
@@ -308,7 +325,7 @@ mod tests {
     #[test]
     fn a_session_survives_the_round_trip() {
         let mut session = Session::new(["one", "two"].map(String::from));
-        session.record("one", Outcome::Failed);
+        session.record("one", Outcome::Failed, Some("one said no".to_owned()));
         session.whole = true;
 
         let text = musli::json::to_string(&session).expect("a session encodes");
@@ -318,5 +335,28 @@ mod tests {
         assert_eq!(back.started, session.started);
         assert!(back.whole);
         assert_eq!(back.unfinished(), ["one", "two"]);
+
+        assert_eq!(
+            back.failures().collect::<Vec<_>>(),
+            [("one", "one said no")]
+        );
+    }
+
+    /// A session written before a failure carried its message still reads,
+    /// since picking one up matters more than the message it does not have.
+    #[test]
+    fn a_session_without_messages_still_reads() {
+        let text = format!(
+            concat!(
+                r#"{{"version":{version},"name":"n","started":1,"whole":true,"#,
+                r#""tests":[{{"name":"one","outcome":"failed"}}]}}"#
+            ),
+            version = VERSION
+        );
+
+        let session: Session = musli::json::from_slice(text.as_bytes()).expect("a session decodes");
+
+        assert_eq!(session.unfinished(), ["one"]);
+        assert_eq!(session.failures().count(), 0);
     }
 }

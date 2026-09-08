@@ -172,6 +172,20 @@ impl Suite {
                 session.name
             );
 
+            for (name, message) in session.failures() {
+                if !chosen.iter().any(|test| test.name == name) {
+                    continue;
+                }
+
+                println!("\n---- {name} failed there ----");
+
+                for line in message.lines() {
+                    println!("    {line}");
+                }
+
+                println!();
+            }
+
             if chosen.is_empty() {
                 println!("nothing left to run in {}", session.name);
                 return Ok(true);
@@ -366,11 +380,12 @@ impl Report {
         match result {
             Ok(()) => {
                 self.passed += 1;
-                self.session.record(&name, Outcome::Passed);
+                self.session.record(&name, Outcome::Passed, None);
                 println!("test {name} ... ok");
             }
             Err(error) => {
-                self.session.record(&name, Outcome::Failed);
+                self.session
+                    .record(&name, Outcome::Failed, Some(format!("{error:?}")));
                 println!("test {name} ... FAILED");
                 self.failures.push((name, error));
             }
