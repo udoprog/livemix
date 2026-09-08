@@ -127,7 +127,7 @@ impl Suite {
 
     /// Read the arguments, run what they name, and report.
     pub fn run(self) -> ! {
-        let code = match self.try_run() {
+        let code = match self.try_run(Options::parse()) {
             Ok(true) => 0,
             Ok(false) => 1,
             Err(error) => {
@@ -139,9 +139,7 @@ impl Suite {
         std::process::exit(code)
     }
 
-    fn try_run(self) -> Result<bool> {
-        let options = Options::parse();
-
+    fn try_run(self, options: Options) -> Result<bool> {
         // Wait before reading --last-session too: the preceding run may still
         // be writing it. Listing is read-only and should never queue a build.
         let _run_lock = if options.list {
@@ -211,7 +209,6 @@ impl Suite {
 
             if chosen.is_empty() {
                 _ = writeln!(prose, "nothing left to run in {}", session.name);
-                return Ok(true);
             }
         }
 
@@ -220,6 +217,14 @@ impl Suite {
                 println!("{}: test", test.name);
             }
 
+            return Ok(true);
+        }
+
+        if chosen.is_empty() {
+            anyhow::ensure!(
+                options.allow_empty,
+                "no tests selected by the filter — this is not a pass; the executable may be stale"
+            );
             return Ok(true);
         }
 
@@ -795,6 +800,10 @@ struct Options {
     #[arg(long)]
     list: bool,
 
+    /// Allow a run that selects no tests.
+    #[arg(long)]
+    allow_empty: bool,
+
     /// Run only what did not pass in the most recent session.
     #[arg(long, conflicts_with = "session")]
     last_session: bool,
@@ -839,6 +848,42 @@ impl Options {
                 name.contains(filter)
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    #[test]
+    fn empty_selection_requires_opt_in_except_when_listing() {
+        for args in [
+            vec!["e2e", "missing"],
+            vec!["e2e", "present", "--exact"],
+            vec!["e2e", "missing", "--allow-empty"],
+            vec!["e2e", "missing", "--list"],
+            vec!["e2e", "present", "--list"],
+        ] {
+            let options = Options::parse_from(&args);
+            let allowed = options.allow_empty || options.list;
+            let mut suite = Suite::new();
+            suite.add(
+                "module::present",
+                |_, _| Box::pin(async { panic!("selection checks must not run a browser test") }),
+                Setup::default(),
+            );
+
+            let result = suite.try_run(options);
+            if allowed {
+                assert!(result.unwrap(), "{args:?}");
+            } else {
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "no tests selected by the filter — this is not a pass; the executable may be stale",
+                    "{args:?}"
+                );
+            }
+        }
     }
 }
 
