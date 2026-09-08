@@ -3929,12 +3929,18 @@ pub async fn a_held_key_is_on_the_take_before_it_is_let_go(
 /// reading rather than off the roll: playing a pitch and recording one are two
 /// paths, and a keyboard that went quiet whenever the tape was stopped would be
 /// unusable for what it is mostly used for.
+///
+/// **On a lane with nothing on it**, because that reading is the last message
+/// the bus heard and not a history of them. Two of these three iterations leave
+/// the tape rolling, so a seeded take would be playing its own notes into the
+/// same cell and the press would only be read there when it happened to land
+/// last. See [`capturing_bare_midi_lane`].
 #[tracing::instrument(skip_all)]
 pub async fn a_key_records_nothing_unless_every_gate_is_open(
     driver: &mut TestDriver,
-    session: &mut Session,
+    _: &mut Session,
 ) -> Result<()> {
-    let seeded = capturing_midi_lane(driver, session).await?;
+    capturing_bare_midi_lane(driver).await?;
 
     // Rolling and recording on an armed lane, which is the state the gates are
     // taken away from one at a time.
@@ -3956,7 +3962,7 @@ pub async fn a_key_records_nothing_unless_every_gate_is_open(
         driver.open_window(TRACKS_ENTRY).await?;
         show_pane(driver).await?;
 
-        let recorded = recorded_notes(driver, &seeded).await?;
+        let recorded = editor_notes(driver).await?;
 
         ensure!(
             recorded.is_empty(),
@@ -4073,6 +4079,33 @@ async fn capturing_midi_lane(
     Ok(seeded)
 }
 
+/// **Every gate open on a lane with nothing on it**, for the one thing
+/// [`capturing_midi_lane`] cannot be used to ask: what the desk *heard*.
+///
+/// The strip's reading latches the last message that reached the bus and
+/// nothing more, so under a rolling tape a seeded take is a second voice
+/// writing into the same cell. A press asserted against that cell is racing the
+/// take's own notes, and the take wins whenever one of them lands second. With
+/// nothing to play back the only thing that can reach the bus is the press.
+async fn capturing_bare_midi_lane(driver: &mut TestDriver) -> Result<()> {
+    bare_midi_lane(driver).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(EDITOR_MIDDLE_C, 1).await?;
+
+    driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
+    driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
+
+    driver
+        .wait_until("the tape to be rolling", async || {
+            Ok(driver.find_one_by(TRANSPORT_PLAY).await?.pressed().await?)
+        })
+        .await?;
+
+    Ok(())
+}
+
 /// Making a bus that carries notes and nothing else, and its own strip.
 ///
 /// **A bus rather than an input**, because an input strip's reading is of what
@@ -4106,6 +4139,15 @@ const EDITOR_MIDDLE_C: &str = "[data-test='note-key'][data-note='60']";
 /// read; arming the bus is what makes the lane, the same way arming an input
 /// makes one.
 async fn one_midi_lane(driver: &mut TestDriver, session: &e2e::Session) -> Result<()> {
+    bare_midi_lane(driver).await?;
+    import_midi_onto_lane(driver, session).await
+}
+
+/// **The same lane with nothing on it to play back.** A take under a rolling
+/// tape is a second voice into the bus, and the reading beside the strip holds
+/// the last message it heard rather than the one being asked about - so a test
+/// that reads what the desk heard has to be the only thing playing.
+async fn bare_midi_lane(driver: &mut TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
@@ -4127,7 +4169,7 @@ async fn one_midi_lane(driver: &mut TestDriver, session: &e2e::Session) -> Resul
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
-    import_midi_onto_lane(driver, session).await
+    Ok(())
 }
 
 /// **A browser that goes while a pitch is down leaves nothing sounding.**
