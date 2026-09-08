@@ -2718,6 +2718,15 @@ For reference only — **the user runs these**:
   `trunk build --release` for an actual release (see below) can still hit this;
   retry it, and hold other builds off for that build specifically rather than
   serialising everything.
+- **A stack `SIGSEGV` is only worth reporting with three facts: the exact
+  command, the crate rustc died in, and the hint verbatim.** Without them the
+  report says a cold build crashed at the floor and nothing more, which decides
+  nothing: on 2026-09-08 two such reports asked for a fourth escalation, and two
+  cold builds at that same floor on the merged code — at load 30 on 16 cores,
+  which is the condition the crash wants — did not reproduce it, so the card
+  closed with no change. The hint settles nothing on its own, since rustc always
+  asks for exactly twice what failed; the crate is what says whether two crashes
+  are one crash.
 - The config database defaults to `<config_dir>/livemix.db`.
 
 `--serve <dir>` serves the frontend from a directory and wins over the embedded

@@ -220,21 +220,29 @@ mod tests {
     /// which is the whole of what this is for: the value rustc suggests when it
     /// overflows is smaller than what this build takes, so a run that trusted
     /// the hint — or set nothing at all — would die in the same place again.
+    /// The rung below the floor is derived from it rather than written down, so
+    /// raising the floor keeps asking about the value it just left behind.
     #[test]
     fn a_build_that_was_asked_for_nothing_useful_gets_the_floor() {
         assert_eq!(min_stack(None), MIN_STACK);
         assert_eq!(min_stack(Some("16777216")), MIN_STACK);
         assert_eq!(min_stack(Some("67108864")), MIN_STACK);
         assert_eq!(min_stack(Some("134217728")), MIN_STACK);
+        assert_eq!(min_stack(Some(&(MIN_STACK / 2).to_string())), MIN_STACK);
         assert_eq!(min_stack(Some("")), MIN_STACK);
         assert_eq!(min_stack(Some("plenty")), MIN_STACK);
     }
 
     /// A value above the floor is somebody answering a crash of their own, and
-    /// lowering it back to the floor would take that answer away.
+    /// lowering it back to the floor would take that answer away. The value is
+    /// derived because a literal one goes hollow the day the floor is raised to
+    /// meet it: the assertion stays green while asserting nothing the name
+    /// promises, since every value is left where it was put once it is the floor.
     #[test]
     fn a_larger_request_is_left_where_it_was_put() {
-        assert_eq!(min_stack(Some("536870912")), 536870912);
-        assert_eq!(min_stack(Some(" 536870912 ")), 536870912);
+        let above = MIN_STACK * 2;
+
+        assert_eq!(min_stack(Some(&above.to_string())), above);
+        assert_eq!(min_stack(Some(&format!(" {above} "))), above);
     }
 }
