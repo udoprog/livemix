@@ -2678,10 +2678,10 @@ For reference only — **the user runs these**:
   benefit is that an infrastructure failure cannot erase the verification you
   wanted.
 
-- **Export `RUST_MIN_STACK=134217728` before the first `trunk build` or
+- **Export `RUST_MIN_STACK=268435456` before the first `trunk build` or
   `cargo test -p e2e` in a fresh worktree.** Set it on the outer command, ahead
   of the build rather than after a crash; the `cargo build` trunk spawns
-  inherits it. `e2e::dist` sets the same 134217728 as a floor for the
+  inherits it. `e2e::dist` sets the same 268435456 as a floor for the
   `trunk build` it runs and leaves a larger value in the environment alone, so
   the suite is covered whether or not you remember — a build you run by hand is
   not. A cold build in a fresh worktree is where this bites, since the main
@@ -2694,7 +2694,9 @@ For reference only — **the user runs these**:
   `cargo test -p e2e` on 2026-09-07 died with SIGSEGV at 16777216 inside the
   `trunk build` of `web` — the hint in *that* crash asked for 33554432 — and
   67108864 built it; a cold build on 2026-09-08 then died at 67108864, the hint
-  there asked for 134217728, and that built it. A third shape used to: `e2e`'s
+  there asked for 134217728, and that built it; a cold build in a fresh
+  worktree that same day died at 134217728 in its turn, the hint there asked
+  for 268435456, and that built it first try. A third shape used to: `e2e`'s
   own `trunk build` ran `--release`, and `wasm-opt` on that release wasm crashed
   under memory pressure — seen with swap exhausted (8Gi used, 21Mi free) at load
   16, with three sessions building concurrently. `e2e::dist` dropped `--release`

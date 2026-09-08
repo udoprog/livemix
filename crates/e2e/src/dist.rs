@@ -11,8 +11,9 @@ static DIST: OnceLock<PathBuf> = OnceLock::new();
 /// The stack rustc needs to compile `web` for wasm. Rustc's own overflow hint
 /// asks for less than this and is not enough: a cold build died at 16MiB and
 /// the hint in that crash asked for 32MiB, 64MiB got one cold build through
-/// and a later one died there too, and this is the value that got through.
-const MIN_STACK: usize = 134217728;
+/// and a later one died there too, 128MiB then died in its turn, and this is
+/// the value that got through.
+const MIN_STACK: usize = 268435456;
 
 /// Where this suite's frontend is.
 pub(crate) fn dist() -> Result<&'static Path> {
@@ -224,6 +225,7 @@ mod tests {
         assert_eq!(min_stack(None), MIN_STACK);
         assert_eq!(min_stack(Some("16777216")), MIN_STACK);
         assert_eq!(min_stack(Some("67108864")), MIN_STACK);
+        assert_eq!(min_stack(Some("134217728")), MIN_STACK);
         assert_eq!(min_stack(Some("")), MIN_STACK);
         assert_eq!(min_stack(Some("plenty")), MIN_STACK);
     }
@@ -232,7 +234,7 @@ mod tests {
     /// lowering it back to the floor would take that answer away.
     #[test]
     fn a_larger_request_is_left_where_it_was_put() {
-        assert_eq!(min_stack(Some("268435456")), 268435456);
-        assert_eq!(min_stack(Some(" 268435456 ")), 268435456);
+        assert_eq!(min_stack(Some("536870912")), 536870912);
+        assert_eq!(min_stack(Some(" 536870912 ")), 536870912);
     }
 }
