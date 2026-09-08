@@ -64,6 +64,9 @@ pub struct Port {
     /// joined to as many as somebody gives it**, and each reads what crosses it
     /// in its own protocol.
     pub(crate) controllers: Vec<api::ControllerId>,
+    /// Reconcile owns this entire join row until somebody explicitly writes it.
+    /// Persisted so automatic ports remain managed after a restart.
+    pub(crate) controller_managed: bool,
     pub(crate) state: State,
     pub(crate) trim: f32,
     pub(crate) polarity: Polarity,
@@ -155,6 +158,7 @@ impl Port {
             carries: Carries::configured(kind, midi_enabled),
             style,
             controllers: Vec::new(),
+            controller_managed: false,
             analyze,
             meter_insertion,
             monitor,
@@ -256,12 +260,8 @@ impl Port {
 }
 
 /// A port's controllers, as the one value its row keeps them in. Written as the
-/// ids' own text so a row is readable, and absent where there are none.
+/// ids' own text so a row is readable. An empty list must overwrite an old join.
 fn controllers_config(controllers: &[api::ControllerId]) -> Option<Value> {
-    if controllers.is_empty() {
-        return None;
-    }
-
     let ids = controllers
         .iter()
         .map(|id| id.to_string())
@@ -417,6 +417,7 @@ impl<'a> SharedState<'a> {
         value: Value,
         origin: ChannelId,
     ) {
+        let mut claimed = false;
         {
             let mut ports = self.inner.ports.lock();
 
@@ -424,7 +425,11 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            if !port.set_config(key, &value) {
+            if ConfigField::from_key(&key) == Some(ConfigField::Controller) {
+                claimed = std::mem::take(&mut port.controller_managed);
+            }
+
+            if !port.set_config(key, &value) && !claimed {
                 return;
             }
 
@@ -436,6 +441,13 @@ impl<'a> SharedState<'a> {
 
         self.inner
             .notify(origin, ClientEvent::PortConfigChanged(port_id, key));
+
+        if claimed {
+            self.as_desk().notify(ClientEvent::PortConfigChanged(
+                port_id,
+                ConfigField::ControllerManaged.key(),
+            ));
+        }
 
         if ConfigField::from_key(&key) == Some(ConfigField::MidiEnabled) {
             self.as_desk().notify(ClientEvent::PortUpdated(port_id));
@@ -522,16 +534,31 @@ impl<'a> SharedState<'a> {
             return;
         }
 
-        self.remove_port_inner(port_id, self.origin);
+        self.remove_port_inner(port_id, self.origin, |_| true);
     }
 
     /// Remove a port the *desk* decided to remove, and tell everybody.
     pub(crate) fn retire_port(&self, port_id: PortId) {
-        self.remove_port_inner(port_id, ChannelId::NONE);
+        self.remove_port_inner(port_id, ChannelId::NONE, |_| true);
     }
 
-    fn remove_port_inner(&self, port_id: PortId, origin: ChannelId) {
+    pub(crate) fn retire_managed_controller_port(&self, port_id: PortId) {
+        // Check ownership under the removal lock: a concurrent raw write that
+        // claimed the row must prevent retirement.
+        self.remove_port_inner(port_id, ChannelId::NONE, |port| port.controller_managed);
+    }
+
+    fn remove_port_inner(
+        &self,
+        port_id: PortId,
+        origin: ChannelId,
+        remove: impl FnOnce(&Port) -> bool,
+    ) {
         let mut ports = self.inner.ports.lock();
+
+        if !ports.get(&port_id).is_some_and(remove) {
+            return;
+        }
 
         if ports.remove(&port_id).is_some() {
             for port in ports.values_mut() {

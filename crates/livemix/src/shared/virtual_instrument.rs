@@ -792,6 +792,7 @@ mod tests {
             midi_enabled: true,
             style: api::Style::default(),
             controllers: Vec::new(),
+            controller_managed: false,
             name: String::from(super::NAME),
             gain: 1.0,
             trim: 1.0,

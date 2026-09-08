@@ -1874,6 +1874,7 @@ fn json_value(value: &Value) -> String {
 pub(crate) fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(p.order)),
+        ConfigField::ControllerManaged => Value::i64(i64::from(p.controller_managed)),
         ConfigField::Kind => Value::i64(p.kind.to_stored()),
         ConfigField::Trim => Value::f64(f64::from(p.trim)),
         ConfigField::Polarity => Value::i64(i64::from(p.polarity.to_bits())),
@@ -2276,6 +2277,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             kind: Kind::Unknown,
             style: Style::default(),
             controllers: Vec::new(),
+            controller_managed: false,
             name: String::new(),
             gain: 1.0,
             trim: 1.0,

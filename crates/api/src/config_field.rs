@@ -49,6 +49,7 @@ fields! {
     Device = "device",
     MidiEnabled = "midi-enabled",
     Controller = "controller",
+    ControllerManaged = "controller-managed",
     Node = "node",
     Ord = "ord",
     Kind = "kind",
@@ -208,10 +209,11 @@ impl ConfigField {
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 21] = [
+    pub const PORT_ROW: [ConfigField; 22] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Controller,
+        ConfigField::ControllerManaged,
         ConfigField::MidiEnabled,
         ConfigField::Ord,
         ConfigField::Kind,

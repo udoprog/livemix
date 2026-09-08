@@ -101,6 +101,7 @@ impl Config {
             style: Style::seeded(main_out_id.get()),
             midi_enabled: false,
             controllers: Vec::new(),
+            controller_managed: false,
             name: String::from("main"),
             gain: 1.0,
             trim: 1.0,
@@ -132,6 +133,7 @@ impl Config {
                 midi_enabled: false,
                 style,
                 controllers: Vec::new(),
+                controller_managed: false,
                 name: format!("Ch {}", i + 1),
                 gain: 1.0,
                 trim: 1.0,
@@ -235,6 +237,7 @@ pub(crate) struct Port {
     pub(crate) midi_enabled: bool,
     pub(crate) style: Style,
     pub(crate) controllers: Vec<api::ControllerId>,
+    pub(crate) controller_managed: bool,
     pub(crate) name: String,
     pub(crate) gain: f32,
     pub(crate) trim: f32,
@@ -288,6 +291,9 @@ impl Port {
                 if let Some(enabled) = value.as_bool() {
                     self.midi_enabled = enabled;
                 }
+            }
+            ConfigField::ControllerManaged => {
+                self.controller_managed = value.as_bool().unwrap_or(false);
             }
             ConfigField::Controller => {
                 self.controllers = value
@@ -403,6 +409,7 @@ impl Port {
 
         port.outputs = self.outputs.iter().map(|(&to, &o)| (to, o)).collect();
         port.controllers = self.controllers.clone();
+        port.controller_managed = self.controller_managed;
         port.desktop = self.desktop;
         port.device = self.device;
         port.virtual_instrument = self.virtual_instrument;

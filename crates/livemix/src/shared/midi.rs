@@ -226,10 +226,8 @@ impl SharedState<'_> {
             .unwrap_or_default()
     }
 
-    /// Make every controller the ports it is reached through, and unmake the one
-    /// it stopped asking for. **Nothing is written back onto the controller**:
-    /// the port carries the join, so this pass has one representation to move
-    /// rather than two to keep in step.
+    /// Supply missing controller ports and retire only automatically managed
+    /// joins. Explicit port rows take precedence over subscription and feedback.
     pub(crate) fn reconcile_controller_ports(&self) {
         let subscribed = self.subscribed_controllers();
 
@@ -239,25 +237,23 @@ impl SharedState<'_> {
 
             if subscribed.contains(&id) {
                 for port in ears.into_iter().chain(mouths) {
-                    self.retire_port(port);
+                    self.retire_managed_controller_port(port);
                 }
 
                 continue;
             }
 
             if ears.is_empty() {
-                let ear = self.add_port(Direction::Input, api::Kind::None, true);
-                self.join_port_to(ear, id);
+                self.add_managed_controller_port(Direction::Input, id);
             }
 
             match held.feedback {
                 true if mouths.is_empty() => {
-                    let mouth = self.add_port(Direction::Output, api::Kind::None, true);
-                    self.join_port_to(mouth, id);
+                    self.add_managed_controller_port(Direction::Output, id);
                 }
                 false => {
                     for mouth in mouths {
-                        self.retire_port(mouth);
+                        self.retire_managed_controller_port(mouth);
                     }
                 }
                 _ => {}
@@ -267,8 +263,25 @@ impl SharedState<'_> {
         }
     }
 
+    fn add_managed_controller_port(&self, direction: Direction, controller: ControllerId) {
+        let id = self.add_port(direction, api::Kind::None, true);
+        {
+            let mut ports = self.ports().lock();
+            let Some(port) = ports.get_mut(&id) else {
+                return;
+            };
+            port.controllers.push(controller);
+            port.controller_managed = true;
+        }
+        for field in [ConfigField::Controller, ConfigField::ControllerManaged] {
+            self.as_desk()
+                .notify(ClientEvent::PortConfigChanged(id, field.key()));
+        }
+    }
+
     /// Say that this port is one of a controller's, which is the whole of what
     /// makes it one.
+    #[cfg(test)]
     pub(crate) fn join_port_to(&self, port: PortId, controller: ControllerId) {
         let mut controllers = self
             .ports()
@@ -326,6 +339,14 @@ impl SharedState<'_> {
             let name = api::Value::from(name);
 
             for port in self.ports_of(id, direction) {
+                if !self
+                    .ports()
+                    .lock()
+                    .get(&port)
+                    .is_some_and(|port| port.controller_managed)
+                {
+                    continue;
+                }
                 self.restate_port_config(port, ConfigField::Name.key(), name.clone());
 
                 for field in [ConfigField::Color, ConfigField::TextColor] {
@@ -362,7 +383,8 @@ impl SharedState<'_> {
             .collect()
     }
 
-    /// Take a controller's ports off the desk, because the controller is going.
+    /// Retire the controller's automatic ports. Explicit joins remain available
+    /// if the same controller is added again.
     pub(crate) fn retire_controller_ports(&self, controller: ControllerId) {
         let ports = self
             .ports_of(controller, Direction::Input)
@@ -370,7 +392,7 @@ impl SharedState<'_> {
             .chain(self.ports_of(controller, Direction::Output));
 
         for port in ports {
-            self.retire_port(port);
+            self.retire_managed_controller_port(port);
         }
     }
 
@@ -1303,6 +1325,60 @@ mod tests {
         assert!(state.ports().lock().is_empty());
     }
 
+    #[test]
+    fn a_raw_controller_join_survives_reconcile() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+        let id = ControllerId::new(0x70);
+        let held = Controller {
+            feedback: true,
+            ..Controller::default()
+        };
+        state.set_config(Controller::key(id), held.encode().unwrap());
+        state.reconcile_controller_ports();
+        let ear = state.ports_of(id, Direction::Input)[0];
+        let mouth = state.ports_of(id, Direction::Output)[0];
+
+        // The raw window dispatches this row through set_port_config. Even
+        // writing the same list claims the join from the automatic lifecycle.
+        state.set_port_config(
+            mouth,
+            ConfigField::Controller.key(),
+            api::value_of(&vec![id.to_string()]).unwrap(),
+        );
+        state.set_config(Controller::key(id), Controller::default().encode().unwrap());
+        state.reconcile_controller_ports();
+        assert_eq!(
+            state.ports_of(id, Direction::Output),
+            [mouth],
+            "feedback-off retired a hand-written join"
+        );
+
+        let key = Subscription::key(MachineId::new(7), ControllerId::new(0x99));
+        state.set_config(
+            key,
+            Subscription {
+                local: id,
+                driving: false,
+            }
+            .encode()
+            .unwrap(),
+        );
+        state.reconcile_controller_ports();
+        assert!(
+            !state.ports().lock().contains_key(&ear),
+            "reconcile must still retire its own port"
+        );
+        assert_eq!(state.ports_of(id, Direction::Output), [mouth]);
+        state.retire_controller_ports(id);
+        assert_eq!(state.ports_of(id, Direction::Output), [mouth]);
+        state.remove_config(key);
+        state.reconcile_controller_ports();
+        assert_eq!(state.ports_of(id, Direction::Input).len(), 1);
+        assert_eq!(state.ports_of(id, Direction::Output), [mouth]);
+    }
+
     /// **A controller whose ear was removed underneath it is made another.**
     #[test]
     fn a_controller_that_lost_its_ear_is_made_another() {
@@ -1538,6 +1614,91 @@ mod tests {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         format!("file:midi-restart-{id}?mode=memory&cache=shared")
+    }
+
+    #[tokio::test]
+    async fn raw_controller_joins_keep_their_authorship_after_restart() -> Result<()> {
+        let db = crate::Db::open(memory_db())?.without_default_desk();
+        let id = ControllerId::new(0x71);
+        let other = ControllerId::new(0x72);
+        let config = db.load().await?;
+        let shared = crate::shared::Shared::from_config(&config)?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        let held = Controller {
+            feedback: true,
+            ..Controller::default()
+        };
+        for controller in [id, other] {
+            state.set_config(Controller::key(controller), held.encode().unwrap());
+        }
+        state.reconcile_controller_ports();
+        let explicit = state.ports_of(id, Direction::Output)[0];
+        let cleared = state.ports_of(id, Direction::Input)[0];
+        let automatic = state.ports_of(other, Direction::Output)[0];
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        // Replace a previously persisted automatic join with a multi-controller
+        // row, and clear another. Neither edit may be undone by loading the DB.
+        state.set_port_config(
+            explicit,
+            ConfigField::Controller.key(),
+            api::value_of(&vec![id.to_string(), other.to_string()]).unwrap(),
+        );
+        state.set_port_config(
+            explicit,
+            ConfigField::Name.key(),
+            api::Value::from(String::from("Hand named")),
+        );
+        state.set_port_config(
+            cleared,
+            ConfigField::Controller.key(),
+            api::value_of(&Vec::<String>::new()).unwrap(),
+        );
+        // The ownership marker is internal and cannot be claimed through raw.
+        state.set_port_config(
+            explicit,
+            ConfigField::ControllerManaged.key(),
+            api::Value::from(true),
+        );
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let config = db.load().await?;
+        let shared = crate::shared::Shared::from_config(&config)?;
+        let state = shared.shared();
+        for controller in [id, other] {
+            state.set_config(
+                Controller::key(controller),
+                Controller::default().encode().unwrap(),
+            );
+        }
+        state.reconcile_controller_ports();
+        assert_eq!(state.ports_of(id, Direction::Output), [explicit]);
+        assert_eq!(state.ports_of(other, Direction::Output), [explicit]);
+        assert!(!state.ports().lock().contains_key(&automatic));
+        assert!(
+            state
+                .ports()
+                .lock()
+                .get(&cleared)
+                .unwrap()
+                .controllers
+                .is_empty()
+        );
+        assert_eq!(
+            state.ports().lock().get(&explicit).unwrap().name,
+            "Hand named"
+        );
+        state.retire_controller_ports(id);
+        state.remove_config(Controller::key(id));
+        state.reconcile_controller_ports();
+        assert_eq!(state.ports_of(other, Direction::Output), [explicit]);
+        state.set_config(Controller::key(id), held.encode().unwrap());
+        state.reconcile_controller_ports();
+        assert_eq!(state.ports_of(id, Direction::Output), [explicit]);
+        Ok(())
     }
 
     /// **A learned mapping still names its controller after a restart.**
