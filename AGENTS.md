@@ -2666,20 +2666,25 @@ For reference only — **the user runs these**:
 
 - **Two shapes of `SIGSEGV` show up under parallel load**, neither a code
   fault: rustc under `-j`, which `-j 4` gets through, and a rustc stack
-  overflow, which `RUST_MIN_STACK=67108864` answers. **16777216 is rustc's own
-  hint and is not enough**: a cold `cargo test -p e2e` on 2026-09-07 died with
-  SIGSEGV at that value inside the `trunk build` of `web` — the hint in *that*
-  crash asked for 33554432 — and 67108864 built it. Set it on the outer
-  command; the `cargo build` trunk spawns inherits it. A cold build in a fresh
-  worktree is where this shows up, since the main checkout's target directory
-  is already warm. A third used to: `e2e`'s own `trunk build` ran `--release`,
-  and `wasm-opt` on that release wasm crashed under memory pressure — seen with
-  swap exhausted (8Gi used, 21Mi free) at load 16, with three sessions building
-  concurrently. `e2e::dist` dropped `--release` (trunk only runs `wasm-opt` for
-  a release build), which is the fix, not a workaround — the suite never needed
-  the optimisation, only a working build. `trunk build --release` for an actual
-  release (see below) can still hit this; retry it, and hold other builds off
-  for that build specifically rather than serialising everything.
+  overflow, which `RUST_MIN_STACK=134217728` answers. **The hint rustc prints
+  is not enough, and neither was the value that answered it last time**: a cold
+  `cargo test -p e2e` on 2026-09-07 died with SIGSEGV at 16777216 inside the
+  `trunk build` of `web` — the hint in *that* crash asked for 33554432 — and
+  67108864 built it; a cold build on 2026-09-08 then died at 67108864, the hint
+  there asked for 134217728, and that built it. `e2e::dist` sets 134217728 as a
+  floor for the `trunk build` it runs, so the suite gets it without being
+  asked, and a larger value in the environment is left alone. Set it on the
+  outer command for builds you run by hand; the `cargo build` trunk spawns
+  inherits it. A cold build in a fresh worktree is where this shows up, since
+  the main checkout's target directory is already warm. A third used to:
+  `e2e`'s own `trunk build` ran `--release`, and `wasm-opt` on that release
+  wasm crashed under memory pressure — seen with swap exhausted (8Gi used, 21Mi
+  free) at load 16, with three sessions building concurrently. `e2e::dist`
+  dropped `--release` (trunk only runs `wasm-opt` for a release build), which
+  is the fix, not a workaround — the suite never needed the optimisation, only
+  a working build. `trunk build --release` for an actual release (see below)
+  can still hit this; retry it, and hold other builds off for that build
+  specifically rather than serialising everything.
 - The config database defaults to `<config_dir>/livemix.db`.
 
 `--serve <dir>` serves the frontend from a directory and wins over the embedded
