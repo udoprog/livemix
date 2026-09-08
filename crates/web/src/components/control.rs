@@ -399,7 +399,7 @@ impl ControlAddressExt for ControlAddress {
             ControlAddress::Param { .. } => match self.unit() {
                 Some(Unit::Bool) => SWITCHING,
                 Some(Unit::Choice(_)) => PICKING,
-                Some(Unit::Count) => STEPPING,
+                Some(Unit::Count | Unit::Semitones) => STEPPING,
                 _ => SWEEPING_DRY,
             },
         }
@@ -427,7 +427,7 @@ impl ControlAddressExt for ControlAddress {
             | ControlAddress::Plugin { .. }
             | ControlAddress::Route { .. } => STEP_NOTCH,
             ControlAddress::Param { .. } => match self.unit() {
-                Some(Unit::Bool | Unit::Choice(_) | Unit::Count) => STEP_NOTCH,
+                Some(Unit::Bool | Unit::Choice(_) | Unit::Count | Unit::Semitones) => STEP_NOTCH,
                 _ => FINE_NOTCH,
             },
         }

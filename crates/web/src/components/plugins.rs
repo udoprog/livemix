@@ -1293,7 +1293,7 @@ impl Plugins {
                         })} />
                 }
             }
-            Unit::Count => {
+            Unit::Count | Unit::Semitones => {
                 html! {
                     <Slider
                         value={plugin.count(param) as i32}

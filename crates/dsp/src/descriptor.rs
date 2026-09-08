@@ -112,6 +112,7 @@ pub enum Unit {
     Q,
     Percent,
     Cents,
+    Semitones,
     Bool,
     Choice(&'static [&'static str]),
     Count,
@@ -122,7 +123,10 @@ impl Unit {
     /// integers rather than reals.
     #[inline]
     pub const fn is_discrete(self) -> bool {
-        matches!(self, Unit::Bool | Unit::Choice(..) | Unit::Count)
+        matches!(
+            self,
+            Unit::Bool | Unit::Choice(..) | Unit::Count | Unit::Semitones
+        )
     }
 
     /// The suffix to show after a value, if any.
@@ -135,6 +139,7 @@ impl Unit {
             Unit::Ms => " ms",
             Unit::Percent => " %",
             Unit::Cents => " cents",
+            Unit::Semitones => " st",
             Unit::Q | Unit::Bool | Unit::Choice(..) | Unit::Count => "",
         }
     }
@@ -1242,7 +1247,7 @@ static SYNTH_PARAMS: &[ParamDesc] = &[
         0,
         synth::MAX_BEND_SEMITONES,
         synth::DEFAULT_BEND_SEMITONES,
-        Unit::Count,
+        Unit::Semitones,
     ),
     // Pressure only ever adds, so nothing at all is the setting that leaves a
     // keyboard sending aftertouch sounding exactly as one that sends none.

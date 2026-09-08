@@ -79,6 +79,7 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
     match param.unit {
         Unit::Bool => if value >= 0.5 { "on" } else { "off" }.to_owned(),
         Unit::Count => format!("{value:.0}"),
+        Unit::Semitones => format!("{value:.0} st"),
         Unit::Choice(names) => names
             .get(value.round().max(0.0) as usize)
             .copied()
@@ -117,7 +118,9 @@ pub(crate) fn parse_setting(param: &ParamDesc, typed: &str) -> Option<Setting> {
     let value = parse_unit(param.unit, typed)?;
 
     Some(match param.unit {
-        Unit::Count => Setting::Int((value.round() as i64).clamp(param.min_i64(), param.max_i64())),
+        Unit::Count | Unit::Semitones => {
+            Setting::Int((value.round() as i64).clamp(param.min_i64(), param.max_i64()))
+        }
         _ => Setting::Real(value.clamp(param.min_f32(), param.max_f32())),
     })
 }
@@ -186,7 +189,7 @@ pub(crate) fn steps(param: &ParamDesc) -> i32 {
     match param.unit {
         Unit::Bool => 1,
         Unit::Choice(names) => names.len().saturating_sub(1) as i32,
-        Unit::Count => (param.max_i64() - param.min_i64()) as i32,
+        Unit::Count | Unit::Semitones => (param.max_i64() - param.min_i64()) as i32,
         _ => STEPS as i32,
     }
 }
@@ -195,7 +198,7 @@ pub(crate) fn steps(param: &ParamDesc) -> i32 {
 pub(crate) fn position_of(param: &ParamDesc, value: f32) -> i32 {
     match param.unit {
         Unit::Bool => i32::from(value >= 0.5),
-        Unit::Choice(_) | Unit::Count => (value - param.min_f32()).round() as i32,
+        Unit::Choice(_) | Unit::Count | Unit::Semitones => (value - param.min_f32()).round() as i32,
         _ => to_slider(param, value) as i32,
     }
 }
@@ -206,7 +209,7 @@ pub(crate) fn position_of(param: &ParamDesc, value: f32) -> i32 {
 pub(crate) fn setting_at(param: &ParamDesc, position: i32) -> Setting {
     match param.unit {
         Unit::Bool => Setting::Bool(position != 0),
-        Unit::Choice(_) | Unit::Count => {
+        Unit::Choice(_) | Unit::Count | Unit::Semitones => {
             Setting::Int(param.min_i64().saturating_add(i64::from(position)))
         }
         _ => Setting::Real(from_slider(param, f64::from(position))),
@@ -217,7 +220,7 @@ pub(crate) fn setting_at(param: &ParamDesc, position: i32) -> Setting {
 pub(crate) fn value_at(param: &ParamDesc, position: i32) -> f32 {
     match param.unit {
         Unit::Bool => f32::from(u8::from(position != 0)),
-        Unit::Choice(_) | Unit::Count => param.min_f32() + position as f32,
+        Unit::Choice(_) | Unit::Count | Unit::Semitones => param.min_f32() + position as f32,
         _ => from_slider(param, f64::from(position)),
     }
 }
@@ -371,6 +374,32 @@ mod tests {
         assert_eq!(format_value(ratio, ratio.default_f32()), "2.0:1");
     }
 
+    #[test]
+    fn bend_range_reads_in_semitones_and_keeps_whole_steps() {
+        let p = param(PluginKind::Synth, dsp::synth::BEND_RANGE);
+        assert_eq!(p.unit, Unit::Semitones);
+        assert!(p.unit.is_discrete());
+        assert_eq!(format_value(p, 2.0), "2 st");
+        assert_eq!(parse_setting(p, "12 st"), Some(Setting::Int(12)));
+        assert_eq!(parse_setting(p, "2.6 ST"), Some(Setting::Int(3)));
+        assert_eq!(parse_setting(p, "2"), Some(Setting::Int(2)));
+        assert_eq!(parse_setting(p, "2 cents"), None);
+        assert_eq!(parse_setting(p, "-1 st"), Some(Setting::Int(p.min_i64())));
+        assert_eq!(parse_setting(p, "999 st"), Some(Setting::Int(p.max_i64())));
+        assert_eq!(super::steps(p), (p.max_i64() - p.min_i64()) as i32);
+
+        for value in p.min_i64()..=p.max_i64() {
+            let position = super::position_of(p, value as f32);
+            assert_eq!(position, (value - p.min_i64()) as i32);
+            assert_eq!(super::setting_at(p, position), Setting::Int(value));
+            assert_eq!(super::value_at(p, position), value as f32);
+            assert_eq!(
+                parse_setting(p, &format_value(p, value as f32)),
+                Some(Setting::Int(value))
+            );
+        }
+    }
+
     /// A parameter of one unit, wide enough that nothing a test types lands on
     /// an end by accident.
     const fn real(unit: Unit, min: f32, max: f32) -> ParamDesc {
@@ -448,7 +477,7 @@ mod tests {
                     let (min, max) = (p.min_f32(), p.max_f32());
 
                     let value = match p.unit {
-                        Unit::Count => (min + (max - min) * share).round(),
+                        Unit::Count | Unit::Semitones => (min + (max - min) * share).round(),
                         _ => min + (max - min) * share,
                     };
 
