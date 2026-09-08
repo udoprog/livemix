@@ -3467,6 +3467,14 @@ still shows this shape has found something new: the message carries
 compile, `history.length`, and how long the wasm took to fetch, which between
 them separate every reading listed above.
 
+**It takes a long run to get there, which is what says when it is *not* this.**
+History climbs by roughly one entry per test, so at `--parallel 2` a browser
+reaches about half the run. A filtered run of a dozen tests gives each browser
+six or seven navigations and never comes near thirty, so a drop in one of those
+is something else however much it looks the part - and a drop of this shape
+before the retirement landed was only ever this bug if it came from a full run.
+Read `history.length` in the message before attributing it.
+
 **Two things about the rig that each cost a full browser cycle to learn**, both
 found writing `matrix.rs` and both invisible from the source:
 
