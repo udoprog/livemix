@@ -3419,6 +3419,18 @@ And one that looks like a stale number and is not:
   strip tables.** The count is the *point* of that test, so a column added
   there is a deliberate edit to it and not a number to bump.
 
+**After changing sources in a worktree, force an explicit rebuild of the
+touched crate before trusting test or e2e results.** All worktrees share one
+`CARGO_TARGET_DIR` (`/home/me/repo/livemix/target`), so a worktree can run a
+test executable built from another tree's sources: a runner selected zero
+tests because the executable lacked the new test, and a browser run reported
+old frontend behavior from stale Rust. `cargo clean -p <crate>` in the
+worktree (or `--locked` on the test command) forces the rebuild. Zero tests
+selected is never a pass — treat it as a stale-artifact signal and recompile
+explicitly. Namespacing the target per worktree was considered and rejected:
+the shared target is ~60 GB across ~25 worktrees and the shared incremental
+cache is load-bearing for the sequential-handover workflow.
+
 ## Browser tests
 
 The attention regressions accept `E2E_MOTION=normal` or `E2E_MOTION=reduce`
