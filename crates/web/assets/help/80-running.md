@@ -39,7 +39,8 @@ Recordings are separate files. Set their location in **Settings > Tracks**.
 On Linux, the default is `$XDG_DATA_HOME/livemix/tracks`.
 
 livemix requires no account or cloud service. Remote browsers receive mixer
-state, and configured [Peers](peers) can exchange audio, MIDI and controllers.
+state, and configured peers can exchange audio, MIDI and controllers.
+See [Networking](peers).
 
 ## Desktop installation
 

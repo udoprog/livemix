@@ -177,6 +177,21 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
     driver.press_nth(LINK, 1).await?;
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
+    turn_to(driver, "peers").await?;
+    driver.wait_texts(TITLE, ["Networking"]).await?;
+    let networking = driver.find_one_by(BODY).await?.text().await?;
+    ensure!(networking.contains("Use a MIDI controller connected to one machine"));
+    ensure!(networking.contains("Shared by other machines"));
+    ensure!(networking.contains("the key and signal travel in clear text"));
+    driver.wait_texts(LINK, ["MIDI"]).await?;
+    driver.press_nth(LINK, 0).await?;
+    driver.wait_texts(TITLE, ["MIDI"]).await?;
+    driver
+        .wait_texts(LINK, ["Networking", "Port matching"])
+        .await?;
+    driver.press_nth(LINK, 0).await?;
+    driver.wait_texts(TITLE, ["Networking"]).await?;
+
     Ok(())
 }
 

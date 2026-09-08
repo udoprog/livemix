@@ -1,22 +1,45 @@
 id: peers
-title: Peers
+title: Networking
 kind: reference
 version: 0.0.0
 
-Peers connect livemix instances on a local network. They can exchange MIDI,
-audio and shared controllers.
+Use a MIDI controller connected to one machine to operate livemix on another.
+Controller sharing transports its input over the local network and returns
+feedback for motorised faders and lights. The receiving machine can map the
+shared controller like a local one.
+
+Each connected livemix instance is called a **peer**. Peers can also exchange
+musical MIDI events and audio through Routing.
 
 ## Connect two machines
 
-1. On the remote machine, open **Settings > Address** and choose a fixed port
-   reachable from your audio network.
+1. On the machine connected to the controller, open **Settings > Address** and
+   choose a network interface and fixed port reachable from the other machine.
 2. Copy its key from **Settings > Network**.
-3. On this machine, add a peer with the remote host, port and key.
+3. On the machine you want to control, add a peer with the other machine's
+   host, port and key.
 4. Optionally enter a local display name.
 
 Configure the connection on one side only. Once connected, both machines can
-route signal to each other. The side that initiated it retries dropped
-connections.
+share controllers and route signal to each other. The side that initiated it
+retries dropped connections.
+
+## Use a controller from another machine
+
+1. On the machine connected to the hardware, open **Controllers** and set up
+   the controller's protocol and hardware connections as described in [MIDI](midi).
+2. Enable **Sharing** in that controller's settings.
+3. On the machine you want to control, open **Controllers**, find the controller
+   under **Shared by other machines** and enable listening.
+4. Create mappings on the receiving machine as you would for a local controller.
+5. If the controller has **Feedback** enabled, use **Drive** on the receiving
+   machine to send feedback to the hardware.
+
+Sharing preserves the controller's identity for mappings. Several machines
+can listen to one controller, but only one can **Drive** its feedback at a time.
+The first machine to request feedback holds it until it releases it or
+disconnects. This prevents conflicting positions being sent to motorised faders.
+A shared controller remains listed as unavailable while its peer is offline.
 
 ## Network access
 
@@ -50,8 +73,8 @@ Separate device clocks can drift even at the same nominal sample rate.
 Eventually this can cause dropped audio blocks. Use a shared clock where
 possible and check audio health during monitoring.
 
-For hardware mappings across machines, share the controller rather than only
-routing its MIDI. See [MIDI](midi).
+Routing MIDI here carries musical events. Use controller sharing above for
+hardware mappings across machines.
 
 ## UDP and buffering
 

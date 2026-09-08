@@ -9,7 +9,7 @@ MIDI has two uses in livemix:
   devices.
 - **Mixer control:** map hardware knobs, faders and buttons to mixer controls.
 
-Both can come from local hardware or [Peers](peers).
+Both can come from local hardware or another machine through [Networking](peers).
 
 ## Connect an instrument
 

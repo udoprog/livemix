@@ -68,4 +68,4 @@ refer to one recording. See [Tracks](tracks).
 ## Peers
 
 A **peer** is another livemix instance connected over the network. Peers can
-exchange audio, MIDI and shared controllers. See [Peers](peers).
+exchange audio, MIDI and shared controllers. See [Networking](peers).
