@@ -17,9 +17,11 @@ use crate::Global;
 use crate::components::{ConfigTarget, controllers};
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
+use crate::state::{Change, Listener};
 use crate::ui::{ContextMenu, MenuItem, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
+    PortsChanged,
     Controllers,
     Configure,
     Mappings,
@@ -39,6 +41,7 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct ControllerMenu {
+    _ports: Listener<Change<api::PortId>>,
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
@@ -57,12 +60,15 @@ impl Component for ControllerMenu {
         let (global, _global_handle) =
             link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
 
+        let _ports = global.on_ports(link.callback(|_| Msg::PortsChanged));
+
         let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
 
         let (open_windows, _open_windows_handle) =
             link_ctx::<Self, OpenWindows>(link, link.callback(Msg::SetOpenWindows));
 
         Self {
+            _ports,
             global,
             _global_handle,
             l10n,
@@ -76,6 +82,7 @@ impl Component for ControllerMenu {
         let id = ctx.props().controller;
 
         match msg {
+            Msg::PortsChanged => true,
             Msg::SetGlobal(global) => {
                 self.global = global;
                 true

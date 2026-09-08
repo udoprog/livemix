@@ -1009,6 +1009,41 @@ const MENU_RAW_CONTROL: &str = "[data-test='controller-menu-raw-control']";
 const MENU_RAW_FEEDBACK: &str = "[data-test='controller-menu-raw-feedback']";
 const RAW_PORT_WINDOW: &str = "[data-window^='raw:port:']";
 
+#[tracing::instrument(skip_all)]
+pub async fn an_open_controller_menu_follows_feedback_port_changes(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver
+        .wait_page("page-mix")
+        .await
+        .context("opening the menu window")?;
+    driver.open_window(CONTROLLERS_ENTRY).await?;
+    driver.context_press_nth(CONTROLLER_ROW, 0).await?;
+    driver.wait_count(MENU_RAW_CONTROL, 1).await?;
+    driver.wait_count(MENU_RAW_FEEDBACK, 0).await?;
+
+    for expected in [1, 0, 1] {
+        // Keyboard activation changes the setting without the outside
+        // pointer-down that dismisses the menu.
+        let feedback = driver
+            .find_all(By::Css(CONTROLLER_FEEDBACK))
+            .await?
+            .into_iter()
+            .next()
+            .context("the first controller has no feedback switch")?;
+        feedback.focus().await?;
+        feedback.send_keys(" ").await?;
+        driver.wait_count(CONTROLLER_WIRE_OUT, expected).await?;
+        driver.wait_count(MENU_RAW_CONTROL, 1).await?;
+        driver.wait_count(MENU_RAW_FEEDBACK, expected).await?;
+    }
+
+    driver.find_one_by(MENU_RAW_FEEDBACK).await?.click().await?;
+    driver.wait_count(RAW_PORT_WINDOW, 1).await?;
+    Ok(())
+}
+
 /// The row a port keeps its controllers in, which only a controller's port has
 /// and which is the whole reason either menu row is here.
 const CONTROLLER_KEY: &str = "controller";
