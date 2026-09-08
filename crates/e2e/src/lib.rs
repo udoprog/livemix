@@ -1340,6 +1340,25 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Pan with a native middle-button drag, releasing the button at the end.
+    pub async fn middle_drag_by(&self, element: &TestElement, dx: i64) -> Result<()> {
+        use thirtyfour::common::command::Command;
+
+        let actions = serde_json::json!([{
+            "type": "pointer", "id": "pointer", "parameters": {"pointerType": "mouse"},
+            "actions": [
+                {"type": "pointerMove", "duration": 0, "origin": element.inner.to_json()?, "x": 0, "y": 0},
+                {"type": "pointerDown", "button": 1},
+                {"type": "pointerMove", "duration": 150, "origin": "pointer", "x": dx, "y": 0},
+                {"type": "pointerUp", "button": 1}
+            ]
+        }]);
+        self.inner
+            .cmd(Command::PerformActions(actions.into()))
+            .await?;
+        Ok(())
+    }
+
     /// Carry a held drag somewhere else without letting go of it.
     pub async fn move_held(&self, dx: i64, dy: i64) -> Result<()> {
         tracing::trace!(dx, dy, "Carrying a held drag");
@@ -1498,6 +1517,28 @@ impl TestDriver {
             )
             .await?;
         Ok(value.json().as_str().map(str::to_owned))
+    }
+
+    /// Seed a persisted setting before mounting the component that reads it.
+    pub async fn set_local_storage(&self, key: &str, value: &str) -> Result<()> {
+        self.inner
+            .execute(
+                "localStorage.setItem(arguments[0], arguments[1]);",
+                vec![serde_json::json!(key), serde_json::json!(value)],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Deny access for the current document, as when browser policy blocks storage.
+    pub async fn block_local_storage(&self) -> Result<()> {
+        self.inner.execute(
+            "const script = document.createElement('script'); \
+             script.textContent = `Object.defineProperty(window, 'localStorage', {configurable: true, get() { throw new DOMException('Storage blocked by test', 'SecurityError'); }});`; \
+             document.documentElement.appendChild(script); script.remove();",
+            vec![],
+        ).await?;
+        Ok(())
     }
 
     /// Reload the page, which is the only way to ask what the *server* holds.

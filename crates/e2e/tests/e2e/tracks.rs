@@ -2446,6 +2446,138 @@ pub async fn the_tracks_view_survives_reload_and_is_shared_on_tab_open(
     Ok(())
 }
 
+#[tracing::instrument(skip_all)]
+pub async fn restored_tracks_view_keeps_editing_usable(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 44_100 * 10).await?;
+    fit(driver).await?;
+    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    driver.wheel_across(&timeline, 30.0).await?;
+    reload_view(driver).await?;
+
+    let before = view_reading(driver).await?;
+    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    driver.wheel(&timeline, -40.0).await?;
+    let zoomed = view_reading(driver).await?;
+    ensure!(zoomed.0 != before.0 && zoomed.1[0].1 > before.1[0].1);
+    driver.wheel(&timeline, 40.0).await?;
+    ensure!(view_reading(driver).await?.1[0].1 < zoomed.1[0].1);
+    driver.wheel_across(&timeline, 25.0).await?;
+    reload_view(driver).await?;
+
+    let panned = take_rect(driver).await?;
+    let lanes = driver.find_one_by(".tracks-lanes").await?;
+    driver.middle_drag_by(&lanes, -30).await?;
+    ensure!(take_rect(driver).await?.0 < panned.0 - 1.0);
+    reload_view(driver).await?;
+
+    let before = take_rect(driver).await?;
+    driver.find_one_by(TAKE).await?.drag_by(60, 0).await?;
+    driver.drop_held().await?;
+    driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+    ensure!(take_rect(driver).await?.0 > before.0 + 1.0);
+    let moved = take_rect(driver).await?;
+    pull(driver, TAKE_END, -50).await?;
+    ensure!(take_rect(driver).await?.1 < moved.1 - 1.0);
+    let shortened = take_rect(driver).await?;
+    pull(driver, TAKE_START, 20).await?;
+    ensure!(take_rect(driver).await?.0 > shortened.0 + 1.0);
+    waves_drawn(driver, 1, "resized after restoring the view").await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TO_START, 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count("menu", 0).await?;
+    driver.find_one_by("body").await?.send_keys(HOME).await?;
+    clock_reads(driver, "0:00:00.000").await?;
+    driver.find_one_by("body").await?.send_keys(END).await?;
+    driver
+        .wait_until("End to move the playhead away from zero", async || {
+            let clocks = driver.find_all_texts(CLOCK).await?;
+            Ok(!clocks.is_empty() && clocks.iter().all(|s| s != "0:00:00.000"))
+        })
+        .await?;
+
+    for _ in 0..4 {
+        let before = view_reading(driver).await?;
+        close_tracks(driver).await?;
+        driver.open_window(TRACKS_ENTRY).await?;
+        driver.wait_window("tracks").await?;
+        ensure!(view_reading(driver).await? == before);
+    }
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
+async fn close_tracks(driver: &TestDriver) -> Result<()> {
+    driver
+        .press_nth(
+            By::XPath("//*[@data-window='tracks']//*[@data-test='window-close']"),
+            0,
+        )
+        .await?;
+    driver.wait_count("[data-window='tracks']", 0).await
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn tracks_view_defaults_when_storage_is_obsolete_or_blocked(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 44_100 * 10).await?;
+    let defaults = take_boxes(driver).await?;
+    close_tracks(driver).await?;
+
+    for value in [
+        r#"{"version":0,"span":12,"start":2}"#,
+        "NaN 2",
+        "60 -1",
+        "0 0",
+    ] {
+        driver.set_local_storage("tracks-view", value).await?;
+        driver.open_window(TRACKS_ENTRY).await?;
+        driver.wait_texts(SPAN, ["1.0m"]).await?;
+        ensure!(
+            take_boxes(driver).await? == defaults,
+            "invalid stored view {value:?} changed geometry"
+        );
+        ensure!(driver.error_seen().await?.is_none());
+        close_tracks(driver).await?;
+    }
+
+    driver.set_local_storage("tracks-view", "12 2").await?;
+    driver.block_local_storage().await?;
+    for _ in 0..3 {
+        driver.open_window(TRACKS_ENTRY).await?;
+        driver.wait_texts(SPAN, ["1.0m"]).await?;
+        ensure!(take_boxes(driver).await? == defaults);
+        let timeline = driver.find_one_by(".tracks-timeline").await?;
+        driver.wheel_across(&timeline, 40.0).await?;
+        ensure!(take_boxes(driver).await? != defaults);
+        driver.wheel(&timeline, -40.0).await?;
+        ensure!(driver.find_all_texts(SPAN).await? != ["1.0m"]);
+        close_tracks(driver).await?;
+        ensure!(driver.error_seen().await?.is_none());
+    }
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn restored_tracks_view_keeps_lane_reordering(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.set_local_storage("tracks-view", "12 2").await?;
+    a_lane_is_dragged_into_place_by_its_head(driver, session).await?;
+    driver.wait_texts(SPAN, ["12.0s"]).await?;
+    ensure!(driver.local_storage("tracks-view").await?.as_deref() == Some("12 2"));
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// The mark that says where a cut would land, which is the playhead's own ghost.
 const GHOST: &str = ".tracks-ghost";
 
