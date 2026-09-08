@@ -194,6 +194,48 @@ async fn plays_both_ways(driver: &TestDriver, played: Played) -> Result<()> {
     reading(driver, typed_name, "off", false).await
 }
 
+/// The mix view as a window, and the press that shuts it. What `data-page`
+/// stands for is this window being open, so a test about the marker closes
+/// exactly this.
+const MIX_WINDOW: &str = "[data-window^='mix:']";
+const MIX_CLOSE: &str = "[data-window^='mix:'] [data-test='window-close']";
+const PAGE_MIX: &str = "body[data-page='page-mix']";
+
+/// **The page marker stands for a mix view being open, and goes with the last
+/// one.** It is read by every test in the suite as "the surface is up", so it
+/// has to mean a view is showing rather than that one showed once: it used to
+/// be set on render and never cleared, which left it agreeing with a page whose
+/// last mix view had been closed.
+///
+/// Closing the window is the plain way to ask. Reading a channel's rules shuts
+/// the mix view too, which is how the marker's dishonesty was found and why
+/// [`the_instruments_channel_outlives_a_restart_and_still_plays`] opens the
+/// mixers before it reloads.
+#[tracing::instrument(skip_all)]
+pub async fn the_page_marker_goes_when_the_last_mix_view_does(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(MIX_WINDOW, 1).await?;
+    driver.wait_count(PAGE_MIX, 1).await?;
+
+    driver.find_one_by(MIX_CLOSE).await?.click().await?;
+
+    driver.wait_count(MIX_WINDOW, 0).await?;
+    driver
+        .wait_until("the page marker to go with the view", async || {
+            Ok(driver.find_all(By::Css(PAGE_MIX)).await?.is_empty())
+        })
+        .await?;
+
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.wait_count(MIX_WINDOW, 1).await?;
+    driver.wait_page("page-mix").await?;
+
+    Ok(())
+}
+
 /// **A key reaches a regular input with no hardware anywhere.** No device,
 /// output or synthesizer drives this reading: both gestures travel through the
 /// virtual graph source and the production internal mixer, and what comes back

@@ -3610,30 +3610,30 @@ single test and the older input-routing regression passed on Chromium on
 2026-09-07. Firefox crashed in its graphics process before returning a test
 result; that run is not a pass.
 
-**`data-page` says a mix view has rendered, not that one is showing.** It was
-read the other way on 2026-09-08 and cost a card. `crate::e2e::page` has exactly
-one caller — a mix view that has rendered everything it has — and nothing ever
-clears the attribute, so it survives the last mix window being closed and is
-still there while no mix view is open at all. `wait_page("page-mix")`, which is
-what all 367 of its call sites ask for, therefore passes on a marker left behind
-earlier in the same document and fails after a reload that opens no mix view.
+**`data-page` says a mix view is showing.** It is claimed by a mix view that
+has rendered everything it has, held for as long as that view is alive, and
+dropped with it; the attribute goes when the last holder does. So
+`wait_page("page-mix")` — which is what all 367 of its call sites ask for —
+means the surface is up *now*.
 
-That is what
-`keyboard::the_instruments_channel_outlives_a_restart_and_still_plays` met.
-Opening a channel's rules from the strip menu leaves the rules and config
-windows open and no mix window; the page still said `page-mix` from earlier, so
-nothing looked wrong until the reload started a fresh document, restored exactly
-the same two windows, and had nothing to publish the marker. **The reload is
-faithful and there is no mounting bug**: the same windows come back, the toolbar
+It did not always. Until 2026-09-08 one call set the attribute on render and
+nothing ever cleared it, so it survived the last mix window being closed and
+stood while no mix view was open at all. That cost a card:
+`keyboard::the_instruments_channel_outlives_a_restart_and_still_plays` reads a
+channel's rules, which leaves the rules and config windows open and no mix
+window, and the page went on saying `page-mix` from earlier — so nothing looked
+wrong until a reload started a fresh document, restored exactly the same two
+windows, and had nothing left to publish the marker. **The reload was faithful
+and there was no mounting bug**: the same windows come back, the toolbar
 renders, nothing throws, and `ready` is true — the WindowManager only draws at
-all once it is. The test carries a `windows_run("toolbar-mixers", "mixers-open")`
-before its reload because `wait_page("page-mix")` needs a mix view to be open to
-mean anything, which is a precondition rather than a workaround.
-
-Reported as a product bug first, on the strength of the reload failing 10/10
-with the same window open. What that actually proved was the precondition being
-false 10 times. Confirm what a marker *means* before reading a failure to
+all once it is. It was reported as a product bug on the strength of failing
+10/10, which proved the test's precondition false 10 times rather than the
+product broken once. Confirm what a marker *means* before reading a failure to
 publish it as a failure to work.
+
+That test still opens the mixers before it reloads, and still should: the
+marker now tells the truth, and the truth is that a page with no mix view has
+no `page-mix` to wait for.
 
 **Distinguish MIDI-only channels from channels with no signal.** `!audio` used to mean *this is a
 channel of notes*; since `bb82db14` it also means *nothing reaches this yet*, and

@@ -75,6 +75,7 @@ pub(crate) struct Mix {
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
     add_at: Option<(f64, f64, Add)>,
+    showing: Option<crate::e2e::Showing>,
 }
 
 impl Component for Mix {
@@ -110,6 +111,7 @@ impl Component for Mix {
             _view_handle,
             l10n,
             _l10n_handle,
+            showing: None,
         }
     }
 
@@ -199,9 +201,13 @@ impl Component for Mix {
         }
     }
 
+    /// **Say the page is showing, and go on saying it until this view goes.**
+    /// The token is taken once, on the first render that has everything, and
+    /// dropped with the component; a view that loses `ready` afterwards is
+    /// still on screen and still holds it.
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
-        if ctx.props().ready {
-            crate::e2e::page("page-mix");
+        if ctx.props().ready && self.showing.is_none() {
+            self.showing = Some(crate::e2e::showing("page-mix"));
         }
     }
 

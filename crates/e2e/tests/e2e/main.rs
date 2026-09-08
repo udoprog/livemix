@@ -508,6 +508,7 @@ e2e::harness! {
         the_solo_lamp_arrives_on_a_press_and_leaves_on_one(tutorial),
     },
     keyboard::{
+        the_page_marker_goes_when_the_last_mix_view_does,
         virtual_instrument_reaches_a_regular_input_without_hardware(internal_audio),
         the_instruments_channel_outlives_a_restart_and_still_plays(internal_audio),
         an_existing_audio_channel_can_take_the_virtual_instrument,
