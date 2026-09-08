@@ -794,6 +794,10 @@ $take-band: $padding-lg;
     grid-row: 2;
     position: relative;
     overflow: hidden;
+
+    > .tracks-grid {
+        z-index: 2;
+    }
 }
 
 .tracks-editor-take {

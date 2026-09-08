@@ -460,6 +460,7 @@ e2e::harness! {
         a_double_click_on_a_midi_track_opens_the_note_editor,
         removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_usable,
         an_empty_track_opens_an_editor_that_can_draw_its_first_note,
+        the_pane_draws_the_grid_the_lane_draws,
         the_lane_menu_opens_the_note_editor_too,
         the_editors_roll_stands_under_the_timeline_to_the_pixel,
         the_panes_ruler_is_the_lists_ruler_drawn_again,

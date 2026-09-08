@@ -4871,6 +4871,78 @@ pub async fn the_pane_bar_is_measured_like_the_list_bar(
     Ok(())
 }
 
+/// **The pane's roll draws the grid.** The lines are what a note is placed
+/// against, so a roll without them is a roll that cannot be read: the reason
+/// snapping lands where it does is invisible, and so is the bar.
+///
+/// Counted on both sides of the split, because the lane above draws the same
+/// marks from the same span and the same config. Two numbers say which of the
+/// two questions is open - whether the marks are being made at all, or only
+/// whether the roll is drawing them.
+#[tracing::instrument(skip_all)]
+pub async fn the_pane_draws_the_grid_the_lane_draws(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_midi(driver, session).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
+
+    let lane = driver
+        .find_all(By::Css(".tracks-timeline .tracks-grid"))
+        .await?
+        .len();
+
+    let roll = driver
+        .find_all(By::Css(".tracks-editor-roll .tracks-grid"))
+        .await?
+        .len();
+
+    driver.snapshot("tracks-editor-grid").await?;
+
+    ensure!(
+        roll > 0,
+        "the pane's roll drew {roll} grid marks where the lane drew {lane}"
+    );
+
+    // Drawn is not the same as visible. The take fills the roll it is being
+    // edited in and paints an opaque background, so a mark it covers is a mark
+    // nobody can see -- which is what the marks being in the DOM cannot say.
+    let mark = driver
+        .find_all(By::Css(".tracks-editor-roll .tracks-grid"))
+        .await?
+        .into_iter()
+        .next()
+        .context("the pane's roll is drawing no grid marks")?;
+
+    let take = driver
+        .find_all(By::Css(".tracks-editor-roll .tracks-take"))
+        .await?
+        .into_iter()
+        .next()
+        .context("the pane's roll is drawing no take")?;
+
+    let over = stacking(driver, &mark).await?;
+    let under = stacking(driver, &take).await?;
+
+    ensure!(
+        over > under,
+        "the pane's grid stacks at {over} under a take at {under}, so the take \
+         hides it wherever it lies"
+    );
+
+    Ok(())
+}
+
+/// Where something sits in its stacking context, with `auto` read as the zero it
+/// behaves as against a sibling that names a number.
+async fn stacking(driver: &TestDriver, of: &e2e::TestElement) -> Result<i32> {
+    let z = driver.computed(of, "", "z-index").await?;
+    Ok(z.parse().unwrap_or(0))
+}
+
 #[tracing::instrument(skip_all)]
 pub async fn an_empty_track_opens_an_editor_that_can_draw_its_first_note(
     driver: &mut TestDriver,
