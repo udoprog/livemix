@@ -1289,8 +1289,8 @@ pub async fn a_closed_window_leaves_no_callback_behind(
 }
 
 /// The tool picker, which is every tool standing on the row with the one in
-/// hand lit, and the lit one on its own. Both pickers say drag and paint, so
-/// which one is lit is read by its key rather than by the word beside it.
+/// hand lit, and the lit one on its own. A tool wears a glyph and says its name
+/// in its title rather than beside it, so which one is lit is read by its key.
 const TOOLS: &str = "[data-test='tracks-tools']";
 const TOOL_LIT: &str = "[data-test='tracks-tools'] [data-test='select-option'].active";
 
@@ -3411,7 +3411,8 @@ pub async fn the_brush_lays_a_run_of_notes_one_to_a_grid_step(
     ensure!(grid > 0, "a grid step of no frames");
 
     roll_tool(driver, "paint").await?;
-    driver.wait_texts(EDITOR_TOOL_LIT, ["Paint"]).await?;
+    driver.wait_count(&roll_lit("paint"), 1).await?;
+    driver.wait_count(EDITOR_TOOL_LIT, 1).await?;
 
     let roll = driver.find_one_by(EDITOR_ROLL).await?;
     let over = roll.rect().await?;
@@ -3458,7 +3459,8 @@ pub async fn the_brush_lays_a_run_of_notes_one_to_a_grid_step(
     driver.snapshot("tracks-note-painted-run").await?;
 
     roll_tool(driver, "drag").await?;
-    driver.wait_texts(EDITOR_TOOL_LIT, ["Drag"]).await?;
+    driver.wait_count(&roll_lit("drag"), 1).await?;
+    driver.wait_count(EDITOR_TOOL_LIT, 1).await?;
 
     let held = editor_starts(driver).await?.len();
 
@@ -4330,6 +4332,12 @@ const EDITOR_PITCH_OUT: &str = "[data-test='note-editor-pitch-out']";
 const EDITOR_PITCH_FIT: &str = "[data-test='note-editor-pitch-fit']";
 const EDITOR_PICKED_NOTE: &str = "[data-test='note-editor'] [data-test='note'].picked";
 
+/// The pane's lit tool where it is that one, since the roll's tools wear a
+/// glyph apiece and there is no word left to read them by.
+fn roll_lit(tool: &str) -> String {
+    format!("{EDITOR_TOOL_LIT}[data-choice='{tool}']")
+}
+
 /// The take's own route into the pane, which opens it on that take alone. The
 /// lane's row a few lines up opens the whole track.
 const TAKE_EDIT_NOTES: &str = "[data-test='take-edit-notes']";
@@ -4355,10 +4363,10 @@ const EDITOR_KEY_HELD: &str = "[data-test='note-key'].held";
 
 /// **Take the roll's own tool up**, named inside the pane's own picker.
 ///
-/// Not `TestDriver::choose`: that looks the answer up across the whole page and
-/// presses the first one it finds, and the two pickers now share the words
-/// drag and paint on purpose - so it would arm the list's brush, which drags
-/// out takes, and leave the roll's alone.
+/// Not `TestDriver::choose`: that looks the answer up across the whole page by
+/// its key and presses the first one it finds, and the two pickers both call
+/// their brush paint on purpose - so it would arm the list's, which drags out
+/// takes, and leave the roll's alone.
 async fn roll_tool(driver: &TestDriver, tool: &str) -> Result<()> {
     driver
         .press_nth(
@@ -4383,8 +4391,8 @@ const EDITOR_SEAM: &str = ".tracks-split > .seam";
 /// second drawing of rather than a second design.
 const TRANSPORT_BAR: &str = "[data-test='tracks-transport']";
 
-/// Every tool of the pane's picker, beside `EDITOR_TOOL`, which is the same run
-/// of them read for what each one says rather than which is lit.
+/// The pane's picker as a whole, beside `EDITOR_TOOL`, which is the run of
+/// tools inside it.
 const EDITOR_TOOLS: &str = "[data-test='note-editor-tools']";
 
 /// **The pane's bar and the list's bar are one bar drawn twice.** They live in
@@ -4432,8 +4440,13 @@ pub async fn the_pane_bar_is_measured_like_the_list_bar(
 
         for tool in tools {
             ensure!(
-                !tool.text().await?.trim().is_empty(),
-                "a tool of {picker} stands on the row with nothing but its glyph"
+                tool.text().await?.trim().is_empty(),
+                "a tool of {picker} stands on the row with a word beside its glyph"
+            );
+
+            ensure!(
+                !tool.attr("aria-label").await?.trim().is_empty(),
+                "a tool of {picker} dropped its word without leaving a name behind"
             );
         }
     }

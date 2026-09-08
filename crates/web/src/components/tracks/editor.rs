@@ -332,6 +332,7 @@ impl Tracks {
             <ChoiceBar<RollTool>
                 current={self.roll_tool}
                 {options}
+                named={false}
                 prompt={self.l10n.text("tracks-roll-tool")}
                 test="note-editor-tools"
                 onchange={ctx.link().callback(Msg::SetRollTool)}
