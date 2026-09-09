@@ -166,6 +166,23 @@ impl Machine {
             .expect("a port that was just added")
     }
 
+    /// Take a port off this desk again, by the name it was added under.
+    pub(crate) fn remove_port(&self, name: &str) {
+        let state = self.shared.shared();
+
+        let id = {
+            let ports = state.ports().lock();
+
+            ports
+                .values()
+                .find(|port| port.name == name)
+                .map(|port| port.id)
+                .expect("a port that is on this desk")
+        };
+
+        state.remove_port(id);
+    }
+
     /// Which stream one of *this* machine's own ports is offered on, by name.
     pub(crate) fn offered_as(&self, name: &str) -> Option<crate::network::Stream> {
         let state = self.shared.shared();
@@ -528,6 +545,8 @@ impl Joined {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::{Joined, until};
 
     /// Everything one handover has to hand over.
@@ -1543,6 +1562,77 @@ mod tests {
             crossing.worst < std::time::Duration::from_millis(50),
             "a run took {:?} to cross, which is a mechanism rather than jitter",
             crossing.worst
+        );
+
+        drop(link);
+    }
+
+    /// **How long the far end takes to hear that a port is gone.**
+    ///
+    /// A desk holding a peer's notes finishes them when the feed stops, and the
+    /// feed stops when the offer is withdrawn: `refresh_connections` reads
+    /// `fed` off `self.feeds`, which clears `connected.events`, which clears
+    /// `carries.events`, which is what `deliver_direct_events` calls `carrying`.
+    /// So nothing at the far end can begin until the withdrawal has crossed,
+    /// and this is that wait. A port dying is not a link dying: the link stays
+    /// up and the socket is idle, so the only thing between the two desks is
+    /// one restatement.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_removed_port_stops_being_heard_quickly() {
+        const RUNS: u32 = 20;
+
+        let answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+        let link = dialling.join(&answering);
+
+        let mut worst = Duration::ZERO;
+        let mut total = Duration::ZERO;
+        let mut first = Duration::ZERO;
+
+        for at in 0..RUNS {
+            let name = answering.add_midi_port(api::Direction::Output);
+
+            until("the offer to be heard", {
+                let dialling = &dialling;
+                let name = name.clone();
+                move || dialling.heard_as(&name).is_some()
+            })
+            .await;
+
+            let removed = tokio::time::Instant::now();
+            answering.remove_port(&name);
+
+            until("the offer to be withdrawn", {
+                let dialling = &dialling;
+                let name = name.clone();
+                move || dialling.heard_as(&name).is_none()
+            })
+            .await;
+
+            let took = removed.elapsed();
+
+            if at == 0 {
+                first = took;
+                continue;
+            }
+
+            worst = worst.max(took);
+            total += took;
+        }
+
+        let withdrawing = super::Crossing {
+            worst,
+            total,
+            runs: RUNS.saturating_sub(1),
+            first,
+        };
+
+        eprintln!("a withdrawn offer, over the control socket: {withdrawing}");
+
+        assert!(
+            withdrawing.worst < std::time::Duration::from_millis(50),
+            "a withdrawal took {:?} to cross, which is a mechanism rather than jitter",
+            withdrawing.worst
         );
 
         drop(link);
