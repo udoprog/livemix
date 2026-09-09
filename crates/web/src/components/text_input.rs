@@ -29,9 +29,9 @@ pub(crate) struct Props {
 }
 
 /// **A text field joined to the way back to its default**, which is
-/// [`ColorInput`] for a string: the same `.segmented` group, the same
-/// `backspace` glyph, the same rule that the button is there but inert when
-/// there is nothing to give up.
+/// [`ColorSelect`](super::ColorSelect) for a string: the same `.segmented`
+/// group, the same `backspace` glyph, the same rule that the button is there
+/// but inert when there is nothing to give up.
 ///
 /// **What is typed is held here**, rather than read back off the value the field
 /// was given. Yew writes a value it is handed straight into the field whenever

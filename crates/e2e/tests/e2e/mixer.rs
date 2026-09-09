@@ -489,8 +489,12 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
                 .wait_count(&format!("menu [data-test='{action}'].disabled"), 0)
                 .await?;
         }
-        driver.wait_count("menu [data-test='sends'].disabled", 1).await?;
-        driver.wait_count("menu [data-test='strip-remove']", 0).await?;
+        driver
+            .wait_count("menu [data-test='sends'].disabled", 1)
+            .await?;
+        driver
+            .wait_count("menu [data-test='strip-remove']", 0)
+            .await?;
         driver.press_nth("menu [data-test='receives']", 0).await?;
         driver.wait_texts(TITLE, ["Feeds: output1"]).await?;
         driver
@@ -525,7 +529,8 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
             .find_one_by("[data-test='config-name']")
             .await?
             .value()
-            .await? == "output1",
+            .await?
+            == "output1",
         "the direct route's configuration must target the displayed output"
     );
     driver
@@ -535,10 +540,16 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
     // An unconnected candidate has no stored route for the raw window to read.
     driver.press_nth(EDIT, 0).await?;
     driver
-        .press_nth("strip[data-target-type='direct'] [data-test='strip-link']", 0)
+        .press_nth(
+            "strip[data-target-type='direct'] [data-test='strip-link']",
+            0,
+        )
         .await?;
     driver
-        .wait_count("strip[data-target-type='direct'] [data-test='strip-link'].active", 1)
+        .wait_count(
+            "strip[data-target-type='direct'] [data-test='strip-link'].active",
+            1,
+        )
         .await?;
     driver.press_nth(EDIT, 0).await?;
     driver.strip_menu(DIRECT_MENU, 0, "raw").await?;
@@ -558,12 +569,16 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
     driver.wait_count(SENDS_TITLE, 0).await?;
 
     // Main-mixer actions must resolve to the same target and route contents.
-    driver.strip_menu(By::XPath(PORT_MENUS), 1, "receives").await?;
+    driver
+        .strip_menu(By::XPath(PORT_MENUS), 1, "receives")
+        .await?;
     driver.wait_texts(TITLE, ["Feeds: output1"]).await?;
     driver
         .wait_texts(By::XPath(ROUTE_NAMES), ["main", "input1", "output1"])
         .await?;
-    driver.press_nth("[data-test='mix-showing-clear']", 0).await?;
+    driver
+        .press_nth("[data-test='mix-showing-clear']", 0)
+        .await?;
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
     driver.wait_texts(TITLE, ["Sends: main"]).await?;
     driver
@@ -573,11 +588,7 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
     Ok(())
 }
 
-async fn watch_bus_from_input_sends(
-    driver: &TestDriver,
-    action: &str,
-    title: &str,
-) -> Result<()> {
+async fn watch_bus_from_input_sends(driver: &TestDriver, action: &str, title: &str) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.press_nth(EDIT, 0).await?;
     driver.press_nth("[data-test='add-input']", 0).await?;
@@ -1351,7 +1362,6 @@ pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
 ) -> Result<()> {
     const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
     const COLOUR: &str = "[data-test='setting-config-colour']";
-    const TEXT: &str = "[data-test='setting-config-text-colour']";
     const OFFER: &str = "[data-test='dca-item'] .dca-token";
     const ASSIGNED: &str = "[data-test='dca-assigned'] .dca-token";
 
@@ -1365,13 +1375,17 @@ pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
     driver.find_one_by(EDIT).await?.click().await?;
 
     driver.strip_menu(DCA_MENU, 0, "config").await?;
-    for field in [COLOUR, TEXT] {
-        driver
-            .find_one_by(&format!("{field} button:has(icon[name='backspace'])"))
-            .await?
-            .click()
-            .await?;
-    }
+    driver
+        .find_one_by(&format!("{COLOUR} [data-test='colour-select']"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='colour-clear-all']")
+        .await?
+        .click()
+        .await?;
+    driver.close_menu().await?;
     driver.strip_menu(PORT_TOOLS, 0, "config").await?;
     driver.press_nth("[data-test='dca-add']", 0).await?;
     let token = driver.find_one_by(OFFER).await?;
@@ -1385,22 +1399,28 @@ pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
 
     driver.strip_menu(DCA_MENU, 0, "config").await?;
     driver
-        .press_nth(&format!("{COLOUR} [data-test='colour-roll']"), 0)
+        .find_one_by(&format!("{COLOUR} [data-test='colour-select']"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .press_nth("menu [data-test='colour-roll']", 0)
         .await?;
     let background = css_rgb(
         &driver
-            .find_one_by(&format!("{COLOUR} input"))
+            .find_one_by("menu .segmented:nth-of-type(1) input[type='color']")
             .await?
             .value()
             .await?,
     )?;
     let foreground = css_rgb(
         &driver
-            .find_one_by(&format!("{TEXT} input"))
+            .find_one_by("menu .segmented:nth-of-type(2) input[type='color']")
             .await?
             .value()
             .await?,
     )?;
+    driver.close_menu().await?;
 
     driver.strip_menu(PORT_TOOLS, 0, "config").await?;
     driver.press_nth("[data-test='dca-add']", 0).await?;
@@ -1427,13 +1447,17 @@ pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
     ensure!(assigned.css("color").await? == foreground);
 
     driver.strip_menu(DCA_MENU, 0, "config").await?;
-    for field in [COLOUR, TEXT] {
-        driver
-            .find_one_by(&format!("{field} button:has(icon[name='backspace'])"))
-            .await?
-            .click()
-            .await?;
-    }
+    driver
+        .find_one_by(&format!("{COLOUR} [data-test='colour-select']"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='colour-clear-all']")
+        .await?
+        .click()
+        .await?;
+    driver.close_menu().await?;
     driver.strip_menu(PORT_TOOLS, 0, "config").await?;
     ensure!(
         driver

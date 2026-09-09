@@ -82,7 +82,7 @@ the positioning primitive underneath both menus and help bubbles.
 (`components/form.rs`, 83 lines) build a labeled `.form-field` row.
 `TextInput` (104 lines, 6 sites), `NumberField<T>`/`Number<T>` (8 sites, the
 descriptor also being what `Select`'s `custom` takes),
-`ColorInput` (122 lines, 8 sites), `Swatch` (28 lines, 6 sites), `Note` (29
+`ColorSelect` (239 lines, 6 sites), `Swatch` (28 lines, 6 sites), `Note` (29
 lines, 31 sites, renders `.form-hint`).
 
 **Tier 4 — domain controls, rightly shared.** `Channel` (name band, 7 sites),
@@ -420,12 +420,12 @@ titlebar's clickable spans" — `window-float`, `window-maximize`,
 `config-remove`), filed 2026-09-03, unchecked. Do this as part of that item,
 not as a separate effort — see §8.
 
-### 5.6 `ColorInput` / `TextInput` reset-button duplication
-`text_input.rs:75-85` and `color_input.rs:112-119` independently build the
-identical `.segmented` + `backspace`-icon reset button; `text_input.rs`'s own
-doc comment (`:30-33`) already names the duplication in prose without fixing
-it. Small, contained — a shared private helper in one of the two files, or a
-tiny new `reset_button()` both call.
+### 5.6 `ColorSelect` / `TextInput` reset-button duplication — done
+`text_input.rs` and what was `color_input.rs` independently built the identical
+`.segmented` + `backspace`-icon reset button, and `text_input.rs`'s own doc
+comment named the duplication in prose without fixing it. Both now call
+`reset_button` (`components/reset_button.rs`); the colour half moved with the
+rest of `ColorInput` into `ColorSelect`.
 
 ### 5.7 Ad hoc `clickable` spans — done
 `class="… clickable"` reimplemented what `Block`/`Toggle`/`MenuItem` already

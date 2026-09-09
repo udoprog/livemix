@@ -46,10 +46,13 @@ const SESSION_CONFIGURE: &str = "[data-test='session-configure']";
 const CONFIGURE_GLYPH: &str = "[data-test='session-configure'] icon";
 const SELECT_GLYPH: &str = "[data-test='session-select'] icon[name='rectangle-stack']";
 
-/// Gives a session a colour. Rolled rather than typed because an
-/// `<input type="color">` opens the operating system's picker, which WebDriver
-/// cannot reach into; the roll also writes both halves of the style at once.
-const COLOUR_ROLL: &str = "[data-window='session'] [data-test='colour-roll']";
+/// Gives a session a colour. The trigger stands in the settings window; the
+/// roll is in the popover it opens, which is drawn into the body rather than
+/// under the window. Rolled rather than typed because an `<input type="color">`
+/// opens the operating system's picker, which WebDriver cannot reach into; the
+/// roll also writes both halves of the style at once.
+const COLOUR_SELECT: &str = "[data-window='session'] [data-test='colour-select']";
+const COLOUR_ROLL: &str = "menu [data-test='colour-roll']";
 
 /// The mixer's Edit toggle and the row it reveals. Here because the lock is the
 /// one thing about a mixer that a join has to say something about: it is not
@@ -576,7 +579,9 @@ pub async fn a_session_wears_its_colour_down_to_its_glyphs(
     driver.wait_count(SESSION_OPTIONS, 1).await?;
     driver.find_one_by(SESSION_CONFIGURE).await?.click().await?;
     driver.wait_count(SESSION_WINDOW, 1).await?;
+    driver.find_one_by(COLOUR_SELECT).await?.click().await?;
     driver.find_one_by(COLOUR_ROLL).await?.click().await?;
+    driver.close_menu().await?;
 
     driver.find_one_by(SESSION_SELECT).await?.click().await?;
     driver.wait_count(SESSION_OPTIONS, 1).await?;

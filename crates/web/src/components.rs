@@ -197,8 +197,8 @@ pub(crate) use self::address_field::AddressField;
 mod channel_select;
 pub(crate) use self::channel_select::ChannelSelect;
 
-mod color_input;
-pub(crate) use self::color_input::ColorInput;
+mod color_select;
+pub(crate) use self::color_select::ColorSelect;
 
 mod text_input;
 pub(crate) use self::text_input::TextInput;

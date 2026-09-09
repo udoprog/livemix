@@ -15,7 +15,7 @@ use crate::ui::{
 };
 
 use super::{
-    Band, ClearSolo, ColorInput, Confirm, FIRST_VIEW, InlineToggle, Load, MixView, MixViewId,
+    Band, ClearSolo, ColorSelect, Confirm, FIRST_VIEW, InlineToggle, Load, MixView, MixViewId,
     SurfaceId, SurfaceView, Swatch, Toggle, ToolbarClock, TransportBar,
 };
 
@@ -631,7 +631,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     name: AttrValue,
                     armed: bool,
                     onopen: Callback<MouseEvent>,
-                    oncolor: Callback<api::Color>,
+                    oncolor: Callback<api::Style>,
                     onconfigure: Callback<MouseEvent>,
                     onsend: Callback<MouseEvent>,
                     onforget: Callback<MouseEvent>| {
@@ -649,9 +649,10 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     <Swatch color={color} label={name.clone()} />
                     <span class="fill">{name}</span>
                 </MenuItem>
-                <ColorInput
-                    value={chosen}
-                    auto={color}
+                <ColorSelect
+                    style={api::Style::new(chosen, api::Color::EMPTY)}
+                    auto={api::Style::new(color, api::Color::EMPTY)}
+                    text=false
                     title={l10n.text(words.color_title)}
                     onchange={oncolor} />
                 <button
@@ -719,7 +720,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
 
             let oncolor = {
                 let mix_view = mix_view.clone();
-                Callback::from(move |color| mix_view.set_color(id, color))
+                Callback::from(move |style: api::Style| mix_view.set_color(id, style.color))
             };
 
             let onconfigure = {
@@ -803,7 +804,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
 
             let oncolor = {
                 let surface_view = surface_view.clone();
-                Callback::from(move |color| surface_view.set_color(id, color))
+                Callback::from(move |style: api::Style| surface_view.set_color(id, style.color))
             };
 
             let onconfigure = {

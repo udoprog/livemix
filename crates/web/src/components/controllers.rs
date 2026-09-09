@@ -8,7 +8,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    ColorInput, ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter,
+    ColorSelect, ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter,
     ProtocolSelect, SampleSource, Toggle,
 };
 use crate::ctx::{link_ctx, use_ctx};
@@ -284,7 +284,7 @@ pub(crate) enum Msg {
     Narrow(Option<ControllerId>),
     ArmRemove(Option<ControllerId>),
     Remove(ControllerId),
-    Recolor(ControllerId, api::Color),
+    Recolor(ControllerId, Style),
     Share(ControllerId, bool),
     SetProtocol(ControllerId, MidiProtocol),
     SetFeedback(ControllerId, bool),
@@ -394,7 +394,11 @@ impl Component for Controllers {
                 remove(&self.global, id);
                 true
             }
-            Msg::Recolor(id, color) => set_color(&self.global, id, color),
+            Msg::Recolor(id, style) => {
+                let band = set_color(&self.global, id, style.color);
+                let text = set_text_color(&self.global, id, style.text_color);
+                band || text
+            }
             Msg::Share(id, advertise) => set_advertise(&self.global, id, advertise),
             Msg::ArmRemove(armed) => {
                 self.confirm_remove = armed;
@@ -705,10 +709,11 @@ impl Controllers {
                 >
                     <icon name="bars-3" />
                 </span>
-                <ColorInput
-                    value={held.color}
+                <ColorSelect
+                    style={held.style()}
+                    auto={Style::seeded(id.get())}
                     title={self.l10n.text("controllers-color")}
-                    onchange={link.callback(move |color| Msg::Recolor(id, color))} />
+                    onchange={link.callback(move |style| Msg::Recolor(id, style))} />
                 <ControllerName
                     controller={id}
                     test="controller-name"

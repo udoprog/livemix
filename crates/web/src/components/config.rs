@@ -1,6 +1,6 @@
 use api::{
-    BusId, Color, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction, Insertion,
-    Kind, MidiProtocol, NodeId, Polarity, PortId, Style, TrackTarget,
+    BusId, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction, Insertion, Kind,
+    MidiProtocol, NodeId, Polarity, PortId, Style, TrackTarget,
 };
 
 use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
@@ -8,7 +8,7 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, LayoutEditor, Note,
+    Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, KindSelect, LayoutEditor, Note,
     Number, NumberField, ProtocolSelect, SampleSource, Select, StripLayoutConfig, TapSelect,
     TemplateView, Toggle, channel_name, choices, controllers, form, nodes,
 };
@@ -66,8 +66,6 @@ pub(crate) enum Msg {
     CommitName,
     SetKind(Kind),
     SetChannel(api::Channel),
-    SetColor(Color),
-    SetTextColor(Color),
     SetStyle(Style),
     SetMonitor(bool),
     SetDesktop(bool),
@@ -306,31 +304,18 @@ impl Component for Config {
                 );
                 false
             }
-            Msg::SetColor(color) => {
-                if let ConfigTarget::Node(id) = ctx.props().target {
-                    nodes::set_color(&self.global, id, color);
-                } else if let ConfigTarget::Controller(id) = ctx.props().target {
-                    controllers::set_color(&self.global, id, color);
-                } else {
-                    self.set_config(ctx, ConfigField::Color, color.to_string());
-                }
-
-                false
-            }
-            Msg::SetTextColor(color) => {
-                if let ConfigTarget::Node(id) = ctx.props().target {
-                    nodes::set_text_color(&self.global, id, color);
-                } else if let ConfigTarget::Controller(id) = ctx.props().target {
-                    controllers::set_text_color(&self.global, id, color);
-                } else {
-                    self.set_config(ctx, ConfigField::TextColor, color.to_string());
-                }
-
-                false
-            }
             Msg::SetStyle(style) => {
-                ctx.link().send_message(Msg::SetColor(style.color));
-                ctx.link().send_message(Msg::SetTextColor(style.text_color));
+                if let ConfigTarget::Node(id) = ctx.props().target {
+                    nodes::set_color(&self.global, id, style.color);
+                    nodes::set_text_color(&self.global, id, style.text_color);
+                } else if let ConfigTarget::Controller(id) = ctx.props().target {
+                    controllers::set_color(&self.global, id, style.color);
+                    controllers::set_text_color(&self.global, id, style.text_color);
+                } else {
+                    self.set_config(ctx, ConfigField::Color, style.color.to_string());
+                    self.set_config(ctx, ConfigField::TextColor, style.text_color.to_string());
+                }
+
                 false
             }
             Msg::SetMonitor(monitor) => {
@@ -711,7 +696,6 @@ impl Component for Config {
                     )
                 });
 
-            let oncolor = ctx.link().callback(Msg::SetColor);
             let midi_enabled = id.midi_enabled.map(|enabled| {
                 form::setting(
                     &self.l10n,
@@ -731,7 +715,6 @@ impl Component for Config {
                     None,
                 )
             });
-            let ontextcolor = ctx.link().callback(Msg::SetTextColor);
             let onstyle = ctx.link().callback(Msg::SetStyle);
 
             let noun = self.l10n.text(id.noun);
@@ -774,27 +757,10 @@ impl Component for Config {
                             <Help text={self.l10n.msg("config-colour-hint", &args([("noun", noun.as_str())]))} />
                         }),
                         html! {
-                            <ColorInput
-                                value={id.style.color}
-                                onchange={oncolor}
-                                onroll={onstyle}
+                            <ColorSelect
+                                style={id.style}
+                                onchange={onstyle}
                                 title={self.l10n.msg("config-colour-title", &args([("noun", noun.as_str())]))} />
-                        },
-                        None,
-                    )}
-
-                    {form::setting_with_mark(
-                        &self.l10n,
-                        "config-text-colour",
-                        Some(html! {
-                            <Help text={self.l10n.msg("config-text-colour-hint", &args([("noun", noun.as_str())]))} />
-                        }),
-                        html! {
-                            <ColorInput
-                                value={id.style.text_color}
-                                onchange={ontextcolor}
-                                rollable=false
-                                title={self.l10n.msg("config-text-colour-title", &args([("noun", noun.as_str())]))} />
                         },
                         None,
                     )}

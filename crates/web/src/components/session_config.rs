@@ -1,11 +1,11 @@
 //! The window behind a session: what it is called, the colours the picker draws
 //! it in, who is in it, and the button that unmakes it.
 
-use api::{Color, ConfigField, SessionId, Style};
+use api::{ConfigField, SessionId, Style};
 
 use yew::prelude::*;
 
-use crate::components::{ColorInput, Confirm, Note, TextInput, form};
+use crate::components::{ColorSelect, Confirm, Note, TextInput, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Global;
@@ -19,8 +19,6 @@ pub(crate) enum Msg {
     EditName(String),
     CommitName,
     ResetName,
-    SetColor(Color),
-    SetTextColor(Color),
     SetStyle(Style),
     ArmRemove(bool),
     RemoveSession,
@@ -114,14 +112,6 @@ impl Component for SessionConfig {
                 self.set_config(ctx, ConfigField::Name, String::new());
                 true
             }
-            Msg::SetColor(color) => {
-                self.set_config(ctx, ConfigField::Color, color.to_string());
-                false
-            }
-            Msg::SetTextColor(color) => {
-                self.set_config(ctx, ConfigField::TextColor, color.to_string());
-                false
-            }
             Msg::SetStyle(style) => {
                 self.set_config(ctx, ConfigField::Color, style.color.to_string());
                 self.set_config(ctx, ConfigField::TextColor, style.text_color.to_string());
@@ -201,25 +191,10 @@ impl Component for SessionConfig {
                     "config-colour",
                     "session-colour-hint",
                     html! {
-                        <ColorInput
-                            value={session.style.color}
-                            onchange={ctx.link().callback(Msg::SetColor)}
-                            onroll={ctx.link().callback(Msg::SetStyle)}
+                        <ColorSelect
+                            style={session.style}
+                            onchange={ctx.link().callback(Msg::SetStyle)}
                             title={self.l10n.text("session-colour-title")} />
-                    },
-                    None,
-                )}
-
-                {form::setting(
-                    &self.l10n,
-                    "config-text-colour",
-                    "session-text-colour-hint",
-                    html! {
-                        <ColorInput
-                            value={session.style.text_color}
-                            onchange={ctx.link().callback(Msg::SetTextColor)}
-                            rollable=false
-                            title={self.l10n.text("session-text-colour-title")} />
                     },
                     None,
                 )}

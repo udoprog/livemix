@@ -1,7 +1,7 @@
 use yew::prelude::*;
 
 /// The `.segmented` reset button shared by [`TextInput`](super::TextInput)
-/// and [`ColorInput`](super::ColorInput): `.disabled`-styled but still
+/// and [`ColorSelect`](super::ColorSelect): `.disabled`-styled but still
 /// present when `empty`, rather than disappearing. Each caller's `onclick`
 /// is what makes the click itself a no-op.
 pub(crate) fn reset_button(

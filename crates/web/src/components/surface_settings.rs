@@ -2,11 +2,9 @@
 //! is drawn in. How wide the grid reads is arranging, and stays in the surface
 //! window; this is where its settings are configured.
 
-use api::Color;
-
 use yew::prelude::*;
 
-use crate::components::{ColorInput, SurfaceId, SurfaceView, TextInput, form};
+use crate::components::{ColorSelect, SurfaceId, SurfaceView, TextInput, form};
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 
@@ -15,7 +13,7 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     SetName(String),
     ResetName,
-    SetColor(Color),
+    SetColor(api::Style),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -70,8 +68,8 @@ impl Component for SurfaceSettings {
                     .set_config(id, self.view.config(id).with_name(String::new()));
                 false
             }
-            Msg::SetColor(color) => {
-                self.view.set_color(id, color);
+            Msg::SetColor(style) => {
+                self.view.set_color(id, style.color);
                 false
             }
         }
@@ -110,9 +108,10 @@ impl Component for SurfaceSettings {
                     "config-colour",
                     "surface-color",
                     html! {
-                        <ColorInput
-                            value={self.view.chosen_color(id)}
-                            auto={self.view.color_of(id)}
+                        <ColorSelect
+                            style={api::Style::new(self.view.chosen_color(id), api::Color::EMPTY)}
+                            auto={api::Style::new(self.view.color_of(id), api::Color::EMPTY)}
+                            text=false
                             title={self.l10n.text("surface-color")}
                             onchange={link.callback(Msg::SetColor)} />
                     },
