@@ -6,7 +6,9 @@ UI controls down to the persisted setting.
 The line numbers below were taken while the inventory was written and drift
 with the next edit to each file; the file and the name beside it are what to
 search for. The inventory describes the state *before* `ColorSelect` replaced
-`ColorInput`, which is what makes it a record of what had to be unified. Two color properties exist:
+`ColorInput`, which is what makes it a record of what had to be unified.
+
+Two color properties exist:
 
 - `color` — the entity's color band/swatch (`ConfigField::Color`, key `"color"`)
 - `text_color` — the color its name is written in (`ConfigField::TextColor`,
