@@ -1,20 +1,20 @@
 use api::{
-    BusId, Color, ConfigField, ControllerId, DcaId, DcaTarget, Direction, Insertion, Kind,
-    MidiProtocol, NodeId, PortId, Style,
+    BusId, Color, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction, Insertion,
+    Kind, MidiProtocol, NodeId, Polarity, PortId, Style, TrackTarget,
 };
 
-use web_sys::HtmlInputElement;
+use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, LayoutEditor, Note,
     Number, NumberField, ProtocolSelect, SampleSource, Select, StripLayoutConfig, TapSelect,
-    TemplateView, Toggle, choices, controllers, form, nodes,
+    TemplateView, Toggle, channel_name, choices, controllers, form, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
-use crate::state::{Change, Listener};
+use crate::state::{self, Change, Listener};
 use crate::travel::Travel;
 use crate::ui::{
     Help, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
@@ -56,6 +56,12 @@ pub(crate) enum Msg {
     SetMeter(Insertion),
     SetInsertion(Insertion),
     SetTrim(i32),
+    SetBalance(i32),
+    SetPolarity(usize, bool),
+    ToggleMute,
+    ToggleSolo,
+    ToggleAnalyze,
+    ToggleRecord,
     EditName(String),
     CommitName,
     SetKind(Kind),
@@ -194,6 +200,79 @@ impl Component for Config {
             Msg::SetTrim(knob) => {
                 if let ConfigTarget::Port(port_id) = ctx.props().target {
                     self.global.set_port_trim(port_id, gain::trim_to_gain(knob));
+                }
+
+                false
+            }
+            Msg::SetBalance(knob) => {
+                let balance = gain::balance_to_value(knob);
+
+                let target = ctx.props().target;
+                match target {
+                    ConfigTarget::Port(port_id) => {
+                        self.global.set_port_balance(port_id, balance);
+                    }
+                    ConfigTarget::BusInput(bus_id, from_port) => {
+                        self.global
+                            .set_bus_input_balance(bus_id, from_port, balance);
+                    }
+                    ConfigTarget::Bus(bus_id) => self.global.set_bus_balance(bus_id, balance),
+                    ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {}
+                }
+
+                false
+            }
+            Msg::SetPolarity(channel, inverted) => {
+                if let ConfigTarget::Port(port_id) = ctx.props().target {
+                    self.global.set_port_polarity(port_id, channel, inverted);
+                }
+
+                false
+            }
+            Msg::ToggleMute => {
+                if let Some((target, fader)) = self.riding(ctx) {
+                    self.global
+                        .update_state(target, fader.gain, !fader.mute, fader.solo);
+                }
+
+                false
+            }
+            Msg::ToggleSolo => {
+                if let Some((target, fader)) = self.riding(ctx) {
+                    self.global
+                        .update_state(target, fader.gain, fader.mute, !fader.solo);
+                }
+
+                false
+            }
+            Msg::ToggleAnalyze => {
+                let target = ctx.props().target;
+                let analyze = !self.analyze(ctx);
+
+                match target {
+                    ConfigTarget::Port(port_id) => {
+                        self.global.set_port_analyze(port_id, analyze);
+                    }
+                    ConfigTarget::BusInput(bus_id, from_port) => {
+                        self.global
+                            .set_bus_input_analyze(bus_id, from_port, analyze);
+                    }
+                    ConfigTarget::Bus(bus_id) => self.global.set_bus_analyze(bus_id, analyze),
+                    ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {}
+                }
+
+                false
+            }
+            Msg::ToggleRecord => {
+                let record = self.record(ctx);
+                let track = match ctx.props().target {
+                    ConfigTarget::Port(id) => Some(TrackTarget::Port { id: id }),
+                    ConfigTarget::Bus(id) => Some(TrackTarget::Bus { id: id }),
+                    _ => None,
+                };
+
+                if let Some(track) = track {
+                    self.global.set_strip_record(track, !record);
                 }
 
                 false
@@ -340,10 +419,19 @@ impl Component for Config {
             meter_effects,
             insertion,
             trim,
+            balance,
+            polarity,
+            fader,
+            analyze,
+            record,
             usable,
         } = self.current(ctx);
 
         let on_meter = ctx.link().callback(Msg::SetMeter);
+
+        // The channel the polarity row's reset answers with: every channel the
+        // strip carries, said as the count the per-channel switches step over.
+        let channel_every = polarity.map_or(0, |(channels, _)| channels);
 
         let trim_field = trim.map(|trim| {
             let on_trim = ctx.link().callback(Msg::SetTrim);
@@ -353,6 +441,137 @@ impl Component for Config {
                 self.l10n.text("config-trim-hint"),
                 trim_control(&self.l10n, trim, on_trim),
                 ctx.link().callback(|()| Msg::SetTrim(0)),
+            )
+        });
+
+        let balance_field = balance.map(|balance| {
+            let on_balance = ctx.link().callback(Msg::SetBalance);
+
+            self.setting(
+                "config-balance",
+                self.l10n.text("strip-balance"),
+                balance_control(&self.l10n, gain::balance_from_value(balance), on_balance),
+                ctx.link().callback(|()| Msg::SetBalance(0)),
+            )
+        });
+
+        let polarity_field = polarity.map(|(channels, polarity)| {
+            let rows = (0..channels)
+                .map(|channel| {
+                    let inverted = polarity.inverted(channel);
+                    let name = channel_name(channels, channel, &self.l10n);
+
+                    let title = self.l10n.msg(
+                        if inverted {
+                            "strip-polarity-restore"
+                        } else {
+                            "strip-polarity-invert"
+                        },
+                        &args([("channel", &*name)]),
+                    );
+
+                    html! {
+                        <Toggle
+                            active={inverted}
+                            pressed={inverted}
+                            test={format!("config-polarity-{channel}")}
+                            title={title}
+                            onclick={ctx
+                                .link()
+                                .callback(move |_: MouseEvent| Msg::SetPolarity(channel, !inverted))}
+                        >
+                            <icon name={if inverted {
+                                "minus-circle"
+                            } else {
+                                "ellipsis-horizontal-circle"
+                            }} />
+                            <span>{name}</span>
+                        </Toggle>
+                    }
+                })
+                .collect::<Vec<_>>();
+
+            self.setting(
+                "config-polarity",
+                self.l10n.text("control-polarity-hint"),
+                html! {
+                    <row class="wrap gap-sm">{for rows}</row>
+                },
+                ctx
+                    .link()
+                    .callback(move |()| Msg::SetPolarity(channel_every, false)),
+            )
+        });
+
+        let mute_field = fader.as_ref().map(|(_, fader)| {
+            let mute = fader.mute;
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::ToggleMute);
+
+            self.setting(
+                "config-mute",
+                self.l10n.text("control-mute-hint"),
+                html! {
+                    <Toggle active={mute} pressed={mute} test="config-mute" {onclick}>
+                        <icon name={if mute { "speaker-x-mark" } else { "speaker-wave" }} />
+                        <span>{self.l10n.text("strip-mute-label")}</span>
+                    </Toggle>
+                },
+                ctx.link().callback(|()| Msg::ToggleMute),
+            )
+        });
+
+        let solo_field = fader.as_ref().map(|(_, fader)| {
+            let solo = fader.solo;
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::ToggleSolo);
+
+            self.setting(
+                "config-solo",
+                self.l10n.text("control-solo-hint"),
+                html! {
+                    <Toggle active={solo} pressed={solo} test="config-solo" {onclick}>
+                        <icon name={if solo { "speaker-wave" } else { "no-symbol" }} />
+                        <span>{self.l10n.text("strip-solo-label")}</span>
+                    </Toggle>
+                },
+                ctx.link().callback(|()| Msg::ToggleSolo),
+            )
+        });
+
+        let analyze_field = analyze.map(|analyze| {
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::ToggleAnalyze);
+
+            self.setting(
+                "config-analyze",
+                self.l10n.text("strip-analyze"),
+                html! {
+                    <Toggle active={analyze} pressed={analyze} test="config-analyze" {onclick}>
+                        <icon name={if analyze { "chart-bar" } else { "no-symbol" }} />
+                        <span>{self.l10n.text("control-analyze")}</span>
+                    </Toggle>
+                },
+                ctx.link().callback(|()| Msg::ToggleAnalyze),
+            )
+        });
+
+        let record_field = record.map(|record| {
+            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::ToggleRecord);
+
+            self.setting(
+                "config-record",
+                self.l10n.text("control-record-hint"),
+                html! {
+                    <Toggle active={record} pressed={record} test="config-record" {onclick}>
+                        <icon name={if record { "record-circle" } else { "no-symbol" }} />
+                        <span>{self.l10n.text("control-record")}</span>
+                    </Toggle>
+                },
+                ctx.link().callback(|()| Msg::ToggleRecord),
             )
         });
 
@@ -951,6 +1170,12 @@ impl Component for Config {
                 {controller_fields}
                 {meter_field}
                 {trim_field}
+                {balance_field}
+                {polarity_field}
+                {mute_field}
+                {solo_field}
+                {analyze_field}
+                {record_field}
                 {insertion_field}
                 {desktop_field}
                 {device_field}
@@ -1239,6 +1464,16 @@ struct Current {
     meter_effects: bool,
     insertion: Option<Insertion>,
     trim: Option<f32>,
+    /// The balance this strip is set to, where it is stereo.
+    balance: Option<f32>,
+    /// The channels a polarity switch stands for, and how each sits now.
+    polarity: Option<(usize, Polarity)>,
+    /// The fader this strip rides, and the target it is asked through.
+    fader: Option<(ControlTarget, state::Fader)>,
+    /// The analyzer switch, where the strip carries one.
+    analyze: Option<bool>,
+    /// The record-arm switch, where the strip can be armed.
+    record: Option<bool>,
     usable: bool,
 }
 
@@ -1255,28 +1490,57 @@ impl Config {
                         meter_effects: true,
                         insertion: None,
                         trim: None,
+                        balance: None,
+                        polarity: None,
+                        fader: None,
+                        analyze: None,
+                        record: None,
                         usable: true,
                     };
                 };
+
+                let usable = !p.capabilities().is_empty();
+                let channels = p.kind.channels();
+                let direction = p.direction;
 
                 Current {
                     meter: Some(p.meter),
                     meter_effects: true,
                     insertion: None,
-                    trim: matches!(p.direction, Direction::Input).then_some(p.trim),
-                    usable: !p.capabilities().is_empty(),
+                    trim: matches!(direction, Direction::Input).then_some(p.trim),
+                    balance: p.kind.is_stereo().then_some(p.balance),
+                    polarity: (matches!(direction, Direction::Input) && usable)
+                        .then_some((channels, p.polarity)),
+                    fader: Some((ControlTarget::Port { id: port_id }, p.fader)),
+                    analyze: usable.then_some(p.analyze),
+                    record: usable.then_some(p.record),
+                    usable,
                 }
             }
             ConfigTarget::BusInput(bus_id, from_port) => {
                 let buses = self.global.buses().borrow();
                 let bi = buses.get(&bus_id).and_then(|b| b.inputs.get(&from_port));
                 let ports = self.global.ports().borrow();
+                let bus = buses.get(&bus_id);
 
                 Current {
                     meter: Some(bi.map(|l| l.meter).unwrap_or_default()),
                     meter_effects: false,
                     insertion: Some(bi.map(|l| l.insertion).unwrap_or_default()),
                     trim: None,
+                    balance: bus
+                        .is_some_and(|b| b.kind.is_stereo())
+                        .then(|| bi.map(|l| l.balance).unwrap_or_default()),
+                    polarity: None,
+                    fader: bi
+                        .and_then(|l| {
+                            Some((api::ControlTarget::BusInput {
+                                bus: bus_id,
+                                port: from_port,
+                            }, l.fader))
+                        }),
+                    analyze: bi.map(|l| l.analyze),
+                    record: None,
                     usable: ports
                         .get(&from_port)
                         .is_some_and(|p| !p.capabilities().is_empty()),
@@ -1291,19 +1555,134 @@ impl Config {
                     meter_effects: true,
                     insertion: None,
                     trim: None,
+                    balance: b.is_some_and(|b| b.kind.is_stereo()).then(|| {
+                        b.map(|b| b.balance).unwrap_or_default()
+                    }),
+                    polarity: None,
+                    fader: b.map(|b| (ControlTarget::Bus { id: bus_id }, b.fader)),
+                    analyze: b.map(|b| b.analyze),
+                    record: b.map(|b| b.record),
                     usable: b.is_some_and(|b| !b.capabilities().is_empty()),
                 }
             }
-            ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
+            ConfigTarget::Dca(dca_id) => {
+                let dcas = self.global.dcas().borrow();
+                let d = dcas.get(&dca_id);
+
                 Current {
                     meter: None,
                     meter_effects: false,
                     insertion: None,
                     trim: None,
+                    balance: None,
+                    polarity: None,
+                    fader: d
+                        .and_then(|d| Some((api::ControlTarget::Dca { id: dca_id }, d.fader))),
+                    analyze: None,
+                    record: None,
+                    usable: true,
+                }
+            }
+            ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
+                Current {
+                    meter: None,
+                    meter_effects: false,
+                    insertion: None,
+                    trim: None,
+                    balance: None,
+                    polarity: None,
+                    fader: None,
+                    analyze: None,
+                    record: None,
                     usable: true,
                 }
             }
         }
+    }
+
+    /// The fader this target rides, as [`api::UpdateStateRequest`] names it,
+    /// with the state it holds now.
+    fn riding(&self, ctx: &Context<Self>) -> Option<(ControlTarget, state::Fader)> {
+        self.current(ctx).fader
+    }
+
+    /// Whether the target's analyzer is on, as `Msg::ToggleAnalyze` asks.
+    fn analyze(&self, ctx: &Context<Self>) -> bool {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .is_some_and(|p| p.analyze),
+            ConfigTarget::BusInput(bus, port) => self
+                .global
+                .buses()
+                .borrow()
+                .get(&bus)
+                .and_then(|b| b.inputs.get(&port))
+                .is_some_and(|i| i.analyze),
+            ConfigTarget::Bus(id) => self
+                .global
+                .buses()
+                .borrow()
+                .get(&id)
+                .is_some_and(|b| b.analyze),
+            ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => false,
+        }
+    }
+
+    /// Whether the target is armed for recording, as `Msg::ToggleRecord` asks.
+    fn record(&self, ctx: &Context<Self>) -> bool {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .is_some_and(|p| p.record),
+            ConfigTarget::Bus(id) => self
+                .global
+                .buses()
+                .borrow()
+                .get(&id)
+                .is_some_and(|b| b.record),
+            _ => false,
+        }
+    }
+}
+
+/// A balance slider spanning the supported range, with a readout that resets to
+/// the centre when clicked.
+fn balance_control(l10n: &L10n, knob: i32, on_change: Callback<i32>) -> Html {
+    let oninput = on_change.reform(|e: InputEvent| {
+        let input: HtmlInputElement = e.target_unchecked_into();
+        str::parse::<i32>(&input.value()).unwrap_or(0)
+    });
+
+    let onreset = on_change.reform(|_: MouseEvent| 0);
+    let travel = Travel::new(knob, gain::BALANCE_MIN, gain::BALANCE_MAX, 0);
+
+    html! {
+        <row class="center gap-lg">
+            <input
+                class="form-range-input bipolar"
+                type="range"
+                data-test="config-balance-range"
+                style={format!("--range-from:{:.2}%;--range-to:{:.2}%", travel.from * 100.0, travel.to * 100.0)}
+                min={gain::BALANCE_MIN.to_string()}
+                max={gain::BALANCE_MAX.to_string()}
+                value={knob.to_string()}
+                {oninput} />
+            <button
+                type="button"
+                class="form-range-value clickable"
+                title={l10n.text("config-balance-reset")}
+                onclick={onreset}
+            >
+                {gain::to_balance_label(knob).to_string()}
+            </button>
+        </row>
     }
 }
 
