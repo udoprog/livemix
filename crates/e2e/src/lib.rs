@@ -521,13 +521,6 @@ macro_rules! common {
             Ok(texts)
         }
 
-        /// Find an element by text.
-        #[inline]
-        pub async fn find_one_by_text(&self, text: &str) -> Result<TestElement> {
-            self.find_one_by(By::XPath(&format!("//*[text()='{text}']")))
-                .await
-        }
-
         /// Find an element by xpath.
         #[inline]
         pub async fn find_one_by_xpath(&self, xpath: &str) -> Result<TestElement> {
@@ -535,6 +528,11 @@ macro_rules! common {
         }
 
         /// Find the one element matching `by`, waiting for it to appear.
+        ///
+        /// **Refusing a second match is the point.** A selector that was meant
+        /// to name one thing and now names three is the way a guard goes quiet,
+        /// so this says so instead of picking. Where several *is* what the page
+        /// is, the question was never "the one": see [`Self::find_nth`].
         pub async fn find_one_by(&self, by: impl IntoBy) -> Result<TestElement> {
             let by = by.into_by();
 
@@ -547,7 +545,9 @@ macro_rules! common {
 
                 ensure!(
                     items.len() <= 1,
-                    "Expected exactly one by {by}, but got {}",
+                    "Expected exactly one by {by}, but got {}: where several is \
+                     what the page is, ask for one of them by index with \
+                     find_nth, or for the first of them with find_first",
                     items.len()
                 );
 
@@ -564,6 +564,50 @@ macro_rules! common {
 
                 time::sleep(POLL_INTERVAL).await;
             }
+        }
+
+        /// Find the `index`th element matching `by`, waiting for that many to
+        /// appear.
+        ///
+        /// **What a test asks when several is the answer**, and the reading twin
+        /// of [`TestDriver::press_nth`]: the row a test appended is the one at
+        /// the end, three related buttons are three whatever is measured, and
+        /// neither is a broken selector for [`Self::find_one_by`] to refuse.
+        /// Asked here rather than by reaching for [`Self::find_all`] and
+        /// indexing the answer, which drops the wait along with the sentence
+        /// saying which one was wanted.
+        ///
+        /// A wait polling for an element to *arrive* still wants
+        /// [`Self::find_all`]: nothing there is an answer to that question, and
+        /// this has a deadline of its own to spend before it says so.
+        pub async fn find_nth(&self, by: impl IntoBy, index: usize) -> Result<TestElement> {
+            let by = by.into_by();
+
+            tracing::trace!(?by, index, "Finding one of several elements");
+
+            let deadline = time::Instant::now() + self.wait_timeout;
+
+            loop {
+                if let Some(item) = self.find_all(by.clone()).await?.into_iter().nth(index) {
+                    return Ok(item);
+                }
+
+                if time::Instant::now() >= deadline {
+                    bail!(
+                        "Timed out after {:?} waiting for {by} at {index}",
+                        self.wait_timeout
+                    );
+                }
+
+                time::sleep(POLL_INTERVAL).await;
+            }
+        }
+
+        /// The first element matching `by`, however many there turn out to be.
+        /// [`Self::find_nth`] says when that is the question.
+        #[inline]
+        pub async fn find_first(&self, by: impl IntoBy) -> Result<TestElement> {
+            self.find_nth(by, 0).await
         }
 
         /// Find all elements matching `by`.

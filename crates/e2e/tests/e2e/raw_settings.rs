@@ -1056,12 +1056,7 @@ async fn feedback_menu_follows_port_changes(driver: &TestDriver) -> Result<()> {
     for expected in [1, 0, 1] {
         // Keyboard activation changes the setting without the outside
         // pointer-down that dismisses the menu.
-        let feedback = driver
-            .find_all(By::Css(CONTROLLER_FEEDBACK))
-            .await?
-            .into_iter()
-            .next()
-            .context("the first controller has no feedback switch")?;
+        let feedback = driver.find_first(By::Css(CONTROLLER_FEEDBACK)).await?;
         feedback.focus().await?;
         feedback.send_keys(" ").await?;
         driver.wait_count(CONTROLLER_WIRE_OUT, expected).await?;

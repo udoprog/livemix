@@ -1356,7 +1356,7 @@ pub async fn the_head_grip_resizes_where_the_head_itself_reorders(
 
     let was = head_width(driver).await?;
 
-    let grip = first(driver, HEAD_GRIP).await?;
+    let grip = driver.find_first(HEAD_GRIP).await?;
 
     grip.drag_by(-60, 0).await?;
 
@@ -1380,7 +1380,7 @@ pub async fn the_head_grip_resizes_where_the_head_itself_reorders(
         })
         .await?;
 
-    first(driver, LANE_HEAD).await?.drag_by(0, 40).await?;
+    driver.find_first(LANE_HEAD).await?.drag_by(0, 40).await?;
 
     driver.wait_count(CARRIED, 1).await?;
 
@@ -1410,7 +1410,7 @@ pub async fn a_cancelled_head_resize_leaves_the_column_where_it_was(
     driver.wait_count(LANE_HEAD, 1).await?;
 
     let was = head_width(driver).await?;
-    let grip = first(driver, HEAD_GRIP).await?;
+    let grip = driver.find_first(HEAD_GRIP).await?;
 
     grip.drag_by(-60, 0).await?;
 
@@ -1443,21 +1443,10 @@ const HEAD_GRIP: &str = "[data-test='head-grip']";
 /// How wide the column of heads is being drawn, which is one custom property
 /// every head inherits rather than the box the grid clamps a head into.
 async fn head_width(driver: &TestDriver) -> Result<f64> {
-    let head = first(driver, LANE_HEAD).await?;
+    let head = driver.find_first(LANE_HEAD).await?;
     let width = driver.computed(&head, "", "--head-width").await?;
 
     Ok(width.trim().trim_end_matches("px").trim().parse::<f64>()?)
-}
-
-/// The first element a selector matches, where every lane draws one of them and
-/// the test is about the column they all share.
-async fn first(driver: &TestDriver, selector: &str) -> Result<e2e::TestElement> {
-    driver
-        .find_all(By::Css(selector))
-        .await?
-        .into_iter()
-        .next()
-        .with_context(|| format!("no element matched {selector}"))
 }
 
 /// **A lane resize that loses the pointer is abandoned rather than kept.** The
@@ -1478,7 +1467,7 @@ pub async fn a_cancelled_lane_resize_leaves_the_lane_where_it_was(
     driver.wait_count(LANE_HEAD, 1).await?;
 
     let was = lane_height(driver).await?;
-    let grip = first(driver, LANE_GRIP).await?;
+    let grip = driver.find_first(LANE_GRIP).await?;
 
     grip.drag_by(0, 60).await?;
 
@@ -1515,7 +1504,7 @@ const LANE_GRIP: &str = "[data-test='lane-grip']";
 /// How tall a lane is being drawn, which is the custom property the lane sets
 /// rather than the box its contents happen to fill.
 async fn lane_height(driver: &TestDriver) -> Result<f64> {
-    let lane = first(driver, LANE).await?;
+    let lane = driver.find_first(LANE).await?;
     let height = driver.computed(&lane, "", "--lane-height").await?;
 
     Ok(height.trim().trim_end_matches("px").trim().parse::<f64>()?)
@@ -2930,7 +2919,9 @@ async fn import_midi_onto_lane(driver: &mut e2e::TestDriver, session: &e2e::Sess
 }
 
 /// The first note the roll draws, which is the lowest of the seeded take and
-/// the earliest of them.
+/// the earliest of them. Deliberately not `find_first`: several callers ask
+/// this inside a wait and read no note as "not yet", which a helper that waits
+/// on its own account would turn into the wait around it timing out.
 async fn first_note(driver: &TestDriver) -> Result<e2e::TestElement> {
     driver
         .find_all(By::Css(NOTE))
@@ -4019,9 +4010,9 @@ pub async fn a_takes_ground_carries_less_colour_than_its_notes(
 ) -> Result<()> {
     open_editor(driver, session).await?;
 
-    let take = first(driver, EDITOR_TAKE).await?;
-    let note = first(driver, EDITOR_NOTE).await?;
-    let pane = first(driver, ".tracks-editor").await?;
+    let take = driver.find_first(EDITOR_TAKE).await?;
+    let note = driver.find_first(EDITOR_NOTE).await?;
+    let pane = driver.find_first(".tracks-editor").await?;
 
     let ground = driver.painted(&take, "background-color").await?;
     let drawn = driver.painted(&note, "background-color").await?;
@@ -4438,12 +4429,7 @@ async fn editor_velocities(driver: &TestDriver) -> Result<Vec<String>> {
 /// The first stem the pane's velocity lane draws, which is the one every
 /// gesture in the reset test is aimed at.
 async fn first_stem(driver: &TestDriver) -> Result<e2e::TestElement> {
-    driver
-        .find_all(By::Css(EDITOR_STEM))
-        .await?
-        .into_iter()
-        .next()
-        .context("the pane drew no velocity lane")
+    driver.find_first(EDITOR_STEM).await
 }
 
 /// **A double-click on a stem puts that note back to the default velocity**,
@@ -5482,7 +5468,7 @@ pub async fn editor_note_presses_use_the_roll_tool_not_the_list_tool(
         let notes = editor_notes(driver).await?;
         roll_tool(driver, "paint").await?;
 
-        first(driver, EDITOR_NOTE).await?.drag_by(60, 0).await?;
+        driver.find_first(EDITOR_NOTE).await?.drag_by(60, 0).await?;
         driver.wait_count(PAINT_MARK, 0).await?;
         driver.drop_held().await?;
         ensure!(
@@ -5522,7 +5508,7 @@ pub async fn editor_note_presses_use_the_roll_tool_not_the_list_tool(
             .await?;
 
         roll_tool(driver, "drag").await?;
-        first(driver, EDITOR_NOTE).await?.drag_by(60, 0).await?;
+        driver.find_first(EDITOR_NOTE).await?.drag_by(60, 0).await?;
         driver.wait_count(PAINT_MARK, 0).await?;
         driver.drop_held().await?;
         driver

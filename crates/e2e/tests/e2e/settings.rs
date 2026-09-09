@@ -1489,10 +1489,8 @@ pub async fn a_controllers_colour_is_chosen_on_its_own_row(
 
     // What the desk chose for it, which is what clearing has to give back.
     let seeded = driver
-        .find_all(By::Css(SWATCH))
+        .find_nth(By::Css(SWATCH), row)
         .await?
-        .get(row)
-        .context("the controller this test made carries no colour")?
         .css("background-color")
         .await?;
 
@@ -1507,12 +1505,7 @@ pub async fn a_controllers_colour_is_chosen_on_its_own_row(
 
     driver
         .wait_until("the row to leave the colour the desk chose", async || {
-            let swatches = driver.find_all(By::Css(SWATCH)).await?;
-
-            let Some(swatch) = swatches.get(row) else {
-                return Ok(false);
-            };
-
+            let swatch = driver.find_nth(By::Css(SWATCH), row).await?;
             Ok(swatch.css("background-color").await? != seeded)
         })
         .await?;
@@ -1525,12 +1518,7 @@ pub async fn a_controllers_colour_is_chosen_on_its_own_row(
         .wait_until(
             "the row to go back to the colour it would have had",
             async || {
-                let swatches = driver.find_all(By::Css(SWATCH)).await?;
-
-                let Some(swatch) = swatches.get(row) else {
-                    return Ok(false);
-                };
-
+                let swatch = driver.find_nth(By::Css(SWATCH), row).await?;
                 Ok(swatch.css("background-color").await? == seeded)
             },
         )

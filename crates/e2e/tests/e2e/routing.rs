@@ -1110,13 +1110,7 @@ pub async fn a_routing_window_narrows_to_one_effect(
     const NAME: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
                         run-band.effect > .name";
 
-    let first = driver
-        .find_all(By::Css(NAME))
-        .await?
-        .first()
-        .ok_or_else(|| anyhow!("no effect to narrow to"))?
-        .text()
-        .await?;
+    let first = driver.find_first(By::Css(NAME)).await?.text().await?;
 
     driver.context_press_nth(BAND, 0).await?;
     driver.press_nth(ONLY, 0).await?;
