@@ -1980,25 +1980,27 @@ impl TestDriver {
         Ok(found.json().as_str().map(str::to_owned))
     }
 
-    /// Put down whatever menu is up, the way a hand does: press the page behind
-    /// it.
+    /// Put down whatever menus are up, however many stand inside each other.
+    ///
+    /// **A press reaches every menu where a click reaches one.** Each menu
+    /// listens for `Escape` on the document, so one press puts down all of
+    /// them; the catchers are siblings once they are portalled, so pressing the
+    /// page behind them lands on whichever is topmost and strands the rest.
+    /// That is why this asks by key and asks again while any catcher is left:
+    /// an editor opened from inside a menu is two to put down, and a menu that
+    /// answers the first press costs nothing for the second look.
     pub async fn close_menu(&self) -> Result<()> {
-        tracing::trace!("Closing whatever menu is up");
+        tracing::trace!("Closing whatever menus are up");
 
-        let open = self.find_all(By::Css(".context-catcher")).await?;
+        self.wait_until("every menu to come down", async || {
+            if self.find_all(By::Css(".context-catcher")).await?.is_empty() {
+                return Ok(true);
+            }
 
-        if open.is_empty() {
-            return Ok(());
-        }
-
-        self.inner
-            .action_chain()
-            .move_to(4, 4)
-            .click()
-            .perform()
-            .await?;
-
-        self.wait_count(".context-catcher", 0).await
+            self.press_key(Key::Escape).await?;
+            Ok(false)
+        })
+        .await
     }
 
     common!();

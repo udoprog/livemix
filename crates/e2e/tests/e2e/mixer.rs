@@ -4230,12 +4230,38 @@ pub async fn a_mixers_colour_is_chosen_on_its_row_of_the_run(
         )
         .await?;
 
-    // The editor stands inside the run's own menu, so there are two menus to
-    // come down and one press apiece. `close_menu` cannot do this: it clicks
-    // once and then waits for every catcher to have gone.
-    driver.press_key(Key::Escape).await?;
-    driver.press_key(Key::Escape).await?;
-    driver.wait_count(".context-catcher", 0).await?;
+    driver.close_menu().await?;
+
+    Ok(())
+}
+
+/// **A menu opened inside another comes down with it.** The colour editor on a
+/// row of the mixers run stands inside the run's own menu, so two catchers are
+/// up at once, and `close_menu` has to leave neither behind: a press that
+/// dismisses only the one it lands on strands the other, and every test that
+/// opens an editor from a menu ends holding it.
+#[tracing::instrument(skip_all)]
+pub async fn a_menu_opened_inside_a_menu_is_closed_with_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const RUN: &str = "toolbar-mixers";
+    const TRIGGER: &str = "menu-identity [data-test='colour-select']";
+    const CATCHER: &str = ".context-catcher";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.open_windows_run(RUN).await?;
+    driver.wait_count(CATCHER, 1).await?;
+
+    driver.press_nth(TRIGGER, 0).await?;
+
+    // The editor is a menu of its own, standing inside the run's.
+    driver.wait_count(CATCHER, 2).await?;
+
+    driver.close_menu().await?;
+
+    driver.wait_count(CATCHER, 0).await?;
 
     Ok(())
 }
