@@ -41,9 +41,8 @@ async fn record(mode: Monitor) -> Result<Recorded> {
     let directory = tempfile::tempdir()?;
     let config = Config::new();
     let source = *config.buses.keys().next().expect("source bus");
-    let shared = Shared::from_config(&config)?;
+    let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Disk))?;
     let state = shared.shared();
-    state.set_storage(Arc::new(crate::storage::Disk));
     state.set_tracks_directory(directory.path().to_owned());
     state.set_graph_rate(RATE);
     state.add_bus(Kind::Stereo, false);

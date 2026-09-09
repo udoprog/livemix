@@ -107,9 +107,10 @@ pub struct Shared {
 }
 
 impl Shared {
-    /// Construct new shared.
+    /// Construct new shared. `storage` is required: there is no default, so no
+    /// service can exist without an explicit answer to where takes are kept.
     #[inline]
-    pub(crate) fn from_config(config: &Config) -> Result<Self> {
+    pub(crate) fn from_config(config: &Config, storage: Arc<dyn crate::Storage>) -> Result<Self> {
         let armed = |target: TrackTarget| {
             config
                 .tracks
@@ -257,7 +258,7 @@ impl Shared {
                 live_peaks: Mutex::new(HashMap::new()),
                 commanding: Mutex::new(()),
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
-                storage: Mutex::new(Arc::new(crate::storage::Disk)),
+                storage: Mutex::new(storage),
                 clients: Mutex::new(Slab::new()),
             }),
         };
@@ -1833,7 +1834,7 @@ mod tests {
     #[test]
     fn the_history_gives_up_its_oldest_step_first() {
         let config = crate::config::Config::new();
-        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap());
         let state = shared.shared();
 
         let ids = (0..super::UNDO_DEPTH + 8)
@@ -1879,11 +1880,10 @@ mod tests {
         use crate::storage::Memory;
 
         let config = crate::config::Config::new();
-        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let storage = std::sync::Arc::new(Memory::new());
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config, storage.clone()).unwrap());
         let state = shared.shared();
 
-        let storage = std::sync::Arc::new(Memory::new());
-        state.set_storage(storage.clone() as std::sync::Arc<dyn crate::Storage>);
 
         let tracks = std::path::PathBuf::from("/tracks");
         state.set_tracks_directory(tracks.clone());
@@ -1944,11 +1944,10 @@ mod tests {
         use crate::storage::Memory;
 
         let config = crate::config::Config::new();
-        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let storage = std::sync::Arc::new(Memory::new());
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config, storage.clone()).unwrap());
         let state = shared.shared();
 
-        let storage = std::sync::Arc::new(Memory::new());
-        state.set_storage(storage.clone() as std::sync::Arc<dyn crate::Storage>);
 
         let tracks = std::path::PathBuf::from("/tracks");
         state.set_tracks_directory(tracks.clone());
@@ -2017,11 +2016,10 @@ mod tests {
         use crate::storage::Memory;
 
         let config = crate::config::Config::new();
-        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let storage = std::sync::Arc::new(Memory::new());
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config, storage.clone()).unwrap());
         let state = shared.shared();
 
-        let storage = std::sync::Arc::new(Memory::new());
-        state.set_storage(storage.clone() as std::sync::Arc<dyn crate::Storage>);
 
         let tracks = std::path::PathBuf::from("/tracks");
         state.set_tracks_directory(tracks.clone());
@@ -2088,11 +2086,10 @@ mod tests {
         use crate::storage::Memory;
 
         let config = crate::config::Config::new();
-        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let storage = std::sync::Arc::new(Memory::new());
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config, storage.clone()).unwrap());
         let state = shared.shared();
 
-        let storage = std::sync::Arc::new(Memory::new());
-        state.set_storage(storage.clone() as std::sync::Arc<dyn crate::Storage>);
 
         let tracks = std::path::PathBuf::from("/tracks");
         state.set_tracks_directory(tracks.clone());
@@ -2143,7 +2140,7 @@ mod tests {
         use api::ConfigScope::{Global, Session};
 
         let config = crate::config::Config::new();
-        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap());
         let state = shared.shared();
 
         let one = shared.notify_client();
@@ -2189,7 +2186,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         let config = crate::config::Config::new();
-        let shared = Arc::new(super::Shared::from_config(&config).unwrap());
+        let shared = Arc::new(super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap());
 
         let _resident = shared.notify_client();
 
@@ -2225,7 +2222,7 @@ mod tests {
     #[test]
     fn arming_a_strip_arms_the_lanes_on_it() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2263,7 +2260,7 @@ mod tests {
     #[test]
     fn a_strip_is_offered_to_the_desktop_by_a_keyed_setting() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2310,7 +2307,7 @@ mod tests {
     #[test]
     fn a_port_of_notes_is_never_offered_to_the_desktop() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let key = api::ConfigField::Desktop.key();
@@ -2354,7 +2351,7 @@ mod tests {
     #[test]
     fn a_strip_is_lit_while_any_lane_on_it_is_armed() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2383,7 +2380,7 @@ mod tests {
     #[test]
     fn removing_the_last_lane_disarms_the_strip() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2411,7 +2408,7 @@ mod tests {
     #[test]
     fn the_transport_arm_survives_a_stop() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let t = || state.transport().load();
@@ -2436,7 +2433,7 @@ mod tests {
     #[test]
     fn arming_while_rolling_punches_in_and_out() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let t = || state.transport().load();
@@ -2457,7 +2454,7 @@ mod tests {
     #[test]
     fn retapping_a_lane_disarms_the_strip_it_left() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2487,7 +2484,7 @@ mod tests {
     #[test]
     fn disconnecting_a_lane_disarms_the_strip_it_was_on() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2510,7 +2507,7 @@ mod tests {
     #[test]
     fn a_narrowed_port_drops_audio_rules_that_would_become_midi() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Stereo, false);
@@ -2552,7 +2549,7 @@ mod tests {
     #[test]
     fn removing_a_strip_detaches_its_lanes_and_keeps_their_takes() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -2577,7 +2574,7 @@ mod tests {
     #[test]
     fn a_strip_going_away_takes_the_feed_and_leaves_the_tap() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -2637,7 +2634,7 @@ mod tests {
         let config = crate::config::Config::new();
         let bus_id = *config.buses.keys().next().unwrap();
 
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         assert!(
@@ -2650,7 +2647,7 @@ mod tests {
     #[tokio::test]
     async fn undo_brings_a_removed_take_back() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2692,7 +2689,7 @@ mod tests {
     #[tokio::test]
     async fn undo_puts_a_moved_take_back_where_and_where_it_was() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2731,7 +2728,7 @@ mod tests {
     #[tokio::test]
     async fn undo_takes_a_cut_back_in_one_press() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2761,7 +2758,7 @@ mod tests {
     #[tokio::test]
     async fn undo_takes_a_separation_back_without_leaving_a_take() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2797,7 +2794,7 @@ mod tests {
     #[tokio::test]
     async fn undo_brings_a_removed_lane_back_with_its_takes() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2832,7 +2829,7 @@ mod tests {
     #[tokio::test]
     async fn a_history_holds_a_recording_on_the_disk() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2863,7 +2860,7 @@ mod tests {
     #[tokio::test]
     async fn an_edit_discards_the_steps_ahead_of_it() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2888,7 +2885,7 @@ mod tests {
     #[test]
     fn a_take_moved_across_lanes_is_in_exactly_one() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2922,7 +2919,7 @@ mod tests {
     #[test]
     fn a_copy_lands_in_the_lane_it_is_aimed_at() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let bus_id = *config.buses.keys().next().unwrap();
@@ -2960,7 +2957,7 @@ mod tests {
         let bus_id = *config.buses.keys().next().unwrap();
         let host = ChainHost::Bus { id: bus_id };
 
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
         state.add_plugin(host, PluginKind::Eq, Insertion::PreFader, 0);
 
@@ -3275,7 +3272,7 @@ mod plugin_levels_tests {
     #[test]
     fn a_bus_link_to_a_port_that_is_gone_is_refused() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let source = state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -3335,7 +3332,7 @@ mod plugin_levels_tests {
     #[test]
     fn a_bus_crosses_the_signals_where_a_direct_out_does_not() {
         let config = crate::config::Config::new();
-        let shared = super::Shared::from_config(&config).unwrap();
+        let shared = super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);

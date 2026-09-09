@@ -47,7 +47,6 @@ pub trait Storage: Send + Sync + 'static {
 
 /// The filesystem, which is what a mixer somebody is actually using has.
 #[derive(Debug, Default, Clone, Copy)]
-#[non_exhaustive]
 pub struct Disk;
 
 impl Storage for Disk {

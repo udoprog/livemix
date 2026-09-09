@@ -6709,7 +6709,7 @@ fn a_lane_records_a_take_of_each_kind_in_one_cycle() {
 /// keyboard page to a message leaving the desk, so the half that synthesises
 /// MIDI 1.0 has to be the real one too.
 fn struck(notes: &[(u8, u8)]) -> (crate::shared::Shared, crate::network::Receiver) {
-    let shared = crate::shared::Shared::from_config(&crate::config::Config::new()).expect("a desk");
+    let shared = crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).expect("a desk");
 
     {
         let state = shared.shared();

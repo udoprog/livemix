@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn internal_cycles_fan_out_and_release_across_endpoint_changes() {
         use api::{Direction, Kind};
-        let shared = crate::shared::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let shared = crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
         state.set_virtual_instrument(true);
         let pairs = [Kind::None, Kind::Mono, Kind::Stereo].map(|kind| {
@@ -343,7 +343,7 @@ mod tests {
         use std::sync::Arc;
         use std::time::{Duration, Instant};
 
-        let shared = crate::shared::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let shared = crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
         let input = state.add_port(api::Direction::Input, api::Kind::None, true);
         let meter = state.ports().lock()[&input].meter.clone();

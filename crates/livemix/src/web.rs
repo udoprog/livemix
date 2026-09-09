@@ -3159,10 +3159,9 @@ mod tests {
     async fn take_player_load_uses_the_configured_storage_and_keeps_a_working_player_on_error() {
         use crate::storage::Storage;
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
-        let state = shared.shared();
         let memory = std::sync::Arc::new(crate::storage::Memory::new());
-        state.set_storage(memory.clone());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
         state.set_tracks_directory(std::path::PathBuf::from("/takes"));
         let mut writer = hound::WavWriter::new(
             memory
@@ -3258,7 +3257,7 @@ mod tests {
         use crate::tracks::peaks::Cache;
 
         let config = crate::config::Config::new();
-        let shared = Shared::from_config(&config).unwrap();
+        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
         let track = state.add_track(None, api::Insertion::PostFader).unwrap();
         let (recording_id, snippet_id) = state
@@ -3364,13 +3363,11 @@ mod tests {
         const DIRECTORY: &str = "/takes";
 
         let config = crate::config::Config::new();
-        let shared = Shared::from_config(&config).expect("a desk");
+        let memory = std::sync::Arc::new(Memory::new());
+        let shared = Shared::from_config(&config, memory.clone()).expect("a desk");
         let state = shared.shared();
 
-        let memory = std::sync::Arc::new(Memory::new());
-        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
 
-        state.set_storage(storage);
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
         let track_id = state
@@ -3486,13 +3483,11 @@ mod tests {
         const DIRECTORY: &str = "/takes";
 
         let config = crate::config::Config::new();
-        let shared = Shared::from_config(&config).expect("a desk");
+        let memory = std::sync::Arc::new(Memory::new());
+        let shared = Shared::from_config(&config, memory.clone()).expect("a desk");
         let state = shared.shared();
 
-        let memory = std::sync::Arc::new(Memory::new());
-        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
 
-        state.set_storage(storage);
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
         let track_id = state
@@ -3612,13 +3607,11 @@ mod tests {
         const LEN: u64 = 48_000;
 
         let config = crate::config::Config::new();
-        let shared = Shared::from_config(&config).expect("a desk");
+        let memory = std::sync::Arc::new(Memory::new());
+        let shared = Shared::from_config(&config, memory.clone()).expect("a desk");
         let state = shared.shared();
 
-        let memory = std::sync::Arc::new(Memory::new());
-        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
 
-        state.set_storage(storage);
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
         let track_id = state
@@ -3735,9 +3728,8 @@ mod tests {
     #[tokio::test]
     async fn an_empty_editor_draws_a_take_and_its_first_note_as_one_step() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).expect("a desk");
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).expect("a desk");
         let state = shared.shared();
-        state.set_storage(std::sync::Arc::new(crate::storage::Memory::new()));
         state.set_tracks_directory(std::path::PathBuf::from("/takes"));
         let track_id = state
             .add_track(None, api::Insertion::PostFader)
@@ -3826,13 +3818,11 @@ mod tests {
         const DIRECTORY: &str = "/takes";
 
         let config = crate::config::Config::new();
-        let shared = Shared::from_config(&config).expect("a desk");
+        let memory = std::sync::Arc::new(Memory::new());
+        let shared = Shared::from_config(&config, memory.clone()).expect("a desk");
         let state = shared.shared();
 
-        let memory = std::sync::Arc::new(Memory::new());
-        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
 
-        state.set_storage(storage);
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
         let track_id = state
@@ -3879,13 +3869,11 @@ mod tests {
         const DIRECTORY: &str = "/takes";
 
         let config = crate::config::Config::new();
-        let shared = Shared::from_config(&config).expect("a desk");
+        let memory = std::sync::Arc::new(Memory::new());
+        let shared = Shared::from_config(&config, memory.clone()).expect("a desk");
         let state = shared.shared();
 
-        let memory = std::sync::Arc::new(Memory::new());
-        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
 
-        state.set_storage(storage);
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
         let mut writer = PeakWriter::new(1);
@@ -3976,13 +3964,11 @@ mod tests {
         const DIRECTORY: &str = "/takes";
 
         let config = crate::config::Config::new();
-        let shared = Shared::from_config(&config).expect("a desk");
+        let memory = std::sync::Arc::new(Memory::new());
+        let shared = Shared::from_config(&config, memory.clone()).expect("a desk");
         let state = shared.shared();
 
-        let memory = std::sync::Arc::new(Memory::new());
-        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
 
-        state.set_storage(storage);
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
         let mut writer = PeakWriter::new(1);
@@ -4071,13 +4057,11 @@ mod tests {
         const DIRECTORY: &str = "/takes";
 
         let config = crate::config::Config::new();
-        let shared = Shared::from_config(&config).expect("a desk");
+        let memory = std::sync::Arc::new(Memory::new());
+        let shared = Shared::from_config(&config, memory.clone()).expect("a desk");
         let state = shared.shared();
 
-        let memory = std::sync::Arc::new(Memory::new());
-        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
 
-        state.set_storage(storage);
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
         let track_id = state

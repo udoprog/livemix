@@ -54,7 +54,7 @@ impl Machine {
     /// Stand one up on a port the operating system picked.
     pub(crate) async fn start() -> Result<Machine> {
         let config = crate::config::Config::new();
-        let shared = Shared::from_config(&config).context("standing up shared state")?;
+        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).context("standing up shared state")?;
 
         shared.shared().ensure_peer_key();
 

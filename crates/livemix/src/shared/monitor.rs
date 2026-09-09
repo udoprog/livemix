@@ -307,7 +307,7 @@ mod tests {
     /// rather than about what is configured.
     fn desk() -> Shared {
         let config = crate::config::Config::new();
-        Shared::from_config(&config).unwrap()
+        Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap()
     }
 
     fn bus(state: &crate::shared::SharedState<'_>) -> api::BusId {

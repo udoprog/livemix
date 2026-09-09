@@ -523,7 +523,7 @@ mod tests {
     fn a_knob_rate_change_carries_the_channel_that_asked() {
         let config = Config::new();
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config).unwrap();
+        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let client = shared.notify_client();
         let channel = ChannelId::from_u16(7);
 
@@ -538,7 +538,7 @@ mod tests {
     fn a_change_livemix_made_itself_is_unattributed() {
         let config = Config::new();
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config).unwrap();
+        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let client = shared.notify_client();
 
         client.shared().set_bus_balance(bus_id, 0.25);
@@ -553,7 +553,7 @@ mod tests {
     fn two_channels_in_one_burst_leave_the_re_sync_unattributed() {
         let config = Config::new();
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config).unwrap();
+        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let client = shared.notify_client();
 
         let first = ChannelId::from_u16(7);
@@ -595,7 +595,7 @@ mod tests {
             }],
         );
 
-        let shared = Shared::from_config(&config).unwrap();
+        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let client = shared.notify_client();
         client.initialize();
 
@@ -620,7 +620,7 @@ mod tests {
     fn what_a_bus_carries_reaches_the_surface_and_not_the_backend() {
         let config = Config::new();
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config).unwrap();
+        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
 
         let surface = shared.notify_client();
         let backend = shared.wake_client(Arc::new(crate::Wake::new().unwrap()));
@@ -666,7 +666,7 @@ mod tests {
     fn a_bus_carries_change_reconciles_its_recording_lane() {
         let config = Config::new();
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config).unwrap();
+        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         shared
             .shared()
             .add_track(
@@ -714,7 +714,7 @@ mod tests {
 
     #[test]
     fn initialize_replays_existing_analyzer_requirements() {
-        let shared = Shared::from_config(&Config::new()).unwrap();
+        let shared = Shared::from_config(&Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let owner = shared.notify_client();
         let target = SampleTarget::Port { id: PortId::new(9) };
         owner.shared().set_analyzer_setting(

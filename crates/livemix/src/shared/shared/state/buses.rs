@@ -730,7 +730,7 @@ mod tests {
     /// nothing, and every such send disabled the moment it was made.
     #[test]
     fn a_send_into_a_bus_of_notes_maps_its_one_endpoint() {
-        let shared = Shared::from_config(&crate::config::Config::new()).unwrap();
+        let shared = Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let keys = state.add_port(Direction::Input, Kind::None, true);
@@ -768,7 +768,7 @@ mod tests {
     /// greys and stays there to have one of the two switched back on.
     #[test]
     fn a_bus_holds_a_layout_and_a_midi_flag_independently() {
-        let shared = Shared::from_config(&crate::config::Config::new()).unwrap();
+        let shared = Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let before = state.buses().lock().keys().copied().collect::<Vec<_>>();

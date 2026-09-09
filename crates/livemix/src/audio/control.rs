@@ -1512,7 +1512,7 @@ mod tests {
 
     #[test]
     fn watched_bus_publication_cannot_evict_device_history_or_revive_a_removed_bus() {
-        let shared = crate::shared::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let shared = crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
         let bus = *state.buses().lock().keys().next().expect("default bus");
         let (_, device) =
@@ -1569,7 +1569,7 @@ mod tests {
 
         fn configure(rig: &mut Rig, kind: Kind, midi: bool) {
             let shared =
-                crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+                crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).expect("desk");
             let state = shared.shared();
             let id = rig.mixer.outputs[0].id;
             state.add_port_with_id(id, Direction::Output, midi);
@@ -1633,7 +1633,7 @@ mod tests {
         use api::{Carries, Direction};
 
         let shared =
-            crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+            crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).expect("desk");
         let client = shared.notify_client();
         let state = shared.shared();
         let id = state.add_port(Direction::Input, Kind::Mono, true);
@@ -1688,7 +1688,7 @@ mod tests {
         use api::{Carries, Direction};
 
         let shared =
-            crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+            crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).expect("desk");
         let client = shared.notify_client();
         let state = shared.shared();
         let id = state.add_port(Direction::Output, Kind::Mono, true);
@@ -1767,7 +1767,7 @@ mod tests {
         use crate::mixer::testing::{Rig, Target};
 
         let shared =
-            crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+            crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).expect("desk");
         let client = shared.notify_client();
         let state = shared.shared();
 
@@ -1845,7 +1845,7 @@ mod tests {
         use crate::mixer::testing::Rig;
 
         let shared =
-            crate::shared::Shared::from_config(&crate::config::Config::new()).expect("desk");
+            crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).expect("desk");
         let client = shared.notify_client();
         let state = shared.shared();
 
@@ -2199,7 +2199,7 @@ mod tests {
         use crate::mixer::testing::Target;
 
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let track = state
@@ -2250,7 +2250,7 @@ mod tests {
         use crate::mixer::testing::Target;
 
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let track = state
@@ -2304,7 +2304,7 @@ mod tests {
         use crate::mixer::testing::Target;
 
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let track = state
@@ -2360,7 +2360,7 @@ mod tests {
         use crate::mixer::testing::Target;
 
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let track = state
@@ -2430,7 +2430,7 @@ mod tests {
         use crate::mixer::testing::Target;
 
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let track = state
@@ -2493,7 +2493,7 @@ mod tests {
     #[test]
     fn a_message_from_the_transport_reaches_the_traffic_window() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let first = api::PortId::new(1);
@@ -2590,7 +2590,7 @@ mod tests {
     #[test]
     fn a_watched_port_fed_by_the_virtual_instrument_is_written_down() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let port = api::PortId::new(1);
@@ -2646,7 +2646,7 @@ mod tests {
     #[test]
     fn a_knob_on_a_controller_moves_a_fader() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let ear = api::PortId::new(1);
@@ -2721,7 +2721,7 @@ mod tests {
     #[test]
     fn a_fader_moved_on_screen_is_told_to_the_controller() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let (_device, ear, mouth_id) = controller_ports(&state);
@@ -2785,7 +2785,7 @@ mod tests {
     #[test]
     fn the_readout_is_written_a_digit_at_a_time() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let ear = api::PortId::new(1);
@@ -2875,7 +2875,7 @@ mod tests {
     #[test]
     fn a_controller_is_told_what_its_strips_are_called() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let ear = api::PortId::new(1);
@@ -2968,7 +2968,7 @@ mod tests {
     #[test]
     fn an_mcu_fader_is_told_as_a_fader() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let ear = api::PortId::new(1);
@@ -3055,7 +3055,7 @@ mod tests {
     #[test]
     fn a_knob_is_not_answered_with_its_own_value() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let state = shared.shared();
 
         let (_device, ear, _) = controller_ports(&state);

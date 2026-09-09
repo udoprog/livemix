@@ -167,15 +167,17 @@ pub struct Application<F = Pending<Exit>> {
     satellite: bool,
     serve_dir: Option<PathBuf>,
     tracks_dir: Option<PathBuf>,
-    storage: Option<Arc<dyn crate::Storage>>,
+    storage: Arc<dyn crate::Storage>,
     shutdown: F,
 }
 
 impl Application {
     /// Construct a new application listening to the given socket, keeping its
-    /// configuration in `db`.
+    /// configuration in `db` and its takes in `storage`. The storage is
+    /// required: there is no default, so no service can exist without an
+    /// explicit answer to where takes are kept.
     #[inline]
-    pub fn new(listener: TcpListener, db: Db) -> Self {
+    pub fn new(listener: TcpListener, db: Db, storage: impl crate::Storage) -> Self {
         Self {
             db,
             listener,
@@ -196,7 +198,7 @@ impl Application {
             satellite: false,
             serve_dir: None,
             tracks_dir: None,
-            storage: None,
+            storage: Arc::new(storage),
             shutdown: std::future::pending(),
         }
     }
@@ -243,14 +245,6 @@ impl Application {
     #[inline]
     pub(crate) fn with_tracks_dir(mut self, dir: impl AsRef<Path>) -> Self {
         self.tracks_dir = Some(dir.as_ref().to_owned());
-        self
-    }
-
-    /// Keep takes somewhere other than the filesystem. Not public, for the
-    /// reason [`Application::with_tracks_dir`] is not.
-    #[inline]
-    pub(crate) fn with_storage(mut self, storage: impl crate::Storage) -> Self {
-        self.storage = Some(Arc::new(storage));
         self
     }
 
@@ -398,7 +392,8 @@ where
             .await
             .context("loading configuration from database")?;
 
-        let shared = Shared::from_config(&config).context("setting up shared state from config")?;
+        let shared = Shared::from_config(&config, self.storage.clone())
+            .context("setting up shared state from config")?;
 
         drop(config);
 
@@ -510,10 +505,6 @@ where
                     None => api::TracksConfig::default(),
                 }
             };
-
-            if let Some(storage) = self.storage.clone() {
-                shared.shared().set_storage(storage);
-            }
 
             let resolved = self
                 .tracks_dir
@@ -1080,7 +1071,7 @@ mod tests {
 
     #[test]
     fn internal_audio_stays_pinned_despite_stored_backend_changes() {
-        let shared = crate::shared::Shared::from_config(&crate::config::Config::new()).unwrap();
+        let shared = crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
         let client = shared.notify_client();
         for backend in api::AudioBackendKind::ALL {
             let config = api::GraphConfig {

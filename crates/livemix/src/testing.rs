@@ -26,9 +26,7 @@ pub fn seeded(
     let storage = Memory::new();
     write(&storage);
 
-    Application::new(listener, db)
-        .with_tracks_dir(TRACKS)
-        .with_storage(storage)
+    Application::new(listener, db, storage).with_tracks_dir(TRACKS)
 }
 
 /// Where a retired take would sit, for a test that seeds one.

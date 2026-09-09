@@ -212,7 +212,7 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
         browser::open(&url);
     }
 
-    let mut app = Application::new(listener, db)
+    let mut app = Application::new(listener, db, livemix::storage::Disk)
         .with_launched_bind(launched)
         .with_satellite(satellite);
 
