@@ -1325,8 +1325,7 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
 const RELATED_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='related-toolbar']";
 const RELATED_BUTTON: &str =
     "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] .related-button";
-const RELATED_PRESSED: &str =
-    "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] \
+const RELATED_PRESSED: &str = "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] \
      [data-test='demo-related-pressed']";
 
 /// **The related-things toolbar is the real component, and a press answers with
