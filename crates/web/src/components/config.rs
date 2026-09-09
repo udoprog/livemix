@@ -1,6 +1,6 @@
 use api::{
-    BusId, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction, Insertion, Kind,
-    MidiProtocol, NodeId, Polarity, PortId, Style, TrackTarget,
+    BusId, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction, GlobalId,
+    Insertion, Kind, MidiProtocol, NodeId, Polarity, PortId, Style, TrackTarget,
 };
 
 use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
@@ -8,9 +8,10 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, KindSelect, LayoutEditor, Note,
-    Number, NumberField, ProtocolSelect, SampleSource, Select, StripLayoutConfig, TapSelect,
-    TemplateView, Toggle, channel_name, choices, controllers, form, nodes,
+    Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding, Flow,
+    KindSelect, LayoutEditor, MixView, Note, Number, NumberField, ProtocolSelect, RelatedItem,
+    RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TemplateView,
+    Toggle, Wired, channel_name, choices, controllers, form, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -18,7 +19,7 @@ use crate::state::{self, Change, Listener};
 use crate::travel::Travel;
 use crate::ui::{
     Help, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
-    SizeWatch,
+    RulesFilter, SizeWatch, WindowKind,
 };
 use crate::{Global, gain};
 
@@ -53,6 +54,10 @@ pub(crate) enum Msg {
     Changed,
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
+    SetMixView(MixView),
+    /// Point the mixer at what feeds or is fed by the strip being edited; see
+    /// [`Self::related`].
+    ShowFeeding(Feeding),
     SetMeter(Insertion),
     SetInsertion(Insertion),
     SetTrim(i32),
@@ -97,6 +102,8 @@ pub(crate) struct Config {
     _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
+    view: MixView,
+    _view_handle: Option<ContextHandle<MixView>>,
     templates: TemplateView,
     _templates_handle: Option<ContextHandle<TemplateView>>,
     root: NodeRef,
@@ -123,6 +130,8 @@ impl Component for Config {
         let (open_windows, _open_windows_handle) =
             link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
+        let (view, _view_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetMixView));
+
         let (templates, _templates_handle) =
             link_ctx(ctx.link(), ctx.link().callback(Msg::SetTemplateView));
 
@@ -138,6 +147,8 @@ impl Component for Config {
             _l10n_handle,
             open_windows,
             _open_windows_handle,
+            view,
+            _view_handle,
             templates,
             _templates_handle,
             root: NodeRef::default(),
@@ -172,6 +183,17 @@ impl Component for Config {
             }
             Msg::SetOpenWindows(open_windows) => {
                 self.open_windows = open_windows;
+                false
+            }
+            Msg::SetMixView(view) => {
+                self.view = view;
+                false
+            }
+            Msg::ShowFeeding(feeding) => {
+                self.view.set_config(
+                    FIRST_VIEW,
+                    self.view.config(FIRST_VIEW).with_feeding(feeding),
+                );
                 false
             }
             Msg::Changed => {
@@ -1130,8 +1152,11 @@ impl Component for Config {
             )
         });
 
+        let related = self.related(ctx);
+
         html! {
             <div ref={self.root.clone()} class={form::class(self.narrow)}>
+                <RelatedToolbar label={self.l10n.text("config-related-label")} items={related} />
                 {identity_fields}
                 {controller_fields}
                 {meter_field}
@@ -1302,6 +1327,367 @@ impl Config {
         };
 
         Some((id, controllers::held(&self.global, id)?))
+    }
+
+    /// **The run of squares at the top of the window**, one per window most
+    /// nearly about the thing being edited: the same destinations the strip's
+    /// own context menu offers, standing here where the settings are read.
+    ///
+    /// The squares say what the thing being edited is, not what this window is:
+    /// a bus's window offers a mixer of what it receives and one of where it
+    /// sends, a DCA's offers a mixer of its assignments, and a controller's
+    /// offers its wiring. A square stands only where the thing actually has the
+    /// related thing - an output port is not offered a watch, a bus is not
+    /// offered rules - so no square on the row can press into nothing.
+    fn related(&self, ctx: &Context<Self>) -> Vec<RelatedItem> {
+        let noun = self.identity(ctx).map(|id| id.noun).unwrap_or("port");
+
+        let show_feeding = |key: StripKey, flow: Flow| {
+            ctx.link()
+                .callback(move |_: MouseEvent| Msg::ShowFeeding(Feeding::Routes(key, flow)))
+        };
+
+        let routing = |filter: RoutingFilter, test: &'static str, hint: &'static str| {
+            let open_windows = self.open_windows.clone();
+
+            RelatedItem {
+                test,
+                icon: WindowKind::Routing(filter).icon(),
+                tooltip: self.l10n.msg(hint, &args([("noun", noun)])).into(),
+                onpress: Callback::from(move |_: MouseEvent| {
+                    open_windows.show(WindowKind::Routing(filter));
+                }),
+            }
+        };
+
+        let raw = |target: api::RawTarget| {
+            let open_windows = self.open_windows.clone();
+            let window = WindowKind::Raw(target);
+
+            RelatedItem {
+                test: "config-related-raw",
+                icon: window.icon(),
+                tooltip: self
+                    .l10n
+                    .msg("config-related-raw-hint", &args([("noun", noun)]))
+                    .into(),
+                onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
+            }
+        };
+
+        let watch = |watching: api::MidiWatchTarget| {
+            let global = self.global.clone();
+            let open_windows = self.open_windows.clone();
+            let watched = self
+                .global
+                .configs()
+                .borrow()
+                .get(&api::MidiWatch::key(watching))
+                .and_then(api::MidiWatch::decode)
+                .is_some();
+
+            RelatedItem {
+                test: "config-related-watch",
+                icon: WindowKind::MidiMonitor(None).icon(),
+                tooltip: self.l10n.text("strip-watch-midi").into(),
+                onpress: Callback::from(move |_: MouseEvent| {
+                    let key = api::MidiWatch::key(watching);
+
+                    if watched {
+                        global.remove_config(key, api::MidiWatch::SCOPE);
+                    } else if let Some(payload) = api::MidiWatch.encode() {
+                        global.set_config(key, payload, api::MidiWatch::SCOPE);
+                        open_windows.show(WindowKind::MidiMonitor(None));
+                    }
+                }),
+            }
+        };
+
+        let feeds = |key: StripKey, flow: Flow, test, hint| RelatedItem {
+            test,
+            icon: "adjustments-vertical",
+            tooltip: self.l10n.text(hint).into(),
+            onpress: show_feeding(key, flow),
+        };
+
+        let edit = |target: ConfigTarget, test, icon| {
+            let open_windows = self.open_windows.clone();
+
+            RelatedItem {
+                test,
+                icon,
+                tooltip: self
+                    .l10n
+                    .msg("config-related-edit-hint", &args([("noun", noun)]))
+                    .into(),
+                onpress: Callback::from(move |_: MouseEvent| open_windows.edit(target)),
+            }
+        };
+
+        let rules = |filter: RulesFilter| {
+            let open_windows = self.open_windows.clone();
+            let window = WindowKind::Rules(filter);
+
+            RelatedItem {
+                test: "config-related-rules",
+                icon: window.icon(),
+                tooltip: self
+                    .l10n
+                    .msg("config-related-rules-hint", &args([("noun", noun)]))
+                    .into(),
+                onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
+            }
+        };
+
+        let inspect = |id: GlobalId| {
+            let open_windows = self.open_windows.clone();
+
+            RelatedItem {
+                test: "config-related-inspect",
+                icon: WindowKind::Inspector.icon(),
+                tooltip: self.l10n.text("window-inspector-open").into(),
+                onpress: Callback::from(move |_: MouseEvent| open_windows.inspect(id)),
+            }
+        };
+
+        let monitor = |subject: api::MidiSubject| {
+            let open_windows = self.open_windows.clone();
+            let window = WindowKind::MidiMonitor(Some(subject));
+
+            RelatedItem {
+                test: "config-related-monitor",
+                icon: window.icon(),
+                tooltip: self.l10n.text("strip-watch-midi").into(),
+                onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
+            }
+        };
+
+        match ctx.props().target {
+            ConfigTarget::Port(port_id) => {
+                let ports = self.global.ports().borrow();
+                let Some(port) = ports.get(&port_id) else {
+                    return Vec::new();
+                };
+
+                let direction = port.direction;
+                let capabilities = port.capabilities();
+                let wired = Wired::Port(direction, port_id);
+                let key = StripKey::Port(direction, port_id);
+
+                let mut items = Vec::new();
+
+                // An input is fed by whatever routes into it; an output is
+                // asked where it sends. This is the same one-flow answer the
+                // strip's own mixers group gives.
+                if direction == Direction::Input {
+                    items.push(feeds(
+                        key,
+                        Flow::Receives,
+                        "config-related-feeds",
+                        "config-related-feeds-hint",
+                    ));
+                } else {
+                    items.push(feeds(
+                        key,
+                        Flow::Sends,
+                        "config-related-sends",
+                        "config-related-sends-hint",
+                    ));
+                }
+
+                items.push(routing(
+                    wired.matrix(RoutingAxis::To, capabilities),
+                    "config-routes-in",
+                    "config-routes-in-hint",
+                ));
+                items.push(routing(
+                    wired.matrix(RoutingAxis::From, capabilities),
+                    "config-routes-out",
+                    "config-routes-out-hint",
+                ));
+
+                // Rules are per input port; see [`StripTarget::rules`].
+                if direction == Direction::Input {
+                    items.push(rules(RulesFilter::port(port_id)));
+                }
+
+                if direction == Direction::Input && port.midi_enabled {
+                    items.push(watch(api::MidiWatchTarget::Port { id: port_id }));
+                }
+
+                items.push(raw(api::RawTarget::Port { id: port_id }));
+
+                items
+            }
+            ConfigTarget::Bus(bus_id) => {
+                let buses = self.global.buses().borrow();
+                let Some(bus) = buses.get(&bus_id) else {
+                    return Vec::new();
+                };
+
+                let capabilities = bus.capabilities();
+                let wired = Wired::Bus(bus_id);
+                let key = StripKey::Bus(bus_id);
+
+                let mut items = vec![
+                    feeds(
+                        key,
+                        Flow::Receives,
+                        "config-related-feeds",
+                        "config-related-feeds-hint",
+                    ),
+                    feeds(
+                        key,
+                        Flow::Sends,
+                        "config-related-sends",
+                        "config-related-sends-hint",
+                    ),
+                    routing(
+                        wired.matrix(RoutingAxis::To, capabilities),
+                        "config-routes-in",
+                        "config-routes-in-hint",
+                    ),
+                    routing(
+                        wired.matrix(RoutingAxis::From, capabilities),
+                        "config-routes-out",
+                        "config-routes-out-hint",
+                    ),
+                ];
+
+                // A bus is offered the watch on what reaches it, not on its
+                // MIDI flag; see [`StripTarget::watchable`].
+                if bus.carries.events {
+                    items.push(watch(api::MidiWatchTarget::Bus { id: bus_id }));
+                }
+
+                items.push(raw(api::RawTarget::Bus { id: bus_id }));
+
+                items
+            }
+            ConfigTarget::BusInput(bus_id, port_id) => {
+                let mut items = vec![
+                    edit(
+                        ConfigTarget::Bus(bus_id),
+                        "config-related-bus",
+                        "rectangle-stack",
+                    ),
+                    edit(
+                        ConfigTarget::Port(port_id),
+                        "config-related-source",
+                        "arrow-right-end-on-rectangle",
+                    ),
+                    feeds(
+                        StripKey::Port(Direction::Input, port_id),
+                        Flow::Receives,
+                        "config-related-feeds",
+                        "config-related-feeds-hint",
+                    ),
+                ];
+
+                let watchable = {
+                    let ports = self.global.ports().borrow();
+
+                    ports
+                        .get(&port_id)
+                        .is_some_and(|port| port.direction == Direction::Input && port.midi_enabled)
+                };
+
+                if watchable {
+                    items.push(watch(api::MidiWatchTarget::Port { id: port_id }));
+                }
+
+                items.push(raw(api::RawTarget::Send {
+                    bus: bus_id,
+                    port: port_id,
+                }));
+
+                items
+            }
+            ConfigTarget::Dca(dca_id) => vec![RelatedItem {
+                test: "config-related-feeds",
+                icon: "adjustments-vertical",
+                tooltip: self.l10n.text("strip-connect-show").into(),
+                onpress: ctx
+                    .link()
+                    .callback(move |_: MouseEvent| Msg::ShowFeeding(Feeding::Dca(dca_id))),
+            }],
+            ConfigTarget::Controller(id) => {
+                let mut items = Vec::new();
+
+                for (direction, test, hint) in [
+                    (
+                        Direction::Input,
+                        "config-related-wiring-in",
+                        "config-routes-in-hint",
+                    ),
+                    (
+                        Direction::Output,
+                        "config-related-wiring-out",
+                        "config-routes-out-hint",
+                    ),
+                ] {
+                    if let Some(port) = controllers::side(&self.global, id, direction) {
+                        let axis = match direction {
+                            Direction::Input => RoutingAxis::To,
+                            Direction::Output => RoutingAxis::From,
+                        };
+
+                        items.push(routing(
+                            RoutingFilter::wiring(
+                                axis,
+                                RoutingEnd::port(port),
+                                RoutingKind::Control(direction),
+                                &[RoutingKind::Devices],
+                                Some(RoutingSignal::Midi),
+                            ),
+                            test,
+                            hint,
+                        ));
+                    }
+                }
+
+                let mappings = {
+                    let open_windows = self.open_windows.clone();
+                    let window = WindowKind::Midi(Some(id));
+
+                    RelatedItem {
+                        test: "config-related-mappings",
+                        icon: window.icon(),
+                        tooltip: self.l10n.text("config-related-mappings-hint"),
+                        onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
+                    }
+                };
+
+                items.push(mappings);
+                items.push(monitor(api::MidiSubject::Controller { id }));
+
+                // The stored payload lives on the port the controller is read
+                // through, so the square stands only where there is one.
+                if let Some(port) = controllers::side(&self.global, id, Direction::Input) {
+                    items.push(raw(api::RawTarget::Port { id: port }));
+                }
+
+                items
+            }
+            ConfigTarget::Node(node_id) => {
+                let Some(held) = nodes::held(&self.global, node_id) else {
+                    return Vec::new();
+                };
+
+                // The device is named, not identified: the graph publishes it
+                // under its `node.name`, which is what [`nodes::held`] keeps.
+                let graphs = self.global.graph_nodes().borrow();
+                let Some(node) = graphs
+                    .values()
+                    .find(|node| node.name() == Some(held.node.as_str()))
+                else {
+                    return Vec::new();
+                };
+                let id = node.id;
+
+                vec![rules(RulesFilter::Device(id)), inspect(id)]
+            }
+        }
     }
 
     /// One named field, put back to its default by a double-click anywhere in

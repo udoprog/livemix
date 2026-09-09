@@ -54,8 +54,8 @@ use crate::components::{
     RelatedItem, RelatedToolbar, Routing, Rules, SampleSource, Strip, StripTarget,
 };
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
 use crate::error::ErrorSink;
+use crate::l10n::L10n;
 use crate::state::{Entry, Fader, Global, GlobalSamples, Plugin, Port};
 
 /// What a page may ask for, by the name it writes in the fence.

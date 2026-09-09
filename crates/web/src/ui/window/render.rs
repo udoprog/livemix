@@ -6,9 +6,9 @@ use super::{
     Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, Controllers,
     DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector, Keyboard,
     KeyboardEvent, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor,
-    Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, ResizeEdges, Routing, RoutingAxis,
+    Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, ResizeEdges, Routing,
     RoutingFilter, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings, StripKey,
-    Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, Wired, args, classes,
+    Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, args, classes,
     controllers, html, nodes,
 };
 
@@ -613,36 +613,22 @@ impl WindowManager {
         Some(AttrValue::from(session.name.clone()))
     }
 
-    /// What the edit window's own buttons act on: the end whose wiring it can
-    /// follow, what that end carries, and the noun to call it when asking
-    /// whether to delete it.
-    fn config_actions(&self, target: ConfigTarget) -> Option<(Wired, api::Carries, AttrValue)> {
-        match target {
-            ConfigTarget::Port(port_id) => {
-                let ports = self.global.ports().borrow();
-                let port = ports.get(&port_id)?;
-
-                Some((
-                    Wired::Port(port.direction, port_id),
-                    port.capabilities(),
-                    self.l10n.text("config-noun-port"),
-                ))
-            }
-            ConfigTarget::Bus(bus_id) => {
-                let buses = self.global.buses().borrow();
-                let bus = buses.get(&bus_id)?;
-
-                Some((
-                    Wired::Bus(bus_id),
-                    bus.capabilities(),
-                    self.l10n.text("config-noun-bus"),
-                ))
-            }
+    /// The noun the edit window's own buttons call its target by, when asking
+    /// whether to delete it. The routes squares a title bar used to answer for
+    /// now stand inside the window itself, on [`Config`]'s related toolbar, for
+    /// every target and not just the two that carry wiring; the title bar keeps
+    /// only the remove.
+    fn config_noun(&self, target: ConfigTarget) -> Option<AttrValue> {
+        let noun = match target {
+            ConfigTarget::Port(_) => "config-noun-port",
+            ConfigTarget::Bus(_) => "config-noun-bus",
             ConfigTarget::BusInput(..)
             | ConfigTarget::Dca(..)
             | ConfigTarget::Controller(..)
-            | ConfigTarget::Node(..) => None,
-        }
+            | ConfigTarget::Node(..) => return None,
+        };
+
+        Some(self.l10n.text(noun))
     }
 
     /// The button that opens the inspector, offered by both windows that draw
@@ -755,7 +741,7 @@ impl WindowManager {
 
         if id == WindowKind::Config
             && let Some(target) = self.config_aim()
-            && let Some((wired, signal, noun)) = self.config_actions(target)
+            && let Some(noun) = self.config_noun(target)
         {
             let confirm = self.confirm_remove.then(|| {
                 html! {
@@ -774,37 +760,8 @@ impl WindowManager {
                 }
             });
 
-            let wiring = |axis: RoutingAxis, test, hint, icon| {
-                let routes = wired.matrix(axis, signal);
-
-                html! {
-                    <span
-                        class="window-btn"
-                        title={self.l10n.msg(hint, &args([("noun", noun.as_str())]))}
-                        data-test={test}
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::Press(WindowKind::Routing(routes), Press::Show)
-                        })}
-                    >
-                        <icon name={icon} />
-                    </span>
-                }
-            };
-
             return html! {
                 <>
-                    {wiring(
-                        RoutingAxis::To,
-                        "config-routes-in",
-                        "config-routes-in-hint",
-                        "arrow-right-end-on-rectangle",
-                    )}
-                    {wiring(
-                        RoutingAxis::From,
-                        "config-routes-out",
-                        "config-routes-out-hint",
-                        "arrow-right-start-on-rectangle",
-                    )}
                     <InlineToggle
                         node_ref={self.remove_anchor.clone()}
                         class={classes!("window-btn", self.confirm_remove.then_some("active"))}

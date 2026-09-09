@@ -2242,8 +2242,8 @@ pub async fn a_wiring_press_asks_the_machine_for_what_this_end_carries(
     Ok(())
 }
 
-/// The same two presses in the edit window's titlebar, which is the other place
-/// a port or a bus is asked where it is wired.
+/// The same two presses in the edit window itself, on its related toolbar,
+/// which is the other place a port or a bus is asked where it is wired.
 const CONFIG_ROUTES_IN: &str = "[data-test='config-routes-in']";
 const CONFIG_ROUTES_OUT: &str = "[data-test='config-routes-out']";
 

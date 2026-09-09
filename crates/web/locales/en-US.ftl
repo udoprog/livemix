@@ -1179,6 +1179,8 @@ config-related-feeds-hint = Open a mixer of the strips that feed this one
 config-related-sends-hint = Open a mixer of the strips this one sends to
 config-related-rules-hint = Open the connection rules about this { $noun }
 config-related-raw-hint = Inspect this { $noun }'s stored settings
+config-related-edit-hint = Open this { $noun }'s own settings
+config-related-mappings-hint = Open the mappings of this controller
 config-name = Name
 config-audio-support = Audio Support
 config-midi-support = Midi Support
@@ -1246,10 +1248,6 @@ config-dcas = DCAs
 config-dcas-hint = DCAs controlling this strip's level, mute and solo. Use + to assign one or x to remove an assignment.
 config-dca-connect = Assignments
 config-dca-connect-hint = Strips controlled by this DCA. Click to unassign; add assignments in each strip's settings.
-# The pair the strip's own menu carries, asked of whatever the edit window is
-# aimed at: one question per axis of the matrix.
-config-routes-in-hint = See what feeds this { $noun }
-config-routes-out-hint = See what this { $noun } feeds
 config-remove = Remove
 config-remove-prompt = Remove?
 config-remove-hint = Remove this { $noun }

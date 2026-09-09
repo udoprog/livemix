@@ -20,7 +20,7 @@ use crate::components::{
     Flow, InlineToggle, Inspector, Keyboard, Logs, MeterConfig, MidiMappingConfig, MidiMappings,
     MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins, Raw, Release, Routing, Rta,
     RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
-    SurfaceSettings, SurfaceView, Tracks, Wired, nodes,
+    SurfaceSettings, SurfaceView, Tracks, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
