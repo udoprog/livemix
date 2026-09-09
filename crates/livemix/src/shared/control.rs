@@ -770,7 +770,9 @@ mod tests {
         use api::{Grip, MidiMode, Takeover};
 
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -834,7 +836,9 @@ mod tests {
     #[test]
     fn an_address_moves_the_fader_it_names() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -895,7 +899,9 @@ mod tests {
     #[test]
     fn a_mute_does_not_put_the_fader_back() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -946,7 +952,9 @@ mod tests {
     #[test]
     fn a_control_a_strip_does_not_carry_does_nothing() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.add_bus(api::Kind::Stereo, false);
@@ -999,7 +1007,9 @@ mod tests {
         }
 
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -1051,7 +1061,9 @@ mod tests {
     #[test]
     fn a_polarity_reports_where_the_channel_actually_is() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -1083,7 +1095,9 @@ mod tests {
     #[test]
     fn a_switch_the_target_does_not_carry_reports_nothing() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -1118,7 +1132,9 @@ mod tests {
     #[test]
     fn the_transport_answers_to_an_address() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         let at = |control| ControlAddress::Global { control };
@@ -1153,7 +1169,9 @@ mod tests {
     #[test]
     fn the_arm_can_be_switched_both_ways() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         let record = ControlAddress::Global {
@@ -1176,7 +1194,9 @@ mod tests {
     #[test]
     fn a_lane_moves_one_control_without_disturbing_the_others() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -1220,7 +1240,9 @@ mod tests {
     #[test]
     fn an_effect_is_engaged_and_bypassed_by_address() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -1251,7 +1273,9 @@ mod tests {
     #[test]
     fn a_crossing_is_made_and_broken_by_address() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Stereo, false);
@@ -1279,7 +1303,9 @@ mod tests {
     #[test]
     fn mapped_midi_routes_survive_audio_layout_changes() {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
         let input = state.add_port(api::Direction::Input, api::Kind::None, true);
         let output = state.add_port(api::Direction::Output, api::Kind::None, true);
@@ -1334,7 +1360,11 @@ mod tests {
     #[test]
     fn a_grouped_instrument_address_reaches_the_midi_suffix_only() {
         for kind in [api::Kind::None, api::Kind::Mono, api::Kind::Stereo] {
-            let shared = Shared::from_config(&Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+            let shared = Shared::from_config(
+                &Config::new(),
+                std::sync::Arc::new(crate::storage::Memory::new()),
+            )
+            .unwrap();
             let state = shared.shared();
             state.set_virtual_instrument(true);
             let port = state.add_port(api::Direction::Input, kind, true);

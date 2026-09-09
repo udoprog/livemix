@@ -2935,7 +2935,11 @@ mod tests {
     /// A drag is a row.
     #[test]
     fn a_burst_of_writes_to_one_key_is_one_row() {
-        let shared = Shared::from_config(&Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = Shared::from_config(
+            &Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let client = shared.notify_client();
         let key = ConfigField::Meters.key();
 
@@ -2961,7 +2965,11 @@ mod tests {
         let key = ConfigField::Layout.key();
 
         let removal_last = {
-            let shared = Shared::from_config(&Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+            let shared = Shared::from_config(
+                &Config::new(),
+                std::sync::Arc::new(crate::storage::Memory::new()),
+            )
+            .unwrap();
             let client = shared.notify_client();
             let state = client.shared();
 
@@ -2977,7 +2985,11 @@ mod tests {
         ));
 
         let write_last = {
-            let shared = Shared::from_config(&Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+            let shared = Shared::from_config(
+                &Config::new(),
+                std::sync::Arc::new(crate::storage::Memory::new()),
+            )
+            .unwrap();
             let client = shared.notify_client();
             let state = client.shared();
 
@@ -3001,7 +3013,9 @@ mod tests {
     fn an_assignment_toggled_twice_is_stated_once() {
         let config = Config::new();
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let client = shared.notify_client();
 
         client.shared().add_dca();
@@ -3026,7 +3040,11 @@ mod tests {
 
     #[test]
     fn a_new_dca_uses_a_seeded_default_colour() {
-        let shared = Shared::from_config(&Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = Shared::from_config(
+            &Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let client = shared.notify_client();
         let shared = client.shared();
 
@@ -3044,7 +3062,8 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
 
         client.shared().add_dca();
@@ -3071,7 +3090,11 @@ mod tests {
     /// it.
     #[test]
     fn something_that_went_away_is_not_written_back() {
-        let shared = Shared::from_config(&Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = Shared::from_config(
+            &Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let client = shared.notify_client();
 
         client
@@ -3122,7 +3145,9 @@ mod tests {
             }],
         );
 
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let client = shared.notify_client();
 
         client.shared().set_bus_balance(bus_id, 0.25);
@@ -3177,7 +3202,9 @@ mod tests {
             }],
         );
 
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let client = shared.notify_client();
 
         for n in 1..=20 {
@@ -3202,7 +3229,8 @@ mod tests {
     async fn a_flush_with_nothing_pending_writes_nothing() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
 
         assert!(!db.drain(&client), "a quiet client owes nothing");
@@ -3221,7 +3249,8 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
 
         client
@@ -3256,7 +3285,8 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
         let state = client.shared();
 
@@ -3315,7 +3345,8 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
         let state = client.shared();
 
@@ -3373,7 +3404,8 @@ mod tests {
             }
             let config = db.load().await?;
             assert_eq!(config.config.contains_key(&api::SoloConfig::KEY), retained);
-            let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+            let shared =
+                Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
             assert_eq!(
                 shared.shared().solo_config(),
                 if retained {
@@ -3389,7 +3421,10 @@ mod tests {
     #[tokio::test]
     async fn retiring_a_channel_removes_only_its_stored_midi_watch() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
-        let shared = Shared::from_config(&db.load().await?, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
         let client = shared.notify_client();
         let state = client.shared();
         let port = state.add_port(Direction::Input, Kind::None, true);
@@ -3437,7 +3472,9 @@ mod tests {
         assert!(!loaded.config.contains_key(&bus_watch));
         assert!(loaded.config.contains_key(&kept_watch));
         assert_eq!(
-            Shared::from_config(&loaded, std::sync::Arc::new(crate::storage::Memory::new()))?.shared().watched(),
+            Shared::from_config(&loaded, std::sync::Arc::new(crate::storage::Memory::new()))?
+                .shared()
+                .watched(),
             [api::MidiWatchTarget::Port { id: kept }]
         );
         Ok(())
@@ -3465,7 +3502,10 @@ mod tests {
                 )?;
             }
 
-            let shared = Shared::from_config(&db.load().await?, std::sync::Arc::new(crate::storage::Memory::new()))?;
+            let shared = Shared::from_config(
+                &db.load().await?,
+                std::sync::Arc::new(crate::storage::Memory::new()),
+            )?;
             let client = shared.notify_client();
             let observer = shared.notify_client();
             let state = client.shared();
@@ -3492,7 +3532,10 @@ mod tests {
     #[tokio::test]
     async fn carries_updates_reach_observers_without_owing_database_writes() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
-        let shared = Shared::from_config(&db.load().await?, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
         let client = shared.notify_client();
         let state = client.shared();
         let port = state.add_port(Direction::Input, Kind::Stereo, true);
@@ -3571,7 +3614,8 @@ mod tests {
     async fn a_port_keeps_what_it_carries_across_a_restart() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
         let state = client.shared();
 
@@ -3626,7 +3670,8 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
         let state = client.shared();
 
@@ -3647,7 +3692,10 @@ mod tests {
         db.flush(&client).await?;
 
         let reloaded = db.load().await?;
-        let restarted = Shared::from_config(&reloaded, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let restarted = Shared::from_config(
+            &reloaded,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
         let state = restarted.shared();
 
         let blob = db
@@ -3685,7 +3733,8 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
         let state = client.shared();
 
@@ -3791,7 +3840,8 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
         let state = client.shared();
 
@@ -3850,7 +3900,8 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
         let state = client.shared();
 
@@ -3924,7 +3975,8 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
         let state = client.shared();
 
@@ -3969,7 +4021,8 @@ mod tests {
             let db = Db::open(memory_db())?.without_default_desk();
             let config = db.load().await?;
             let bus_id = *config.buses.keys().next().unwrap();
-            let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+            let shared =
+                Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
             let client = shared.notify_client();
             let state = client.shared();
             let track_id = state
@@ -4035,7 +4088,8 @@ mod tests {
             let config = db.load().await?;
             assert_eq!(read(&config), split, "split reload, separate={separate}");
 
-            let restarted = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+            let restarted =
+                Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
             let client = restarted.notify_client();
             let state = client.shared();
             let history = db.load_cache(ConfigField::History).await?.unwrap();
@@ -4087,7 +4141,8 @@ mod tests {
                     assert!(config.recordings.contains_key(&part.recording_id));
                 }
             }
-            let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+            let shared =
+                Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
             let history = db.load_cache(ConfigField::History).await?.unwrap();
             shared
                 .shared()
@@ -4100,7 +4155,10 @@ mod tests {
                 for reverse in [false, true] {
                     let db = Db::open(memory_db())?.without_default_desk();
                     let config = db.load().await?;
-                    let mut shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+                    let mut shared = Shared::from_config(
+                        &config,
+                        std::sync::Arc::new(crate::storage::Memory::new()),
+                    )?;
                     let client = shared.notify_client();
                     let state = client.shared();
                     let track_id = state.add_track(None, Insertion::PostFader).unwrap();
@@ -4201,7 +4259,8 @@ mod tests {
         let db = Db::open(&path)?.without_default_desk();
         let config = db.load().await?;
         let bus_id = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let client = shared.notify_client();
         let state = client.shared();
         let track_id = state

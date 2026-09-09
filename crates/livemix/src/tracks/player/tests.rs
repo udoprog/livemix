@@ -256,7 +256,11 @@ fn take_player_load_errors_and_nonfinite_samples_do_not_reach_the_mix() {
 #[tokio::test]
 async fn take_player_load_and_control_preserve_bus_identity_and_reject_stale_loads() {
     let config = crate::config::Config::new();
-    let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+    let shared = crate::shared::Shared::from_config(
+        &config,
+        std::sync::Arc::new(crate::storage::Memory::new()),
+    )
+    .unwrap();
     let state = shared.shared();
     state.add_bus(Kind::Stereo, false);
     let id = *state.buses().lock().keys().next().unwrap();

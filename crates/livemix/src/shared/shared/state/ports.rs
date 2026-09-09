@@ -893,7 +893,11 @@ mod tests {
 
     #[test]
     fn midi_support_does_not_change_the_audio_layout() {
-        let shared = Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let client = shared.notify_client();
         let state = client.shared();
         let id = state.add_port(Direction::Input, Kind::Stereo, false);
@@ -927,7 +931,11 @@ mod tests {
 
     #[test]
     fn a_midi_rule_follows_width_changes_even_while_midi_is_disabled() {
-        let shared = Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let id = state.add_port(Direction::Input, Kind::Stereo, true);
         state.add_graph_link(id, 1, api::Rule::equals("node.name", "audio"));
@@ -959,7 +967,11 @@ mod tests {
 
     #[test]
     fn a_midi_endpoint_is_offered_only_when_enabled() {
-        let shared = Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let id = state.add_port(Direction::Input, Kind::Stereo, false);
         state.add_graph_link(id, 2, api::Rule::always());
@@ -975,7 +987,9 @@ mod tests {
     fn a_channel_without_audio_can_send_notes_to_a_bus() {
         let config = crate::config::Config::new();
         let bus = *config.buses.keys().next().unwrap();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
         let id = state.add_port(Direction::Input, Kind::None, true);
         state.set_bus_input_channels(bus, id, ChannelMap::AUTO);
@@ -986,7 +1000,11 @@ mod tests {
 
     #[test]
     fn direct_routes_accept_either_half_of_a_mixed_channel() {
-        let shared = Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let source = state.add_port(Direction::Input, Kind::Stereo, true);
         let audio = state.add_port(Direction::Output, Kind::Stereo, false);

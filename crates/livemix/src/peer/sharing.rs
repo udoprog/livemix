@@ -362,7 +362,11 @@ mod tests {
     /// One machine, and a link to it that has been greeted.
     fn linked() -> (crate::shared::Shared, MachineId) {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         (shared, MachineId::new(0x1f))
     }
 
@@ -432,7 +436,11 @@ mod tests {
     fn a_control_moves_from_a_controller_on_another_machine() {
         let config = crate::config::Config::new();
 
-        let there = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let there = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let there = there.shared();
         let theirs = MachineId::new(0x1f);
 
@@ -440,7 +448,11 @@ mod tests {
         name(&there, device, "Keys");
         share(&there, device);
 
-        let here = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let here = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let here = here.shared();
 
         let mut mine = Sharing::new(Some(theirs));

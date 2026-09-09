@@ -1071,7 +1071,11 @@ mod tests {
 
     #[test]
     fn internal_audio_stays_pinned_despite_stored_backend_changes() {
-        let shared = crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let client = shared.notify_client();
         for backend in api::AudioBackendKind::ALL {
             let config = api::GraphConfig {

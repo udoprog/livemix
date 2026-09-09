@@ -92,7 +92,10 @@ fn the_mixer_requests_a_driver_even_without_native_links() {
 #[test]
 #[ignore = "needs a running PipeWire daemon; no audio hardware or ALSA sequencer required"]
 fn a_virtual_instrument_moves_the_input_meter_without_native_links() -> Result<()> {
-    let shared = crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new()))?;
+    let shared = crate::shared::Shared::from_config(
+        &crate::config::Config::new(),
+        std::sync::Arc::new(crate::storage::Memory::new()),
+    )?;
     let state = shared.shared();
     let port = state.add_port(api::Direction::Input, api::Kind::None, true);
     let meter = state.ports().lock()[&port].meter.clone();
@@ -172,7 +175,10 @@ fn wait_until(mut ready: impl FnMut() -> bool) -> bool {
 #[ignore = "needs PipeWire, an ALSA sequencer and Midi Through; see this module's docs"]
 fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
     let config = crate::config::Config::new();
-    let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+    let shared = crate::shared::Shared::from_config(
+        &config,
+        std::sync::Arc::new(crate::storage::Memory::new()),
+    )?;
     let state = shared.shared();
 
     let device = state.add_port(api::Direction::Input, api::Kind::None, true);

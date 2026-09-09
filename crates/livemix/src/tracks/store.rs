@@ -1765,7 +1765,8 @@ mod tests {
     impl Rig {
         fn new() -> anyhow::Result<Self> {
             let config = Config::new();
-            let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+            let shared =
+                Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
             let state = shared.shared();
 
             state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
@@ -1987,7 +1988,8 @@ mod tests {
     #[tokio::test]
     async fn a_take_is_written_and_not_merely_created() -> anyhow::Result<()> {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let state = shared.shared();
 
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
@@ -2066,7 +2068,8 @@ mod tests {
     #[tokio::test]
     async fn a_take_ends_when_the_tape_stops() -> anyhow::Result<()> {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let state = shared.shared();
 
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
@@ -2116,7 +2119,8 @@ mod tests {
     #[tokio::test]
     async fn a_take_that_is_drained_leaves_the_ring_empty() -> anyhow::Result<()> {
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         let state = shared.shared();
 
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));

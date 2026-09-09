@@ -3256,7 +3256,11 @@ mod tests {
         for lanes in [1, 32, 128, 512] {
             for snippets in [0, 8, 64] {
                 let config = crate::config::Config::new();
-                let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+                let shared = Shared::from_config(
+                    &config,
+                    std::sync::Arc::new(crate::storage::Memory::new()),
+                )
+                .unwrap();
                 let state = shared.shared();
                 {
                     let mut tracks = state.inner.tracks.lock();
@@ -3546,7 +3550,11 @@ mod tests {
 
     #[tokio::test]
     async fn capture_rejects_mute_and_lane_removal_until_every_writer_finishes() {
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let track = state.add_track(None, api::Insertion::PostFader).unwrap();
         let baseline = state.inner.undo.lock().steps.len();
@@ -3624,7 +3632,11 @@ mod tests {
 
     #[tokio::test]
     async fn gesture_move_undo_and_redo_restore_the_whole_selection() {
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let before = gesture_takes(&state);
         let moves = before
@@ -3665,7 +3677,11 @@ mod tests {
 
     #[tokio::test]
     async fn gesture_delete_undo_and_redo_restore_the_whole_selection() {
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let before = gesture_takes(&state);
         let ids = before.iter().map(|(_, s)| s.id).collect::<Vec<_>>();
@@ -3689,7 +3705,11 @@ mod tests {
 
     #[tokio::test]
     async fn gesture_paste_undo_and_redo_restore_the_whole_selection() {
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let before = gesture_takes(&state);
         let copies = before
@@ -3734,7 +3754,11 @@ mod tests {
 
     #[tokio::test]
     async fn gesture_restack_undo_and_redo_restore_every_order() {
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let takes = gesture_takes(&state);
         for (_, snippet) in &takes[1..] {
@@ -3772,7 +3796,8 @@ mod tests {
     #[tokio::test]
     async fn gesture_quantize_undo_and_redo_restore_every_part() {
         let storage = Arc::new(Memory::new());
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+        let shared =
+            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
         let state = shared.shared();
         let mut paths = Vec::new();
         let mut edits = Vec::new();
@@ -3839,7 +3864,11 @@ mod tests {
 
     #[tokio::test]
     async fn gesture_empty_or_refused_batches_preserve_redo() {
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let before = gesture_takes(&state);
         state.move_snippets(
@@ -3874,7 +3903,11 @@ mod tests {
 
     #[tokio::test]
     async fn gesture_drag_restacks_and_moves_in_one_step() {
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let takes = gesture_takes(&state);
         for (_, snippet) in &takes[1..] {
@@ -3919,7 +3952,11 @@ mod tests {
     #[tokio::test]
     async fn completed_recordings_undo_individually_and_redo_at_their_final_length() {
         for signal in [api::Signal::Audio, api::Signal::Midi] {
-            let shared = crate::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+            let shared = crate::Shared::from_config(
+                &crate::config::Config::new(),
+                std::sync::Arc::new(crate::storage::Memory::new()),
+            )
+            .unwrap();
             let state = shared.shared();
             let track = state.add_track(None, api::Insertion::PostFader).unwrap();
             let baseline = state.inner.undo.lock().steps.len();
@@ -4011,7 +4048,8 @@ mod tests {
     async fn a_take_of_notes_resizes_past_its_material_and_a_take_of_audio_does_not() {
         for signal in [api::Signal::Audio, api::Signal::Midi] {
             let storage = Arc::new(Memory::new());
-            let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+            let shared =
+                crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
             let state = shared.shared();
             state.set_tracks_directory(PathBuf::from(DIRECTORY));
 
@@ -4142,7 +4180,8 @@ mod tests {
     async fn forgotten_midi_is_protected_by_live_and_remaining_history_references() {
         for live in [false, true] {
             let storage = Arc::new(Memory::new());
-            let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+            let shared =
+                crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
             let state = shared.shared();
             state.set_tracks_directory(PathBuf::from(DIRECTORY));
             let (track, snippet, path) = retirement_take(&state, api::Signal::Midi);
@@ -4176,7 +4215,8 @@ mod tests {
     #[tokio::test]
     async fn forgetting_two_snippets_over_one_midi_file_moves_it_once() {
         let storage = Arc::new(Memory::new());
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+        let shared =
+            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
         let state = shared.shared();
         state.set_tracks_directory(PathBuf::from(DIRECTORY));
         let (track, snippet, path) = retirement_take(&state, api::Signal::Midi);
@@ -4262,7 +4302,8 @@ mod tests {
     async fn placed_parts_keep_their_files_on_both_sides_of_history_until_eviction() {
         for signal in [api::Signal::Audio, api::Signal::Midi] {
             let storage = Arc::new(Memory::new());
-            let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+            let shared =
+                crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
             let state = shared.shared();
             state.set_tracks_directory(PathBuf::from(DIRECTORY));
             let (track, first, first_path) = retirement_take(&state, signal);
@@ -4328,7 +4369,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_evicted_note_claim_keeps_its_file_and_publishes_a_working_inverse() {
         let storage = Arc::new(Failing::default());
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+        let shared =
+            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
         let state = shared.shared();
         let (snippet, path) = take_on_storage(&state, &[], storage.clone());
         let recording = state
@@ -4390,7 +4432,8 @@ mod tests {
     #[tokio::test]
     async fn note_undo_inverts_the_file_change_not_its_requested_lists() {
         let storage = Arc::new(Failing::default());
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+        let shared =
+            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
         let state = shared.shared();
         let (snippet, path) = take_on_storage(
             &state,
@@ -4430,7 +4473,8 @@ mod tests {
     #[tokio::test]
     async fn a_failed_note_file_write_preserves_undo_and_redo_for_retry() {
         let storage = Arc::new(Failing::default());
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+        let shared =
+            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
         let state = shared.shared();
         let (snippet, path) = take_on_storage(&state, &[], storage.clone());
         let added = note(0, 120, 60, 100);
@@ -4530,7 +4574,8 @@ mod tests {
     async fn partial_note_batches_retry_only_failures_in_both_directions() {
         for redo in [false, true] {
             let storage = Arc::new(Failing::default());
-            let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+            let shared =
+                crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
             let state = shared.shared();
             let takes = note_batch(&state, &storage, 5).await;
             if redo {
@@ -4598,7 +4643,8 @@ mod tests {
     #[tokio::test]
     async fn partial_undo_redo_and_undo_keep_the_unapplied_remainder() {
         let storage = Arc::new(Failing::default());
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+        let shared =
+            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
         let state = shared.shared();
         let takes = note_batch(&state, &storage, 2).await;
         storage.fail_write(&takes[0].1);
@@ -4631,7 +4677,8 @@ mod tests {
             (true, api::Signal::Midi),
         ] {
             let storage = Arc::new(Failing::default());
-            let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+            let shared =
+                crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
             let state = shared.shared();
             state.set_tracks_directory(PathBuf::from(DIRECTORY));
             let mut removed = Vec::new();
@@ -4713,7 +4760,9 @@ mod tests {
         for redo in [false, true] {
             for replace in [false, true] {
                 let storage = Arc::new(Failing::default());
-                let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+                let shared =
+                    crate::Shared::from_config(&crate::config::Config::new(), storage.clone())
+                        .unwrap();
                 let state = shared.shared();
                 let takes = note_batch(&state, &storage, 2).await;
                 if redo {
@@ -4782,7 +4831,9 @@ mod tests {
                 WriteFault::Cleanup,
             ] {
                 let storage = Arc::new(Failing::default());
-                let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+                let shared =
+                    crate::Shared::from_config(&crate::config::Config::new(), storage.clone())
+                        .unwrap();
                 let state = shared.shared();
                 let takes = note_batch(&state, &storage, 1).await;
                 if redo {
@@ -4850,7 +4901,9 @@ mod tests {
         // Produce the sibling's failed undo in this test too, so rejecting its
         // warning does not depend on the test runner scheduling it beside us.
         let sibling_storage = Arc::new(Failing::default());
-        let sibling = crate::Shared::from_config(&crate::config::Config::new(), sibling_storage.clone()).unwrap();
+        let sibling =
+            crate::Shared::from_config(&crate::config::Config::new(), sibling_storage.clone())
+                .unwrap();
         let sibling_state = sibling.shared();
         let sibling_takes = note_batch(&sibling_state, &sibling_storage, 1).await;
         sibling_storage.fail_write(&sibling_takes[0].1);
@@ -4864,7 +4917,8 @@ mod tests {
         }));
 
         let storage = Arc::new(Failing::default());
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+        let shared =
+            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
         let state = shared.shared();
         let takes = note_batch(&state, &storage, 2).await;
         let partial_step = pending_step(&state);
@@ -4903,7 +4957,8 @@ mod tests {
     #[tokio::test]
     async fn a_note_batch_inverts_dependent_changes_in_reverse_completion_order() {
         let storage = Arc::new(Failing::default());
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+        let shared =
+            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
         let state = shared.shared();
         let (snippet, path) = take_on_storage(&state, &[], storage.clone());
         let first = note(0, 120, 60, 100);
@@ -4931,7 +4986,8 @@ mod tests {
     async fn a_failed_note_step_defers_its_recording_dependencies_but_not_other_files() {
         for redo in [false, true] {
             let storage = Arc::new(Failing::default());
-            let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+            let shared =
+                crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
             let state = shared.shared();
             let (snippet, path) = take_on_storage(
                 &state,
@@ -5014,7 +5070,8 @@ mod tests {
     #[tokio::test]
     async fn a_published_note_edit_remembers_before_another_note_transaction_runs() {
         let storage = Arc::new(Failing::default());
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+        let shared =
+            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
         let state = shared.shared();
         let (snippet, path) = take_on_storage(&state, &[], storage.clone());
         state.restore_history(History::default());
@@ -5075,7 +5132,11 @@ mod tests {
 
     #[tokio::test]
     async fn empty_history_presses_do_not_publish_or_create_steps() {
-        let shared = crate::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let before = state.history_blob().unwrap();
         let revision = state.inner.note_revision.load(Ordering::Relaxed);
@@ -5090,7 +5151,9 @@ mod tests {
         for redo in [false, true] {
             for fail in [false, true] {
                 let storage = Arc::new(Failing::default());
-                let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+                let shared =
+                    crate::Shared::from_config(&crate::config::Config::new(), storage.clone())
+                        .unwrap();
                 let state = shared.shared();
                 let (snippet, path) = take_on_storage(&state, &[], storage.clone());
                 let added = note(0, 120, 60, 100);
@@ -5150,7 +5213,9 @@ mod tests {
         for clear in [false, true] {
             for fail in [false, true] {
                 let storage = Arc::new(Failing::default());
-                let shared = crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
+                let shared =
+                    crate::Shared::from_config(&crate::config::Config::new(), storage.clone())
+                        .unwrap();
                 let state = shared.shared();
                 let (snippet, path) = take_on_storage(&state, &[], storage.clone());
                 let added = note(0, 120, 60, 100);
@@ -5254,8 +5319,11 @@ mod tests {
         let storage = slow_storage();
         let shared = crate::Shared::from_config(&config, storage.clone()).expect("a desk");
         let state = shared.shared();
-        let (head, path) =
-            take_on_storage(&state, &[(120, &[0x90, 60, 100]), (360, &[0x80, 60, 0])], storage.clone());
+        let (head, path) = take_on_storage(
+            &state,
+            &[(120, &[0x90, 60, 100]), (360, &[0x80, 60, 0])],
+            storage.clone(),
+        );
         let tail = state
             .cut_snippet(head, 240)
             .expect("a razor cut inside the note");
@@ -5399,7 +5467,11 @@ mod tests {
 
         for _ in 0..5_000 {
             let config = crate::config::Config::new();
-            let shared = crate::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).expect("a desk");
+            let shared = crate::Shared::from_config(
+                &config,
+                std::sync::Arc::new(crate::storage::Memory::new()),
+            )
+            .expect("a desk");
             let state = shared.shared();
 
             let track_id = state
@@ -5448,7 +5520,9 @@ mod tests {
     #[tokio::test]
     async fn a_batch_whose_sub_steps_fail_is_not_a_step_taken() {
         let config = crate::config::Config::new();
-        let shared = crate::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).expect("a desk");
+        let shared =
+            crate::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .expect("a desk");
         let state = shared.shared();
 
         let track_id = state
@@ -5508,7 +5582,9 @@ mod tests {
     #[tokio::test]
     async fn a_batch_with_a_failed_sub_step_inverts_exactly_what_it_applied() {
         let config = crate::config::Config::new();
-        let shared = crate::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).expect("a desk");
+        let shared =
+            crate::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .expect("a desk");
         let state = shared.shared();
 
         let track_id = state

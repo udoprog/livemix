@@ -418,7 +418,8 @@ pub(super) mod binding_tests {
             });
         }
 
-        Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).expect("a desk")
+        Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+            .expect("a desk")
     }
 
     /// A capture endpoint as `publish` would put it in the patchbay: a source,
@@ -697,7 +698,9 @@ mod initialize_tests {
             enabled: true,
         });
 
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).expect("a desk");
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .expect("a desk");
 
         let cold = shared.notify_client();
         let mut control = Control::default();
@@ -766,7 +769,9 @@ mod dca_tests {
             },
         );
 
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).expect("a desk");
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .expect("a desk");
         let client = shared.notify_client();
         client.initialize();
 

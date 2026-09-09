@@ -1347,7 +1347,11 @@ mod tests {
     #[test]
     fn what_a_peer_offers_is_something_the_patchbay_can_see() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let engine = Engine::default();

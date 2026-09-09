@@ -268,8 +268,11 @@ mod tests {
 
     impl InstrumentRig {
         fn new() -> Self {
-            let shared =
-                crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).expect("desk");
+            let shared = crate::shared::Shared::from_config(
+                &crate::config::Config::new(),
+                std::sync::Arc::new(crate::storage::Memory::new()),
+            )
+            .expect("desk");
             let client = shared.notify_client();
             shared.shared().set_virtual_instrument(true);
             let rig = crate::mixer::testing::Rig::builder()
@@ -556,8 +559,11 @@ mod tests {
         use api::Kind;
         use std::sync::Arc;
 
-        let shared =
-            crate::shared::Shared::from_config(&crate::config::Config::new(), std::sync::Arc::new(crate::storage::Memory::new())).expect("desk");
+        let shared = crate::shared::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .expect("desk");
         let client = shared.notify_client();
         let state = shared.shared();
         state.set_virtual_instrument(true);

@@ -765,7 +765,9 @@ mod tests {
         let mut config = crate::config::Config::new();
         config.config.insert(super::KEY, api::Value::from(true));
 
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         assert!(state.virtual_instrument_enabled());
@@ -824,7 +826,9 @@ mod tests {
     fn a_stored_port_is_kept_and_the_device_is_named_on_it() {
         let (config, id) = desk_that_stored_a_port();
 
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.migrate_virtual_instrument();
@@ -859,7 +863,9 @@ mod tests {
     fn the_flag_the_migration_read_is_cleared() {
         let (config, id) = desk_that_stored_a_port();
 
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let client = shared.notify_client();
         let state = shared.shared();
 
@@ -893,7 +899,9 @@ mod tests {
     fn the_migration_does_not_run_twice() {
         let (config, id) = desk_that_stored_a_port();
 
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
         let state = shared.shared();
 
         state.migrate_virtual_instrument();

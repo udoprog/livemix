@@ -816,7 +816,11 @@ mod tests {
     #[test]
     fn a_message_arriving_while_armed_becomes_a_mapping() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -862,7 +866,11 @@ mod tests {
     #[test]
     fn relearning_a_mapping_keeps_everything_but_the_trigger() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -935,7 +943,11 @@ mod tests {
     #[test]
     fn an_mcu_fader_learns_as_a_fader_and_moves_the_whole_way() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -997,7 +1009,11 @@ mod tests {
     #[test]
     fn a_controller_is_made_the_ports_it_owns() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let id = ControllerId::new(0x33);
@@ -1094,7 +1110,11 @@ mod tests {
             .config
             .insert(Controller::key(id), Controller::default().encode().unwrap());
 
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         state.reconcile_controller_ports();
@@ -1128,7 +1148,11 @@ mod tests {
     #[test]
     fn a_stale_row_cannot_take_a_controllers_ports_away() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let id = ControllerId::new(0x55);
@@ -1170,7 +1194,11 @@ mod tests {
     #[test]
     fn a_controllers_ports_are_named_after_it() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let id = ControllerId::new(0x66);
@@ -1245,7 +1273,11 @@ mod tests {
     #[test]
     fn a_controllers_port_is_not_a_clients_to_remove() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let id = ControllerId::new(0x68);
@@ -1289,7 +1321,11 @@ mod tests {
     #[test]
     fn a_subscribed_controller_gets_no_local_ports() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let id = ControllerId::new(0x69);
@@ -1328,7 +1364,11 @@ mod tests {
     #[test]
     fn a_raw_controller_join_survives_reconcile() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let id = ControllerId::new(0x70);
         let held = Controller {
@@ -1383,7 +1423,11 @@ mod tests {
     #[test]
     fn a_controller_that_lost_its_ear_is_made_another() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let id = ControllerId::new(0x44);
@@ -1414,7 +1458,11 @@ mod tests {
     #[test]
     fn one_machine_drives_a_controller() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let (ear, _, _) = controller(&state, api::MidiProtocol::Raw);
@@ -1441,7 +1489,11 @@ mod tests {
     #[test]
     fn a_controller_that_is_not_shared_cannot_be_driven() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let (ear, _, _) = controller(&state, api::MidiProtocol::Raw);
@@ -1456,7 +1508,11 @@ mod tests {
     #[test]
     fn a_controller_with_no_feedback_port_cannot_be_driven() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let (ear, _) = deaf_controller(&state, api::MidiProtocol::Raw);
@@ -1470,7 +1526,11 @@ mod tests {
     #[test]
     fn learning_a_control_does_not_also_move_it() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -1507,7 +1567,11 @@ mod tests {
     #[test]
     fn a_learned_mapping_drives_its_control_from_the_first_message() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         state.add_port(api::Direction::Input, api::Kind::Mono, false);
@@ -1553,7 +1617,11 @@ mod tests {
     #[test]
     fn only_a_control_port_is_something_to_listen_to() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let (_, control) = deaf_controller(&state, api::MidiProtocol::Raw);
@@ -1572,7 +1640,11 @@ mod tests {
     #[test]
     fn a_feedback_port_is_not_listened_to() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let (_, ear, mouth) = controller(&state, api::MidiProtocol::Raw);
@@ -1586,7 +1658,11 @@ mod tests {
     #[test]
     fn removing_a_control_port_stops_the_listening() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
 
         let (_, going) = deaf_controller(&state, api::MidiProtocol::Raw);
@@ -1622,7 +1698,10 @@ mod tests {
         let id = ControllerId::new(0x71);
         let other = ControllerId::new(0x72);
         let config = db.load().await?;
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
         let client = shared.notify_client();
         let state = client.shared();
         let held = Controller {
@@ -1666,7 +1745,10 @@ mod tests {
         db.flush(&client).await?;
 
         let config = db.load().await?;
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
         let state = shared.shared();
         for controller in [id, other] {
             state.set_config(
@@ -1708,7 +1790,10 @@ mod tests {
 
         let (device, control, port) = {
             let config = db.load().await?;
-            let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+            let shared = crate::shared::Shared::from_config(
+                &config,
+                std::sync::Arc::new(crate::storage::Memory::new()),
+            )?;
             let client = shared.notify_client();
             let state = client.shared();
 
@@ -1739,7 +1824,10 @@ mod tests {
         };
 
         let reloaded = db.load().await?;
-        let shared = crate::shared::Shared::from_config(&reloaded, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let shared = crate::shared::Shared::from_config(
+            &reloaded,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
         let state = shared.shared();
 
         let mappings = state.midi_mappings();

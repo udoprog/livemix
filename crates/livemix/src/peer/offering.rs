@@ -189,7 +189,11 @@ mod tests {
             for midi_enabled in [false, true] {
                 for clocked in [false, true] {
                     let config = crate::config::Config::new();
-                    let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+                    let shared = crate::shared::Shared::from_config(
+                        &config,
+                        std::sync::Arc::new(crate::storage::Memory::new()),
+                    )
+                    .unwrap();
                     let state = shared.shared();
                     let engine = crate::network::Engine::default();
                     let mut offering = Offering::new(LinkId::next());
@@ -223,7 +227,11 @@ mod tests {
     #[test]
     fn changing_one_format_keeps_the_other_streams_identity() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let engine = crate::network::Engine::default();
         let mut offering = Offering::new(LinkId::next());
@@ -333,7 +341,11 @@ mod tests {
     #[test]
     fn a_pass_that_changes_nothing_says_nothing() {
         let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new())).unwrap();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
         let state = shared.shared();
         let engine = crate::network::Engine::default();
 
