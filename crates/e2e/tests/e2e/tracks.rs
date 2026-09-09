@@ -886,6 +886,36 @@ pub async fn a_take_sends_the_playhead_to_either_end_from_one_run(
     Ok(())
 }
 
+/// The empty window's reading, and the button that makes the first lane.
+const TRACKS_EMPTY: &str = "[data-test='tracks-empty']";
+const ADD_TRACK: &str = "[data-test='add-track']";
+const TRACK_PICK_NONE: &str = "[data-test='track-pick-none']";
+
+/// **The first lane is made from the empty window.** A window with no tracks
+/// draws its empty reading and nothing else, so the add-track press has to be
+/// there too - a window that could not begin would be a mixer nobody could
+/// bring a lane onto without first arming a channel on the mixer page.
+#[tracing::instrument(skip_all)]
+pub async fn the_first_track_is_added_from_an_empty_list(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+
+    driver.wait_count(LANE_HEAD, 0).await?;
+    driver.wait_count(TRACKS_EMPTY, 1).await?;
+    driver.find_one_by(ADD_TRACK).await?.click().await?;
+    driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
+
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.wait_count(TRACKS_EMPTY, 0).await?;
+    driver.wait_count(ADD_TRACK, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **A lane says what it records at, drawn with the take's own component.**
 #[tracing::instrument(skip_all)]
 pub async fn a_lane_says_what_it_records_the_way_a_take_says_what_it_holds(

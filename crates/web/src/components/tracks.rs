@@ -2742,11 +2742,26 @@ impl Component for Tracks {
         let tracks = self.global.tracks().borrow();
 
         if tracks.values().next().is_none() {
+            // **A window with no lanes still has to be able to make the first
+            // one.** The button is the same one the list draws, anchored where
+            // it stands here; the picker it opens is drawn by the transport
+            // bar, which the empty state already keeps.
             return html! {
-                <column class="tracks gap-none">
+                <column class="tracks gap-none" data-test="tracks">
                     {self.transport(ctx)}
-                    <section class="tracks-empty">
+                    <section class="tracks-empty" data-test="tracks-empty">
                         {self.l10n.text("tracks-empty")}
+                        <button
+                            ref={self.anchor.clone()}
+                            type="button"
+                            class="tracks-add"
+                            data-test="add-track"
+                            title={self.l10n.text("tracks-add")}
+                            onpointerdown={|e: PointerEvent| e.stop_propagation()}
+                            onclick={link.callback(|_: MouseEvent| Msg::Pick(Some(Picking::Add)))}
+                        >
+                            <icon name="plus" />
+                        </button>
                     </section>
                 </column>
             };

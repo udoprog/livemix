@@ -423,6 +423,7 @@ e2e::harness! {
         tracks_view_defaults_when_storage_is_obsolete_or_blocked,
         restored_tracks_view_keeps_lane_reordering(desk),
         a_grid_can_be_any_interval_in_seconds,
+        the_first_track_is_added_from_an_empty_list,
         the_readout_says_bars_and_opens_the_grid,
         a_lane_names_its_channel_in_the_channels_colour(desk),
         a_lane_is_dragged_into_place_by_its_head(desk),
