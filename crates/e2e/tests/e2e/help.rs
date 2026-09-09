@@ -1352,7 +1352,14 @@ pub async fn a_settings_windows_toolbar_stands_in_the_manual(
     driver.wait_count(RELATED_BUTTON, 3).await?;
 
     // A square is square: as wide as it is tall, whatever the glyph inside.
-    let button = driver.find_one_by(RELATED_BUTTON).await?;
+    // The first of the three stands for all of them; asking for "the one"
+    // related button would refuse, since three is what the row is.
+    let button = driver
+        .find_all(By::Css(RELATED_BUTTON))
+        .await?
+        .into_iter()
+        .next()
+        .context("the related toolbar demo drew no button")?;
     let drawn = button.rect().await?;
     ensure!(
         (drawn.width - drawn.height).abs() <= 1.0,
