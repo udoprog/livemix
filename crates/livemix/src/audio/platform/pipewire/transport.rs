@@ -326,11 +326,22 @@ impl Transport for PipeWire<'_, '_> {
                 continue;
             }
 
-            // A retiring endpoint's releases are not the peer's. The peer is a
-            // second receiver of this port, and the port is not going: only the
-            // endpoint under it is being replaced, so what is sounding across
-            // the link is still held. The wire is dropped with the rule instead,
-            // in `wire_taps`, and the far end finishes what it was left holding.
+            // The port is going, and the tap goes with it: `to_port` no longer
+            // resolves it, so the next `reconcile_feeds` leaves this pair out
+            // of what it wants and `wire_taps` releases the sender. The skip
+            // covers only the window in between.
+            //
+            // What is published here is the retirement's release batch, owed
+            // to the PipeWire receivers still holding this port's buffers and
+            // acknowledged through `Retirement`. A tap owes its releases to the
+            // far end and owes them alone, and its debt goes with it, so the
+            // batch is not the tap's to carry; the far end releases what it was
+            // left holding once its source stops carrying, as it must anyway
+            // for a peer that goes without warning.
+            //
+            // Not the reason, though it reads like one: nothing can reuse the
+            // retiring slot meanwhile, `output_slots.release` running only in
+            // `release_retired_output` at the end.
             if self.retiring.iter().any(|retirement| retirement.owns(port)) {
                 continue;
             }

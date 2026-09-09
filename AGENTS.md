@@ -78,9 +78,11 @@ for this storage path.
 - A peer's stream is an accumulator like any other: a tap tracks what it leaves
   sounding across the link, a release its queue refuses is owed and offered
   again, and that debt goes with the tap rather than to whatever replaces it. A
-  retiring endpoint's releases are not sent over a tap, because the peer is a
-  second receiver of a port that is not itself going away. Queue admission is
-  still not proof of remote consumption, which needs a protocol that has none.
+  retiring endpoint's releases are not sent over a tap: they are owed to the
+  PipeWire receivers still holding the port's buffers, and the port is going, so
+  the tap goes with it on the next reconcile and the far end releases what it
+  was left holding once its source stops carrying. Queue admission is still not
+  proof of remote consumption, which needs a protocol that has none.
   A stream carries raw MIDI 1.0 and nothing else, because the far end reads it
   back as that and the wire has nowhere to say otherwise: a tap refuses any
   other encoding and counts it lost rather than sending bytes that would be
