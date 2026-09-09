@@ -138,14 +138,21 @@ b) Surface settings window:
   (`crates/api/src/protocol.rs:672-678`, "Rename a track, or recolour it");
   server side `shared::set_track_config`
   (`crates/livemix/src/shared/shared/state/tracks.rs:869`).
-- UI: **no color picker anywhere in the tracks UI** — `tracks.rs` only sets
-  Name and Height via `set_track_config`
-  (`crates/web/src/components/tracks.rs:1511, 1523, 1871`); it only *displays*
-  the target strip's swatch (`strip_swatch`, tracks.rs:3401). The lane is drawn
-  with the **strip's** colors (`track.style.port_style()`,
-  `tracks/lane.rs:357`), i.e. a track lane today shows its source strip's
-  colors; the track's own color fields exist in the model but have no editor.
-- Inline in a list? No color selection at all (only rename inline).
+- UI, when the inventory was written: **no color picker anywhere in the tracks
+  UI** — `tracks.rs` only set Name and Height via `set_track_config`
+  (`Tracks::update`); it only *displayed* the target strip's swatch
+  (`strip_swatch`).
+- UI now: a `ColorSelect` in the lane's own menu, beside the name it renames
+  the track with (`Tracks::lane_menu`, `tracks/lane.rs`), writing Color and
+  TextColor through the same `set_track_config` (`Msg::Recolor`).
+- The lane is drawn in the **track's own** colors, not the strip's
+  (`track.style.port_style()` on the lane, worn by `.tracks-title` through the
+  `port-colour` mixin) — an earlier reading of this file said the strip's, and
+  that was wrong. A lane with no colour of its own falls back to the plain
+  field background; the strip's own colour is only ever shown as the swatch
+  beside the source and playback rows in the menu.
+- Inline in a list? No. The colour is chosen in the lane menu, where the rename
+  is; the lane head itself carries only what fits beside the takes.
 
 ## 8. Non-entity color settings (not per-entity, listed for completeness)
 
@@ -170,7 +177,7 @@ b) Surface settings window:
 | Session | session window | 2 (colour rollable) | No | session keyed fields |
 | Mixer | toolbar menu + mixer window | 1 each | **YES — toolbar identity menu** | whole row `mix[<id>]` |
 | Surface | toolbar menu + surface window | 1 each | **YES — toolbar identity menu** | whole row `surface[<id>]` |
-| Track | none (model only) | 0 | No | track keyed fields |
+| Track | lane menu | 2 (colour + text) | No | track keyed fields |
 
 Inline color selection spots to flag for the unified component design:
 1. Controllers list row (`controllers.rs:708`) — colour only, no text colour,
@@ -188,5 +195,6 @@ Inconsistencies worth noting for the unified component:
   ports/buses/DCAs/sessions store per-field keys; a unified component must
   accommodate both write paths (see `raw.rs:529/621/686/987`, which special-
   cases Color/TextColor fields).
-- Tracks carry color + text colour in the model and wire protocol but expose
-  no editor at all.
+- Tracks carried color + text colour in the model and wire protocol with no
+  editor at all; the lane menu's `ColorSelect` is that editor, so the wire
+  contract is now something an interface can set.

@@ -1377,6 +1377,8 @@ tracks-remove-takes-cascade = { $count ->
     }
 tracks-name = Track name. Leave empty to use the source channel's name.
 tracks-name-reset = Use the source channel's name
+tracks-colour = Colour
+tracks-colour-title = Colour for this track
 tracks-export = Export tracks
 tracks-export-takes = Export takes
 tracks-raise = Bring selected takes forward to play above overlapping takes

@@ -18,6 +18,9 @@ You can also add a track with **+** and set its source manually.
 A track without a source records nothing. An unnamed track uses its source's
 name. See [The mixer](mixer) for tap points.
 
+A track's menu also holds its **Colour**, which its head along the left is
+drawn in. Clear it and the head reads like every other again.
+
 Track mute and solo affect recorded playback. They do not mute live input or
 change the mixer's solo selection.
 

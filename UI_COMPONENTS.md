@@ -82,7 +82,7 @@ the positioning primitive underneath both menus and help bubbles.
 (`components/form.rs`, 83 lines) build a labeled `.form-field` row.
 `TextInput` (104 lines, 6 sites), `NumberField<T>`/`Number<T>` (8 sites, the
 descriptor also being what `Select`'s `custom` takes),
-`ColorSelect` (239 lines, 6 sites), `Swatch` (28 lines, 6 sites), `Note` (29
+`ColorSelect` (239 lines, 7 sites), `Swatch` (28 lines, 6 sites), `Note` (29
 lines, 31 sites, renders `.form-hint`).
 
 **Tier 4 — domain controls, rightly shared.** `Channel` (name band, 7 sites),

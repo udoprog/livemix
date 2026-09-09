@@ -606,6 +606,15 @@ impl Tracks {
                     oninput={link.callback(move |name: String| Msg::Editing(track_id, name))}
                     onkeydown={onrename}
                     {onblur} />
+
+                <div class="lane-field">
+                    <span class="lane-item-label">{self.l10n.text("tracks-colour")}</span>
+                    <ColorSelect
+                        style={track.style}
+                        title={self.l10n.text("tracks-colour-title")}
+                        onchange={link.callback(move |style| Msg::Recolor(track_id, style))} />
+                </div>
+
                 {menu_row(mute.into_iter().chain(solo).chain([arm]))}
 
                 if !room.stacked {

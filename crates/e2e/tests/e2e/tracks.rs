@@ -1186,6 +1186,93 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
     Ok(())
 }
 
+/// **A lane's own colour is chosen in its own menu.** A track carries a band
+/// and the colour its name is written in, and the lane menu is where both are
+/// given: the same editor every other colour is chosen with, standing beside
+/// the name. The reload is what says the answer went to the desk rather than
+/// only to the page.
+#[tracing::instrument(skip_all)]
+pub async fn a_lanes_colour_is_chosen_in_its_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const TITLE: &str = "[data-test='lane-head'] .tracks-title";
+    const TRIGGER: &str = "menu [data-test='colour-select']";
+    const FIELD: &str = "menu .segmented input[type='color']";
+
+    async fn band(driver: &TestDriver) -> Result<String> {
+        driver
+            .find_one_by(TITLE)
+            .await?
+            .css("background-color")
+            .await
+    }
+
+    driver.wait_page("page-mix").await?;
+
+    arm(driver, 0).await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    // What a lane with no colour of its own wears, which is what clearing has
+    // to give back.
+    let plain = band(driver).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(TRIGGER, 1).await?;
+
+    driver.press_nth(TRIGGER, 0).await?;
+
+    // A track carries both colours, so the editor stands both of them up.
+    driver.wait_count(FIELD, 2).await?;
+
+    driver
+        .press_nth("menu [data-test='colour-roll']", 0)
+        .await?;
+
+    driver
+        .wait_until("the lane to leave the colour every lane has", async || {
+            Ok(band(driver).await? != plain)
+        })
+        .await?;
+
+    let chosen = band(driver).await?;
+
+    driver.snapshot("lane-colour").await?;
+    driver.close_menu().await?;
+
+    driver.reload().await?;
+    driver.wait_window("tracks").await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    let restored = band(driver).await?;
+
+    ensure!(
+        restored == chosen,
+        "the lane came back in {restored:?} rather than the {chosen:?} it was \
+         given, so the colour never reached the desk"
+    );
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(TRIGGER, 1).await?;
+    driver.press_nth(TRIGGER, 0).await?;
+    driver.wait_count(FIELD, 2).await?;
+
+    driver
+        .press_nth("menu [data-test='colour-clear-all']", 0)
+        .await?;
+
+    driver
+        .wait_until("the lane to go back to the colour it had", async || {
+            Ok(band(driver).await? == plain)
+        })
+        .await?;
+
+    driver.close_menu().await?;
+
+    Ok(())
+}
+
 /// **A lane is put in order by dragging its head**, not only by the two arrows
 /// in its menu.
 #[tracing::instrument(skip_all)]

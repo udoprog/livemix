@@ -13,9 +13,9 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch, QuantizeMenu, Readout,
-    RollBand, Rotary, Swatch, TextInput, TransportBar, Waveform, block_row, insertion_toggle,
-    menu_row, menu_tap_glyph, quantize_label, tap_glyph, timecode,
+    Block, ColorSelect, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch,
+    QuantizeMenu, Readout, RollBand, Rotary, Swatch, TextInput, TransportBar, Waveform, block_row,
+    insertion_toggle, menu_row, menu_tap_glyph, quantize_label, tap_glyph, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -888,6 +888,7 @@ pub(crate) enum Msg {
     Rename(TrackId),
     Revert(TrackId),
     ResetName(TrackId),
+    Recolor(TrackId, api::Style),
     Reorder(TrackId, i32),
     AddOn(TrackTarget),
     RetapStrip(TrackId, TrackTarget),
@@ -1512,6 +1513,21 @@ impl Component for Tracks {
                     track_id,
                     api::ConfigField::Name.key(),
                     api::Value::from(name),
+                );
+
+                true
+            }
+            Msg::Recolor(track_id, style) => {
+                self.global.set_track_config(
+                    track_id,
+                    api::ConfigField::Color.key(),
+                    api::Value::from(style.color.to_string()),
+                );
+
+                self.global.set_track_config(
+                    track_id,
+                    api::ConfigField::TextColor.key(),
+                    api::Value::from(style.text_color.to_string()),
                 );
 
                 true
