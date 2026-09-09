@@ -22,6 +22,30 @@ pub(crate) trait EventSource {
     fn drain(&mut self, sink: &mut dyn FnMut(Event<'_>));
 }
 
+/// Where a route's messages go on the way out, and what a refusal means there.
+/// A destination that is not an [`Events`] buffer - a peer's stream - owes its
+/// releases on the same terms, so [`super::Notes`] is written against this
+/// rather than against the buffer.
+pub(crate) trait Accumulator {
+    /// Take one message, or refuse it. A refusal is retryable.
+    fn try_push(&mut self, event: Event<'_>) -> bool;
+
+    /// Give up on `count` messages this refused, which are not retried.
+    fn discard(&mut self, count: u32);
+}
+
+impl Accumulator for Events {
+    #[inline]
+    fn try_push(&mut self, event: Event<'_>) -> bool {
+        Events::try_push(self, event)
+    }
+
+    #[inline]
+    fn discard(&mut self, count: u32) {
+        Events::discard(self, count);
+    }
+}
+
 /// Where one message sits in an [`Events`] buffer.
 #[derive(Debug, Clone, Copy)]
 struct Span {

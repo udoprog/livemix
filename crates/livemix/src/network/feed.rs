@@ -1,6 +1,6 @@
 //! A stream arriving from a link, as the cycle sees it.
 
-use crate::mixer::{Event, EventSource, MIDI_1_0};
+use crate::mixer::{Accumulator, Event, EventSource, MIDI_1_0, Notes};
 
 use super::messages::{Receiver, Sender};
 
@@ -108,6 +108,30 @@ pub(crate) struct Tap {
     tx: Sender,
     wrote: bool,
     block: Vec<u8>,
+    sounding: Notes,
+    dropped: u32,
+}
+
+/// A tap's queue, as the thing that owes it releases writes to it. A refusal
+/// here is the queue being full rather than a buffer being short, and it means
+/// what a refusal means anywhere else: a release stays owed and is offered
+/// again, and a strike that never went is never a held note.
+struct Wire<'a> {
+    tx: &'a mut Sender,
+    wrote: &'a mut bool,
+    dropped: &'a mut u32,
+}
+
+impl Accumulator for Wire<'_> {
+    fn try_push(&mut self, event: Event<'_>) -> bool {
+        let went = self.tx.send(event.data);
+        *self.wrote |= went;
+        went
+    }
+
+    fn discard(&mut self, count: u32) {
+        *self.dropped = self.dropped.saturating_add(count);
+    }
 }
 
 impl Tap {
@@ -118,6 +142,8 @@ impl Tap {
             tx,
             wrote: false,
             block: Vec::new(),
+            sounding: Notes::default(),
+            dropped: 0,
         }
     }
 
@@ -128,7 +154,16 @@ impl Tap {
             tx,
             wrote: false,
             block: vec![0; frames as usize * size_of::<f32>()],
+            sounding: Notes::default(),
+            dropped: 0,
         }
+    }
+
+    /// How many messages this tap gave up on, since it was last asked. A
+    /// release the queue refused is not one of them: it is owed and offered
+    /// again, and only a message nothing will retry is counted here.
+    pub(crate) fn take_dropped(&mut self) -> u32 {
+        core::mem::take(&mut self.dropped)
     }
 
     /// Whether anything went in since this was last asked.
@@ -174,12 +209,35 @@ impl Tap {
         self.tx
     }
 
-    /// Put one message on the wire.
-    #[inline]
-    pub(crate) fn send(&mut self, message: &[u8]) -> bool {
-        let went = self.tx.send(message);
-        self.wrote |= went;
-        went
+    /// Put one message on the wire, tracking what it leaves sounding at the
+    /// far end. What this tap owes is its own and goes with it: the queue is a
+    /// destination like any other, and a tap made for a replacement endpoint
+    /// starts owing nothing.
+    pub(crate) fn forward(&mut self, event: Event<'_>) -> bool {
+        let Tap {
+            tx,
+            wrote,
+            dropped,
+            sounding,
+            ..
+        } = self;
+
+        sounding.forward(event, &mut Wire { tx, wrote, dropped })
+    }
+
+    /// Offer what this tap still owes the far end. A cycle that publishes
+    /// nothing never reaches [`Tap::forward`], so a release the queue was too
+    /// full to take would otherwise wait on traffic that may never come.
+    pub(crate) fn flush(&mut self) {
+        let Tap {
+            tx,
+            wrote,
+            dropped,
+            sounding,
+            ..
+        } = self;
+
+        sounding.flush(&mut Wire { tx, wrote, dropped });
     }
 }
 
@@ -343,10 +401,26 @@ mod tests {
 
 #[cfg(test)]
 mod event_tests {
-    use crate::mixer::EventSource;
+    use crate::mixer::{Event, EventSource, MIDI_1_0};
     use crate::network::messages::Messages;
 
-    use super::Feed;
+    use super::{Feed, Tap};
+
+    fn stream() -> crate::network::Stream {
+        crate::network::Stream {
+            link: crate::network::LinkId::next(),
+            offered: crate::network::Offered::There,
+            stream: peer::StreamId::new(1),
+        }
+    }
+
+    fn midi(data: &[u8]) -> Event<'_> {
+        Event {
+            offset: 0,
+            kind: MIDI_1_0,
+            data,
+        }
+    }
 
     /// **A stream reads as a source of events**, which is the whole of the seam:
     /// what the cycle is handed is what a port would have handed it, and nothing
@@ -381,5 +455,79 @@ mod event_tests {
 
         assert_eq!(got, [vec![0x90, 60, 100], vec![0x80, 60, 0]]);
         assert!(feed.is_empty(), "it handed the same run over twice");
+    }
+
+    /// **A release the queue would not take is owed, not lost.** The whole of
+    /// what a tap adds: the far end is a receiver like any other, and a note-off
+    /// that fell off the end of a full queue is a note nothing will ever stop.
+    #[test]
+    fn a_release_the_queue_refused_is_owed_until_it_goes() {
+        let (tx, mut rx) = Messages::with_message(16, 3);
+        let mut tap = Tap::new(stream(), tx);
+
+        assert!(tap.forward(midi(&[0x90, 60, 100])));
+        assert!(tap.forward(midi(&[0xf8, 0, 0])));
+        assert!(tap.forward(midi(&[0xf8, 0, 0])));
+
+        assert!(!tap.forward(midi(&[0x80, 60, 0])), "the queue was full");
+        assert_eq!(tap.take_dropped(), 0, "an owed release was counted lost");
+
+        let mut got = Vec::new();
+        rx.drain(&mut |data| got.push(data.to_vec()));
+
+        tap.flush();
+        rx.drain(&mut |data| got.push(data.to_vec()));
+
+        assert_eq!(got.last().expect("a message"), &vec![0x80, 60, 0]);
+        assert_eq!(tap.take_dropped(), 0);
+    }
+
+    /// **A strike the queue would not take never becomes a held note**, so
+    /// nothing is owed for it afterwards, and it is counted as lost because
+    /// nothing will offer it again.
+    #[test]
+    fn a_strike_the_queue_refused_is_dropped_and_counted() {
+        let (tx, mut rx) = Messages::with_message(16, 3);
+        let mut tap = Tap::new(stream(), tx);
+
+        for _ in 0..3 {
+            assert!(tap.forward(midi(&[0xf8, 0, 0])));
+        }
+
+        assert!(!tap.forward(midi(&[0x90, 60, 100])));
+        assert_eq!(tap.take_dropped(), 1);
+        assert_eq!(tap.take_dropped(), 0, "the same drop was counted twice");
+
+        rx.drain(&mut |_| {});
+        tap.flush();
+
+        let mut got = Vec::new();
+        rx.drain(&mut |data| got.push(data.to_vec()));
+        assert!(got.is_empty(), "a strike that never went was released");
+    }
+
+    /// **What one tap owes goes with it.** A rule that moves to another
+    /// endpoint makes a new tap, and a replacement that opened owing the old
+    /// one's releases would cut notes it never struck.
+    #[test]
+    fn a_replacement_tap_owes_nothing() {
+        let (tx, mut rx) = Messages::with_message(16, 3);
+        let at = stream();
+        let mut tap = Tap::new(at, tx);
+
+        assert!(tap.forward(midi(&[0x90, 60, 100])));
+        assert!(tap.forward(midi(&[0xf8, 0, 0])));
+        assert!(tap.forward(midi(&[0xf8, 0, 0])));
+        assert!(!tap.forward(midi(&[0x80, 60, 0])));
+
+        let tx = tap.into_sender();
+        rx.drain(&mut |_| {});
+
+        let mut tap = Tap::new(at, tx);
+        tap.flush();
+
+        let mut got = Vec::new();
+        rx.drain(&mut |data| got.push(data.to_vec()));
+        assert!(got.is_empty(), "a new tap paid the old one's debt");
     }
 }

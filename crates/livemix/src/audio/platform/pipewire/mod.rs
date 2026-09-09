@@ -180,7 +180,11 @@ impl<'a> AudioBackend<'a> {
             let mut rang = false;
 
             for (_, tap) in self.bridge.taps.iter_mut() {
+                tap.flush();
                 rang |= tap.take_wrote();
+                self.bridge
+                    .engine
+                    .dropped(tap.at().link, tap.take_dropped());
             }
 
             if rang {

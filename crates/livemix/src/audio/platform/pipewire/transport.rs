@@ -326,12 +326,17 @@ impl Transport for PipeWire<'_, '_> {
                 continue;
             }
 
+            // A retiring endpoint's releases are not the peer's. The peer is a
+            // second receiver of this port, and the port is not going: only the
+            // endpoint under it is being replaced, so what is sounding across
+            // the link is still held. The wire is dropped with the rule instead,
+            // in `wire_taps`, and the far end finishes what it was left holding.
             if self.retiring.iter().any(|retirement| retirement.owns(port)) {
                 continue;
             }
 
             for event in events.iter().take(published) {
-                tap.send(event.data);
+                tap.forward(event);
             }
         }
 

@@ -340,6 +340,16 @@ impl Engine {
         *self.skipped.lock().entry(link).or_default() += u64::from(blocks);
     }
 
+    /// Say that a tap gave up on messages the far end will never see. Counted
+    /// beside [`Engine::skipped`]: both are this link failing to carry.
+    pub(crate) fn dropped(&self, link: LinkId, messages: u32) {
+        if messages == 0 {
+            return;
+        }
+
+        *self.skipped.lock().entry(link).or_default() += u64::from(messages);
+    }
+
     /// What one link has failed to carry since this was last asked.
     pub(crate) fn faults(&self, link: LinkId) -> api::PeerFaults {
         let mut faults = api::PeerFaults::default();

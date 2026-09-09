@@ -75,6 +75,12 @@ for this storage path.
 - PipeWire MIDI-output deletion retires the original transport first so carried
   events and releases drain. Completion includes returned asynchronous IO slots;
   use the bounded teardown deadline when an endpoint is idle.
+- A peer's stream is an accumulator like any other: a tap tracks what it leaves
+  sounding across the link, a release its queue refuses is owed and offered
+  again, and that debt goes with the tap rather than to whatever replaces it. A
+  retiring endpoint's releases are not sent over a tap, because the peer is a
+  second receiver of a port that is not itself going away. Queue admission is
+  still not proof of remote consumption, which needs a protocol that has none.
 
 ## DCAs and solo
 

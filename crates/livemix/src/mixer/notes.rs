@@ -1,6 +1,6 @@
 //! What a route has left sounding, and how to finish it.
 
-use super::{Event, Events};
+use super::{Accumulator, Event};
 
 /// `SPA_CONTROL_Midi`: raw MIDI 1.0 bytes, the one encoding this reads.
 pub(crate) const MIDI_1_0: u32 = 2;
@@ -132,14 +132,14 @@ impl Notes {
     }
 
     /// Finish what fits, retaining the rest for the next cycle.
-    pub(crate) fn release(&mut self, into: &mut Events) {
+    pub(crate) fn release(&mut self, into: &mut impl Accumulator) {
         self.queue_release();
         self.flush(into);
     }
 
     /// Old releases precede new strikes, even if the route was reopened while
     /// its destination was full. These fixed bitmaps never allocate on retry.
-    pub(crate) fn flush(&mut self, into: &mut Events) {
+    pub(crate) fn flush(&mut self, into: &mut impl Accumulator) {
         for channel in 0..CHANNELS {
             let mut sounding = self.releasing[channel];
 
@@ -176,7 +176,7 @@ impl Notes {
 
     /// Track only messages admitted by the next accumulator. A rejected off
     /// becomes this route's debt; a rejected strike never becomes a held note.
-    pub(crate) fn forward(&mut self, event: Event<'_>, into: &mut Events) -> bool {
+    pub(crate) fn forward(&mut self, event: Event<'_>, into: &mut impl Accumulator) -> bool {
         self.flush(into);
         if !self.pending() && into.try_push(event) {
             self.observe(event.kind, event.data);
@@ -240,7 +240,7 @@ impl Panic {
         }
     }
 
-    pub(crate) fn flush(&mut self, port: api::PortId, into: &mut Events) {
+    pub(crate) fn flush(&mut self, port: api::PortId, into: &mut impl Accumulator) {
         if self.port != port {
             *self = Self::default();
             return;
@@ -268,6 +268,7 @@ impl Panic {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mixer::Events;
 
     fn released(notes: &mut Notes) -> Vec<Vec<u8>> {
         let mut events = Events::default();
