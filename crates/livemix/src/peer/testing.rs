@@ -1574,11 +1574,21 @@ mod tests {
     /// A desk holding a peer's notes finishes them when the feed stops, and the
     /// feed stops when the offer is withdrawn: `refresh_connections` reads
     /// `fed` off `self.feeds`, which clears `connected.events`, which clears
-    /// `carries.events`, which is what `deliver_direct_events` calls `carrying`.
-    /// So nothing at the far end can begin until the withdrawal has crossed,
-    /// and this is that wait. A port dying is not a link dying: the link stays
-    /// up and the socket is idle, so the only thing between the two desks is
-    /// one restatement.
+    /// `carries.events`, which is what a release reads as no longer carrying --
+    /// `deliver_direct_events` for a port routed straight to an output,
+    /// `Bus::process` for one routed through a bus. So nothing at the far end
+    /// can begin until the withdrawal has crossed, and this is that wait. A
+    /// port dying is not a link dying: the link stays up and the socket is
+    /// idle, so the only thing between the two desks is one restatement.
+    ///
+    /// What follows the crossing is not timed here and is bounded rather than
+    /// measured: the backend blocks in `poll` and is woken by the shared-state
+    /// notify rather than by any timer, so the reconcile is a wakeup and not an
+    /// interval, and the release is published by the next cycle after it --
+    /// `mixed_channel_carries_follows_connections_and_releases_a_disconnected_keyboard`
+    /// in `mixer::tests` is that cycle, asserted on the connection going away.
+    /// One quantum, then, and not the fifty milliseconds a file-polling
+    /// observation once suggested.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_removed_port_stops_being_heard_quickly() {
         const RUNS: u32 = 20;
