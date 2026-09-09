@@ -106,10 +106,8 @@ checkout.
 
 That is the whole of it. A worktree is ready to build the moment it exists —
 the icons and flags livemix draws are committed, so `trunk build` and the e2e
-suite need no setup step of their own in a fresh one. The one thing to carry in
-is `RUST_MIN_STACK=134217728`, exported before that first cold build: a fresh
-tree builds cold, and rustc overflows its stack there and dies with a `SIGSEGV`
-that reads like anything but. See **Building and running** in `AGENTS.md`.
+suite need no setup step of their own in a fresh one. See **Building and
+running** in `AGENTS.md`.
 
 Cut from `main` explicitly. `EnterWorktree`'s own `name` form cuts from
 `origin/main`, which is as far behind as the last push, and nothing here is ever
@@ -231,7 +229,4 @@ the grant to be spoken into each new session, and the queue paid for it.
 > SHA immediately after each commit; do not merge. **Rebase onto current main before you report**
 > - `git rebase main`, never a merge - and fold any commit that only fixes an
 > earlier commit of yours into that commit with `git commit --fixup` and
-> `git rebase --autosquash`. Run targeted tests only. **Export
-> `RUST_MIN_STACK=134217728` before your first `trunk build` or `cargo test -p
-> e2e`** — a fresh worktree builds cold and rustc dies with a `SIGSEGV` without
-> it.
+> `git rebase --autosquash`. Run targeted tests only.

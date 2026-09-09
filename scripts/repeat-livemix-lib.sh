@@ -10,7 +10,6 @@ RUNS defaults to 10 and must be between 1 and 1000. TEST_ARGS go to
 the Rust test harness (for example, a test-name filter or --nocapture).
 Each run keeps the harness's normal parallelism to expose suite races.
 Logs are retained in a printed temporary directory, including on failure.
-RUST_MIN_STACK defaults to 536870912; an explicit environment value wins.
 
 Examples:
   scripts/repeat-livemix-lib.sh 60
@@ -41,7 +40,6 @@ if [[ $# -gt 0 ]]; then
 fi
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-export RUST_MIN_STACK=${RUST_MIN_STACK:-536870912}
 logs=$(mktemp -d "${TMPDIR:-/tmp}/livemix-lib-repeat.XXXXXXXX")
 echo "Logs: $logs"
 

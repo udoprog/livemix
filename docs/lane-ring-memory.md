@@ -24,7 +24,7 @@ Run explicitly; the measurement is ignored during ordinary tests because it
 allocates up to 576 MiB of ring backing storage:
 
 ```sh
-RUST_MIN_STACK=1073741824 cargo test -p livemix --lib tracks::tests::measure_lane_ring_provisioning -- --ignored --nocapture
+cargo test -p livemix --lib tracks::tests::measure_lane_ring_provisioning -- --ignored --nocapture
 ```
 
 ## Results

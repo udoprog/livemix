@@ -28,8 +28,8 @@ The validation pass also warms the snippet data between measurements.
 Commands:
 
 ```sh
-RUST_MIN_STACK=1073741824 cargo test -p livemix --lib measure_restate_lanes -- --ignored --nocapture
-RUST_MIN_STACK=1073741824 cargo test --config 'profile.test.package.livemix.opt-level=3' -p livemix --lib measure_restate_lanes -- --ignored --nocapture
+cargo test -p livemix --lib measure_restate_lanes -- --ignored --nocapture
+cargo test --config 'profile.test.package.livemix.opt-level=3' -p livemix --lib measure_restate_lanes -- --ignored --nocapture
 ```
 
 The second command optimizes the livemix package at level 3 while retaining the

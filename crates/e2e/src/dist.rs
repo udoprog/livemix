@@ -8,13 +8,6 @@ use tokio::process::Command;
 
 static DIST: OnceLock<PathBuf> = OnceLock::new();
 
-/// The stack rustc needs to compile `web` for wasm. Rustc's own overflow hint
-/// asks for less than this and is not enough: a cold build died at 16MiB and
-/// the hint in that crash asked for 32MiB, 64MiB got one cold build through
-/// and a later one died there too, 128MiB then died in its turn, and this is
-/// the value that got through.
-const MIN_STACK: usize = 268435456;
-
 /// Where this suite's frontend is.
 pub(crate) fn dist() -> Result<&'static Path> {
     let dist = DIST
@@ -98,11 +91,8 @@ async fn resolve() -> Result<PathBuf> {
 
     println!("building the frontend into {}", dist.display());
 
-    let stack = min_stack(std::env::var("RUST_MIN_STACK").ok().as_deref());
-
     let status = Command::new("trunk")
         .current_dir(&root)
-        .env("RUST_MIN_STACK", stack.to_string())
         .arg("build")
         .arg("--dist")
         .arg(&dist)
@@ -117,21 +107,12 @@ async fn resolve() -> Result<PathBuf> {
     Ok(dist)
 }
 
-/// The stack to build under: what the environment asked for, but never less
-/// than the build is known to need. Trunk's own `cargo build` inherits it.
-fn min_stack(asked: Option<&str>) -> usize {
-    asked
-        .and_then(|asked| asked.trim().parse::<usize>().ok())
-        .unwrap_or(0)
-        .max(MIN_STACK)
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::Path;
 
-    use super::{MIN_STACK, is_root, min_stack, search};
+    use super::{is_root, search};
 
     /// A tree shaped like the workspace: the manifest beside the crates it
     /// names, and a crate nested under them.
@@ -214,35 +195,5 @@ mod tests {
         fs::write(at.join("crates"), "not a directory").expect("writing a file");
 
         assert!(!is_root(at));
-    }
-
-    /// **A cold build gets the stack it needs without being asked for it**,
-    /// which is the whole of what this is for: the value rustc suggests when it
-    /// overflows is smaller than what this build takes, so a run that trusted
-    /// the hint — or set nothing at all — would die in the same place again.
-    /// The rung below the floor is derived from it rather than written down, so
-    /// raising the floor keeps asking about the value it just left behind.
-    #[test]
-    fn a_build_that_was_asked_for_nothing_useful_gets_the_floor() {
-        assert_eq!(min_stack(None), MIN_STACK);
-        assert_eq!(min_stack(Some("16777216")), MIN_STACK);
-        assert_eq!(min_stack(Some("67108864")), MIN_STACK);
-        assert_eq!(min_stack(Some("134217728")), MIN_STACK);
-        assert_eq!(min_stack(Some(&(MIN_STACK / 2).to_string())), MIN_STACK);
-        assert_eq!(min_stack(Some("")), MIN_STACK);
-        assert_eq!(min_stack(Some("plenty")), MIN_STACK);
-    }
-
-    /// A value above the floor is somebody answering a crash of their own, and
-    /// lowering it back to the floor would take that answer away. The value is
-    /// derived because a literal one goes hollow the day the floor is raised to
-    /// meet it: the assertion stays green while asserting nothing the name
-    /// promises, since every value is left where it was put once it is the floor.
-    #[test]
-    fn a_larger_request_is_left_where_it_was_put() {
-        let above = MIN_STACK * 2;
-
-        assert_eq!(min_stack(Some(&above.to_string())), above);
-        assert_eq!(min_stack(Some(&format!(" {above} "))), above);
     }
 }

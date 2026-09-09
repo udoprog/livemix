@@ -59,8 +59,8 @@ small probe loop and black-box overhead, not a measured watched/unwatched
 difference for the complete plugin editor.
 
 ```sh
-RUST_MIN_STACK=536870912 cargo test -p livemix --lib measure_chain_end_scans -- --ignored --nocapture
-RUST_MIN_STACK=536870912 cargo test --config 'profile.test.package.livemix.opt-level=3' -p livemix --lib measure_chain_end_scans -- --ignored --nocapture
+cargo test -p livemix --lib measure_chain_end_scans -- --ignored --nocapture
+cargo test --config 'profile.test.package.livemix.opt-level=3' -p livemix --lib measure_chain_end_scans -- --ignored --nocapture
 ```
 
 Both commands explicitly compile the probe. The second optimizes only the
