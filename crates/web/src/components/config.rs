@@ -63,6 +63,7 @@ pub(crate) enum Msg {
     SetTrim(i32),
     SetBalance(i32),
     SetPolarity(usize, bool),
+    ClearPolarity,
     ToggleMute,
     ToggleSolo,
     ToggleAnalyze,
@@ -237,7 +238,9 @@ impl Component for Config {
                             .set_bus_input_balance(bus_id, from_port, balance);
                     }
                     ConfigTarget::Bus(bus_id) => self.global.set_bus_balance(bus_id, balance),
-                    ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {}
+                    ConfigTarget::Dca(..)
+                    | ConfigTarget::Controller(..)
+                    | ConfigTarget::Node(..) => {}
                 }
 
                 false
@@ -245,6 +248,13 @@ impl Component for Config {
             Msg::SetPolarity(channel, inverted) => {
                 if let ConfigTarget::Port(port_id) = ctx.props().target {
                     self.global.set_port_polarity(port_id, channel, inverted);
+                }
+
+                false
+            }
+            Msg::ClearPolarity => {
+                if let ConfigTarget::Port(port_id) = ctx.props().target {
+                    self.global.clear_port_polarity(port_id);
                 }
 
                 false
@@ -278,7 +288,9 @@ impl Component for Config {
                             .set_bus_input_analyze(bus_id, from_port, analyze);
                     }
                     ConfigTarget::Bus(bus_id) => self.global.set_bus_analyze(bus_id, analyze),
-                    ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {}
+                    ConfigTarget::Dca(..)
+                    | ConfigTarget::Controller(..)
+                    | ConfigTarget::Node(..) => {}
                 }
 
                 false
@@ -436,10 +448,6 @@ impl Component for Config {
 
         let on_meter = ctx.link().callback(Msg::SetMeter);
 
-        // The channel the polarity row's reset answers with: every channel the
-        // strip carries, said as the count the per-channel switches step over.
-        let channel_every = polarity.map_or(0, |(channels, _)| channels);
-
         let trim_field = trim.map(|trim| {
             let on_trim = ctx.link().callback(Msg::SetTrim);
 
@@ -504,17 +512,13 @@ impl Component for Config {
                 html! {
                     <row class="wrap gap-sm">{for rows}</row>
                 },
-                ctx
-                    .link()
-                    .callback(move |()| Msg::SetPolarity(channel_every, false)),
+                ctx.link().callback(|()| Msg::ClearPolarity),
             )
         });
 
         let mute_field = fader.as_ref().map(|(_, fader)| {
             let mute = fader.mute;
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::ToggleMute);
+            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::ToggleMute);
 
             self.setting(
                 "config-mute",
@@ -531,9 +535,7 @@ impl Component for Config {
 
         let solo_field = fader.as_ref().map(|(_, fader)| {
             let solo = fader.solo;
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::ToggleSolo);
+            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::ToggleSolo);
 
             self.setting(
                 "config-solo",
@@ -549,9 +551,7 @@ impl Component for Config {
         });
 
         let analyze_field = analyze.map(|analyze| {
-            let onclick = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::ToggleAnalyze);
+            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::ToggleAnalyze);
 
             self.setting(
                 "config-analyze",
@@ -1884,13 +1884,15 @@ impl Config {
                         .is_some_and(|b| b.kind.is_stereo())
                         .then(|| bi.map(|l| l.balance).unwrap_or_default()),
                     polarity: None,
-                    fader: bi
-                        .and_then(|l| {
-                            Some((api::ControlTarget::BusInput {
+                    fader: bi.and_then(|l| {
+                        Some((
+                            api::ControlTarget::BusInput {
                                 bus: bus_id,
                                 port: from_port,
-                            }, l.fader))
-                        }),
+                            },
+                            l.fader,
+                        ))
+                    }),
                     analyze: bi.map(|l| l.analyze),
                     record: None,
                     usable: ports
@@ -1907,9 +1909,9 @@ impl Config {
                     meter_effects: true,
                     insertion: None,
                     trim: None,
-                    balance: b.is_some_and(|b| b.kind.is_stereo()).then(|| {
-                        b.map(|b| b.balance).unwrap_or_default()
-                    }),
+                    balance: b
+                        .is_some_and(|b| b.kind.is_stereo())
+                        .then(|| b.map(|b| b.balance).unwrap_or_default()),
                     polarity: None,
                     fader: b.map(|b| (ControlTarget::Bus { id: bus_id }, b.fader)),
                     analyze: b.map(|b| b.analyze),
@@ -1928,27 +1930,24 @@ impl Config {
                     trim: None,
                     balance: None,
                     polarity: None,
-                    fader: d
-                        .and_then(|d| Some((api::ControlTarget::Dca { id: dca_id }, d.fader))),
+                    fader: d.and_then(|d| Some((api::ControlTarget::Dca { id: dca_id }, d.fader))),
                     analyze: None,
                     record: None,
                     usable: true,
                 }
             }
-            ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
-                Current {
-                    meter: None,
-                    meter_effects: false,
-                    insertion: None,
-                    trim: None,
-                    balance: None,
-                    polarity: None,
-                    fader: None,
-                    analyze: None,
-                    record: None,
-                    usable: true,
-                }
-            }
+            ConfigTarget::Controller(..) | ConfigTarget::Node(..) => Current {
+                meter: None,
+                meter_effects: false,
+                insertion: None,
+                trim: None,
+                balance: None,
+                polarity: None,
+                fader: None,
+                analyze: None,
+                record: None,
+                usable: true,
+            },
         }
     }
 

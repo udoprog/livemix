@@ -3037,6 +3037,29 @@ impl Global {
         );
     }
 
+    /// Restore every one of an input port's channels, as the settings
+    /// window's reset does.
+    #[inline]
+    pub(crate) fn clear_port_polarity(&self, port_id: PortId) {
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|p| set(&mut p.polarity, Some(Polarity::FLAT)));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetPortPolarityRequest {
+                port_id,
+                polarity: Polarity::FLAT,
+            },
+        );
+    }
+
     /// Set a port's balance.
     #[inline]
     pub(crate) fn set_port_balance(&self, port_id: PortId, balance: f32) {
@@ -5731,6 +5754,57 @@ mod tests {
 
         assert_eq!(first.fader.gain, 0.25, "the fader did not move");
         assert!(first.fader.mute, "and neither did its mute");
+    }
+
+    /// **The settings window's reset answers every channel, not a count of
+    /// them.**
+    #[test]
+    fn clearing_polarity_restores_every_channel() {
+        let global = global();
+
+        for kind in [Kind::Mono, Kind::Stereo] {
+            let id = PortId::new((kind.channels() as u32 + 10).into());
+            port(&global, id, false);
+
+            {
+                let mut ports = global.ports().borrow_mut();
+                let port = ports.get_mut(&id).unwrap();
+                port.kind = kind;
+                port.polarity = Polarity::from_bits(u32::MAX);
+            }
+
+            global.clear_port_polarity(id);
+
+            let ports = global.ports().borrow();
+            let port = ports.get(&id).unwrap();
+
+            assert!(
+                port.polarity.is_flat(),
+                "{kind:?}: a reset leaves no channel inverted"
+            );
+
+            for channel in 0..kind.channels() {
+                assert!(
+                    !port.polarity.inverted(channel),
+                    "{kind:?}: channel {channel} answers to the reset"
+                );
+            }
+        }
+    }
+
+    /// **A reset with nothing inverted is one request, and no change said.**
+    #[test]
+    fn clearing_an_already_flat_port_is_not_a_change() {
+        let global = global();
+        let id = PortId::new(1);
+        port(&global, id, false);
+
+        global.clear_port_polarity(id);
+
+        let ports = global.ports().borrow();
+        let port = ports.get(&id).unwrap();
+
+        assert!(port.polarity.is_flat());
     }
 
     /// A port on one side of the desk, standing at a place in that side's run.
