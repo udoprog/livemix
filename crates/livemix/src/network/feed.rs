@@ -123,7 +123,17 @@ struct Wire<'a> {
 }
 
 impl Accumulator for Wire<'_> {
+    /// **A stream carries one encoding, and the far end reads back what this
+    /// end wrote.** [`Feed`] hands every message over as [`MIDI_1_0`] because
+    /// the wire has nowhere to say otherwise, so anything else is refused here
+    /// rather than sent as bytes the other desk would read as a status byte
+    /// and two data bytes. A refusal for this reason is never retried: the
+    /// encoding will not change, and [`crate::mixer::Notes`] counts it lost.
     fn try_push(&mut self, event: Event<'_>) -> bool {
+        if event.kind != MIDI_1_0 {
+            return false;
+        }
+
         let went = self.tx.send(event.data);
         *self.wrote |= went;
         went
@@ -504,6 +514,49 @@ mod event_tests {
         let mut got = Vec::new();
         rx.drain(&mut |data| got.push(data.to_vec()));
         assert!(got.is_empty(), "a strike that never went was released");
+    }
+
+    /// **An encoding the wire cannot name never goes over it.** A stream is
+    /// read back as MIDI 1.0 whatever went into it, so a UMP packet crossing as
+    /// bare bytes would arrive at the far desk as a status byte and two data
+    /// bytes nobody played. Refusing it costs one message; sending it puts a
+    /// note on somebody else's desk.
+    #[test]
+    fn an_encoding_the_wire_cannot_name_is_refused_and_counted() {
+        const UMP: u32 = 4;
+
+        let (tx, rx) = Messages::with_bytes(1024);
+        let at = stream();
+        let mut tap = Tap::new(at, tx);
+        let mut feed = Feed::new(at, rx);
+
+        assert!(tap.forward(midi(&[0x90, 60, 100])));
+
+        assert!(!tap.forward(Event {
+            offset: 0,
+            kind: UMP,
+            data: &[0x20, 0x90, 0x3c, 0x64],
+        }));
+
+        assert_eq!(tap.take_dropped(), 1);
+
+        assert!(
+            tap.forward(midi(&[0x80, 60, 0])),
+            "the refusal left the tap owing something"
+        );
+
+        let mut got = Vec::new();
+
+        feed.drain(&mut |event| {
+            assert_eq!(event.kind, MIDI_1_0);
+            got.push(event.data.to_vec());
+        });
+
+        assert_eq!(got, [vec![0x90, 60, 100], vec![0x80, 60, 0]]);
+
+        tap.flush();
+        assert!(feed.is_empty(), "the refused packet was owed after all");
+        assert_eq!(tap.take_dropped(), 0);
     }
 
     /// **What one tap owes goes with it.** A rule that moves to another

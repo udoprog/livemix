@@ -81,6 +81,10 @@ for this storage path.
   retiring endpoint's releases are not sent over a tap, because the peer is a
   second receiver of a port that is not itself going away. Queue admission is
   still not proof of remote consumption, which needs a protocol that has none.
+  A stream carries raw MIDI 1.0 and nothing else, because the far end reads it
+  back as that and the wire has nowhere to say otherwise: a tap refuses any
+  other encoding and counts it lost rather than sending bytes that would be
+  read as a status byte and two data bytes.
 
 ## DCAs and solo
 
