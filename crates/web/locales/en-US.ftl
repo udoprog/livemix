@@ -1168,6 +1168,17 @@ config-noun-node = device
 config-node-name-hint = Local display name. Leave empty to use the device's published name.
 config-route-name = { $from } to { $to }
 config-empty = Right-click a strip's name and choose Settings.
+
+# The run of square buttons at the top of a settings window, one press per
+# window most nearly about the thing being edited: the row as a whole, and what
+# each of its squares says.
+config-related-label = Related windows
+config-routes-in-hint = Open a matrix of what feeds this { $noun }
+config-routes-out-hint = Open a matrix of where this { $noun } sends
+config-related-feeds-hint = Open a mixer of the strips that feed this one
+config-related-sends-hint = Open a mixer of the strips this one sends to
+config-related-rules-hint = Open the connection rules about this { $noun }
+config-related-raw-hint = Inspect this { $noun }'s stored settings
 config-name = Name
 config-audio-support = Audio Support
 config-midi-support = Midi Support

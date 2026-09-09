@@ -209,6 +209,9 @@ pub(crate) use self::reset_button::reset_button;
 mod readout;
 pub(crate) use self::readout::PressReadout;
 
+mod related_toolbar;
+pub(crate) use self::related_toolbar::{RelatedItem, RelatedToolbar};
+
 mod grid_menu;
 pub(crate) use self::grid_menu::{GridMenu, grid_label};
 

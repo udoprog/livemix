@@ -51,8 +51,10 @@ use yew::prelude::*;
 
 use crate::components::{
     Channel, ClearSolo, Drag, FIRST_VIEW, Inspector, MixConfigs, MixView, MixViewId, Plugins,
-    Routing, Rules, SampleSource, Strip, StripTarget,
+    RelatedItem, RelatedToolbar, Routing, Rules, SampleSource, Strip, StripTarget,
 };
+use crate::ctx::use_ctx;
+use crate::l10n::L10n;
 use crate::error::ErrorSink;
 use crate::state::{Entry, Fader, Global, GlobalSamples, Plugin, Port};
 
@@ -66,6 +68,7 @@ pub(crate) fn demo(name: &str) -> Option<Html> {
         "midi" => Some(html! { <MidiDemo /> }),
         "midi-channel" => Some(html! { <MidiBandsDemo /> }),
         "compressor" => Some(html! { <CompressorDemo /> }),
+        "related-toolbar" => Some(html! { <RelatedToolbarDemo /> }),
         _ => None,
     }
 }
@@ -664,6 +667,67 @@ fn CompressorDemo() -> Html {
     html! {
         <Bench desk={Desk::Effects}>
             <Plugins host={EFFECTS_HOST} focus={COMPRESSOR} />
+        </Bench>
+    }
+}
+
+/// The related-things toolbar, standing on the same desk as a settings window
+/// would: what the vocal channel's squares are, and what each of them opens.
+/// The presses are readouts only - a demo window cannot open another window -
+/// so pressing one lights it and says it was pressed, which is what a demo
+/// teaches without pretending.
+#[function_component]
+fn RelatedToolbarDemo() -> Html {
+    let l10n = use_ctx::<L10n>();
+    let pressed = use_state(|| Option::<&'static str>::None);
+
+    let items = vec![
+        RelatedItem {
+            test: "demo-related-routes-in",
+            icon: "arrow-right-end-on-rectangle",
+            tooltip: l10n.text("config-related-feeds-hint").to_string().into(),
+            onpress: {
+                let pressed = pressed.clone();
+                Callback::from(move |_: MouseEvent| pressed.set(Some("routes-in")))
+            },
+        },
+        RelatedItem {
+            test: "demo-related-sends",
+            icon: "arrow-right-start-on-rectangle",
+            tooltip: l10n.text("config-related-sends-hint").to_string().into(),
+            onpress: {
+                let pressed = pressed.clone();
+                Callback::from(move |_: MouseEvent| pressed.set(Some("sends")))
+            },
+        },
+        RelatedItem {
+            test: "demo-related-rules",
+            icon: "bolt",
+            tooltip: l10n.text("config-related-rules-hint").to_string().into(),
+            onpress: {
+                let pressed = pressed.clone();
+                Callback::from(move |_: MouseEvent| pressed.set(Some("rules")))
+            },
+        },
+    ];
+
+    html! {
+        <Bench>
+            <div class="demo-related">
+                <RelatedToolbar label={l10n.text("config-related-label")} {items} />
+                <p class="demo-related-answer">
+                    {for pressed.as_ref().map(|what| html! {
+                        <span data-test="demo-related-pressed">
+                            {match *what {
+                                "routes-in" => l10n.text("config-related-feeds-hint"),
+                                "sends" => l10n.text("config-related-sends-hint"),
+                                "rules" => l10n.text("config-related-rules-hint"),
+                                _ => AttrValue::default(),
+                            }}
+                        </span>
+                    })}
+                </p>
+            </div>
         </Bench>
     }
 }

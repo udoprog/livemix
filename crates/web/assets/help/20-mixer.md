@@ -35,6 +35,15 @@ duplicate mono to stereo, or sum stereo to mono.
 In a strip's menu, **Links in** and **Links out** open Routing.
 **Feeds** and **Sends** open mixer views of its sources and destinations.
 
+## Related windows
+
+A settings window offers the same destinations as the strip's menu, as a row of
+square buttons at its top. Hovering a button says which window it opens.
+
+```livemix
+related-toolbar
+```
+
 ### Try routing
 
 Click an intersection to connect a source row to a destination column.

@@ -1320,3 +1320,66 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
 
     Ok(())
 }
+
+/// The related-things toolbar demo, and the line under it that answers.
+const RELATED_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='related-toolbar']";
+const RELATED_BUTTON: &str =
+    "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] .related-button";
+const RELATED_PRESSED: &str =
+    "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] \
+     [data-test='demo-related-pressed']";
+
+/// **The related-things toolbar is the real component, and a press answers with
+/// the window it stands for.** Three squares stand in the demo; each carries the
+/// same words a real window's square carries, and pressing one says them back.
+#[tracing::instrument(skip_all)]
+pub async fn a_settings_windows_toolbar_stands_in_the_manual(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    turn_to(driver, "mixer").await?;
+
+    driver.wait_texts(TITLE, ["The mixer"]).await?;
+    driver.wait_count(RELATED_DEMO, 1).await?;
+    driver.wait_count(RELATED_BUTTON, 3).await?;
+
+    // A square is square: as wide as it is tall, whatever the glyph inside.
+    let button = driver.find_one_by(RELATED_BUTTON).await?;
+    let drawn = button.rect().await?;
+    ensure!(
+        (drawn.width - drawn.height).abs() <= 1.0,
+        "a related button is not square: {} x {}",
+        drawn.width,
+        drawn.height
+    );
+
+    // The tooltip names the window: the same words a press answers with.
+    let tooltip = button.attr("title").await?;
+    ensure!(
+        !tooltip.is_empty(),
+        "a related button says nothing of where it goes"
+    );
+
+    button.scroll_into_view().await?;
+    button.click().await?;
+    driver.wait_count(RELATED_PRESSED, 1).await?;
+
+    let answer = driver.find_one_by(RELATED_PRESSED).await?.text().await?;
+    ensure!(
+        answer == tooltip,
+        "a press answered with something else: {answer:?} against {tooltip:?}"
+    );
+
+    driver.snapshot("help-related-toolbar").await?;
+
+    Ok(())
+}

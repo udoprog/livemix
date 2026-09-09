@@ -1,5 +1,25 @@
+@use 'mixins' as *;
 @use 'variables' as *;
 
 .config-empty {
     color: $hint-color;
+}
+
+// The related-things toolbar at the top of a settings window: a run of square
+// glyphs, one press per window most nearly about the thing being edited. What
+// each press does is the window's to say; this is only the shape they stand in.
+.related-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding-sm;
+    margin-bottom: $padding;
+}
+
+// One square on that run, wearing one glyph. The square comes from pairing the
+// control height on both axes, as `square-control` does for the window buttons.
+.related-button {
+    flex: 0 0 auto;
+
+    @include square-control;
 }

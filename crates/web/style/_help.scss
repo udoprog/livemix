@@ -261,6 +261,20 @@ help-body {
         margin-bottom: $padding;
     }
 
+    // The related-things demo: the toolbar itself, and the line under it saying
+    // what the square pressed would have opened.
+    .demo-related {
+        display: flex;
+        flex-direction: column;
+        gap: $padding;
+
+        .demo-related-answer {
+            margin: 0;
+            min-height: 1.2em;
+            color: $hint-color;
+        }
+    }
+
     table {
         border-collapse: collapse;
         min-width: 100%;
