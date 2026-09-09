@@ -180,6 +180,7 @@ e2e::harness! {
         a_closed_mixer_is_kept_and_reopened_from_the_windows_menu,
         a_menu_carrying_a_sentence_is_not_as_wide_as_the_sentence,
         a_mixer_is_named_and_coloured_and_the_menu_says_so,
+        a_mixers_colour_is_chosen_on_its_row_of_the_run,
         a_mixers_settings_are_behind_its_cog,
         the_last_mixer_can_be_closed,
         a_run_of_buttons_carries_one_edge_around_it,
@@ -337,6 +338,7 @@ e2e::harness! {
         a_reset_forgets_where_a_window_was_put,
         every_gesture_is_listed_and_a_search_narrows_it,
         a_press_and_a_toggle_beside_it_are_the_same_size,
+        a_controllers_colour_is_chosen_on_its_own_row,
     },
     keys::{
         only_a_plugin_with_a_key_input_is_offered_one,

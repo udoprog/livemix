@@ -1461,3 +1461,82 @@ pub async fn a_press_and_a_toggle_beside_it_are_the_same_size(
 
     Ok(())
 }
+
+/// **A controller's colour is chosen on its own row, and the row wears the
+/// answer.** The trigger opens the one colour editor, a roll puts a colour on
+/// the controller, and clearing gives back the colour it would have had
+/// anyway. A controller carries a band and the colour its name is written in,
+/// so the editor stands both up -- which is what tells this row apart from a
+/// mixer's, where only the band is chosen.
+#[tracing::instrument(skip_all)]
+pub async fn a_controllers_colour_is_chosen_on_its_own_row(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const TRIGGER: &str = "[data-test='controller'] [data-test='colour-select']";
+    const SWATCH: &str = "[data-test='controller'] [data-test='colour-select'] .swatch";
+    const FIELD: &str = "menu .segmented input[type='color']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(CONTROLLERS_ENTRY).await?;
+
+    // The row this test makes is appended, so it is the one at the end. Every
+    // read below is of that row and not of whatever the fixture already had.
+    let row = driver.find_all(By::Css(CONTROLLER_ROW)).await?.len();
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER_ROW, row + 1).await?;
+    driver.wait_count(TRIGGER, row + 1).await?;
+
+    // What the desk chose for it, which is what clearing has to give back.
+    let seeded = driver
+        .find_all(By::Css(SWATCH))
+        .await?
+        .get(row)
+        .context("the controller this test made carries no colour")?
+        .css("background-color")
+        .await?;
+
+    driver.press_nth(TRIGGER, row).await?;
+
+    // A controller wears a band and a name, so the editor stands both up.
+    driver.wait_count(FIELD, 2).await?;
+
+    driver
+        .press_nth("menu [data-test='colour-roll']", 0)
+        .await?;
+
+    driver
+        .wait_until("the row to leave the colour the desk chose", async || {
+            let swatches = driver.find_all(By::Css(SWATCH)).await?;
+
+            let Some(swatch) = swatches.get(row) else {
+                return Ok(false);
+            };
+
+            Ok(swatch.css("background-color").await? != seeded)
+        })
+        .await?;
+
+    driver
+        .press_nth("menu [data-test='colour-clear-all']", 0)
+        .await?;
+
+    driver
+        .wait_until(
+            "the row to go back to the colour it would have had",
+            async || {
+                let swatches = driver.find_all(By::Css(SWATCH)).await?;
+
+                let Some(swatch) = swatches.get(row) else {
+                    return Ok(false);
+                };
+
+                Ok(swatch.css("background-color").await? == seeded)
+            },
+        )
+        .await?;
+
+    driver.close_menu().await?;
+
+    Ok(())
+}

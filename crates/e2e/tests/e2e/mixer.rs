@@ -4158,6 +4158,88 @@ pub async fn a_mixer_is_named_and_coloured_and_the_menu_says_so(
     Ok(())
 }
 
+/// **A mixer's colour is chosen on its row of the run, and the row wears the
+/// answer.** The trigger opens the one colour editor, a roll puts a colour on
+/// the mixer, and clearing gives back the colour it would have had anyway. A
+/// mixer carries a band and no text colour, so the editor offers the one
+/// colour and not two.
+#[tracing::instrument(skip_all)]
+pub async fn a_mixers_colour_is_chosen_on_its_row_of_the_run(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const RUN: &str = "toolbar-mixers";
+    const TRIGGER: &str = "menu-identity [data-test='colour-select']";
+    const SWATCH: &str = "menu-identity [data-test='colour-select'] .swatch";
+    const BAND: &str = "menu .segmented input[type='color']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.open_windows_run(RUN).await?;
+    driver.wait_count(TRIGGER, 1).await?;
+
+    // What the desk chose for it, which is what clearing has to give back.
+    let seeded = driver
+        .find_one_by(SWATCH)
+        .await?
+        .css("background-color")
+        .await?;
+
+    driver.press_nth(TRIGGER, 0).await?;
+
+    // A mixer wears a band alone, so the editor stands one colour up.
+    driver.wait_count(BAND, 1).await?;
+
+    driver
+        .press_nth("menu [data-test='colour-roll']", 0)
+        .await?;
+
+    let chosen = css_rgb(&driver.find_one_by(BAND).await?.value().await?)?;
+
+    ensure!(
+        chosen != seeded,
+        "the roll left the mixer on {seeded}, which is what it already wore"
+    );
+
+    driver
+        .wait_until("the row to wear the colour just chosen", async || {
+            Ok(driver
+                .find_one_by(SWATCH)
+                .await?
+                .css("background-color")
+                .await?
+                == chosen)
+        })
+        .await?;
+
+    driver
+        .press_nth("menu [data-test='colour-clear-all']", 0)
+        .await?;
+
+    driver
+        .wait_until(
+            "the row to go back to the colour it would have had",
+            async || {
+                Ok(driver
+                    .find_one_by(SWATCH)
+                    .await?
+                    .css("background-color")
+                    .await?
+                    == seeded)
+            },
+        )
+        .await?;
+
+    // The editor stands inside the run's own menu, so there are two menus to
+    // come down and one press apiece. `close_menu` cannot do this: it clicks
+    // once and then waits for every catcher to have gone.
+    driver.press_key(Key::Escape).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(".context-catcher", 0).await?;
+
+    Ok(())
+}
+
 /// **The mixer's settings are behind its cog, not in its filter bar.** Unlocked,
 /// the bar is up and still carries no name field: what it carries filters the
 /// desk, and the cog - in the mixer window, and on each row of the mixers run -
