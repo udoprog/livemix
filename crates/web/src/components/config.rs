@@ -517,6 +517,35 @@ impl Component for Config {
 
             let noun = self.l10n.text(id.noun);
 
+            let audio_fields = (layout_field.is_some()
+                || channel_field.is_some()
+                || monitor_field.is_some())
+            .then(|| {
+                html! {
+                    <>
+                        <h3 class="form-heading">
+                            {self.l10n.text("config-audio-support")}
+                        </h3>
+
+                        {layout_field}
+                        {channel_field}
+                        {monitor_field}
+                    </>
+                }
+            });
+
+            let midi_fields = midi_enabled.map(|midi_enabled| {
+                html! {
+                    <>
+                        <h3 class="form-heading">
+                            {self.l10n.text("config-midi-support")}
+                        </h3>
+
+                        {midi_enabled}
+                    </>
+                }
+            });
+
             let colour_fields = html! {
                 <>
                     {form::setting_with_mark(
@@ -573,10 +602,8 @@ impl Component for Config {
                         None,
                     )}
 
-                    {layout_field}
-                    {midi_enabled}
-                    {channel_field}
-                    {monitor_field}
+                    {audio_fields}
+                    {midi_fields}
                     {colour_fields}
                 </>
             }

@@ -100,6 +100,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
     let l10n = use_ctx::<L10n>();
     let parents = use_mut_ref(Vec::new);
     let this = use_mut_ref(|| BASE);
+    let redraw = use_force_update();
 
     let current = &**this.borrow();
 
@@ -112,10 +113,12 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
         let onclick = Callback::from({
             let this = this.clone();
             let parents = parents.clone();
+            let redraw = redraw.clone();
 
             move |_| {
                 *this.borrow_mut() = back;
                 parents.borrow_mut().pop();
+                redraw.force_update();
             }
         });
 
@@ -171,11 +174,13 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
                 let onkeydown = Callback::from({
                     let this = this.clone();
                     let parents = parents.clone();
+                    let redraw = redraw.clone();
 
                     move |e: KeyboardEvent| {
                         if e.key().eq_ignore_ascii_case("enter") {
                             *this.borrow_mut() = BASE;
                             parents.borrow_mut().clear();
+                            redraw.force_update();
                         }
                     }
                 });
@@ -208,10 +213,12 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
                 let onclick = Callback::from({
                     let this = this.clone();
                     let parents = parents.clone();
+                    let redraw = redraw.clone();
 
                     move |_| {
                         *this.borrow_mut() = category;
                         parents.borrow_mut().push(current);
+                        redraw.force_update();
                     }
                 });
 
