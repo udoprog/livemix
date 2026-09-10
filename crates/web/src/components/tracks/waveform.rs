@@ -130,6 +130,145 @@ mod tests {
              {frames} frames actually recorded"
         );
     }
+
+    /// **A zoom or viewport change during a recording does not stall the
+    /// lane, or answer it with nothing where real data already exists.** The
+    /// reporter's own account of what preceded the symptom -- "I had moved
+    /// the tracks view and possibly zoomed and moved the viewport" -- changes
+    /// two things `a_live_lane_keeps_drawing_past_a_real_decimation` above
+    /// holds fixed for the whole run: the requested bucket, and where `from`
+    /// points. This drives the same `continues`/`continuation_from`/
+    /// `Peaks::absorb` sequence, but part way through -- past the first
+    /// decimation -- switches to a coarser bucket and a window pinned to the
+    /// live edge rather than the take's start, the way zooming out and
+    /// following the recording would. The simulated answer follows the same
+    /// `level_for`/`fold_from` arithmetic the server actually uses (checked
+    /// against `live_peaks_keep_frame_coordinates_after_decimation`'s table
+    /// in crates/livemix/src/web.rs), not a fixture.
+    #[test]
+    fn a_live_lane_keeps_drawing_through_a_zoom_and_pan_mid_recording() {
+        const BOUNDARY: u64 = 524_288 * 64;
+        const STEP: u64 = 48_000;
+        const ZOOM_AT: u64 = BOUNDARY + STEP * 20;
+        const NEW_BUCKET: u32 = 256;
+        const RECENT_WINDOW: u64 = STEP * 10;
+
+        fn server_answer(frames: u64, want: u32, from: u32, to: u32) -> (u32, usize, Vec<f32>) {
+            let server_bucket: u64 = if frames < BOUNDARY { 64 } else { 128 };
+            let fine_len: u64 = if frames < BOUNDARY {
+                frames / server_bucket
+            } else {
+                262_144 + (frames - BOUNDARY) / server_bucket
+            };
+
+            let want64 = u64::from(want.max(1));
+            let mut level = 0u64;
+            while server_bucket << (level + 1) <= want64 {
+                level += 1;
+            }
+            let stride = server_bucket << level;
+            let per = 1u64 << level;
+
+            let start = (u64::from(from) * want64) / stride;
+            let end = (u64::from(to) * want64).div_ceil(stride);
+            let groups = (fine_len / per).min(end);
+
+            if start >= groups {
+                return (stride as u32, start as usize, Vec::new());
+            }
+
+            let n = (groups - start) as usize;
+            let min: Vec<f32> = (start as usize..start as usize + n)
+                .map(|i| i as f32)
+                .collect();
+            (stride as u32, start as usize, min)
+        }
+
+        let mut drawn: Option<Ask> = None;
+        let mut held = Peaks::default();
+        let mut frames: u64 = 0;
+        let mut bucket: u32 = 64;
+        let mut following_edge = false;
+        let mut stuck_after_zoom = 0u32;
+        let mut emptied_after_zoom = 0u32;
+
+        while frames < ZOOM_AT + STEP * 50 {
+            frames += STEP;
+
+            if frames >= ZOOM_AT {
+                bucket = NEW_BUCKET;
+                following_edge = true;
+            }
+
+            let window_from = if following_edge {
+                frames.saturating_sub(RECENT_WINDOW)
+            } else {
+                0
+            };
+
+            let want = u64::from(bucket);
+            let ask = Ask {
+                recording_id: api::RecordingId::new(1),
+                offset: 0,
+                len: frames,
+                bucket,
+                from: (window_from / want) as u32,
+                to: (frames / want) as u32,
+            };
+
+            let carries_on = drawn.as_ref().is_some_and(|was| continues(was, &ask));
+
+            let from = if carries_on {
+                continuation_from(&held, &ask).unwrap_or(ask.from)
+            } else {
+                ask.from
+            };
+
+            if from >= ask.to {
+                if frames >= ZOOM_AT {
+                    stuck_after_zoom += 1;
+                }
+                drawn = Some(ask);
+                continue;
+            }
+
+            let (resp_bucket, start, min) = server_answer(frames, bucket, from, ask.to);
+
+            if frames >= ZOOM_AT && min.is_empty() {
+                emptied_after_zoom += 1;
+            }
+
+            let max = min.clone();
+            held.absorb(
+                start,
+                resp_bucket,
+                1,
+                start as u64 * u64::from(resp_bucket),
+                &min,
+                &max,
+            );
+
+            drawn = Some(ask);
+        }
+
+        assert_eq!(
+            stuck_after_zoom, 0,
+            "the lane found nothing new to ask for on {stuck_after_zoom} ticks after \
+             zooming and panning mid-recording, though the take kept growing"
+        );
+        assert_eq!(
+            emptied_after_zoom, 0,
+            "the desk answered {emptied_after_zoom} post-zoom ticks with nothing, \
+             though the requested window was already recorded"
+        );
+
+        let covered = held.origin + held.len() as u64 * u64::from(held.bucket.max(1));
+        assert!(
+            covered + u64::from(held.bucket.max(1)) >= frames,
+            "the lane last held a waveform reaching {covered}, well short of the \
+             {frames} frames actually recorded"
+        );
+    }
 }
 
 impl Tracks {
