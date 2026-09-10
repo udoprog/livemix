@@ -3408,6 +3408,107 @@ mod tests {
         );
     }
 
+    /// **A recording take still answers a zoomed-out, panned-to-the-edge ask,
+    /// past its first real decimation.** The report this guards was filed
+    /// after "I had moved the tracks view and possibly zoomed and moved the
+    /// viewport" during a long recording -- a request shape neither
+    /// `a_recording_take_still_answers_past_its_first_decimation` above (which
+    /// only ever asks in the recording's own finest bucket, from the start)
+    /// nor `live_peaks_keep_frame_coordinates_after_decimation` (a fixture,
+    /// not a real decimation) covers: a coarser requested bucket than the
+    /// live writer's own, and a `from` that does not start at zero.
+    #[tokio::test]
+    async fn a_recording_take_still_answers_a_zoom_and_pan_past_its_first_decimation() {
+        use crate::shared::Shared;
+        use crate::tracks::file::{LIVE_MAX_BUCKETS, PEAK_BUCKET, PeakWriter};
+        use crate::tracks::peaks::Cache;
+
+        let config = crate::config::Config::new();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
+        let state = shared.shared();
+        let track = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+
+        let mut writer = PeakWriter::new(1);
+        let mut published_bucket = 0u32;
+        let mut published = 0usize;
+
+        const CHUNK: usize = 65_536;
+        let boundary = u64::from(LIVE_MAX_BUCKETS as u32) * u64::from(PEAK_BUCKET);
+        let target = boundary + CHUNK as u64 * 20;
+
+        let mut block = vec![0.0f32; CHUNK];
+        let mut frame = 0u64;
+
+        while frame < target {
+            for (i, sample) in block.iter_mut().enumerate() {
+                let f = frame + i as u64;
+                *sample = ((f % 2_000) as f32 / 1_000.0) - 1.0;
+            }
+
+            writer.push(&block);
+            frame += CHUNK as u64;
+
+            let (bucket, channels) = writer.shape();
+
+            if bucket != published_bucket {
+                published_bucket = bucket;
+                published = 0;
+            }
+
+            let closed = writer.closed();
+
+            if closed > published {
+                let (min, max) = writer.since(published);
+                state.extend_peaks(snippet_id, bucket, channels, min, max);
+                published = closed;
+            }
+        }
+
+        assert_eq!(
+            published_bucket, 128,
+            "the run was not long enough to have decimated even once"
+        );
+
+        let cache = Cache::default();
+
+        // Zoomed out four times past the take's own 128-frame bucket, panned
+        // to the last ten seconds of the recording -- the shape a lane asks
+        // in once someone zooms out and follows the live edge.
+        let want = PEAK_BUCKET * 8;
+        let recent_frames = 48_000 * 10;
+        let to = (frame / u64::from(want)) as u32;
+        let from = to.saturating_sub((recent_frames / u64::from(want)) as u32);
+
+        let answer = super::snippet_peaks(
+            &state,
+            &cache,
+            &api::SnippetPeaksRequest {
+                snippet_id,
+                recording_id,
+                part: 0,
+                offset: 0,
+                len: frame,
+                bucket: want,
+                from,
+                to,
+            },
+        )
+        .await;
+
+        assert!(answer.answered, "the desk found nothing to read at all");
+        assert!(
+            !answer.min.is_empty(),
+            "a zoomed-out, panned-to-the-edge ask past the take's first decimation \
+             answers with nothing, though the window it asked for was already \
+             recorded -- that is the waveform going blank on a zoom or pan"
+        );
+    }
+
     /// **One unquotable fault makes the whole answer generic.** A list that
     /// names two items and silently omits a third reads as a complete account
     /// of what went wrong, and is not one.
