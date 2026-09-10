@@ -1262,6 +1262,11 @@ config-remove = Remove
 config-remove-prompt = Remove?
 config-remove-hint = Remove this { $noun }
 config-remove-cascade = This also removes the { $noun }'s routes and effects.
+config-remove-cascade-track = { $count ->
+        [0] This removes the empty track.
+        [one] This also removes its take. Unused recordings are kept in Removed takes once undo history releases them.
+       *[other] This also removes its { $count } takes. Unused recordings are kept in Removed takes once undo history releases them.
+    }
 config-trim-reset = Click to reset to 0 dB
 config-balance-reset = Click to reset to the centre
 colour-none = No colour to clear

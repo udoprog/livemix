@@ -724,14 +724,30 @@ impl WindowManager {
         {
             let recording = self.track_recording(target);
 
+            let cost = match target {
+                ConfigTarget::Track(id) => {
+                    let takes = self
+                        .global
+                        .tracks()
+                        .borrow()
+                        .get(&id)
+                        .map_or(0, |track| track.snippets.len());
+
+                    self.l10n.msg(
+                        "config-remove-cascade-track",
+                        &args([("count", takes.to_string())]),
+                    )
+                }
+                _ => self
+                    .l10n
+                    .msg("config-remove-cascade", &args([("noun", noun.as_str())])),
+            };
+
             let confirm = (self.confirm_remove && !recording).then(|| {
                 html! {
                     <Confirm
                         prompt={self.l10n.text("config-remove-prompt")}
-                        cost={self.l10n.msg(
-                            "config-remove-cascade",
-                            &args([("noun", noun.as_str())]),
-                        )}
+                        {cost}
                         action={self.l10n.text("config-remove")}
                         anchor={self.remove_anchor.clone()}
                         onconfirm={link.callback(|()| Msg::RemoveTarget)}
