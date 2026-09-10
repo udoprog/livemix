@@ -52,6 +52,84 @@ mod tests {
         ask.bucket = 256;
         assert_eq!(continuation_from(&held, &ask), None);
     }
+
+    /// **A live lane keeps finding something new to ask for past a real
+    /// decimation.** `live_peaks_continue_in_requested_units` above proves the
+    /// arithmetic with a fixture already sitting past the boundary; this drives
+    /// the same `continues`/`continuation_from`/`Peaks::absorb` sequence
+    /// `want_peaks` runs, tick by tick, across a take that actually grows past
+    /// its first decimation (524_288 * 64 frames -- `LIVE_MAX_BUCKETS *
+    /// PEAK_BUCKET` in crates/livemix), so a stall that only shows up once a
+    /// take has genuinely crossed it -- `from` catching up to `to` and staying
+    /// there, which is what draws flat and never redraws -- has somewhere to
+    /// happen.
+    #[test]
+    fn a_live_lane_keeps_drawing_past_a_real_decimation() {
+        const BOUNDARY: u64 = 524_288 * 64;
+        const STEP: u64 = 48_000;
+
+        let mut drawn: Option<Ask> = None;
+        let mut held = Peaks::default();
+        let mut frames: u64 = 0;
+        let mut stuck_after_boundary = 0u32;
+
+        while frames < BOUNDARY + STEP * 50 {
+            frames += STEP;
+
+            let server_bucket: u32 = if frames < BOUNDARY { 64 } else { 128 };
+
+            let ask = Ask {
+                recording_id: api::RecordingId::new(1),
+                offset: 0,
+                len: frames,
+                bucket: 64,
+                from: 0,
+                to: (frames / 64) as u32,
+            };
+
+            let carries_on = drawn.as_ref().is_some_and(|was| continues(was, &ask));
+
+            let from = if carries_on {
+                continuation_from(&held, &ask).unwrap_or(ask.from)
+            } else {
+                ask.from
+            };
+
+            if from >= ask.to {
+                if frames >= BOUNDARY {
+                    stuck_after_boundary += 1;
+                }
+                drawn = Some(ask);
+                continue;
+            }
+
+            let stride = u64::from(server_bucket);
+            let want = u64::from(ask.bucket.max(1));
+            let start = ((from as u64) * want / stride) as usize;
+            let end = (((ask.to as u64) * want).div_ceil(stride) as usize).max(start);
+
+            let min: Vec<f32> = (start..end).map(|i| i as f32).collect();
+            let max = min.clone();
+
+            held.absorb(start, server_bucket, 1, start as u64 * stride, &min, &max);
+
+            drawn = Some(ask);
+        }
+
+        assert_eq!(
+            stuck_after_boundary, 0,
+            "the lane found nothing new to ask for on {stuck_after_boundary} ticks \
+             after the take crossed its first decimation, though the take kept \
+             growing -- that is what draws flat and never redraws"
+        );
+
+        let covered = held.origin + held.len() as u64 * u64::from(held.bucket.max(1));
+        assert!(
+            covered + u64::from(held.bucket.max(1)) >= frames,
+            "the lane last held a waveform reaching {covered}, well short of the \
+             {frames} frames actually recorded"
+        );
+    }
 }
 
 impl Tracks {
