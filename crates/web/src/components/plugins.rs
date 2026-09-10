@@ -411,18 +411,30 @@ impl Component for Plugins {
         }
     }
 
+    /// The window is a grid of one column; the toolbar row only exists when
+    /// there is a toolbar to put in it, so a missing or empty
+    /// [`RelatedToolbar`] does not leave the editor stretched into a row
+    /// meant for a row above it.
     fn view(&self, ctx: &Context<Self>) -> Html {
         let host = ctx.props().host;
         let selected = self.editing(ctx, host);
+        let related = selected
+            .as_ref()
+            .map(|plugin| self.related(host, plugin.id))
+            .unwrap_or_default();
+        let has_related = !related.is_empty();
 
         html! {
-            <div class="plugin-window" ref={self.root.clone()}>
+            <div
+                class={classes!("plugin-window", has_related.then_some("plugin-window-related"))}
+                ref={self.root.clone()}
+            >
                 { match selected.as_ref() {
                     Some(plugin) => html! {
                         <>
                             <RelatedToolbar
                                 label={self.l10n.text("config-related-label")}
-                                items={self.related(host, plugin.id)}
+                                items={related}
                             />
                             {self.editor(ctx, plugin)}
                         </>
