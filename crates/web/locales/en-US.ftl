@@ -441,7 +441,7 @@ strip-name-drag = { " " }(drag to reorder)
 # The menu holding everything about a strip that is set once and left, so that
 # what stands in the column itself is what a hand goes to while a mix is
 # running.
-strip-menu = { " " }(right-click for settings)
+strip-menu = { " " }(right-click, or double-click, for settings)
 # Its headed sections, in the order they are read. Settings stands alone and
 # unheaded directly under the strip's own name, being the one row about the strip
 # itself. Then the openers, grouped by the window each opens, because two of them

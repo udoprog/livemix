@@ -192,6 +192,7 @@ e2e::harness! {
         a_tabs_close_button_is_inset_alike_on_every_side,
         the_edit_presses_stand_on_the_strip_while_unlocked,
         the_menus_common_presses_are_a_bar_of_glyphs,
+        double_clicking_a_strips_title_opens_its_settings,
         the_glyph_bars_presses_share_width_and_wrap_when_narrow,
         the_playhead_reads_the_same_in_both_places,
         a_maximized_window_covers_the_workspace,

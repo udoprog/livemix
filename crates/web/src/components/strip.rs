@@ -2077,7 +2077,7 @@ impl Component for Strip {
         };
 
         let strip_presses = look.editing.then(|| {
-            let mut blocks = vec![config_press.block()];
+            let mut blocks = Vec::new();
 
             blocks.extend(shown_press.as_ref().map(StripPress::block));
 
@@ -2577,6 +2577,7 @@ impl Component for Strip {
                     source={target.sample()}
                     node_ref={self.menu_anchor.clone()}
                     oncontextmenu={presses.menu.clone()}
+                    ondblclick={presses.config.clone()}
                     data_test="strip-menu"
                 >
                     <span style={name_length(&name)}>{name.clone()}</span>

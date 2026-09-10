@@ -45,6 +45,8 @@ pub(crate) struct ChannelProps {
     #[prop_or_default]
     pub(crate) onclick: Option<Callback<()>>,
     #[prop_or_default]
+    pub(crate) ondblclick: Option<Callback<MouseEvent>>,
+    #[prop_or_default]
     pub(crate) oncontextmenu: Option<Callback<MouseEvent>>,
     #[prop_or_default]
     pub(crate) node_ref: NodeRef,
@@ -104,6 +106,7 @@ pub(crate) fn Channel(props: &ChannelProps) -> Html {
             ondragstart={props.ondragstart.clone()}
             ondragend={props.ondragend.clone()}
             oncontextmenu={props.oncontextmenu.clone()}
+            ondblclick={props.ondblclick.clone()}
             role={pressable.then_some("button")}
             tabindex={pressable.then_some("0")}
             onkeydown={pressable.then(press)}

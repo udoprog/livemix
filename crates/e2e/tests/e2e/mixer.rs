@@ -4758,18 +4758,20 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
     Ok(())
 }
 
-/// **The three presses a strip is edited with stand on the strip itself while
+/// **The two presses a strip is edited with stand on the strip itself while
 /// the mixer is unlocked.** They are the same presses the menu carries - the
-/// settings cog, the eye and the bin - and they are what a hand reaches for
-/// while it is arranging a desk, which is the only time two of them mean
-/// anything. Glyphs rather than words, because a strip is two units wide by
-/// default and three words do not go in it.
+/// eye and the bin - and they are what a hand reaches for while it is
+/// arranging a desk, which is the only time either of them means anything.
+/// Glyphs rather than words, because a strip is two units wide by default and
+/// words do not go in it. The settings cog stands in the menu alone - see
+/// [`double_clicking_a_strips_title_opens_its_settings`] for its route off
+/// the strip.
 #[tracing::instrument(skip_all)]
 pub async fn the_edit_presses_stand_on_the_strip_while_unlocked(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const PRESSES: [&str; 3] = ["strip-edit-config", "strip-edit-shown", "strip-edit-remove"];
+    const PRESSES: [&str; 2] = ["strip-edit-shown", "strip-edit-remove"];
 
     driver.wait_page("page-mix").await?;
 
@@ -4790,6 +4792,10 @@ pub async fn the_edit_presses_stand_on_the_strip_while_unlocked(
             .wait_count(&format!("{INPUT_PORTS} [data-test='{press}']"), 1)
             .await?;
     }
+
+    driver
+        .wait_count(&format!("{INPUT_PORTS} [data-test='strip-edit-config']"), 0)
+        .await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
 
@@ -4838,6 +4844,28 @@ pub async fn the_menus_common_presses_are_a_bar_of_glyphs(
     driver
         .wait_count("menu [data-test='strip-shown'] .warning", 0)
         .await?;
+
+    Ok(())
+}
+
+/// **Double-clicking a strip's title opens the same settings its menu's cog
+/// does.** The cog left the strip's own row for the menu alone (see
+/// [`the_edit_presses_stand_on_the_strip_while_unlocked`]), so the title is
+/// what a hand reaches for instead - in one motion, without opening the menu
+/// first, and whether or not the mixer is unlocked.
+#[tracing::instrument(skip_all)]
+pub async fn double_clicking_a_strips_title_opens_its_settings(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const WINDOW: &str = "[data-window='config']";
+
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(WINDOW, 0).await?;
+
+    driver.find_one_by(BUS_MENU).await?.double_click().await?;
+
+    driver.wait_count(WINDOW, 1).await?;
 
     Ok(())
 }
