@@ -129,6 +129,13 @@ const STYLED_ONLY: &[(&str, &str)] = &[
          reads it back as `Block::new(purpose, purpose, ...)` from the prop, \
          not a literal the sweep can trace across the two files",
     ),
+    (
+        "meter-tap",
+        "the same `TapSelect` `purpose`-prop indirection as `source-tap` \
+         above, from `strip.rs`'s own meter tap; also written by `control.rs`'s \
+         `Face { class: \"meter-tap\", .. }` for `StripControl::Tap`'s glyph, \
+         the same struct-field indirection as `control-plain`",
+    ),
 ];
 
 /// Suffixes a mixin paints onto a stem it does not otherwise name, so that

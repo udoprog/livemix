@@ -14,8 +14,8 @@ use musli_web::web03::prelude::*;
 use crate::Global;
 use crate::components::{
     Block, ConfigTarget, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch,
-    QuantizeMenu, Readout, RollBand, Rotary, Swatch, TransportBar, Waveform, block_row,
-    insertion_toggle, menu_row, menu_tap_glyph, quantize_label, tap_glyph, timecode,
+    QuantizeMenu, Readout, RollBand, Rotary, Swatch, TransportBar, Waveform, block_row, menu_row,
+    quantize_label, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -139,12 +139,38 @@ pub(crate) struct LaneDrag {
     landing: Option<TrackId>,
 }
 
-/// Which of a lane's points a menu is asking about.
+/// Which of a track's insertion points is being asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Point {
     Tap,
     Playback,
     Feed,
+}
+
+/// Whether a track's given point carries audio at all, so a picker can grey on
+/// what the channel there is set up to carry - the same reading the strip
+/// itself draws from, rather than on what routing is delivering right now.
+/// Shared with [`crate::components::config`], whose track settings page holds
+/// the actual pickers.
+pub(crate) fn point_has_audio(global: &Global, track: &Track, point: Point) -> bool {
+    let target = match point {
+        Point::Tap | Point::Playback => track.target,
+        Point::Feed => track.feeds().map(|(target, _)| target),
+    };
+
+    match target {
+        Some(TrackTarget::Port { id }) => global
+            .ports()
+            .borrow()
+            .get(&id)
+            .is_some_and(|port| port.capabilities().audio),
+        Some(TrackTarget::Bus { id }) => global
+            .buses()
+            .borrow()
+            .get(&id)
+            .is_some_and(|bus| bus.capabilities().audio),
+        None => false,
+    }
 }
 
 /// A take being dragged, and where it would land.
@@ -876,16 +902,12 @@ pub(crate) enum Msg {
     AddOn(TrackTarget),
     RetapStrip(TrackId, TrackTarget),
     Feed(TrackId, Option<TrackTarget>),
-    FeedPoint(TrackId, Insertion),
     SetFold(TrackId, api::Fold),
     SetCapture(TrackId, api::TrackCapture),
     ArmRemoveTakes(bool),
     Import(TrackId),
     Imported,
-    RetapPoint(TrackId, Insertion),
-    PlaybackPoint(TrackId, Insertion),
     Pick(Option<Picking>),
-    PointAt(Option<Aimed<(TrackId, Point)>>),
     ClearSelection,
     PointerCancelled,
     Cut,
@@ -1058,7 +1080,6 @@ pub(crate) struct Tracks {
     sizing: Option<(TrackId, i32, u32)>,
     picking: Option<Picking>,
     anchor: NodeRef,
-    pointing: Option<Aimed<(TrackId, Point)>>,
     menu_lane: Option<Aimed<TrackId>>,
     zoom_menu: Option<(f64, f64)>,
     lane_drag: Option<LaneDrag>,
@@ -1166,7 +1187,6 @@ impl Component for Tracks {
             zoom_menu: None,
             lane_drag: None,
             anchor: NodeRef::default(),
-            pointing: None,
             anchors: RefCell::new(HashMap::new()),
             wheel: Tracks::wheel(ctx.link(), &ruler),
             ruler,
@@ -1289,10 +1309,6 @@ impl Component for Tracks {
                         Picking::Strip(id) | Picking::Feed(id) => tracks.get(&id).is_none(),
                     }) {
                         self.picking = None;
-                    }
-
-                    if self.pointing.is_some_and(|p| tracks.get(&p.at.0).is_none()) {
-                        self.pointing = None;
                     }
 
                     if self.track.is_some_and(|id| tracks.get(&id).is_none()) {
@@ -1605,28 +1621,6 @@ impl Component for Tracks {
                 self.picking = None;
                 true
             }
-            Msg::FeedPoint(track_id, insertion) => {
-                if !self.point_has_audio(track_id, Point::Feed) {
-                    return false;
-                }
-                let target = self
-                    .global
-                    .tracks()
-                    .borrow()
-                    .get(&track_id)
-                    .and_then(|t| t.feeds())
-                    .map(|(target, _)| target);
-
-                let Some(target) = target else {
-                    return false;
-                };
-
-                self.global
-                    .set_track_feed(track_id, Some(api::TrackFeed { target, insertion }));
-
-                self.pointing = None;
-                true
-            }
             Msg::Import(track_id) => {
                 self.importing = Some(track_id);
 
@@ -1666,54 +1660,12 @@ impl Component for Tracks {
                 self.global.set_track_capture(track_id, capture);
                 true
             }
-            Msg::RetapPoint(track_id, insertion) => {
-                if !self.point_has_audio(track_id, Point::Tap) {
-                    return false;
-                }
-                let Some((target, channels)) = self
-                    .global
-                    .tracks()
-                    .borrow()
-                    .get(&track_id)
-                    .map(|t| (t.target, t.channels))
-                else {
-                    return false;
-                };
-
-                self.global
-                    .set_track_tap(track_id, target, insertion, channels);
-
-                self.pointing = None;
-                true
-            }
-            Msg::PlaybackPoint(track_id, insertion) => {
-                if !self.point_has_audio(track_id, Point::Playback) || self.point_is_fed(track_id) {
-                    return false;
-                }
-
-                self.global.set_track_config(
-                    track_id,
-                    api::ConfigField::PlaybackInsertion.key(),
-                    api::Value::i64(insertion.to_stored()),
-                );
-
-                self.pointing = None;
-                true
-            }
             Msg::Pick(picking) => {
                 if picking.is_some() {
                     self.menu_lane = None;
                 }
 
                 self.picking = picking;
-                true
-            }
-            Msg::PointAt(aimed) => {
-                if self.pointing == aimed {
-                    return false;
-                }
-
-                self.pointing = aimed;
                 true
             }
             Msg::ClearSelection => {
@@ -3220,145 +3172,6 @@ impl Tracks {
                 {inputs}
                 {outputs}
                 {buses}
-            </ContextMenu>
-        }
-    }
-
-    /// Insertion points describe the resolved target path, not the lane's
-    /// capture preference, and they grey on what the channel there is set up to
-    /// carry - the same reading the strip beside them is drawn from, rather
-    /// than on what routing is delivering at the moment.
-    fn point_has_audio(&self, track_id: TrackId, point: Point) -> bool {
-        let target = {
-            let tracks = self.global.tracks().borrow();
-            let Some(track) = tracks.get(&track_id) else {
-                return false;
-            };
-            match point {
-                Point::Tap | Point::Playback => track.target,
-                Point::Feed => track.feeds().map(|(target, _)| target),
-            }
-        };
-        match target {
-            Some(TrackTarget::Port { id }) => self
-                .global
-                .ports()
-                .borrow()
-                .get(&id)
-                .is_some_and(|port| port.capabilities().audio),
-            Some(TrackTarget::Bus { id }) => self
-                .global
-                .buses()
-                .borrow()
-                .get(&id)
-                .is_some_and(|bus| bus.capabilities().audio),
-            None => false,
-        }
-    }
-
-    /// Whether a feed already carries this lane's playback elsewhere, which
-    /// makes its own playback tap moot: a feed replaces that point rather than
-    /// adding to it.
-    fn point_is_fed(&self, track_id: TrackId) -> bool {
-        self.global
-            .tracks()
-            .borrow()
-            .get(&track_id)
-            .is_some_and(|track| track.feed.is_some())
-    }
-
-    /// Where on the strip a lane taps, records, or plays back. Tap and
-    /// Playback share a row, and the glyph alone draws the same insertion
-    /// diagram for both when they sit at the same point. Playback takes the
-    /// strip's own `source-tap` colour rather than `meter-tap`'s - the same
-    /// pairing a strip's meter and source taps already use to read apart
-    /// beside each other - so the two are told apart by colour rather than
-    /// by hovering for a tooltip. Feed stands alone in its own row and keeps
-    /// `meter-tap`.
-    fn point_button(
-        &self,
-        ctx: &Context<Self>,
-        track_id: TrackId,
-        point: Point,
-        insertion: Insertion,
-    ) -> Block {
-        let audio = self.point_has_audio(track_id, point);
-        let fed = point == Point::Playback && self.point_is_fed(track_id);
-
-        let title = match point {
-            Point::Tap => "tracks-tap",
-            Point::Playback if fed => "tracks-playback-tap-fed",
-            Point::Playback => "tracks-playback-tap",
-            Point::Feed => "tracks-feed-at",
-        };
-
-        let purpose = match point {
-            Point::Playback => "source-tap",
-            Point::Tap | Point::Feed => "meter-tap",
-        };
-
-        Block::new(
-            purpose,
-            "lane-menu-point",
-            self.l10n.text(if fed || audio {
-                title
-            } else {
-                "strip-no-audio"
-            }),
-        )
-        .body(tap_glyph(insertion))
-        .unavailable(!audio || fed)
-        .active(self.pointing.is_some_and(|p| p.at == (track_id, point)))
-        .onclick(
-            ctx.link().callback(move |e: MouseEvent| {
-                Msg::PointAt(Some(Aimed::of((track_id, point), &e)))
-            }),
-        )
-    }
-
-    fn point_picker(&self, ctx: &Context<Self>) -> Html {
-        let Some(aimed) = self.pointing else {
-            return Html::default();
-        };
-
-        let (track_id, point) = aimed.at;
-        if !self.point_has_audio(track_id, point)
-            || (point == Point::Playback && self.point_is_fed(track_id))
-        {
-            return Html::default();
-        }
-        let link = ctx.link();
-
-        let current = self
-            .global
-            .tracks()
-            .borrow()
-            .get(&track_id)
-            .map(|t| match point {
-                Point::Tap => t.insertion,
-                Point::Playback => t.playback_insertion,
-                Point::Feed => t.feed.map(|f| f.insertion).unwrap_or(t.playback_insertion),
-            })
-            .unwrap_or_default();
-
-        let on_change = link.callback(move |at| match point {
-            Point::Tap => Msg::RetapPoint(track_id, at),
-            Point::Playback => Msg::PlaybackPoint(track_id, at),
-            Point::Feed => Msg::FeedPoint(track_id, at),
-        });
-
-        html! {
-            <ContextMenu
-                glyph={menu_tap_glyph(current)}
-                prompt={self.l10n.text(match point {
-                    Point::Tap => "tracks-tap-prompt",
-                    Point::Playback => "tracks-playback-tap-prompt",
-                    Point::Feed => "tracks-feed-prompt-at",
-                })}
-                at={aimed.point()}
-                on_close={link.callback(|()| Msg::PointAt(None))}
-            >
-                {insertion_toggle(current, on_change)}
             </ContextMenu>
         }
     }

@@ -278,7 +278,6 @@ impl Tracks {
                 {self.seam_menu(ctx)}
                 {self.fade_menu(ctx)}
                 {self.picker(ctx)}
-                {self.point_picker(ctx)}
             </row>
         }
     }

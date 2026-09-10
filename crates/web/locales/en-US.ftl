@@ -644,8 +644,6 @@ strip-record-label = R
 # channels, and MIDI support off. They are greyed rather than taken away, so the
 # strip keeps its shape and stays there to be set up.
 strip-carries-nothing = This channel is not set up to carry anything. Give it audio channels or switch MIDI support on.
-# The same, on a lane's meter and feed points.
-strip-no-audio = Nothing is sending audio here.
 # The heading of the section holding the meter's tap, and the button in it. One
 # key for both: the section and the menu the button opens are the same question
 # asked twice, and two spellings of it would be two things to keep in step.
@@ -1178,6 +1176,13 @@ config-empty = Right-click a strip's name and choose Settings.
 config-track-order = Order
 config-track-move-up = Move this track up
 config-track-move-down = Move this track down
+config-track-tap = Recording tap
+config-track-tap-hint = Where this lane's recording is picked up along the channel.
+config-track-playback = Playback tap
+config-track-playback-hint = Where this lane plays back along the channel, when nothing else is feeding it.
+config-track-playback-fed-hint = This lane plays back through its feed instead.
+config-track-feed-point = Feed insertion point
+config-track-feed-point-hint = Where the feed picks up its own signal.
 
 # The run of square buttons at the top of a settings window, one press per
 # window most nearly about the thing being edited: the row as a whole, and what
@@ -1400,11 +1405,6 @@ tracks-take-mute-recording = Stop recording before muting this take.
 tracks-add = Add a track
 tracks-gain = Playback level
 tracks-gain-label = LVL
-tracks-tap = Recording tap
-tracks-tap-prompt = Record at
-tracks-playback-tap = Playback tap
-tracks-playback-tap-prompt = Play back at
-tracks-playback-tap-fed = This lane plays back through its feed instead
 
 # What a track records off the channel it taps. A channel carries one or the
 # other, so only that one can be chosen there; a mix carries both at once, and a
@@ -1438,8 +1438,6 @@ tracks-menu-feed = Playback destination
 # same until you say otherwise, which is what the first of these says.
 tracks-feed-tap = Recording source
 tracks-feed-prompt = Playback channel
-tracks-feed-prompt-at = Play back at
-tracks-feed-at = Playback insertion point
 
 # A take that cannot be played where its lane is heard, and the two ways out.
 tracks-take-mismatch = Recorded with { $take } channels, played into { $name } with { $feed }

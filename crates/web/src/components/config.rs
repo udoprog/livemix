@@ -9,9 +9,9 @@ use yew::prelude::*;
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding, Flow,
-    KindSelect, LayoutEditor, MixView, Note, Number, NumberField, ProtocolSelect, RelatedItem,
-    RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TemplateView,
-    Toggle, Wired, channel_name, choices, controllers, form, nodes,
+    KindSelect, LayoutEditor, MixView, Note, Number, NumberField, Point, ProtocolSelect,
+    RelatedItem, RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig, TapSelect,
+    TemplateView, Toggle, Wired, channel_name, controllers, form, nodes, point_has_audio,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -87,6 +87,9 @@ pub(crate) enum Msg {
     SetTemplateView(TemplateView),
     SetFormWidth(f64),
     ReorderTrack(TrackId, i32),
+    SetTrackTap(Insertion),
+    SetTrackPlayback(Insertion),
+    SetTrackFeedPoint(Insertion),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -408,6 +411,55 @@ impl Component for Config {
             }
             Msg::ReorderTrack(track_id, delta) => {
                 self.global.reorder_track(track_id, delta);
+                false
+            }
+            Msg::SetTrackTap(insertion) => {
+                let ConfigTarget::Track(track_id) = ctx.props().target else {
+                    return false;
+                };
+
+                let Some((target, channels)) = self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .get(&track_id)
+                    .map(|t| (t.target, t.channels))
+                else {
+                    return false;
+                };
+
+                self.global
+                    .set_track_tap(track_id, target, insertion, channels);
+                false
+            }
+            Msg::SetTrackPlayback(insertion) => {
+                if let ConfigTarget::Track(track_id) = ctx.props().target {
+                    self.global.set_track_config(
+                        track_id,
+                        ConfigField::PlaybackInsertion.key(),
+                        api::Value::i64(insertion.to_stored()),
+                    );
+                }
+                false
+            }
+            Msg::SetTrackFeedPoint(insertion) => {
+                let ConfigTarget::Track(track_id) = ctx.props().target else {
+                    return false;
+                };
+
+                let Some(target) = self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .get(&track_id)
+                    .and_then(|t| t.feeds())
+                    .map(|(target, _)| target)
+                else {
+                    return false;
+                };
+
+                self.global
+                    .set_track_feed(track_id, Some(api::TrackFeed { target, insertion }));
                 false
             }
             Msg::ToggleMidiEnabled => {
@@ -1064,6 +1116,78 @@ impl Component for Config {
             None
         };
 
+        let track_point_fields = if let ConfigTarget::Track(track_id) = ctx.props().target {
+            self.global.tracks().borrow().get(&track_id).cloned()
+        } else {
+            None
+        }
+        .map(|track| {
+            let fed = track.feed.is_some();
+
+            let tap_usable = point_has_audio(&self.global, &track, Point::Tap);
+            let playback_usable = point_has_audio(&self.global, &track, Point::Playback) && !fed;
+            let feed_usable = point_has_audio(&self.global, &track, Point::Feed);
+
+            let tap = self.setting(
+                "config-track-tap",
+                self.l10n.text("config-track-tap-hint"),
+                html! {
+                    <TapSelect
+                        current={track.insertion}
+                        prompt={self.l10n.text("config-track-tap")}
+                        test="config-track-tap"
+                        disabled={!tap_usable}
+                        onchange={ctx.link().callback(Msg::SetTrackTap)} />
+                },
+                ctx.link()
+                    .callback(|()| Msg::SetTrackTap(Insertion::default())),
+            );
+
+            let playback_hint = self.l10n.text(if fed {
+                "config-track-playback-fed-hint"
+            } else {
+                "config-track-playback-hint"
+            });
+
+            let playback = self.setting(
+                "config-track-playback",
+                playback_hint,
+                html! {
+                    <TapSelect
+                        current={track.playback_insertion}
+                        prompt={self.l10n.text("config-track-playback")}
+                        test="config-track-playback"
+                        disabled={!playback_usable}
+                        onchange={ctx.link().callback(Msg::SetTrackPlayback)} />
+                },
+                ctx.link()
+                    .callback(|()| Msg::SetTrackPlayback(Insertion::default())),
+            );
+
+            let feed_point = self.setting(
+                "config-track-feed-point",
+                self.l10n.text("config-track-feed-point-hint"),
+                html! {
+                    <TapSelect
+                        current={track.feeds().map(|(_, insertion)| insertion).unwrap_or_default()}
+                        prompt={self.l10n.text("config-track-feed-point")}
+                        test="config-track-feed-point"
+                        disabled={!feed_usable}
+                        onchange={ctx.link().callback(Msg::SetTrackFeedPoint)} />
+                },
+                ctx.link()
+                    .callback(|()| Msg::SetTrackFeedPoint(Insertion::default())),
+            );
+
+            html! {
+                <>
+                    {tap}
+                    {playback}
+                    {feed_point}
+                </>
+            }
+        });
+
         let desktop_field = self.desktop(ctx).map(|desktop| {
             let onclick = ctx
                 .link()
@@ -1237,6 +1361,7 @@ impl Component for Config {
                 {identity_fields}
                 {controller_fields}
                 {track_fields}
+                {track_point_fields}
                 {meter_field}
                 {trim_field}
                 {balance_field}
@@ -2187,11 +2312,6 @@ pub(crate) fn tap_glyph(insertion: Insertion) -> Html {
     html! {
         <span class={classes!("tap", "body-tap", name)} />
     }
-}
-
-/// The four tap points as the rows a menu offers, with the one it is at marked.
-pub(crate) fn insertion_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
-    choices(&current, &insertion_choices(Insertion::ALL), on_change)
 }
 
 /// The same glyph as [`tap_glyph`], as a menu wears it: how tall it stands is

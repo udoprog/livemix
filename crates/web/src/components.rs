@@ -152,9 +152,7 @@ mod inspector;
 pub(crate) use self::inspector::Inspector;
 
 mod config;
-pub(crate) use self::config::{
-    Config, ConfigTarget, insertion_choices, insertion_toggle, menu_tap_glyph, tap_glyph,
-};
+pub(crate) use self::config::{Config, ConfigTarget, insertion_choices, tap_glyph};
 
 mod clock;
 pub(crate) use self::clock::ToolbarClock;
@@ -282,7 +280,7 @@ mod session_config;
 pub(crate) use self::session_config::SessionConfig;
 
 mod tracks;
-pub(crate) use self::tracks::{Stretch, Tracks};
+pub(crate) use self::tracks::{Point, Stretch, Tracks, point_has_audio};
 
 mod transport;
 pub(crate) use self::transport::{TransportBar, timecode};
