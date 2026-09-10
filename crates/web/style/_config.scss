@@ -14,6 +14,7 @@
     align-items: center;
     gap: $padding-sm;
     margin-bottom: $padding;
+    grid-column: 1 / -1;
 }
 
 // One square on that run, wearing one glyph. The square comes from pairing the
