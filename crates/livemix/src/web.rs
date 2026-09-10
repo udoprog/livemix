@@ -3312,6 +3312,101 @@ mod tests {
         }
     }
 
+    /// **A take being recorded still answers past its first real decimation.**
+    /// `live_peaks_keep_frame_coordinates_after_decimation` above proves the
+    /// arithmetic with a hand-built jump straight to a decimated bucket; this
+    /// drives an actual [`PeakWriter`] across [`crate::tracks::file::LIVE_MAX_BUCKETS`]
+    /// the way `tracks::store`'s capture loop does -- shape/closed/since and a
+    /// republish on every bucket change -- so a bug that only shows up once a
+    /// take has genuinely crossed the boundary, rather than one visible in a
+    /// fixture assembled at the far side of it, has somewhere to happen.
+    #[tokio::test]
+    async fn a_recording_take_still_answers_past_its_first_decimation() {
+        use crate::shared::Shared;
+        use crate::tracks::file::{LIVE_MAX_BUCKETS, PEAK_BUCKET, PeakWriter};
+        use crate::tracks::peaks::Cache;
+
+        let config = crate::config::Config::new();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
+        let state = shared.shared();
+        let track = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+
+        let mut writer = PeakWriter::new(1);
+        let mut published_bucket = 0u32;
+        let mut published = 0usize;
+
+        const CHUNK: usize = 65_536;
+        let boundary = u64::from(LIVE_MAX_BUCKETS as u32) * u64::from(PEAK_BUCKET);
+        let target = boundary + CHUNK as u64 * 4;
+
+        let mut block = vec![0.0f32; CHUNK];
+        let mut frame = 0u64;
+
+        while frame < target {
+            for (i, sample) in block.iter_mut().enumerate() {
+                let f = frame + i as u64;
+                *sample = ((f % 2_000) as f32 / 1_000.0) - 1.0;
+            }
+
+            writer.push(&block);
+            frame += CHUNK as u64;
+
+            let (bucket, channels) = writer.shape();
+
+            if bucket != published_bucket {
+                published_bucket = bucket;
+                published = 0;
+            }
+
+            let closed = writer.closed();
+
+            if closed > published {
+                let (min, max) = writer.since(published);
+                state.extend_peaks(snippet_id, bucket, channels, min, max);
+                published = closed;
+            }
+        }
+
+        assert_eq!(
+            published_bucket, 128,
+            "the run was not long enough to have decimated even once"
+        );
+
+        let cache = Cache::default();
+        let want = PEAK_BUCKET;
+        let from = (boundary / u64::from(want)) as u32 + 10;
+        let to = from + 20;
+
+        let answer = super::snippet_peaks(
+            &state,
+            &cache,
+            &api::SnippetPeaksRequest {
+                snippet_id,
+                recording_id,
+                part: 0,
+                offset: 0,
+                len: frame,
+                bucket: want,
+                from,
+                to,
+            },
+        )
+        .await;
+
+        assert!(answer.answered, "the desk found nothing to read at all");
+        assert!(
+            !answer.min.is_empty(),
+            "a take that crossed its first decimation while it was still recording \
+             answers past that point with nothing, which draws flat and never \
+             redraws"
+        );
+    }
+
     /// **One unquotable fault makes the whole answer generic.** A list that
     /// names two items and silently omits a third reads as a complete account
     /// of what went wrong, and is not one.
