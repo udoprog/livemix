@@ -553,6 +553,7 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
     lane_points(driver, [false, false, false]).await?;
+    driver.snapshot("lane-menu-playback-tap").await?;
 
     // The playback point is its own value, independent of the record tap: it
     // is set directly and does not touch the feed at all.
@@ -600,6 +601,7 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
         .press_nth("menu [data-test='select-option']", 0)
         .await?;
     lane_points(driver, [false, true, false]).await?;
+    driver.snapshot("lane-menu-playback-tap-fed").await?;
     let after = driver
         .find_all(By::Css(format!("{MENU_POINT} .tap")))
         .await?[2]
