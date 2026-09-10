@@ -3255,7 +3255,14 @@ impl Tracks {
             .is_some_and(|track| track.feed.is_some())
     }
 
-    /// Where on the strip a lane taps, records, or plays back.
+    /// Where on the strip a lane taps, records, or plays back. Tap and
+    /// Playback share a row, and the glyph alone draws the same insertion
+    /// diagram for both when they sit at the same point. Playback takes the
+    /// strip's own `source-tap` colour rather than `meter-tap`'s - the same
+    /// pairing a strip's meter and source taps already use to read apart
+    /// beside each other - so the two are told apart by colour rather than
+    /// by hovering for a tooltip. Feed stands alone in its own row and keeps
+    /// `meter-tap`.
     fn point_button(
         &self,
         ctx: &Context<Self>,
@@ -3273,8 +3280,13 @@ impl Tracks {
             Point::Feed => "tracks-feed-at",
         };
 
+        let purpose = match point {
+            Point::Playback => "source-tap",
+            Point::Tap | Point::Feed => "meter-tap",
+        };
+
         Block::new(
-            "meter-tap",
+            purpose,
             "lane-menu-point",
             self.l10n.text(if fed || audio {
                 title
