@@ -1315,11 +1315,6 @@ impl Rig {
         if let Some(d) = self.mixer.outputs.get_mut(slot) {
             d.monitor = monitor;
         }
-        self.mixer.solo.has_monitor = self
-            .mixer
-            .outputs
-            .iter()
-            .any(|d| d.monitor && !d.retiring && d.audio_channels() != 0);
     }
 
     /// Where a soloed strip is tapped.

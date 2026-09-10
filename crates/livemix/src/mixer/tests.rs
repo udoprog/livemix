@@ -1064,7 +1064,7 @@ fn a_solo_reaches_the_monitor_and_leaves_the_mix_alone() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
     assert_eq!(rig.published(1, 0), &a[..]);
     assert_eq!(rig.normal_output(0, 0), vec![0.75f32; 64]);
     assert_eq!(rig.normal_output(1, 0), vec![0.75f32; 64]);
@@ -1073,7 +1073,41 @@ fn a_solo_reaches_the_monitor_and_leaves_the_mix_alone() {
     rig.cycle().expect("sum input and shared-bus output taps");
     assert_eq!(rig.published(1, 0), &[1.0; 64]);
     assert_eq!(rig.normal_output(0, 0), &[0.75; 64]);
-    assert_eq!(rig.published(0, 0), &[0.0; 64]);
+    assert_eq!(rig.published(0, 0), &[0.75; 64]);
+}
+
+/// A completely unrelated non-monitor output -- fed by a different strip and
+/// never near the soloed one -- keeps delivering its own signal untouched, both
+/// before and during a solo elsewhere.
+#[test]
+fn an_unrelated_non_monitor_output_keeps_delivering_through_a_solo() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 1)
+        .send(0, 0)
+        .send(1, 1)
+        .build();
+
+    rig.set_monitor(0, true);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(1, 0), &vec![0.5f32; 64][..]);
+
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+    assert_eq!(rig.published(1, 0), &vec![0.5f32; 64][..]);
 }
 
 /// Two soloed strips are summed into the one cue, which is what makes solo a
@@ -1291,12 +1325,12 @@ fn soloing_a_dca_solos_what_it_rides() {
     );
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 
     rig.set_monitor(1, false);
     settle(&mut rig);
-    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
 
     dca.store(State::default());
     settle(&mut rig);
@@ -1751,9 +1785,10 @@ fn a_post_fader_cue_follows_the_actual_mute() {
     );
 }
 
-/// Without a monitor every ordinary audio output receives the listening sum.
+/// With no monitor configured anywhere, soloing is simply inaudible: an
+/// ordinary output keeps publishing its normal mix regardless.
 #[test]
-fn listening_falls_back_to_ordinary_outputs() {
+fn listening_never_reaches_an_ordinary_output_without_a_monitor() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1774,12 +1809,13 @@ fn listening_falls_back_to_ordinary_outputs() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
 }
 
-/// Only selected taps contribute to the fallback listening sum.
+/// Selecting more strips without a monitor still changes nothing an ordinary
+/// output publishes -- there is no cue for it to fall back to.
 #[test]
-fn unrelated_strips_stay_out_of_fallback_listening_until_soloed() {
+fn soloing_more_strips_without_a_monitor_still_changes_nothing_published() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1799,16 +1835,17 @@ fn unrelated_strips_stay_out_of_fallback_listening_until_soloed() {
 
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
-    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.875f32; 64][..]);
     rig.set_solo(Target::Input(2), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.375f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.875f32; 64][..]);
 }
 
-/// The fallback sum excludes unrelated material entirely.
+/// Unselected audio keeps reaching an ordinary output without a monitor --
+/// solo has nothing to exclude it from.
 #[test]
-fn fallback_listening_does_not_mix_in_unselected_audio() {
+fn unselected_audio_still_reaches_an_ordinary_output_without_a_monitor() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1826,12 +1863,13 @@ fn fallback_listening_does_not_mix_in_unselected_audio() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
 }
 
-/// An assigned audio monitor takes listening away from ordinary devices.
+/// An assigned audio monitor changes only what it itself publishes; an
+/// ordinary device keeps its normal mix.
 #[test]
-fn a_configured_monitor_suppresses_ordinary_audio_deliveries() {
+fn a_configured_monitor_does_not_suppress_ordinary_audio_deliveries() {
     let mut rig = Rig::builder()
         .duration(64)
         .input(Kind::Mono)
@@ -1853,7 +1891,7 @@ fn a_configured_monitor_suppresses_ordinary_audio_deliveries() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 }
 
@@ -1879,7 +1917,7 @@ fn the_cue_level_trims_what_a_monitor_hears() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 }
 
@@ -1940,7 +1978,7 @@ fn unrelated_strips_stay_out_of_the_cue_until_soloed() {
     rig.set_solo(Target::Input(2), 1.0, true);
     settle(&mut rig);
 
-    assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.875f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.375f32; 64][..]);
 }
 
@@ -1959,6 +1997,8 @@ fn soloing_a_bus_keeps_what_feeds_it() {
         .send(0, 0)
         .send(1, 0)
         .build();
+
+    rig.set_monitor(0, true);
 
     rig.feed(0, &vec![0.25f32; 64]);
     rig.feed(1, &vec![0.5f32; 64]);
@@ -2078,21 +2118,18 @@ fn listening_matches_every_actual_muted_tap_without_changing_processing_or_recor
                         tapped,
                         "not the actual tap at {target:?}/{insertion:?}/{cycle}"
                     );
-                    assert!(
-                        listening
-                            .published(0, 0)
-                            .iter()
-                            .all(|sample| *sample == 0.0)
-                    );
                 } else {
-                    for output in 0..2 {
-                        assert_eq!(
-                            listening.published(output, 0),
-                            normal.published(output, 0),
-                            "clearing solo changed the preserved effect state"
-                        );
-                    }
+                    assert_eq!(
+                        listening.published(1, 0),
+                        normal.published(1, 0),
+                        "clearing solo changed the preserved effect state"
+                    );
                 }
+                assert_eq!(
+                    listening.published(0, 0),
+                    normal.published(0, 0),
+                    "a non-monitor output was not left publishing its own mix at {target:?}/{insertion:?}/{cycle}"
+                );
                 heard |= tapped.iter().any(|sample| sample.abs() > 1e-5);
                 for output in 0..2 {
                     assert_eq!(
@@ -2255,8 +2292,10 @@ fn an_unconnected_soloed_output_renders_once_and_bypasses_destination_processing
     );
 }
 
+/// A monitor flag on a MIDI-only port has nowhere to send an audio cue, so it
+/// has no bearing on any actual audio output.
 #[test]
-fn a_midi_only_monitor_does_not_disable_audio_fallback() {
+fn a_midi_only_monitor_does_not_affect_audio_outputs() {
     let mut rig = Rig::builder()
         .duration(64)
         .mixed_input(Kind::Mono)
@@ -2269,7 +2308,7 @@ fn a_midi_only_monitor_does_not_disable_audio_fallback() {
     rig.set_solo(Target::Input(0), 1.0, true);
     rig.feed(0, &[0.25; 64]);
     rig.feed_midi(0, &[(3, &[0x90, 60, 96])]);
-    rig.cycle().expect("fallback beside MIDI monitor");
+    rig.cycle().expect("audio beside a MIDI-only monitor");
     assert_eq!(rig.published(0, 0), &[0.25; 64]);
     assert_eq!(rig.published_midi(1), [(3, vec![0x90, 60, 96])]);
 }
@@ -2316,7 +2355,7 @@ fn plugin_only_output_and_bus_taps_are_available_to_listening() {
         rig.cycle().expect("same-cycle plugin-only listening");
         assert_eq!(rig.published(1, 0), &[0.375; 64]);
         assert_eq!(rig.normal_output(0, 0), &[0.375; 64]);
-        assert_eq!(rig.published(0, 0), &[0.0; 64]);
+        assert_eq!(rig.published(0, 0), &[0.375; 64]);
     }
 }
 
@@ -2340,7 +2379,7 @@ fn listening_to_an_external_synth_return_does_not_interrupt_its_midi_supply() {
         rig.cycle().expect("external synth supply and return");
         assert_eq!(rig.published_midi(1), [(3, data.to_vec())]);
         assert_eq!(rig.published(2, 0), &[0.5; 64]);
-        assert_eq!(rig.published(0, 0), &[0.0; 64]);
+        assert_eq!(rig.published(0, 0), &[0.5; 64]);
     }
 }
 
@@ -2369,7 +2408,7 @@ fn listening_to_a_synth_bus_keeps_internal_and_external_midi_running() {
     assert_eq!(rig.published_midi(2), [(0, vec![0x90, 60, 100])]);
     assert!(peak(rig.published(1, 0)) > 0.0);
     assert_eq!(rig.published(1, 0), rig.normal_output(0, 0));
-    assert_eq!(rig.published(0, 0), &[0.0; 64]);
+    assert_eq!(rig.published(0, 0), rig.normal_output(0, 0));
     rig.feed_midi(0, &[]);
     rig.set_solo(Target::Output(0), 1.0, true);
     rig.set_solo(Target::Bus(0), 1.0, false);
@@ -6016,8 +6055,8 @@ fn a_bus_carrying_both_answers_one_solo_in_two_passes() {
     settle(&mut rig);
 
     assert!(
-        rig.published(0, 0).iter().all(|&s| s == 0.0),
-        "soloing the keyboard's send left the microphone in the mix"
+        rig.published(0, 0).iter().all(|&s| s == 1.0),
+        "soloing the keyboard's send silenced an ordinary output with no monitor configured"
     );
 
     rig.feed_midi(1, &[(0, &[0x90, 64, 100])]);

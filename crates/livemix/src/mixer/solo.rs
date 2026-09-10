@@ -11,7 +11,6 @@ pub(crate) struct SoloBus {
     pub(crate) scratch: Scratch,
     rendered: Scratch,
     pub(crate) insertion: Insertion,
-    pub(crate) has_monitor: bool,
     pub(crate) level: f32,
     pub(crate) active: bool,
 }
@@ -23,7 +22,6 @@ impl Default for SoloBus {
             scratch: Scratch::preallocated(),
             rendered: Scratch::preallocated(),
             insertion: Insertion::default(),
-            has_monitor: false,
             level: 1.0,
             active: false,
         }
@@ -100,16 +98,11 @@ impl SoloBus {
 
     /// Fold one device channel without overwriting its strip's normal buffer.
     /// The scratch is reused only after the transport has copied the samples.
-    pub(crate) fn deliver(
-        &mut self,
-        channel: usize,
-        count: usize,
-        audible: bool,
-        duration: usize,
-    ) -> &[f32] {
+    /// Only called for a port the caller has already confirmed is a monitor.
+    pub(crate) fn deliver(&mut self, channel: usize, count: usize, duration: usize) -> &[f32] {
         self.rendered.begin(1, duration);
         let delivery = ChannelMap::fold(self.scratch.len, count);
-        if audible && let Some(out) = self.rendered.channels.first_mut() {
+        if let Some(out) = self.rendered.channels.first_mut() {
             let sources = (0..self.scratch.len)
                 .filter(|&s| delivery.get(s, channel))
                 .count();

@@ -1902,12 +1902,13 @@ impl Processor {
 
                 window.output_events_dropped += u64::from(c.events.take_dropped());
                 published.stalled
-            } else if solo.cues() && !d.retiring {
+            } else if solo.cues() && !d.retiring && d.monitor {
                 // Normal chains, captures and taps have all run exactly once.
                 // Listening substitutes only what leaves the device, never
-                // the normal graph buffers or the MIDI beside this channel.
-                let audible = !solo.has_monitor || d.monitor;
-                transport.publish(acquired, solo.deliver(channel, count, audible, duration))
+                // the normal graph buffers or the MIDI beside this channel --
+                // and only on a port marked as a monitor. Every other output
+                // keeps publishing its own mix, solo or not.
+                transport.publish(acquired, solo.deliver(channel, count, duration))
             } else {
                 transport.publish(acquired, &c.buffer)
             };

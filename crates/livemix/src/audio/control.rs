@@ -594,10 +594,6 @@ pub(crate) fn attach_plugins(
 pub(crate) fn apply_solo(mixer: &mut Processor, config: &api::SoloConfig) {
     mixer.solo.insertion = config.insertion;
     mixer.solo.level = dsp::from_db(config.level_db);
-    mixer.solo.has_monitor = mixer
-        .outputs
-        .iter()
-        .any(|d| d.monitor && !d.retiring && d.audio_channels() != 0);
 }
 
 /// Tell every strip and every bus which DCAs are riding it, again.
@@ -1463,8 +1459,10 @@ mod tests {
     /// Cycles to close one health window at a 64-frame quantum and 48 kHz.
     const WINDOW: usize = 800;
 
+    /// Marking, unlinking, retiring or removing one output as a monitor never
+    /// touches what an unrelated, never-monitor output publishes.
     #[test]
-    fn listening_monitor_selection_tracks_real_audio_capability_and_retirement() {
+    fn changing_another_outputs_monitor_status_never_touches_an_unrelated_output() {
         use crate::mixer::testing::Target;
         let mut rig = Rig::builder()
             .duration(64)
@@ -1490,23 +1488,26 @@ mod tests {
             .0;
         rig.mixer.outputs[midi_slot].monitor = true;
         super::apply_solo(&mut rig.mixer, &api::SoloConfig::default());
-        rig.cycle().expect("MIDI monitor leaves audio fallback");
+        rig.cycle()
+            .expect("a MIDI-only monitor flag beside plain audio");
         assert_eq!(rig.published(0, 0), &[0.25; 64]);
 
         rig.mixer.outputs[monitor_slot].monitor = true;
         rig.unlink(1);
         super::apply_solo(&mut rig.mixer, &api::SoloConfig::default());
         rig.cycle()
-            .expect("configured disconnected audio monitor still owns listening");
-        assert_eq!(rig.published(0, 0), &[0.0; 64]);
+            .expect("a disconnected audio monitor beside an unrelated output");
+        assert_eq!(rig.published(0, 0), &[0.25; 64]);
 
         super::retire_output(&mut rig.mixer, monitor_slot);
         super::apply_solo(&mut rig.mixer, &api::SoloConfig::default());
-        rig.cycle().expect("retired monitor restores fallback");
+        rig.cycle()
+            .expect("retiring the monitor leaves the other output alone");
         assert_eq!(rig.published(0, 0), &[0.25; 64]);
         super::remove_port(&mut rig.mixer, monitor_slot, api::Direction::Output);
         super::apply_solo(&mut rig.mixer, &api::SoloConfig::default());
-        rig.cycle().expect("removed monitor leaves fallback");
+        rig.cycle()
+            .expect("removing the monitor leaves the other output alone");
         assert_eq!(rig.published(0, 0), &[0.25; 64]);
     }
 
