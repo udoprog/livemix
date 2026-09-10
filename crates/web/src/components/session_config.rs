@@ -27,6 +27,10 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) session_id: SessionId,
+    /// The session this client has joined. `RawTarget::Session` resolves
+    /// server-side against whichever session that is, not against
+    /// `session_id`, so the raw square is only offered when the two agree.
+    pub(crate) current_session: SessionId,
 }
 
 pub(crate) struct SessionConfig {
@@ -165,7 +169,7 @@ impl Component for SessionConfig {
             <div class="form">
                 <RelatedToolbar
                     label={self.l10n.text("config-related-label")}
-                    items={self.related()}
+                    items={self.related(ctx)}
                 />
 
                 <Note
@@ -225,7 +229,17 @@ impl SessionConfig {
     /// The one destination a session offers: what is actually stored against
     /// it. Kept as a single-square toolbar, matching the run [`Config`] draws
     /// for every other target, rather than a bare button standing alone.
-    fn related(&self) -> Vec<RelatedItem> {
+    ///
+    /// `RawTarget::Session` is a unit variant resolved against the client's
+    /// own joined session, not against whichever session this window
+    /// happens to be showing -- so the square is withheld unless the two are
+    /// the same session, or it would open a different session's settings
+    /// than the one on screen.
+    fn related(&self, ctx: &Context<Self>) -> Vec<RelatedItem> {
+        if ctx.props().session_id != ctx.props().current_session {
+            return Vec::new();
+        }
+
         let open_windows = self.open_windows.clone();
         let window = WindowKind::Raw(RawTarget::Session);
 

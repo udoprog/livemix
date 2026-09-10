@@ -310,6 +310,7 @@ e2e::harness! {
         a_mixer_is_copied_into_another_session,
         a_mixer_is_moved_out_of_the_session_it_was_made_in,
         a_session_wears_its_colour_down_to_its_glyphs,
+        a_session_that_is_not_joined_offers_no_raw_square,
         a_crowded_session_pickers_rows_keep_their_height,
     },
     settings::{

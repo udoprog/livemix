@@ -46,6 +46,18 @@ const SESSION_CONFIGURE: &str = "[data-test='session-configure']";
 const CONFIGURE_GLYPH: &str = "[data-test='session-configure'] icon";
 const SELECT_GLYPH: &str = "[data-test='session-select'] icon[name='rectangle-stack']";
 
+/// The same button, but read off a row that is not the session being looked
+/// through -- the one way to open the session window on a subject other than
+/// the one this client has joined.
+const SESSION_CONFIGURE_OTHER: &str =
+    ".session-option:not(.active) [data-test='session-configure']";
+
+/// The session window's own raw-settings square, offered only when the
+/// window's subject is the session this client has joined -- `RawTarget::Session`
+/// resolves against the join, not against whichever session the window happens
+/// to be showing.
+const SESSION_RELATED_RAW: &str = "[data-test='session-related-raw']";
+
 /// Gives a session a colour. The trigger stands in the settings window; the
 /// roll is in the popover it opens, which is drawn into the body rather than
 /// under the window. Rolled rather than typed because an `<input type="color">`
@@ -625,6 +637,69 @@ pub async fn a_session_wears_its_colour_down_to_its_glyphs(
         stack_colour == button_colour,
         "the picker's glyph is drawn in {stack_colour} where the picker is {button_colour}"
     );
+
+    Ok(())
+}
+
+/// **A session window opened on a row that is not the one joined offers no
+/// raw square.** `SESSION_CONFIGURE` works on any row in the picker, joined
+/// or not, and the session window is a singleton that just re-aims to
+/// whatever row was pressed -- so aiming it at a session other than the one
+/// this client is in is one click away. `RawTarget::Session` resolves
+/// server-side against the join, not against the window's own subject, so
+/// pressing the square in that state would show a different session's
+/// stored settings than the one on screen. The square must come and go with
+/// the aim: present while the window shows the joined session, gone the
+/// moment it is re-aimed at the other one.
+#[tracing::instrument(skip_all)]
+pub async fn a_session_that_is_not_joined_offers_no_raw_square(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 1).await?;
+    driver.find_one_by(SESSION_CONFIGURE).await?.click().await?;
+    driver.wait_count(SESSION_WINDOW, 1).await?;
+
+    let name = driver.find_one_by(SESSION_NAME).await?;
+    name.clear().await?;
+    name.send_keys("First\u{e007}").await?;
+    driver.wait_texts(SESSION_SELECT_NAME, ["First"]).await?;
+
+    driver.wait_count(SESSION_RELATED_RAW, 1).await?;
+
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 1).await?;
+    driver.find_one_by(SESSION_ADD).await?.click().await?;
+    driver.wait_count(SESSION_WINDOW, 1).await?;
+
+    let name = driver.find_one_by(SESSION_NAME).await?;
+    name.clear().await?;
+    name.send_keys("Second\u{e007}").await?;
+    driver.wait_texts(SESSION_SELECT_NAME, ["Second"]).await?;
+
+    driver.wait_count(SESSION_RELATED_RAW, 1).await?;
+
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 2).await?;
+    driver
+        .find_one_by(SESSION_CONFIGURE_OTHER)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(SESSION_WINDOW, 1).await?;
+
+    driver
+        .wait_until(
+            "the session window to re-aim at the session not joined",
+            async || Ok(driver.find_one_by(SESSION_NAME).await?.value().await? == "First"),
+        )
+        .await?;
+
+    driver.snapshot("session-not-joined-no-raw-square").await?;
+    driver.wait_count(SESSION_RELATED_RAW, 0).await?;
 
     Ok(())
 }

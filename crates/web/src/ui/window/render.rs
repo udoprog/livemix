@@ -268,7 +268,10 @@ impl WindowManager {
                 }
             }
             WindowKind::Session => match self.session_aim() {
-                Some(session_id) => html! { <SessionConfig {session_id} /> },
+                Some(session_id) => {
+                    let current_session = ctx.props().session;
+                    html! { <SessionConfig {session_id} {current_session} /> }
+                }
                 None => html! {
                     <p class="config-empty">{self.l10n.text("session-empty")}</p>
                 },
