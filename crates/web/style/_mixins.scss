@@ -282,23 +282,12 @@
     border-radius: $radius;
 }
 
-@mixin fader-hatch {
-    background-image: repeating-linear-gradient(
-        135deg,
-        theme.alpha(var(--toward-fore), 26%) 0 $fader-hatch-line,
-        transparent $fader-hatch-line ($fader-hatch-line + $fader-hatch-gap)
-    );
-}
-
 @mixin pre-fader-tint($amount: $fader-tint) {
     background-color: theme.alpha($danger-color, $amount);
-
-    @include fader-hatch;
 }
 
 @mixin post-fader-tint($amount: $fader-tint) {
     background-color: theme.alpha($success-color, $amount);
-    background-image: none;
 }
 
 @mixin drop-ghost {
