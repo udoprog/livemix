@@ -271,11 +271,6 @@
     }
 }
 
-span.tracks-name {
-    display: block;
-    @include truncate;
-}
-
 .tracks-title {
     gap: $padding-xxs;
 
@@ -310,22 +305,18 @@ span.tracks-name {
 }
 
 .tracks-name {
+    display: block;
+    width: 100%;
+    line-height: 1.2;
+    margin: 0;
+    padding: $padding-xs;
     font-weight: 600;
-    min-width: 0;
     font-size: inherit;
+    font-family: inherit;
+    min-width: 0;
+    color: inherit;
 
-    @extend %tracks-band-line;
-
-    &:focus {
-        outline: none;
-
-        @include ring($primary-color);
-    }
-
-    &::placeholder {
-        color: inherit;
-        opacity: 0.6;
-    }
+    @include truncate;
 }
 
 .tracks-controls {
