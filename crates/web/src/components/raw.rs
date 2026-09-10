@@ -986,7 +986,8 @@ impl Raw {
             ConfigField::Name
             | ConfigField::Color
             | ConfigField::TextColor
-            | ConfigField::Height => {
+            | ConfigField::Height
+            | ConfigField::PlaybackInsertion => {
                 if let Some(value) = value {
                     self.global.set_track_config(id, key, value);
                 }
