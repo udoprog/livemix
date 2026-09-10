@@ -616,8 +616,8 @@ strip-fx = Plugin chain: { $count ->
     }. Click to open the editor.
 strip-chain-slot-engaged = { $effect }: { $position }. Click to open its settings, or the power button to bypass it.
 strip-chain-slot-bypassed = { $effect }: { $position }. Click to open its settings, or the power button to engage it.
-strip-chain-before-fader = runs before the fader (red tint with diagonal stripes)
-strip-chain-after-fader = runs after the fader (green tint, solid without stripes)
+strip-chain-before-fader = runs before the fader (red tint)
+strip-chain-after-fader = runs after the fader (green tint)
 strip-chain-fader = FADER
 strip-chain-fader-hint = The strip's fader
 strip-trim = Input trim, applied ahead of the meter and the fader

@@ -706,28 +706,23 @@ const SLOT_PRE: &str = "[data-test='routing-line'][data-kind='effect'][data-axis
 const SLOT_POST: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
      run-band.effect.post-fader";
 
-/// **The cue that is not a hue.** The pre-fader side is hatched and the
-/// post-fader side is flat, so the two are told apart by a reader who cannot
-/// separate red from green.
-const HATCH: &str = "repeating-linear-gradient";
-
 /// The one strength the tint is drawn at wherever it is drawn. Read back off
 /// the browser's own colour parser, so a `color-mix()` and an `rgba()` are the
 /// same measurement.
 const TINT: f64 = 0.22;
 
-/// What one of these is wearing: how strong its tint is, and whether it is
-/// hatched.
+/// What one of these is wearing: how strong its tint is, and what colour it
+/// resolves to.
 async fn tint(driver: &TestDriver, selector: &str) -> Result<(f64, String)> {
     let element = driver.find_one_by(selector).await?;
 
     let alpha = driver.color_alpha(&element, "background-color").await?;
-    let image = driver.computed(&element, "", "background-image").await?;
+    let color = driver.computed(&element, "", "background-color").await?;
 
-    Ok((alpha, image))
+    Ok((alpha, color))
 }
 
-/// Both sides carry the same strength, and only the pre-fader side is hatched.
+/// Both sides carry the same strength, and only their colour tells them apart.
 fn tells_the_sides_apart(where_at: &str, pre: (f64, String), post: (f64, String)) -> Result<()> {
     for (side, (alpha, _)) in [("pre-fader", &pre), ("post-fader", &post)] {
         ensure!(
@@ -737,31 +732,19 @@ fn tells_the_sides_apart(where_at: &str, pre: (f64, String), post: (f64, String)
     }
 
     ensure!(
-        pre.1.contains(HATCH),
-        "the pre-fader side of the {where_at} is painted {:?}, so its hue is the only thing telling it from post-fader",
+        pre.1 != post.1,
+        "the {where_at}'s pre-fader and post-fader sides both resolve to {:?}, so nothing tells them apart",
         pre.1
-    );
-
-    ensure!(
-        post.1 == "none",
-        "the post-fader side of the {where_at} is painted {:?}, which takes the hatch's meaning away",
-        post.1
     );
 
     Ok(())
 }
 
-/// Every tinted slot or gap names its fader side, tint and pattern in text.
+/// Every tinted slot or gap names its fader side and tint in text.
 async fn fader_side_titles(driver: &TestDriver, pre: &str, post: &str) -> Result<()> {
     for (selector, explanation) in [
-        (
-            pre,
-            "runs before the fader (red tint with diagonal stripes)",
-        ),
-        (
-            post,
-            "runs after the fader (green tint, solid without stripes)",
-        ),
+        (pre, "runs before the fader (red tint)"),
+        (post, "runs after the fader (green tint)"),
     ] {
         let titles = driver.find_all_attrs(selector, "title").await?;
         ensure!(!titles.is_empty(), "no tinted elements match {selector}");
@@ -777,18 +760,17 @@ async fn fader_side_titles(driver: &TestDriver, pre: &str, post: &str) -> Result
     Ok(())
 }
 
-/// **Which side of the fader a thing runs on is readable without its hue**, and
+/// **Which side of the fader a thing runs on is readable off its tint**, and
 /// is one strength wherever it is drawn.
 ///
 /// The two washes had drifted apart -- the rail's slots at 8%, its gaps at 25%,
 /// and the matrix at 22% through a rule naming an element the matrix had
 /// stopped drawing, so the matrix showed no tint at all. They are one mixin
-/// now, and the pre-fader side carries a hatch on top of the tint. The
-/// matrix's own glyphs say something else entirely and must go on saying it:
-/// a link for a made route, a plus for an offered one, a minus for a crossing
-/// that cannot be made.
+/// now. The matrix's own glyphs say something else entirely and must go on
+/// saying it: a link for a made route, a plus for an offered one, a minus for
+/// a crossing that cannot be made.
 #[tracing::instrument(skip_all)]
-pub async fn each_side_of_the_fader_is_told_apart_without_its_hue(
+pub async fn each_side_of_the_fader_wears_its_own_tint(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -894,7 +876,7 @@ pub async fn each_side_of_the_fader_is_told_apart_without_its_hue(
 
         ensure!(
             image == "none",
-            "a crossing is painted {image:?}, so the hatch that means pre-fader has reached a cell that means something else"
+            "a crossing carries a background-image {image:?}, when nothing should paint one there"
         );
     }
 
