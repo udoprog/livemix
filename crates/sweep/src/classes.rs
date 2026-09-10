@@ -135,6 +135,15 @@ const STYLED_ONLY: &[(&str, &str)] = &[
          reads it back as `Block::new(purpose, purpose, ...)` from the prop, \
          not a literal the sweep can trace across the two files",
     ),
+    (
+        "reorder",
+        "`tracks/takes.rs`'s take-stacking menu calls `menu_block(\"reorder\", \
+         ...)` for its raise/lower rows, and `menu_block` is not one of the \
+         sweep's ANCHORS either - the lane's own move-up/down used to call \
+         `Block::new(\"reorder\", ...)` directly, which is what kept this \
+         traceable before that pair moved to the settings page as plain \
+         buttons instead of `Block`s",
+    ),
 ];
 
 /// Suffixes a mixin paints onto a stem it does not otherwise name, so that
