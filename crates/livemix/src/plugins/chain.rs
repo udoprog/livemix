@@ -401,6 +401,27 @@ impl Chain {
         self.active
     }
 
+    /// **Publish every slot's port meters to its shared cell.** Called every
+    /// cycle regardless of whether this chain is active, the same guarantee
+    /// [`Inserts::publish`] already gives the chain ends -- so a plugin whose
+    /// chain stops being processed keeps decaying to silence instead of
+    /// freezing at its last published reading. What decays is `advance`'s
+    /// concern and what is published is this one; `process`, when it runs at
+    /// all, only ever re-attacks the readings this hands on.
+    pub(crate) fn publish(&self) {
+        for slot in &self.slots {
+            for (side, count) in [
+                (Direction::Input, dsp::MAX_INPUTS),
+                (Direction::Output, dsp::MAX_OUTPUTS),
+            ] {
+                for index in 0..count {
+                    slot.meter_cells
+                        .store(side, index, slot.meters.levels(side, index));
+                }
+            }
+        }
+    }
+
     /// Whether an enabled slot in this chain makes audio out of nothing, given
     /// whether `notes` reach the host this chain stands on. See [`dsp::Source`]:
     /// `enabled` rather than `engaged` because what is asked is a stored choice
@@ -719,16 +740,6 @@ impl Chain {
                 }
             }
 
-            for (side, count) in [
-                (Direction::Input, dsp::MAX_INPUTS),
-                (Direction::Output, dsp::MAX_OUTPUTS),
-            ] {
-                for index in 0..count {
-                    slot.meter_cells
-                        .store(side, index, slot.meters.levels(side, index));
-                }
-            }
-
             if let Some((input, output)) = levels.audio() {
                 let (detector, curve_out) = levels.operating().unwrap_or((input, input));
 
@@ -868,12 +879,16 @@ impl Inserts {
         self.post.metered = metered;
     }
 
-    /// **Publish both ends of this host's chain.** A host has two insert
-    /// points and the matrix gives it one chain end, so the pair carries the
-    /// louder boundary of the two -- which on the ordinary desk, with plugins
-    /// at one insertion only, is exactly that chain's own.
+    /// **Publish both ends of this host's chain, and every plugin port
+    /// between them.** A host has two insert points and the matrix gives it
+    /// one chain end, so the pair carries the louder boundary of the two --
+    /// which on the ordinary desk, with plugins at one insertion only, is
+    /// exactly that chain's own.
     #[inline]
     pub(crate) fn publish(&self) {
+        self.pre.publish();
+        self.post.publish();
+
         let Some(cell) = &self.chain_meters else {
             return;
         };
@@ -1178,5 +1193,76 @@ mod tests {
         chain.slots[0].configured = true;
         assert!(!chain.set_setting(changed, &key, &value));
         assert!(chain.slots[0].configured);
+    }
+
+    /// **A plugin's meter cells keep falling once its chain stops being
+    /// processed.** `advance` decays `Meters` unconditionally, but nothing
+    /// calls `Chain::process` for a chain nothing keeps engaged -- so if
+    /// `publish` were not equally unconditional, the last reading `process`
+    /// ever wrote would sit in the cell forever.
+    #[test]
+    fn a_plugins_meter_cells_keep_falling_once_its_chain_goes_idle() {
+        let mut chain = Chain {
+            slots: vec![configured_slot(
+                PluginId::random(),
+                ChainPorts::DEFAULT,
+                PluginWidth::FOLLOW,
+            )],
+            active: true,
+            ..Chain::default()
+        };
+
+        let cell = chain.slots[0].meter_cells.clone();
+
+        let mut channels = [vec![1.0; 8], vec![1.0; 8]];
+        let (first, second) = channels.split_at_mut(1);
+        let mut audio =
+            Blocks::new([first[0].as_mut_slice(), second[0].as_mut_slice()].into_iter());
+
+        let ctx = Ctx {
+            rate: 48_000.0,
+            frames: 8,
+        };
+
+        let mut bypass = Bypass::default();
+        bypass.reserve_limit();
+
+        let mut engine = crate::spectrum::SpectrumEngine::new();
+        let spectrum = engine.config(48_000);
+
+        chain.process(
+            ChainHost::Port {
+                id: api::PortId::new(1),
+            },
+            &mut audio,
+            Messages::default(),
+            &Keys::default(),
+            &mut Taps::default(),
+            &ctx,
+            &mut bypass,
+            &spectrum,
+        );
+
+        chain.publish();
+
+        let attacked = cell.load(Direction::Output, dsp::OUTPUT_MAIN).left;
+        assert!(attacked > 0.0);
+
+        // The chain goes idle -- process is never called again -- but advance
+        // still runs every cycle, the same as it would once nothing keeps this
+        // chain engaged.
+        let alpha = crate::gain_smoother::GainSmoother::default_alpha(crate::meter::RELEASE_NANOS);
+
+        for _ in 0..30 {
+            chain.advance(&ctx, crate::meter::RELEASE_NANOS, alpha);
+        }
+
+        chain.publish();
+
+        let decayed = cell.load(Direction::Output, dsp::OUTPUT_MAIN).left;
+        assert_eq!(
+            decayed, 0.0,
+            "meter cell should fall to silence without `process` running"
+        );
     }
 }
