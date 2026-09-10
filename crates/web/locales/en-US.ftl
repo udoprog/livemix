@@ -1172,8 +1172,12 @@ config-noun-controller = controller
 # field is an override rather than a name.
 config-noun-node = device
 config-node-name-hint = Local display name. Leave empty to use the device's published name.
+config-noun-track = track
 config-route-name = { $from } to { $to }
 config-empty = Right-click a strip's name and choose Settings.
+config-track-order = Order
+config-track-move-up = Move this track up
+config-track-move-down = Move this track down
 
 # The run of square buttons at the top of a settings window, one press per
 # window most nearly about the thing being edited: the row as a whole, and what
@@ -1363,15 +1367,7 @@ tracks-tool-paint = Paint
 tracks-tool-paint-hint = Drag to create an empty MIDI take
 tracks-paint-refused = Could not create a take. Check the recording directory in Settings > Tracks.
 tracks-remove = Remove the selected take
-tracks-remove-track = Remove this track and every take on it
 tracks-remove-track-recording = Stop recording before removing this lane.
-tracks-remove-track-label = Remove
-tracks-remove-track-prompt = Remove { $name }?
-tracks-remove-track-cascade = { $count ->
-        [0] This removes the empty track.
-        [one] This also removes its take. Unused recordings are kept in Removed takes once undo history releases them.
-       *[other] This also removes its { $count } takes. Unused recordings are kept in Removed takes once undo history releases them.
-    }
 tracks-remove-takes-prompt = { $count ->
         [one] Remove this take?
        *[other] Remove { $count } takes?
@@ -1381,10 +1377,6 @@ tracks-remove-takes-cascade = { $count ->
         [one] One selected take uses an unshared recording. The file stays available through undo history or Removed takes.
        *[other] { $count } selected takes use unshared recordings. The files stay available through undo history or Removed takes.
     }
-tracks-name = Track name. Leave empty to use the source channel's name.
-tracks-name-reset = Use the source channel's name
-tracks-colour = Colour
-tracks-colour-title = Colour for this track
 tracks-export = Export tracks
 tracks-export-takes = Export takes
 tracks-raise = Bring selected takes forward to play above overlapping takes
@@ -1419,8 +1411,6 @@ tracks-capture-audio-label = Audio
 tracks-capture-notes = Record MIDI only
 tracks-capture-notes-label = MIDI
 
-tracks-move-up = Move this track up
-tracks-move-down = Move this track down
 tracks-source-missing = Channel unavailable
 tracks-take-title = { $track } at { $at }, { $len } long
 
@@ -1453,6 +1443,8 @@ tracks-take-users-hint = { $count ->
 tracks-take-copy-path = Copy recording path on the server
 tracks-import = Import a WAV at the playhead. Sample rate and format are preserved.
 tracks-import-label = Import
+tracks-settings-open = Open this track's settings
+tracks-settings-open-label = Settings
 tracks-fold-refuse = Keep this take silent while the channel count differs
 tracks-fold-refuse-label = Don't play
 tracks-fold-down = Sum channels to fit the narrower destination

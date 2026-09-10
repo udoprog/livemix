@@ -53,6 +53,7 @@ enum StoredConfigTarget {
     Dca { dca: String },
     Controller { controller: String },
     Node { node: String },
+    Track { track: String },
 }
 
 impl StoredConfigTarget {
@@ -77,6 +78,9 @@ impl StoredConfigTarget {
             ConfigTarget::Node(node) => Self::Node {
                 node: node.to_string(),
             },
+            ConfigTarget::Track(track) => Self::Track {
+                track: track.to_string(),
+            },
         }
     }
 
@@ -93,6 +97,7 @@ impl StoredConfigTarget {
             Self::Dca { dca } => ConfigTarget::Dca(dca.parse().ok()?),
             Self::Controller { controller } => ConfigTarget::Controller(controller.parse().ok()?),
             Self::Node { node } => ConfigTarget::Node(node.parse().ok()?),
+            Self::Track { track } => ConfigTarget::Track(track.parse().ok()?),
         })
     }
 }

@@ -326,35 +326,11 @@ impl Tracks {
         }
     }
 
-    /// The two questions this window asks before something goes for good.
+    /// The question this window asks before a batch of takes goes for good.
+    /// A lane itself is removed from its own settings page now, which carries
+    /// the same kind of prompt for whatever it is aimed at.
     pub(crate) fn prompts(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
-
-        let lane = self.removing.and_then(|track_id| {
-            let tracks = self.global.tracks().borrow();
-            let track = tracks.get(&track_id)?;
-
-            let takes = track.snippets.len();
-            let name = self.lane_name(track);
-
-            Some(html! {
-                <Confirm
-                    prompt={self.l10n.msg(
-                        "tracks-remove-track-prompt",
-                        &args([("name", name)]),
-                    )}
-                    cost={self.l10n.msg(
-                        "tracks-remove-track-cascade",
-                        &args([("count", takes.to_string())]),
-                    )}
-                    action={self.l10n.text("tracks-remove-track-label")}
-                    anchor={self.remove_lane_anchor.clone()}
-                    onconfirm={link.callback(move |()| Msg::Remove(track_id))}
-                    oncancel={link.callback(|()| Msg::ArmRemove(None))}
-                    test="lane-remove-confirm"
-                />
-            })
-        });
 
         let takes = (self.removing_takes && !self.selected.is_empty()).then(|| {
             let alone = self
@@ -382,7 +358,7 @@ impl Tracks {
             }
         });
 
-        html! { <>{lane}{takes}</> }
+        html! { <>{takes}</> }
     }
 
     /// Whether this take is the only one playing its recording.

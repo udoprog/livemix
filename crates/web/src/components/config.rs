@@ -1,6 +1,6 @@
 use api::{
     BusId, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction, GlobalId,
-    Insertion, Kind, MidiProtocol, NodeId, Polarity, PortId, Style, TrackTarget,
+    Insertion, Kind, MidiProtocol, NodeId, Polarity, PortId, Style, TrackId, TrackTarget,
 };
 
 use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
@@ -33,6 +33,7 @@ pub(crate) enum ConfigTarget {
     Dca(DcaId),
     Controller(ControllerId),
     Node(NodeId),
+    Track(TrackId),
 }
 
 impl ConfigTarget {
@@ -45,7 +46,8 @@ impl ConfigTarget {
             ConfigTarget::BusInput(..)
             | ConfigTarget::Dca(..)
             | ConfigTarget::Controller(..)
-            | ConfigTarget::Node(..) => None,
+            | ConfigTarget::Node(..)
+            | ConfigTarget::Track(..) => None,
         }
     }
 }
@@ -84,6 +86,7 @@ pub(crate) enum Msg {
     SetLayout(StripLayoutConfig),
     SetTemplateView(TemplateView),
     SetFormWidth(f64),
+    ReorderTrack(TrackId, i32),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -98,6 +101,7 @@ pub(crate) struct Config {
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
+    _tracks: Listener<Change<TrackId>>,
     _clock: Listener<()>,
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
@@ -124,6 +128,7 @@ impl Component for Config {
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
         let _dcas = global.on_dcas(ctx.link().callback(|_| Msg::Changed));
+        let _tracks = global.on_tracks(ctx.link().callback(|_| Msg::Changed));
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
 
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
@@ -143,6 +148,7 @@ impl Component for Config {
             _ports,
             _buses,
             _dcas,
+            _tracks,
             _clock,
             l10n,
             _l10n_handle,
@@ -213,7 +219,8 @@ impl Component for Config {
                     ConfigTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meter),
                     ConfigTarget::Dca(..)
                     | ConfigTarget::Controller(..)
-                    | ConfigTarget::Node(..) => (),
+                    | ConfigTarget::Node(..)
+                    | ConfigTarget::Track(..) => (),
                 }
 
                 false
@@ -240,7 +247,8 @@ impl Component for Config {
                     ConfigTarget::Bus(bus_id) => self.global.set_bus_balance(bus_id, balance),
                     ConfigTarget::Dca(..)
                     | ConfigTarget::Controller(..)
-                    | ConfigTarget::Node(..) => {}
+                    | ConfigTarget::Node(..)
+                    | ConfigTarget::Track(..) => {}
                 }
 
                 false
@@ -290,7 +298,8 @@ impl Component for Config {
                     ConfigTarget::Bus(bus_id) => self.global.set_bus_analyze(bus_id, analyze),
                     ConfigTarget::Dca(..)
                     | ConfigTarget::Controller(..)
-                    | ConfigTarget::Node(..) => {}
+                    | ConfigTarget::Node(..)
+                    | ConfigTarget::Track(..) => {}
                 }
 
                 false
@@ -396,6 +405,10 @@ impl Component for Config {
 
                 self.narrow = narrow;
                 true
+            }
+            Msg::ReorderTrack(track_id, delta) => {
+                self.global.reorder_track(track_id, delta);
+                false
             }
             Msg::ToggleMidiEnabled => {
                 if let Some(midi_enabled) = self.identity(ctx).and_then(|id| id.midi_enabled) {
@@ -987,6 +1000,44 @@ impl Component for Config {
             }
         });
 
+        let track_fields = if let ConfigTarget::Track(track_id) = ctx.props().target {
+            let up = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::ReorderTrack(track_id, -1));
+            let down = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::ReorderTrack(track_id, 1));
+
+            Some(form::unmarked(
+                &self.l10n,
+                "config-track-order",
+                html! {
+                    <div class="segmented">
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="config-track-move-up"
+                            title={self.l10n.text("config-track-move-up")}
+                            onclick={up}
+                        >
+                            <icon name="chevron-up" />
+                        </button>
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="config-track-move-down"
+                            title={self.l10n.text("config-track-move-down")}
+                            onclick={down}
+                        >
+                            <icon name="chevron-down" />
+                        </button>
+                    </div>
+                },
+            ))
+        } else {
+            None
+        };
+
         let desktop_field = self.desktop(ctx).map(|desktop| {
             let onclick = ctx
                 .link()
@@ -1159,6 +1210,7 @@ impl Component for Config {
                 <RelatedToolbar label={self.l10n.text("config-related-label")} items={related} />
                 {identity_fields}
                 {controller_fields}
+                {track_fields}
                 {meter_field}
                 {trim_field}
                 {balance_field}
@@ -1313,6 +1365,19 @@ impl Config {
                     style: held.style(),
                     port: None,
                     noun: "config-noun-node",
+                })
+            }
+            ConfigTarget::Track(id) => {
+                let tracks = self.global.tracks().borrow();
+                let t = tracks.get(&id)?;
+
+                Some(Identity {
+                    name: t.name.clone(),
+                    kind: None,
+                    midi_enabled: None,
+                    style: t.style,
+                    port: None,
+                    noun: "config-noun-track",
                 })
             }
             ConfigTarget::BusInput(..) => None,
@@ -1687,6 +1752,7 @@ impl Config {
 
                 vec![rules(RulesFilter::Device(id)), inspect(id)]
             }
+            ConfigTarget::Track(..) => Vec::new(),
         }
     }
 
@@ -1708,9 +1774,10 @@ impl Config {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.desktop),
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.desktop),
             ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.desktop),
-            ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
-                None
-            }
+            ConfigTarget::BusInput(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..)
+            | ConfigTarget::Track(..) => None,
         }
     }
 
@@ -1722,7 +1789,8 @@ impl Config {
             | ConfigTarget::Dca(..)
             | ConfigTarget::BusInput(..)
             | ConfigTarget::Controller(..)
-            | ConfigTarget::Node(..) => None,
+            | ConfigTarget::Node(..)
+            | ConfigTarget::Track(..) => None,
         }
     }
 
@@ -1732,9 +1800,10 @@ impl Config {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.width),
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.width),
             ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.width),
-            ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
-                None
-            }
+            ConfigTarget::BusInput(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..)
+            | ConfigTarget::Track(..) => None,
         }
     }
 
@@ -1746,7 +1815,10 @@ impl Config {
             ConfigTarget::Port(id) => self.global.ports().borrow().get(&id)?.layout.clone(),
             ConfigTarget::Bus(id) => self.global.buses().borrow().get(&id)?.layout.clone(),
             ConfigTarget::Dca(id) => self.global.dcas().borrow().get(&id)?.layout.clone(),
-            ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
+            ConfigTarget::BusInput(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..)
+            | ConfigTarget::Track(..) => {
                 return None;
             }
         };
@@ -1766,6 +1838,9 @@ impl Config {
             ConfigTarget::Port(port_id) => self.global.set_port_config(port_id, field.key(), value),
             ConfigTarget::Bus(bus_id) => self.global.set_bus_config(bus_id, field.key(), value),
             ConfigTarget::Dca(dca_id) => self.global.set_dca_config(dca_id, field.key(), value),
+            ConfigTarget::Track(track_id) => {
+                self.global.set_track_config(track_id, field.key(), value)
+            }
             ConfigTarget::Node(..) => (),
             ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) => (),
         }
@@ -1799,7 +1874,8 @@ impl Config {
             ConfigTarget::BusInput(..)
             | ConfigTarget::Dca(..)
             | ConfigTarget::Controller(..)
-            | ConfigTarget::Node(..) => (),
+            | ConfigTarget::Node(..)
+            | ConfigTarget::Track(..) => (),
         }
     }
 }
@@ -1936,18 +2012,20 @@ impl Config {
                     usable: true,
                 }
             }
-            ConfigTarget::Controller(..) | ConfigTarget::Node(..) => Current {
-                meter: None,
-                meter_effects: false,
-                insertion: None,
-                trim: None,
-                balance: None,
-                polarity: None,
-                fader: None,
-                analyze: None,
-                record: None,
-                usable: true,
-            },
+            ConfigTarget::Controller(..) | ConfigTarget::Node(..) | ConfigTarget::Track(..) => {
+                Current {
+                    meter: None,
+                    meter_effects: false,
+                    insertion: None,
+                    trim: None,
+                    balance: None,
+                    polarity: None,
+                    fader: None,
+                    analyze: None,
+                    record: None,
+                    usable: true,
+                }
+            }
         }
     }
 
@@ -1979,7 +2057,10 @@ impl Config {
                 .borrow()
                 .get(&id)
                 .is_some_and(|b| b.analyze),
-            ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => false,
+            ConfigTarget::Dca(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..)
+            | ConfigTarget::Track(..) => false,
         }
     }
 

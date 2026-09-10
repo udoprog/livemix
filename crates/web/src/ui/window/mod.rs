@@ -1579,6 +1579,7 @@ impl WindowManager {
             ConfigTarget::Dca(id) => self.global.dcas().borrow().get(&id).is_some(),
             ConfigTarget::Controller(id) => controllers::held(&self.global, id).is_some(),
             ConfigTarget::Node(id) => nodes::held(&self.global, id).is_some(),
+            ConfigTarget::Track(id) => self.global.tracks().borrow().get(&id).is_some(),
             ConfigTarget::BusInput(bus, port) => self
                 .global
                 .buses()
@@ -2030,6 +2031,7 @@ impl Component for WindowManager {
                         ConfigTarget::Controller(id) => {
                             controllers::remove(&self.global, id);
                         }
+                        ConfigTarget::Track(id) => self.global.remove_track(id),
                         ConfigTarget::BusInput(..) | ConfigTarget::Node(..) => {}
                     }
 

@@ -404,27 +404,9 @@ impl Tracks {
                     onpointerdown={presses.swallow.clone()}
                 >
                     <column class="tracks-title">
-                        if room.stacked {
-                            <input
-                                type="text"
-                                class="tracks-name"
-                                data-test="lane-name"
-                                value={
-                                    self.drafts
-                                        .get(&track_id)
-                                        .cloned()
-                                        .unwrap_or_else(|| track.name.clone())
-                                }
-                                placeholder={self.source_name(track)}
-                                oninput={presses.name_input.clone()}
-                                onblur={presses.name_blur.clone()}
-                                onkeydown={presses.name_keys.clone()}
-                            />
-                        } else {
-                            <span class="tracks-name" data-test="lane-name">
-                                {self.lane_name(track)}
-                            </span>
-                        }
+                        <span class="tracks-name" data-test="lane-name">
+                            {self.lane_name(track)}
+                        </span>
                         if room.source {
                             <button
                                 ref={source_anchor}
@@ -540,7 +522,6 @@ impl Tracks {
         let link = ctx.link();
         let track_id = track.id;
         let icon = |name: &'static str| html! { <icon name={name} class="lane-glyph" /> };
-        let recording = track.snippets.values().any(|snippet| snippet.recording);
 
         let at = |control| ControlAddress::Track {
             track: track_id,
@@ -574,16 +555,6 @@ impl Tracks {
             Msg::SetGain(track_id, gain)
         });
 
-        let onblur = link.callback(move |()| Msg::Rename(track_id));
-
-        let onrename = link.batch_callback(move |e: KeyboardEvent| {
-            match e.key().to_ascii_lowercase().as_str() {
-                "enter" => Some(Msg::Rename(track_id)),
-                "escape" => Some(Msg::Revert(track_id)),
-                _ => None,
-            }
-        });
-
         html! {
             <ContextMenu
                 icon="adjustments-horizontal"
@@ -591,30 +562,6 @@ impl Tracks {
                 at={aimed.point()}
                 on_close={link.callback(|()| Msg::LaneMenu(None))}
             >
-                <TextInput
-                    test="lane-menu-name"
-                    title={self.l10n.text("tracks-name")}
-                    value={
-                        self.drafts
-                            .get(&track_id)
-                            .cloned()
-                            .unwrap_or_else(|| track.name.clone())
-                    }
-                    placeholder={self.source_name(track)}
-                    reset_title={self.l10n.text("tracks-name-reset")}
-                    onreset={link.callback(move |()| Msg::ResetName(track_id))}
-                    oninput={link.callback(move |name: String| Msg::Editing(track_id, name))}
-                    onkeydown={onrename}
-                    {onblur} />
-
-                <div class="lane-field">
-                    <span class="lane-item-label">{self.l10n.text("tracks-colour")}</span>
-                    <ColorSelect
-                        style={track.style}
-                        title={self.l10n.text("tracks-colour-title")}
-                        onchange={link.callback(move |style| Msg::Recolor(track_id, style))} />
-                </div>
-
                 {menu_row(mute.into_iter().chain(solo).chain([arm]))}
 
                 if !room.stacked {
@@ -715,38 +662,15 @@ impl Tracks {
                     None,
                     link.callback(move |_: MouseEvent| Msg::Import(track_id)),
                 )])}
-
-                {block_row([
-                    Block::new("reorder", "lane-menu-up", self.l10n.text("tracks-move-up"))
-                        .icon("chevron-up")
-                        .onclick(link.callback(move |_: MouseEvent| Msg::Reorder(track_id, -1))),
-                    Block::new("reorder", "lane-menu-down", self.l10n.text("tracks-move-down"))
-                        .icon("chevron-down")
-                        .onclick(link.callback(move |_: MouseEvent| Msg::Reorder(track_id, 1))),
-                    Block::new("remove", "lane-menu-remove", self.l10n.text(
-                        if recording {
-                            "tracks-remove-track-recording"
-                        } else {
-                            "tracks-remove-track"
-                        }
-                    ))
-                        .unavailable(recording)
-                        .extra("lane-item")
-                        .fill()
-                        .active(self.removing == Some(track_id))
-                        .anchor(self.remove_lane_anchor.clone())
-                        .body(html! {
-                            <>
-                                {icon("trash")}
-                                <span class="lane-item-label">
-                                    {self.l10n.text("tracks-remove-track-label")}
-                                </span>
-                            </>
-                        })
-                        .onclick(link.callback(move |_: MouseEvent| {
-                            Msg::ArmRemove(Some(track_id))
-                        })),
-                ])}
+                {block_row([menu_block(
+                    "source",
+                    "lane-menu-settings",
+                    self.l10n.text("tracks-settings-open").to_string(),
+                    self.l10n.text("tracks-settings-open-label").to_string(),
+                    icon("cog-6-tooth"),
+                    None,
+                    link.callback(move |_: MouseEvent| Msg::Configure(track_id)),
+                )])}
             </ContextMenu>
         }
     }

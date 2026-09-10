@@ -13,8 +13,8 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, ColorSelect, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch,
-    QuantizeMenu, Readout, RollBand, Rotary, Swatch, TextInput, TransportBar, Waveform, block_row,
+    Block, ConfigTarget, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch,
+    QuantizeMenu, Readout, RollBand, Rotary, Swatch, TransportBar, Waveform, block_row,
     insertion_toggle, menu_row, menu_tap_glyph, quantize_label, tap_glyph, timecode,
 };
 use crate::ctx::link_ctx;
@@ -28,7 +28,7 @@ use web_sys::HtmlInputElement;
 use crate::components::seam::Seamed;
 use crate::components::{Confirm, Format, MidiFormat};
 use crate::error::{Error, ErrorSink, Message};
-use crate::ui::{ContextMenu, MenuItem, SizeWatch, Ticker, is_typing};
+use crate::ui::{ContextMenu, MenuItem, OpenWindows, SizeWatch, Ticker, is_typing};
 
 mod editor;
 mod lane;
@@ -316,13 +316,10 @@ pub(crate) struct LanePresses {
     pub(crate) mute: Callback<MouseEvent>,
     pub(crate) solo: Callback<MouseEvent>,
     pub(crate) gain: Callback<i32>,
-    pub(crate) name_input: Callback<InputEvent>,
-    pub(crate) name_blur: Callback<FocusEvent>,
-    pub(crate) name_keys: Callback<KeyboardEvent>,
     pub(crate) aim: Callback<MouseEvent>,
     /// **A double-click on a lane's head opens its notes.** It reads the same
-    /// guard the single click does: the head carries a name field and a run of
-    /// buttons, and a double-click in a text field is how a word is picked.
+    /// guard the single click does: the head carries a run of buttons, and a
+    /// double-click on one of those is not free for opening notes.
     pub(crate) edit: Callback<MouseEvent>,
     pub(crate) menu: Callback<MouseEvent>,
     pub(crate) pick_source: Callback<MouseEvent>,
@@ -372,18 +369,6 @@ impl LanePresses {
             gain: link.callback(move |knob: i32| {
                 let gain = gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS);
                 Msg::SetGain(track_id, gain)
-            }),
-            name_input: link.batch_callback(move |e: InputEvent| {
-                let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
-                Some(Msg::Editing(track_id, input.value()))
-            }),
-            name_blur: link.callback(move |_: FocusEvent| Msg::Rename(track_id)),
-            name_keys: link.batch_callback(move |e: KeyboardEvent| {
-                match e.key().to_ascii_lowercase().as_str() {
-                    "enter" => Some(Msg::Rename(track_id)),
-                    "escape" => Some(Msg::Revert(track_id)),
-                    _ => None,
-                }
             }),
             aim: link.batch_callback(move |e: MouseEvent| {
                 let target = e.target_dyn_into::<web_sys::Element>()?;
@@ -843,6 +828,7 @@ const MAX_TICKS: usize = 10;
 pub(crate) enum Msg {
     LaneScrolled,
     SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
     Changed,
     Frame,
     Reconnected,
@@ -885,20 +871,13 @@ pub(crate) enum Msg {
     ToggleMute(TrackId),
     ToggleTakeMute(SnippetId),
     SetGain(TrackId, f32),
-    Remove(TrackId),
-    Editing(TrackId, String),
-    Rename(TrackId),
-    Revert(TrackId),
-    ResetName(TrackId),
-    Recolor(TrackId, api::Style),
-    Reorder(TrackId, i32),
+    Configure(TrackId),
     AddOn(TrackTarget),
     RetapStrip(TrackId, TrackTarget),
     Feed(TrackId, Option<TrackTarget>),
     FeedPoint(TrackId, Insertion),
     SetFold(TrackId, api::Fold),
     SetCapture(TrackId, api::TrackCapture),
-    ArmRemove(Option<TrackId>),
     ArmRemoveTakes(bool),
     Import(TrackId),
     Imported,
@@ -1006,6 +985,8 @@ pub(crate) struct Tracks {
     _samples_handle: Option<ContextHandle<GlobalSamples>>,
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
+    open_windows: OpenWindows,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _tracks: Listener<Change<TrackId>>,
     _transport: Listener<()>,
     _ports: Listener<Change<api::PortId>>,
@@ -1044,7 +1025,6 @@ pub(crate) struct Tracks {
     width: SizeWatch,
     ruler_width: f64,
     shifted: bool,
-    drafts: HashMap<TrackId, String>,
     hovering: Option<u64>,
     seam: Option<Seam>,
     fade: Option<Fading>,
@@ -1057,8 +1037,6 @@ pub(crate) struct Tracks {
     snap_anchor: NodeRef,
     import_input: NodeRef,
     importing: Option<TrackId>,
-    removing: Option<TrackId>,
-    remove_lane_anchor: NodeRef,
     removing_takes: bool,
     remove_takes_anchor: NodeRef,
     menu: Option<Aimed<SnippetId>>,
@@ -1133,6 +1111,9 @@ impl Component for Tracks {
 
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
+        let (open_windows, _open_windows_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
+
         let (errors, _errors_handle) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
 
         let ruler = NodeRef::default();
@@ -1150,6 +1131,8 @@ impl Component for Tracks {
             _samples_handle,
             l10n,
             _l10n_handle,
+            open_windows,
+            _open_windows_handle,
             _tracks,
             _transport,
             _ports,
@@ -1187,7 +1170,6 @@ impl Component for Tracks {
             width: SizeWatch::new(),
             ruler_width: 0.0,
             shifted: false,
-            drafts: HashMap::new(),
             hovering: None,
             seam: None,
             fade: None,
@@ -1198,8 +1180,6 @@ impl Component for Tracks {
             snap_anchor: NodeRef::default(),
             import_input: NodeRef::default(),
             importing: None,
-            removing: None,
-            remove_lane_anchor: NodeRef::default(),
             removing_takes: false,
             remove_takes_anchor: NodeRef::default(),
             menu: None,
@@ -1269,6 +1249,10 @@ impl Component for Tracks {
                 self.l10n = l10n;
                 self.titles.borrow_mut().clear();
                 true
+            }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
             }
             Msg::Frame => true,
             Msg::Reconnected => {
@@ -1493,14 +1477,6 @@ impl Component for Tracks {
                     .set_track_state(track_id, gain, state.1, state.2);
                 false
             }
-            Msg::ArmRemove(track_id) => {
-                if self.removing == track_id {
-                    return false;
-                }
-
-                self.removing = track_id;
-                true
-            }
             Msg::ArmRemoveTakes(arm) => {
                 if self.removing_takes == arm {
                     return false;
@@ -1509,58 +1485,9 @@ impl Component for Tracks {
                 self.removing_takes = arm;
                 true
             }
-            Msg::Remove(track_id) => {
-                self.removing = None;
-                self.global.remove_track(track_id);
-                true
-            }
-            Msg::Editing(track_id, name) => {
-                self.drafts.insert(track_id, name);
-
-                false
-            }
-            Msg::Rename(track_id) => {
-                let Some(name) = self.drafts.remove(&track_id) else {
-                    return false;
-                };
-
-                self.global.set_track_config(
-                    track_id,
-                    api::ConfigField::Name.key(),
-                    api::Value::from(name),
-                );
-
-                true
-            }
-            Msg::Recolor(track_id, style) => {
-                self.global.set_track_config(
-                    track_id,
-                    api::ConfigField::Color.key(),
-                    api::Value::from(style.color.to_string()),
-                );
-
-                self.global.set_track_config(
-                    track_id,
-                    api::ConfigField::TextColor.key(),
-                    api::Value::from(style.text_color.to_string()),
-                );
-
-                true
-            }
-            Msg::Revert(track_id) => self.drafts.remove(&track_id).is_some(),
-            Msg::ResetName(track_id) => {
-                self.drafts.remove(&track_id);
-
-                self.global.set_track_config(
-                    track_id,
-                    api::ConfigField::Name.key(),
-                    api::Value::from(String::new()),
-                );
-
-                true
-            }
-            Msg::Reorder(track_id, delta) => {
-                self.global.reorder_track(track_id, delta);
+            Msg::Configure(track_id) => {
+                self.menu_lane = None;
+                self.open_windows.edit(ConfigTarget::Track(track_id));
                 false
             }
             Msg::CarryLane(source) => {

@@ -598,6 +598,12 @@ impl WindowManager {
                 let held = nodes::held(&self.global, id)?;
                 Some(held.label(&held.node).to_owned())
             }
+            ConfigTarget::Track(id) => {
+                let tracks = self.global.tracks().borrow();
+                let track = tracks.get(&id)?;
+
+                (!track.name.is_empty()).then(|| track.name.clone())
+            }
         }
     }
 
@@ -624,6 +630,7 @@ impl WindowManager {
         let noun = match target {
             ConfigTarget::Port(_) => "config-noun-port",
             ConfigTarget::Bus(_) => "config-noun-bus",
+            ConfigTarget::Track(_) => "config-noun-track",
             ConfigTarget::BusInput(..)
             | ConfigTarget::Dca(..)
             | ConfigTarget::Controller(..)
@@ -631,6 +638,20 @@ impl WindowManager {
         };
 
         Some(self.l10n.text(noun))
+    }
+
+    /// Whether the edit window's remove button must refuse a track: one with a
+    /// take still recording, the same guard the lane's own menu applies.
+    fn track_recording(&self, target: ConfigTarget) -> bool {
+        let ConfigTarget::Track(id) = target else {
+            return false;
+        };
+
+        self.global
+            .tracks()
+            .borrow()
+            .get(&id)
+            .is_some_and(|track| track.snippets.values().any(|snippet| snippet.recording))
     }
 
     /// The button that opens the inspector, offered by both windows that draw
@@ -701,7 +722,9 @@ impl WindowManager {
             && let Some(target) = self.config_aim()
             && let Some(noun) = self.config_noun(target)
         {
-            let confirm = self.confirm_remove.then(|| {
+            let recording = self.track_recording(target);
+
+            let confirm = (self.confirm_remove && !recording).then(|| {
                 html! {
                     <Confirm
                         prompt={self.l10n.text("config-remove-prompt")}
@@ -724,10 +747,15 @@ impl WindowManager {
                         node_ref={self.remove_anchor.clone()}
                         class={classes!("window-btn", self.confirm_remove.then_some("active"))}
                         pressed={self.confirm_remove}
-                        title={self.l10n.msg(
-                            "config-remove-hint",
-                            &args([("noun", noun.as_str())]),
-                        )}
+                        aria_disabled={recording}
+                        title={if recording {
+                            self.l10n.text("tracks-remove-track-recording")
+                        } else {
+                            AttrValue::from(self.l10n.msg(
+                                "config-remove-hint",
+                                &args([("noun", noun.as_str())]),
+                            ))
+                        }}
                         test="config-remove"
                         onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
                     >
