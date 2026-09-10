@@ -5231,6 +5231,127 @@ impl Global {
         );
     }
 
+    /// Load a take's WAV onto a bus's transient player, initially stopped.
+    pub(crate) fn load_take_player(
+        &self,
+        bus_id: BusId,
+        path: String,
+        on_state: Callback<api::TakePlayerResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::LoadTakePlayerRequest { bus_id, path })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
+                            Ok(response) => on_state.emit(response),
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::PlayingTake, error))
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Ask what a bus's transient player is doing now.
+    pub(crate) fn take_player(&self, bus_id: BusId, on_state: Callback<api::TakePlayerResponse>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::TakePlayerRequest { bus_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
+                            Ok(response) => on_state.emit(response),
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::PlayingTake, error))
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Play, pause, restart or unload a bus's transient player.
+    pub(crate) fn control_take_player(
+        &self,
+        bus_id: BusId,
+        command: api::TakePlayerCommand,
+        on_state: Callback<api::TakePlayerResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::ControlTakePlayerRequest { bus_id, command })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
+                            Ok(response) => on_state.emit(response),
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::PlayingTake, error))
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Ask for whatever the desk's devices have sent since `after`, and what
     /// each of them is doing now.
     pub(crate) fn midi_monitor(&self, after: u64, on_midi: Callback<api::MidiMonitorResponse>) {

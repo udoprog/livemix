@@ -278,7 +278,7 @@ impl Tracks {
     }
 
     /// Why a recording cannot be played, where the reason is its rate.
-    fn rate_note(&self, recording: &Recording) -> Html {
+    pub(super) fn rate_note(&self, recording: &Recording) -> Html {
         let graph = self.samples.samples().borrow().sample_rate();
 
         if graph == 0 || recording.rate == 0 || recording.rate == graph {
@@ -443,6 +443,10 @@ impl Tracks {
         let recordings = recordings.borrow();
         let recording = recordings.get(&snippet.recording_id());
 
+        let player_bus = recording
+            .filter(|r| !r.signal.is_midi())
+            .and_then(|_| self.player_bus(track));
+
         let takes = self
             .global
             .tracks()
@@ -451,6 +455,37 @@ impl Tracks {
             .flat_map(|t| t.snippets.values())
             .filter(|s| s.recording_id() == snippet.recording_id())
             .count();
+
+        let mut heard = vec![
+            menu_block(
+                "mute",
+                "take-mute",
+                self.l10n
+                    .text(if snippet.recording {
+                        "tracks-take-mute-recording"
+                    } else {
+                        "tracks-take-mute"
+                    })
+                    .to_string(),
+                self.l10n.text("strip-mute-label").to_string(),
+                icon("speaker-x-mark"),
+                Some(snippet.muted),
+                link.callback(move |_: MouseEvent| Msg::ToggleTakeMute(snippet_id)),
+            )
+            .unavailable(snippet.recording),
+        ];
+
+        if let Some(bus_id) = player_bus {
+            heard.push(menu_block(
+                "play",
+                "take-play",
+                self.l10n.text("tracks-take-play").to_string(),
+                self.l10n.text("tracks-take-play-label").to_string(),
+                icon("play"),
+                None,
+                link.callback(move |_: MouseEvent| Msg::OpenTakePlayer(snippet_id, bus_id)),
+            ));
+        }
 
         html! {
             <ContextMenu
@@ -621,21 +656,7 @@ impl Tracks {
                 }
 
                 <menu-label>{self.l10n.text("tracks-menu-heard")}</menu-label>
-                {block_row([
-                    menu_block(
-                        "mute",
-                        "take-mute",
-                        self.l10n.text(if snippet.recording {
-                            "tracks-take-mute-recording"
-                        } else {
-                            "tracks-take-mute"
-                        }).to_string(),
-                        self.l10n.text("strip-mute-label").to_string(),
-                        icon("speaker-x-mark"),
-                        Some(snippet.muted),
-                        link.callback(move |_: MouseEvent| Msg::ToggleTakeMute(snippet_id)),
-                    ).unavailable(snippet.recording),
-                ])}
+                {block_row(heard)}
 
                 <menu-label>{self.l10n.text("tracks-menu-playhead")}</menu-label>
                 {block_row([

@@ -2100,6 +2100,7 @@ err-painting = Drawing a take
 err-reading-logs = Reading the log
 err-reading-retired = Reading the set-aside takes
 err-playing-note = Playing a note
+err-playing-take = Playing a take
 err-reading-midi = Reading MIDI traffic
 tracks-snap = Snap to grid lines, take edges and the playhead
 tracks-grid = Grid
@@ -2159,6 +2160,16 @@ tracks-playhead-to-start = Put the playhead where this take begins
 tracks-playhead-to-start-label = Start
 tracks-playhead-to-end = Put the playhead where this take ends
 tracks-playhead-to-end-label = End
+tracks-take-play = Play this take
+tracks-take-play-label = Play
+# The small player a take opens: play, pause and restart, independent of the
+# main transport.
+tracks-take-player = Take player
+tracks-take-player-stop = Pause this take
+tracks-take-player-stop-label = Stop
+tracks-take-player-restart = Play this take from the start
+tracks-take-player-restart-label = Reset
+tracks-take-player-position = Where playback is in the take
 transport-clock-hint = Playhead position. Click to enter a time; right-click for grid settings.
 # The same position said in bars and beats, beside the clock and only while the
 # grid is musical. Counted from one, because that is how music is counted: the

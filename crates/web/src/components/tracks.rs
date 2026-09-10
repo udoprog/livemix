@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use api::{ChannelMap, Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
+use api::{BusId, ChannelMap, Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use yew::prelude::*;
@@ -28,11 +28,12 @@ use web_sys::HtmlInputElement;
 use crate::components::seam::Seamed;
 use crate::components::{Confirm, Format, MidiFormat};
 use crate::error::{Error, ErrorSink, Message};
-use crate::ui::{ContextMenu, MenuItem, SizeWatch, is_typing};
+use crate::ui::{ContextMenu, MenuItem, SizeWatch, Ticker, is_typing};
 
 mod editor;
 mod lane;
 mod notes;
+mod player;
 mod takes;
 mod transport;
 mod view;
@@ -40,6 +41,7 @@ mod waveform;
 
 use self::editor::Editing;
 use self::notes::{NoteBand, NoteDrag, Roll, RollBox, VELOCITY_STEP};
+use self::player::PlayerOpen;
 
 /// How much of the timeline is on screen, in seconds, before anything is
 /// zoomed.
@@ -976,6 +978,11 @@ pub(crate) enum Msg {
     },
     EditNotes(TrackId),
     EditTakeNotes(SnippetId),
+    OpenTakePlayer(SnippetId, BusId),
+    ClosePlayer,
+    PlayerControl(api::TakePlayerCommand),
+    PlayerPoll,
+    PlayerState(u64, api::TakePlayerResponse),
     EditorSeam(Seamed),
     Quantize,
     QuantizeWhat(bool),
@@ -1055,6 +1062,11 @@ pub(crate) struct Tracks {
     removing_takes: bool,
     remove_takes_anchor: NodeRef,
     menu: Option<Aimed<SnippetId>>,
+    player: Option<PlayerOpen>,
+    player_ticker: Option<Ticker>,
+    /// Counts every player opened, so a late answer from one that already
+    /// closed or was replaced can be told from the one in front of it.
+    player_token: u64,
     head_sizing: Option<(i32, u32)>,
     head_drag: Option<u32>,
     /// **Whether the grip is holding the pointer**, which the head has to be
@@ -1191,6 +1203,9 @@ impl Component for Tracks {
             removing_takes: false,
             remove_takes_anchor: NodeRef::default(),
             menu: None,
+            player: None,
+            player_ticker: None,
+            player_token: 0,
             head_sizing: None,
             head_drag: None,
             resizing_head: Rc::new(Cell::new(false)),
@@ -2556,6 +2571,11 @@ impl Component for Tracks {
             }
             Msg::EditNotes(track_id) => self.edit_notes(track_id),
             Msg::EditTakeNotes(snippet_id) => self.edit_take_notes(snippet_id),
+            Msg::OpenTakePlayer(snippet_id, bus_id) => self.open_player(ctx, snippet_id, bus_id),
+            Msg::ClosePlayer => self.close_player(),
+            Msg::PlayerControl(command) => self.control_player(ctx, command),
+            Msg::PlayerPoll => self.poll_player(ctx),
+            Msg::PlayerState(token, response) => self.apply_player_state(ctx, token, response),
             Msg::EditorSeam(seamed) => self.editor_seam(seamed),
             Msg::Quantize => self.quantize(ctx),
             Msg::QuantizeWhat(lengths) => {
@@ -2863,6 +2883,7 @@ impl Component for Tracks {
                 />
 
                 {self.prompts(ctx)}
+                {self.player_panel(ctx)}
                 {self.transport(ctx)}
                 <section
                     class="tracks-split"
