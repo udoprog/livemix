@@ -183,12 +183,12 @@ where
                     {rows}
 
                     if let Some(number) = &props.custom {
-                        <menu-form>
+                        <menu-item class="menu-form">
                             <NumberField<T>
                                 number={number.clone().under(props.test.as_ref())}
                                 on_commit={on_choose.clone()}
                             />
-                        </menu-form>
+                        </menu-item>
                     }
 
                     {props.extra.as_ref().map(|draw| draw.emit({

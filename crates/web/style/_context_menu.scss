@@ -292,11 +292,15 @@ bullet {
     @include ring($border-color);
 }
 
-menu-form {
-    display: flex;
+menu-item.menu-form {
     align-items: flex-end;
     gap: $padding;
     padding: $padding-sm $padding;
+    cursor: default;
+
+    &:hover {
+        background: transparent;
+    }
 
     .input-text {
         text-align: center;

@@ -143,7 +143,7 @@ impl Component for GridMenu {
                 {none}
 
                 <menu-label>{self.l10n.text("tracks-grid-seconds")}</menu-label>
-                <menu-form>
+                <menu-item class="menu-form">
                     <Select<f64>
                         current={spacing.unwrap_or(0.0)}
                         options={stops}
@@ -152,7 +152,7 @@ impl Component for GridMenu {
                         onchange={link.callback(Msg::SetGrid)}
                         test="grid-spacing"
                         custom={Some(custom)} />
-                </menu-form>
+                </menu-item>
 
                 <menu-label>{self.l10n.text("tracks-grid-beats")}</menu-label>
                 <menu-group>
@@ -167,7 +167,7 @@ impl Component for GridMenu {
                     </MenuItem>
                 </menu-group>
 
-                <menu-form>
+                <menu-item class="menu-form">
                     <label class="menu-field">
                         <span class="form-hint">{self.l10n.text("tracks-tempo-bpm")}</span>
                         <input
@@ -206,7 +206,7 @@ impl Component for GridMenu {
                             />
                         </span>
                     </label>
-                </menu-form>
+                </menu-item>
             </ContextMenu>
         }
     }

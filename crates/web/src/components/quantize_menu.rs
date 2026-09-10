@@ -204,7 +204,7 @@ impl Component for QuantizeMenu {
                 {follow}
 
                 <menu-label>{self.l10n.text("tracks-grid-seconds")}</menu-label>
-                <menu-form>
+                <menu-item class="menu-form">
                     <Select<f64>
                         current={spacing}
                         options={stops}
@@ -214,10 +214,10 @@ impl Component for QuantizeMenu {
                         disabled={musical}
                         test="quantize-spacing"
                         custom={Some(custom)} />
-                </menu-form>
+                </menu-item>
 
                 <menu-label>{self.l10n.text("tracks-grid-beats")}</menu-label>
-                <menu-form>
+                <menu-item class="menu-form">
                     <Select<u32>
                         current={note.division}
                         options={values}
@@ -226,7 +226,7 @@ impl Component for QuantizeMenu {
                         onchange={link.callback(Msg::SetDivision)}
                         disabled={!musical}
                         test="quantize-note" />
-                </menu-form>
+                </menu-item>
 
                 <menu-label>{self.l10n.text("tracks-quantize-subdivision")}</menu-label>
                 <menu-group>

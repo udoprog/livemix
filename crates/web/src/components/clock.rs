@@ -134,7 +134,7 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
             <separator />
 
-            <menu-form class="clock-option-custom">
+            <menu-item class="menu-form clock-option-custom">
                 <NumberField<u32>
                     number={
                         Number::new(props.quantum, GraphConfig::MIN_QUANTUM, GraphConfig::MAX_QUANTUM)
@@ -144,7 +144,7 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
                     }
                     {on_commit}
                 />
-            </menu-form>
+            </menu-item>
         </ContextMenu>
     }
 }
