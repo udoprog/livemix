@@ -2296,6 +2296,8 @@ impl Settings {
                     detail={self.l10n.text("solo-hint-detail")}
                 />
 
+                <h3 class="form-heading">{self.l10n.text("solo-selection")}</h3>
+
                 {self.setting("solo-tap", "solo-tap-hint", html! {
                     <TapSelect
                         current={solo.insertion}
@@ -2315,13 +2317,7 @@ impl Settings {
                     Some(link.callback(move |()| Msg::SetSoloExclusive(fresh.exclusive))),
                 )}
 
-                {self.setting("solo-level", "solo-level-hint", db_range(
-                    "solo-level",
-                    SoloConfig::MIN_LEVEL_DB as i32,
-                    SoloConfig::MAX_LEVEL_DB as i32,
-                    solo.level_db.round() as i32,
-                    link.callback(Msg::SetSoloLevel),
-                ), Some(link.callback(move |()| Msg::SetSoloLevel(fresh.level_db.round() as i32))))}
+                <h3 class="form-heading">{self.l10n.text("solo-delivery")}</h3>
 
                 {self.setting(
                     "solo-sum",
@@ -2337,6 +2333,14 @@ impl Settings {
                     solo.duck_db.round() as i32,
                     link.callback(Msg::SetSoloDuck),
                 ), Some(link.callback(move |()| Msg::SetSoloDuck(fresh.duck_db.round() as i32)))))}
+
+                {self.setting("solo-level", "solo-level-hint", db_range(
+                    "solo-level",
+                    SoloConfig::MIN_LEVEL_DB as i32,
+                    SoloConfig::MAX_LEVEL_DB as i32,
+                    solo.level_db.round() as i32,
+                    link.callback(Msg::SetSoloLevel),
+                ), Some(link.callback(move |()| Msg::SetSoloLevel(fresh.level_db.round() as i32))))}
 
                 {self.field("solo-monitors", "solo-monitors-hint", monitors)}
             </div>

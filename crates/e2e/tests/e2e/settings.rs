@@ -87,6 +87,8 @@ pub async fn solo_listening_settings_persist_without_retired_modes(
     session: &mut Session,
 ) -> Result<()> {
     const LEVEL: &str = "[data-test='solo-level']";
+    const SUM: &str = "[data-test='solo-sum']";
+    const DUCK: &str = "[data-test='solo-duck']";
     open_solo(driver).await?;
     solo_controls(driver).await?;
     driver.wait_count(NO_MONITORS, 1).await?;
@@ -97,6 +99,14 @@ pub async fn solo_listening_settings_persist_without_retired_modes(
         .await?;
     ensure!(overview.contains("Normal processing and recording continue"));
     ensure!(overview.contains("MIDI is unchanged"));
+
+    driver.wait_count(DUCK, 0).await?;
+    driver.snapshot("solo-settings").await?;
+    driver.find_one_by(SUM).await?.click().await?;
+    driver.wait_count(DUCK, 1).await?;
+    driver.snapshot("solo-settings-summing").await?;
+    driver.find_one_by(SUM).await?.click().await?;
+    driver.wait_count(DUCK, 0).await?;
 
     let before = driver.find_one_by(SOLO_TAP).await?.text().await?;
     driver.find_one_by(SOLO_TAP).await?.click().await?;
