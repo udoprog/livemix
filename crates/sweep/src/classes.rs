@@ -79,12 +79,6 @@ const ALLOWED: &[(&str, &str)] = &[
 /// `crates/e2e` as a selector.
 const STYLED_ONLY: &[(&str, &str)] = &[
     (
-        "dsp-legend",
-        "`dsp.rs` writes it through `row_with`'s class string, and `row_with` \
-         is not one of the sweep's ANCHORS - only `classes!`, `Block::new`, \
-         `.extra` and a bare `class={...}` prop are read for literals",
-    ),
-    (
         "turned",
         "`routing.rs`'s `axis_word` binds it from a bare `Some(\"turned\")` in \
          a match arm; the binding reader only unwraps `.then_some(...)`, never \
@@ -135,15 +129,6 @@ const STYLED_ONLY: &[(&str, &str)] = &[
          reads it back as `Block::new(purpose, purpose, ...)` from the prop, \
          not a literal the sweep can trace across the two files",
     ),
-    (
-        "reorder",
-        "`tracks/takes.rs`'s take-stacking menu calls `menu_block(\"reorder\", \
-         ...)` for its raise/lower rows, and `menu_block` is not one of the \
-         sweep's ANCHORS either - the lane's own move-up/down used to call \
-         `Block::new(\"reorder\", ...)` directly, which is what kept this \
-         traceable before that pair moved to the settings page as plain \
-         buttons instead of `Block`s",
-    ),
 ];
 
 /// Suffixes a mixin paints onto a stem it does not otherwise name, so that
@@ -161,11 +146,26 @@ const VARIANTS: [&str; 4] = ["success", "danger", "warning", "primary"];
 /// `"control-toggle"` for a class as readily as it takes `"mute"`; and a bare
 /// `class={...}` prop is what `kind.class()` and `band.map(Band::fill)` are
 /// written inside of, with no `classes!` wrapping them at all.
-const ANCHORS: [(&str, char, char, bool); 4] = [
+///
+/// The last four are wrappers, each forwarding its own first argument
+/// straight into one of the sinks above with nothing else in between:
+/// `row_with`/`col_with` (`components/layout.rs`) pass `class` on into a bare
+/// `{class}` prop, and `menu_block`/`menu_item` (`components/tracks.rs`) pass
+/// `purpose` on into `Block::new`. A literal at one of their call sites is
+/// therefore a literal at the sink, one function away - which is exactly what
+/// made `"reorder"` and `"dsp-legend center wrap"` read as orphans before
+/// these were added. Each is `first_only` for the reason `Block::new` is:
+/// `menu_block`/`menu_item`'s later arguments are a test id, a title and a
+/// label, not a class, and `row_with`/`col_with`'s second is the children.
+const ANCHORS: [(&str, char, char, bool); 8] = [
     ("classes!(", '(', ')', false),
     ("Block::new(", '(', ')', true),
     (".extra(", '(', ')', false),
     ("class={", '{', '}', false),
+    ("row_with(", '(', ')', true),
+    ("col_with(", '(', ')', true),
+    ("menu_block(", '(', ')', true),
+    ("menu_item(", '(', ')', true),
 ];
 
 /// What the class sweep found, both directions.
@@ -1206,6 +1206,35 @@ mod tests {
         let names = out.keys().map(String::as_str).collect::<Vec<_>>();
 
         assert_eq!(names, ["lane-item", "mute"]);
+    }
+
+    /// **A wrapper that forwards its own first argument into one of the other
+    /// sinks is read at its own call site**, since `row_with` and `menu_block`
+    /// hold the literal that a real `classes!`/`Block::new` anchor never sees -
+    /// `"reorder"` and `"dsp-legend center wrap"` once read as orphans for
+    /// exactly this reason. `menu_block`'s later arguments - a test id and a
+    /// title, here `"raise"` and `"Move up"` - are not classes, the same way
+    /// `Block::new`'s are not.
+    #[test]
+    fn a_wrapper_forwarded_class_is_read_at_its_call_site() {
+        let mut out = BTreeMap::new();
+        let mut templates = BTreeSet::new();
+        let mut referenced = BTreeSet::new();
+
+        written_in(
+            "row_with(\"dsp-legend center wrap\", legend);\n\
+             menu_block(\"reorder\", \"raise\", \"Move up\".into(), label, glyph, None, onclick);",
+            "src/tracks/takes.rs",
+            Path::new("src/tracks"),
+            &mut out,
+            &mut templates,
+            &mut referenced,
+        )
+        .expect("a reading");
+
+        let names = out.keys().map(String::as_str).collect::<Vec<_>>();
+
+        assert_eq!(names, ["center", "dsp-legend", "reorder", "wrap"]);
     }
 
     /// **A `format!` inside `classes!` is read for its static shape**, since a
