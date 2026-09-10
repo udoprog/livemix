@@ -152,7 +152,7 @@ where
             <button
                 ref={anchor.clone()}
                 type="button"
-                class="btn value-select fill"
+                class={classes!("btn", "value-select", "fill", props.disabled.then_some("disabled"))}
                 aria-haspopup="menu"
                 aria-expanded={open.to_string()}
                 disabled={props.disabled}

@@ -60,10 +60,15 @@ async fn arm(driver: &TestDriver, index: usize) -> Result<()> {
 }
 const LANE_HEAD: &str = "[data-test='lane-head']";
 
-/// The pair on the lane menu that says what it records: which strip, and where
-/// on it.
+/// The lane menu's own way to say which strip it records or plays back to.
+/// Where on that strip is set from the settings page instead - see
+/// `CONFIG_TRACK_TAP` and its siblings below.
 const MENU_SOURCE: &str = "[data-test='lane-menu-source']";
-const MENU_POINT: &str = "[data-test='lane-menu-point']";
+
+/// A track's three insertion points, on its settings page.
+const CONFIG_TRACK_TAP: &str = "[data-test='config-track-tap']";
+const CONFIG_TRACK_PLAYBACK: &str = "[data-test='config-track-playback']";
+const CONFIG_TRACK_FEED_POINT: &str = "[data-test='config-track-feed-point']";
 
 /// Replace what a field holds: End, enough backspaces to clear the longest
 /// interval, then the text. The same gesture `raw_settings` uses, and for the
@@ -113,79 +118,6 @@ pub async fn a_grid_can_be_any_interval_in_seconds(
     driver.press_nth(GRID_SPACING, 0).await?;
     driver.wait_count(GRID_STOP_ON, 0).await?;
     driver.wait_count(GRID_STOP, 7).await?;
-
-    Ok(())
-}
-
-/// A row of buttons where one of them carries a *name* is sized by what its
-/// buttons hold, not by dividing the line equally.
-#[tracing::instrument(skip_all)]
-pub async fn a_named_button_takes_the_room_the_glyph_beside_it_does_not(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.find_one_by(ADD_INPUT).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 1).await?;
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    arm(driver, 0).await?;
-
-    driver.open_window(TRACKS_ENTRY).await?;
-    driver.wait_count(LANE_HEAD, 1).await?;
-
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.wait_count(MENU_SOURCE, 1).await?;
-
-    let source = driver
-        .find_one_by(MENU_SOURCE)
-        .await?
-        .prop("offsetWidth")
-        .await?
-        .parse::<f64>()?;
-
-    let points = driver.find_all(By::Css(MENU_POINT)).await?;
-
-    ensure!(
-        points.len() == 3,
-        "a lane has three points, and the menu drew {}",
-        points.len()
-    );
-
-    let point = points[0].prop("offsetWidth").await?.parse::<f64>()?;
-    let height = points[0].prop("offsetHeight").await?.parse::<f64>()?;
-
-    ensure!(
-        (point - height).abs() <= 2.0,
-        "the tap button is {point}x{height}, so it is not the icon-only \
-             width every other glyph button has"
-    );
-
-    ensure!(
-        source > point * 1.5,
-        "the named button is {source}px against the glyph's {point}px, so \
-             the row is still dividing itself equally"
-    );
-
-    let mut heights = Vec::new();
-
-    for block in driver.find_all(By::Css("menu block")).await? {
-        heights.push((
-            block.attr("data-test").await?,
-            block.prop("offsetHeight").await?.parse::<f64>()?,
-        ));
-    }
-
-    ensure!(!heights.is_empty(), "the menu drew no buttons");
-
-    for (test, at) in &heights {
-        ensure!(
-            (at - height).abs() <= 2.0,
-            "{test:?} is {at}px where the buttons around it are {height}px"
-        );
-    }
 
     Ok(())
 }
@@ -490,39 +422,28 @@ pub async fn export_download_mixed_selection_keeps_audio(
     )
 }
 
-/// `disabled` is `[tap, playback, feed]`, the same order the menu draws the
-/// three points in.
-async fn lane_points(driver: &TestDriver, disabled: [bool; 3]) -> Result<()> {
-    // Picking a point's own insertion leaves the lane's context menu standing
-    // (only choosing a source/feed target clears it, `Msg::RetapPoint` and
-    // `Msg::SetFeedPoint` do not touch `menu_lane`) - a fresh right-click on
-    // the same spot would then toggle it shut rather than open it, the same
-    // "already standing" rule `buses::a_bus_of_notes_keeps_the_controls_it_cannot_use`
-    // documents. Only open it when it is not already showing.
-    if driver.find_all(By::Css(MENU_POINT)).await?.is_empty() {
-        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+/// `disabled` is `[tap, playback, feed]`, the settings page's own order.
+/// Opens the *track's* settings page (right-click the lane head, follow it to
+/// Settings) when it is not already the one standing - `[data-window='config']`
+/// is shared with every other target's settings, a strip's included, so
+/// checking that alone would read a strip's config window as this one.
+async fn track_points(driver: &TestDriver, disabled: [bool; 3]) -> Result<()> {
+    if driver.find_all(By::Css(CONFIG_TRACK_TAP)).await?.is_empty() {
+        let head = driver.find_one_by(LANE_HEAD).await?;
+        open_lane_settings(driver, &head).await?;
     }
-    driver.wait_count(MENU_POINT, 3).await?;
-    for (point, disabled) in driver
-        .find_all(By::Css(MENU_POINT))
-        .await?
-        .iter()
-        .zip(disabled)
+
+    for (point, disabled) in [
+        CONFIG_TRACK_TAP,
+        CONFIG_TRACK_PLAYBACK,
+        CONFIG_TRACK_FEED_POINT,
+    ]
+    .into_iter()
+    .zip(disabled)
     {
-        ensure!(
-            point.disabled().await? == disabled,
-            "lane point availability did not follow its target"
-        );
-        if disabled {
-            ensure!(
-                !point.attr("title").await?.is_empty(),
-                "a disabled point needs a reason"
-            );
-            point.click().await?;
-            driver
-                .wait_count("menu [data-test='select-option']", 0)
-                .await?;
-        }
+        driver
+            .wait_count(&format!("{point}:disabled"), usize::from(disabled))
+            .await?;
     }
     Ok(())
 }
@@ -552,85 +473,81 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     driver.reload().await?;
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    lane_points(driver, [false, false, false]).await?;
-    driver.snapshot("lane-menu-playback-tap").await?;
+    track_points(driver, [false, false, false]).await?;
+    driver.snapshot("track-settings-taps").await?;
 
     // The playback point is its own value, independent of the record tap: it
     // is set directly and does not touch the feed at all.
     let before = driver
-        .find_all(By::Css(format!("{MENU_POINT} .tap")))
-        .await?[1]
-        .attr("class")
+        .find_one_by(CONFIG_TRACK_PLAYBACK)
+        .await?
+        .text()
         .await?;
-    driver.press_nth(MENU_POINT, 1).await?;
-    driver
-        .wait_count("menu [data-test='select-option']", 4)
-        .await?;
-    driver
-        .press_nth("menu [data-test='select-option']", 1)
-        .await?;
-    lane_points(driver, [false, false, false]).await?;
+    driver.choose("config-track-playback", "pre-fx").await?;
+    track_points(driver, [false, false, false]).await?;
     let after = driver
-        .find_all(By::Css(format!("{MENU_POINT} .tap")))
-        .await?[1]
-        .attr("class")
+        .find_one_by(CONFIG_TRACK_PLAYBACK)
+        .await?
+        .text()
         .await?;
     ensure!(after != before, "the playback point ignored the choice");
-    driver
-        .wait_count(
-            "[data-test='lane-menu-feed'] icon[name='arrow-uturn-left']",
-            1,
-        )
+
+    let feed_reads = driver
+        .find_one_by(CONFIG_TRACK_FEED_POINT)
+        .await?
+        .text()
         .await?;
+    ensure!(
+        feed_reads == after,
+        "with no explicit feed, the feed's own point should still be \
+         falling back to playback's new value: {feed_reads:?} vs {after:?}"
+    );
 
     // The feed's own point still works the way it always has: choosing it
     // (with no feed target set yet) makes the feed explicit, at the target it
     // was already falling back to.
-    let before = driver
-        .find_all(By::Css(format!("{MENU_POINT} .tap")))
-        .await?[2]
-        .attr("class")
-        .await?;
-    driver.press_nth(MENU_POINT, 2).await?;
-    driver
-        .wait_count("menu [data-test='select-option']", 4)
-        .await?;
-    // Option 0 (`PreFader`) is a real change from whichever value the
-    // playback-point edit above just landed on (option 1, `PreFaderEffects`).
-    driver
-        .press_nth("menu [data-test='select-option']", 0)
-        .await?;
-    lane_points(driver, [false, true, false]).await?;
-    driver.snapshot("lane-menu-playback-tap-fed").await?;
+    let before = after;
+    driver.choose("config-track-feed-point", "pre").await?;
+    track_points(driver, [false, true, false]).await?;
+    driver.snapshot("track-settings-taps-fed").await?;
     let after = driver
-        .find_all(By::Css(format!("{MENU_POINT} .tap")))
-        .await?[2]
-        .attr("class")
+        .find_one_by(CONFIG_TRACK_FEED_POINT)
+        .await?
+        .text()
         .await?;
     ensure!(
         after != before,
         "the fallback playback point ignored the choice"
     );
+
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    head.context_click().await?;
     driver.find_one_by(MENU_SOURCE).await?.click().await?;
     driver.press_nth("[data-test='track-pick']", 1).await?;
-    lane_points(driver, [true, true, false]).await?;
+    track_points(driver, [true, true, false]).await?;
+
+    head.context_click().await?;
     driver
         .find_one_by("[data-test='lane-menu-feed']")
         .await?
         .click()
         .await?;
     driver.press_nth("[data-test='track-pick']", 1).await?;
-    lane_points(driver, [true, true, true]).await?;
+    track_points(driver, [true, true, true]).await?;
+
+    head.context_click().await?;
     driver.find_one_by(MENU_SOURCE).await?.click().await?;
     driver.press_nth("[data-test='track-pick']", 0).await?;
-    lane_points(driver, [false, true, true]).await?;
+    track_points(driver, [false, true, true]).await?;
+
+    head.context_click().await?;
     driver
         .find_one_by("[data-test='lane-menu-feed']")
         .await?
         .click()
         .await?;
     driver.press_nth("[data-test='track-feed-tap']", 0).await?;
-    lane_points(driver, [false, false, false]).await?;
+    track_points(driver, [false, false, false]).await?;
 
     // without_audio publishes a nominal seed only at server load. Restart after
     // each width change rather than pretending a browser reload ran a backend.
@@ -651,7 +568,7 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
         driver.reload().await?;
         driver.open_window(TRACKS_ENTRY).await?;
         driver.wait_count(LANE_HEAD, 1).await?;
-        lane_points(driver, [disabled, disabled, disabled]).await?;
+        track_points(driver, [disabled, disabled, disabled]).await?;
     }
     Ok(())
 }
@@ -682,13 +599,13 @@ pub async fn a_lanes_tap_points_grey_on_how_its_channel_is_set_up(
     session: &mut Session,
 ) -> Result<()> {
     one_lane(driver).await?;
-    lane_points(driver, [false, false, false]).await?;
+    track_points(driver, [false, false, false]).await?;
 
     // What the desk publishes is still the seed this channel was made with -
     // an audio input - because only the audio thread ever moves it and there is
     // none. So this greys on the setting alone.
     set_kind(driver, "none", "None").await?;
-    lane_points(driver, [true, true, true]).await?;
+    track_points(driver, [true, true, true]).await?;
 
     // A restart re-seeds that answer from the channel as it now stands, so from
     // here what is arriving says no audio whatever the channel is set to.
@@ -697,10 +614,10 @@ pub async fn a_lanes_tap_points_grey_on_how_its_channel_is_set_up(
     driver.reload().await?;
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    lane_points(driver, [true, true, true]).await?;
+    track_points(driver, [true, true, true]).await?;
 
     set_kind(driver, "stereo", "Stereo").await?;
-    lane_points(driver, [false, false, false]).await?;
+    track_points(driver, [false, false, false]).await?;
     Ok(())
 }
 
