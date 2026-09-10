@@ -34,6 +34,12 @@ pub(crate) struct Props {
     pub(crate) anchor: NodeRef,
     #[prop_or_default]
     pub(crate) at: Option<(f64, f64)>,
+    /// Whether opening this covers the page with a click-to-dismiss catcher,
+    /// the way every menu on the desk does. A host that wants a popover the
+    /// user keeps working around it - open while something else is clicked -
+    /// sets this to `false`; Escape still closes it either way.
+    #[prop_or(true)]
+    pub(crate) modal: bool,
     pub(crate) on_close: Callback<()>,
     pub(crate) children: Children,
 }
@@ -175,6 +181,41 @@ impl Component for ContextMenu {
 
         let swallow = Callback::from(|e: PointerEvent| e.stop_propagation());
 
+        let list = html! {
+            <menu
+                class={props.class.clone()}
+                ref={self.menu.clone()}
+                onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
+            >
+                if let Some(prompt) = &props.prompt {
+                    <menu-header>
+                        if let Some(glyph) = &props.glyph {
+                            {glyph.clone()}
+                        } else if let Some(ref icon) = props.icon {
+                            <icon
+                                name={icon} class={classes!("menu-glyph", props.danger.then_some("danger"))}
+                            />
+                        }
+
+                        <span class="menu-prompt">{prompt}</span>
+
+                        if let Some(ref label) = props.label {
+                            <span class="menu-prompt">
+                                <span class="focus">{label}</span>
+                                <span>{"?"}</span>
+                            </span>
+                        }
+
+                        if let Some(ref help) = props.help {
+                            <Help text={help.clone()} />
+                        }
+                    </menu-header>
+                }
+
+                { for props.children.iter() }
+            </menu>
+        };
+
         let menu = html! {
             <>
             if let Some((x, y)) = props.at {
@@ -184,47 +225,20 @@ impl Component for ContextMenu {
                     style={format!("left: {x}px; top: {y}px;")} />
             }
 
-            <div
-                class="context-catcher"
-                onclick={dismiss}
-                oncontextmenu={dismiss_right}
-                onpointerdown={swallow.clone()}
-                onpointerup={swallow.clone()}
-                onpointermove={swallow}
-            >
-                <menu
-                    class={props.class.clone()}
-                    ref={self.menu.clone()}
-                    onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
+            if props.modal {
+                <div
+                    class="context-catcher"
+                    onclick={dismiss}
+                    oncontextmenu={dismiss_right}
+                    onpointerdown={swallow.clone()}
+                    onpointerup={swallow.clone()}
+                    onpointermove={swallow}
                 >
-                    if let Some(prompt) = &props.prompt {
-                        <menu-header>
-                            if let Some(glyph) = &props.glyph {
-                                {glyph.clone()}
-                            } else if let Some(ref icon) = props.icon {
-                                <icon
-                                    name={icon} class={classes!("menu-glyph", props.danger.then_some("danger"))}
-                                />
-                            }
-
-                            <span class="menu-prompt">{prompt}</span>
-
-                            if let Some(ref label) = props.label {
-                                <span class="menu-prompt">
-                                    <span class="focus">{label}</span>
-                                    <span>{"?"}</span>
-                                </span>
-                            }
-
-                            if let Some(ref help) = props.help {
-                                <Help text={help.clone()} />
-                            }
-                        </menu-header>
-                    }
-
-                    { for props.children.iter() }
-                </menu>
-            </div>
+                    {list}
+                </div>
+            } else {
+                {list}
+            }
             </>
         };
 

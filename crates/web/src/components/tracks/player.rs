@@ -295,6 +295,7 @@ impl Tracks {
                 icon="play"
                 prompt={self.l10n.text("tracks-take-player")}
                 at={player.point()}
+                modal={false}
                 on_close={link.callback(|()| Msg::ClosePlayer)}
             >
                 <menu-identity>

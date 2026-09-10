@@ -426,6 +426,31 @@ pub async fn a_takes_menu_play_follows_a_take_that_is_still_recording(
         )
         .await?;
 
+    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver
+        .wait_until_within(
+            std::time::Duration::from_secs(10),
+            "the player to drain to the take's final frame rather than loop",
+            async || {
+                Ok(!driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?)
+            },
+        )
+        .await?;
+
+    ensure!(
+        driver
+            .find_all(By::Css(TAKE_PLAYER_ERROR))
+            .await?
+            .is_empty(),
+        "the player errored on the take's last, partially-grown read"
+    );
+
     driver.close_menu().await?;
 
     Ok(())
