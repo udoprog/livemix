@@ -12,6 +12,12 @@ pub(crate) struct SoloBus {
     rendered: Scratch,
     pub(crate) insertion: Insertion,
     pub(crate) level: f32,
+    /// Whether a monitor's own mix is summed under the cue rather than
+    /// replaced by it.
+    pub(crate) sum: bool,
+    /// The linear gain the monitor's own mix is scaled by while summing.
+    /// Unused, and never applied, while `sum` is `false`.
+    pub(crate) duck: f32,
     pub(crate) active: bool,
 }
 
@@ -23,6 +29,8 @@ impl Default for SoloBus {
             rendered: Scratch::preallocated(),
             insertion: Insertion::default(),
             level: 1.0,
+            sum: false,
+            duck: 1.0,
             active: false,
         }
     }
@@ -99,10 +107,23 @@ impl SoloBus {
     /// Fold one device channel without overwriting its strip's normal buffer.
     /// The scratch is reused only after the transport has copied the samples.
     /// Only called for a port the caller has already confirmed is a monitor.
-    pub(crate) fn deliver(&mut self, channel: usize, count: usize, duration: usize) -> &[f32] {
+    /// `normal` is that same channel's own unsoloed mix: summed in under the
+    /// cue, ducked by `self.duck`, when `self.sum` says the monitor should
+    /// keep hearing it rather than have the cue replace it outright.
+    pub(crate) fn deliver(
+        &mut self,
+        channel: usize,
+        count: usize,
+        normal: &[f32],
+        duration: usize,
+    ) -> &[f32] {
         self.rendered.begin(1, duration);
         let delivery = ChannelMap::fold(self.scratch.len, count);
         if let Some(out) = self.rendered.channels.first_mut() {
+            if self.sum {
+                math::add_ramp(out, normal, self.duck, self.duck);
+            }
+
             let sources = (0..self.scratch.len)
                 .filter(|&s| delivery.get(s, channel))
                 .count();

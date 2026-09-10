@@ -1327,6 +1327,16 @@ impl Rig {
         self.mixer.solo.level = level;
     }
 
+    /// Whether the cue sums into a monitor's own mix rather than replacing it.
+    pub fn set_solo_sum(&mut self, sum: bool) {
+        self.mixer.solo.sum = sum;
+    }
+
+    /// The linear gain a monitor's own mix is scaled by while summing.
+    pub fn set_solo_duck(&mut self, duck: f32) {
+        self.mixer.solo.duck = duck;
+    }
+
     /// Put a strip under a DCA, returning the cell that moves it.
     pub fn attach_dca(&mut self, targets: &[Target], state: State) -> Arc<AtomicState> {
         let dca = AtomicState::shared(state);

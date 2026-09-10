@@ -1947,6 +1947,87 @@ fn a_monitor_does_not_add_its_normal_mix_to_the_cue() {
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 }
 
+/// Summing adds the monitor's own mix underneath the cue rather than
+/// replacing it -- the two are heard together.
+#[test]
+fn summing_the_cue_adds_the_monitors_own_mix_underneath() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+
+    rig.set_monitor(1, true);
+    rig.set_solo_insertion(Insertion::PreFader);
+    rig.set_solo_sum(true);
+
+    rig.feed(0, &vec![0.5f32; 64]);
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.normal_output(1, 0), vec![0.5f32; 64]);
+    assert_eq!(rig.published(1, 0), &vec![1.0f32; 64][..]);
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+}
+
+/// Ducking scales only the monitor's own signal under the cue; the soloed
+/// material sits on top unchanged.
+#[test]
+fn ducking_the_summed_mix_scales_only_the_monitors_own_signal() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .route(1, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.set_solo_insertion(Insertion::PreFader);
+    rig.set_solo_sum(true);
+    rig.set_solo_duck(0.5);
+
+    rig.feed(0, &vec![0.25f32; 64]);
+    rig.feed(1, &vec![0.5f32; 64]);
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.normal_output(0, 0), vec![0.75f32; 64]);
+    assert_eq!(rig.published(0, 0), &vec![0.625f32; 64][..]);
+}
+
+/// Replacing ignores the duck setting entirely -- there is nothing to duck
+/// once the cue has taken the monitor's output over outright.
+#[test]
+fn replacing_the_cue_ignores_the_duck_setting() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.set_monitor(0, true);
+    rig.set_solo_insertion(Insertion::PreFader);
+    rig.set_solo_duck(0.9);
+
+    rig.feed(0, &vec![0.5f32; 64]);
+    rig.set_solo(Target::Input(0), 1.0, true);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
+}
+
 /// The cue contains the strips actually soloed, while the mix is unchanged.
 #[test]
 fn unrelated_strips_stay_out_of_the_cue_until_soloed() {

@@ -594,6 +594,8 @@ pub(crate) fn attach_plugins(
 pub(crate) fn apply_solo(mixer: &mut Processor, config: &api::SoloConfig) {
     mixer.solo.insertion = config.insertion;
     mixer.solo.level = dsp::from_db(config.level_db);
+    mixer.solo.sum = config.sum;
+    mixer.solo.duck = dsp::from_db(config.duck_db);
 }
 
 /// Tell every strip and every bus which DCAs are riding it, again.

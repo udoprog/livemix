@@ -6,7 +6,10 @@ use musli::{Decode, Encode};
 use crate::{ConfigField, ConfigKey, ConfigScope, Insertion, Value, ValueExt, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
-/// back to the default tap rather than to a half-read setting.
+/// back to the default tap rather than to a half-read setting. Adding a new
+/// optional field is not that: `sum` and `duck_db` decode to their defaults on
+/// a payload that predates them, and every setting stored before them survives
+/// unlike a version bump would leave it.
 const VERSION: u32 = 2;
 
 /// JSON envelope for [`SoloConfig`].
@@ -20,6 +23,10 @@ struct Stored {
     exclusive: Option<bool>,
     #[musli(default, skip_encoding_if = is_default)]
     level_db: Option<f32>,
+    #[musli(default, skip_encoding_if = is_default)]
+    sum: Option<bool>,
+    #[musli(default, skip_encoding_if = is_default)]
+    duck_db: Option<f32>,
 }
 
 /// How soloing listens.
@@ -28,6 +35,12 @@ pub struct SoloConfig {
     pub insertion: Insertion,
     pub exclusive: bool,
     pub level_db: f32,
+    /// Whether the cue is summed into the monitor's own mix rather than
+    /// replacing it outright.
+    pub sum: bool,
+    /// How far the monitor's own mix ducks under the cue while summing.
+    /// Meaningless, and never applied, while `sum` is `false`.
+    pub duck_db: f32,
 }
 
 impl Default for SoloConfig {
@@ -37,6 +50,8 @@ impl Default for SoloConfig {
             insertion: Insertion::PostFaderEffects,
             exclusive: false,
             level_db: 0.0,
+            sum: false,
+            duck_db: 0.0,
         }
     }
 }
@@ -57,6 +72,16 @@ impl SoloConfig {
     /// and unlike a fader: this corrects a cue that sits wrong beside the mix,
     /// it is not a second monitor fader.
     pub const MAX_LEVEL_DB: f32 = 24.0;
+
+    /// How far the un-soloed mix can duck while summed with the cue: silent,
+    /// the same floor a fader reaches. A duck is not a trim, and unlike
+    /// `level_db` has no reason to be symmetric around unity -- the mix only
+    /// ever gets out of the cue's way, never louder than it already was.
+    pub const MIN_DUCK_DB: f32 = crate::fader::FADER_SILENCE_DB;
+
+    /// How little the un-soloed mix can duck: not at all, so summing adds the
+    /// cue on top of an unchanged mix.
+    pub const MAX_DUCK_DB: f32 = 0.0;
 
     /// Read the settings back, or `None` if the stored value is not a version
     /// this build understands.
@@ -82,6 +107,11 @@ impl SoloConfig {
                 .level_db
                 .unwrap_or(defaults.level_db)
                 .clamp(Self::MIN_LEVEL_DB, Self::MAX_LEVEL_DB),
+            sum: stored.sum.unwrap_or(defaults.sum),
+            duck_db: stored
+                .duck_db
+                .unwrap_or(defaults.duck_db)
+                .clamp(Self::MIN_DUCK_DB, Self::MAX_DUCK_DB),
         })
     }
 
@@ -95,6 +125,8 @@ impl SoloConfig {
                 .then(|| self.insertion.short().to_owned()),
             exclusive: (self.exclusive != defaults.exclusive).then_some(self.exclusive),
             level_db: (self.level_db != defaults.level_db).then_some(self.level_db),
+            sum: (self.sum != defaults.sum).then_some(self.sum),
+            duck_db: (self.duck_db != defaults.duck_db).then_some(self.duck_db),
         })
     }
 }
@@ -124,13 +156,17 @@ mod tests {
     #[test]
     fn every_setting_survives_the_round_trip() {
         for exclusive in [true, false] {
-            let config = SoloConfig {
-                exclusive,
-                level_db: -6.0,
-                ..SoloConfig::default()
-            };
-            let payload = config.encode().unwrap();
-            assert_eq!(SoloConfig::decode(&payload), Some(config));
+            for sum in [true, false] {
+                let config = SoloConfig {
+                    exclusive,
+                    level_db: -6.0,
+                    sum,
+                    duck_db: -12.0,
+                    ..SoloConfig::default()
+                };
+                let payload = config.encode().unwrap();
+                assert_eq!(SoloConfig::decode(&payload), Some(config));
+            }
         }
     }
 
@@ -154,6 +190,31 @@ mod tests {
 
         assert!(!read.exclusive);
         assert_eq!(read.level_db, 0.0);
+        assert!(!read.sum);
+        assert_eq!(read.duck_db, 0.0);
+    }
+
+    /// `sum` and `duck_db` were added after `VERSION` last moved, and the
+    /// payload shape they extend was already in the wild. A setting stored
+    /// before they existed has to keep reading exactly as it did -- if it
+    /// stopped, every stored insertion, exclusive and level would have been
+    /// silently wiped back to the defaults along with it.
+    #[test]
+    fn a_payload_from_before_summing_and_ducking_still_reads_its_other_settings() {
+        let payload = format!(
+            r#"{{"version":{VERSION},"insertion":"pre","exclusive":true,"level-db":-6.0}}"#
+        );
+
+        assert_eq!(
+            SoloConfig::decode(&stored(&payload)),
+            Some(SoloConfig {
+                insertion: Insertion::PreFader,
+                exclusive: true,
+                level_db: -6.0,
+                sum: false,
+                duck_db: 0.0,
+            })
+        );
     }
 
     #[test]
@@ -181,6 +242,21 @@ mod tests {
         let read = SoloConfig::decode(&stored(&wild)).unwrap();
 
         assert_eq!(read.level_db, SoloConfig::MIN_LEVEL_DB);
+    }
+
+    #[test]
+    fn a_duck_outside_the_range_is_clamped() {
+        let quiet = format!(r#"{{"version":{VERSION},"duck-db":-400.0}}"#);
+        assert_eq!(
+            SoloConfig::decode(&stored(&quiet)).unwrap().duck_db,
+            SoloConfig::MIN_DUCK_DB
+        );
+
+        let loud = format!(r#"{{"version":{VERSION},"duck-db":400.0}}"#);
+        assert_eq!(
+            SoloConfig::decode(&stored(&loud)).unwrap().duck_db,
+            SoloConfig::MAX_DUCK_DB
+        );
     }
 
     #[test]

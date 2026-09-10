@@ -1904,11 +1904,11 @@ impl Processor {
                 published.stalled
             } else if solo.cues() && !d.retiring && d.monitor {
                 // Normal chains, captures and taps have all run exactly once.
-                // Listening substitutes only what leaves the device, never
-                // the normal graph buffers or the MIDI beside this channel --
-                // and only on a port marked as a monitor. Every other output
-                // keeps publishing its own mix, solo or not.
-                transport.publish(acquired, solo.deliver(channel, count, duration))
+                // Listening substitutes or sums into what leaves the device,
+                // never the normal graph buffers or the MIDI beside this
+                // channel -- and only on a port marked as a monitor. Every
+                // other output keeps publishing its own mix, solo or not.
+                transport.publish(acquired, solo.deliver(channel, count, &c.buffer, duration))
             } else {
                 transport.publish(acquired, &c.buffer)
             };

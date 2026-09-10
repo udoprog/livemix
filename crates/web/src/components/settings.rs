@@ -168,6 +168,8 @@ pub(crate) enum Msg {
     SetSolo(Insertion),
     SetSoloExclusive(bool),
     SetSoloLevel(i32),
+    SetSoloSum(bool),
+    SetSoloDuck(i32),
     SetAttack(Attack),
     SetRelease(Release),
     SetPeak(PeakHold),
@@ -537,6 +539,14 @@ impl Component for Settings {
                 ctx,
                 SoloConfig {
                     level_db: (db as f32).clamp(SoloConfig::MIN_LEVEL_DB, SoloConfig::MAX_LEVEL_DB),
+                    ..props.solo
+                },
+            ),
+            Msg::SetSoloSum(sum) => self.store_solo(ctx, SoloConfig { sum, ..props.solo }),
+            Msg::SetSoloDuck(db) => self.store_solo(
+                ctx,
+                SoloConfig {
+                    duck_db: (db as f32).clamp(SoloConfig::MIN_DUCK_DB, SoloConfig::MAX_DUCK_DB),
                     ..props.solo
                 },
             ),
@@ -2312,6 +2322,21 @@ impl Settings {
                     solo.level_db.round() as i32,
                     link.callback(Msg::SetSoloLevel),
                 ), Some(link.callback(move |()| Msg::SetSoloLevel(fresh.level_db.round() as i32))))}
+
+                {self.setting(
+                    "solo-sum",
+                    "solo-sum-hint",
+                    self.switch("solo-sum", solo.sum, link.callback(Msg::SetSoloSum)),
+                    Some(link.callback(move |()| Msg::SetSoloSum(fresh.sum))),
+                )}
+
+                {solo.sum.then(|| self.setting("solo-duck", "solo-duck-hint", db_range(
+                    "solo-duck",
+                    SoloConfig::MIN_DUCK_DB as i32,
+                    SoloConfig::MAX_DUCK_DB as i32,
+                    solo.duck_db.round() as i32,
+                    link.callback(Msg::SetSoloDuck),
+                ), Some(link.callback(move |()| Msg::SetSoloDuck(fresh.duck_db.round() as i32)))))}
 
                 {self.field("solo-monitors", "solo-monitors-hint", monitors)}
             </div>

@@ -187,6 +187,8 @@ mod tests {
                 insertion: Insertion::default(),
                 exclusive: true,
                 level_db: -3.5,
+                sum: true,
+                duck_db: -9.0,
             },
             SoloConfig::encode,
             SoloConfig::decode,

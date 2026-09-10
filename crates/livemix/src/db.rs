@@ -3462,6 +3462,8 @@ mod tests {
             insertion: Insertion::PreFader,
             exclusive: true,
             level_db: -6.0,
+            sum: true,
+            duck_db: -6.0,
         };
         for (payload, retained) in [
             (
@@ -3493,6 +3495,45 @@ mod tests {
                 }
             );
         }
+        Ok(())
+    }
+
+    /// `sum` and `duck-db` were added without moving `SoloConfig`'s version, so
+    /// a payload stored before they existed has to keep loading its other
+    /// settings rather than being dropped like the version-1 payload above --
+    /// dropping it here would silently wipe an existing insertion, exclusive
+    /// and level back to their defaults for no reason tied to this card.
+    #[tokio::test]
+    async fn a_solo_payload_from_before_summing_and_ducking_keeps_loading() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        db.load().await?;
+        let payload = stored(r#"{"version":2,"insertion":"pre","exclusive":true,"level-db":-6.0}"#);
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![Op::UpsertConfig {
+                    key: api::SoloConfig::KEY,
+                    value: payload,
+                }],
+            )?;
+        }
+
+        let config = db.load().await?;
+        assert!(config.config.contains_key(&api::SoloConfig::KEY));
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        assert_eq!(
+            shared.shared().solo_config(),
+            api::SoloConfig {
+                insertion: Insertion::PreFader,
+                exclusive: true,
+                level_db: -6.0,
+                sum: false,
+                duck_db: 0.0,
+            }
+        );
         Ok(())
     }
 
