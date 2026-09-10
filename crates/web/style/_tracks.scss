@@ -94,7 +94,8 @@
     display: grid;
     grid-template-columns: minmax(0, var(--head-width, 16rem)) 1fr;
     row-gap: $padding-sm;
-    padding: $padding-xl;
+    padding-block: $padding-xl;
+    padding-inline-end: $padding-xl;
     color: $hint-color;
 }
 
