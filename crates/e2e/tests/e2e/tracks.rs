@@ -149,8 +149,8 @@ pub async fn a_named_button_takes_the_room_the_glyph_beside_it_does_not(
     let points = driver.find_all(By::Css(MENU_POINT)).await?;
 
     ensure!(
-        points.len() == 2,
-        "a lane has two points, and the menu drew {}",
+        points.len() == 3,
+        "a lane has three points, and the menu drew {}",
         points.len()
     );
 
@@ -490,7 +490,9 @@ pub async fn export_download_mixed_selection_keeps_audio(
     )
 }
 
-async fn lane_points(driver: &TestDriver, disabled: [bool; 2]) -> Result<()> {
+/// `disabled` is `[tap, playback, feed]`, the same order the menu draws the
+/// three points in.
+async fn lane_points(driver: &TestDriver, disabled: [bool; 3]) -> Result<()> {
     // Picking a point's own insertion leaves the lane's context menu standing
     // (only choosing a source/feed target clears it, `Msg::RetapPoint` and
     // `Msg::SetFeedPoint` do not touch `menu_lane`) - a fresh right-click on
@@ -500,7 +502,7 @@ async fn lane_points(driver: &TestDriver, disabled: [bool; 2]) -> Result<()> {
     if driver.find_all(By::Css(MENU_POINT)).await?.is_empty() {
         driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     }
-    driver.wait_count(MENU_POINT, 2).await?;
+    driver.wait_count(MENU_POINT, 3).await?;
     for (point, disabled) in driver
         .find_all(By::Css(MENU_POINT))
         .await?
@@ -550,10 +552,10 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     driver.reload().await?;
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    lane_points(driver, [false, false]).await?;
+    lane_points(driver, [false, false, false]).await?;
 
-    // The default playback target is the tap, but choosing its point must
-    // still work: it becomes an explicit feed with a different insertion.
+    // The playback point is its own value, independent of the record tap: it
+    // is set directly and does not touch the feed at all.
     let before = driver
         .find_all(By::Css(format!("{MENU_POINT} .tap")))
         .await?[1]
@@ -563,16 +565,44 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     driver
         .wait_count("menu [data-test='select-option']", 4)
         .await?;
-    // Option 0 is `Insertion::ALL[0]` (`PreFader`), which is also the tap's
-    // own default - picking it would be indistinguishable from leaving the
-    // feed on its fallback. Option 1 (`PreFaderEffects`) is a real change.
     driver
         .press_nth("menu [data-test='select-option']", 1)
         .await?;
-    lane_points(driver, [false, false]).await?;
+    lane_points(driver, [false, false, false]).await?;
     let after = driver
         .find_all(By::Css(format!("{MENU_POINT} .tap")))
         .await?[1]
+        .attr("class")
+        .await?;
+    ensure!(after != before, "the playback point ignored the choice");
+    driver
+        .wait_count(
+            "[data-test='lane-menu-feed'] icon[name='arrow-uturn-left']",
+            1,
+        )
+        .await?;
+
+    // The feed's own point still works the way it always has: choosing it
+    // (with no feed target set yet) makes the feed explicit, at the target it
+    // was already falling back to.
+    let before = driver
+        .find_all(By::Css(format!("{MENU_POINT} .tap")))
+        .await?[2]
+        .attr("class")
+        .await?;
+    driver.press_nth(MENU_POINT, 2).await?;
+    driver
+        .wait_count("menu [data-test='select-option']", 4)
+        .await?;
+    // Option 0 (`PreFader`) is a real change from whichever value the
+    // playback-point edit above just landed on (option 1, `PreFaderEffects`).
+    driver
+        .press_nth("menu [data-test='select-option']", 0)
+        .await?;
+    lane_points(driver, [false, true, false]).await?;
+    let after = driver
+        .find_all(By::Css(format!("{MENU_POINT} .tap")))
+        .await?[2]
         .attr("class")
         .await?;
     ensure!(
@@ -581,24 +611,24 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     );
     driver.find_one_by(MENU_SOURCE).await?.click().await?;
     driver.press_nth("[data-test='track-pick']", 1).await?;
-    lane_points(driver, [true, false]).await?;
+    lane_points(driver, [true, true, false]).await?;
     driver
         .find_one_by("[data-test='lane-menu-feed']")
         .await?
         .click()
         .await?;
     driver.press_nth("[data-test='track-pick']", 1).await?;
-    lane_points(driver, [true, true]).await?;
+    lane_points(driver, [true, true, true]).await?;
     driver.find_one_by(MENU_SOURCE).await?.click().await?;
     driver.press_nth("[data-test='track-pick']", 0).await?;
-    lane_points(driver, [false, true]).await?;
+    lane_points(driver, [false, true, true]).await?;
     driver
         .find_one_by("[data-test='lane-menu-feed']")
         .await?
         .click()
         .await?;
     driver.press_nth("[data-test='track-feed-tap']", 0).await?;
-    lane_points(driver, [false, false]).await?;
+    lane_points(driver, [false, false, false]).await?;
 
     // without_audio publishes a nominal seed only at server load. Restart after
     // each width change rather than pretending a browser reload ran a backend.
@@ -619,7 +649,7 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
         driver.reload().await?;
         driver.open_window(TRACKS_ENTRY).await?;
         driver.wait_count(LANE_HEAD, 1).await?;
-        lane_points(driver, [disabled, disabled]).await?;
+        lane_points(driver, [disabled, disabled, disabled]).await?;
     }
     Ok(())
 }
@@ -650,13 +680,13 @@ pub async fn a_lanes_tap_points_grey_on_how_its_channel_is_set_up(
     session: &mut Session,
 ) -> Result<()> {
     one_lane(driver).await?;
-    lane_points(driver, [false, false]).await?;
+    lane_points(driver, [false, false, false]).await?;
 
     // What the desk publishes is still the seed this channel was made with -
     // an audio input - because only the audio thread ever moves it and there is
     // none. So this greys on the setting alone.
     set_kind(driver, "none", "None").await?;
-    lane_points(driver, [true, true]).await?;
+    lane_points(driver, [true, true, true]).await?;
 
     // A restart re-seeds that answer from the channel as it now stands, so from
     // here what is arriving says no audio whatever the channel is set to.
@@ -665,10 +695,10 @@ pub async fn a_lanes_tap_points_grey_on_how_its_channel_is_set_up(
     driver.reload().await?;
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    lane_points(driver, [true, true]).await?;
+    lane_points(driver, [true, true, true]).await?;
 
     set_kind(driver, "stereo", "Stereo").await?;
-    lane_points(driver, [false, false]).await?;
+    lane_points(driver, [false, false, false]).await?;
     Ok(())
 }
 
