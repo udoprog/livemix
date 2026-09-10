@@ -705,7 +705,7 @@ mod tests {
 
         assert_eq!(state.midi_monitor(0).sources.len(), 2);
 
-        state.retire_port(going);
+        crate::shared::midi_testing::unjoin_and_remove(&state, going);
 
         let answer = state.midi_monitor(0);
 
@@ -750,7 +750,7 @@ mod tests {
         state.on_midi_message(named, &[0xb0, 7, 10]);
         state.on_midi_message(unknown, &[0xb0, 7, 20]);
 
-        state.retire_port(named);
+        crate::shared::midi_testing::unjoin_and_remove(&state, named);
 
         let answer = state.midi_monitor(0);
 
@@ -785,7 +785,7 @@ mod tests {
         state.on_midi_message(going, &[0xb0, 7, 10]);
         state.on_midi_message(staying, &[0xb0, 7, 20]);
 
-        state.retire_port(going);
+        crate::shared::midi_testing::unjoin_and_remove(&state, going);
 
         let answer = state.midi_monitor(0);
 
@@ -875,7 +875,7 @@ mod tests {
                 .iter()
                 .all(|s| s.subject != MidiSubject::Bus { id: going })
         );
-        state.retire_port(device);
+        crate::shared::midi_testing::unjoin_and_remove(&state, device);
         let after_port = state.midi_monitor(0);
         assert_eq!(after_port.events.len(), 1);
         assert_eq!(

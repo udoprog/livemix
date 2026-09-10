@@ -2830,7 +2830,7 @@ mod tests {
         assert_eq!(settle(&mut rig), Some(vec![(0, vec![0xb0, 7, 52])]));
         assert_eq!(settle(&mut rig), None, "it repeated itself");
 
-        state.retire_port(mouth_id);
+        crate::shared::midi_testing::unjoin_and_remove(&state, mouth_id);
         state.apply_control(control, 0);
         assert_eq!(settle(&mut rig), None, "it spoke with nothing to speak on");
     }

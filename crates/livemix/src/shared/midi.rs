@@ -699,6 +699,17 @@ pub(crate) mod testing {
         id
     }
 
+    /// Take a port off the join that made it a client's to keep, then remove
+    /// it -- the two requests a client sends to delete a device row it has
+    /// already unlinked, and the only route removal reaches an explicitly
+    /// joined port through.
+    pub(crate) fn unjoin_and_remove(state: &SharedState<'_>, port: PortId) {
+        if let Some(value) = api::value_of(&Vec::<String>::new()) {
+            state.set_port_config(port, api::ConfigField::Controller.key(), value);
+        }
+        state.remove_port(port);
+    }
+
     /// Say that a controller may be listened to from another machine.
     pub(crate) fn share(state: &SharedState<'_>, id: ControllerId) {
         let mut held = state
@@ -738,7 +749,7 @@ mod tests {
 
     use anyhow::Result;
 
-    use super::testing::{controller, deaf_controller, share};
+    use super::testing::{controller, deaf_controller, share, unjoin_and_remove};
     use super::*;
 
     /// **Learning answers to a gesture and to nothing else.**
@@ -1438,7 +1449,7 @@ mod tests {
             panic!("the controller was not made an ear");
         };
 
-        state.retire_port(ear);
+        state.retire_managed_controller_port(ear);
         assert!(state.control_ports().is_empty());
 
         state.reconcile_controller_ports();
@@ -1676,7 +1687,7 @@ mod tests {
 
         assert_eq!(ports, both, "a joined port was not listened to");
 
-        state.retire_port(going);
+        unjoin_and_remove(&state, going);
 
         assert_eq!(
             state.control_ports(),
