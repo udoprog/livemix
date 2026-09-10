@@ -4,13 +4,16 @@
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::{Path, PathBuf};
 
     /// Modules whose *parent* gates them `#[cfg(test)]` (or
     /// `#[cfg(any(test, ...))]`) on the `mod` line, so the file itself never
-    /// carries the marker that would exempt it from a per-file scan.
-    /// `probe.rs` is the one this bites: read alone it looks like a live
-    /// `expect()`, and is not - the whole module only compiles under test.
+    /// carries the marker that would exempt it from a per-file scan, and
+    /// [`gated_declaration`]'s one-line lookahead does not see it either --
+    /// `mixer/testing.rs` is gated behind an extra `#[allow(dead_code)]`
+    /// between the `cfg` and the `mod` line, so nothing short of a person
+    /// reading it would catch that it is test-only.
     const EXEMPT_FILES: &[&str] = &[
         "audio/platform/pipewire/probe.rs",
         "mixer/testing.rs",
@@ -32,6 +35,25 @@ mod tests {
         "unimplemented!",
     ];
 
+    /// The name of the `mod <name>;` that the out-of-line `#[cfg(test)]` (or
+    /// `#[cfg(any(test, ...))]`) attribute at `lines[index]` gates, or `None`
+    /// if that attribute opens inline test code right there instead of
+    /// gating a declaration.
+    fn gated_declaration<'a>(lines: &[&'a str], index: usize) -> Option<&'a str> {
+        let next = lines[index + 1..]
+            .iter()
+            .map(|line| line.trim())
+            .find(|line| !line.is_empty())?;
+
+        if !next.ends_with(';') {
+            return None;
+        }
+
+        let name = next.split("mod ").nth(1)?.trim_end_matches(';').trim();
+
+        (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(name)
+    }
+
     /// Where a file's own test code starts, as a line index: its first
     /// `#[cfg(test)]` (or `#[cfg(any(test, ...))]`) that opens test code
     /// rather than gating a `mod name;` declaration. The difference is a whole
@@ -45,51 +67,135 @@ mod tests {
                 continue;
             }
 
-            let gates_a_declaration = lines[index + 1..]
-                .iter()
-                .map(|line| line.trim())
-                .find(|line| !line.is_empty())
-                .is_some_and(|line| line.contains("mod ") && line.ends_with(';'));
-
-            if !gates_a_declaration {
-                return index;
+            if gated_declaration(lines, index).is_some() {
+                continue;
             }
+
+            return index;
         }
 
         lines.len()
     }
 
-    /// Every panicking-shaped line under `src`, skipping test code: a whole
-    /// file on [`EXEMPT_FILES`], or anything from where
-    /// [`test_code_starts_at`] says the file's own test code begins.
-    fn scan(root: &Path, dir: &Path, scanned: &mut usize, into: &mut Vec<(String, usize, String)>) {
+    /// `path`, relative to `root`, with `/` separators regardless of platform.
+    fn relative(root: &Path, path: &Path) -> String {
+        path.strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+    }
+
+    /// The directory a `mod x;` inside the file at `rel` resolves `x` under:
+    /// beside `rel` itself for `mod.rs`/`lib.rs`/`main.rs`, or in a directory
+    /// named after `rel`'s own stem otherwise -- `web.rs`'s `mod x;` reaches
+    /// `web/x.rs`, exactly like `web/mod.rs`'s would reach `web/x.rs` too.
+    fn module_dir(rel: &str) -> String {
+        let (dir, file) = rel.rsplit_once('/').unwrap_or(("", rel));
+        let stem = file.strip_suffix(".rs").unwrap_or(file);
+
+        if matches!(stem, "mod" | "lib" | "main") {
+            dir.to_owned()
+        } else {
+            join(dir, stem)
+        }
+    }
+
+    fn join(base: &str, suffix: &str) -> String {
+        if base.is_empty() {
+            suffix.to_owned()
+        } else {
+            format!("{base}/{suffix}")
+        }
+    }
+
+    /// Every `.rs` file under `dir`, walked recursively.
+    fn all_source_files(dir: &Path, into: &mut Vec<PathBuf>) {
         let entries = std::fs::read_dir(dir).expect("the crate's own sources");
 
         for entry in entries.flatten() {
             let path = entry.path();
 
             if path.is_dir() {
-                scan(root, &path, scanned, into);
+                all_source_files(&path, into);
                 continue;
             }
 
-            if path.extension().is_none_or(|e| e != "rs") {
-                continue;
+            if path.extension().is_some_and(|e| e == "rs") {
+                into.push(path);
             }
+        }
+    }
 
-            *scanned += 1;
+    /// Relative paths, and relative directory prefixes, that an out-of-line
+    /// `#[cfg(test)] mod x;` somewhere in `files` marks as test-only -- the
+    /// declared file (`x.rs`) or, for the `mod.rs` form, everything under
+    /// `x/`. A file resolved this way never carries a `#[cfg(test)]` marker
+    /// of its own, so nothing short of knowing who declares it would tell a
+    /// per-file scan it is test code: `tracks/player/buffered.rs`'s
+    /// `#[cfg(test)] mod tests;` is what makes
+    /// `tracks/player/buffered/tests.rs` read, alone, as though it shipped.
+    fn out_of_line_test_modules(
+        root: &Path,
+        files: &[PathBuf],
+    ) -> (HashSet<String>, HashSet<String>) {
+        let mut exempt_files = HashSet::new();
+        let mut exempt_dirs = HashSet::new();
 
-            let rel = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
+        for path in files {
+            let rel = relative(root, path);
+            let source = std::fs::read_to_string(path).expect("a source file");
+            let lines = source.lines().collect::<Vec<_>>();
+
+            for (index, line) in lines.iter().enumerate() {
+                let trimmed = line.trim();
+
+                if !trimmed.starts_with("#[cfg(test)]") && !trimmed.starts_with("#[cfg(any(test") {
+                    continue;
+                }
+
+                let Some(name) = gated_declaration(&lines, index) else {
+                    continue;
+                };
+
+                let dir = module_dir(&rel);
+                exempt_files.insert(join(&dir, &format!("{name}.rs")));
+                exempt_dirs.insert(join(&dir, &format!("{name}/")));
+            }
+        }
+
+        (exempt_files, exempt_dirs)
+    }
+
+    /// **What ships does not panic**, checked rather than promised.
+    #[test]
+    fn no_panicking_operations_outside_tests() {
+        let root = PathBuf::from("src");
+        let mut files = Vec::new();
+        all_source_files(&root, &mut files);
+
+        let (out_of_line_files, out_of_line_dirs) = out_of_line_test_modules(&root, &files);
+
+        let mut scanned = 0;
+        let mut hits = Vec::new();
+
+        for path in &files {
+            scanned += 1;
+
+            let rel = relative(&root, path);
 
             if EXEMPT_FILES.contains(&rel.as_str()) {
                 continue;
             }
 
-            let source = std::fs::read_to_string(&path).expect("a source file");
+            if out_of_line_files.contains(&rel)
+                || out_of_line_dirs
+                    .iter()
+                    .any(|dir| rel.starts_with(dir.as_str()))
+            {
+                continue;
+            }
+
+            let source = std::fs::read_to_string(path).expect("a source file");
             let lines = source.lines().collect::<Vec<_>>();
             let cut = test_code_starts_at(&lines);
 
@@ -101,19 +207,10 @@ mod tests {
                 }
 
                 if OPERATIONS.iter().any(|op| line.contains(op)) {
-                    into.push((rel.clone(), index + 1, trimmed.to_owned()));
+                    hits.push((rel.clone(), index + 1, trimmed.to_owned()));
                 }
             }
         }
-    }
-
-    /// **What ships does not panic**, checked rather than promised.
-    #[test]
-    fn no_panicking_operations_outside_tests() {
-        let root = PathBuf::from("src");
-        let mut scanned = 0;
-        let mut hits = Vec::new();
-        scan(&root, &root, &mut scanned, &mut hits);
 
         assert!(
             scanned > 50,
