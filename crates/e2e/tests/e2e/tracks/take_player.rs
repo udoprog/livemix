@@ -347,6 +347,46 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
     result
 }
 
+/// **A take's menu has nothing to attach a player to when the desk carries no
+/// bus at all**, so Play is left off the menu rather than offered with
+/// nowhere to play into.
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_menu_offers_no_play_with_no_bus_to_attach_to(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const BUS_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
+    const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+
+    import_take(driver, session).await?;
+
+    driver.raise_tab("Mixer").await?;
+    driver.strip_menu(BUS_MENU, 0, "config").await?;
+    driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
+    driver
+        .find_one_by(CONFIG_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(BUS_STRIPS, 0).await?;
+
+    driver.raise_tab("Tracks").await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_MUTE, 1).await?;
+
+    driver.snapshot("take-menu-no-bus").await?;
+
+    ensure!(
+        driver.find_all(By::Css(TAKE_PLAY)).await?.is_empty(),
+        "the take menu offers Play with no bus on the desk for the player to \
+         attach to"
+    );
+
+    driver.close_menu().await?;
+
+    Ok(())
+}
+
 /// **The take menu's own Play reaches a take that is still recording.** The
 /// protocol side of this is already proven, above; this is the UI path to
 /// it: opening the player does not disturb the recording, the readout is not

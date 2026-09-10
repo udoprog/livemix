@@ -454,6 +454,7 @@ e2e::harness! {
         removing_a_lane_is_asked_about_before_it_happens,
         a_lane_and_a_take_are_silenced_on_their_own,
         a_takes_menu_play_opens_a_player_that_plays_the_take,
+        a_takes_menu_offers_no_play_with_no_bus_to_attach_to,
         the_picker_names_the_tool_in_hand,
         the_paint_tool_drags_out_a_take_to_play_notes_into,
         each_drawn_region_has_its_own_undo_step,
