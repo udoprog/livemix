@@ -1072,6 +1072,14 @@ pub(crate) struct Tracks {
     editor_ruler: NodeRef,
     peaks: HashMap<(SnippetId, usize), Rc<Peaks>>,
     asking: HashMap<(SnippetId, usize), ws::Request>,
+    /// **How many `want_peaks` passes an outstanding request has survived.**
+    /// A key leaves `asking` only when its response arrives; a response whose
+    /// callback never fires at all -- a dropped or replaced
+    /// [`musli_web::web03::Request`] handle invokes nothing -- would
+    /// otherwise wedge that take's waveform for the rest of the session, with
+    /// nothing to notice and nothing to retry. This is what `want_peaks`
+    /// counts to give up on a request and ask again.
+    asking_since: HashMap<(SnippetId, usize), u32>,
     drawn: HashMap<(SnippetId, usize), Ask>,
     retried: HashMap<(SnippetId, usize), u32>,
     notes: HashMap<(SnippetId, usize), Rc<Vec<api::Note>>>,
@@ -1194,6 +1202,7 @@ impl Component for Tracks {
             sizing: None,
             peaks: HashMap::new(),
             asking: HashMap::new(),
+            asking_since: HashMap::new(),
             drawn: HashMap::new(),
             retried: HashMap::new(),
             notes: HashMap::new(),
@@ -1259,6 +1268,7 @@ impl Component for Tracks {
             Msg::Frame => true,
             Msg::Reconnected => {
                 self.asking.clear();
+                self.asking_since.clear();
                 self.peaks.clear();
                 self.drawn.clear();
                 self.asks.clear();
@@ -1324,6 +1334,7 @@ impl Component for Tracks {
                     self.peaks.retain(|(id, _), _| alive(id));
                     self.drawn.retain(|(id, _), _| alive(id));
                     self.asking.retain(|(id, _), _| alive(id));
+                    self.asking_since.retain(|(id, _), _| alive(id));
                     self.notes.retain(|(id, _), _| alive(id));
                     self.asks.retain(|(id, _)| alive(id));
                     self.note_presses
@@ -2669,6 +2680,7 @@ impl Component for Tracks {
             }
             Msg::Peaks(key, tail) => {
                 self.asking.remove(&key);
+                self.asking_since.remove(&key);
 
                 let Some(tail) = tail else {
                     self.drawn.remove(&key);

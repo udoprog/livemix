@@ -1,5 +1,15 @@
 use super::*;
 
+/// **How many `want_peaks` passes to wait on one request before giving up on
+/// it.** `Msg::Changed` drives most passes, one per model update from the
+/// desk, so this is generous on purpose: it only has to be well past any
+/// request that is merely slow, never so tight it fires on a healthy one. A
+/// request whose callback never fires at all -- a dropped or replaced
+/// `ws::Request` handle invokes nothing -- has no other way back into
+/// `want_peaks`'s reach; see `a_lost_response_wedges_a_live_lane_for_good`
+/// below.
+const MAX_ASKING_PASSES: u32 = 50;
+
 /// Continue in the request's units, provided the held window still covers its
 /// beginning. A decimated tail alone must first be replaced by the full window.
 fn continuation_from(held: &Peaks, ask: &Ask) -> Option<u32> {
@@ -267,6 +277,359 @@ mod tests {
             covered + u64::from(held.bucket.max(1)) >= frames,
             "the lane last held a waveform reaching {covered}, well short of the \
              {frames} frames actually recorded"
+        );
+    }
+
+    /// **A single lost response wedges a lane's waveform for good.**
+    /// `want_peaks` keeps at most one outstanding request per take --
+    /// `self.asking` -- and skips a key outright while one is in flight. Every
+    /// path that clears an entry (`Msg::Peaks`'s three branches,
+    /// `Msg::Reconnected`, the liveness `retain` in `Msg::Changed`) requires
+    /// either that request's own response to arrive or the take to die.
+    /// Nothing clears a request whose callback simply never fires -- which is
+    /// exactly what a dropped or replaced `musli_web::web03::Request` handle
+    /// does: its `Drop`/`clear()` remove the pending entry from the channel's
+    /// own map without ever invoking the callback that would send
+    /// `Msg::Peaks`. This drives the same want_peaks/Msg::Peaks sequence the
+    /// other tests here do, but loses exactly one response, and checks
+    /// whether a take that keeps growing for a long time afterwards ever
+    /// draws again. It does not -- this is what "it drew fine for a while and
+    /// then stopped being updated" looks like, with no error and no recovery
+    /// short of a reconnect.
+    #[test]
+    fn a_lost_response_wedges_a_live_lane_for_good() {
+        const STEP: u64 = 48_000;
+        const LOSE_AT_TICK: u32 = 5;
+        const TOTAL_TICKS: u32 = 200;
+
+        let mut asking = false;
+        let mut drawn: Option<Ask> = None;
+        let mut retried = 0u32;
+        let mut held = Peaks::default();
+        let mut frames: u64 = 0;
+        let mut coverage_at_loss = None;
+
+        for tick in 0..TOTAL_TICKS {
+            frames += STEP;
+
+            let ask = Ask {
+                recording_id: api::RecordingId::new(1),
+                offset: 0,
+                len: frames,
+                bucket: 64,
+                from: 0,
+                to: (frames / 64) as u32,
+            };
+
+            if asking {
+                continue;
+            }
+
+            if drawn.as_ref() == Some(&ask) {
+                continue;
+            }
+
+            let carries_on = drawn.as_ref().is_some_and(|was| continues(was, &ask));
+
+            let from = if carries_on {
+                continuation_from(&held, &ask).unwrap_or(ask.from)
+            } else {
+                ask.from
+            };
+
+            if from >= ask.to {
+                drawn = Some(ask);
+                continue;
+            }
+
+            // The request goes out -- `self.asking.insert(key, request);
+            // self.drawn.insert(key, ask);` in the real `want_peaks`.
+            asking = true;
+            let to = ask.to;
+            drawn = Some(ask);
+
+            if tick == LOSE_AT_TICK {
+                coverage_at_loss =
+                    Some(held.origin + held.len() as u64 * u64::from(held.bucket.max(1)));
+                continue;
+            }
+
+            // Every other tick's response arrives synchronously, as the
+            // other tests here model, mirroring `Msg::Peaks`'s success path.
+            asking = false;
+
+            let min: Vec<f32> = (u64::from(from)..u64::from(to)).map(|i| i as f32).collect();
+            let max = min.clone();
+            let tail = PeaksTail {
+                first: from as usize,
+                bucket: 64,
+                channels: 1,
+                origin: u64::from(from) * 64,
+                min,
+                max,
+                answered: true,
+            };
+
+            if !resolved(&tail, retried) {
+                drawn = None;
+                retried += 1;
+                continue;
+            }
+            retried = 0;
+
+            held.absorb(
+                tail.first,
+                tail.bucket,
+                tail.channels,
+                tail.origin,
+                &tail.min,
+                &tail.max,
+            );
+        }
+
+        let coverage_at_loss = coverage_at_loss.expect("test setup never lost a response");
+        let final_coverage = held.origin + held.len() as u64 * u64::from(held.bucket.max(1));
+
+        assert_eq!(
+            final_coverage, coverage_at_loss,
+            "the lane kept absorbing new peaks after tick {LOSE_AT_TICK}'s response was \
+             lost, though nothing in want_peaks clears an outstanding request except \
+             that same response arriving"
+        );
+
+        assert!(
+            final_coverage + 64 < frames,
+            "the lane's last held waveform reaches {final_coverage}, far short of the \
+             {frames} frames the take actually grew to over the {TOTAL_TICKS} ticks \
+             after one response was lost"
+        );
+    }
+
+    /// **`MAX_ASKING_PASSES` is what turns the wedge above into a stall
+    /// instead of a dead end.** Same setup as
+    /// `a_lost_response_wedges_a_live_lane_for_good` -- one response lost,
+    /// nothing else changed -- but this time the loop also counts
+    /// `want_peaks` passes the way the fixed one does, and gives the request
+    /// up once that count passes `MAX_ASKING_PASSES`. The lane goes quiet for
+    /// that many passes and then keeps drawing, converging on the take's
+    /// current length rather than staying frozen at the point of loss.
+    #[test]
+    fn a_stale_request_is_abandoned_and_asked_again() {
+        const STEP: u64 = 48_000;
+        const LOSE_AT_TICK: u32 = 5;
+        const TOTAL_TICKS: u32 = LOSE_AT_TICK + MAX_ASKING_PASSES + 50;
+
+        let mut asking = false;
+        let mut asking_since: Option<u32> = None;
+        let mut drawn: Option<Ask> = None;
+        let mut retried = 0u32;
+        let mut held = Peaks::default();
+        let mut frames: u64 = 0;
+
+        for tick in 0..TOTAL_TICKS {
+            frames += STEP;
+
+            let ask = Ask {
+                recording_id: api::RecordingId::new(1),
+                offset: 0,
+                len: frames,
+                bucket: 64,
+                from: 0,
+                to: (frames / 64) as u32,
+            };
+
+            if asking {
+                let passes = asking_since.get_or_insert(0);
+                *passes += 1;
+
+                if *passes < MAX_ASKING_PASSES {
+                    continue;
+                }
+
+                asking = false;
+                asking_since = None;
+                drawn = None;
+            }
+
+            if drawn.as_ref() == Some(&ask) {
+                continue;
+            }
+
+            let carries_on = drawn.as_ref().is_some_and(|was| continues(was, &ask));
+
+            let from = if carries_on {
+                continuation_from(&held, &ask).unwrap_or(ask.from)
+            } else {
+                ask.from
+            };
+
+            if from >= ask.to {
+                drawn = Some(ask);
+                continue;
+            }
+
+            asking = true;
+            asking_since = Some(0);
+            let to = ask.to;
+            drawn = Some(ask);
+
+            if tick == LOSE_AT_TICK {
+                continue;
+            }
+
+            asking = false;
+            asking_since = None;
+
+            let min: Vec<f32> = (u64::from(from)..u64::from(to)).map(|i| i as f32).collect();
+            let max = min.clone();
+            let tail = PeaksTail {
+                first: from as usize,
+                bucket: 64,
+                channels: 1,
+                origin: u64::from(from) * 64,
+                min,
+                max,
+                answered: true,
+            };
+
+            if !resolved(&tail, retried) {
+                drawn = None;
+                retried += 1;
+                continue;
+            }
+            retried = 0;
+
+            held.absorb(
+                tail.first,
+                tail.bucket,
+                tail.channels,
+                tail.origin,
+                &tail.min,
+                &tail.max,
+            );
+        }
+
+        let covered = held.origin + held.len() as u64 * u64::from(held.bucket.max(1));
+
+        assert!(
+            covered + u64::from(held.bucket.max(1)) >= frames,
+            "the lane never caught back up after its lost request went stale -- \
+             last held waveform reaches {covered}, well short of the {frames} \
+             frames actually recorded over {TOTAL_TICKS} ticks"
+        );
+    }
+
+    /// **A take that has stopped growing recovers from a lost request too.**
+    /// The two tests above only ever lose a request for a take that is still
+    /// growing, where the very next `ask_for` computes something different
+    /// from what was lost -- the mismatch alone would force a fresh request
+    /// even if give-up only cleared `asking`. A finished take's `ask` never
+    /// changes pass to pass, so a give-up that dropped only
+    /// `asking`/`asking_since` would leave `self.drawn.get(&key) ==
+    /// Some(&ask)` true forever, and the `continue` right after that check
+    /// would skip this key for the rest of the session -- freed from
+    /// `asking`, but never asked again. This is what the lead's own reading
+    /// caught and this test guards: drop `drawn` alongside `asking` on
+    /// give-up, or a finished take whose one request is lost never draws.
+    #[test]
+    fn a_stale_request_on_an_unchanging_ask_is_asked_again() {
+        const TOTAL_TICKS: u32 = MAX_ASKING_PASSES + 20;
+
+        let ask = Ask {
+            recording_id: api::RecordingId::new(1),
+            offset: 0,
+            len: 100_000,
+            bucket: 64,
+            from: 0,
+            to: 1_000,
+        };
+
+        let mut asking = false;
+        let mut asking_since: Option<u32> = None;
+        let mut drawn: Option<Ask> = None;
+        let mut held = Peaks::default();
+        let mut answered = false;
+
+        for tick in 0..TOTAL_TICKS {
+            if asking {
+                let passes = asking_since.get_or_insert(0);
+                *passes += 1;
+
+                if *passes < MAX_ASKING_PASSES {
+                    continue;
+                }
+
+                asking = false;
+                asking_since = None;
+                drawn = None;
+            }
+
+            if drawn == Some(ask) {
+                continue;
+            }
+
+            let carries_on = drawn.as_ref().is_some_and(|was| continues(was, &ask));
+
+            let from = if carries_on {
+                continuation_from(&held, &ask).unwrap_or(ask.from)
+            } else {
+                ask.from
+            };
+
+            if from >= ask.to {
+                drawn = Some(ask);
+                continue;
+            }
+
+            asking = true;
+            asking_since = Some(0);
+            drawn = Some(ask);
+
+            if tick == 0 {
+                // The one and only request this finished take ever needs is
+                // exactly the one that gets lost.
+                continue;
+            }
+
+            asking = false;
+            asking_since = None;
+
+            let min: Vec<f32> = (u64::from(from)..u64::from(ask.to))
+                .map(|i| i as f32)
+                .collect();
+            let max = min.clone();
+            let tail = PeaksTail {
+                first: from as usize,
+                bucket: 64,
+                channels: 1,
+                origin: u64::from(from) * 64,
+                min,
+                max,
+                answered: true,
+            };
+
+            held.absorb(
+                tail.first,
+                tail.bucket,
+                tail.channels,
+                tail.origin,
+                &tail.min,
+                &tail.max,
+            );
+            answered = true;
+        }
+
+        assert!(
+            answered,
+            "a finished take whose only request was lost was never asked again once \
+             want_peaks gave up on it -- its ask never changes, so a give-up that \
+             clears only `asking` leaves `drawn` matching it forever"
+        );
+
+        assert_eq!(
+            held.len(),
+            (ask.to - ask.from) as usize,
+            "the recovered request did not cover the take's full requested window"
         );
     }
 }
@@ -625,6 +988,7 @@ impl Tracks {
         self.peaks.retain(|key, _| live.contains(key));
         self.drawn.retain(|key, _| live.contains(key));
         self.asking.retain(|key, _| live.contains(key));
+        self.asking_since.retain(|key, _| live.contains(key));
         self.retried.retain(|key, _| live.contains(key));
 
         {
@@ -635,8 +999,33 @@ impl Tracks {
                     for (at, part) in snippet.parts.iter().enumerate() {
                         let key = (snippet.id, at);
 
-                        if self.asking.contains_key(&key) || Some(snippet.id) == dragging {
+                        if Some(snippet.id) == dragging {
                             continue;
+                        }
+
+                        if self.asking.contains_key(&key) {
+                            let passes = self.asking_since.entry(key).or_insert(0);
+                            *passes += 1;
+
+                            if *passes < MAX_ASKING_PASSES {
+                                continue;
+                            }
+
+                            // The request has outlived any plausible round
+                            // trip without its callback ever firing -- lost,
+                            // not merely slow. Dropping the handle here is
+                            // what actually gives it up: `ws::Request` cancels
+                            // on drop, and nothing else was ever going to
+                            // remove this key from `asking`. `drawn` has to go
+                            // with it: it was written optimistically when the
+                            // lost request went out, and for a take whose ask
+                            // never changes -- one that has stopped recording
+                            // -- the ask computed just below would still match
+                            // it, and the `continue` right after would skip
+                            // this key forever without ever asking again.
+                            self.asking.remove(&key);
+                            self.asking_since.remove(&key);
+                            self.drawn.remove(&key);
                         }
 
                         let ask = self.ask_for(snippet, part, bucket);
@@ -689,6 +1078,7 @@ impl Tracks {
             };
 
             self.asking.insert(key, request);
+            self.asking_since.insert(key, 0);
 
             self.drawn.insert(key, ask);
         }
