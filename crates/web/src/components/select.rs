@@ -14,6 +14,10 @@ pub(crate) struct Choice<T> {
     pub(crate) key: Option<AttrValue>,
     pub(crate) hint: Option<AttrValue>,
     pub(crate) live: bool,
+    /// The heading this answer stands under, for a list long enough to want
+    /// sections rather than one run. Answers keep whatever order the caller
+    /// gave them; a heading is drawn once, the first time a new one is seen.
+    pub(crate) group: Option<AttrValue>,
 }
 
 impl<T> Choice<T> {
@@ -25,6 +29,7 @@ impl<T> Choice<T> {
             key: None,
             hint: None,
             live: false,
+            group: None,
         }
     }
 
@@ -54,6 +59,14 @@ impl<T> Choice<T> {
     pub(crate) fn hint(self, hint: impl Into<AttrValue>) -> Self {
         Self {
             hint: Some(hint.into()),
+            ..self
+        }
+    }
+
+    /// The same answer, standing under a heading.
+    pub(crate) fn group(self, group: impl Into<AttrValue>) -> Self {
+        Self {
+            group: Some(group.into()),
             ..self
         }
     }
@@ -218,10 +231,19 @@ pub(crate) fn include_current<T>(
     options.insert(at, Choice::new(current, label).key(key));
 }
 
+/// **The list of answers, split into the sections the caller grouped them
+/// into.** Every [`Choice`] keeps the order it was given in; a section is a
+/// run of consecutive answers sharing one [`Choice::group`], its heading
+/// drawn once, the first time that group is seen. A caller that never sets
+/// `group` gets exactly the single flat `<menu-group>` this always drew.
 pub(crate) fn choices<T>(current: &T, options: &[Choice<T>], on_change: Callback<T>) -> Html
 where
     T: PartialEq + Clone + 'static,
 {
+    if options.is_empty() {
+        return html! { <menu-group></menu-group> };
+    }
+
     let row = |choice: &Choice<T>| {
         let active = &choice.value == current;
         let value = choice.value.clone();
@@ -246,9 +268,34 @@ where
         }
     };
 
-    html! {
-        <menu-group>{ for options.iter().map(row) }</menu-group>
+    let mut sections = Vec::new();
+    let mut heading: Option<AttrValue> = options[0].group.clone();
+    let mut rows = Vec::new();
+
+    for choice in options {
+        if choice.group != heading {
+            let finished = std::mem::replace(&mut heading, choice.group.clone());
+            sections.push((finished, std::mem::take(&mut rows)));
+        }
+
+        rows.push(row(choice));
     }
+
+    sections.push((heading, rows));
+
+    sections
+        .into_iter()
+        .map(|(heading, rows)| {
+            html! {
+                <>
+                    if let Some(heading) = heading {
+                        <menu-label>{heading}</menu-label>
+                    }
+                    <menu-group>{ for rows }</menu-group>
+                </>
+            }
+        })
+        .collect::<Html>()
 }
 
 #[cfg(test)]

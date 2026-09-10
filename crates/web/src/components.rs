@@ -249,6 +249,9 @@ pub(crate) use self::number_select::NumberSelect;
 mod tap_select;
 pub(crate) use self::tap_select::TapSelect;
 
+mod strip_select;
+pub(crate) use self::strip_select::feed_choices;
+
 mod format;
 pub(crate) use self::format::{Format, MidiFormat, field};
 

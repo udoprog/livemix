@@ -1181,6 +1181,8 @@ config-track-tap-hint = Where this lane's recording is picked up along the chann
 config-track-playback = Playback tap
 config-track-playback-hint = Where this lane plays back along the channel, when nothing else is feeding it.
 config-track-playback-fed-hint = This lane plays back through its feed instead.
+config-track-feed = Playback channel
+config-track-feed-hint = A channel this lane plays back through instead of the one it taps.
 config-track-feed-point = Feed insertion point
 config-track-feed-point-hint = Where the feed picks up its own signal.
 
@@ -1432,12 +1434,10 @@ tracks-menu-lane = Track
 tracks-menu-heard = Playback
 tracks-menu-playhead = Playhead
 tracks-menu-stack = Stack
-tracks-menu-feed = Playback destination
 
 # Where a lane is heard, as opposed to where it records from. The two are the
-# same until you say otherwise, which is what the first of these says.
+# same until you say otherwise, which is what this says.
 tracks-feed-tap = Recording source
-tracks-feed-prompt = Playback channel
 
 # A take that cannot be played where its lane is heard, and the two ways out.
 tracks-take-mismatch = Recorded with { $take } channels, played into { $name } with { $feed }

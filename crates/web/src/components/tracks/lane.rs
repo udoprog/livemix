@@ -599,25 +599,6 @@ impl Tracks {
                 {self.capture_row(ctx, track)}
                 {self.records(track)}
 
-                <menu-label>{self.l10n.text("tracks-menu-feed")}</menu-label>
-                {block_row([
-                    Block::new("source", "lane-menu-feed", self.l10n.text("tracks-feed-prompt"))
-                        .extra("lane-item")
-                        .fill()
-                        .body(html! {
-                            <>
-                                if track.feed.is_none() {
-                                    {icon("arrow-uturn-left")}
-                                }
-                                {self.strip_swatch(track.feeds().map(|(target, _)| target))}
-                                <span class="lane-item-label">{self.feed_name(track)}</span>
-                            </>
-                        })
-                        .onclick(link.callback(move |_: MouseEvent| {
-                            Msg::Pick(Some(Picking::Feed(track_id)))
-                        })),
-                ])}
-
                 <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
 
                     {block_row([menu_block(

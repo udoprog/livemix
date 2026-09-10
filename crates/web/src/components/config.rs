@@ -11,7 +11,8 @@ use crate::components::{
     Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding, Flow,
     KindSelect, LayoutEditor, MixView, Note, Number, NumberField, Point, ProtocolSelect,
     RelatedItem, RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig, TapSelect,
-    TemplateView, Toggle, Wired, channel_name, controllers, form, nodes, point_has_audio,
+    TemplateView, Toggle, Wired, channel_name, controllers, feed_choices, form, nodes,
+    point_has_audio,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -90,6 +91,7 @@ pub(crate) enum Msg {
     SetTrackTap(Insertion),
     SetTrackPlayback(Insertion),
     SetTrackFeedPoint(Insertion),
+    SetTrackFeed(Option<TrackTarget>),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -460,6 +462,27 @@ impl Component for Config {
 
                 self.global
                     .set_track_feed(track_id, Some(api::TrackFeed { target, insertion }));
+                false
+            }
+            Msg::SetTrackFeed(target) => {
+                let ConfigTarget::Track(track_id) = ctx.props().target else {
+                    return false;
+                };
+
+                let Some(insertion) = self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .get(&track_id)
+                    .map(|t| t.feed.map(|f| f.insertion).unwrap_or(t.insertion))
+                else {
+                    return false;
+                };
+
+                self.global.set_track_feed(
+                    track_id,
+                    target.map(|target| api::TrackFeed { target, insertion }),
+                );
                 false
             }
             Msg::ToggleMidiEnabled => {
@@ -1179,10 +1202,25 @@ impl Component for Config {
                     .callback(|()| Msg::SetTrackFeedPoint(Insertion::default())),
             );
 
+            let feed = self.setting(
+                "config-track-feed",
+                self.l10n.text("config-track-feed-hint"),
+                html! {
+                    <Select<Option<TrackTarget>>
+                        current={track.feed.map(|f| f.target)}
+                        options={feed_choices(&self.global, &self.l10n)}
+                        prompt={self.l10n.text("config-track-feed")}
+                        test="config-track-feed"
+                        onchange={ctx.link().callback(Msg::SetTrackFeed)} />
+                },
+                ctx.link().callback(|()| Msg::SetTrackFeed(None)),
+            );
+
             html! {
                 <>
                     {tap}
                     {playback}
+                    {feed}
                     {feed_point}
                 </>
             }

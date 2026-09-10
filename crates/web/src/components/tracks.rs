@@ -99,7 +99,6 @@ const MAX_GRID_LINES: f64 = 200.0;
 pub(crate) enum Picking {
     Add,
     Strip(TrackId),
-    Feed(TrackId),
 }
 
 /// **What a press on the timeline means.** Modal, because the three answers
@@ -901,7 +900,6 @@ pub(crate) enum Msg {
     Configure(TrackId),
     AddOn(TrackTarget),
     RetapStrip(TrackId, TrackTarget),
-    Feed(TrackId, Option<TrackTarget>),
     SetFold(TrackId, api::Fold),
     SetCapture(TrackId, api::TrackCapture),
     ArmRemoveTakes(bool),
@@ -1306,7 +1304,7 @@ impl Component for Tracks {
 
                     if self.picking.is_some_and(|p| match p {
                         Picking::Add => false,
-                        Picking::Strip(id) | Picking::Feed(id) => tracks.get(&id).is_none(),
+                        Picking::Strip(id) => tracks.get(&id).is_none(),
                     }) {
                         self.picking = None;
                     }
@@ -1597,26 +1595,6 @@ impl Component for Tracks {
 
                 self.global
                     .set_track_tap(track_id, Some(target), insertion, ChannelMap::AUTO);
-
-                self.picking = None;
-                true
-            }
-            Msg::Feed(track_id, target) => {
-                let at = self
-                    .global
-                    .tracks()
-                    .borrow()
-                    .get(&track_id)
-                    .map(|t| t.feed.map(|f| f.insertion).unwrap_or(t.insertion));
-
-                let Some(insertion) = at else {
-                    return false;
-                };
-
-                self.global.set_track_feed(
-                    track_id,
-                    target.map(|target| api::TrackFeed { target, insertion }),
-                );
 
                 self.picking = None;
                 true
@@ -3050,13 +3028,6 @@ impl Tracks {
                 .borrow()
                 .get(&track_id)
                 .and_then(|t| t.target),
-            Picking::Feed(track_id) => self
-                .global
-                .tracks()
-                .borrow()
-                .get(&track_id)
-                .and_then(|t| t.feed)
-                .map(|f| f.target),
         };
 
         let ports = self.global.ports().borrow();
@@ -3069,17 +3040,6 @@ impl Tracks {
                         onclick={link.callback(|_: MouseEvent| Msg::AddDetached)}
                     >
                         {self.l10n.text("tracks-source-none")}
-                    </MenuItem>
-                </menu-group>
-            }),
-            Picking::Feed(track_id) => Some(html! {
-                <menu-group>
-                    <MenuItem
-                        active={current.is_none()}
-                        test="track-feed-tap"
-                        onclick={link.callback(move |_: MouseEvent| Msg::Feed(track_id, None))}
-                    >
-                        {self.l10n.text("tracks-feed-tap")}
                     </MenuItem>
                 </menu-group>
             }),
@@ -3097,7 +3057,6 @@ impl Tracks {
                     let onclick = link.callback(move |_: MouseEvent| match picking {
                         Picking::Add => Msg::AddOn(target),
                         Picking::Strip(track_id) => Msg::RetapStrip(track_id, target),
-                        Picking::Feed(track_id) => Msg::Feed(track_id, Some(target)),
                     });
 
                     let key = name.clone();
@@ -3158,13 +3117,10 @@ impl Tracks {
                 prompt={self.l10n.text(match picking {
                     Picking::Add => "tracks-add",
                     Picking::Strip(_) => "tracks-source-prompt",
-                    Picking::Feed(_) => "tracks-feed-prompt",
                 })}
                 anchor={match picking {
                     Picking::Add => self.anchor.clone(),
-                    Picking::Strip(track_id) | Picking::Feed(track_id) => {
-                        self.lane_source_anchor(track_id)
-                    }
+                    Picking::Strip(track_id) => self.lane_source_anchor(track_id),
                 }}
                 on_close={link.callback(|()| Msg::Pick(None))}
             >
