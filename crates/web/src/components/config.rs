@@ -488,15 +488,9 @@ impl Component for Config {
                 .map(|channel| {
                     let inverted = polarity.inverted(channel);
                     let name = channel_name(channels, channel, &self.l10n);
-
-                    let title = self.l10n.msg(
-                        if inverted {
-                            "strip-polarity-restore"
-                        } else {
-                            "strip-polarity-invert"
-                        },
-                        &args([("channel", &*name)]),
-                    );
+                    let title = self
+                        .l10n
+                        .msg("control-polarity", &args([("channel", &*name)]));
 
                     html! {
                         <Toggle
@@ -537,9 +531,17 @@ impl Component for Config {
                 "config-mute",
                 self.l10n.text("control-mute-hint"),
                 html! {
-                    <Toggle active={mute} pressed={mute} test="config-mute" {onclick}>
-                        <icon name={if mute { "speaker-x-mark" } else { "speaker-wave" }} />
-                        <span>{self.l10n.text("strip-mute-label")}</span>
+                    <Toggle
+                        active={mute}
+                        pressed={mute}
+                        test="config-mute"
+                        title={self.l10n.text("config-mute")}
+                        {onclick}
+                    >
+                        <icon
+                            name={if mute { "speaker-x-mark" } else { "speaker-wave" }}
+                            aria-hidden="true"
+                        />
                     </Toggle>
                 },
                 ctx.link().callback(|()| Msg::ToggleMute),
@@ -554,9 +556,17 @@ impl Component for Config {
                 "config-solo",
                 self.l10n.text("control-solo-hint"),
                 html! {
-                    <Toggle active={solo} pressed={solo} test="config-solo" {onclick}>
-                        <icon name={if solo { "speaker-wave" } else { "no-symbol" }} />
-                        <span>{self.l10n.text("strip-solo-label")}</span>
+                    <Toggle
+                        active={solo}
+                        pressed={solo}
+                        test="config-solo"
+                        title={self.l10n.text("config-solo")}
+                        {onclick}
+                    >
+                        <icon
+                            name={if solo { "speaker-wave" } else { "no-symbol" }}
+                            aria-hidden="true"
+                        />
                     </Toggle>
                 },
                 ctx.link().callback(|()| Msg::ToggleSolo),
@@ -570,9 +580,17 @@ impl Component for Config {
                 "config-analyze",
                 self.l10n.text("strip-analyze"),
                 html! {
-                    <Toggle active={analyze} pressed={analyze} test="config-analyze" {onclick}>
-                        <icon name={if analyze { "chart-bar" } else { "no-symbol" }} />
-                        <span>{self.l10n.text("control-analyze")}</span>
+                    <Toggle
+                        active={analyze}
+                        pressed={analyze}
+                        test="config-analyze"
+                        title={self.l10n.text("config-analyze")}
+                        {onclick}
+                    >
+                        <icon
+                            name={if analyze { "chart-bar" } else { "no-symbol" }}
+                            aria-hidden="true"
+                        />
                     </Toggle>
                 },
                 ctx.link().callback(|()| Msg::ToggleAnalyze),
@@ -586,9 +604,17 @@ impl Component for Config {
                 "config-record",
                 self.l10n.text("control-record-hint"),
                 html! {
-                    <Toggle active={record} pressed={record} test="config-record" {onclick}>
-                        <icon name={if record { "record-circle" } else { "no-symbol" }} />
-                        <span>{self.l10n.text("control-record")}</span>
+                    <Toggle
+                        active={record}
+                        pressed={record}
+                        test="config-record"
+                        title={self.l10n.text("config-record")}
+                        {onclick}
+                    >
+                        <icon
+                            name={if record { "record-circle" } else { "no-symbol" }}
+                            aria-hidden="true"
+                        />
                     </Toggle>
                 },
                 ctx.link().callback(|()| Msg::ToggleRecord),
