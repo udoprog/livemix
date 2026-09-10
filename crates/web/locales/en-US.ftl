@@ -1401,7 +1401,10 @@ tracks-add = Add a track
 tracks-gain = Playback level
 tracks-gain-label = LVL
 tracks-tap = Recording tap
-tracks-tap-prompt = Record and play back at
+tracks-tap-prompt = Record at
+tracks-playback-tap = Playback tap
+tracks-playback-tap-prompt = Play back at
+tracks-playback-tap-fed = This lane plays back through its feed instead
 
 # What a track records off the channel it taps. A channel carries one or the
 # other, so only that one can be chosen there; a mix carries both at once, and a

@@ -139,10 +139,11 @@ pub(crate) struct LaneDrag {
     landing: Option<TrackId>,
 }
 
-/// Which of a lane's two points a menu is asking about.
+/// Which of a lane's points a menu is asking about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Point {
     Tap,
+    Playback,
     Feed,
 }
 
@@ -882,6 +883,7 @@ pub(crate) enum Msg {
     Import(TrackId),
     Imported,
     RetapPoint(TrackId, Insertion),
+    PlaybackPoint(TrackId, Insertion),
     Pick(Option<Picking>),
     PointAt(Option<Aimed<(TrackId, Point)>>),
     ClearSelection,
@@ -1669,6 +1671,20 @@ impl Component for Tracks {
 
                 self.global
                     .set_track_tap(track_id, target, insertion, channels);
+
+                self.pointing = None;
+                true
+            }
+            Msg::PlaybackPoint(track_id, insertion) => {
+                if !self.point_has_audio(track_id, Point::Playback) || self.point_is_fed(track_id) {
+                    return false;
+                }
+
+                self.global.set_track_config(
+                    track_id,
+                    api::ConfigField::PlaybackInsertion.key(),
+                    api::Value::i64(insertion.to_stored()),
+                );
 
                 self.pointing = None;
                 true
@@ -3207,7 +3223,7 @@ impl Tracks {
                 return false;
             };
             match point {
-                Point::Tap => track.target,
+                Point::Tap | Point::Playback => track.target,
                 Point::Feed => track.feeds().map(|(target, _)| target),
             }
         };
@@ -3228,7 +3244,18 @@ impl Tracks {
         }
     }
 
-    /// Where on the strip a lane taps.
+    /// Whether a feed already carries this lane's playback elsewhere, which
+    /// makes its own playback tap moot: a feed replaces that point rather than
+    /// adding to it.
+    fn point_is_fed(&self, track_id: TrackId) -> bool {
+        self.global
+            .tracks()
+            .borrow()
+            .get(&track_id)
+            .is_some_and(|track| track.feed.is_some())
+    }
+
+    /// Where on the strip a lane taps, records, or plays back.
     fn point_button(
         &self,
         ctx: &Context<Self>,
@@ -3237,18 +3264,26 @@ impl Tracks {
         insertion: Insertion,
     ) -> Block {
         let audio = self.point_has_audio(track_id, point);
+        let fed = point == Point::Playback && self.point_is_fed(track_id);
+
         let title = match point {
             Point::Tap => "tracks-tap",
+            Point::Playback if fed => "tracks-playback-tap-fed",
+            Point::Playback => "tracks-playback-tap",
             Point::Feed => "tracks-feed-at",
         };
 
         Block::new(
             "meter-tap",
             "lane-menu-point",
-            self.l10n.text(if audio { title } else { "strip-no-audio" }),
+            self.l10n.text(if fed || audio {
+                title
+            } else {
+                "strip-no-audio"
+            }),
         )
         .body(tap_glyph(insertion))
-        .unavailable(!audio)
+        .unavailable(!audio || fed)
         .active(self.pointing.is_some_and(|p| p.at == (track_id, point)))
         .onclick(
             ctx.link().callback(move |e: MouseEvent| {
@@ -3263,7 +3298,9 @@ impl Tracks {
         };
 
         let (track_id, point) = aimed.at;
-        if !self.point_has_audio(track_id, point) {
+        if !self.point_has_audio(track_id, point)
+            || (point == Point::Playback && self.point_is_fed(track_id))
+        {
             return Html::default();
         }
         let link = ctx.link();
@@ -3275,12 +3312,14 @@ impl Tracks {
             .get(&track_id)
             .map(|t| match point {
                 Point::Tap => t.insertion,
-                Point::Feed => t.feed.map(|f| f.insertion).unwrap_or(t.insertion),
+                Point::Playback => t.playback_insertion,
+                Point::Feed => t.feed.map(|f| f.insertion).unwrap_or(t.playback_insertion),
             })
             .unwrap_or_default();
 
         let on_change = link.callback(move |at| match point {
             Point::Tap => Msg::RetapPoint(track_id, at),
+            Point::Playback => Msg::PlaybackPoint(track_id, at),
             Point::Feed => Msg::FeedPoint(track_id, at),
         });
 
@@ -3289,6 +3328,7 @@ impl Tracks {
                 glyph={menu_tap_glyph(current)}
                 prompt={self.l10n.text(match point {
                     Point::Tap => "tracks-tap-prompt",
+                    Point::Playback => "tracks-playback-tap-prompt",
                     Point::Feed => "tracks-feed-prompt-at",
                 })}
                 at={aimed.point()}

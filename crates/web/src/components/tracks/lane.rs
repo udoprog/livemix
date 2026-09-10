@@ -596,6 +596,7 @@ impl Tracks {
                             Msg::Pick(Some(Picking::Strip(track_id)))
                         })),
                     self.point_button(ctx, track_id, Point::Tap, track.insertion),
+                    self.point_button(ctx, track_id, Point::Playback, track.playback_insertion),
                 ])}
                 {self.capture_row(ctx, track)}
                 {self.records(track)}
@@ -621,7 +622,10 @@ impl Tracks {
                         ctx,
                         track_id,
                         Point::Feed,
-                        track.feed.map(|f| f.insertion).unwrap_or(track.insertion),
+                        track
+                            .feed
+                            .map(|f| f.insertion)
+                            .unwrap_or(track.playback_insertion),
                     ),
                 ])}
 
