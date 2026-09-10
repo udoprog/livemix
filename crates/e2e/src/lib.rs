@@ -2030,14 +2030,23 @@ impl TestDriver {
     /// listens for `Escape` on the document, so one press puts down all of
     /// them; the catchers are siblings once they are portalled, so pressing the
     /// page behind them lands on whichever is topmost and strands the rest.
-    /// That is why this asks by key and asks again while any catcher is left:
-    /// an editor opened from inside a menu is two to put down, and a menu that
+    /// That is why this asks by key and asks again while any menu is left: an
+    /// editor opened from inside a menu is two to put down, and a menu that
     /// answers the first press costs nothing for the second look.
+    ///
+    /// This keys off the open `<menu>` itself rather than `.context-catcher`:
+    /// a non-modal `ContextMenu` never renders a catcher, but it always
+    /// renders the menu. `PageMenu`'s own standing `<menu class="page-menu">`
+    /// is excluded, since that one is never something to put down.
     pub async fn close_menu(&self) -> Result<()> {
         tracing::trace!("Closing whatever menus are up");
 
         self.wait_until("every menu to come down", async || {
-            if self.find_all(By::Css(".context-catcher")).await?.is_empty() {
+            if self
+                .find_all(By::Css("menu:not(.page-menu)"))
+                .await?
+                .is_empty()
+            {
                 return Ok(true);
             }
 
