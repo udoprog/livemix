@@ -9,6 +9,7 @@ pub use peaks_verification::a_quiet_bucket_append_preserves_the_earlier_transien
 pub use take_player::{
     a_live_take_player_follows_recording_and_stops_at_its_final_frame,
     a_take_player_feeds_a_bus_without_starting_transport,
+    a_takes_menu_play_follows_a_take_that_is_still_recording,
 };
 
 mod vertical_view;
@@ -1101,6 +1102,8 @@ const TAKE_PLAY: &str = "[data-test='take-play']";
 const TAKE_PLAYER_PLAY: &str = "[data-test='take-player-play']";
 const TAKE_PLAYER_STOP: &str = "[data-test='take-player-stop']";
 const TAKE_PLAYER_RESTART: &str = "[data-test='take-player-restart']";
+const TAKE_PLAYER_POSITION: &str = "[data-test='take-player-position']";
+const TAKE_PLAYER_ERROR: &str = "[data-test='take-player-error']";
 
 /// **A take's own menu opens a player, and the player plays that take**,
 /// independently of the transport - closing it leaves nothing behind.
@@ -1129,7 +1132,11 @@ pub async fn a_takes_menu_play_opens_a_player_that_plays_the_take(
     // the player starts on its own once loading is confirmed.
     driver
         .wait_until("the opened player to start playing", async || {
-            Ok(driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await?)
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
         })
         .await?;
 
@@ -1139,7 +1146,11 @@ pub async fn a_takes_menu_play_opens_a_player_that_plays_the_take(
 
     driver
         .wait_until("the player to pause", async || {
-            Ok(driver.find_one_by(TAKE_PLAYER_STOP).await?.pressed().await?)
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_STOP)
+                .await?
+                .pressed()
+                .await?)
         })
         .await?;
 
@@ -1151,7 +1162,11 @@ pub async fn a_takes_menu_play_opens_a_player_that_plays_the_take(
 
     driver
         .wait_until("restart to resume playing", async || {
-            Ok(driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await?)
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
         })
         .await?;
 

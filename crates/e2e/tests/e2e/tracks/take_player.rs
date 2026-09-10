@@ -346,3 +346,112 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
     let _ = running.await;
     result
 }
+
+/// **The take menu's own Play reaches a take that is still recording.** The
+/// protocol side of this is already proven, above; this is the UI path to
+/// it: opening the player does not disturb the recording, the readout is not
+/// built against a fixed duration, and stopping the recording drains the
+/// player to the end rather than looping or erroring on the last
+/// partially-grown read - the same three things t_58de2a7b promised.
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_menu_play_follows_a_take_that_is_still_recording(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+
+    driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
+    driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+
+    driver
+        .wait_until("the take to hold more than a beat of audio", async || {
+            let len: u64 = driver
+                .find_one_by(TAKE)
+                .await?
+                .attr("data-len")
+                .await?
+                .parse()?;
+            Ok(len > 22_050)
+        })
+        .await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+
+    driver
+        .wait_until("the opened player to follow the recording", async || {
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+
+    driver.snapshot("take-player-live-recording").await?;
+
+    ensure!(
+        driver
+            .find_all(By::Css(&format!("{TAKE}.recording")))
+            .await?
+            .len()
+            == 1,
+        "opening the player disturbed the recording it was opened on"
+    );
+    ensure!(
+        driver
+            .find_all(By::Css(TAKE_PLAYER_ERROR))
+            .await?
+            .is_empty(),
+        "the player reported an error while following a growing take"
+    );
+
+    let first = driver
+        .find_one_by(TAKE_PLAYER_POSITION)
+        .await?
+        .text()
+        .await?;
+    driver
+        .wait_until(
+            "the readout to move on its own as the take keeps growing",
+            async || {
+                Ok(driver
+                    .find_one_by(TAKE_PLAYER_POSITION)
+                    .await?
+                    .text()
+                    .await?
+                    != first)
+            },
+        )
+        .await?;
+
+    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver
+        .wait_until_within(
+            std::time::Duration::from_secs(10),
+            "the player to drain to the take's final frame rather than loop",
+            async || {
+                Ok(!driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?)
+            },
+        )
+        .await?;
+
+    ensure!(
+        driver
+            .find_all(By::Css(TAKE_PLAYER_ERROR))
+            .await?
+            .is_empty(),
+        "the player errored on the take's last, partially-grown read"
+    );
+
+    driver.close_menu().await?;
+
+    Ok(())
+}
