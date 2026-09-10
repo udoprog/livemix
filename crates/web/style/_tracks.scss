@@ -3,6 +3,10 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+@mixin tracks-head-columns {
+    grid-template-columns: minmax(0, var(--head-width, $tracks-head-width)) 1fr;
+}
+
 .tracks {
     height: 100%;
     min-height: 0;
@@ -54,7 +58,7 @@
     position: relative;
     user-select: none;
     display: grid;
-    grid-template-columns: minmax(0, var(--head-width, 16rem)) 1fr;
+    @include tracks-head-columns;
     align-content: start;
 }
 
@@ -92,7 +96,7 @@
 
 .tracks-empty {
     display: grid;
-    grid-template-columns: minmax(0, var(--head-width, 16rem)) 1fr;
+    @include tracks-head-columns;
     row-gap: $padding-sm;
     padding-block: $padding-xl;
     padding-inline-end: $padding-xl;
@@ -678,7 +682,7 @@ $take-band: $padding-lg;
     overflow-y: auto;
     scrollbar-gutter: stable;
     display: grid;
-    grid-template-columns: minmax(0, var(--head-width, 16rem)) 1fr;
+    @include tracks-head-columns;
     grid-template-rows: auto 1fr;
 }
 
