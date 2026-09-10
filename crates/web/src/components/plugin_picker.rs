@@ -346,6 +346,7 @@ mod tests {
                             style: Default::default(),
                             target: (case == "tap-playback").then_some(target),
                             insertion: Insertion::PostFaderEffects,
+                            playback_insertion: Insertion::PostFaderEffects,
                             channels: ChannelMap::AUTO,
                             feed: (case == "playback").then_some(api::TrackFeed {
                                 target,
