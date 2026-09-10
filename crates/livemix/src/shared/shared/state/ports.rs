@@ -537,7 +537,10 @@ impl<'a> SharedState<'a> {
         self.remove_port_inner(port_id, self.origin, |_| true);
     }
 
-    /// Remove a port the *desk* decided to remove, and tell everybody.
+    /// Remove a port outright, skipping the ownership checks `remove_port` and
+    /// `retire_managed_controller_port` apply. Test-only: no production caller
+    /// removes a port this way anymore.
+    #[cfg(test)]
     pub(crate) fn retire_port(&self, port_id: PortId) {
         self.remove_port_inner(port_id, ChannelId::NONE, |_| true);
     }
