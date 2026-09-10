@@ -24,9 +24,9 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, Choice,
-    Confirm, EntityTable, Face, LayoutEditor, Note, Number, PageMenu, Select, Shortcuts,
-    StripLayout, StripTemplate, Switch, TapSelect, TemplateView, TextInput, Toggle, form,
-    include_current,
+    Confirm, EntityTable, Face, LayoutEditor, Note, Number, PageMenu, RelatedItem, RelatedToolbar,
+    Select, Shortcuts, StripLayout, StripTemplate, Switch, TapSelect, TemplateView, TextInput,
+    Toggle, form, include_current,
 };
 use wasm_bindgen::JsValue;
 
@@ -35,7 +35,7 @@ use crate::state::GlobalAutostart;
 use crate::state::Listener;
 use crate::theme::{Theme, ThemeConfig};
 use crate::toolbar::{ToolbarConfig, ToolbarItem};
-use crate::ui::{Help, SizeWatch};
+use crate::ui::{Help, OpenWindows, SizeWatch, WindowKind};
 
 /// Which page of the settings window is showing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
@@ -141,6 +141,7 @@ const STANDING_WIDTH: f64 = 15.0 * 16.0;
 pub(crate) enum Msg {
     Changed,
     SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
     SetMixView(MixView),
     SetTheme(Theme),
     SetTemplateView(TemplateView),
@@ -240,6 +241,8 @@ pub(crate) struct Settings {
     _config: Listener<crate::state::Change<api::ConfigKey>>,
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
+    windows: OpenWindows,
+    _windows_handle: Option<ContextHandle<OpenWindows>>,
     view: MixView,
     _view_handle: Option<ContextHandle<MixView>>,
     sizes_open: bool,
@@ -325,6 +328,9 @@ impl Component for Settings {
 
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
+        let (windows, _windows_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
+
         let (view, _view_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetMixView));
 
         let (templates, _templates_handle) =
@@ -342,6 +348,8 @@ impl Component for Settings {
             _config,
             l10n,
             _l10n_handle,
+            windows,
+            _windows_handle,
             view,
             _view_handle,
             sizes_open: false,
@@ -420,6 +428,10 @@ impl Component for Settings {
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
+            }
+            Msg::SetOpenWindows(windows) => {
+                self.windows = windows;
+                false
             }
             Msg::SetMixView(view) => {
                 self.view = view;
@@ -1004,13 +1016,35 @@ impl Component for Settings {
                         onchange={link.callback(Msg::Pick)}
                     />
                 </column>
-                <div class="settings-page">{page}</div>
+                <div class="settings-page">
+                    <RelatedToolbar
+                        label={self.l10n.text("config-related-label")}
+                        items={self.related()}
+                    />
+                    {page}
+                </div>
             </div>
         }
     }
 }
 
 impl Settings {
+    /// The one destination the desk's settings offer: what is actually
+    /// stored, whichever page happens to be open. Kept as a single-square
+    /// toolbar, matching the run [`Config`](crate::components::Config) draws
+    /// for every other target, rather than a bare button standing alone.
+    fn related(&self) -> Vec<RelatedItem> {
+        let windows = self.windows.clone();
+        let window = WindowKind::Raw(api::RawTarget::Global);
+
+        vec![RelatedItem {
+            test: "settings-related-raw",
+            icon: window.icon(),
+            tooltip: self.l10n.text("window-raw-open"),
+            onpress: Callback::from(move |_: MouseEvent| windows.show(window)),
+        }]
+    }
+
     /// A page's own form, narrowed the same way the window around it is.
     fn form_class(&self) -> Classes {
         form::class(self.narrow)

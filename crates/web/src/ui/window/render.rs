@@ -6,10 +6,9 @@ use super::{
     Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, Controllers,
     DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector, Keyboard,
     KeyboardEvent, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor,
-    Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, ResizeEdges, Routing,
-    RoutingFilter, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings, StripKey,
-    Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, args, classes,
-    controllers, html, nodes,
+    Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, ResizeEdges, Routing, Rta, Rules,
+    SECONDARY_BUTTON, SessionConfig, SessionId, Settings, StripKey, Surface, SurfaceSettings,
+    Tracks, Window, WindowKind, WindowManager, args, classes, controllers, html, nodes,
 };
 
 impl WindowManager {
@@ -648,22 +647,6 @@ impl WindowManager {
         }
     }
 
-    /// The button that opens what this window's subject has actually got stored.
-    fn raw_button(&self, ctx: &Context<Self>, target: api::RawTarget) -> Html {
-        let window = WindowKind::Raw(target);
-
-        html! {
-            <span
-                class="window-btn"
-                title={self.l10n.text("window-raw-open")}
-                data-test="show-raw"
-                onclick={ctx.link().callback(move |_: MouseEvent| Msg::Press(window, Press::Show))}
-            >
-                <icon name={window.icon()} />
-            </span>
-        }
-    }
-
     /// The button that widens a filtered window back to all of what it shows.
     fn clear_filter(&self, ctx: &Context<Self>, id: WindowKind, whole: WindowKind) -> Html {
         html! {
@@ -705,34 +688,6 @@ impl WindowManager {
                     {clear}
                 </>
             };
-        }
-
-        if let WindowKind::Plugin(host, plugin) = id {
-            let routes = WindowKind::Routing(RoutingFilter::effect(host, plugin));
-
-            return html! {
-                <>
-                    <span
-                        class="window-btn"
-                        title={self.l10n.text("window-routing-open")}
-                        data-test="show-routes"
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::Press(routes, Press::Show)
-                        })}
-                    >
-                        <icon name={routes.icon()} />
-                    </span>
-                    {self.raw_button(ctx, api::RawTarget::Plugin { host, id: plugin })}
-                </>
-            };
-        }
-
-        if id == WindowKind::Settings {
-            return self.raw_button(ctx, api::RawTarget::Global);
-        }
-
-        if id == WindowKind::Session && self.session_aim() == Some(ctx.props().session) {
-            return self.raw_button(ctx, api::RawTarget::Session);
         }
 
         if let Some(whole) = id.unfiltered() {

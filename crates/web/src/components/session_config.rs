@@ -1,11 +1,11 @@
 //! The window behind a session: what it is called, the colours the picker draws
 //! it in, who is in it, and the button that unmakes it.
 
-use api::{ConfigField, SessionId, Style};
+use api::{ConfigField, RawTarget, SessionId, Style};
 
 use yew::prelude::*;
 
-use crate::components::{ColorSelect, Confirm, Note, TextInput, form};
+use crate::components::{ColorSelect, Confirm, Note, RelatedItem, RelatedToolbar, TextInput, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Global;
@@ -163,6 +163,11 @@ impl Component for SessionConfig {
 
         html! {
             <div class="form">
+                <RelatedToolbar
+                    label={self.l10n.text("config-related-label")}
+                    items={self.related()}
+                />
+
                 <Note
                     text={self.l10n.text("session-hint")}
                     detail={self.l10n.text("session-hint-detail")}
@@ -217,6 +222,21 @@ impl Component for SessionConfig {
 }
 
 impl SessionConfig {
+    /// The one destination a session offers: what is actually stored against
+    /// it. Kept as a single-square toolbar, matching the run [`Config`] draws
+    /// for every other target, rather than a bare button standing alone.
+    fn related(&self) -> Vec<RelatedItem> {
+        let open_windows = self.open_windows.clone();
+        let window = WindowKind::Raw(RawTarget::Session);
+
+        vec![RelatedItem {
+            test: "session-related-raw",
+            icon: window.icon(),
+            tooltip: self.l10n.text("window-raw-open"),
+            onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
+        }]
+    }
+
     /// The name the model currently holds for the session being configured.
     fn name_of(&self, ctx: &Context<Self>) -> Option<String> {
         self.global

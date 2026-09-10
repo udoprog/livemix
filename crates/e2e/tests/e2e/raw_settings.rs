@@ -3,10 +3,11 @@
 use e2e::prelude::*;
 
 /// The session picker, the button in it that opens one session's window, and the
-/// button in that window's titlebar that shows what the session has stored.
+/// button on that window's own related toolbar that shows what the session has
+/// stored.
 const SESSION_SELECT: &str = "[data-test='session-select']";
 const SESSION_CONFIGURE: &str = "[data-test='session-configure']";
-const SHOW_RAW: &str = "[data-test='show-raw']";
+const SHOW_RAW: &str = "[data-test='session-related-raw']";
 
 /// The rows: a key and an editable payload each.
 const RAW_TABLE: &str = "[data-test='raw-table']";
@@ -80,7 +81,7 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
     driver.wait_count("[data-test='plugin-editor']", 1).await?;
     driver
         .find_one_by_xpath(
-            "//*[@data-window][.//*[@data-test='plugin-editor']]//*[@data-test='show-raw']",
+            "//*[@data-window][.//*[@data-test='plugin-editor']]//*[@data-test='plugin-related-raw']",
         )
         .await?
         .click()

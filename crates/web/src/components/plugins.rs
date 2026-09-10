@@ -1,7 +1,10 @@
 //! One plugin's own editor: its parameters and whatever it has to show for
 //! itself. The chain rail that puts a plugin here lives on the strip itself.
 
-use api::{ChainHost, Direction, Insertion, PluginId, PluginKey, PluginKind, SampleTarget, Style};
+use api::{
+    ChainHost, Direction, Insertion, PluginId, PluginKey, PluginKind, RawTarget, SampleTarget,
+    Style,
+};
 use dsp::{ParamDesc, Setting, Unit, eq, expander, generator, pitch, synth, voice};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -10,16 +13,16 @@ use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
-    Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch, SampleSource,
-    Select, Slider, Switch, TapSelect, TextInput, Toggle, ValueField, channel_side, form,
-    plugin_curve, row_with,
+    Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch, RelatedItem,
+    RelatedToolbar, SampleSource, Select, Slider, Switch, TapSelect, TextInput, Toggle, ValueField,
+    channel_side, form, plugin_curve, row_with,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::param::{STEPS, format_value, from_slider, label_of, parse_setting, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{OpenWindows, RoutingFilter};
+use crate::ui::{OpenWindows, RoutingFilter, WindowKind};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -415,13 +418,52 @@ impl Component for Plugins {
         html! {
             <div class="plugin-window" ref={self.root.clone()}>
                 { match selected.as_ref() {
-                    Some(plugin) => self.editor(ctx, plugin),
+                    Some(plugin) => html! {
+                        <>
+                            <RelatedToolbar
+                                label={self.l10n.text("config-related-label")}
+                                items={self.related(host, plugin.id)}
+                            />
+                            {self.editor(ctx, plugin)}
+                        </>
+                    },
                     None => html! {
                         <div class="plugin-empty">{self.l10n.text("fx-gone")}</div>
                     },
                 } }
             </div>
         }
+    }
+}
+
+impl Plugins {
+    /// What is related to the plugin being edited: where it is wired, and
+    /// what is actually stored for it.
+    fn related(&self, host: ChainHost, plugin_id: PluginId) -> Vec<RelatedItem> {
+        let windows = self.windows.clone();
+        let routing = WindowKind::Routing(RoutingFilter::effect(host, plugin_id));
+        let raw = WindowKind::Raw(RawTarget::Plugin {
+            host,
+            id: plugin_id,
+        });
+
+        vec![
+            RelatedItem {
+                test: "plugin-related-routes",
+                icon: routing.icon(),
+                tooltip: self.l10n.text("window-routing-open"),
+                onpress: {
+                    let windows = windows.clone();
+                    Callback::from(move |_: MouseEvent| windows.show(routing))
+                },
+            },
+            RelatedItem {
+                test: "plugin-related-raw",
+                icon: raw.icon(),
+                tooltip: self.l10n.text("window-raw-open"),
+                onpress: Callback::from(move |_: MouseEvent| windows.show(raw)),
+            },
+        ]
     }
 }
 
