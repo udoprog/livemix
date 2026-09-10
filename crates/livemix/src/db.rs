@@ -2042,6 +2042,7 @@ pub(crate) fn track_value(t: &crate::shared::Track, field: ConfigField) -> Optio
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(t.order)),
         ConfigField::Insertion => Value::i64(t.insertion.to_stored()),
+        ConfigField::PlaybackInsertion => Value::i64(t.playback_insertion.to_stored()),
         ConfigField::Channels => Value::i64(i64::from(t.channels.to_bits())),
         ConfigField::FeedInsertion => Value::i64(t.feed?.insertion.to_stored()),
         ConfigField::Fold => Value::i64(t.fold.to_stored()),
@@ -2677,6 +2678,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 order: 0,
                 target,
                 insertion: Insertion::Unknown,
+                playback_insertion: Insertion::Unknown,
                 channels: ChannelMap::AUTO,
                 feed,
                 fold: api::Fold::Refuse,
@@ -2702,6 +2704,18 @@ fn load_all(r: &mut Read) -> Result<Config> {
         };
 
         track.set_config(key, &value);
+    }
+
+    // A desk stored before playback-insertion existed has no row for it at
+    // all; the migration that backfills one for every existing track is the
+    // normal path, but this is the defensive fallback if that row is still
+    // somehow missing. Falling back to the record tap rather than a fixed
+    // default is what keeps a track's takes playing back through the
+    // processing they were recorded through.
+    for track in tracks.values_mut() {
+        if track.playback_insertion == Insertion::Unknown {
+            track.playback_insertion = track.insertion;
+        }
     }
 
     let mut recordings = BTreeMap::new();
@@ -4623,6 +4637,43 @@ mod tests {
         let db = Db::open(&path)?;
         drop(db);
         assert_eq!(applied()?, embedded);
+
+        Ok(())
+    }
+
+    /// **An existing desk's single tap comes back as both.** A track stored
+    /// before playback and record taps were separate has only an `insertion`
+    /// row; the migration backfills a `playback-insertion` row with the same
+    /// value so nobody's arrangement changes meaning on upgrade.
+    #[tokio::test]
+    async fn playback_insertion_backfills_from_the_record_tap() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+        drop(Db::open(&path)?);
+
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute(
+                r#"
+                DELETE FROM migrations WHERE id = '2026-09-10-01-track-playback-insertion.sql';
+                INSERT INTO ports (id, direction) VALUES (1, 0);
+                INSERT INTO tracks (id, kind, port_id) VALUES (10, 0, 1);
+                INSERT INTO track_config (track_id, key, value) VALUES (10, 'insertion', '1');
+            "#,
+            )?;
+        }
+
+        drop(Db::open(&path)?);
+        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+
+        let mut q = c.prepare(
+            "SELECT value FROM track_config WHERE track_id = 10 AND key = 'playback-insertion'",
+        )?;
+        assert_eq!(
+            q.next::<String>()?.as_deref(),
+            Some("1"),
+            "the playback tap reads what the record tap already held"
+        );
 
         Ok(())
     }

@@ -1249,6 +1249,7 @@ impl Component for App {
                         order,
                         target,
                         insertion,
+                        playback_insertion,
                         channels,
                         feed,
                         fold,
@@ -1267,6 +1268,7 @@ impl Component for App {
                                 if t.order == order
                                     && t.target == target
                                     && t.insertion == insertion
+                                    && t.playback_insertion == playback_insertion
                                     && t.channels == channels
                                     && t.feed == feed
                                     && t.fold == fold
@@ -1284,6 +1286,7 @@ impl Component for App {
                                 t.order = order;
                                 t.target = target;
                                 t.insertion = insertion;
+                                t.playback_insertion = playback_insertion;
                                 t.channels = channels;
                                 t.feed = feed;
                                 t.fold = fold;
@@ -1303,6 +1306,7 @@ impl Component for App {
                                     height: 0,
                                     target,
                                     insertion,
+                                    playback_insertion,
                                     channels,
                                     feed,
                                     fold,

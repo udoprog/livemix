@@ -1238,6 +1238,7 @@ async fn handler(
             order: t.order,
             target: t.target,
             insertion: t.insertion,
+            playback_insertion: t.playback_insertion,
             channels: t.channels,
             feed: t.feed,
             fold: t.fold,

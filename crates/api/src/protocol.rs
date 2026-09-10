@@ -2334,6 +2334,7 @@ pub struct TrackUpdatedEvent {
     pub order: u32,
     pub target: Option<TrackTarget>,
     pub insertion: Insertion,
+    pub playback_insertion: Insertion,
     pub channels: ChannelMap,
     pub feed: Option<TrackFeed>,
     pub fold: Fold,
@@ -2345,12 +2346,14 @@ pub struct TrackUpdatedEvent {
 }
 
 impl TrackUpdatedEvent {
-    /// Where this lane's playback is summed in: its feed, or its tap.
+    /// Where this lane's playback is summed in: its feed, or its own playback
+    /// point on the strip it taps -- independent of `insertion`, which is
+    /// where it *records* from.
     #[inline]
     pub fn feeds(&self) -> Option<(TrackTarget, Insertion)> {
         match self.feed {
             Some(feed) => Some((feed.target, feed.insertion)),
-            None => Some((self.target?, self.insertion)),
+            None => Some((self.target?, self.playback_insertion)),
         }
     }
 }

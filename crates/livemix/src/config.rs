@@ -826,6 +826,7 @@ pub(crate) struct Track {
     pub(crate) order: u32,
     pub(crate) target: Option<TrackTarget>,
     pub(crate) insertion: Insertion,
+    pub(crate) playback_insertion: Insertion,
     pub(crate) channels: ChannelMap,
     pub(crate) feed: Option<api::TrackFeed>,
     pub(crate) fold: api::Fold,
@@ -867,6 +868,11 @@ impl Track {
             ConfigField::Insertion => {
                 if let Some(insertion) = value.as_i64() {
                     self.insertion = Insertion::from_stored(insertion);
+                }
+            }
+            ConfigField::PlaybackInsertion => {
+                if let Some(insertion) = value.as_i64() {
+                    self.playback_insertion = Insertion::from_stored(insertion);
                 }
             }
             ConfigField::Channels => {
@@ -924,6 +930,7 @@ impl Track {
             self.style,
             self.target,
             self.insertion,
+            self.playback_insertion,
             self.channels,
             self.feed,
             self.fold,

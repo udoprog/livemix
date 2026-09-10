@@ -63,6 +63,7 @@ fields! {
     Insertion = "insertion",
     Channels = "channels",
     FeedInsertion = "feed-insertion",
+    PlaybackInsertion = "playback-insertion",
     Fold = "fold",
     Capture = "capture",
     Armed = "armed",
@@ -372,7 +373,7 @@ impl ConfigField {
     /// Everything one lane keeps in `track_config`, which is everything about
     /// it except the two targets — the tap and the feed — that stay columned
     /// because each is a discriminant and a foreign key rather than a value.
-    pub const TRACK_ROW: [ConfigField; 14] = [
+    pub const TRACK_ROW: [ConfigField; 15] = [
         ConfigField::Ord,
         ConfigField::Name,
         ConfigField::Color,
@@ -381,6 +382,7 @@ impl ConfigField {
         ConfigField::Insertion,
         ConfigField::Channels,
         ConfigField::FeedInsertion,
+        ConfigField::PlaybackInsertion,
         ConfigField::Fold,
         ConfigField::Capture,
         ConfigField::Armed,

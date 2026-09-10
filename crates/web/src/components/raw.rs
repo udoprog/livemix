@@ -1314,6 +1314,7 @@ mod tests {
                 style: Default::default(),
                 target: None,
                 insertion: Insertion::PreFader,
+                playback_insertion: Insertion::PreFader,
                 channels: ChannelMap::AUTO,
                 feed: None,
                 fold: Default::default(),

@@ -320,6 +320,7 @@ pub(crate) struct Track {
     pub(crate) style: Style,
     pub(crate) target: Option<TrackTarget>,
     pub(crate) insertion: Insertion,
+    pub(crate) playback_insertion: Insertion,
     pub(crate) channels: ChannelMap,
     pub(crate) feed: Option<api::TrackFeed>,
     pub(crate) fold: api::Fold,
@@ -350,16 +351,25 @@ impl Track {
                 ),
                 None => false,
             },
+            ConfigField::PlaybackInsertion => match value.as_i64() {
+                Some(insertion) => set(
+                    &mut self.playback_insertion,
+                    Some(Insertion::from_stored(insertion)),
+                ),
+                None => false,
+            },
             _ => false,
         }
     }
 
-    /// Where this lane's playback is summed in: its feed, or its tap.
+    /// Where this lane's playback is summed in: its feed, or its own playback
+    /// point on the strip it taps -- independent of `insertion`, which is
+    /// where it *records* from.
     #[inline]
     pub(crate) fn feeds(&self) -> Option<(TrackTarget, Insertion)> {
         match self.feed {
             Some(feed) => Some((feed.target, feed.insertion)),
-            None => Some((self.target?, self.insertion)),
+            None => Some((self.target?, self.playback_insertion)),
         }
     }
 }

@@ -177,6 +177,7 @@ pub(crate) struct StoredTrack {
     text_color: [u8; 4],
     target: Option<TrackTarget>,
     insertion: Insertion,
+    playback_insertion: Insertion,
     channels: ChannelMap,
     feed: Option<api::TrackFeed>,
     fold: api::Fold,
@@ -210,6 +211,7 @@ impl StoredTrack {
             text_color: colour_bytes(track.style.text_color),
             target: track.target,
             insertion: track.insertion,
+            playback_insertion: track.playback_insertion,
             channels: track.channels,
             feed: track.feed,
             fold: track.fold,
@@ -231,6 +233,7 @@ impl StoredTrack {
             Style::new(colour_of(self.color), colour_of(self.text_color)),
             self.target,
             self.insertion,
+            self.playback_insertion,
             self.channels,
             self.feed,
             self.fold,
@@ -306,6 +309,7 @@ pub struct Track {
     pub(crate) style: Style,
     pub(crate) target: Option<TrackTarget>,
     pub(crate) insertion: Insertion,
+    pub(crate) playback_insertion: Insertion,
     pub(crate) channels: ChannelMap,
     pub(crate) feed: Option<api::TrackFeed>,
     pub(crate) fold: api::Fold,
@@ -318,7 +322,10 @@ pub struct Track {
 }
 
 impl Track {
-    /// A track that has just been created, taking the default state.
+    /// A track that has just been created, taking the default state. Its
+    /// record and playback taps start equal: a track whose playback point
+    /// silently differed from its record point by default would play a take
+    /// back through processing it was not recorded through.
     #[inline]
     pub(crate) fn new(
         id: TrackId,
@@ -333,6 +340,7 @@ impl Track {
             name,
             Style::default(),
             target,
+            insertion,
             insertion,
             ChannelMap::AUTO,
             None,
@@ -353,6 +361,7 @@ impl Track {
         style: Style,
         target: Option<TrackTarget>,
         insertion: Insertion,
+        playback_insertion: Insertion,
         channels: ChannelMap,
         feed: Option<api::TrackFeed>,
         fold: api::Fold,
@@ -368,6 +377,7 @@ impl Track {
             style,
             target,
             insertion,
+            playback_insertion,
             channels,
             feed,
             fold,
@@ -409,6 +419,19 @@ impl Track {
                 }
                 None => false,
             },
+            ConfigField::PlaybackInsertion => match value.as_i64() {
+                Some(insertion) => {
+                    let insertion = Insertion::from_stored(insertion);
+
+                    if insertion == self.playback_insertion {
+                        return false;
+                    }
+
+                    self.playback_insertion = insertion;
+                    true
+                }
+                None => false,
+            },
             _ => false,
         }
     }
@@ -428,12 +451,16 @@ impl Track {
         Some(Value::from(value))
     }
 
-    /// Where this lane's playback is summed in: its feed, or its tap.
+    /// Where this lane's playback is summed in: its feed, or its own playback
+    /// point on the strip it taps. Independent of [`Track::insertion`], which
+    /// is where this lane *records* from -- the two used to be the same field,
+    /// so a track with no explicit feed could not tap one point for capture
+    /// and another for monitoring.
     #[inline]
     pub(crate) fn feeds(&self) -> Option<(TrackTarget, Insertion)> {
         match self.feed {
             Some(feed) => Some((feed.target, feed.insertion)),
-            None => Some((self.target?, self.insertion)),
+            None => Some((self.target?, self.playback_insertion)),
         }
     }
 
@@ -5632,5 +5659,51 @@ mod tests {
 
         assert!(state.redo().await, "and the surviving inverse puts it back");
         assert!(there(&state), "and nothing else came back with it");
+    }
+
+    /// **A track's record and playback taps start equal, and diverge only
+    /// when asked.** The two used to be one field, so a track with no
+    /// explicit feed could not tap one point to record and another to
+    /// monitor.
+    #[test]
+    fn a_tracks_record_and_playback_taps_start_equal_and_diverge_on_request() {
+        let config = crate::config::Config::new();
+        let shared =
+            crate::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .expect("a desk");
+        let state = shared.shared();
+
+        let bus_id = *config.buses.keys().next().expect("the seeded main bus");
+        let target = TrackTarget::Bus { id: bus_id };
+
+        let track_id = state
+            .add_track(Some(target), api::Insertion::PreFader)
+            .expect("a lane");
+
+        assert_eq!(
+            state.tracks().lock().get(&track_id).unwrap().feeds(),
+            Some((target, api::Insertion::PreFader)),
+            "a fresh track plays back through the same point it records from"
+        );
+
+        state.set_track_config(
+            track_id,
+            api::ConfigField::PlaybackInsertion.key(),
+            api::Value::i64(api::Insertion::PostFaderEffects.to_stored()),
+        );
+
+        let tracks = state.tracks().lock();
+        let track = tracks.get(&track_id).expect("the lane");
+
+        assert_eq!(
+            track.insertion,
+            api::Insertion::PreFader,
+            "the record tap is untouched by a playback-only change"
+        );
+        assert_eq!(
+            track.feeds(),
+            Some((target, api::Insertion::PostFaderEffects)),
+            "only the playback tap moved"
+        );
     }
 }
