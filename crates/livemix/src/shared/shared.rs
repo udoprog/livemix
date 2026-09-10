@@ -259,6 +259,7 @@ impl Shared {
                 commanding: Mutex::new(()),
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
                 storage: Mutex::new(storage),
+                db: Mutex::new(None),
                 clients: Mutex::new(Slab::new()),
             }),
         };
@@ -279,6 +280,13 @@ impl Shared {
     #[inline]
     pub(crate) fn exchange(&self) -> Arc<crate::tracks::Exchange> {
         self.inner.exchange.clone()
+    }
+
+    /// Wire up the database, once it and this both exist. See
+    /// [`SharedState::db`].
+    #[inline]
+    pub(crate) fn set_db(&self, db: crate::Db) {
+        *self.inner.db.lock() = Some(db);
     }
 
     /// Set up a new client.
@@ -1282,6 +1290,11 @@ pub(super) struct Inner {
     commanding: Mutex<()>,
     tracks_directory: Mutex<std::path::PathBuf>,
     storage: Mutex<Arc<dyn crate::Storage>>,
+    /// Where retirement records are written, once wired up. `None` for every
+    /// `Shared` a test builds directly; production sets it right after
+    /// opening the database. See [`Shared::set_db`] and
+    /// [`crate::tracks::retired`].
+    db: Mutex<Option<crate::Db>>,
     clients: Mutex<Slab<Weak<client::Inner>>>,
 }
 
@@ -1930,7 +1943,7 @@ mod tests {
             "the live directory should have given the take up"
         );
 
-        let retired = crate::tracks::retired::list(&*storage, &tracks).expect("a listing");
+        let retired = crate::tracks::retired::list(&*storage, &tracks, None).expect("a listing");
         assert_eq!(retired.len(), 1);
         assert_eq!(retired[0].file, name);
         assert_eq!(retired[0].pass, api::RetiredPass::Forgotten);
@@ -1986,7 +1999,7 @@ mod tests {
             }
         }
 
-        let retired = crate::tracks::retired::list(&*storage, &tracks).expect("a listing");
+        let retired = crate::tracks::retired::list(&*storage, &tracks, None).expect("a listing");
 
         assert!(
             retired.is_empty(),
@@ -1998,7 +2011,7 @@ mod tests {
             handle.await.expect("the retirement did not panic");
         }
 
-        let retired = crate::tracks::retired::list(&*storage, &tracks).expect("a listing");
+        let retired = crate::tracks::retired::list(&*storage, &tracks, None).expect("a listing");
 
         assert_eq!(
             retired.len(),
@@ -2070,7 +2083,7 @@ mod tests {
             }
         }
 
-        let retired = crate::tracks::retired::list(&*storage, &tracks).expect("a listing");
+        let retired = crate::tracks::retired::list(&*storage, &tracks, None).expect("a listing");
 
         assert!(
             !retired.iter().any(|take| take.file == under),
@@ -2122,7 +2135,7 @@ mod tests {
             handle.await.expect("the retirement did not panic");
         }
 
-        let retired = crate::tracks::retired::list(&*storage, &tracks).expect("a listing");
+        let retired = crate::tracks::retired::list(&*storage, &tracks, None).expect("a listing");
 
         assert!(
             retired.is_empty(),

@@ -681,6 +681,12 @@ impl<'a> SharedState<'a> {
         }
     }
 
+    /// The database, where one is wired up. See [`crate::shared::Shared::set_db`].
+    #[inline]
+    pub(crate) fn db(&self) -> Option<crate::Db> {
+        self.inner.db.lock().clone()
+    }
+
     /// Disconnect every lane tapping a strip that has gone.
     pub(crate) fn drop_tracks(&self, target: TrackTarget) {
         let detached = {
@@ -1644,6 +1650,7 @@ impl<'a> SharedState<'a> {
         let named = self.recording_references();
 
         let files = self.track_files();
+        let db = self.db();
 
         if files.is_unset() {
             return Vec::new();
@@ -1675,6 +1682,7 @@ impl<'a> SharedState<'a> {
             );
 
             let files = files.clone();
+            let db = db.clone();
 
             handles.push(blocking::spawn("forget-take", move || {
                 let (path, peaks) = if let Some(stem) =
@@ -1698,6 +1706,7 @@ impl<'a> SharedState<'a> {
                     files.directory(),
                     &path,
                     api::RetiredPass::Forgotten,
+                    db.as_ref(),
                 ) {
                     tracing::warn!(?error, file, "Could not set a forgotten recording aside");
                     return;
@@ -1714,6 +1723,7 @@ impl<'a> SharedState<'a> {
                     files.directory(),
                     &peaks,
                     api::RetiredPass::Forgotten,
+                    db.as_ref(),
                 ) {
                     tracing::warn!(
                         ?error,
@@ -4131,7 +4141,7 @@ mod tests {
                 let name = path.file_name().unwrap().to_str().unwrap();
                 let moved = retired::directory(directory.path()).join(name);
                 assert_eq!(files.storage().read(&moved).unwrap(), original);
-                let listed = retired::list(files.storage(), directory.path()).unwrap();
+                let listed = retired::list(files.storage(), directory.path(), None).unwrap();
                 assert_eq!(listed.len(), 1);
                 assert_eq!(listed[0].file, name);
                 assert_eq!(listed[0].pass, api::RetiredPass::Forgotten);
@@ -4150,7 +4160,7 @@ mod tests {
 
                 if signal.is_midi() {
                     let restored =
-                        retired::take_back(files.storage(), directory.path(), name).unwrap();
+                        retired::take_back(files.storage(), directory.path(), name, None).unwrap();
                     assert_eq!(restored, original);
                     let id = RecordingId::random();
                     let stem = crate::tracks::file::stem(1, id);
@@ -4167,7 +4177,7 @@ mod tests {
                     );
                     assert!(!metadata.exists());
                     assert!(
-                        retired::list(files.storage(), directory.path())
+                        retired::list(files.storage(), directory.path(), None)
                             .unwrap()
                             .is_empty()
                     );
@@ -4205,7 +4215,7 @@ mod tests {
             assert!(state.remember(final_step).is_empty());
             assert!(storage.open(&path).is_ok());
             assert!(
-                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY))
+                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
                     .unwrap()
                     .is_empty()
             );
@@ -4244,7 +4254,7 @@ mod tests {
         }
         assert!(storage.open(&path).is_err());
         assert_eq!(
-            crate::tracks::retired::list(&*storage, Path::new(DIRECTORY))
+            crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
                 .unwrap()
                 .len(),
             1
@@ -4291,7 +4301,7 @@ mod tests {
                 assert!(state.recording(part.recording_id).is_some());
             }
             assert!(
-                crate::tracks::retired::list(files.storage(), directory.path())
+                crate::tracks::retired::list(files.storage(), directory.path(), None)
                     .unwrap()
                     .is_empty()
             );
@@ -4360,7 +4370,8 @@ mod tests {
             store.reap(api::RetiredPass::AfterRecording).await.unwrap();
             assert!(state.recording(parts[0].recording_id).is_some());
             assert!(state.recording(parts[1].recording_id).is_none());
-            let listed = crate::tracks::retired::list(&*storage, Path::new(DIRECTORY)).unwrap();
+            let listed =
+                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None).unwrap();
             assert_eq!(listed.len(), 1);
             assert_eq!(listed[0].pass, api::RetiredPass::Forgotten);
         }
@@ -4397,7 +4408,7 @@ mod tests {
             assert!(state.recording(recording).is_some());
             assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [added]);
             assert!(
-                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY))
+                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
                     .unwrap()
                     .is_empty()
             );
@@ -4424,7 +4435,7 @@ mod tests {
             job.await.unwrap();
         }
         assert!(storage.open(&path).is_err());
-        let listed = crate::tracks::retired::list(&*storage, Path::new(DIRECTORY)).unwrap();
+        let listed = crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].pass, api::RetiredPass::Forgotten);
     }
@@ -4728,7 +4739,8 @@ mod tests {
                 storage.open(&removed[1].1).is_err(),
                 "the far redo tail should have retired"
             );
-            let retired = crate::tracks::retired::list(&*storage, Path::new(DIRECTORY)).unwrap();
+            let retired =
+                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None).unwrap();
             assert_eq!(
                 retired.len(),
                 1,

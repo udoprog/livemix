@@ -395,6 +395,8 @@ where
         let shared = Shared::from_config(&config, self.storage.clone())
             .context("setting up shared state from config")?;
 
+        shared.set_db(db.clone());
+
         drop(config);
 
         {

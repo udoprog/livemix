@@ -442,3 +442,13 @@ CREATE TABLE snippet_config (
     value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (snippet_id, key)
 ) STRICT;
+
+-- One deleted take, kept by file name rather than by a foreign key: the
+-- `recordings` row for a take that has been set aside is gone by the time this
+-- is read (see `tracks::store::reap`'s orphaned-recordings sweep), and the row
+-- here outlives the file itself once it is later pruned from disk.
+CREATE TABLE retired_takes (
+    file TEXT PRIMARY KEY,
+    pass TEXT NOT NULL,
+    at INTEGER NOT NULL
+) STRICT;

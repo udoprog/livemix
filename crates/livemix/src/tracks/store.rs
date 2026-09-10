@@ -1261,6 +1261,7 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
     }
 
     let named = state.snippet_files();
+    let db = state.db();
 
     let entries = files
         .storage()
@@ -1294,7 +1295,8 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
             continue;
         }
 
-        if let Err(error) = super::retired::retire(files.storage(), files.directory(), &path, pass)
+        if let Err(error) =
+            super::retired::retire(files.storage(), files.directory(), &path, pass, db.as_ref())
         {
             tracing::warn!(
                 ?path,
@@ -2694,7 +2696,7 @@ mod tests {
             "what is left is the take something names: {left:?}"
         );
 
-        let retired = crate::tracks::retired::list(files.storage(), files.directory())?;
+        let retired = crate::tracks::retired::list(files.storage(), files.directory(), None)?;
 
         assert_eq!(retired.len(), 1, "the orphan is kept: {retired:?}");
         assert_eq!(retired[0].file, file::wav_name(&orphan));
@@ -2721,7 +2723,7 @@ mod tests {
         assert_eq!(left.len(), 3, "somebody else's audio was taken: {left:?}");
 
         assert!(
-            crate::tracks::retired::list(files.storage(), files.directory())?.is_empty(),
+            crate::tracks::retired::list(files.storage(), files.directory(), None)?.is_empty(),
             "nothing of somebody else's should have been set aside"
         );
 

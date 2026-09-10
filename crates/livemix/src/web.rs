@@ -2425,9 +2425,10 @@ impl ws::Handler for MyHandler {
                 let files = shared.track_files();
                 let directory = files.directory().to_owned();
                 let storage = files.storage.clone();
+                let db = shared.db();
 
                 let takes = blocking::spawn("retired-takes", move || {
-                    crate::tracks::retired::list(&*storage, &directory)
+                    crate::tracks::retired::list(&*storage, &directory, db.as_ref())
                 })
                 .await??;
 
@@ -2451,6 +2452,7 @@ impl ws::Handler for MyHandler {
                 let directory = files.directory().to_owned();
                 let storage = files.storage.clone();
                 let file = request.file.to_owned();
+                let db = shared.db();
 
                 let recording_id = api::RecordingId::random();
                 let started = crate::tracks::file::now_millis();
@@ -2459,7 +2461,12 @@ impl ws::Handler for MyHandler {
                 let taken = files.clone();
 
                 let imported = blocking::spawn("restore-retired-take", move || {
-                    let bytes = crate::tracks::retired::take_back(&*storage, &directory, &file)?;
+                    let bytes = crate::tracks::retired::take_back(
+                        &*storage,
+                        &directory,
+                        &file,
+                        db.as_ref(),
+                    )?;
                     crate::tracks::import::store(&taken, &stem, &bytes)
                 })
                 .await??;

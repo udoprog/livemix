@@ -3,7 +3,7 @@
 #![allow(clippy::redundant_field_names)]
 #![allow(clippy::type_complexity)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::mem;
 use std::path::Path;
@@ -155,6 +155,8 @@ struct Read {
     select_recordings: TypedStatement<(), (RecordingId,)>,
     #[sql = "SELECT recording_id, key, value FROM recording_config"]
     select_recording_config: TypedStatement<(), (RecordingId, ConfigKey, String)>,
+    #[sql = "SELECT file, pass, at FROM retired_takes"]
+    select_retired_takes: TypedStatement<(), (String, String, i64)>,
 }
 
 /// Every configuration row a session carries. A session is a view rather than
@@ -360,6 +362,12 @@ struct Write {
     upsert_recording_config: TypedStatement<(RecordingId, ConfigKey, String), ()>,
     #[sql = "DELETE FROM recordings WHERE id = ?"]
     delete_recording: TypedStatement<(RecordingId,), ()>,
+
+    #[sql = "INSERT INTO retired_takes (file, pass, at) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(file) DO UPDATE SET pass = excluded.pass, at = excluded.at"]
+    upsert_retired_take: TypedStatement<(String, String, i64), ()>,
+    #[sql = "DELETE FROM retired_takes WHERE file = ?"]
+    delete_retired_take: TypedStatement<(String,), ()>,
 }
 
 /// A single persisted change, produced by draining client events and applied to
@@ -909,6 +917,56 @@ impl Db {
 
         let mut w = self.pool.clone().exclusive().await?;
         blocking::spawn("db-store-cache", move || apply_ops(&mut w, ops)).await??;
+        Ok(())
+    }
+
+    /// Every retired take's deletion record, by file name. See
+    /// [`crate::tracks::retired`], which this replaces the sidecar note for.
+    pub(crate) async fn retired_takes(&self) -> Result<HashMap<String, (api::RetiredPass, u64)>> {
+        let mut r = self.pool.clone().shared().await?;
+
+        blocking::spawn("db-retired-takes", move || {
+            let mut q = r.select_retired_takes.query()?;
+            let mut out = HashMap::new();
+
+            while let Some((file, pass, at)) = q.next()? {
+                out.insert(file, (retired_pass_from_key(&pass), at as u64));
+            }
+
+            Ok::<_, anyhow::Error>(out)
+        })
+        .await?
+    }
+
+    /// Record that `file` was set aside by `pass`, at `at`.
+    pub(crate) async fn retire_take(
+        &self,
+        file: String,
+        pass: api::RetiredPass,
+        at: u64,
+    ) -> Result<()> {
+        let mut w = self.pool.clone().exclusive().await?;
+
+        blocking::spawn("db-retire-take", move || {
+            w.upsert_retired_take
+                .execute((file, retired_pass_key(pass).to_owned(), at as i64))
+        })
+        .await??;
+
+        Ok(())
+    }
+
+    /// Forget one retirement record: the take it named is no longer deleted,
+    /// having been taken back onto a lane of its own.
+    pub(crate) async fn forget_retired_take(&self, file: &str) -> Result<()> {
+        let file = file.to_owned();
+        let mut w = self.pool.clone().exclusive().await?;
+
+        blocking::spawn("db-forget-retired-take", move || {
+            w.delete_retired_take.execute((file,))
+        })
+        .await??;
+
         Ok(())
     }
 
@@ -2063,6 +2121,26 @@ pub(crate) fn recording_value(r: &crate::shared::Recording, field: ConfigField) 
         ConfigField::Started => Value::i64(r.started as i64),
         _ => return None,
     })
+}
+
+/// The column text for one retirement pass, matching [`api::RetiredPass`]'s own
+/// kebab-case spelling.
+fn retired_pass_key(pass: api::RetiredPass) -> &'static str {
+    match pass {
+        api::RetiredPass::Startup => "startup",
+        api::RetiredPass::AfterRecording => "after-recording",
+        api::RetiredPass::Forgotten => "forgotten",
+    }
+}
+
+/// The other way round. An unrecognized value reads as [`api::RetiredPass`]'s
+/// own default rather than failing the whole row.
+fn retired_pass_from_key(key: &str) -> api::RetiredPass {
+    match key {
+        "after-recording" => api::RetiredPass::AfterRecording,
+        "forgotten" => api::RetiredPass::Forgotten,
+        _ => api::RetiredPass::Startup,
+    }
 }
 
 /// Everything one recording is, as the rows that hold it: the `recordings` row —
