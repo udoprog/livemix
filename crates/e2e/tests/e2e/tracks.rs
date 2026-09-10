@@ -15,6 +15,12 @@ pub use take_player::{
 mod vertical_view;
 pub use vertical_view::{lane_scroll_survives_reload, pitch_view_survives_reload};
 
+mod track_settings;
+pub use track_settings::{
+    a_track_is_renamed_and_reordered_from_its_settings,
+    most_of_the_lane_menu_moved_to_its_settings_page,
+};
+
 /// The tracks row of the toolbar's windows menu, and the grid button in the
 /// window it opens.
 const TRACKS_ENTRY: &str = "toolbar-tracks";
@@ -326,7 +332,7 @@ async fn export_name(driver: &TestDriver) -> Result<String> {
     let name = driver
         .find_one_by("[data-test='lane-name']")
         .await?
-        .attr("placeholder")
+        .text()
         .await?;
     ensure!(!name.is_empty(), "the export fixture needs a named lane");
     Ok(name)
@@ -1001,9 +1007,19 @@ pub async fn lane_capture_metadata_separates_audio_from_midi(
     Ok(())
 }
 
-/// The lane's bin, and the prompt it puts up.
-const LANE_REMOVE: &str = "[data-test='lane-menu-remove']";
-const LANE_REMOVE_CONFIRM: &str = "[data-test='lane-remove-confirm']";
+/// The lane's own way into its settings page, and the bin and prompt there.
+const LANE_SETTINGS: &str = "[data-test='lane-menu-settings']";
+const CONFIG_WINDOW: &str = "[data-window='config']";
+const CONFIG_REMOVE: &str = "[data-test='config-remove']";
+const CONFIG_REMOVE_CONFIRM: &str = "[data-test='config-remove-confirm']";
+
+/// Right-click a lane's head and follow its menu to the settings page opened
+/// on it.
+async fn open_lane_settings(driver: &TestDriver, head: &e2e::TestElement) -> Result<()> {
+    head.context_click().await?;
+    driver.find_one_by(LANE_SETTINGS).await?.click().await?;
+    driver.wait_count(CONFIG_WINDOW, 1).await
+}
 
 /// **A lane is not removed by the press that asks for it.**
 #[tracing::instrument(skip_all)]
@@ -1013,10 +1029,12 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
 ) -> Result<()> {
     import_take(driver, session).await?;
 
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(LANE_REMOVE).await?.click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
 
-    driver.wait_count(LANE_REMOVE_CONFIRM, 1).await?;
+    driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
+
+    driver.wait_count(CONFIG_REMOVE_CONFIRM, 1).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
     let cost = driver.find_one_by("[data-test='confirm-cost']").await?;
@@ -1033,17 +1051,18 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
         .wait_count("menu-header icon.menu-glyph.danger", 1)
         .await?;
     driver
-        .wait_count("[data-test='lane-remove-confirm'] icon.danger", 1)
+        .wait_count("[data-test='config-remove-confirm'] icon.danger", 1)
         .await?;
 
     driver
-        .find_one_by(LANE_REMOVE_CONFIRM)
+        .find_one_by(CONFIG_REMOVE_CONFIRM)
         .await?
         .click()
         .await?;
 
     driver.wait_count(LANE_HEAD, 0).await?;
     driver.wait_count(TAKE, 0).await?;
+    driver.wait_count(CONFIG_WINDOW, 0).await?;
 
     Ok(())
 }
@@ -1268,18 +1287,18 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
     Ok(())
 }
 
-/// **A lane's own colour is chosen in its own menu.** A track carries a band
-/// and the colour its name is written in, and the lane menu is where both are
-/// given: the same editor every other colour is chosen with, standing beside
-/// the name. The reload is what says the answer went to the desk rather than
-/// only to the page.
+/// **A lane's own colour is chosen on its own settings page.** A track carries
+/// a band and the colour its name is written in, and the settings page is
+/// where both are given: the same editor every other colour is chosen with.
+/// The reload is what says the answer went to the desk rather than only to the
+/// page.
 #[tracing::instrument(skip_all)]
-pub async fn a_lanes_colour_is_chosen_in_its_menu(
+pub async fn a_lanes_colour_is_chosen_in_its_settings(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
     const TITLE: &str = "[data-test='lane-head'] .tracks-title";
-    const TRIGGER: &str = "menu [data-test='colour-select']";
+    const TRIGGER: &str = "[data-window='config'] [data-test='colour-select']";
     const FIELD: &str = "menu .segmented input[type='color']";
 
     async fn band(driver: &TestDriver) -> Result<String> {
@@ -1300,7 +1319,8 @@ pub async fn a_lanes_colour_is_chosen_in_its_menu(
     // to give back.
     let plain = band(driver).await?;
 
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
     driver.wait_count(TRIGGER, 1).await?;
 
     driver.press_nth(TRIGGER, 0).await?;
@@ -1335,7 +1355,8 @@ pub async fn a_lanes_colour_is_chosen_in_its_menu(
          given, so the colour never reached the desk"
     );
 
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
     driver.wait_count(TRIGGER, 1).await?;
     driver.press_nth(TRIGGER, 0).await?;
     driver.wait_count(FIELD, 2).await?;
@@ -1356,7 +1377,7 @@ pub async fn a_lanes_colour_is_chosen_in_its_menu(
 }
 
 /// **A lane is put in order by dragging its head**, not only by the two arrows
-/// in its menu.
+/// in its settings.
 #[tracing::instrument(skip_all)]
 pub async fn a_lane_is_dragged_into_place_by_its_head(
     driver: &mut TestDriver,
@@ -1368,7 +1389,7 @@ pub async fn a_lane_is_dragged_into_place_by_its_head(
         let mut names = Vec::new();
 
         for field in driver.find_all(By::Css(NAME)).await? {
-            names.push(field.attr("placeholder").await?);
+            names.push(field.text().await?);
         }
 
         Ok(names)
@@ -5007,10 +5028,13 @@ pub async fn capture_rejects_take_mute(driver: &mut TestDriver, _: &mut Session)
 #[tracing::instrument(skip_all)]
 pub async fn capture_rejects_lane_removal(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     start_growing_capture(driver).await?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+
     ensure!(
         driver
-            .find_one_by(LANE_REMOVE)
+            .find_one_by(CONFIG_REMOVE)
             .await?
             .attr("aria-disabled")
             .await?
@@ -5018,23 +5042,22 @@ pub async fn capture_rejects_lane_removal(driver: &mut TestDriver, _: &mut Sessi
     );
     ensure!(
         driver
-            .find_one_by(LANE_REMOVE)
+            .find_one_by(CONFIG_REMOVE)
             .await?
             .attr("title")
             .await?
             .contains("Stop recording")
     );
-    driver.find_one_by(LANE_REMOVE).await?.click().await?;
-    driver.wait_count(LANE_REMOVE_CONFIRM, 0).await?;
-    driver.close_menu().await?;
+    driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
+    driver.wait_count(CONFIG_REMOVE_CONFIRM, 0).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
     driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
     let len = driver.find_one_by(TAKE).await?.attr("data-len").await?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(LANE_REMOVE).await?.click().await?;
+
+    driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
     driver
-        .find_one_by(LANE_REMOVE_CONFIRM)
+        .find_one_by(CONFIG_REMOVE_CONFIRM)
         .await?
         .click()
         .await?;
@@ -6387,12 +6410,13 @@ pub async fn removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_us
         .rect()
         .await?
         .height;
-    driver.context_press_nth(LANE_HEAD, 0).await?;
-    driver.find_one_by(LANE_REMOVE).await?.click().await?;
-    driver.wait_count(LANE_REMOVE_CONFIRM, 1).await?;
+    let head = driver.find_nth(LANE_HEAD, 0).await?;
+    open_lane_settings(driver, &head).await?;
+    driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
+    driver.wait_count(CONFIG_REMOVE_CONFIRM, 1).await?;
     driver.wait_count(EDITOR, 1).await?;
     driver
-        .find_one_by(LANE_REMOVE_CONFIRM)
+        .find_one_by(CONFIG_REMOVE_CONFIRM)
         .await?
         .click()
         .await?;

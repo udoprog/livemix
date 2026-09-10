@@ -867,6 +867,7 @@ pub(crate) struct WindowManager {
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<api::DcaId>>,
+    _tracks: Listener<Change<api::TrackId>>,
     _sessions: Listener<()>,
     _plugins: Listener<Change<api::ChainHost>>,
     _config: Listener<Change<api::ConfigKey>>,
@@ -1675,6 +1676,7 @@ impl Component for WindowManager {
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _buses = global.on_buses(link.callback(|_| Msg::Changed));
         let _dcas = global.on_dcas(link.callback(|_| Msg::Changed));
+        let _tracks = global.on_tracks(link.callback(|_| Msg::Changed));
         let _sessions = global.on_sessions(link.callback(|()| Msg::Changed));
         let _plugins = global.on_plugins(link.callback(|_| Msg::Changed));
         let _config = global.on_config(link.callback(|_| Msg::Changed));
@@ -1701,6 +1703,7 @@ impl Component for WindowManager {
             _ports,
             _buses,
             _dcas,
+            _tracks,
             _sessions,
             _plugins,
             _config,

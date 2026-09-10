@@ -1,0 +1,123 @@
+use super::*;
+
+/// The lane menu's own way into the settings page, and what used to be there
+/// directly.
+const SETTINGS: &str = "[data-test='lane-menu-settings']";
+const CONFIG_WINDOW: &str = "[data-window='config']";
+const CONFIG_NAME: &str = "[data-window='config'] [data-test='config-name']";
+const MOVE_UP: &str = "[data-window='config'] [data-test='config-track-move-up']";
+const MOVE_DOWN: &str = "[data-window='config'] [data-test='config-track-move-down']";
+
+async fn names(driver: &TestDriver) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+
+    for field in driver.find_all(By::Css("[data-test='lane-name']")).await? {
+        names.push(field.text().await?);
+    }
+
+    Ok(names)
+}
+
+/// **Most of the lane's context menu moved to its own settings page**, leaving
+/// a single row there to reach it.
+#[tracing::instrument(skip_all)]
+pub async fn most_of_the_lane_menu_moved_to_its_settings_page(
+    driver: &mut TestDriver,
+    _session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(SETTINGS, 1).await?;
+
+    for gone in [
+        "[data-test='lane-menu-name']",
+        "[data-test='lane-menu-colour']",
+        "[data-test='lane-menu-up']",
+        "[data-test='lane-menu-down']",
+        "[data-test='lane-menu-remove']",
+    ] {
+        driver.wait_count(gone, 0).await?;
+    }
+
+    driver.snapshot("lane-menu-thinned").await?;
+
+    driver.find_one_by(SETTINGS).await?.click().await?;
+    driver.wait_count(CONFIG_WINDOW, 1).await?;
+    driver.wait_count(CONFIG_NAME, 1).await?;
+
+    driver.snapshot("track-settings-page").await?;
+
+    Ok(())
+}
+
+/// **A track is renamed and put in order from its own settings page.**
+#[tracing::instrument(skip_all)]
+pub async fn a_track_is_renamed_and_reordered_from_its_settings(
+    driver: &mut TestDriver,
+    _session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+
+    driver
+        .find_one_by("[data-test='add-track']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='track-pick-none']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+
+    let before = names(driver).await?;
+
+    driver
+        .find_all(By::Css(LANE_HEAD))
+        .await?
+        .into_iter()
+        .next()
+        .context("no lane head to open settings on")?
+        .context_click()
+        .await?;
+    driver.find_one_by(SETTINGS).await?.click().await?;
+    driver.wait_count(CONFIG_WINDOW, 1).await?;
+
+    let field = driver.find_one_by(CONFIG_NAME).await?;
+    field.clear().await?;
+    field.send_keys("Kick\u{e007}").await?;
+
+    driver
+        .wait_until("the renamed lane's head to read the new name", async || {
+            Ok(names(driver).await?.first().map(String::as_str) == Some("Kick"))
+        })
+        .await?;
+
+    driver.press_nth(MOVE_DOWN, 0).await?;
+    driver
+        .wait_until("the renamed lane to move second", async || {
+            Ok(names(driver).await?.get(1).map(String::as_str) == Some("Kick"))
+        })
+        .await?;
+
+    driver.press_nth(MOVE_UP, 0).await?;
+    driver
+        .wait_until("the renamed lane to move back first", async || {
+            Ok(names(driver).await?.first().map(String::as_str) == Some("Kick"))
+        })
+        .await?;
+
+    driver.close_menu().await?;
+    driver.reload().await?;
+    driver.wait_window("tracks").await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+
+    let restored = names(driver).await?;
+    ensure!(
+        restored.first().map(String::as_str) == Some("Kick") && restored.get(1) == before.get(1),
+        "the rename or the order did not reach the desk: {restored:?}"
+    );
+
+    Ok(())
+}
