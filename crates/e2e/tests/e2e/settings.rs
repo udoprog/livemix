@@ -142,7 +142,7 @@ pub async fn solo_listening_settings_persist_without_retired_modes(
 }
 
 #[tracing::instrument(skip_all)]
-pub async fn solo_explains_monitors_and_the_audio_output_fallback(
+pub async fn solo_explains_whether_it_can_be_heard_as_monitors_change(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -159,7 +159,7 @@ pub async fn solo_explains_monitors_and_the_audio_output_fallback(
     driver
         .wait_texts(
             NO_MONITORS,
-            ["No audio monitor is configured; solo is heard on all normal audio outputs."],
+            ["No audio monitor is configured, so solo will not be heard at all."],
         )
         .await?;
     driver.wait_count("[data-test='solo-monitors']", 0).await?;
@@ -176,7 +176,7 @@ pub async fn solo_explains_monitors_and_the_audio_output_fallback(
     driver
         .wait_texts(
             LISTENING,
-            ["Configured monitors hear solo; other audio outputs are quiet."],
+            ["Configured monitors hear solo; other audio outputs keep playing normally."],
         )
         .await?;
 

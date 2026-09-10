@@ -315,7 +315,7 @@ e2e::harness! {
     },
     settings::{
         solo_listening_settings_persist_without_retired_modes,
-        solo_explains_monitors_and_the_audio_output_fallback,
+        solo_explains_whether_it_can_be_heard_as_monitors_change,
         every_settings_page_is_read_in_a_dock(graph),
         the_set_aside_takes_are_listed_and_say_so_when_there_are_none,
         a_set_aside_take_is_listed_with_the_way_to_remove_it(retired),

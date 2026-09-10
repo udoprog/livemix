@@ -352,7 +352,7 @@ control-polarity = Polarity of { $channel }
 # And what each one does, for the mark beside the menu's heading. Only written
 # here where the strip had no sentence of its own to lend.
 control-mute-hint = Silence this strip after its fader.
-control-solo-hint = Listen to this strip at the solo tap. Processing, recording and MIDI continue. Solo uses monitors, or all audio outputs if no monitor is configured.
+control-solo-hint = Listen to this strip at the solo tap. Processing, recording and MIDI continue. Only outputs marked as monitors carry the solo signal.
 control-polarity-hint = Invert this input channel's polarity, for example to correct opposing microphone polarity.
 control-tap-hint = Choose where the meter and analyzer read the signal.
 control-source-tap-hint = Choose where this route reads its source. Later effects and playback are excluded.
@@ -1068,7 +1068,7 @@ server-restarting-lost = livemix is restarting. Open it again from the tray icon
 
 solo-title = Solo
 solo-hint = Solo sums selected audio for listening, without changing the running mix.
-solo-hint-detail = Normal processing and recording continue, and MIDI is unchanged. Monitors play the solo signal while other audio outputs are quiet. Without monitors, all audio outputs play it. Clear solo restores normal output audio.
+solo-hint-detail = Normal processing and recording continue, and MIDI is unchanged. Only outputs marked as monitors play the solo signal; other outputs keep playing normally. With no monitor marked, solo is not heard at all. Clear solo restores normal output audio.
 solo-selection = Selection
 solo-delivery = Delivery
 solo-exclusive = Exclusive solo
@@ -1082,10 +1082,10 @@ solo-duck-hint = How far the monitor's normal mix drops while it is summed with 
 solo-tap = Source tap
 solo-tap-hint = Hear the actual signal at this tap, including earlier effects. Pre-fader excludes mute; post-fader includes mute.
 solo-monitors = Monitors
-solo-monitors-hint = Set Monitor in an output's settings to use it for solo listening. Otherwise, solo plays through all audio outputs.
-solo-monitor-listening = Configured monitors hear solo; other audio outputs are quiet.
-solo-no-monitors = No audio monitor is configured; solo is heard on all normal audio outputs.
-solo-no-monitors-detail = To use dedicated outputs for solo, enable Monitor in their settings. MIDI continues normally.
+solo-monitors-hint = Set Monitor in an output's settings to use it for solo listening. Without one, solo cannot be heard at all.
+solo-monitor-listening = Configured monitors hear solo; other audio outputs keep playing normally.
+solo-no-monitors = No audio monitor is configured, so solo will not be heard at all.
+solo-no-monitors-detail = Mark at least one output as a Monitor in its settings to hear solo. MIDI continues normally.
 
 ## Layout (settings.rs)
 
@@ -1230,7 +1230,7 @@ config-record = Record arm
 config-insertion = Source tap
 config-insertion-hint = Where this route reads the source relative to its fader and effects.
 config-monitor = Monitor
-config-monitor-hint = Use this output for solo listening. While solo is active, other audio outputs are quiet. Requires audio channels.
+config-monitor-hint = Use this output for solo listening. Other audio outputs keep playing normally while solo is active. Requires audio channels.
 config-monitor-on = Dedicated monitor
 config-monitor-off = Normal output
 config-strip-title = Strip layout
