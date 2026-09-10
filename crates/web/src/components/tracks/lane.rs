@@ -596,8 +596,6 @@ impl Tracks {
                             Msg::Pick(Some(Picking::Strip(track_id)))
                         })),
                 ])}
-                {self.capture_row(ctx, track)}
-                {self.records(track)}
 
                 <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
 
@@ -629,15 +627,6 @@ impl Tracks {
 
                 {block_row([menu_block(
                     "source",
-                    "lane-menu-import",
-                    self.l10n.text("tracks-import").to_string(),
-                    self.l10n.text("tracks-import-label").to_string(),
-                    icon("arrow-up-tray"),
-                    None,
-                    link.callback(move |_: MouseEvent| Msg::Import(track_id)),
-                )])}
-                {block_row([menu_block(
-                    "source",
                     "lane-menu-settings",
                     self.l10n.text("tracks-settings-open").to_string(),
                     self.l10n.text("tracks-settings-open-label").to_string(),
@@ -646,68 +635,6 @@ impl Tracks {
                     link.callback(move |_: MouseEvent| Msg::Configure(track_id)),
                 )])}
             </ContextMenu>
-        }
-    }
-
-    /// **Which kinds a lane takes off its tap.** Every choice is drawn and the
-    /// ones the tap cannot give are drawn unavailable rather than left out, so
-    /// what a lane could record is readable from a lane that cannot record it.
-    /// A bus offers both; a port offers its configured audio and MIDI endpoints.
-    ///
-    /// **What is lit is what would be recorded now**, not what is stored: a
-    /// lane left at both on an audio channel records audio, and saying "both"
-    /// there would be the setting reading back rather than an answer.
-    fn capture_row(&self, ctx: &Context<Self>, track: &Track) -> Html {
-        let track_id = track.id;
-        let link = ctx.link();
-
-        let (audio, notes) = self.capture_offers(track);
-
-        let taking = track.capture.on(audio, notes);
-
-        let icon = |name: &'static str| html! { <icon name={name} class="lane-glyph" /> };
-
-        let block = |choice: api::TrackCapture| {
-            let (title, label, glyph, offered) = match choice {
-                api::TrackCapture::Both => (
-                    "tracks-capture-both",
-                    "tracks-capture-both-label",
-                    "rectangle-stack",
-                    audio && notes,
-                ),
-                api::TrackCapture::Audio => (
-                    "tracks-capture-audio",
-                    "tracks-capture-audio-label",
-                    "speaker-wave",
-                    audio,
-                ),
-                api::TrackCapture::Notes => (
-                    "tracks-capture-notes",
-                    "tracks-capture-notes-label",
-                    "musical-note",
-                    notes,
-                ),
-            };
-
-            menu_block(
-                "source",
-                "lane-menu-capture",
-                self.l10n.text(title).to_string(),
-                self.l10n.text(label).to_string(),
-                icon(glyph),
-                Some(taking == (choice.audio(), choice.notes())),
-                link.callback(move |_: MouseEvent| Msg::SetCapture(track_id, choice)),
-            )
-            .unavailable(!offered)
-        };
-
-        html! {
-            <>
-                <menu-note data-test="lane-capture-note">
-                    {self.l10n.text("tracks-capture-prompt")}
-                </menu-note>
-                {block_row(api::TrackCapture::ALL.map(block))}
-            </>
         }
     }
 

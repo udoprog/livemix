@@ -298,34 +298,6 @@ impl Tracks {
         }
     }
 
-    /// The capture settings, not a summary of the files already on the lane.
-    pub(crate) fn records(&self, track: &Track) -> Html {
-        let Some(channels) = self.tap_width(track) else {
-            return Html::default();
-        };
-        let (audio, notes) = self.capture_offers(track);
-        let (audio, notes) = track.capture.on(audio, notes);
-        let rate = self.samples.samples().borrow().sample_rate();
-
-        html! {
-            <>
-                if audio {
-                    <menu-label data-test="lane-format-audio-label">{self.l10n.text("tracks-capture-audio-label")}</menu-label>
-                    <Format
-                        {rate}
-                        channels={channels.min(usize::from(u8::MAX)) as u8}
-                        format={api::SampleFormat::Float32}
-                        test="lane-format"
-                    />
-                }
-                if notes {
-                    <menu-label data-test="lane-format-midi-label">{self.l10n.text("tracks-capture-notes-label")}</menu-label>
-                    <MidiFormat {rate} test="lane-midi-format" />
-                }
-            </>
-        }
-    }
-
     /// The question this window asks before a batch of takes goes for good.
     /// A lane itself is removed from its own settings page now, which carries
     /// the same kind of prompt for whatever it is aimed at.
@@ -692,45 +664,6 @@ impl Tracks {
             .map(|snippet| snippet.at.saturating_add(snippet.len()))
             .max()
             .unwrap_or(0)
-    }
-
-    /// Send a file to the server, to become a take on `track_id` at `at`.
-    pub(crate) fn import(&self, track_id: TrackId, at: u64, file: &web_sys::File) {
-        let request = match web_sys::XmlHttpRequest::new() {
-            Ok(request) => request,
-            Err(error) => {
-                self.errors
-                    .emit(Error::new(Message::Importing, format!("{error:?}")));
-                return;
-            }
-        };
-
-        let url = format!("/tracks/import?track={track_id}&at={at}");
-
-        if let Err(error) = request.open_with_async("POST", &url, true) {
-            self.errors
-                .emit(Error::new(Message::Importing, format!("{error:?}")));
-            return;
-        }
-
-        let errors = self.errors.clone();
-        let watching = request.clone();
-
-        let onload = Closure::<dyn FnMut()>::new(move || {
-            if !(200..300).contains(&watching.status().unwrap_or(0)) {
-                let detail = watching.response_text().ok().flatten().unwrap_or_default();
-                errors.emit(Error::new(Message::Importing, detail));
-            }
-        });
-
-        request.set_onload(Some(onload.as_ref().unchecked_ref()));
-
-        onload.forget();
-
-        if let Err(error) = request.send_with_opt_blob(Some(file)) {
-            self.errors
-                .emit(Error::new(Message::Importing, format!("{error:?}")));
-        }
     }
 
     /// Ask the browser to save the lanes the selection is on, or every lane if

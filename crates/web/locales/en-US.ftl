@@ -1185,6 +1185,9 @@ config-track-feed = Playback channel
 config-track-feed-hint = A channel this lane plays back through instead of the one it taps.
 config-track-feed-point = Feed insertion point
 config-track-feed-point-hint = Where the feed picks up its own signal.
+config-track-capture = Capture
+config-track-capture-hint = What this lane records from its channel.
+config-track-import = Import
 
 # The run of square buttons at the top of a settings window, one press per
 # window most nearly about the thing being edited: the row as a whole, and what
@@ -1413,7 +1416,6 @@ tracks-gain-label = LVL
 # track on one can take a recording of each. The one that is lit is what would
 # be recorded now, so a track set to both on a channel that only has audio shows
 # audio.
-tracks-capture-prompt = Record
 tracks-capture-both = Record audio and MIDI as separate takes
 tracks-capture-both-label = Both
 tracks-capture-audio = Record audio only

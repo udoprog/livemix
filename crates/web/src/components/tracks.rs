@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use api::{BusId, ChannelMap, Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
 use wasm_bindgen::JsCast;
-use wasm_bindgen::closure::Closure;
 use yew::prelude::*;
 
 use musli_web::web03::prelude::*;
@@ -23,7 +22,6 @@ use crate::l10n::{L10n, args};
 use crate::state::{
     ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Recording, Snippet, Track, reordered,
 };
-use web_sys::HtmlInputElement;
 
 use crate::components::seam::Seamed;
 use crate::components::{Confirm, Format, MidiFormat};
@@ -169,6 +167,30 @@ pub(crate) fn point_has_audio(global: &Global, track: &Track, point: Point) -> b
             .get(&id)
             .is_some_and(|bus| bus.capabilities().audio),
         None => false,
+    }
+}
+
+/// Whether the strip a lane taps offers audio, notes, or both. Shared with
+/// [`crate::components::config`], whose track settings page holds the
+/// capture-mode picker.
+pub(crate) fn capture_offers(global: &Global, track: &Track) -> (bool, bool) {
+    track.target.map_or((false, false), |target| {
+        target.offers(|id| {
+            global
+                .ports()
+                .borrow()
+                .get(&id)
+                .map(|port| port.capabilities())
+        })
+    })
+}
+
+/// How wide the strip a lane *taps* is, if this copy knows. Shared with
+/// [`crate::components::config`], for the same reason as [`capture_offers`].
+pub(crate) fn tap_width(global: &Global, track: &Track) -> Option<usize> {
+    match track.target? {
+        TrackTarget::Port { id } => global.ports().borrow().get(&id).map(|p| p.kind.channels()),
+        TrackTarget::Bus { id } => global.buses().borrow().get(&id).map(|b| b.kind.channels()),
     }
 }
 
@@ -901,10 +923,7 @@ pub(crate) enum Msg {
     AddOn(TrackTarget),
     RetapStrip(TrackId, TrackTarget),
     SetFold(TrackId, api::Fold),
-    SetCapture(TrackId, api::TrackCapture),
     ArmRemoveTakes(bool),
-    Import(TrackId),
-    Imported,
     Pick(Option<Picking>),
     ClearSelection,
     PointerCancelled,
@@ -1057,8 +1076,6 @@ pub(crate) struct Tracks {
     _errors_handle: Option<ContextHandle<ErrorSink>>,
     snap_open: bool,
     snap_anchor: NodeRef,
-    import_input: NodeRef,
-    importing: Option<TrackId>,
     removing_takes: bool,
     remove_takes_anchor: NodeRef,
     menu: Option<Aimed<SnippetId>>,
@@ -1206,8 +1223,6 @@ impl Component for Tracks {
             grabbing: false,
             snap_open: false,
             snap_anchor: NodeRef::default(),
-            import_input: NodeRef::default(),
-            importing: None,
             removing_takes: false,
             remove_takes_anchor: NodeRef::default(),
             menu: None,
@@ -1599,43 +1614,9 @@ impl Component for Tracks {
                 self.picking = None;
                 true
             }
-            Msg::Import(track_id) => {
-                self.importing = Some(track_id);
-
-                self.menu_lane = None;
-
-                if let Some(input) = self.import_input.cast::<HtmlInputElement>() {
-                    input.set_value("");
-                    input.click();
-                }
-
-                false
-            }
-            Msg::Imported => {
-                let Some(track_id) = self.importing.take() else {
-                    return false;
-                };
-
-                let Some(input) = self.import_input.cast::<HtmlInputElement>() else {
-                    return false;
-                };
-
-                let Some(file) = input.files().and_then(|files| files.get(0)) else {
-                    return false;
-                };
-
-                let at = self.global.transport().borrow().transport.position;
-
-                self.import(track_id, at, &file);
-                false
-            }
             Msg::SetFold(track_id, fold) => {
                 self.global.set_track_fold(track_id, fold);
                 self.menu = None;
-                true
-            }
-            Msg::SetCapture(track_id, capture) => {
-                self.global.set_track_capture(track_id, capture);
                 true
             }
             Msg::Pick(picking) => {
@@ -2758,15 +2739,6 @@ impl Component for Tracks {
 
         html! {
             <column class="tracks gap-none" data-test="tracks">
-                <input
-                    ref={self.import_input.clone()}
-                    type="file"
-                    class="offscreen"
-                    accept="audio/wav,audio/x-wav,.wav,.lmid"
-                    data-test="import-file"
-                    onchange={link.callback(|_: Event| Msg::Imported)}
-                />
-
                 {self.prompts(ctx)}
                 {self.player_panel(ctx)}
                 {self.transport(ctx)}
@@ -3129,36 +3101,6 @@ impl Tracks {
                 {outputs}
                 {buses}
             </ContextMenu>
-        }
-    }
-
-    fn capture_offers(&self, track: &Track) -> (bool, bool) {
-        track.target.map_or((false, false), |target| {
-            target.offers(|id| {
-                self.global
-                    .ports()
-                    .borrow()
-                    .get(&id)
-                    .map(|port| port.capabilities())
-            })
-        })
-    }
-
-    /// How wide the strip a lane *taps* is, if this copy knows.
-    fn tap_width(&self, track: &Track) -> Option<usize> {
-        match track.target? {
-            TrackTarget::Port { id } => self
-                .global
-                .ports()
-                .borrow()
-                .get(&id)
-                .map(|p| p.kind.channels()),
-            TrackTarget::Bus { id } => self
-                .global
-                .buses()
-                .borrow()
-                .get(&id)
-                .map(|b| b.kind.channels()),
         }
     }
 

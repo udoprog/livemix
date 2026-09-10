@@ -283,7 +283,7 @@ mod session_config;
 pub(crate) use self::session_config::SessionConfig;
 
 mod tracks;
-pub(crate) use self::tracks::{Point, Stretch, Tracks, point_has_audio};
+pub(crate) use self::tracks::{Point, Stretch, Tracks, capture_offers, point_has_audio, tap_width};
 
 mod transport;
 pub(crate) use self::transport::{TransportBar, timecode};

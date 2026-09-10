@@ -3,20 +3,23 @@ use api::{
     Insertion, Kind, MidiProtocol, NodeId, Polarity, PortId, Style, TrackId, TrackTarget,
 };
 
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding, Flow,
-    KindSelect, LayoutEditor, MixView, Note, Number, NumberField, Point, ProtocolSelect,
-    RelatedItem, RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig, TapSelect,
-    TemplateView, Toggle, Wired, channel_name, controllers, feed_choices, form, nodes,
-    point_has_audio,
+    Format, KindSelect, LayoutEditor, MidiFormat, MixView, Note, Number, NumberField, Point,
+    ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig,
+    TapSelect, TemplateView, Toggle, Wired, capture_offers, channel_name, controllers,
+    feed_choices, form, nodes, point_has_audio, tap_width,
 };
 use crate::ctx::link_ctx;
+use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
-use crate::state::{self, Change, Listener};
+use crate::state::{self, Change, GlobalSamples, Listener};
 use crate::travel::Travel;
 use crate::ui::{
     Help, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
@@ -92,6 +95,10 @@ pub(crate) enum Msg {
     SetTrackPlayback(Insertion),
     SetTrackFeedPoint(Insertion),
     SetTrackFeed(Option<TrackTarget>),
+    SetTrackCapture(api::TrackCapture),
+    SetSamples(GlobalSamples),
+    Import,
+    Imported,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -116,10 +123,15 @@ pub(crate) struct Config {
     _view_handle: Option<ContextHandle<MixView>>,
     templates: TemplateView,
     _templates_handle: Option<ContextHandle<TemplateView>>,
+    samples: GlobalSamples,
+    _samples_handle: Option<ContextHandle<GlobalSamples>>,
+    errors: ErrorSink,
+    _errors_handle: Option<ContextHandle<ErrorSink>>,
     root: NodeRef,
     size: SizeWatch,
     narrow: bool,
     name: Option<String>,
+    import_input: NodeRef,
 }
 
 impl Component for Config {
@@ -146,6 +158,10 @@ impl Component for Config {
         let (templates, _templates_handle) =
             link_ctx(ctx.link(), ctx.link().callback(Msg::SetTemplateView));
 
+        let (samples, _samples_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetSamples));
+
+        let (errors, _errors_handle) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
+
         Self {
             global,
             _global_handle,
@@ -163,10 +179,15 @@ impl Component for Config {
             _view_handle,
             templates,
             _templates_handle,
+            samples,
+            _samples_handle,
+            errors,
+            _errors_handle,
             root: NodeRef::default(),
             size: SizeWatch::new(),
             narrow: false,
             name: None,
+            import_input: NodeRef::default(),
         }
     }
 
@@ -401,6 +422,10 @@ impl Component for Config {
                 self.templates = templates;
                 true
             }
+            Msg::SetSamples(samples) => {
+                self.samples = samples;
+                true
+            }
             Msg::SetFormWidth(width) => {
                 let narrow = width < form::NARROW_BELOW;
 
@@ -483,6 +508,39 @@ impl Component for Config {
                     track_id,
                     target.map(|target| api::TrackFeed { target, insertion }),
                 );
+                false
+            }
+            Msg::SetTrackCapture(capture) => {
+                if let ConfigTarget::Track(track_id) = ctx.props().target {
+                    self.global.set_track_capture(track_id, capture);
+                }
+                false
+            }
+            Msg::Import => {
+                if matches!(ctx.props().target, ConfigTarget::Track(_))
+                    && let Some(input) = self.import_input.cast::<HtmlInputElement>()
+                {
+                    input.set_value("");
+                    input.click();
+                }
+                false
+            }
+            Msg::Imported => {
+                let ConfigTarget::Track(track_id) = ctx.props().target else {
+                    return false;
+                };
+
+                let Some(input) = self.import_input.cast::<HtmlInputElement>() else {
+                    return false;
+                };
+
+                let Some(file) = input.files().and_then(|files| files.get(0)) else {
+                    return false;
+                };
+
+                let at = self.global.transport().borrow().transport.position;
+
+                self.import(track_id, at, &file);
                 false
             }
             Msg::ToggleMidiEnabled => {
@@ -1226,6 +1284,123 @@ impl Component for Config {
             }
         });
 
+        let track_capture_field = if let ConfigTarget::Track(track_id) = ctx.props().target {
+            self.global.tracks().borrow().get(&track_id).cloned()
+        } else {
+            None
+        }
+        .map(|track| {
+            let (audio, notes) = capture_offers(&self.global, &track);
+            let taking = track.capture.on(audio, notes);
+
+            let toggle = |choice: api::TrackCapture| {
+                let (title, label, glyph, offered) = match choice {
+                    api::TrackCapture::Both => (
+                        "tracks-capture-both",
+                        "tracks-capture-both-label",
+                        "rectangle-stack",
+                        audio && notes,
+                    ),
+                    api::TrackCapture::Audio => (
+                        "tracks-capture-audio",
+                        "tracks-capture-audio-label",
+                        "speaker-wave",
+                        audio,
+                    ),
+                    api::TrackCapture::Notes => (
+                        "tracks-capture-notes",
+                        "tracks-capture-notes-label",
+                        "musical-note",
+                        notes,
+                    ),
+                };
+
+                let active = taking == (choice.audio(), choice.notes());
+
+                html! {
+                    <Toggle
+                        active={active}
+                        pressed={active}
+                        disabled={!offered}
+                        test="config-track-capture"
+                        title={self.l10n.text(title)}
+                        onclick={ctx.link().callback(move |_: MouseEvent| Msg::SetTrackCapture(choice))}
+                    >
+                        <icon name={glyph} />
+                        <span>{self.l10n.text(label)}</span>
+                    </Toggle>
+                }
+            };
+
+            self.setting(
+                "config-track-capture",
+                self.l10n.text("config-track-capture-hint"),
+                html! { <row class="wrap gap-sm">{for api::TrackCapture::ALL.map(toggle)}</row> },
+                ctx.link()
+                    .callback(|()| Msg::SetTrackCapture(api::TrackCapture::Both)),
+            )
+        });
+
+        let track_format_fields = if let ConfigTarget::Track(track_id) = ctx.props().target {
+            self.global.tracks().borrow().get(&track_id).cloned()
+        } else {
+            None
+        }
+        .and_then(|track| {
+            let channels = tap_width(&self.global, &track)?;
+            let (audio, notes) = capture_offers(&self.global, &track);
+            let (audio, notes) = track.capture.on(audio, notes);
+            let rate = self.samples.samples().borrow().sample_rate();
+
+            let audio_reading = audio.then(|| {
+                form::reading(
+                    &self.l10n,
+                    "tracks-capture-audio-label",
+                    html! {
+                        <Format
+                            {rate}
+                            channels={channels.min(usize::from(u8::MAX)) as u8}
+                            format={api::SampleFormat::Float32}
+                            test="config-track-format-audio" />
+                    },
+                )
+            });
+
+            let midi_reading = notes.then(|| {
+                form::reading(
+                    &self.l10n,
+                    "tracks-capture-notes-label",
+                    html! { <MidiFormat {rate} test="config-track-format-midi" /> },
+                )
+            });
+
+            Some(html! {
+                <>
+                    {audio_reading}
+                    {midi_reading}
+                </>
+            })
+        });
+
+        let track_import_field = matches!(ctx.props().target, ConfigTarget::Track(_)).then(|| {
+            form::unmarked(
+                &self.l10n,
+                "config-track-import",
+                html! {
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test="config-track-import"
+                        title={self.l10n.text("tracks-import")}
+                        onclick={ctx.link().callback(|_: MouseEvent| Msg::Import)}
+                    >
+                        <icon name="arrow-up-tray" />
+                        <span>{self.l10n.text("tracks-import-label")}</span>
+                    </button>
+                },
+            )
+        });
+
         let desktop_field = self.desktop(ctx).map(|desktop| {
             let onclick = ctx
                 .link()
@@ -1395,11 +1570,22 @@ impl Component for Config {
 
         html! {
             <div ref={self.root.clone()} class={form::class(self.narrow)}>
+                <input
+                    ref={self.import_input.clone()}
+                    type="file"
+                    class="offscreen"
+                    accept="audio/wav,audio/x-wav,.wav,.lmid"
+                    data-test="import-file"
+                    onchange={ctx.link().callback(|_: Event| Msg::Imported)}
+                />
                 <RelatedToolbar label={self.l10n.text("config-related-label")} items={related} />
                 {identity_fields}
                 {controller_fields}
                 {track_fields}
                 {track_point_fields}
+                {track_capture_field}
+                {track_format_fields}
+                {track_import_field}
                 {meter_field}
                 {trim_field}
                 {balance_field}
@@ -2065,6 +2251,45 @@ impl Config {
             | ConfigTarget::Controller(..)
             | ConfigTarget::Node(..)
             | ConfigTarget::Track(..) => (),
+        }
+    }
+
+    /// Send a file to the server, to become a take on `track_id` at `at`.
+    fn import(&self, track_id: TrackId, at: u64, file: &web_sys::File) {
+        let request = match web_sys::XmlHttpRequest::new() {
+            Ok(request) => request,
+            Err(error) => {
+                self.errors
+                    .emit(Error::new(Message::Importing, format!("{error:?}")));
+                return;
+            }
+        };
+
+        let url = format!("/tracks/import?track={track_id}&at={at}");
+
+        if let Err(error) = request.open_with_async("POST", &url, true) {
+            self.errors
+                .emit(Error::new(Message::Importing, format!("{error:?}")));
+            return;
+        }
+
+        let errors = self.errors.clone();
+        let watching = request.clone();
+
+        let onload = Closure::<dyn FnMut()>::new(move || {
+            if !(200..300).contains(&watching.status().unwrap_or(0)) {
+                let detail = watching.response_text().ok().flatten().unwrap_or_default();
+                errors.emit(Error::new(Message::Importing, detail));
+            }
+        });
+
+        request.set_onload(Some(onload.as_ref().unchecked_ref()));
+
+        onload.forget();
+
+        if let Err(error) = request.send_with_opt_blob(Some(file)) {
+            self.errors
+                .emit(Error::new(Message::Importing, format!("{error:?}")));
         }
     }
 }
