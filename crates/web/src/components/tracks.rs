@@ -2765,8 +2765,12 @@ impl Component for Tracks {
             return html! {
                 <column class="tracks gap-none" data-test="tracks">
                     {self.transport(ctx)}
-                    <section class="tracks-empty" data-test="tracks-empty">
-                        {self.l10n.text("tracks-empty")}
+                    <section
+                        class="tracks-empty"
+                        data-test="tracks-empty"
+                        style={format!("--head-width: {}px", self.head_width())}
+                    >
+                        <span class="tracks-empty-said">{self.l10n.text("tracks-empty")}</span>
                         <button
                             ref={self.anchor.clone()}
                             type="button"

@@ -91,9 +91,15 @@
 }
 
 .tracks-empty {
+    display: grid;
+    grid-template-columns: minmax(0, var(--head-width, 16rem)) 1fr;
+    row-gap: $padding-sm;
     padding: $padding-xl;
-    text-align: center;
     color: $hint-color;
+}
+
+.tracks-empty-said {
+    grid-column: 1;
 }
 
 .tracks-ruler {

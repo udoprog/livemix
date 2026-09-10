@@ -905,12 +905,14 @@ pub async fn the_first_track_is_added_from_an_empty_list(
 
     driver.wait_count(LANE_HEAD, 0).await?;
     driver.wait_count(TRACKS_EMPTY, 1).await?;
+    driver.snapshot("tracks-empty").await?;
     driver.find_one_by(ADD_TRACK).await?.click().await?;
     driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
 
     driver.wait_count(LANE_HEAD, 1).await?;
     driver.wait_count(TRACKS_EMPTY, 0).await?;
     driver.wait_count(ADD_TRACK, 1).await?;
+    driver.snapshot("tracks-populated-add").await?;
 
     ensure!(driver.error_seen().await?.is_none());
     Ok(())
