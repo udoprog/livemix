@@ -2236,6 +2236,7 @@ pub async fn the_edit_window_asks_the_same_two_questions(
 
     driver.wait_count(CONFIG_ROUTES_IN, 1).await?;
     driver.wait_count(CONFIG_ROUTES_OUT, 1).await?;
+    driver.snapshot("config-links-in-out").await?;
 
     driver.press_nth(CONFIG_ROUTES_IN, 0).await?;
     driver.wait_count(MATRIX, 1).await?;
