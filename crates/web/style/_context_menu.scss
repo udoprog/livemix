@@ -167,7 +167,7 @@ menu-item {
     min-width: 0;
 
     padding: $padding-xs $padding;
-    min-height: calc(#{$line-height} * 1em + #{$padding-xs} * 2);
+    min-height: calc(#{$line-height} * 1em + #{$padding-sm} * 2);
     border-radius: $border-radius;
     color: $text-color;
     text-align: left;
