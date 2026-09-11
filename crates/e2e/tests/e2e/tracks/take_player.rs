@@ -534,7 +534,9 @@ pub async fn a_takes_menu_player_draws_a_waveform_you_can_scrub(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    import_take_at(driver, session, 48_000, 48_000 * 5).await?;
+    const TAKE_RATE: u32 = 48_000;
+    ensure_take_plays(TAKE_RATE)?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 5).await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;

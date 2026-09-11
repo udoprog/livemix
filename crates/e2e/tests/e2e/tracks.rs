@@ -210,7 +210,18 @@ async fn lane_formats(driver: &TestDriver, audio: bool, midi: bool) -> Result<()
     Ok(())
 }
 
-/// Make a lane, and bring a second of 16-bit mono WAV onto it.
+/// Make a lane, and bring a second of 16-bit mono WAV onto it, at 44,100 Hz.
+///
+/// **That rate is not the engine's own.** `internal_audio` runs its graph at
+/// 48,000 Hz, and `Playback::inject` (crates/livemix/src/tracks/player.rs)
+/// silently declines to advance a take recorded at any other rate: the
+/// playing bit still flips true, but the position never moves, which reads
+/// exactly like "opening the player does not start it" until somebody checks
+/// the actual rates involved. A test that needs this take to play under
+/// `internal_audio` wants [`import_take_at`] with the engine's rate instead
+/// -- and should call [`ensure_take_plays`] with the rate it chose before
+/// waiting on a position, so a mismatch fails immediately naming both rates
+/// rather than as a timeout.
 async fn import_take(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
     import_take_of(driver, session, 44_100).await
 }
@@ -218,6 +229,10 @@ async fn import_take(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Re
 /// The same, for a test that needs the take to be worth aiming at: a second of
 /// audio is a fiftieth of the closest the timeline zooms, which is not something
 /// a press can be aimed inside of.
+///
+/// Still 44,100 Hz -- see [`import_take`]'s doc comment for why that take can
+/// never be seen to play under `internal_audio`, and [`import_take_at`] for
+/// the helper that lets you choose a rate that will.
 async fn import_take_of(
     driver: &mut e2e::TestDriver,
     session: &e2e::Session,
@@ -1127,6 +1142,36 @@ const TAKE_PLAYER_POSITION: &str = "[data-test='take-player-position']";
 const TAKE_PLAYER_ERROR: &str = "[data-test='take-player-error']";
 const TAKE_PLAYER_WAVEFORM: &str = "[data-test='take-player-waveform']";
 const TAKE_PLAYER_WAVE_DRAWN: &str = "[data-test='take-player-waveform'] svg.tracks-wave polygon";
+
+/// `internal_audio`'s own backend ("null") runs its graph at this fixed rate
+/// -- crates/livemix/src/audio/platform/null.rs's `RATE`. See [`import_take`]'s
+/// doc comment for why a take recorded at any other rate can never be seen to
+/// advance under it.
+const INTERNAL_AUDIO_RATE: u32 = 48_000;
+
+/// **Fail now, naming both rates, instead of timing out on a position that
+/// was never going to move.**
+///
+/// The first design here read `crates/web/src/components/tracks/takes.rs`'s
+/// own `take-rate-mismatch` note off the page instead of taking `rate` as an
+/// argument, on the premise that the app already says this out loud. It
+/// doesn't, reliably: that note only renders once the client has learned the
+/// graph's sample rate, which arrives over a spectrum broadcast that
+/// `crates/livemix/src/spectrum_sampler.rs` only ever sends while some port
+/// or bus has its `analyze` flag on -- off by default, and on in no existing
+/// test. Confirmed empirically: with a deliberately mismatched fixture, the
+/// note never appeared in the DOM and the test still ran out its full
+/// timeout. So this checks what the test itself already knows -- the rate it
+/// chose for [`import_take_at`] -- against the engine's own fixed rate,
+/// which needs no wait and cannot go stale the way reading the page could.
+fn ensure_take_plays(rate: u32) -> Result<()> {
+    ensure!(
+        rate == INTERNAL_AUDIO_RATE,
+        "take recorded at {rate} Hz will never advance under internal_audio, \
+         whose graph runs at {INTERNAL_AUDIO_RATE} Hz"
+    );
+    Ok(())
+}
 
 /// **A take's own menu opens a player, and the player plays that take**,
 /// independently of the transport - closing it leaves nothing behind.
