@@ -9,6 +9,9 @@ pub(crate) use self::keys::is_typing;
 mod clipboard;
 pub(crate) use self::clipboard::copy;
 
+mod take_location;
+pub(crate) use self::take_location::{TakeFolder, TakeLocation};
+
 mod portal;
 pub(crate) use self::portal::PortalHost;
 

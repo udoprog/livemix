@@ -463,18 +463,13 @@ impl Tracks {
                             {takes.to_string()}
                         </bullet>
 
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="take-copy-path"
-                            title={self.l10n.text("tracks-take-copy-path")}
-                            onclick={{
-                                let path = self.take_path(recording);
-                                Callback::from(move |_: MouseEvent| crate::ui::copy(&path))
-                            }}
-                        >
-                            <icon name="clipboard-document" class="identity-glyph" />
-                        </button>
+                        <TakeLocation
+                            path={self.take_path(recording)}
+                            folder={TakeFolder::Recording(recording.id)}
+                            icon_class={classes!("identity-glyph")}
+                            copy_test="take-copy-path"
+                            reveal_test="take-reveal"
+                        />
                     </menu-identity>
                 }
 

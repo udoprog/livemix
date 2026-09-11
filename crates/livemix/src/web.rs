@@ -2513,6 +2513,28 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
+            api::Request::RevealTake => {
+                let Some(request) = incoming.read::<api::RevealTakeRequest>() else {
+                    return Ok(());
+                };
+
+                if shared.recording(request.recording_id).is_some() {
+                    browser::reveal(&shared.tracks_directory());
+                }
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::RevealRetiredTakes => {
+                if incoming.read::<api::RevealRetiredTakesRequest>().is_none() {
+                    return Ok(());
+                }
+
+                browser::reveal(&crate::tracks::retired::directory(
+                    &shared.tracks_directory(),
+                ));
+
+                outgoing.write(api::Empty);
+            }
             api::Request::AddGraphLink => {
                 let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {
                     return Ok(());

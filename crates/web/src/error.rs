@@ -123,6 +123,8 @@ pub(crate) enum Message {
     PlayingNote,
     #[display("Playing a take")]
     PlayingTake,
+    #[display("Opening a take's folder")]
+    RevealingTake,
 }
 
 impl Message {
@@ -154,6 +156,7 @@ impl Message {
             Message::ReadingRetired => "err-reading-retired",
             Message::PlayingNote => "err-playing-note",
             Message::PlayingTake => "err-playing-take",
+            Message::RevealingTake => "err-revealing-take",
         }
     }
 }

@@ -27,7 +27,9 @@ use crate::state::{
 use crate::components::seam::Seamed;
 use crate::components::{Confirm, Format, MidiFormat};
 use crate::error::{Error, ErrorSink, Message};
-use crate::ui::{ContextMenu, MenuItem, OpenWindows, SizeWatch, Ticker, is_typing};
+use crate::ui::{
+    ContextMenu, MenuItem, OpenWindows, SizeWatch, TakeFolder, TakeLocation, Ticker, is_typing,
+};
 
 mod editor;
 mod lane;

@@ -405,6 +405,16 @@ impl Tracks {
                     <data class="fill" data-test="take-player-recording" value={title.clone()}>
                         {title}
                     </data>
+
+                    if let Some(recording) = recording {
+                        <TakeLocation
+                            path={self.take_path(recording)}
+                            folder={TakeFolder::Recording(recording.id)}
+                            icon_class={classes!("identity-glyph")}
+                            copy_test="take-player-copy-path"
+                            reveal_test="take-player-reveal"
+                        />
+                    }
                 </menu-identity>
 
                 {rate_note}

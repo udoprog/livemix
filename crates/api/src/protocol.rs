@@ -2570,3 +2570,19 @@ pub struct RemoveRetiredTakeRequest {
 /// Remove every set-aside take from disk, for good.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveRetiredTakesRequest;
+
+/// **Show one take's recording in this machine's file browser.** The client
+/// names the take and never a path - the server is the one that turns
+/// `recording_id` into a file and reveals the directory it sits in, so a
+/// request here can only ever open a folder some take actually lives in, not
+/// wherever a client asks for.
+#[derive(Debug, Encode, Decode)]
+pub struct RevealTakeRequest {
+    pub recording_id: RecordingId,
+}
+
+/// Show where set-aside takes are kept in this machine's file browser. Every
+/// one of them lives in the same directory, so unlike [`RevealTakeRequest`]
+/// nothing here needs to name which.
+#[derive(Debug, Encode, Decode)]
+pub struct RevealRetiredTakesRequest;

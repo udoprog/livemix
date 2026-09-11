@@ -35,7 +35,7 @@ use crate::state::GlobalAutostart;
 use crate::state::Listener;
 use crate::theme::{Theme, ThemeConfig};
 use crate::toolbar::{ToolbarConfig, ToolbarItem};
-use crate::ui::{Help, OpenWindows, SizeWatch, WindowKind};
+use crate::ui::{Help, OpenWindows, SizeWatch, TakeFolder, TakeLocation, WindowKind};
 
 /// Which page of the settings window is showing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
@@ -2432,15 +2432,13 @@ impl Settings {
                     <span class="entity-cell" data-test="retired-size">{size(take.bytes)}</span>
 
                     <span class="actions entity-actions">
-                        <button
-                            type="button"
-                            class="entity-action"
-                            data-test="retired-copy-path"
-                            title={self.l10n.text("tracks-take-copy-path")}
-                            onclick={Callback::from(move |_: MouseEvent| crate::ui::copy(&path))}
-                        >
-                            <icon name="clipboard-document" />
-                        </button>
+                        <TakeLocation
+                            {path}
+                            folder={TakeFolder::Retired}
+                            button_class={classes!("entity-action")}
+                            copy_test="retired-copy-path"
+                            reveal_test="retired-reveal"
+                        />
                         <button
                             type="button"
                             class="entity-action"

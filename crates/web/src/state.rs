@@ -5089,6 +5089,24 @@ impl Global {
         self.send(Message::UpdatingConfig, api::OpenLogsRequest);
     }
 
+    /// Ask the server to show one take's recording on its own machine, naming
+    /// the take rather than a path so the server is the one that resolves
+    /// where it lives.
+    #[inline]
+    pub(crate) fn reveal_take(&self, recording_id: api::RecordingId) {
+        self.send(
+            Message::RevealingTake,
+            api::RevealTakeRequest { recording_id },
+        );
+    }
+
+    /// Ask the server to show where set-aside takes are kept on its own
+    /// machine.
+    #[inline]
+    pub(crate) fn reveal_retired_takes(&self) {
+        self.send(Message::RevealingTake, api::RevealRetiredTakesRequest);
+    }
+
     /// Ask for whatever the server has logged since `after`.
     pub(crate) fn logs(&self, after: u64, on_logs: Callback<api::LogsResponse>) {
         self.when_open(move |state| {

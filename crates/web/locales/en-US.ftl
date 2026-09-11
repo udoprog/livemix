@@ -1449,6 +1449,7 @@ tracks-take-users-hint = { $count ->
        *[other] { $count } takes use this recording. Removing this take keeps the file.
     }
 tracks-take-copy-path = Copy recording path on the server
+tracks-take-reveal = Open the recording's folder on the server
 tracks-import = Import a WAV at the playhead. Sample rate and format are preserved.
 tracks-import-label = Import
 tracks-settings-open = Open this track's settings
@@ -2102,6 +2103,7 @@ err-reading-retired = Reading the set-aside takes
 err-playing-note = Playing a note
 err-playing-take = Playing a take
 err-reading-midi = Reading MIDI traffic
+err-revealing-take = Opening a take's folder
 tracks-snap = Snap to grid lines, take edges and the playhead
 tracks-grid = Grid
 tracks-grid-none-hint = Snap to take edges and the playhead only

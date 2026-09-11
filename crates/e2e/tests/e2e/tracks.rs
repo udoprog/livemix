@@ -743,6 +743,10 @@ pub async fn a_midi_take_names_its_recorded_format_not_its_lanes_audio(
 const TAKE_RECORDING: &str = "[data-test='take-recording']";
 const TAKE_USERS: &str = "[data-test='take-users']";
 const TAKE_COPY_PATH: &str = "[data-test='take-copy-path']";
+const TAKE_REVEAL: &str = "[data-test='take-reveal']";
+
+/// The toolbar's warning triangle, grown where a request went nowhere.
+const ERRORS: &str = "toolbar icon[name='exclamation-triangle'].danger";
 
 /// **A take says which file it plays, and how many takes are playing it.**
 #[tracing::instrument(skip_all)]
@@ -769,6 +773,7 @@ pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
     );
 
     driver.wait_texts(TAKE_USERS, ["1"]).await?;
+    driver.snapshot("take-menu-identity").await?;
 
     let copy = driver.find_one_by(TAKE_COPY_PATH).await?;
 
@@ -785,6 +790,16 @@ pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
         recording.attr("title").await?.ends_with(&name),
         "the path does not end in the file it names"
     );
+
+    let reveal = driver.find_one_by(TAKE_REVEAL).await?;
+
+    ensure!(
+        reveal.attr("title").await?.contains("folder"),
+        "the reveal button does not say what it does"
+    );
+
+    reveal.click().await?;
+    driver.wait_count(ERRORS, 0).await?;
 
     Ok(())
 }

@@ -819,6 +819,18 @@ api::define! {
         impl Request for RemoveRetiredTakesRequest;
         type Response<'de> = Empty;
     }
+
+    pub type RevealTake;
+    impl Endpoint for RevealTake {
+        impl Request for RevealTakeRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type RevealRetiredTakes;
+    impl Endpoint for RevealRetiredTakes {
+        impl Request for RevealRetiredTakesRequest;
+        type Response<'de> = Empty;
+    }
 }
 
 macro_rules! id {
