@@ -1162,8 +1162,11 @@ const INTERNAL_AUDIO_RATE: u32 = 48_000;
 /// test. Confirmed empirically: with a deliberately mismatched fixture, the
 /// note never appeared in the DOM and the test still ran out its full
 /// timeout. So this checks what the test itself already knows -- the rate it
-/// chose for [`import_take_at`] -- against the engine's own fixed rate,
-/// which needs no wait and cannot go stale the way reading the page could.
+/// chose for [`import_take_at`] -- against the engine's own fixed rate, which
+/// needs no wait and no broadcast to have arrived. It is a copy of a constant
+/// this crate cannot reach, so it does go stale if `null.rs` ever changes its
+/// rate; it fails loudly and names both numbers when it does, which the page
+/// read never would.
 fn ensure_take_plays(rate: u32) -> Result<()> {
     ensure!(
         rate == INTERNAL_AUDIO_RATE,
