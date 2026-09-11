@@ -4,13 +4,18 @@ const SCROLL: &str = "tracks-lane-scroll";
 const PITCH: &str = "tracks-pitch-view";
 const LANES: &str = ".tracks-lanes";
 
+/// Parse a DOM scroll-geometry property (`scrollTop`, `scrollHeight`,
+/// `clientHeight`) as pixels, rounding to the nearest whole pixel.
+///
+/// A browser is entitled to report these as fractional -- device pixel
+/// ratio, a smooth scroll still settling, subpixel layout -- so parsing
+/// straight into an integer intermittently fails on a value like "151.5".
+fn parse_px(raw: &str) -> Result<i32> {
+    Ok(raw.parse::<f64>()?.round() as i32)
+}
+
 async fn top(driver: &TestDriver) -> Result<i32> {
-    Ok(driver
-        .find_one_by(LANES)
-        .await?
-        .prop("scrollTop")
-        .await?
-        .parse()?)
+    parse_px(&driver.find_one_by(LANES).await?.prop("scrollTop").await?)
 }
 
 #[tracing::instrument(skip_all)]
@@ -34,8 +39,8 @@ pub async fn lane_scroll_survives_reload(
     }
     let lanes = driver.find_one_by(LANES).await?;
     ensure!(
-        lanes.prop("scrollHeight").await?.parse::<i32>()?
-            > lanes.prop("clientHeight").await?.parse::<i32>()? + 150
+        parse_px(&lanes.prop("scrollHeight").await?)?
+            > parse_px(&lanes.prop("clientHeight").await?)? + 150
     );
     driver.scroll_top(&lanes, 150).await?;
     driver
