@@ -95,7 +95,9 @@ impl Tracks {
     /// anchored where it was and stays on the same take, only what it plays
     /// into changes. Remembered for the rest of the session, so the next
     /// take played opens on this bus rather than back on whatever it would
-    /// have been derived to.
+    /// have been derived to. The waveform comes across with it, since it is
+    /// the same take's peaks; starting a fresh one would blank the bar and
+    /// ask again for what is already drawn.
     pub(crate) fn set_player_bus(&mut self, ctx: &Context<Self>, bus_id: BusId) -> bool {
         let Some(player) = &self.player else {
             return false;
@@ -111,6 +113,10 @@ impl Tracks {
         let old_bus = player.bus_id;
 
         let Some(path) = self.take_file(snippet_id) else {
+            return false;
+        };
+
+        let Some(previous) = self.player.take() else {
             return false;
         };
 
@@ -130,6 +136,7 @@ impl Tracks {
             token,
             state: None,
             error: None,
+            waveform: previous.waveform,
         });
 
         self.player_ticker = Some(Ticker::every(ctx, POLL_MS, || Msg::PlayerPoll));

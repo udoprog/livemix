@@ -196,7 +196,8 @@ impl Player {
 
         // A seek touches neither the playing bit nor the restart count, so it
         // is published on its own pair of atomics rather than through the
-        // packed `command` word below.
+        // packed `command` word below, which leaves the word untouched if a
+        // seek ever reaches it.
         if let Seek(frame) = command {
             let frame = frame.min(self.source.frames().unwrap_or(self.frames));
             self.seek_target.store(frame, Ordering::Release);
@@ -213,7 +214,7 @@ impl Player {
                     Play => (restart << 32) | u64::from(revision) | 1,
                     Stop | Unload => (restart << 32) | u64::from(revision),
                     Restart => (restart.wrapping_add(1) << 32) | u64::from(revision) | 1,
-                    Seek(_) => unreachable!("Seek returns above"),
+                    Seek(_) => old,
                 })
             });
     }
