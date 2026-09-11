@@ -10,7 +10,7 @@ use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{EntityTable, Note};
+use crate::components::{EntityTable, Note, RelatedItem, RelatedToolbar};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -49,6 +49,11 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) target: api::RawTarget,
+    /// The window's clear-filter square, when `target` is narrower than the
+    /// whole payload. Built by the window manager, which alone knows what
+    /// "whole" means here.
+    #[prop_or_default]
+    pub(crate) tools: Vec<RelatedItem>,
 }
 
 pub(crate) struct Raw {
@@ -240,6 +245,11 @@ impl Component for Raw {
 
         html! {
             <div class="form">
+                <RelatedToolbar
+                    label={self.l10n.text("window-tools-label")}
+                    items={ctx.props().tools.clone()}
+                />
+
                 {{
                     let hint = hint_of(target);
 

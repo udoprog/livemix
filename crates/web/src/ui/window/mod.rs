@@ -18,9 +18,9 @@ use crate::components::controllers;
 use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, Feeding,
     Flow, InlineToggle, Inspector, Keyboard, Logs, MeterConfig, MidiMappingConfig, MidiMappings,
-    MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins, Raw, Release, Routing, Rta,
-    RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
-    SurfaceSettings, SurfaceView, Tracks, nodes,
+    MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins, Raw, RelatedItem, Release, Routing,
+    Rta, RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface,
+    SurfaceId, SurfaceSettings, SurfaceView, Tracks, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
@@ -789,8 +789,6 @@ pub(crate) enum Msg {
     SetOpenWindows(OpenWindows),
     SetMixView(MixView),
     SetSurfaceView(SurfaceView),
-    SetSurfaceEditing(SurfaceId, bool),
-    SetEditing(MixViewId, bool),
     SetSettingsTab(SettingsTab),
     SelectSection(WindowKind, Option<Section>),
     SetToggled(api::WindowId, Rc<BTreeSet<GlobalId>>),
@@ -1975,14 +1973,6 @@ impl Component for WindowManager {
             Msg::SetSurfaceView(surfaces) => {
                 self.surfaces = surfaces;
                 true
-            }
-            Msg::SetSurfaceEditing(id, editing) => {
-                self.surfaces.set_editing(id, editing);
-                false
-            }
-            Msg::SetEditing(view, editing) => {
-                self.view.set_editing(view, editing);
-                false
             }
             Msg::SetSettingsTab(tab) => {
                 let id = self.find_or_create(WindowKind::Settings);

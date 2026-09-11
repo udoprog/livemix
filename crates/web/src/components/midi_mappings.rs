@@ -6,7 +6,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, EntityTable, FilterBar,
-    LineMeter, Note, Select, Switch, controllers, mcu, midi_mapping_config,
+    LineMeter, Note, RelatedItem, RelatedToolbar, Select, Switch, controllers, mcu,
+    midi_mapping_config,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -142,6 +143,10 @@ pub(crate) struct Props {
     /// than held here, so it survives a layout the way a routing filter does.
     #[prop_or_default]
     pub(crate) only: Option<api::ControllerId>,
+    /// The window's clear-filter square, when `only` is narrowing the
+    /// mappings shown. Built by the window manager.
+    #[prop_or_default]
+    pub(crate) tools: Vec<RelatedItem>,
 }
 
 impl Component for MidiMappings {
@@ -558,6 +563,11 @@ impl Component for MidiMappings {
 
         html! {
             <div class="form">
+                <RelatedToolbar
+                    label={self.l10n.text("window-tools-label")}
+                    items={ctx.props().tools.clone()}
+                />
+
                 if let Some(only) = narrowed {
                     <FilterBar
                         label={self.l10n.text("midi-filtered")}

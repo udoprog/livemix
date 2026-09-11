@@ -9,7 +9,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     ColorSelect, ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter,
-    ProtocolSelect, SampleSource, Toggle,
+    ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Toggle,
 };
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
@@ -320,6 +320,10 @@ pub(crate) struct Props {
     /// than held here, so it survives a layout.
     #[prop_or_default]
     pub(crate) only: Option<ControllerId>,
+    /// The window's clear-filter square, when `only` is narrowing the
+    /// controllers shown. Built by the window manager.
+    #[prop_or_default]
+    pub(crate) tools: Vec<RelatedItem>,
 }
 
 impl Component for Controllers {
@@ -550,6 +554,10 @@ impl Component for Controllers {
 
         html! {
             <div class="form">
+                <RelatedToolbar
+                    label={self.l10n.text("window-tools-label")}
+                    items={ctx.props().tools.clone()}
+                />
                 if let Some(only) = only {
                     <FilterBar
                         label={self.l10n.text("midi-filtered")}

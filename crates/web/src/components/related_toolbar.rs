@@ -12,7 +12,7 @@
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
-use crate::ui::press;
+use crate::ui::{press, said};
 
 /// One square on the toolbar: what it wears, what hovering says, and what a
 /// press does. `test` names it to the browser tests, the way every other press
@@ -24,12 +24,43 @@ pub(crate) struct RelatedItem {
     /// What hovering and focusing say, naming the window a press opens.
     pub(crate) tooltip: AttrValue,
     pub(crate) onpress: Callback<MouseEvent>,
+    /// Whether this square is a toggle standing pressed, rather than a plain
+    /// press onto another window. `None` for the latter, so it wears no
+    /// `aria-pressed` at all instead of a toggle stuck at "off".
+    pub(crate) pressed: Option<bool>,
+    /// Whether this square wears the app's one danger tone, for a press that
+    /// removes or discards something rather than merely opening a window.
+    pub(crate) danger: bool,
+    /// Whether the press is withheld -- a guard elsewhere in the app made
+    /// this square's action unsafe right now, but it still says why.
+    pub(crate) disabled: bool,
+    /// Where a popover the press arms -- a [`Confirm`](super::Confirm) --
+    /// anchors itself. Unused by a plain press.
+    pub(crate) node_ref: NodeRef,
 }
 
-/// **A run of squares, each one a window away.** The row is drawn empty when
-/// nothing is related: a settings window for a thing with no destinations has
-/// nothing to offer, and a bare rule where there is nothing to press says less
-/// than nothing.
+/// A plain press onto another window: not a toggle, not dangerous, never
+/// withheld. Every caller that only ever meant this spreads it in with
+/// `..Default::default()`.
+impl Default for RelatedItem {
+    fn default() -> Self {
+        Self {
+            test: "",
+            icon: "",
+            tooltip: AttrValue::default(),
+            onpress: Callback::noop(),
+            pressed: None,
+            danger: false,
+            disabled: false,
+            node_ref: NodeRef::default(),
+        }
+    }
+}
+
+/// **A run of squares, each one a window away or a toggle of the window's
+/// own.** The row is drawn empty when nothing is related: a settings window
+/// for a thing with no destinations has nothing to offer, and a bare rule
+/// where there is nothing to press says less than nothing.
 #[function_component]
 pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
     if props.items.is_empty() {
@@ -43,11 +74,19 @@ pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
 
                 html! {
                     <button
+                        ref={item.node_ref.clone()}
                         type="button"
-                        class="btn related-button"
+                        class={classes!(
+                            "btn",
+                            "related-button",
+                            item.danger.then_some("btn-danger"),
+                            item.disabled.then_some("disabled"),
+                        )}
+                        disabled={item.disabled}
                         data-test={item.test}
                         title={item.tooltip.clone()}
                         aria-label={item.tooltip.clone()}
+                        aria-pressed={item.pressed.map(said)}
                         onclick={onpress}
                         onkeydown={press()}
                     >

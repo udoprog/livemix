@@ -11,7 +11,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Channel, FilterBar, Inspector, SampleSource, Toggle, chip, midi_devices, nodes,
+    Channel, FilterBar, Inspector, RelatedItem, RelatedToolbar, SampleSource, Toggle, chip,
+    midi_devices, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -50,6 +51,11 @@ pub(crate) enum Msg {
 pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) filter: RulesFilter,
+    /// The window's own related-toolbar squares -- the inspector, and a
+    /// clear-filter when `filter` is narrowing the rules shown. Built by the
+    /// window manager, which alone knows what "narrowed" means here.
+    #[prop_or_default]
+    pub(crate) tools: Vec<RelatedItem>,
 }
 
 pub(crate) struct Rules {
@@ -286,6 +292,10 @@ impl Component for Rules {
 
         html! {
             <column class="rules-page">
+                <RelatedToolbar
+                    label={self.l10n.text("window-tools-label")}
+                    items={ctx.props().tools.clone()}
+                />
                 {self.filter_bar(ctx)}
                 if sections.is_empty() {
                     <p class="config-empty">{self.l10n.text(nothing)}</p>

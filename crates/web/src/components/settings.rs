@@ -1052,6 +1052,7 @@ impl Settings {
             icon: window.icon(),
             tooltip: self.l10n.text("window-raw-open"),
             onpress: Callback::from(move |_: MouseEvent| windows.show(window)),
+            ..Default::default()
         }]
     }
 

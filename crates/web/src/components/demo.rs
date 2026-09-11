@@ -690,6 +690,7 @@ fn RelatedToolbarDemo() -> Html {
                 let pressed = pressed.clone();
                 Callback::from(move |_: MouseEvent| pressed.set(Some("routes-in")))
             },
+            ..Default::default()
         },
         RelatedItem {
             test: "demo-related-sends",
@@ -699,6 +700,7 @@ fn RelatedToolbarDemo() -> Html {
                 let pressed = pressed.clone();
                 Callback::from(move |_: MouseEvent| pressed.set(Some("sends")))
             },
+            ..Default::default()
         },
         RelatedItem {
             test: "demo-related-rules",
@@ -708,6 +710,7 @@ fn RelatedToolbarDemo() -> Html {
                 let pressed = pressed.clone();
                 Callback::from(move |_: MouseEvent| pressed.set(Some("rules")))
             },
+            ..Default::default()
         },
     ];
 

@@ -248,6 +248,7 @@ impl SessionConfig {
             icon: window.icon(),
             tooltip: self.l10n.text("window-raw-open"),
             onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
+            ..Default::default()
         }]
     }
 

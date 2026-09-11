@@ -8,7 +8,10 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::midi_devices::{self};
-use crate::components::{ControllerMenu, FilterBar, Toggle, chip, controllers, mcu, midi_mappings};
+use crate::components::{
+    ControllerMenu, FilterBar, RelatedItem, RelatedToolbar, Toggle, chip, controllers, mcu,
+    midi_mappings,
+};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -234,6 +237,10 @@ pub(crate) struct Props {
     /// held here, so it survives a layout the way a routing filter does.
     #[prop_or_default]
     pub(crate) only: Option<api::MidiSubject>,
+    /// The window's clear-filter square, when `only` is narrowing the events
+    /// shown. Built by the window manager.
+    #[prop_or_default]
+    pub(crate) tools: Vec<RelatedItem>,
 }
 
 pub(crate) struct MidiMonitor {
@@ -549,6 +556,11 @@ impl Component for MidiMonitor {
 
         html! {
             <column class="midi-monitor-page">
+                <RelatedToolbar
+                    label={self.l10n.text("window-tools-label")}
+                    items={ctx.props().tools.clone()}
+                />
+
                 if let Some(only) = self.only {
                     <FilterBar
                         class="filter-bar"

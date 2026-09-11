@@ -1643,6 +1643,7 @@ window-session-target = Session: { $name }
 window-fx-plugin = { $kind }: { $name }
 window-fx-plugin-gone = Effect
 window-clear-filter = Show everything
+window-tools-label = Window tools
 window-dock = Dock
 window-float = Pop out
 window-maximize = Fill the workspace

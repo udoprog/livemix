@@ -6,9 +6,10 @@ use super::{
     Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, Controllers,
     DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector, Keyboard,
     KeyboardEvent, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor,
-    Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, ResizeEdges, Routing, Rta, Rules,
-    SECONDARY_BUTTON, SessionConfig, SessionId, Settings, StripKey, Surface, SurfaceSettings,
-    Tracks, Window, WindowKind, WindowManager, args, classes, controllers, html, nodes,
+    Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, RelatedItem, ResizeEdges, Routing,
+    Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings, StripKey, Surface,
+    SurfaceSettings, Tracks, Window, WindowKind, WindowManager, args, classes, controllers, html,
+    nodes,
 };
 
 impl WindowManager {
@@ -171,10 +172,19 @@ impl WindowManager {
                     {view}
                     ready={ctx.props().ready}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
+                    onsettings={link.callback(move |()| {
+                        Msg::Press(WindowKind::MixSettings(view), Press::Show)
+                    })}
                 />
             },
             WindowKind::Surface(surface) => html! {
-                <Surface id={surface} disabled={!ctx.props().ready} />
+                <Surface
+                    id={surface}
+                    disabled={!ctx.props().ready}
+                    onsettings={link.callback(move |()| {
+                        Msg::Press(WindowKind::SurfaceSettings(surface), Press::Show)
+                    })}
+                />
             },
             WindowKind::MixSettings(view) => html! {
                 <MixSettings {view} />
@@ -193,6 +203,7 @@ impl WindowManager {
                     open={Rc::new(ui.routing_open.clone())}
                     onopen={self.window_routing_open(ctx, id)}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
+                    tools={self.inspecting_tools(ctx, kind)}
                 />
             },
             WindowKind::Tracks => html! {
@@ -238,7 +249,8 @@ impl WindowManager {
             }
             WindowKind::Config => match self.config_aim() {
                 Some(target) => {
-                    html! { <Config {target} /> }
+                    let (remove, confirm) = self.config_remove(ctx, target);
+                    html! { <Config {target} {remove} {confirm} /> }
                 }
                 None => html! {
                     <p class="config-empty">{self.l10n.text("config-empty")}</p>
@@ -249,12 +261,22 @@ impl WindowManager {
             },
             WindowKind::Logs => html! { <Logs /> },
             WindowKind::Keyboard => html! { <Keyboard /> },
-            WindowKind::Midi(only) => html! { <MidiMappings {only} /> },
+            WindowKind::Midi(only) => html! {
+                <MidiMappings {only} tools={self.filter_tools(ctx, kind)} />
+            },
             WindowKind::MidiMapping(id) => html! { <MidiMappingConfig {id} /> },
-            WindowKind::MidiMonitor(only) => html! { <MidiMonitor {only} /> },
-            WindowKind::Controllers(only) => html! { <Controllers {only} /> },
-            WindowKind::Rules(rules) => html! { <Rules filter={rules} /> },
-            WindowKind::Raw(target) => html! { <Raw {target} /> },
+            WindowKind::MidiMonitor(only) => html! {
+                <MidiMonitor {only} tools={self.filter_tools(ctx, kind)} />
+            },
+            WindowKind::Controllers(only) => html! {
+                <Controllers {only} tools={self.filter_tools(ctx, kind)} />
+            },
+            WindowKind::Rules(rules) => html! {
+                <Rules filter={rules} tools={self.inspecting_tools(ctx, kind)} />
+            },
+            WindowKind::Raw(target) => html! {
+                <Raw {target} tools={self.filter_tools(ctx, kind)} />
+            },
             WindowKind::Inspector => {
                 let toggled = Rc::new(ui.toggled.clone());
                 let ontoggle = self.window_toggled(ctx, id);
@@ -415,7 +437,6 @@ impl WindowManager {
                             onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
                             onauxclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
                         >
-                            {self.window_tools(ctx, kind)}
                             {restore}
                             <InlineToggle
                                 class="window-btn"
@@ -654,76 +675,96 @@ impl WindowManager {
             .is_some_and(|track| track.snippets.values().any(|snippet| snippet.recording))
     }
 
-    /// The button that opens the inspector, offered by both windows that draw
+    /// The square that opens the inspector, offered by both windows that draw
     /// graph objects without being able to say what those objects publish.
-    fn inspector_button(&self, ctx: &Context<Self>) -> Html {
-        html! {
-            <span
-                class="window-btn"
-                title={self.l10n.text("window-inspector-open")}
-                data-test="show-inspector"
-                onclick={ctx.link().callback(|_: MouseEvent| {
-                    Msg::Press(WindowKind::Inspector, Press::Show)
-                })}
-            >
-                <icon name={WindowKind::Inspector.icon()} />
-            </span>
+    fn inspector_item(&self, ctx: &Context<Self>) -> RelatedItem {
+        RelatedItem {
+            test: "show-inspector",
+            icon: WindowKind::Inspector.icon(),
+            tooltip: self.l10n.text("window-inspector-open"),
+            onpress: ctx
+                .link()
+                .callback(|_: MouseEvent| Msg::Press(WindowKind::Inspector, Press::Show)),
+            ..Default::default()
         }
     }
 
-    /// The button that widens a filtered window back to all of what it shows.
-    fn clear_filter(&self, ctx: &Context<Self>, id: WindowKind, whole: WindowKind) -> Html {
-        html! {
-            <span
-                class="window-btn"
-                title={self.l10n.text("window-clear-filter")}
-                data-test="clear-filter"
-                onclick={ctx.link().callback(move |_: MouseEvent| Msg::Retarget(id, whole))}
-            >
-                <icon name="backspace" />
-            </span>
+    /// The square that widens a filtered window back to all of what it shows.
+    fn clear_filter_item(
+        &self,
+        ctx: &Context<Self>,
+        id: WindowKind,
+        whole: WindowKind,
+    ) -> RelatedItem {
+        RelatedItem {
+            test: "clear-filter",
+            icon: "backspace",
+            tooltip: self.l10n.text("window-clear-filter"),
+            onpress: ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::Retarget(id, whole)),
+            ..Default::default()
         }
     }
 
-    fn window_tools(&self, ctx: &Context<Self>, id: WindowKind) -> Html {
+    /// The related-toolbar squares for [`Routing`] and [`Rules`], the two
+    /// windows that also offer the inspector: a fixed inspector square, plus
+    /// a clear-filter square when `id` is showing a part rather than the
+    /// whole.
+    fn inspecting_tools(&self, ctx: &Context<Self>, id: WindowKind) -> Vec<RelatedItem> {
+        let clear = id
+            .unfiltered()
+            .map(|whole| self.clear_filter_item(ctx, id, whole));
+
+        std::iter::once(self.inspector_item(ctx))
+            .chain(clear)
+            .collect()
+    }
+
+    /// The related-toolbar squares for a window that only ever offers a
+    /// clear-filter, and only when it is actually showing a part.
+    fn filter_tools(&self, ctx: &Context<Self>, id: WindowKind) -> Vec<RelatedItem> {
+        id.unfiltered()
+            .map(|whole| self.clear_filter_item(ctx, id, whole))
+            .into_iter()
+            .collect()
+    }
+
+    /// The remove square [`Config`] stands on its own related toolbar when
+    /// `target` is something removable at all, and the confirm it arms once
+    /// pressed. Kept together since both need the same noun, cost and
+    /// recording guard.
+    fn config_remove(
+        &self,
+        ctx: &Context<Self>,
+        target: ConfigTarget,
+    ) -> (Option<RelatedItem>, Option<Html>) {
+        let Some(noun) = self.config_noun(target) else {
+            return (None, None);
+        };
+
         let link = ctx.link();
+        let recording = self.track_recording(target);
 
-        if let WindowKind::Routing(_) = id {
-            let clear = id
-                .unfiltered()
-                .map(|whole| self.clear_filter(ctx, id, whole));
+        let item = RelatedItem {
+            test: "config-remove",
+            icon: "trash",
+            tooltip: if recording {
+                self.l10n.text("tracks-remove-track-recording")
+            } else {
+                AttrValue::from(
+                    self.l10n
+                        .msg("config-remove-hint", &args([("noun", noun.as_str())])),
+                )
+            },
+            onpress: link.callback(|_: MouseEvent| Msg::ArmRemove(true)),
+            pressed: Some(self.confirm_remove),
+            danger: true,
+            disabled: recording,
+            node_ref: self.remove_anchor.clone(),
+        };
 
-            return html! {
-                <>
-                    {self.inspector_button(ctx)}
-                    {clear}
-                </>
-            };
-        }
-
-        if let WindowKind::Rules(_) = id {
-            let clear = id
-                .unfiltered()
-                .map(|whole| self.clear_filter(ctx, id, whole));
-
-            return html! {
-                <>
-                    {self.inspector_button(ctx)}
-                    {clear}
-                </>
-            };
-        }
-
-        if let Some(whole) = id.unfiltered() {
-            return self.clear_filter(ctx, id, whole);
-        }
-
-        if id == WindowKind::Config
-            && let Some(target) = self.config_aim()
-            && let Some(noun) = self.config_noun(target)
-        {
-            let recording = self.track_recording(target);
-
+        let confirm = (self.confirm_remove && !recording).then(|| {
             let cost = match target {
                 ConfigTarget::Track(id) => {
                     let takes = self
@@ -743,110 +784,20 @@ impl WindowManager {
                     .msg("config-remove-cascade", &args([("noun", noun.as_str())])),
             };
 
-            let confirm = (self.confirm_remove && !recording).then(|| {
-                html! {
-                    <Confirm
-                        prompt={self.l10n.text("config-remove-prompt")}
-                        {cost}
-                        action={self.l10n.text("config-remove")}
-                        anchor={self.remove_anchor.clone()}
-                        onconfirm={link.callback(|()| Msg::RemoveTarget)}
-                        oncancel={link.callback(|()| Msg::ArmRemove(false))}
-                        test="config-remove-confirm"
-                    />
-                }
-            });
+            html! {
+                <Confirm
+                    prompt={self.l10n.text("config-remove-prompt")}
+                    {cost}
+                    action={self.l10n.text("config-remove")}
+                    anchor={self.remove_anchor.clone()}
+                    onconfirm={link.callback(|()| Msg::RemoveTarget)}
+                    oncancel={link.callback(|()| Msg::ArmRemove(false))}
+                    test="config-remove-confirm"
+                />
+            }
+        });
 
-            return html! {
-                <>
-                    <InlineToggle
-                        node_ref={self.remove_anchor.clone()}
-                        class={classes!("window-btn", self.confirm_remove.then_some("active"))}
-                        pressed={self.confirm_remove}
-                        aria_disabled={recording}
-                        title={if recording {
-                            self.l10n.text("tracks-remove-track-recording")
-                        } else {
-                            AttrValue::from(self.l10n.msg(
-                                "config-remove-hint",
-                                &args([("noun", noun.as_str())]),
-                            ))
-                        }}
-                        test="config-remove"
-                        onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
-                    >
-                        <icon name="trash" />
-                    </InlineToggle>
-                    {confirm}
-                </>
-            };
-        }
-
-        if let WindowKind::Surface(surface) = id {
-            let editing = self.surfaces.editing(surface);
-
-            return html! {
-                <>
-                    <InlineToggle
-                        class={classes!("window-btn", editing.then_some("active"))}
-                        pressed={editing}
-                        title={self.l10n.text(if editing {
-                            "surface-editing-hint"
-                        } else {
-                            "surface-edit-hint"
-                        })}
-                        test="surface-edit"
-                        onclick={
-                            link.callback(move |_: MouseEvent| {
-                                Msg::SetSurfaceEditing(surface, !editing)
-                            })
-                        }
-                    >
-                        <icon name="pencil-square" />
-                    </InlineToggle>
-                    <span
-                        class="window-btn"
-                        title={self.l10n.text("surface-settings-hint")}
-                        data-test="surface-settings"
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::Press(WindowKind::SurfaceSettings(surface), Press::Show)
-                        })}
-                    >
-                        <icon name="cog-6-tooth" />
-                    </span>
-                </>
-            };
-        }
-
-        let WindowKind::Mix(view) = id else {
-            return html!();
-        };
-
-        let editing = self.view.editing(view);
-
-        html! {
-            <>
-                <InlineToggle
-                    class={classes!("window-btn", editing.then_some("active"))}
-                    pressed={editing}
-                    title={self.l10n.text(if editing { "mix-editing-hint" } else { "mix-edit-hint" })}
-                    test="mix-edit"
-                    onclick={link.callback(move |_: MouseEvent| Msg::SetEditing(view, !editing))}
-                >
-                    <icon name="pencil-square" />
-                </InlineToggle>
-                <span
-                    class="window-btn"
-                    title={self.l10n.text("mix-settings-hint")}
-                    data-test="mix-settings"
-                    onclick={link.callback(move |_: MouseEvent| {
-                        Msg::Press(WindowKind::MixSettings(view), Press::Show)
-                    })}
-                >
-                    <icon name="cog-6-tooth" />
-                </span>
-            </>
-        }
+        (Some(item), confirm)
     }
 
     /// The row of tabs one box wears, when more than one window is taking turns

@@ -104,6 +104,14 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) target: ConfigTarget,
+    /// The remove square and the confirm it arms, when `target` is something
+    /// removable at all. Built by the window manager, which alone knows
+    /// whether removing it should also close the window -- this only draws
+    /// what it is handed, on its own related toolbar alongside the rest.
+    #[prop_or_default]
+    pub(crate) remove: Option<RelatedItem>,
+    #[prop_or_default]
+    pub(crate) confirm: Option<Html>,
 }
 
 pub(crate) struct Config {
@@ -1566,7 +1574,8 @@ impl Component for Config {
             )
         });
 
-        let related = self.related(ctx);
+        let mut related = self.related(ctx);
+        related.extend(ctx.props().remove.clone());
 
         html! {
             <div ref={self.root.clone()} class={form::class(self.narrow)}>
@@ -1579,6 +1588,7 @@ impl Component for Config {
                     onchange={ctx.link().callback(|_: Event| Msg::Imported)}
                 />
                 <RelatedToolbar label={self.l10n.text("config-related-label")} items={related} />
+                {ctx.props().confirm.clone()}
                 {identity_fields}
                 {controller_fields}
                 {track_fields}
@@ -1797,6 +1807,7 @@ impl Config {
                 onpress: Callback::from(move |_: MouseEvent| {
                     open_windows.show(WindowKind::Routing(filter));
                 }),
+                ..Default::default()
             }
         };
 
@@ -1812,6 +1823,7 @@ impl Config {
                     .msg("config-related-raw-hint", &args([("noun", noun)]))
                     .into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
+                ..Default::default()
             }
         };
 
@@ -1840,6 +1852,7 @@ impl Config {
                         open_windows.show(WindowKind::MidiMonitor(None));
                     }
                 }),
+                ..Default::default()
             }
         };
 
@@ -1848,6 +1861,7 @@ impl Config {
             icon: "adjustments-vertical",
             tooltip: self.l10n.text(hint).into(),
             onpress: show_feeding(key, flow),
+            ..Default::default()
         };
 
         let edit = |target: ConfigTarget, test, icon| {
@@ -1861,6 +1875,7 @@ impl Config {
                     .msg("config-related-edit-hint", &args([("noun", noun)]))
                     .into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.edit(target)),
+                ..Default::default()
             }
         };
 
@@ -1876,6 +1891,7 @@ impl Config {
                     .msg("config-related-rules-hint", &args([("noun", noun)]))
                     .into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
+                ..Default::default()
             }
         };
 
@@ -1887,6 +1903,7 @@ impl Config {
                 icon: WindowKind::Inspector.icon(),
                 tooltip: self.l10n.text("window-inspector-open").into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.inspect(id)),
+                ..Default::default()
             }
         };
 
@@ -1899,6 +1916,7 @@ impl Config {
                 icon: window.icon(),
                 tooltip: self.l10n.text("strip-watch-midi").into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
+                ..Default::default()
             }
         };
 
@@ -2050,6 +2068,7 @@ impl Config {
                 onpress: ctx
                     .link()
                     .callback(move |_: MouseEvent| Msg::ShowFeeding(Feeding::Dca(dca_id))),
+                ..Default::default()
             }],
             ConfigTarget::Controller(id) => {
                 let mut items = Vec::new();
@@ -2095,6 +2114,7 @@ impl Config {
                         icon: window.icon(),
                         tooltip: self.l10n.text("config-related-mappings-hint"),
                         onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
+                        ..Default::default()
                     }
                 };
 

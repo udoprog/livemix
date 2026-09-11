@@ -9,7 +9,8 @@ use web_sys::HtmlElement;
 use yew::prelude::*;
 
 use crate::components::{
-    Cell, Control, MAX_SPAN, NumberSelect, SurfaceConfig, SurfaceId, SurfaceView,
+    Cell, Control, MAX_SPAN, NumberSelect, RelatedItem, RelatedToolbar, SurfaceConfig, SurfaceId,
+    SurfaceView,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
@@ -69,6 +70,10 @@ pub(crate) struct Props {
     pub(crate) id: SurfaceId,
     #[prop_or_default]
     pub(crate) disabled: bool,
+    /// Opens this surface's settings window. Owned by the window manager,
+    /// which alone knows where that window lives.
+    #[prop_or_default]
+    pub(crate) onsettings: Callback<()>,
 }
 
 pub(crate) struct Surface {
@@ -244,6 +249,34 @@ impl Component for Surface {
         let config = self.view.config(id);
         let editing = self.view.editing(id);
 
+        let tools = vec![
+            RelatedItem {
+                test: "surface-edit",
+                icon: "pencil-square",
+                tooltip: self.l10n.text(if editing {
+                    "surface-editing-hint"
+                } else {
+                    "surface-edit-hint"
+                }),
+                onpress: {
+                    let view = self.view.clone();
+                    Callback::from(move |_: MouseEvent| view.set_editing(id, !editing))
+                },
+                pressed: Some(editing),
+                ..Default::default()
+            },
+            RelatedItem {
+                test: "surface-settings",
+                icon: "cog-6-tooth",
+                tooltip: self.l10n.text("surface-settings-hint"),
+                onpress: {
+                    let onsettings = props.onsettings.clone();
+                    Callback::from(move |_: MouseEvent| onsettings.emit(()))
+                },
+                ..Default::default()
+            },
+        ];
+
         let why = if editing {
             Some(AttrValue::from(self.l10n.text("surface-arranging")))
         } else if props.disabled {
@@ -389,6 +422,7 @@ impl Component for Surface {
                 data-test="surface"
                 data-surface={id.to_string()}
             >
+                <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
                 {bar}
 
                 <div ref={&self.grid} class="surface-grid" style={tracks}>

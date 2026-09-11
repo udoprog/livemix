@@ -15,7 +15,8 @@ use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
     ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, PluginOutsWatch,
-    SampleSource, Toggle, channel_side, controllers, nodes, plugin_icon,
+    RelatedItem, RelatedToolbar, SampleSource, Toggle, channel_side, controllers, nodes,
+    plugin_icon,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -1202,6 +1203,12 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) onopen: Callback<Rc<BTreeSet<Opened>>>,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
+    /// The window's own related-toolbar squares -- the inspector, and a
+    /// clear-filter when this is showing a part of the matrix rather than the
+    /// whole. Built by the window manager, which alone knows what "whole"
+    /// means for this window.
+    #[prop_or_default]
+    pub(crate) tools: Vec<RelatedItem>,
 }
 
 impl Props {
@@ -1312,6 +1319,7 @@ impl Component for Routing {
             open,
             onopen: _,
             onwebsocketerror: _,
+            tools: _,
         } = ctx.props();
 
         let opened = *open != old.open;
@@ -1621,6 +1629,10 @@ impl Component for Routing {
 
         html! {
             <column>
+                <RelatedToolbar
+                    label={self.l10n.text("window-tools-label")}
+                    items={props.tools.clone()}
+                />
                 {self.filter_bar(ctx)}
 
                 <section

@@ -468,12 +468,14 @@ impl Plugins {
                     let windows = windows.clone();
                     Callback::from(move |_: MouseEvent| windows.show(routing))
                 },
+                ..Default::default()
             },
             RelatedItem {
                 test: "plugin-related-raw",
                 icon: raw.icon(),
                 tooltip: self.l10n.text("window-raw-open"),
                 onpress: Callback::from(move |_: MouseEvent| windows.show(raw)),
+                ..Default::default()
             },
         ]
     }

@@ -7,8 +7,8 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey,
-    StripTarget, Toggle, chip, col_with, controllers,
+    Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView, MixViewId, RelatedItem,
+    RelatedToolbar, Strip, StripKey, StripTarget, Toggle, chip, col_with, controllers,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -61,6 +61,10 @@ pub(crate) struct Props {
     pub(crate) view: MixViewId,
     pub(crate) ready: bool,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
+    /// Opens this mixer's settings window. Owned by the window manager, which
+    /// alone knows where that window lives.
+    #[prop_or_default]
+    pub(crate) onsettings: Callback<()>,
 }
 
 pub(crate) struct Mix {
@@ -121,6 +125,7 @@ impl Component for Mix {
             view,
             ready,
             onwebsocketerror: _,
+            onsettings: _,
         } = ctx.props();
 
         *view != old.view || *ready != old.ready
@@ -217,6 +222,36 @@ impl Component for Mix {
         let editing = self.view.editing(ctx.props().view);
 
         let feeding = self.view.feeding(ctx.props().view);
+
+        let view_id = ctx.props().view;
+
+        let tools = vec![
+            RelatedItem {
+                test: "mix-edit",
+                icon: "pencil-square",
+                tooltip: self.l10n.text(if editing {
+                    "mix-editing-hint"
+                } else {
+                    "mix-edit-hint"
+                }),
+                onpress: {
+                    let view = self.view.clone();
+                    Callback::from(move |_: MouseEvent| view.set_editing(view_id, !editing))
+                },
+                pressed: Some(editing),
+                ..Default::default()
+            },
+            RelatedItem {
+                test: "mix-settings",
+                icon: "cog-6-tooth",
+                tooltip: self.l10n.text("mix-settings-hint"),
+                onpress: {
+                    let onsettings = ctx.props().onsettings.clone();
+                    Callback::from(move |_: MouseEvent| onsettings.emit(()))
+                },
+                ..Default::default()
+            },
+        ];
 
         let direction_strips = |direction: Direction| {
             let shown = match direction {
@@ -357,6 +392,7 @@ impl Component for Mix {
         if feeding.is_some() {
             return html! {
                 <column class="workspace">
+                    <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
                     {self.edit_bar(ctx, &config)}
                     <row class="groups">{inner}</row>
                 </column>
@@ -417,6 +453,7 @@ impl Component for Mix {
 
         html! {
             <column class="workspace">
+                <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
                 {self.edit_bar(ctx, &config)}
 
                 <row class="groups">
