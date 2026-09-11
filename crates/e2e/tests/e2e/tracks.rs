@@ -3042,6 +3042,14 @@ async fn import_midi_onto_lane(driver: &mut e2e::TestDriver, session: &e2e::Sess
     driver.wait_count(TAKE, 1).await?;
     driver.wait_count(ROLL, 1).await?;
     driver.wait_count(NOTE, SEEDED_NOTES).await?;
+
+    driver
+        .find_one_by("[data-window='config'] [data-test='window-close']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(CONFIG_WINDOW, 0).await?;
+
     Ok(())
 }
 
