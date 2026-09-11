@@ -571,10 +571,13 @@ pub async fn a_takes_menu_player_draws_a_waveform_you_can_scrub(
         })
         .await?;
 
-    driver
-        .find_one_by(TAKE_PLAYER_WAVEFORM)
-        .await?
-        .click_by(-190, 0)
+    // A fixed offset assumed the popover's own width; the bar is a real
+    // window's body now and only ~320px wide docked, so the press near its
+    // start is measured off the bar's own rect rather than guessed.
+    let waveform = driver.find_one_by(TAKE_PLAYER_WAVEFORM).await?;
+    let width = waveform.rect().await?.width;
+    waveform
+        .click_by(-((width / 2.0 - 8.0).max(0.0)) as i64, 0)
         .await?;
 
     driver
@@ -665,6 +668,44 @@ pub async fn a_take_players_bus_is_switched_and_remembered_for_the_session(
     );
 
     close_player(driver).await?;
+
+    Ok(())
+}
+
+/// **A menu opened inside another comes down with it.** This used to be the
+/// take player's own bus picker: a `Select` renders a modal `ContextMenu` of
+/// its own, and the take player's popover was itself a non-modal `ContextMenu`
+/// -- so the moment the bus picker opened there were two menus up but only one
+/// catcher, and `close_menu` had to bring both down with it. The take player
+/// is a real window now, not a menu, so it no longer stands in for this --
+/// and it was also the only menu in the app that opened non-modal, so the
+/// asymmetric count went with it. The grid menu opened from the transport
+/// clock nests a `Select` the same way, except both it and the `Select`'s own
+/// menu are modal, so two menus opening stacks two catchers rather than one;
+/// `close_menu` still has to bring both catchers and both menus down
+/// together, which is the invariant this actually exercises.
+#[tracing::instrument(skip_all)]
+pub async fn a_menu_opened_inside_a_menu_is_closed_with_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const CLOCK: &str = "toolbar .transport [data-test='transport-clock']";
+    const GRID_SPACING: &str = "[data-test='grid-spacing']";
+    const MENU: &str = "menu:not(.page-menu)";
+    const CATCHER: &str = ".context-catcher";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(CLOCK).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+
+    driver.find_one_by(GRID_SPACING).await?.click().await?;
+    driver.wait_count(MENU, 2).await?;
+    driver.wait_count(CATCHER, 2).await?;
+
+    driver.close_menu().await?;
+    driver.wait_count(MENU, 0).await?;
+    driver.wait_count(CATCHER, 0).await?;
 
     Ok(())
 }

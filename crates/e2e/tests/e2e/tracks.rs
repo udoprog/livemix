@@ -9,6 +9,7 @@ pub use peaks_verification::a_quiet_bucket_append_preserves_the_earlier_transien
 use take_player::close_player;
 pub use take_player::{
     a_live_take_player_follows_recording_and_stops_at_its_final_frame,
+    a_menu_opened_inside_a_menu_is_closed_with_it,
     a_take_player_feeds_a_bus_without_starting_transport,
     a_take_players_bus_is_switched_and_remembered_for_the_session,
     a_takes_menu_offers_no_play_with_no_bus_to_attach_to,
