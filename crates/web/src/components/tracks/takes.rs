@@ -391,9 +391,9 @@ impl Tracks {
         let recordings = recordings.borrow();
         let recording = recordings.get(&snippet.recording_id());
 
-        let player_bus = recording
+        let can_play = recording
             .filter(|r| !r.signal.is_midi())
-            .and_then(|_| self.effective_player_bus(track));
+            .is_some_and(|_| player_bus(&self.global, track).is_some());
 
         let takes = self
             .global
@@ -423,7 +423,7 @@ impl Tracks {
             .unavailable(snippet.recording),
         ];
 
-        if let Some(bus_id) = player_bus {
+        if can_play {
             heard.push(menu_block(
                 "play",
                 "take-play",
@@ -431,7 +431,7 @@ impl Tracks {
                 self.l10n.text("tracks-take-play-label").to_string(),
                 icon("play"),
                 None,
-                link.callback(move |_: MouseEvent| Msg::OpenTakePlayer(snippet_id, bus_id)),
+                link.callback(move |_: MouseEvent| Msg::PlayTake(snippet_id)),
             ));
         }
 

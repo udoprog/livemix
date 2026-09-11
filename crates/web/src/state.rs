@@ -374,6 +374,23 @@ impl Track {
     }
 }
 
+/// Where a take's player attaches: the bus its track feeds, the same way a
+/// track attaches to one. A track tapped straight to a port has none, so the
+/// first bus on the desk stands in -- any bus can host the transient player,
+/// and this is the one already carrying everything else. `None` only when the
+/// desk carries no bus at all.
+///
+/// Shared between `Tracks` (deciding whether a take's menu offers Play at
+/// all) and the take player window (which bus a freshly opened player
+/// actually loads onto).
+pub(crate) fn player_bus(global: &Global, track: &Track) -> Option<BusId> {
+    if let Some((TrackTarget::Bus { id }, _)) = track.feeds() {
+        return Some(id);
+    }
+
+    global.buses().borrow().values().next().map(|bus| bus.id)
+}
+
 /// **One stretch of one recording inside a take.**
 pub(crate) use api::SnippetPart as Part;
 

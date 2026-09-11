@@ -5,7 +5,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::{BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SampleTarget, SessionId};
+use api::{
+    BusId, ChainHost, Direction, GlobalId, PluginId, PortId, SampleTarget, SessionId, SnippetId,
+};
 use musli_web::web03::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -16,19 +18,23 @@ use yew::prelude::*;
 use crate::components::FIRST_VIEW;
 use crate::components::controllers;
 use crate::components::{
-    AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, Feeding,
-    Flow, InlineToggle, Inspector, Keyboard, Logs, MeterConfig, MidiMappingConfig, MidiMappings,
-    MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins, Raw, RelatedItem, Release, Routing,
-    Rta, RtaView, Rules, Section, SessionConfig, Settings, SettingsTab, StripKey, Surface,
-    SurfaceId, SurfaceSettings, SurfaceView, Tracks, nodes,
+    AnalyzerConfig, Ask, Attack, Choice, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView,
+    Feeding, Flow, InlineToggle, Inspector, Keyboard, Logs, MAX_ASKING_PASSES, MeterConfig,
+    MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins,
+    Raw, RelatedItem, RelatedToolbar, Release, Routing, Rta, RtaView, Rules, Section, Select,
+    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
+    SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of, nodes, resolved,
+    strip_swatch, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
 use crate::l10n::{L10n, args};
-use crate::state::{Change, Global, Listener};
+use crate::state::{
+    Change, Global, GlobalSamples, Listener, Peaks, PeaksTail, Recording, player_bus,
+};
 use crate::theme::ThemeConfig;
 use crate::toolbar::ToolbarConfig;
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::{ContextMenu, MenuItem, TakeFolder, TakeLocation, Ticker};
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
 /// content in [`WindowManager::view`]) to host another panel.
@@ -55,6 +61,7 @@ pub(crate) enum WindowKind {
     Controllers(Option<api::ControllerId>),
     Keyboard,
     Session,
+    Player,
 }
 
 mod routing;
@@ -86,6 +93,11 @@ use geometry::{
 
 mod layout;
 
+mod player;
+use player::PlayerOpen;
+
+mod player_waveform;
+
 mod render;
 
 /// What a press is asking of a window.
@@ -98,6 +110,7 @@ pub(crate) enum Press {
     ShowSession(SessionId),
     Inspect(Inspecting),
     ShowDevice(Rc<str>),
+    ShowPlayer(SnippetId),
     Retarget(WindowKind),
 }
 
@@ -117,6 +130,7 @@ pub(crate) struct OpenWindows {
     session: Option<SessionId>,
     inspect: Option<(Inspecting, u64)>,
     device: Option<Rc<str>>,
+    player: Option<SnippetId>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
     shown: Option<WindowKind>,
     press: Callback<(WindowKind, Press)>,
@@ -132,6 +146,7 @@ impl OpenWindows {
         session: Option<SessionId>,
         inspect: Option<(Inspecting, u64)>,
         device: Option<Rc<str>>,
+        player: Option<SnippetId>,
         retarget: Option<Rc<(WindowKind, WindowKind)>>,
         shown: Option<WindowKind>,
         press: Callback<(WindowKind, Press)>,
@@ -144,6 +159,7 @@ impl OpenWindows {
             session,
             inspect,
             device,
+            player,
             retarget,
             shown,
             press,
@@ -157,6 +173,7 @@ impl OpenWindows {
         Self::new(
             Rc::new(BTreeSet::new()),
             0,
+            None,
             None,
             None,
             None,
@@ -272,6 +289,22 @@ impl OpenWindows {
         self.session
     }
 
+    /// Play one take, opening the player window if it is not up. Which bus it
+    /// plays into is the player's own business -- see
+    /// [`WindowManager::effective_player_bus`] -- not something a caller
+    /// chooses.
+    #[inline]
+    pub(crate) fn play(&self, snippet_id: SnippetId) {
+        self.press
+            .emit((WindowKind::Player, Press::ShowPlayer(snippet_id)));
+    }
+
+    /// The take the player window was last asked to play.
+    #[inline]
+    fn player_of(&self) -> Option<SnippetId> {
+        self.player
+    }
+
     /// Show one graph object in the inspector, opening it if it is not up.
     #[inline]
     pub(crate) fn inspect(&self, id: GlobalId) {
@@ -356,6 +389,7 @@ impl WindowKind {
             WindowKind::Rta => (672.0, 608.0),
             WindowKind::Tracks => (1024.0, 480.0),
             WindowKind::Plugin(..) => (560.0, 608.0),
+            WindowKind::Player => (480.0, 480.0),
         };
 
         WinUi {
@@ -391,6 +425,7 @@ impl WindowKind {
             WindowKind::Inspector => AttrValue::Static("inspector"),
             WindowKind::Logs => AttrValue::Static("logs"),
             WindowKind::Keyboard => AttrValue::Static("keyboard"),
+            WindowKind::Player => AttrValue::Static("player"),
             WindowKind::Midi(..) => AttrValue::Static("midi"),
             WindowKind::MidiMapping(id) => AttrValue::from(format!("midi-mapping:{id}")),
             WindowKind::MidiMonitor(..) => AttrValue::Static("midi-monitor"),
@@ -474,6 +509,7 @@ impl WindowKind {
             WindowKind::Inspector => "list-bullet",
             WindowKind::Logs => "document-text",
             WindowKind::Keyboard => "musical-note",
+            WindowKind::Player => "play",
             WindowKind::Midi(..) => "musical-note",
             WindowKind::MidiMapping(_) => "adjustments-horizontal",
             WindowKind::MidiMonitor(..) => "signal",
@@ -506,6 +542,7 @@ impl WindowKind {
             WindowKind::Inspector => l10n.text("window-inspector"),
             WindowKind::Logs => l10n.text("window-logs"),
             WindowKind::Keyboard => l10n.text("window-keyboard"),
+            WindowKind::Player => l10n.text("tracks-take-player"),
             WindowKind::Midi(..) => l10n.text("window-midi"),
             WindowKind::MidiMapping(_) => l10n.text("window-midi-mapping"),
             WindowKind::MidiMonitor(..) => l10n.text("window-midi-monitor"),
@@ -648,6 +685,10 @@ struct WinUi {
     settings_device: Option<Rc<str>>,
     config_target: Option<ConfigTarget>,
     session_target: Option<SessionId>,
+    /// The take the player is showing. Never persisted -- like
+    /// `settings_device`, a reload starts with the player closed rather than
+    /// resurrecting a window with no loaded audio behind it.
+    player_target: Option<SnippetId>,
     routing_kinds: RoutingKinds,
     routing_open: BTreeSet<Opened>,
     dsp_view: DspView,
@@ -680,6 +721,7 @@ impl Default for WinUi {
             settings_device: None,
             config_target: None,
             session_target: None,
+            player_target: None,
             routing_kinds: RoutingKinds::default(),
             routing_open: BTreeSet::new(),
             dsp_view: DspView::default(),
@@ -829,6 +871,11 @@ pub(crate) enum Msg {
     CloseOthers(api::WindowId),
     Close(WindowKind),
     WebSocketError(ws::Error),
+    SetPlayerBus(BusId),
+    PlayerControl(api::TakePlayerCommand),
+    PlayerPoll,
+    PlayerState(u64, api::TakePlayerResponse),
+    PlayerPeaks(u64, Option<PeaksTail>),
 }
 
 impl From<ws::Error> for Msg {
@@ -912,6 +959,21 @@ pub(crate) struct WindowManager {
     resize: Option<Resize>,
     dock_resize: Option<DockResize>,
     stack_resize: Option<StackResize>,
+    samples: GlobalSamples,
+    _samples_handle: Option<ContextHandle<GlobalSamples>>,
+    player: Option<PlayerOpen>,
+    player_ticker: Option<Ticker>,
+    /// Counts every player opened, so a late answer from one that already
+    /// closed or was replaced can be told from the one in front of it.
+    player_token: u64,
+    /// **The bus the take player was last pointed at by hand, for the rest of
+    /// this session.** Not the track's own config -- a track already has
+    /// `playback_insertion` and `feed`, and this is neither: it is a property
+    /// of the player window itself, for as long as the app stays open. It
+    /// outlives any one player closing, and is left in place (never cleared)
+    /// once its bus is gone -- a lookup against it just falls through to
+    /// whatever the player would have opened on anyway.
+    player_bus_choice: Option<BusId>,
 }
 
 impl WindowManager {
@@ -1266,6 +1328,17 @@ impl WindowManager {
             WindowKind::Rta => {
                 self.rta_open = false;
                 self.close_rta();
+            }
+            WindowKind::Player => {
+                self.close_player();
+
+                if let Some(window) = self.find(id)
+                    && let Some(ui) = self.ui_mut(window)
+                {
+                    ui.player_target = None;
+                }
+
+                self.open_windows.close(id);
             }
             WindowKind::Mix(view) if self.view.feeding(view).is_some() => {
                 self.open_windows.close(id);
@@ -1693,6 +1766,9 @@ impl Component for WindowManager {
         let (surfaces, _surfaces_handle) =
             link_ctx::<Self, SurfaceView>(ctx.link(), ctx.link().callback(Msg::SetSurfaceView));
 
+        let (samples, _samples_handle) =
+            link_ctx::<Self, GlobalSamples>(ctx.link(), Callback::noop());
+
         let default = DecodedLayout::shipped(global.server().borrow().satellite);
 
         let mut manager = Self {
@@ -1715,6 +1791,8 @@ impl Component for WindowManager {
             _view_handle,
             surfaces,
             _surfaces_handle,
+            samples,
+            _samples_handle,
             confirm_remove: false,
             remove_anchor: NodeRef::default(),
             viewport_listener: None,
@@ -1748,6 +1826,10 @@ impl Component for WindowManager {
             resize: None,
             dock_resize: None,
             stack_resize: None,
+            player: None,
+            player_ticker: None,
+            player_token: 0,
+            player_bus_choice: None,
         };
         manager.load_layout();
 
@@ -1806,7 +1888,7 @@ impl Component for WindowManager {
         true
     }
 
-    fn update(&mut self, _ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
@@ -1841,6 +1923,18 @@ impl Component for WindowManager {
                 }
 
                 self.rta_was_active = active;
+
+                // The bus an open player was attached to just went away --
+                // there is nothing left for it to play into, so the window
+                // closes the same way opening it would have simply left Play
+                // off the take's menu had the bus already been gone.
+                let player_bus_gone = self.player.as_ref().is_some_and(|player| {
+                    self.global.buses().borrow().get(&player.bus_id()).is_none()
+                });
+
+                if player_bus_gone {
+                    self.close_window(WindowKind::Player);
+                }
 
                 self.load_layout();
 
@@ -1928,6 +2022,20 @@ impl Component for WindowManager {
                         }
 
                         ui.settings_tab = SettingsTab::Audio;
+                    }
+                }
+
+                if let Some(snippet_id) = self.open_windows.player_of() {
+                    let id = self.find_or_create(WindowKind::Player);
+
+                    if let Some(ui) = self.ui_mut(id)
+                        && ui.player_target != Some(snippet_id)
+                    {
+                        ui.player_target = Some(snippet_id);
+
+                        if let Some(bus_id) = self.effective_player_bus(snippet_id) {
+                            self.open_player(ctx, snippet_id, bus_id);
+                        }
                     }
                 }
 
@@ -2628,6 +2736,11 @@ impl Component for WindowManager {
                 self.errors.emit(Error::from(error));
                 false
             }
+            Msg::SetPlayerBus(bus_id) => self.set_player_bus(ctx, bus_id),
+            Msg::PlayerControl(command) => self.control_player(ctx, command),
+            Msg::PlayerPoll => self.poll_player(ctx),
+            Msg::PlayerState(token, response) => self.apply_player_state(ctx, token, response),
+            Msg::PlayerPeaks(token, tail) => self.apply_player_peaks(ctx, token, tail),
         }
     }
 

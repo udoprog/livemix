@@ -1,4 +1,4 @@
-//! The take player: a small popover a take's own menu opens, playing a
+//! The take player: a small window a take's own menu opens, playing a
 //! finished (or still-recording) take through a bus's transient player.
 //!
 //! It is not the transport. It attaches to whatever bus the take's own track
@@ -6,9 +6,19 @@
 //! answers to nothing else on the desk: opening it does not touch the
 //! transport, and closing it unloads the bus's player rather than leaving it
 //! standing.
+//!
+//! It is a window from the start rather than a popover that becomes one, so
+//! unlike the popover it replaced there is no anchor point to carry: it opens
+//! wherever [`WindowKind::default_ui`] places every window of its kind, and
+//! [`WindowManager::open_player`] is reached from [`Msg::SetOpenWindows`]
+//! rather than from a menu's own click point.
 
 use super::player_waveform::PlayerWaveform;
-use super::*;
+use super::{
+    BusId, Callback, Choice, Context, Html, MouseEvent, Msg, Recording, RelatedItem,
+    RelatedToolbar, Select, SnippetId, TakeFolder, TakeLocation, Ticker, WindowManager, args,
+    classes, html, player_bus, strip_swatch, timecode,
+};
 
 /// How often the open player asks its bus what it is doing.
 const POLL_MS: i32 = 100;
@@ -18,11 +28,9 @@ const POLL_MS: i32 = 100;
 /// one in front of it, since requests here do not arrive in the order they
 /// were sent.
 #[derive(Debug)]
-pub(crate) struct PlayerOpen {
+pub(super) struct PlayerOpen {
     pub(super) snippet_id: SnippetId,
     bus_id: BusId,
-    x: f64,
-    y: f64,
     pub(super) token: u64,
     pub(super) state: Option<api::TakePlayerState>,
     error: Option<String>,
@@ -30,47 +38,32 @@ pub(crate) struct PlayerOpen {
 }
 
 impl PlayerOpen {
-    fn point(&self) -> (f64, f64) {
-        (self.x, self.y)
-    }
-
     pub(super) fn bus_id(&self) -> BusId {
         self.bus_id
     }
 }
 
-impl Tracks {
-    /// Where a take's player attaches: the bus its track feeds, the same way
-    /// a track attaches to one. A track tapped straight to a port has none, so
-    /// the first bus on the desk stands in - any bus can host the transient
-    /// player, and this is the one already carrying everything else.
-    pub(super) fn player_bus(&self, track: &Track) -> Option<BusId> {
-        if let Some((TrackTarget::Bus { id }, _)) = track.feeds() {
-            return Some(id);
-        }
-
-        self.global
-            .buses()
-            .borrow()
-            .values()
-            .next()
-            .map(|bus| bus.id)
-    }
-
+impl WindowManager {
     /// Where a take's player actually opens: the bus chosen for it by hand
-    /// earlier this session, if it is still on the desk, else wherever
-    /// [`Self::player_bus`] would have sent it anyway. A choice that has gone
-    /// -- its bus removed since -- is not cleared, just no longer looked at;
-    /// there is nothing to fall further back to but the same derived answer a
-    /// fresh player would have used.
-    pub(super) fn effective_player_bus(&self, track: &Track) -> Option<BusId> {
-        if let Some(bus_id) = self.player_bus_choice {
-            if self.global.buses().borrow().get(&bus_id).is_some() {
-                return Some(bus_id);
-            }
+    /// earlier this session, if it is still on the desk, else wherever the
+    /// take's own track feeds. A choice that has gone -- its bus removed
+    /// since -- is not cleared, just no longer looked at; there is nothing to
+    /// fall further back to but the same derived answer a fresh player would
+    /// have used.
+    pub(super) fn effective_player_bus(&self, snippet_id: SnippetId) -> Option<BusId> {
+        if let Some(bus_id) = self.player_bus_choice
+            && self.global.buses().borrow().get(&bus_id).is_some()
+        {
+            return Some(bus_id);
         }
 
-        self.player_bus(track)
+        let tracks = self.global.tracks();
+        let tracks = tracks.borrow();
+        let track = tracks
+            .values()
+            .find(|track| track.snippets.values().any(|s| s.id == snippet_id))?;
+
+        player_bus(&self.global, track)
     }
 
     /// Every bus a take could be pointed at, as a flat list -- there is
@@ -82,7 +75,7 @@ impl Tracks {
             .borrow()
             .values()
             .map(|bus| {
-                let target = TrackTarget::Bus { id: bus.id };
+                let target = api::TrackTarget::Bus { id: bus.id };
 
                 Choice::new(bus.id, bus.name.clone())
                     .glyph(strip_swatch(&self.global, &self.l10n, Some(target)))
@@ -91,14 +84,13 @@ impl Tracks {
             .collect()
     }
 
-    /// Move the open player onto a different bus, in place: the popover stays
-    /// anchored where it was and stays on the same take, only what it plays
-    /// into changes. Remembered for the rest of the session, so the next
-    /// take played opens on this bus rather than back on whatever it would
-    /// have been derived to. The waveform comes across with it, since it is
-    /// the same take's peaks; starting a fresh one would blank the bar and
-    /// ask again for what is already drawn.
-    pub(crate) fn set_player_bus(&mut self, ctx: &Context<Self>, bus_id: BusId) -> bool {
+    /// Move the open player onto a different bus, in place: it stays on the
+    /// same take, only what it plays into changes. Remembered for the rest of
+    /// the session, so the next take played opens on this bus rather than
+    /// back on whatever it would have been derived to. The waveform comes
+    /// across with it, since it is the same take's peaks; starting a fresh
+    /// one would blank the bar and ask again for what is already drawn.
+    pub(super) fn set_player_bus(&mut self, ctx: &Context<Self>, bus_id: BusId) -> bool {
         let Some(player) = &self.player else {
             return false;
         };
@@ -108,8 +100,6 @@ impl Tracks {
         }
 
         let snippet_id = player.snippet_id;
-        let x = player.x;
-        let y = player.y;
         let old_bus = player.bus_id;
 
         let Some(path) = self.take_file(snippet_id) else {
@@ -131,8 +121,6 @@ impl Tracks {
         self.player = Some(PlayerOpen {
             snippet_id,
             bus_id,
-            x,
-            y,
             token,
             state: None,
             error: None,
@@ -149,6 +137,39 @@ impl Tracks {
         );
 
         true
+    }
+
+    /// Where a recording's file is, as a path somebody can paste elsewhere.
+    fn take_path(&self, recording: &Recording) -> String {
+        let transport = self.global.transport();
+        let directory = transport.borrow().directory.clone();
+
+        if directory.is_empty() {
+            return recording.file.clone();
+        }
+
+        format!("{}/{}", directory.trim_end_matches('/'), recording.file)
+    }
+
+    /// Why a recording cannot be played, where the reason is its rate.
+    fn rate_note(&self, recording: &Recording) -> Html {
+        let graph = self.samples.samples().borrow().sample_rate();
+
+        if graph == 0 || recording.rate == 0 || recording.rate == graph {
+            return Html::default();
+        }
+
+        html! {
+            <menu-note data-test="take-rate-mismatch">
+                {self.l10n.msg(
+                    "tracks-take-rate-mismatch",
+                    &args([
+                        ("take", recording.rate.to_string()),
+                        ("graph", graph.to_string()),
+                    ]),
+                )}
+            </menu-note>
+        }
     }
 
     /// The recording file a take plays, as the player's endpoints want it.
@@ -171,17 +192,14 @@ impl Tracks {
 
     /// Open a player on one take, loaded onto `bus_id` and set playing.
     /// Replaces whatever player was already open, on this bus or another.
-    pub(crate) fn open_player(
+    pub(super) fn open_player(
         &mut self,
         ctx: &Context<Self>,
         snippet_id: SnippetId,
         bus_id: BusId,
     ) -> bool {
-        let point = self.menu.take().map(|aimed| aimed.point());
-        let path = self.take_file(snippet_id);
-
-        let (Some((x, y)), Some(path)) = (point, path) else {
-            return point.is_some();
+        let Some(path) = self.take_file(snippet_id) else {
+            return false;
         };
 
         self.close_player();
@@ -192,8 +210,6 @@ impl Tracks {
         self.player = Some(PlayerOpen {
             snippet_id,
             bus_id,
-            x,
-            y,
             token,
             state: None,
             error: None,
@@ -213,8 +229,9 @@ impl Tracks {
     }
 
     /// Shut the player and unload its bus, so a bus never keeps a stray
-    /// transient player after nobody is watching it.
-    pub(crate) fn close_player(&mut self) -> bool {
+    /// transient player after nobody is watching it. Does not touch the
+    /// window itself -- see [`WindowManager::close_window`] for that.
+    pub(super) fn close_player(&mut self) -> bool {
         let Some(player) = self.player.take() else {
             return false;
         };
@@ -231,7 +248,7 @@ impl Tracks {
     }
 
     /// Ask the open player's bus what it is doing now.
-    pub(crate) fn poll_player(&mut self, ctx: &Context<Self>) -> bool {
+    pub(super) fn poll_player(&mut self, ctx: &Context<Self>) -> bool {
         let Some(player) = &self.player else {
             return false;
         };
@@ -257,7 +274,7 @@ impl Tracks {
     }
 
     /// Play, pause or restart the open player.
-    pub(crate) fn control_player(
+    pub(super) fn control_player(
         &mut self,
         ctx: &Context<Self>,
         command: api::TakePlayerCommand,
@@ -283,7 +300,7 @@ impl Tracks {
     /// player that already closed or was replaced. Playback starts on its
     /// own the moment loading is confirmed, so choosing "Play" on the take's
     /// menu is not a two-step "load, then play".
-    pub(crate) fn apply_player_state(
+    pub(super) fn apply_player_state(
         &mut self,
         ctx: &Context<Self>,
         token: u64,
@@ -322,10 +339,15 @@ impl Tracks {
         true
     }
 
-    /// The player popover, anchored where the take's menu was opened from.
-    pub(crate) fn player_panel(&self, ctx: &Context<Self>) -> Html {
+    /// The take player's own window body: identity, a bus picker, the
+    /// waveform, and the transport squares -- or a short note when nothing is
+    /// loaded, which should only be reachable for a moment between the window
+    /// opening and the load it was opened for landing.
+    pub(super) fn player_body(&self, ctx: &Context<Self>) -> Html {
         let Some(player) = &self.player else {
-            return Html::default();
+            return html! {
+                <p class="config-empty">{self.l10n.text("tracks-take-player-empty")}</p>
+            };
         };
 
         let link = ctx.link();
@@ -372,42 +394,39 @@ impl Tracks {
             })
             .unwrap_or((0.0, 0.0));
 
-        let play = Block::new(
-            "play",
-            "take-player-play",
-            self.l10n.text("tracks-take-play"),
-        )
-        .icon("play")
-        .pressed(playing)
-        .onclick(link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Play)));
-
-        let stop = Block::new(
-            "stop",
-            "take-player-stop",
-            self.l10n.text("tracks-take-player-stop"),
-        )
-        .icon("stop")
-        .pressed(!playing)
-        .onclick(link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Stop)));
-
-        let restart = Block::new(
-            "rewind",
-            "take-player-restart",
-            self.l10n.text("tracks-take-player-restart"),
-        )
-        .icon("arrow-uturn-left")
-        .onclick(
-            link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart)),
-        );
+        let tools = vec![
+            RelatedItem {
+                test: "take-player-play",
+                icon: "play",
+                tooltip: self.l10n.text("tracks-take-play"),
+                onpress: link
+                    .callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Play)),
+                pressed: Some(playing),
+                ..Default::default()
+            },
+            RelatedItem {
+                test: "take-player-stop",
+                icon: "stop",
+                tooltip: self.l10n.text("tracks-take-player-stop"),
+                onpress: link
+                    .callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Stop)),
+                pressed: Some(!playing),
+                ..Default::default()
+            },
+            RelatedItem {
+                test: "take-player-restart",
+                icon: "arrow-uturn-left",
+                tooltip: self.l10n.text("tracks-take-player-restart"),
+                onpress: link
+                    .callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart)),
+                ..Default::default()
+            },
+        ];
 
         html! {
-            <ContextMenu
-                icon="play"
-                prompt={self.l10n.text("tracks-take-player")}
-                at={player.point()}
-                modal={false}
-                on_close={link.callback(|()| Msg::ClosePlayer)}
-            >
+            <div class="player-page">
+                <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
+
                 <menu-identity>
                     <data class="fill" data-test="take-player-recording" value={title.clone()}>
                         {title}
@@ -434,8 +453,6 @@ impl Tracks {
 
                 {self.player_waveform_view(ctx)}
 
-                {menu_row([play, stop, restart])}
-
                 <data
                     class="fill"
                     data-test="take-player-position"
@@ -443,7 +460,7 @@ impl Tracks {
                 >
                     {format!("{} / {}", timecode(elapsed), timecode(duration))}
                 </data>
-            </ContextMenu>
+            </div>
         }
     }
 }

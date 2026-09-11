@@ -1,0 +1,8 @@
+@use 'variables' as *;
+
+.player-page {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-sm;
+    min-height: 0;
+}

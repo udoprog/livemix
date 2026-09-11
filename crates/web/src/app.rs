@@ -232,6 +232,7 @@ pub(crate) struct App {
     carried: Option<Carried>,
     config_target: Option<ConfigTarget>,
     session_target: Option<SessionId>,
+    player_target: Option<api::SnippetId>,
     inspect: Option<(crate::ui::Inspecting, u64)>,
     settings_device: Option<Rc<str>>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
@@ -506,6 +507,7 @@ impl Component for App {
             carried: None,
             config_target: None,
             session_target: None,
+            player_target: None,
             inspect: None,
             settings_device: None,
             retarget: None,
@@ -1620,6 +1622,7 @@ impl Component for App {
                     | Press::ShowConfig(_)
                     | Press::ShowSession(_)
                     | Press::ShowDevice(_)
+                    | Press::ShowPlayer(_)
                     | Press::Inspect(_) => {
                         open.insert(id);
                     }
@@ -1654,6 +1657,10 @@ impl Component for App {
 
                 if let Press::ShowDevice(device) = &press {
                     self.settings_device = Some(device.clone());
+                }
+
+                if let Press::ShowPlayer(snippet_id) = &press {
+                    self.player_target = Some(*snippet_id);
                 }
 
                 self.open_windows = Rc::new(open);
@@ -1838,6 +1845,7 @@ impl Component for App {
             self.session_target,
             self.inspect.clone(),
             self.settings_device.clone(),
+            self.player_target,
             self.retarget.clone(),
             self.shown,
             self.onpresswindow.clone(),

@@ -261,6 +261,7 @@ impl WindowManager {
             },
             WindowKind::Logs => html! { <Logs /> },
             WindowKind::Keyboard => html! { <Keyboard /> },
+            WindowKind::Player => self.player_body(ctx),
             WindowKind::Midi(only) => html! {
                 <MidiMappings {only} tools={self.filter_tools(ctx, kind)} />
             },

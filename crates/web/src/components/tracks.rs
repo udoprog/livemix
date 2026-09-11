@@ -4,38 +4,36 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use api::{BusId, ChannelMap, Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
+use api::{ChannelMap, Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
 use wasm_bindgen::JsCast;
 use yew::prelude::*;
 
 use musli_web::web03::prelude::*;
 
 use crate::Global;
-use crate::components::strip_select::strip_swatch;
 use crate::components::{
-    Block, Choice, ConfigTarget, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch,
-    QuantizeMenu, Readout, RollBand, Rotary, Select, Swatch, TransportBar, Waveform, block_row,
-    menu_row, quantize_label, timecode,
+    Block, ConfigTarget, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch,
+    QuantizeMenu, Readout, RollBand, Rotary, Swatch, TransportBar, Waveform, block_row, menu_row,
+    quantize_label, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
 use crate::l10n::{L10n, args};
 use crate::state::{
-    ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Recording, Snippet, Track, reordered,
+    ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Recording, Snippet, Track, player_bus,
+    reordered,
 };
 
 use crate::components::seam::Seamed;
 use crate::components::{Confirm, Format, MidiFormat};
 use crate::error::{Error, ErrorSink, Message};
 use crate::ui::{
-    ContextMenu, MenuItem, OpenWindows, SizeWatch, TakeFolder, TakeLocation, Ticker, is_typing,
+    ContextMenu, MenuItem, OpenWindows, SizeWatch, TakeFolder, TakeLocation, is_typing,
 };
 
 mod editor;
 mod lane;
 mod notes;
-mod player;
-mod player_waveform;
 mod takes;
 mod transport;
 mod view;
@@ -43,7 +41,7 @@ mod waveform;
 
 use self::editor::Editing;
 use self::notes::{NoteBand, NoteDrag, Roll, RollBox, VELOCITY_STEP};
-use self::player::PlayerOpen;
+pub(crate) use self::waveform::{MAX_ASKING_PASSES, continuation_from};
 
 /// How much of the timeline is on screen, in seconds, before anything is
 /// zoomed.
@@ -349,15 +347,17 @@ struct Seam {
     start: u64,
 }
 
-/// What a lane last asked for a take's waveform.
+/// What a lane last asked for a take's waveform. Shared with the take player
+/// window (`ui::window::player_waveform`), which asks the same way for the
+/// one take it has open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Ask {
-    recording_id: api::RecordingId,
-    offset: u64,
-    len: u64,
-    bucket: u32,
-    from: u32,
-    to: u32,
+pub(crate) struct Ask {
+    pub(crate) recording_id: api::RecordingId,
+    pub(crate) offset: u64,
+    pub(crate) len: u64,
+    pub(crate) bucket: u32,
+    pub(crate) from: u32,
+    pub(crate) to: u32,
 }
 
 /// Every press one lane's head needs, built once per lane. The window redraws
@@ -644,7 +644,7 @@ struct TakeTitle {
 
 /// Whether `ask` is the same question as `was` reaching further, so what is held
 /// can be kept and only the tail fetched.
-fn continues(was: &Ask, ask: &Ask) -> bool {
+pub(crate) fn continues(was: &Ask, ask: &Ask) -> bool {
     was.bucket == ask.bucket
         && was.from == ask.from
         && was.offset == ask.offset
@@ -668,7 +668,7 @@ const MAX_EMPTY_RETRIES: u32 = 5;
 /// that is what is worth asking again about. Before the answer carried
 /// `answered` the two were the same three fields, and the second read as the
 /// first: a lane drew flat and never asked again. That is D2's chain.
-fn resolved(tail: &PeaksTail, tries: u32) -> bool {
+pub(crate) fn resolved(tail: &PeaksTail, tries: u32) -> bool {
     tail.answered || tries >= MAX_EMPTY_RETRIES
 }
 
@@ -1002,13 +1002,7 @@ pub(crate) enum Msg {
     },
     EditNotes(TrackId),
     EditTakeNotes(SnippetId),
-    OpenTakePlayer(SnippetId, BusId),
-    SetPlayerBus(BusId),
-    ClosePlayer,
-    PlayerControl(api::TakePlayerCommand),
-    PlayerPoll,
-    PlayerState(u64, api::TakePlayerResponse),
-    PlayerPeaks(u64, Option<PeaksTail>),
+    PlayTake(SnippetId),
     EditorSeam(Seamed),
     Quantize,
     QuantizeWhat(bool),
@@ -1085,20 +1079,6 @@ pub(crate) struct Tracks {
     removing_takes: bool,
     remove_takes_anchor: NodeRef,
     menu: Option<Aimed<SnippetId>>,
-    player: Option<PlayerOpen>,
-    player_ticker: Option<Ticker>,
-    /// Counts every player opened, so a late answer from one that already
-    /// closed or was replaced can be told from the one in front of it.
-    player_token: u64,
-    /// **The bus the take player was last pointed at by hand, for the rest of
-    /// this session.** Not the track's own config -- a track already has
-    /// `playback_insertion` and `feed`, and this is neither: it is a property
-    /// of the player surface itself, in this component, for as long as it
-    /// stays mounted. It outlives any one player closing, but not a reload,
-    /// and is left in place (never cleared) once its bus is gone -- a lookup
-    /// against it just falls through to whatever the player would have
-    /// opened on anyway.
-    player_bus_choice: Option<BusId>,
     head_sizing: Option<(i32, u32)>,
     head_drag: Option<u32>,
     /// **Whether the grip is holding the pointer**, which the head has to be
@@ -1241,10 +1221,6 @@ impl Component for Tracks {
             removing_takes: false,
             remove_takes_anchor: NodeRef::default(),
             menu: None,
-            player: None,
-            player_ticker: None,
-            player_token: 0,
-            player_bus_choice: None,
             head_sizing: None,
             head_drag: None,
             resizing_head: Rc::new(Cell::new(false)),
@@ -1329,9 +1305,6 @@ impl Component for Tracks {
             }
             Msg::Changed => {
                 let mut shut = false;
-                let player_bus_gone = self.player.as_ref().is_some_and(|player| {
-                    self.global.buses().borrow().get(&player.bus_id()).is_none()
-                });
 
                 {
                     let tracks = self.global.tracks().borrow();
@@ -1413,14 +1386,6 @@ impl Component for Tracks {
                 // release, and the pitch would be left sounding.
                 if shut {
                     self.release_audition();
-                }
-
-                // The bus an open player was attached to just went away --
-                // there is nothing left for it to play into, so it closes
-                // the same way opening it would have simply left Play off
-                // the take's menu had the bus already been gone.
-                if player_bus_gone {
-                    self.close_player();
                 }
 
                 self.want_peaks(ctx);
@@ -2463,13 +2428,15 @@ impl Component for Tracks {
             }
             Msg::EditNotes(track_id) => self.edit_notes(track_id),
             Msg::EditTakeNotes(snippet_id) => self.edit_take_notes(snippet_id),
-            Msg::OpenTakePlayer(snippet_id, bus_id) => self.open_player(ctx, snippet_id, bus_id),
-            Msg::SetPlayerBus(bus_id) => self.set_player_bus(ctx, bus_id),
-            Msg::ClosePlayer => self.close_player(),
-            Msg::PlayerControl(command) => self.control_player(ctx, command),
-            Msg::PlayerPoll => self.poll_player(ctx),
-            Msg::PlayerState(token, response) => self.apply_player_state(ctx, token, response),
-            Msg::PlayerPeaks(token, tail) => self.apply_player_peaks(ctx, token, tail),
+            Msg::PlayTake(snippet_id) => {
+                // The take's own menu (and its modal catcher) must actually
+                // close here, not just stop mattering: the player it opens is
+                // a window now, sitting below $layer-menu, so a catcher left
+                // standing on top of it would swallow every click into it.
+                self.menu = None;
+                self.open_windows.play(snippet_id);
+                true
+            }
             Msg::EditorSeam(seamed) => self.editor_seam(seamed),
             Msg::Quantize => self.quantize(ctx),
             Msg::QuantizeWhat(lengths) => {
@@ -2769,7 +2736,6 @@ impl Component for Tracks {
         html! {
             <column class="tracks gap-none" data-test="tracks">
                 {self.prompts(ctx)}
-                {self.player_panel(ctx)}
                 {self.transport(ctx)}
                 <section
                     class="tracks-split"
@@ -3238,7 +3204,7 @@ fn element_at(event: &MouseEvent) -> Option<web_sys::Element> {
         .element_from_point(event.client_x() as f32, event.client_y() as f32)
 }
 
-fn fraction_of(track: &NodeRef, event: &MouseEvent) -> Option<f64> {
+pub(crate) fn fraction_of(track: &NodeRef, event: &MouseEvent) -> Option<f64> {
     let element = track.cast::<web_sys::Element>()?;
     let rect = element.get_bounding_client_rect();
 

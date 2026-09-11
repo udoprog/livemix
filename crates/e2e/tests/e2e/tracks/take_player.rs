@@ -2,6 +2,21 @@ use super::*;
 use musli_web::api::Format;
 use musli_web::tungstenite029::prelude::*;
 
+const PLAYER_WINDOW: &str = "[data-window='player']";
+const PLAYER_CLOSE: &str = "//*[@data-window='player']//*[@data-test='window-close']";
+
+/// The take player is a real window now, not a popover -- `close_menu`
+/// dismisses a menu, not a window, so closing it means the same titlebar
+/// button every other window closes with.
+pub(crate) async fn close_player(driver: &TestDriver) -> Result<()> {
+    driver
+        .find_one_by(By::XPath(PLAYER_CLOSE))
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PLAYER_WINDOW, 0).await
+}
+
 async fn command(
     handle: &ws::Handle,
     bus_id: api::BusId,
@@ -496,7 +511,7 @@ pub async fn a_takes_menu_play_follows_a_take_that_is_still_recording(
         "the player errored on the take's last, partially-grown read"
     );
 
-    driver.close_menu().await?;
+    close_player(driver).await?;
 
     Ok(())
 }
@@ -578,7 +593,7 @@ pub async fn a_takes_menu_player_draws_a_waveform_you_can_scrub(
 
     ensure!(driver.error_seen().await?.is_none());
 
-    driver.close_menu().await?;
+    close_player(driver).await?;
 
     Ok(())
 }
@@ -634,7 +649,7 @@ pub async fn a_take_players_bus_is_switched_and_remembered_for_the_session(
         "picking the other bus did not change the player's reading"
     );
 
-    driver.close_menu().await?;
+    close_player(driver).await?;
     driver.wait_count(PLAYER_BUS, 0).await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
@@ -649,44 +664,7 @@ pub async fn a_take_players_bus_is_switched_and_remembered_for_the_session(
          {switched:?}, now {reopened:?}"
     );
 
-    driver.close_menu().await?;
-
-    Ok(())
-}
-
-/// **A menu opened inside another comes down with it.** The take player's own
-/// popover is deliberately non-modal -- it is a control panel the user keeps
-/// working around, not a catcher-guarded menu -- but its bus picker is a
-/// `Select`, and since 7866b5e7 `Select` renders a modal `ContextMenu` of its
-/// own. So the moment it opens there are two menus up, one nested in the
-/// other, and `close_menu` has to bring both down: a press that dismisses
-/// only the one it lands on strands the other, and every test that opens a
-/// menu from inside a menu ends holding it. Only the select's menu carries a
-/// catcher, which is why one is counted where two menus are.
-#[tracing::instrument(skip_all)]
-pub async fn a_menu_opened_inside_a_menu_is_closed_with_it(
-    driver: &mut TestDriver,
-    session: &mut Session,
-) -> Result<()> {
-    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
-    const MENU: &str = "menu:not(.page-menu)";
-    const CATCHER: &str = ".context-catcher";
-
-    import_take(driver, session).await?;
-
-    driver.find_one_by(TAKE).await?.context_click().await?;
-    driver.wait_count(TAKE_PLAY, 1).await?;
-    driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_BUS, 1).await?;
-    driver.wait_count(MENU, 1).await?;
-
-    driver.find_one_by(PLAYER_BUS).await?.click().await?;
-    driver.wait_count(MENU, 2).await?;
-    driver.wait_count(CATCHER, 1).await?;
-
-    driver.close_menu().await?;
-    driver.wait_count(MENU, 0).await?;
-    driver.wait_count(CATCHER, 0).await?;
+    close_player(driver).await?;
 
     Ok(())
 }

@@ -1,24 +1,31 @@
 //! The take player's own waveform: the whole take at a fixed resolution,
-//! rather than the lane's pan-and-zoom slice of one.
+//! rather than a lane's pan-and-zoom slice of one.
 //!
 //! The player has none of a lane's viewport -- no scroll, no zoom, a fixed
-//! popover width -- so its `Ask` is the simplest one this take can have: from
+//! window width -- so its `Ask` is the simplest one this take can have: from
 //! frame zero to however much of it is known, at one bucket size chosen to
-//! fill the popover. That, and asking through the same request the lane
-//! itself uses, is what let this reuse `Ask`/`continues`/`continuation_from`
+//! fill the window. That, and asking through the same request the lane
+//! itself uses, is what lets this reuse `Ask`/`continues`/`continuation_from`
 //! and the lane's give-up-and-retry cadence verbatim instead of growing its
-//! own; see waveform.rs.
+//! own; see `crate::components::tracks::waveform`.
 
-use super::waveform::{MAX_ASKING_PASSES, continuation_from};
-use super::*;
+use std::fmt;
+use std::rc::Rc;
+
+use web_sys::PointerEvent;
+
+use super::{
+    Ask, Context, Html, MAX_ASKING_PASSES, Msg, NodeRef, Peaks, PeaksTail, SnippetId, Waveform,
+    WindowManager, continuation_from, continues, fraction_of, html, resolved, ws,
+};
 
 /// How many columns the player's fixed-width waveform is drawn at. Small next
-/// to the lane's `VIEW_COLUMNS`: the popover is capped at `$popover-max-width`
-/// (28rem), never a whole zoomable timeline.
+/// to the lane's `VIEW_COLUMNS`: the window is a utility box, never a whole
+/// zoomable timeline.
 const PLAYER_VIEW_COLUMNS: f64 = 512.0;
 
 /// What the open player's waveform has asked for and been given, kept apart
-/// from the lane's own per-`(snippet, part)` maps. At most one player is ever
+/// from a lane's own per-`(snippet, part)` maps. At most one player is ever
 /// open, so this is scalar rather than keyed -- and keeping it scalar means a
 /// lane drawing the same take at its own zoom never has its request stepped on
 /// by the player's, or the other way around.
@@ -32,9 +39,9 @@ pub(super) struct PlayerWaveform {
     bar: NodeRef,
 }
 
-impl std::fmt::Debug for PlayerWaveform {
+impl fmt::Debug for PlayerWaveform {
     // `ws::Request` carries no `Debug` impl of its own.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PlayerWaveform")
             .field("peaks", &self.peaks)
             .field("asking", &self.asking.is_some())
@@ -54,7 +61,7 @@ fn player_bucket(frames: u64) -> u32 {
     api::peak_bucket(per_column as u32)
 }
 
-impl Tracks {
+impl WindowManager {
     /// The take a player has open, and whether it is still being recorded.
     fn player_take(&self, snippet_id: SnippetId) -> Option<(api::RecordingId, bool)> {
         self.global
@@ -71,7 +78,7 @@ impl Tracks {
     /// `continues`/`continuation_from` cadence, and the same
     /// `MAX_ASKING_PASSES` give-up as a lane's own `want_peaks` -- so a lost
     /// response here cannot wedge the player the way it once could a lane.
-    pub(crate) fn want_player_peaks(&mut self, ctx: &Context<Self>) {
+    pub(super) fn want_player_peaks(&mut self, ctx: &Context<Self>) {
         let Some(player) = &self.player else {
             return;
         };
@@ -170,7 +177,7 @@ impl Tracks {
 
     /// Take one answer about the open player's waveform, unless it is a late
     /// one from a player that already closed or was replaced.
-    pub(crate) fn apply_player_peaks(
+    pub(super) fn apply_player_peaks(
         &mut self,
         ctx: &Context<Self>,
         token: u64,

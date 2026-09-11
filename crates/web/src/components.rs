@@ -250,7 +250,7 @@ mod tap_select;
 pub(crate) use self::tap_select::TapSelect;
 
 mod strip_select;
-pub(crate) use self::strip_select::feed_choices;
+pub(crate) use self::strip_select::{feed_choices, strip_swatch};
 
 mod format;
 pub(crate) use self::format::{Format, MidiFormat, field};
@@ -283,7 +283,10 @@ mod session_config;
 pub(crate) use self::session_config::SessionConfig;
 
 mod tracks;
-pub(crate) use self::tracks::{Point, Stretch, Tracks, capture_offers, point_has_audio, tap_width};
+pub(crate) use self::tracks::{
+    Ask, MAX_ASKING_PASSES, Point, Stretch, Tracks, capture_offers, continuation_from, continues,
+    fraction_of, point_has_audio, resolved, tap_width,
+};
 
 mod transport;
 pub(crate) use self::transport::{TransportBar, timecode};

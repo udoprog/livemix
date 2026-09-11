@@ -6,9 +6,9 @@ use e2e::prelude::*;
 mod peaks_verification;
 mod take_player;
 pub use peaks_verification::a_quiet_bucket_append_preserves_the_earlier_transient;
+use take_player::close_player;
 pub use take_player::{
     a_live_take_player_follows_recording_and_stops_at_its_final_frame,
-    a_menu_opened_inside_a_menu_is_closed_with_it,
     a_take_player_feeds_a_bus_without_starting_transport,
     a_take_players_bus_is_switched_and_remembered_for_the_session,
     a_takes_menu_offers_no_play_with_no_bus_to_attach_to,
@@ -1241,7 +1241,7 @@ pub async fn a_takes_menu_play_opens_a_player_that_plays_the_take(
         })
         .await?;
 
-    driver.close_menu().await?;
+    close_player(driver).await?;
     driver.wait_count(TAKE_PLAYER_PLAY, 0).await?;
 
     Ok(())

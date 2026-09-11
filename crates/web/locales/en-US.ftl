@@ -2166,6 +2166,7 @@ tracks-take-play-label = Play
 # The small player a take opens: play, pause and restart, independent of the
 # main transport.
 tracks-take-player = Take player
+tracks-take-player-empty = Nothing is loaded. Choose Play on a take to load it here.
 tracks-take-player-stop = Pause this take
 tracks-take-player-restart = Play this take from the start
 tracks-take-player-position = Where playback is in the take

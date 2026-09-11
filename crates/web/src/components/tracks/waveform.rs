@@ -8,11 +8,15 @@ use super::*;
 /// `ws::Request` handle invokes nothing -- has no other way back into
 /// `want_peaks`'s reach; see `a_lost_response_wedges_a_live_lane_for_good`
 /// below.
-pub(super) const MAX_ASKING_PASSES: u32 = 50;
+///
+/// `pub(crate)` rather than `pub(super)`: the take player window
+/// (`ui::window::player_waveform`) reuses this and `continuation_from` for its
+/// own single-take ask, rather than growing its own give-up-and-retry cadence.
+pub(crate) const MAX_ASKING_PASSES: u32 = 50;
 
 /// Continue in the request's units, provided the held window still covers its
 /// beginning. A decimated tail alone must first be replaced by the full window.
-pub(super) fn continuation_from(held: &Peaks, ask: &Ask) -> Option<u32> {
+pub(crate) fn continuation_from(held: &Peaks, ask: &Ask) -> Option<u32> {
     let stride = u64::from(held.bucket.max(1));
     let want = u64::from(ask.bucket.max(1));
     let start = ask.offset.saturating_add(u64::from(ask.from) * want);
