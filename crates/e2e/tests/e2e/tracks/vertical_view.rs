@@ -31,6 +31,12 @@ async fn top(driver: &TestDriver) -> Result<i32> {
 /// exactly 150 every time. A person mixing never drives this through
 /// geckodriver, so this tolerates geckodriver's own number rather than
 /// hiding a real one.
+///
+/// **This is sized to the one value measured, not to a margin.** 151.5
+/// rounds to 152, exactly `RELOAD_SCROLL_SLOP` away from 150 -- there is no
+/// headroom past it. A future run landing on 152.5 (rounds to 153) fails
+/// this again; that is a new observation to size against, not a regression
+/// to chase by raising this number.
 const RELOAD_SCROLL_SLOP: i32 = 2;
 
 #[tracing::instrument(skip_all)]
