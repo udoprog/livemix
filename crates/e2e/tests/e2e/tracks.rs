@@ -60,14 +60,17 @@ async fn arm(driver: &TestDriver, index: usize) -> Result<()> {
 }
 const LANE_HEAD: &str = "[data-test='lane-head']";
 
-/// The lane menu's own way to say which strip it records or plays back to.
-/// Where on that strip is set from the settings page instead - see
-/// `CONFIG_TRACK_TAP` and its siblings below.
+/// The lane menu's own way to say which strip it records from. What it plays
+/// back through instead, and where on either strip, are both set from the
+/// settings page - see `CONFIG_TRACK_FEED` and `CONFIG_TRACK_TAP`'s other
+/// siblings below.
 const MENU_SOURCE: &str = "[data-test='lane-menu-source']";
 
-/// A track's three insertion points, on its settings page.
+/// A track's three insertion points, and its feed target, on its settings
+/// page.
 const CONFIG_TRACK_TAP: &str = "[data-test='config-track-tap']";
 const CONFIG_TRACK_PLAYBACK: &str = "[data-test='config-track-playback']";
+const CONFIG_TRACK_FEED: &str = "[data-test='config-track-feed']";
 const CONFIG_TRACK_FEED_POINT: &str = "[data-test='config-track-feed-point']";
 
 /// Replace what a field holds: End, enough backspaces to clear the longest
@@ -526,13 +529,22 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     driver.press_nth("[data-test='track-pick']", 1).await?;
     track_points(driver, [true, true, false]).await?;
 
-    head.context_click().await?;
-    driver
-        .find_one_by("[data-test='lane-menu-feed']")
-        .await?
-        .click()
-        .await?;
-    driver.press_nth("[data-test='track-pick']", 1).await?;
+    // The lane menu opened for the source pick above is still standing -
+    // picking a strip in its own nested picker does not close it. Escape
+    // first, or the settings page's own feed button sits under that menu's
+    // catcher and the click below closes the lane menu instead of opening
+    // the feed picker.
+    driver.press_key(Key::Escape).await?;
+
+    // The feed's own target is set from the settings page rather than the
+    // lane menu - see CONFIG_TRACK_FEED. Picking by data-choice rather than
+    // position: the Tracks toolbar's own edit-tool ChoiceBar (hand/cut/paint)
+    // answers to the same [data-test='select-option'] the way every picker
+    // does, and stands on the page ahead of this one, so an index into the
+    // bare selector lands on the toolbar rather than the dropdown. This
+    // fixture names its strips input1/input2/main rather than Ch N -
+    // track-pick's index 1 above is input2, the second strip this test adds.
+    driver.choose("config-track-feed", "input2").await?;
     track_points(driver, [true, true, true]).await?;
 
     head.context_click().await?;
@@ -540,13 +552,8 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     driver.press_nth("[data-test='track-pick']", 0).await?;
     track_points(driver, [false, true, true]).await?;
 
-    head.context_click().await?;
-    driver
-        .find_one_by("[data-test='lane-menu-feed']")
-        .await?
-        .click()
-        .await?;
-    driver.press_nth("[data-test='track-feed-tap']", 0).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.choose("config-track-feed", "tap").await?;
     track_points(driver, [false, false, false]).await?;
 
     // without_audio publishes a nominal seed only at server load. Restart after
@@ -1181,16 +1188,18 @@ pub async fn the_readout_says_bars_and_opens_the_grid(
     Ok(())
 }
 
-/// **A lane names its channel in the channel's own colour, both ways through.**
+/// **A lane names its channel in the channel's own colour, both ways
+/// through.** The feed's own way through moved to the settings page
+/// (345c0a66); its default, following the tap, is what most lanes never
+/// change away from, so that default is checked explicitly rather than only
+/// an explicit pick.
 #[tracing::instrument(skip_all)]
 pub async fn a_lane_names_its_channel_in_the_channels_colour(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
     const SOURCE: &str = "[data-test='lane-menu-source']";
-    const FEED: &str = "[data-test='lane-menu-feed']";
     const SWATCH: &str = "[data-test='swatch']";
-    const HINTS: &str = "menu menu-label:not([data-test])";
 
     driver.wait_page("page-mix").await?;
 
@@ -1198,40 +1207,82 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    head.context_click().await?;
     driver.wait_count(SOURCE, 1).await?;
 
     driver.snapshot("lane-menu-coloured").await?;
 
     let records = driver.find_one_by(SOURCE).await?.text().await?;
-    let plays = driver.find_one_by(FEED).await?.text().await?;
 
     ensure!(
-        records == plays && records.contains("Ch 1"),
-        "the lane records {records:?} and plays {plays:?}, which is not one \
-         channel said twice"
+        records.contains("Ch 1"),
+        "the lane records {records:?}, not the channel a fresh strip is armed on"
     );
 
-    for (what, selector) in [("records", SOURCE), ("plays", FEED)] {
-        let swatch = driver
-            .find_all(By::Css(&format!("{selector} {SWATCH}")))
-            .await?;
-
-        ensure!(
-            swatch.len() == 1,
-            "the {what} row has {} swatches, so it is not naming its channel in \
-             the channel's colour",
-            swatch.len()
-        );
-    }
-
-    let headings = driver.find_all_texts(HINTS).await?;
-    let records_at = headings.iter().position(|h| h == "Recording");
-    let plays_at = headings.iter().position(|h| h == "Playback destination");
+    let swatches = driver
+        .find_all(By::Css(&format!("{SOURCE} {SWATCH}")))
+        .await?;
 
     ensure!(
-        matches!((records_at, plays_at), (Some(r), Some(p)) if p == r + 1),
-        "Recording and Playback destination are not adjacent: {headings:?}"
+        swatches.len() == 1,
+        "the source row has {} swatches, so it is not naming its channel in \
+         the channel's colour",
+        swatches.len()
+    );
+
+    // The settings row is already showing in the menu just read from -
+    // right-clicking the head again would hit that menu's own catcher and
+    // close it rather than reopen it, so follow the row that is already
+    // there instead of calling open_lane_settings, which assumes a fresh
+    // click.
+    driver
+        .find_one_by("[data-test='lane-menu-settings']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(CONFIG_WINDOW, 1).await?;
+
+    // Following the tap by default, the feed field names what it follows
+    // rather than a strip of its own, and carries no swatch of its own yet.
+    let follows = driver.find_one_by(CONFIG_TRACK_FEED).await?.text().await?;
+
+    ensure!(
+        follows.contains("Recording source"),
+        "a lane with no explicit feed reads {follows:?} on its settings page, \
+         not that it is following the tap"
+    );
+
+    let swatches = driver
+        .find_all(By::Css(&format!("{CONFIG_TRACK_FEED} {SWATCH}")))
+        .await?;
+
+    ensure!(
+        swatches.is_empty(),
+        "an implicit feed already carries a swatch"
+    );
+
+    // Picking by data-choice rather than position - see the same note on
+    // lane_points_follow_audio_on_their_tap_and_playback_targets.
+    driver.choose("config-track-feed", "Ch 1").await?;
+
+    let plays = driver.find_one_by(CONFIG_TRACK_FEED).await?.text().await?;
+
+    ensure!(
+        plays == records,
+        "picking the feed explicitly should still name the same channel the \
+         source does, {plays:?} vs {records:?}"
+    );
+
+    let swatches = driver
+        .find_all(By::Css(&format!("{CONFIG_TRACK_FEED} {SWATCH}")))
+        .await?;
+
+    ensure!(
+        swatches.len() == 1,
+        "an explicitly picked feed has {} swatches, so it is not naming its \
+         channel in the channel's colour",
+        swatches.len()
     );
 
     Ok(())
