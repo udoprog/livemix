@@ -70,6 +70,7 @@ pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
     html! {
         <div class="related-toolbar" role="toolbar" aria-label={props.label.clone()}>
             {for props.items.iter().map(|item| {
+                let live = !item.disabled;
                 let onpress = item.onpress.clone();
 
                 html! {
@@ -82,13 +83,13 @@ pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
                             item.danger.then_some("btn-danger"),
                             item.disabled.then_some("disabled"),
                         )}
-                        disabled={item.disabled}
+                        aria-disabled={item.disabled.then(|| said(true))}
                         data-test={item.test}
                         title={item.tooltip.clone()}
                         aria-label={item.tooltip.clone()}
                         aria-pressed={item.pressed.map(said)}
-                        onclick={onpress}
-                        onkeydown={press()}
+                        onclick={live.then_some(onpress)}
+                        onkeydown={live.then(press)}
                     >
                         <icon name={item.icon} />
                     </button>
