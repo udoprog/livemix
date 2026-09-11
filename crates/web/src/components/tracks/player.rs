@@ -226,7 +226,6 @@ impl Tracks {
         };
 
         let link = ctx.link();
-        let icon = |name: &'static str| html! { <icon name={name} /> };
 
         let recording_id = self
             .global
@@ -258,35 +257,31 @@ impl Tracks {
             })
             .unwrap_or((0.0, 0.0));
 
-        let play = menu_block(
+        let play = Block::new(
             "play",
             "take-player-play",
-            self.l10n.text("tracks-take-play").to_string(),
-            self.l10n.text("tracks-take-play-label").to_string(),
-            icon("play"),
-            Some(playing),
-            link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Play)),
-        );
+            self.l10n.text("tracks-take-play"),
+        )
+        .icon("play")
+        .pressed(playing)
+        .onclick(link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Play)));
 
-        let stop = menu_block(
+        let stop = Block::new(
             "stop",
             "take-player-stop",
-            self.l10n.text("tracks-take-player-stop").to_string(),
-            self.l10n.text("tracks-take-player-stop-label").to_string(),
-            icon("stop"),
-            Some(!playing),
-            link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Stop)),
-        );
+            self.l10n.text("tracks-take-player-stop"),
+        )
+        .icon("stop")
+        .pressed(!playing)
+        .onclick(link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Stop)));
 
-        let restart = menu_block(
+        let restart = Block::new(
             "rewind",
             "take-player-restart",
-            self.l10n.text("tracks-take-player-restart").to_string(),
-            self.l10n
-                .text("tracks-take-player-restart-label")
-                .to_string(),
-            icon("arrow-uturn-left"),
-            None,
+            self.l10n.text("tracks-take-player-restart"),
+        )
+        .icon("arrow-uturn-left")
+        .onclick(
             link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart)),
         );
 
@@ -310,7 +305,7 @@ impl Tracks {
                     <menu-note data-test="take-player-error">{error}</menu-note>
                 }
 
-                {block_row([play, stop, restart])}
+                {menu_row([play, stop, restart])}
 
                 <data
                     class="fill"

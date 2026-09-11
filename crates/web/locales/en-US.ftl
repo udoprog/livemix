@@ -2166,9 +2166,7 @@ tracks-take-play-label = Play
 # main transport.
 tracks-take-player = Take player
 tracks-take-player-stop = Pause this take
-tracks-take-player-stop-label = Stop
 tracks-take-player-restart = Play this take from the start
-tracks-take-player-restart-label = Reset
 tracks-take-player-position = Where playback is in the take
 transport-clock-hint = Playhead position. Click to enter a time; right-click for grid settings.
 # The same position said in bars and beats, beside the clock and only while the
