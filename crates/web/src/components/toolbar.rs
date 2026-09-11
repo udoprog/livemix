@@ -15,8 +15,8 @@ use crate::ui::{
 };
 
 use super::{
-    Band, ClearSolo, ColorSelect, Confirm, FIRST_VIEW, InlineToggle, Load, MixView, MixViewId,
-    SurfaceId, SurfaceView, Swatch, Toggle, ToolbarClock, TransportBar,
+    Band, ClearSolo, Confirm, FIRST_VIEW, InlineToggle, Load, MixView, MixViewId, SurfaceId,
+    SurfaceView, Swatch, Toggle, ToolbarClock, TransportBar,
 };
 
 use crate::Global;
@@ -87,7 +87,6 @@ impl Made {
             Self::Mix(_) => Words {
                 open_hint: "mixers-open-hint",
                 open_test: "mixers-open",
-                color_title: "mix-color",
                 configure_hint: "mixers-configure-hint",
                 configure_test: "mixers-configure",
                 send_hint: "mixers-send-hint",
@@ -103,7 +102,6 @@ impl Made {
             Self::Surface(_) => Words {
                 open_hint: "surfaces-open-hint",
                 open_test: "surfaces-open",
-                color_title: "surface-color",
                 configure_hint: "surfaces-configure-hint",
                 configure_test: "surfaces-configure",
                 send_hint: "surfaces-send-hint",
@@ -124,7 +122,6 @@ impl Made {
 struct Words {
     open_hint: &'static str,
     open_test: &'static str,
-    color_title: &'static str,
     configure_hint: &'static str,
     configure_test: &'static str,
     send_hint: &'static str,
@@ -627,11 +624,9 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
 
     let made_row = |made: Made,
                     color: api::Color,
-                    chosen: api::Color,
                     name: AttrValue,
                     armed: bool,
                     onopen: Callback<MouseEvent>,
-                    oncolor: Callback<api::Style>,
                     onconfigure: Callback<MouseEvent>,
                     onsend: Callback<MouseEvent>,
                     onforget: Callback<MouseEvent>| {
@@ -649,41 +644,37 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     <Swatch color={color} label={name.clone()} />
                     <span class="fill">{name}</span>
                 </MenuItem>
-                <ColorSelect
-                    style={api::Style::new(chosen, api::Color::EMPTY)}
-                    auto={api::Style::new(color, api::Color::EMPTY)}
-                    text=false
-                    title={l10n.text(words.color_title)}
-                    onchange={oncolor} />
-                <button
-                    type="button"
-                    class="btn"
-                    data-test={words.configure_test}
-                    title={l10n.text(words.configure_hint)}
-                    onclick={onconfigure}
-                >
-                    <icon name="cog-6-tooth" />
-                </button>
-                <button
-                    type="button"
-                    class="btn"
-                    data-test={words.send_test}
-                    title={l10n.text(words.send_hint)}
-                    aria-haspopup="menu"
-                    onclick={onsend}
-                >
-                    <icon name="arrow-right-on-rectangle" />
-                </button>
-                <button
-                    ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
-                    type="button"
-                    class="btn btn-danger"
-                    data-test={words.forget_test}
-                    title={l10n.text(words.forget_hint)}
-                    onclick={onforget}
-                >
-                    <icon name="trash" />
-                </button>
+                <span class="segmented">
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test={words.configure_test}
+                        title={l10n.text(words.configure_hint)}
+                        onclick={onconfigure}
+                    >
+                        <icon name="cog-6-tooth" />
+                    </button>
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test={words.send_test}
+                        title={l10n.text(words.send_hint)}
+                        aria-haspopup="menu"
+                        onclick={onsend}
+                    >
+                        <icon name="arrow-right-on-rectangle" />
+                    </button>
+                    <button
+                        ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
+                        type="button"
+                        class="btn btn-danger"
+                        data-test={words.forget_test}
+                        title={l10n.text(words.forget_hint)}
+                        onclick={onforget}
+                    >
+                        <icon name="trash" />
+                    </button>
+                </span>
             </menu-identity>
         }
     };
@@ -718,11 +709,6 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 })
             };
 
-            let oncolor = {
-                let mix_view = mix_view.clone();
-                Callback::from(move |style: api::Style| mix_view.set_color(id, style.color))
-            };
-
             let onconfigure = {
                 let windows = windows.clone();
                 let windows_open = windows_open.clone();
@@ -751,11 +737,9 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
             made_row(
                 made,
                 mix_view.color_of(id),
-                mix_view.chosen_color(id),
                 mix_view.name_of(id, &l10n),
                 *forget == Some(made),
                 onopen,
-                oncolor,
                 onconfigure,
                 onsend,
                 onforget,
@@ -775,15 +759,15 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 {list}
 
                 <separator />
-                <menu-group>
-                    {window_row(
-                        "plus",
-                        "mixers-add-action",
-                        "toolbar-add-mix",
-                        false,
-                        on_add_mix.clone(),
-                    )}
-                </menu-group>
+                <button
+                    type="button"
+                    class="menu-ghost"
+                    data-test="toolbar-add-mix"
+                    title={l10n.text("toolbar-add-mix")}
+                    onclick={on_add_mix.clone()}
+                >
+                    <icon name="plus" />
+                </button>
             </>
         }
     };
@@ -800,11 +784,6 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     windows_open.set(false);
                     windows.show(WindowKind::Surface(id));
                 })
-            };
-
-            let oncolor = {
-                let surface_view = surface_view.clone();
-                Callback::from(move |style: api::Style| surface_view.set_color(id, style.color))
             };
 
             let onconfigure = {
@@ -835,11 +814,9 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
             made_row(
                 made,
                 surface_view.color_of(id),
-                surface_view.chosen_color(id),
                 surface_view.name_of(id, &l10n),
                 *forget == Some(made),
                 onopen,
-                oncolor,
                 onconfigure,
                 onsend,
                 onforget,
@@ -859,15 +836,15 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 {list}
 
                 <separator />
-                <menu-group>
-                    {window_row(
-                        "plus",
-                        "surfaces-add-action",
-                        "toolbar-add-surface",
-                        false,
-                        on_add_surface.clone(),
-                    )}
-                </menu-group>
+                <button
+                    type="button"
+                    class="menu-ghost"
+                    data-test="toolbar-add-surface"
+                    title={l10n.text("toolbar-add-surface")}
+                    onclick={on_add_surface.clone()}
+                >
+                    <icon name="plus" />
+                </button>
             </>
         }
     };

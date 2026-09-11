@@ -271,7 +271,6 @@ mixers-forget-prompt = Remove?
 # desk moves: a mixer is a *view* of the one mix everybody is sharing, so what
 # goes is the arrangement and not a strip, a route or a level.
 mixers-forget-cascade = This deletes the mixer's name, colour and strip arrangement. Channels, routes and levels are kept.
-mixers-add-action = Add a mixer
 # A mixer opened onto one strip's routes, or one DCA's assignments, which is a
 # panel beside the mixer rather than another view of it. Titled with the word
 # on the button that opened it; see `mix-showing-sends`.
@@ -330,7 +329,6 @@ surfaces-send-title = Send: { $name }
 surfaces-forget-hint = Remove this surface
 surfaces-forget-prompt = Remove?
 surfaces-forget-cascade = This deletes the surface's grid. The controls it displayed are kept.
-surfaces-add-action = Add a surface
 
 # The menu a right-click on any control opens. Pressing right-click a second time
 # gives the browser's own menu instead.

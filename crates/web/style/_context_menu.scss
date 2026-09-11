@@ -203,6 +203,14 @@ menu-item {
     }
 }
 
+.menu-ghost {
+    @include ghost-add;
+
+    padding: $padding-xs $padding;
+    min-height: calc(#{$line-height} * 1em + #{$padding-sm} * 2);
+    border-radius: $border-radius;
+}
+
 menu-item.menu-lead {
     flex: 1 1 auto;
 }
