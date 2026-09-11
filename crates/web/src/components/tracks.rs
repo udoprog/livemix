@@ -32,6 +32,7 @@ mod editor;
 mod lane;
 mod notes;
 mod player;
+mod player_waveform;
 mod takes;
 mod transport;
 mod view;
@@ -1003,6 +1004,7 @@ pub(crate) enum Msg {
     PlayerControl(api::TakePlayerCommand),
     PlayerPoll,
     PlayerState(u64, api::TakePlayerResponse),
+    PlayerPeaks(u64, Option<PeaksTail>),
     EditorSeam(Seamed),
     Quantize,
     QuantizeWhat(bool),
@@ -2441,6 +2443,7 @@ impl Component for Tracks {
             Msg::PlayerControl(command) => self.control_player(ctx, command),
             Msg::PlayerPoll => self.poll_player(ctx),
             Msg::PlayerState(token, response) => self.apply_player_state(ctx, token, response),
+            Msg::PlayerPeaks(token, tail) => self.apply_player_peaks(ctx, token, tail),
             Msg::EditorSeam(seamed) => self.editor_seam(seamed),
             Msg::Quantize => self.quantize(ctx),
             Msg::QuantizeWhat(lengths) => {

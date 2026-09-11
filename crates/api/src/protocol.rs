@@ -815,6 +815,10 @@ pub enum TakePlayerCommand {
     /// Play from frame zero, independently of the track transport.
     Restart,
     Unload,
+    /// Jump to a frame, clamped to what has been recorded so far. Leaves
+    /// playing/paused as it was, except that it un-finishes a take that had
+    /// played to its end.
+    Seek(u64),
 }
 
 #[derive(Debug, Encode, Decode)]

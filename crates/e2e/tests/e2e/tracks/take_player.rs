@@ -500,3 +500,76 @@ pub async fn a_takes_menu_play_follows_a_take_that_is_still_recording(
 
     Ok(())
 }
+
+/// The player position readout's leading `H:MM:SS.mmm`, in seconds -- so a
+/// scrub's direction can be checked as a number rather than as opaque text.
+fn elapsed_seconds(readout: &str) -> Result<f64> {
+    let elapsed = readout
+        .split(" / ")
+        .next()
+        .context("player position readout")?;
+    let mut parts = elapsed.split(':');
+    let hours: f64 = parts.next().context("hours")?.parse()?;
+    let minutes: f64 = parts.next().context("minutes")?.parse()?;
+    let seconds: f64 = parts.next().context("seconds")?.parse()?;
+    Ok(hours * 3600.0 + minutes * 60.0 + seconds)
+}
+
+/// **The player draws its own waveform, and a press on it seeks there.** The
+/// bar draws from the player's own request -- t_27de60c5's first question was
+/// whether it could just reuse the lane's per-part asking, and it cannot: the
+/// player asks for the whole take at its own fixed resolution, keyed to
+/// nothing a lane keeps. A press near the bar's start jumps playback there
+/// even mid-playback, through the same `TakePlayerCommand` the transport
+/// buttons use.
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_menu_player_draws_a_waveform_you_can_scrub(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 44_100 * 5).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+
+    driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
+
+    driver.snapshot("take-player-waveform").await?;
+
+    driver
+        .wait_until("the player to play a full second in", async || {
+            let text = driver
+                .find_one_by(TAKE_PLAYER_POSITION)
+                .await?
+                .text()
+                .await?;
+            Ok(elapsed_seconds(&text)? > 1.0)
+        })
+        .await?;
+
+    driver
+        .find_one_by(TAKE_PLAYER_WAVEFORM)
+        .await?
+        .click_by(-140, 0)
+        .await?;
+
+    driver
+        .wait_until(
+            "a press near the bar's start to seek the player there",
+            async || {
+                let text = driver
+                    .find_one_by(TAKE_PLAYER_POSITION)
+                    .await?
+                    .text()
+                    .await?;
+                Ok(elapsed_seconds(&text)? < 0.5)
+            },
+        )
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    driver.close_menu().await?;
+
+    Ok(())
+}

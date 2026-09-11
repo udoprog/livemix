@@ -11,6 +11,7 @@ pub use take_player::{
     a_take_player_feeds_a_bus_without_starting_transport,
     a_takes_menu_offers_no_play_with_no_bus_to_attach_to,
     a_takes_menu_play_follows_a_take_that_is_still_recording,
+    a_takes_menu_player_draws_a_waveform_you_can_scrub,
 };
 
 mod vertical_view;
@@ -1098,6 +1099,8 @@ const TAKE_PLAYER_STOP: &str = "[data-test='take-player-stop']";
 const TAKE_PLAYER_RESTART: &str = "[data-test='take-player-restart']";
 const TAKE_PLAYER_POSITION: &str = "[data-test='take-player-position']";
 const TAKE_PLAYER_ERROR: &str = "[data-test='take-player-error']";
+const TAKE_PLAYER_WAVEFORM: &str = "[data-test='take-player-waveform']";
+const TAKE_PLAYER_WAVE_DRAWN: &str = "[data-test='take-player-waveform'] svg.tracks-wave polygon";
 
 /// **A take's own menu opens a player, and the player plays that take**,
 /// independently of the transport - closing it leaves nothing behind.

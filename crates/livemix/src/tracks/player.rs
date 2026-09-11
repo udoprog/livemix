@@ -113,6 +113,11 @@ pub(crate) struct Player {
     restarted: AtomicU64,
     position: AtomicU64,
     finished: AtomicBool,
+    /// Where the last `Seek` wants the cursor, and a count that tells
+    /// `Playback::inject` a new one arrived. Kept apart from `command` because
+    /// a seek changes neither the playing bit nor the restart count.
+    seek_target: AtomicU64,
+    seek_revision: AtomicU64,
 }
 
 impl Player {
@@ -138,6 +143,8 @@ impl Player {
             restarted: AtomicU64::new(0),
             position: AtomicU64::new(0),
             finished: AtomicBool::new(false),
+            seek_target: AtomicU64::new(0),
+            seek_revision: AtomicU64::new(0),
         }))
     }
 
@@ -186,6 +193,17 @@ impl Player {
 
     pub(crate) fn command(&self, command: api::TakePlayerCommand) {
         use api::TakePlayerCommand::*;
+
+        // A seek touches neither the playing bit nor the restart count, so it
+        // is published on its own pair of atomics rather than through the
+        // packed `command` word below.
+        if let Seek(frame) = command {
+            let frame = frame.min(self.source.frames().unwrap_or(self.frames));
+            self.seek_target.store(frame, Ordering::Release);
+            self.seek_revision.fetch_add(1, Ordering::Release);
+            return;
+        }
+
         let _ = self
             .command
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
@@ -195,6 +213,7 @@ impl Player {
                     Play => (restart << 32) | u64::from(revision) | 1,
                     Stop | Unload => (restart << 32) | u64::from(revision),
                     Restart => (restart.wrapping_add(1) << 32) | u64::from(revision) | 1,
+                    Seek(_) => unreachable!("Seek returns above"),
                 })
             });
     }
@@ -219,6 +238,7 @@ impl Player {
             command: self.restarted.load(Ordering::Acquire) << 32,
             position,
             finished: self.finished.load(Ordering::Acquire),
+            seek_seen: self.seek_revision.load(Ordering::Acquire),
             block: vec![0.0; crate::MAX_BLOCK_FRAMES * usize::from(self.channels)],
         }
     }
@@ -230,6 +250,7 @@ pub(crate) struct Playback {
     command: u64,
     position: u64,
     finished: bool,
+    seek_seen: u64,
     block: Vec<f32>,
 }
 
@@ -247,6 +268,19 @@ impl Playback {
             self.player
                 .restarted
                 .store(command >> 32, Ordering::Release);
+        }
+        // A seek is independent of the playing/restart command above: it
+        // moves the cursor without itself starting, stopping, or restarting
+        // playback. `self.source.read` below is what turns the new position
+        // into a real seek on a still-recording take's `Cursor`, the moment
+        // playback is next injected -- see buffered.rs.
+        let seek_revision = self.player.seek_revision.load(Ordering::Acquire);
+        if seek_revision != self.seek_seen {
+            self.seek_seen = seek_revision;
+            self.position = self.player.seek_target.load(Ordering::Acquire);
+            self.finished = false;
+            self.player.position.store(self.position, Ordering::Release);
+            self.player.finished.store(false, Ordering::Release);
         }
         if command & 1 == 0 || rate != self.player.rate || out.len == 0 {
             return;

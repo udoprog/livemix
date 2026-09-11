@@ -8,11 +8,11 @@ use super::*;
 /// `ws::Request` handle invokes nothing -- has no other way back into
 /// `want_peaks`'s reach; see `a_lost_response_wedges_a_live_lane_for_good`
 /// below.
-const MAX_ASKING_PASSES: u32 = 50;
+pub(super) const MAX_ASKING_PASSES: u32 = 50;
 
 /// Continue in the request's units, provided the held window still covers its
 /// beginning. A decimated tail alone must first be replaced by the full window.
-fn continuation_from(held: &Peaks, ask: &Ask) -> Option<u32> {
+pub(super) fn continuation_from(held: &Peaks, ask: &Ask) -> Option<u32> {
     let stride = u64::from(held.bucket.max(1));
     let want = u64::from(ask.bucket.max(1));
     let start = ask.offset.saturating_add(u64::from(ask.from) * want);

@@ -70,6 +70,56 @@ fn completed_take_player_stops_resumes_restarts_and_finishes_partial_blocks() {
 }
 
 #[test]
+fn seek_moves_the_cursor_on_the_next_inject_without_touching_play_state() {
+    let samples: Vec<_> = (1..=10).map(|n| n as f32 / 16.0).collect();
+    let player = loaded(&samples, 1);
+    let mut playback = player.attach();
+    player.command(Command::Play);
+    assert_eq!(render(&mut playback, 48_000), samples[..4]);
+
+    player.command(Command::Seek(8));
+    // Not applied until the next inject, exactly like Restart's reset above.
+    assert_eq!(player.state(48_000).position, 4);
+    assert_eq!(
+        render(&mut playback, 48_000),
+        [samples[8], samples[9], 0.0, 0.0]
+    );
+    assert!(
+        !player.state(48_000).playing,
+        "reading onto the take's true end still finishes it"
+    );
+
+    // A seek is applied whether or not the take is playing, so a scrub over a
+    // finished take moves its readout without Play pressed again -- audio
+    // itself only resumes once Play is.
+    player.command(Command::Seek(2));
+    assert_eq!(
+        render(&mut playback, 48_000),
+        [0.0; 4],
+        "seeking a stopped take must not itself start playing it"
+    );
+    assert_eq!(player.state(48_000).position, 2);
+
+    player.command(Command::Play);
+    assert_eq!(render(&mut playback, 48_000), samples[2..6]);
+}
+
+#[test]
+fn seek_clamps_to_what_has_actually_been_recorded() {
+    let samples: Vec<_> = (1..=10).map(|n| n as f32 / 16.0).collect();
+    let player = loaded(&samples, 1);
+    let mut playback = player.attach();
+    player.command(Command::Play);
+    player.command(Command::Seek(1_000));
+    assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
+    assert_eq!(
+        player.state(48_000).position,
+        10,
+        "a seek past the end clamps to the take's known length"
+    );
+}
+
+#[test]
 fn take_player_reaches_each_bus_through_its_real_mix() {
     for selected in 0..2 {
         let player = loaded(&[0.25, 0.75, 0.5, 0.125, 0.25, 0.75, 0.5, 0.125], 2);

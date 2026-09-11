@@ -535,6 +535,27 @@ $take-band: $padding-lg;
     }
 }
 
+.tracks-take-player-waveform {
+    position: relative;
+    display: block;
+    height: 48px;
+    background: $sunken-color;
+    border-radius: $border-radius;
+    overflow: hidden;
+    cursor: ew-resize;
+    touch-action: none;
+}
+
+.tracks-take-player-head {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: $link-color;
+    pointer-events: none;
+}
+
 .tracks-part {
     position: absolute;
     top: 0;

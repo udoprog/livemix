@@ -7,6 +7,7 @@
 //! transport, and closing it unloads the bus's player rather than leaving it
 //! standing.
 
+use super::player_waveform::PlayerWaveform;
 use super::*;
 
 /// How often the open player asks its bus what it is doing.
@@ -18,13 +19,14 @@ const POLL_MS: i32 = 100;
 /// were sent.
 #[derive(Debug)]
 pub(crate) struct PlayerOpen {
-    snippet_id: SnippetId,
+    pub(super) snippet_id: SnippetId,
     bus_id: BusId,
     x: f64,
     y: f64,
-    token: u64,
-    state: Option<api::TakePlayerState>,
+    pub(super) token: u64,
+    pub(super) state: Option<api::TakePlayerState>,
     error: Option<String>,
+    pub(super) waveform: PlayerWaveform,
 }
 
 impl PlayerOpen {
@@ -97,6 +99,7 @@ impl Tracks {
             token,
             state: None,
             error: None,
+            waveform: PlayerWaveform::default(),
         });
 
         self.player_ticker = Some(Ticker::every(ctx, POLL_MS, || Msg::PlayerPoll));
@@ -216,6 +219,8 @@ impl Tracks {
             );
         }
 
+        self.want_player_peaks(ctx);
+
         true
     }
 
@@ -304,6 +309,8 @@ impl Tracks {
                 if let Some(error) = player.error.clone() {
                     <menu-note data-test="take-player-error">{error}</menu-note>
                 }
+
+                {self.player_waveform_view(ctx)}
 
                 {menu_row([play, stop, restart])}
 
