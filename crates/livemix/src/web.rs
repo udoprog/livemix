@@ -2518,8 +2518,8 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                if shared.recording(request.recording_id).is_some() {
-                    browser::reveal(&shared.tracks_directory());
+                if let Some(dir) = take_directory(&shared, request.recording_id) {
+                    browser::reveal(&dir);
                 }
 
                 outgoing.write(api::Empty);
@@ -3181,9 +3181,23 @@ async fn snippet_notes(
     }
 }
 
+/// **Where a take's recording lives, resolved from its own id.** `None` for
+/// an id that names no take - the caller reveals nothing rather than opening
+/// a directory nobody asked about, which is what keeps a client that can only
+/// ever name a take from steering `browser::reveal` anywhere else. Split out
+/// of the `RevealTake` request handler so this resolution is checkable
+/// without shelling out to a real desktop opener the way that handler does.
+fn take_directory(
+    shared: &shared::SharedState<'_>,
+    recording_id: api::RecordingId,
+) -> Option<std::path::PathBuf> {
+    shared.recording(recording_id)?;
+    Some(shared.tracks_directory())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Export;
+    use super::{Export, take_directory};
 
     #[tokio::test]
     async fn take_player_load_uses_the_configured_storage_and_keeps_a_working_player_on_error() {
@@ -3253,6 +3267,34 @@ mod tests {
         playback.inject(&mut scratch, 48_000, 8);
         assert_eq!(scratch.channels[0], [0.25; 8]);
         assert!(player.state(48_000).playing, "A flushed header is not EOF");
+    }
+
+    /// **A reveal request names a take, never a path, and the server is the
+    /// only one that turns one into the other.** A recording that exists
+    /// resolves to the one directory every live take's file already sits in;
+    /// an id naming nothing - the shape a client sending anything but a real
+    /// take's id would take - resolves to nothing, so `RevealTake` never asks
+    /// `browser::reveal` to open a directory nobody asked about.
+    #[tokio::test]
+    async fn a_reveal_request_resolves_only_a_take_that_exists() {
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory).unwrap();
+        let state = shared.shared();
+
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, _) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
+
+        assert_eq!(
+            take_directory(&state, recording_id),
+            Some(std::path::PathBuf::from("/takes"))
+        );
+
+        assert_eq!(take_directory(&state, api::RecordingId::random()), None);
     }
 
     /// **A refusal keeps its words and a fault does not.** The downcast has to

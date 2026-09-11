@@ -745,9 +745,6 @@ const TAKE_USERS: &str = "[data-test='take-users']";
 const TAKE_COPY_PATH: &str = "[data-test='take-copy-path']";
 const TAKE_REVEAL: &str = "[data-test='take-reveal']";
 
-/// The toolbar's warning triangle, grown where a request went nowhere.
-const ERRORS: &str = "toolbar icon[name='exclamation-triangle'].danger";
-
 /// **A take says which file it plays, and how many takes are playing it.**
 #[tracing::instrument(skip_all)]
 pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
@@ -791,15 +788,15 @@ pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
         "the path does not end in the file it names"
     );
 
+    // Not clicked: it asks the server to run a real desktop file browser,
+    // which a headless run has none of, and which a person's own run should
+    // not pop up as a side effect of the suite passing.
     let reveal = driver.find_one_by(TAKE_REVEAL).await?;
 
     ensure!(
         reveal.attr("title").await?.contains("folder"),
         "the reveal button does not say what it does"
     );
-
-    reveal.click().await?;
-    driver.wait_count(ERRORS, 0).await?;
 
     Ok(())
 }
