@@ -11,10 +11,11 @@ use yew::prelude::*;
 use musli_web::web03::prelude::*;
 
 use crate::Global;
+use crate::components::strip_select::strip_swatch;
 use crate::components::{
-    Block, ConfigTarget, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch,
-    QuantizeMenu, Readout, RollBand, Rotary, Swatch, TransportBar, Waveform, block_row, menu_row,
-    quantize_label, timecode,
+    Block, Choice, ConfigTarget, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch,
+    QuantizeMenu, Readout, RollBand, Rotary, Select, Swatch, TransportBar, Waveform, block_row,
+    menu_row, quantize_label, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -1000,6 +1001,7 @@ pub(crate) enum Msg {
     EditNotes(TrackId),
     EditTakeNotes(SnippetId),
     OpenTakePlayer(SnippetId, BusId),
+    SetPlayerBus(BusId),
     ClosePlayer,
     PlayerControl(api::TakePlayerCommand),
     PlayerPoll,
@@ -1086,6 +1088,15 @@ pub(crate) struct Tracks {
     /// Counts every player opened, so a late answer from one that already
     /// closed or was replaced can be told from the one in front of it.
     player_token: u64,
+    /// **The bus the take player was last pointed at by hand, for the rest of
+    /// this session.** Not the track's own config -- a track already has
+    /// `playback_insertion` and `feed`, and this is neither: it is a property
+    /// of the player surface itself, in this component, for as long as it
+    /// stays mounted. It outlives any one player closing, but not a reload,
+    /// and is left in place (never cleared) once its bus is gone -- a lookup
+    /// against it just falls through to whatever the player would have
+    /// opened on anyway.
+    player_bus_choice: Option<BusId>,
     head_sizing: Option<(i32, u32)>,
     head_drag: Option<u32>,
     /// **Whether the grip is holding the pointer**, which the head has to be
@@ -1231,6 +1242,7 @@ impl Component for Tracks {
             player: None,
             player_ticker: None,
             player_token: 0,
+            player_bus_choice: None,
             head_sizing: None,
             head_drag: None,
             resizing_head: Rc::new(Cell::new(false)),
@@ -1315,6 +1327,9 @@ impl Component for Tracks {
             }
             Msg::Changed => {
                 let mut shut = false;
+                let player_bus_gone = self.player.as_ref().is_some_and(|player| {
+                    self.global.buses().borrow().get(&player.bus_id()).is_none()
+                });
 
                 {
                     let tracks = self.global.tracks().borrow();
@@ -1396,6 +1411,14 @@ impl Component for Tracks {
                 // release, and the pitch would be left sounding.
                 if shut {
                     self.release_audition();
+                }
+
+                // The bus an open player was attached to just went away --
+                // there is nothing left for it to play into, so it closes
+                // the same way opening it would have simply left Play off
+                // the take's menu had the bus already been gone.
+                if player_bus_gone {
+                    self.close_player();
                 }
 
                 self.want_peaks(ctx);
@@ -2439,6 +2462,7 @@ impl Component for Tracks {
             Msg::EditNotes(track_id) => self.edit_notes(track_id),
             Msg::EditTakeNotes(snippet_id) => self.edit_take_notes(snippet_id),
             Msg::OpenTakePlayer(snippet_id, bus_id) => self.open_player(ctx, snippet_id, bus_id),
+            Msg::SetPlayerBus(bus_id) => self.set_player_bus(ctx, bus_id),
             Msg::ClosePlayer => self.close_player(),
             Msg::PlayerControl(command) => self.control_player(ctx, command),
             Msg::PlayerPoll => self.poll_player(ctx),

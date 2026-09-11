@@ -393,7 +393,7 @@ impl Tracks {
 
         let player_bus = recording
             .filter(|r| !r.signal.is_midi())
-            .and_then(|_| self.player_bus(track));
+            .and_then(|_| self.effective_player_bus(track));
 
         let takes = self
             .global

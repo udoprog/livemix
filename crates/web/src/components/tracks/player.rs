@@ -33,6 +33,10 @@ impl PlayerOpen {
     fn point(&self) -> (f64, f64) {
         (self.x, self.y)
     }
+
+    pub(super) fn bus_id(&self) -> BusId {
+        self.bus_id
+    }
 }
 
 impl Tracks {
@@ -51,6 +55,93 @@ impl Tracks {
             .values()
             .next()
             .map(|bus| bus.id)
+    }
+
+    /// Where a take's player actually opens: the bus chosen for it by hand
+    /// earlier this session, if it is still on the desk, else wherever
+    /// [`Self::player_bus`] would have sent it anyway. A choice that has gone
+    /// -- its bus removed since -- is not cleared, just no longer looked at;
+    /// there is nothing to fall further back to but the same derived answer a
+    /// fresh player would have used.
+    pub(super) fn effective_player_bus(&self, track: &Track) -> Option<BusId> {
+        if let Some(bus_id) = self.player_bus_choice {
+            if self.global.buses().borrow().get(&bus_id).is_some() {
+                return Some(bus_id);
+            }
+        }
+
+        self.player_bus(track)
+    }
+
+    /// Every bus a take could be pointed at, as a flat list -- there is
+    /// exactly one kind of answer here, unlike a feed's tap-or-strip choice,
+    /// so unlike `strip_select`'s own list nothing is grouped.
+    fn bus_choices(&self) -> Vec<Choice<BusId>> {
+        self.global
+            .buses()
+            .borrow()
+            .values()
+            .map(|bus| {
+                let target = TrackTarget::Bus { id: bus.id };
+
+                Choice::new(bus.id, bus.name.clone())
+                    .glyph(strip_swatch(&self.global, &self.l10n, Some(target)))
+                    .key(bus.name.clone())
+            })
+            .collect()
+    }
+
+    /// Move the open player onto a different bus, in place: the popover stays
+    /// anchored where it was and stays on the same take, only what it plays
+    /// into changes. Remembered for the rest of the session, so the next
+    /// take played opens on this bus rather than back on whatever it would
+    /// have been derived to.
+    pub(crate) fn set_player_bus(&mut self, ctx: &Context<Self>, bus_id: BusId) -> bool {
+        let Some(player) = &self.player else {
+            return false;
+        };
+
+        if player.bus_id == bus_id {
+            return false;
+        }
+
+        let snippet_id = player.snippet_id;
+        let x = player.x;
+        let y = player.y;
+        let old_bus = player.bus_id;
+
+        let Some(path) = self.take_file(snippet_id) else {
+            return false;
+        };
+
+        self.global
+            .control_take_player(old_bus, api::TakePlayerCommand::Unload, Callback::noop());
+
+        self.player_bus_choice = Some(bus_id);
+
+        self.player_token = self.player_token.wrapping_add(1);
+        let token = self.player_token;
+
+        self.player = Some(PlayerOpen {
+            snippet_id,
+            bus_id,
+            x,
+            y,
+            token,
+            state: None,
+            error: None,
+        });
+
+        self.player_ticker = Some(Ticker::every(ctx, POLL_MS, || Msg::PlayerPoll));
+
+        self.global.load_take_player(
+            bus_id,
+            path,
+            ctx.link()
+                .callback(move |response| Msg::PlayerState(token, response)),
+        );
+
+        true
     }
 
     /// The recording file a take plays, as the player's endpoints want it.
@@ -248,6 +339,18 @@ impl Tracks {
         let title = recording.map(|r| r.file.clone()).unwrap_or_default();
         let rate_note = recording.map(|r| self.rate_note(r)).unwrap_or_default();
 
+        let bus_id = player.bus_id;
+        let bus_select = html! {
+            <menu-item class="menu-form">
+                <Select<BusId>
+                    current={bus_id}
+                    options={self.bus_choices()}
+                    prompt={self.l10n.text("tracks-take-player-bus")}
+                    test="take-player-bus"
+                    onchange={link.callback(Msg::SetPlayerBus)} />
+            </menu-item>
+        };
+
         let playing = player.state.as_ref().is_some_and(|s| s.playing);
 
         let (elapsed, duration) = player
@@ -305,6 +408,8 @@ impl Tracks {
                 </menu-identity>
 
                 {rate_note}
+
+                {bus_select}
 
                 if let Some(error) = player.error.clone() {
                     <menu-note data-test="take-player-error">{error}</menu-note>
