@@ -7461,6 +7461,19 @@ pub async fn the_editor_fits_a_narrow_window_without_scrolling_sideways(
     driver.set_window_size(760, 700).await?;
     driver.wait_count(EDITOR_ROLL, 1).await?;
 
+    let document = driver
+        .find_one_by("body")
+        .await?
+        .prop("clientWidth")
+        .await?
+        .parse::<f64>()?;
+
+    ensure!(
+        (document - 760.0).abs() < 40.0,
+        "the document is {document}px wide where the window was set to 760px, \
+         so something else is docked and eating the rest"
+    );
+
     for selector in [EDITOR, ".tracks-editor-body", ".tracks-editor-head"] {
         let element = driver.find_one_by(selector).await?;
 
