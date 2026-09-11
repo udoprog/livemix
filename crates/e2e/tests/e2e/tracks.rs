@@ -222,9 +222,21 @@ async fn import_take_of(
     session: &e2e::Session,
     frames: u32,
 ) -> Result<()> {
+    import_take_at(driver, session, 44_100, frames).await
+}
+
+/// The same, but at a chosen sample rate - for a test that plays the take back
+/// through the real engine (`internal_audio`), which runs at its own fixed
+/// rate and silently declines to advance a take recorded at any other one.
+async fn import_take_at(
+    driver: &mut e2e::TestDriver,
+    session: &e2e::Session,
+    rate: u32,
+    frames: u32,
+) -> Result<()> {
     one_lane(driver).await?;
 
-    let wav = session.write_wav("import.wav", 44_100, frames)?;
+    let wav = session.write_wav("import.wav", rate, frames)?;
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;

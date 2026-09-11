@@ -522,12 +522,19 @@ fn elapsed_seconds(readout: &str) -> Result<f64> {
 /// nothing a lane keeps. A press near the bar's start jumps playback there
 /// even mid-playback, through the same `TakePlayerCommand` the transport
 /// buttons use.
+///
+/// The fixture is written at 48kHz, matching the engine's own rate:
+/// `Playback::inject` silently declines to advance a take recorded at any
+/// other rate (its `rate != self.player.rate` guard), so a mismatched
+/// fixture would never move no matter what `Seek` does -- this is what sent
+/// this card's e2e test back from review in the first place, misread as the
+/// player never having started at all.
 #[tracing::instrument(skip_all)]
 pub async fn a_takes_menu_player_draws_a_waveform_you_can_scrub(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    import_take_of(driver, session, 44_100 * 5).await?;
+    import_take_at(driver, session, 48_000, 48_000 * 5).await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
@@ -550,7 +557,7 @@ pub async fn a_takes_menu_player_draws_a_waveform_you_can_scrub(
     driver
         .find_one_by(TAKE_PLAYER_WAVEFORM)
         .await?
-        .click_by(-140, 0)
+        .click_by(-190, 0)
         .await?;
 
     driver
