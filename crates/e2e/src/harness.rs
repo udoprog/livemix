@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use tracing_subscriber::filter::LevelFilter;
@@ -282,7 +282,7 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
         .map(|_| worker(queue.clone(), report.clone(), cancel.clone(), grace, limit))
         .collect::<FuturesUnordered<_>>();
 
-    let mut interrupt = pin!(tokio::signal::ctrl_c());
+    let mut interrupt = pin!(interrupted());
 
     loop {
         tokio::select! {
@@ -290,7 +290,9 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
                 Some(result) => result?,
                 None => break,
             },
-            _ = &mut interrupt, if !cancel.stopped() => {
+            result = &mut interrupt, if !cancel.stopped() => {
+                result?;
+
                 println!(
                     "\ninterrupted: finishing what is running, then saving the session \
                      (giving it {}s)",
@@ -373,6 +375,37 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
     }
 
     Ok(ok)
+}
+
+/// Resolves on the first signal that asks this run to stop while leaving what
+/// is already running room to finish: Ctrl-C, or SIGTERM, which is how an
+/// outer `timeout` and most supervisors end a process (see `run_lock`'s note
+/// on the outer `timeout` this suite is usually run under).
+///
+/// Ctrl-C was already caught this way before SIGTERM joined it here, which is
+/// why only SIGTERM is new: both signals default to ending the process at
+/// once -- no unwind, no [`Drop`] -- and awaiting [`tokio::signal::ctrl_c`] is
+/// what already stood between a Ctrl-C and that. Nothing stood between a
+/// SIGTERM and it, which is exactly the gap that left a browser's driver --
+/// and the browser under it -- running for days after a run that never got
+/// the chance to close them.
+#[cfg(unix)]
+async fn interrupted() -> Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    // Installed before anything is awaited, so a signal cannot land in the gap
+    // between this function starting and the wait beginning.
+    let mut term = signal(SignalKind::terminate()).context("installing a SIGTERM handler")?;
+
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => result.context("waiting for Ctrl-C"),
+        _ = term.recv() => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+async fn interrupted() -> Result<()> {
+    tokio::signal::ctrl_c().await.context("waiting for Ctrl-C")
 }
 
 /// Set when the run is asked to stop, and what a worker waits on to hear it.
@@ -682,6 +715,125 @@ mod lifecycle_tests {
         assert_eq!(queue.borrow().len(), 1);
         assert_eq!(report.borrow().session.counts(), (0, 0, 2));
         assert!(report.borrow().failures.is_empty());
+    }
+}
+
+/// **`interrupted()` catches a real SIGTERM, not just the in-process `Cancel`
+/// plumbing the tests above exercise.**
+///
+/// This needs two processes: catching a signal is a whole-process effect, and
+/// sending SIGTERM to the thread running this test would take the entire
+/// `--lib` binary down with it, every other test included. So the test re-execs
+/// itself, filtered down to just this one test, with an environment variable
+/// telling that second copy to run the child half instead of the real test
+/// body; the parent half sends the signal and reads the child's own report of
+/// what happened over its stdout.
+#[cfg(all(test, unix))]
+mod signal_tests {
+    use std::io::{BufRead, Write as _};
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    const CHILD_ENV: &str = "E2E_INTERRUPTED_SIGNAL_CHILD";
+    const READY: &str = "armed";
+    const CAUGHT: &str = "interrupted";
+    const WAIT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn a_sigterm_resolves_interrupted_instead_of_ending_the_process() {
+        if std::env::var_os(CHILD_ENV).is_some() {
+            child();
+        }
+
+        let exe = std::env::current_exe().expect("this test's own binary");
+        let mut child = Command::new(exe)
+            .arg("harness::signal_tests::a_sigterm_resolves_interrupted_instead_of_ending_the_process")
+            .arg("--exact")
+            .arg("--nocapture")
+            .env(CHILD_ENV, "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawning the child copy of this test binary");
+
+        // A guard, not a leaked-process test in its own right: if an
+        // assertion below fires first, this still reaps what it started
+        // rather than leaving a hung child behind for the next run to trip
+        // over -- the exact failure mode this whole card is about.
+        struct KillOnDrop(std::process::Child);
+        impl Drop for KillOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let stdout = child.stdout.take().expect("the child's stdout");
+        let mut child = KillOnDrop(child);
+
+        let (lines_tx, lines_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if lines_tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+
+        // libtest's own harness talks first -- a blank line, then "running 1
+        // test" -- so the marker is somewhere in the stream, not necessarily
+        // the next thing in it.
+        let recv = |what: &str| {
+            let deadline = Instant::now() + WAIT;
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match lines_rx.recv_timeout(left) {
+                    Ok(line) if line == what => return,
+                    Ok(_) => continue,
+                    Err(_) => panic!("the child never said {what:?} within {WAIT:?}"),
+                }
+            }
+        };
+
+        recv(READY);
+
+        let pid = child.0.id() as i32;
+        assert_eq!(
+            unsafe { libc::kill(pid, libc::SIGTERM) },
+            0,
+            "sending SIGTERM to the child"
+        );
+
+        recv(CAUGHT);
+
+        let status = child.0.wait().expect("waiting for the child to exit");
+        assert!(status.success(), "child exited as {status:?}, not cleanly");
+    }
+
+    /// The child half, run only inside the re-exec above: announce readiness,
+    /// wait on the real `interrupted()` this suite runs under, announce that it
+    /// fired, and exit -- all before libtest's own harness gets a chance to
+    /// report a pass or fail for a test body that never returns to it.
+    fn child() -> ! {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("building the child's runtime");
+
+        runtime.block_on(async {
+            println!("{READY}");
+            std::io::stdout().flush().expect("flushing armed");
+
+            super::interrupted()
+                .await
+                .expect("interrupted() failed instead of catching the signal");
+
+            println!("{CAUGHT}");
+            std::io::stdout().flush().expect("flushing interrupted");
+        });
+
+        std::process::exit(0)
     }
 }
 
