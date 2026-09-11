@@ -83,8 +83,13 @@ pub async fn a_quiet_bucket_append_preserves_the_earlier_transient(
         wav.write_sample(sample)?;
     }
     wav.finalize()?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .find_one_by(CONFIG_TRACK_IMPORT)
+        .await?
+        .click()
+        .await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?

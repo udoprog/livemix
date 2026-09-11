@@ -50,8 +50,13 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
     one_lane(driver).await?;
     let frames = if live { 48_000 * 30 } else { 48_000 * 5 };
     let wav = session.write_wav("player.wav", 48_000, frames)?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .find_one_by(CONFIG_TRACK_IMPORT)
+        .await?
+        .click()
+        .await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?

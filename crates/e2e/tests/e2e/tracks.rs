@@ -125,41 +125,49 @@ pub async fn a_grid_can_be_any_interval_in_seconds(
     Ok(())
 }
 
-/// The lane menu's Import, the picker it opens, and the take it lands.
-const LANE_MENU_IMPORT: &str = "[data-test='lane-menu-import']";
+/// The settings page's own way to bring in a file, and the take it lands.
+const CONFIG_TRACK_IMPORT: &str = "[data-test='config-track-import']";
 const IMPORT_FILE: &str = "[data-test='import-file']";
 const TAKE: &str = "[data-test='take']";
 
 /// What a take's file holds, and what its lane records, each drawn with the same
-/// read-only run of three readings.
+/// read-only run of three readings - the lane's own pair now on the settings
+/// page, beside the capture picker above them.
 const TAKE_FORMAT: &str = "[data-test='take-format']";
-const LANE_FORMAT: &str = "[data-test='lane-format']";
+const CONFIG_TRACK_FORMAT_AUDIO: &str = "[data-test='config-track-format-audio']";
 const FORMAT_FIELD: &str = ".format-field";
-const LANE_MIDI_FORMAT: &str = "[data-test='lane-midi-format']";
+const CONFIG_TRACK_FORMAT_MIDI: &str = "[data-test='config-track-format-midi']";
 
+/// Opens the track's settings page when it is not already the one standing -
+/// see `track_points`'s own note on why `[data-window='config']` alone is not
+/// enough to tell.
 async fn lane_formats(driver: &TestDriver, audio: bool, midi: bool) -> Result<()> {
-    driver.wait_count(LANE_FORMAT, usize::from(audio)).await?;
+    if driver.find_all(By::Css(CONFIG_TRACK_TAP)).await?.is_empty() {
+        let head = driver.find_one_by(LANE_HEAD).await?;
+        open_lane_settings(driver, &head).await?;
+    }
+
     driver
-        .wait_count(LANE_MIDI_FORMAT, usize::from(midi))
+        .wait_count(CONFIG_TRACK_FORMAT_AUDIO, usize::from(audio))
         .await?;
     driver
-        .wait_count("[data-test='lane-format-audio-label']", usize::from(audio))
-        .await?;
-    driver
-        .wait_count("[data-test='lane-format-midi-label']", usize::from(midi))
+        .wait_count(CONFIG_TRACK_FORMAT_MIDI, usize::from(midi))
         .await?;
     if audio {
         driver
-            .wait_texts("[data-test='lane-format-audio-label']", ["Audio"])
+            .wait_texts(
+                &format!(".form-field:has({CONFIG_TRACK_FORMAT_AUDIO}) .form-label"),
+                ["Audio"],
+            )
             .await?;
         driver
             .wait_texts(
-                &format!("{LANE_FORMAT} .form-hint"),
+                &format!("{CONFIG_TRACK_FORMAT_AUDIO} .form-hint"),
                 ["Rate", "Channels", "Samples"],
             )
             .await?;
         let values = driver
-            .find_all_texts(&format!("{LANE_FORMAT} .form-value"))
+            .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_AUDIO} .form-value"))
             .await?;
         ensure!(
             values[1..] == ["2", "32-bit float"],
@@ -168,16 +176,19 @@ async fn lane_formats(driver: &TestDriver, audio: bool, midi: bool) -> Result<()
     }
     if midi {
         driver
-            .wait_texts("[data-test='lane-format-midi-label']", ["MIDI"])
+            .wait_texts(
+                &format!(".form-field:has({CONFIG_TRACK_FORMAT_MIDI}) .form-label"),
+                ["MIDI"],
+            )
             .await?;
         driver
             .wait_texts(
-                &format!("{LANE_MIDI_FORMAT} .form-hint"),
+                &format!("{CONFIG_TRACK_FORMAT_MIDI} .form-hint"),
                 ["Timestamp rate", "Events"],
             )
             .await?;
         let values = driver
-            .find_all_texts(&format!("{LANE_MIDI_FORMAT} .form-value"))
+            .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_MIDI} .form-value"))
             .await?;
         ensure!(
             values.len() == 2 && values[1] == "MIDI 1.0 events",
@@ -185,7 +196,7 @@ async fn lane_formats(driver: &TestDriver, audio: bool, midi: bool) -> Result<()
         );
         if audio {
             let audio = driver
-                .find_all_texts(&format!("{LANE_FORMAT} .form-value"))
+                .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_AUDIO} .form-value"))
                 .await?;
             ensure!(
                 audio[0] == values[0],
@@ -213,8 +224,13 @@ async fn import_take_of(
 
     let wav = session.write_wav("import.wav", 44_100, frames)?;
 
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .find_one_by(CONFIG_TRACK_IMPORT)
+        .await?
+        .click()
+        .await?;
 
     driver
         .find_one_by(IMPORT_FILE)
@@ -254,8 +270,13 @@ async fn export_import(driver: &TestDriver, path: &std::path::Path, count: usize
             async || Ok(driver.find_all_texts(CLOCK).await? != before),
         )
         .await?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .find_one_by(CONFIG_TRACK_IMPORT)
+        .await?
+        .click()
+        .await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?
@@ -684,7 +705,6 @@ pub async fn a_midi_take_names_its_recorded_format_not_its_lanes_audio(
 
     // Importing notes onto an audio strip does not change what the lane is
     // configured to capture, nor what this already-recorded file contains.
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     lane_formats(driver, true, false).await?;
     driver.press_key(Key::Escape).await?;
 
@@ -890,15 +910,16 @@ pub async fn a_lane_says_what_it_records_the_way_a_take_says_what_it_holds(
 ) -> Result<()> {
     import_take(driver, session).await?;
 
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.wait_count(LANE_FORMAT, 1).await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver.wait_count(CONFIG_TRACK_FORMAT_AUDIO, 1).await?;
 
     driver
-        .wait_count(&format!("{LANE_FORMAT} {FORMAT_FIELD}"), 3)
+        .wait_count(&format!("{CONFIG_TRACK_FORMAT_AUDIO} {FORMAT_FIELD}"), 3)
         .await?;
 
     let said = driver
-        .find_all_texts(&format!("{LANE_FORMAT} {FORMAT_FIELD}"))
+        .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_AUDIO} {FORMAT_FIELD}"))
         .await?
         .join(" ");
 
@@ -913,7 +934,7 @@ pub async fn a_lane_says_what_it_records_the_way_a_take_says_what_it_holds(
     );
 
     driver
-        .wait_count(&format!("{LANE_FORMAT} input"), 0)
+        .wait_count(&format!("{CONFIG_TRACK_FORMAT_AUDIO} input"), 0)
         .await?;
 
     Ok(())
@@ -925,7 +946,6 @@ pub async fn lane_capture_metadata_separates_audio_from_midi(
     _: &mut Session,
 ) -> Result<()> {
     one_lane(driver).await?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     lane_formats(driver, true, false).await?;
     driver.press_key(Key::Escape).await?;
     driver.windows_run("toolbar-mixers", "mixers-open").await?;
@@ -937,7 +957,6 @@ pub async fn lane_capture_metadata_separates_audio_from_midi(
         .wait_count("[data-test='config-midi-enabled'][aria-pressed='true']", 1)
         .await?;
     driver.open_window(TRACKS_ENTRY).await?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     lane_formats(driver, true, true).await?;
 
     for (choice, audio, midi) in [(2, false, true), (1, true, false), (0, true, true)] {
@@ -958,7 +977,6 @@ pub async fn lane_capture_metadata_separates_audio_from_midi(
         .wait_count("[data-test='config-midi-enabled'][aria-pressed='false']", 1)
         .await?;
     driver.open_window(TRACKS_ENTRY).await?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     lane_formats(driver, false, false).await?;
     driver.wait_count(CAPTURE_ON, 0).await?;
     Ok(())
@@ -3007,8 +3025,13 @@ async fn import_midi(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Re
 async fn import_midi_onto_lane(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
     let take = session.write_midi("import.lmid", SEEDED_NOTES as u8)?;
 
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .find_one_by(CONFIG_TRACK_IMPORT)
+        .await?
+        .click()
+        .await?;
 
     driver
         .find_one_by(IMPORT_FILE)
@@ -3707,7 +3730,7 @@ pub async fn the_lane_menu_drops_the_wall_of_gesture_text(
     one_lane(driver).await?;
 
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.wait_count(LANE_MENU_IMPORT, 1).await?;
+    driver.wait_count(LANE_SETTINGS, 1).await?;
     driver.wait_count(LANE_GESTURE, 0).await?;
     driver.close_menu().await?;
 
@@ -5680,10 +5703,13 @@ pub async fn the_roll_paint_tool_adds_a_note_at_the_chosen_pitch(
     Ok(())
 }
 
-/// The three answers to what a lane records, and the marks on them.
-const CAPTURE: &str = "[data-test='lane-menu-capture']";
-const CAPTURE_ON: &str = "[data-test='lane-menu-capture'].active";
-const CAPTURE_OFF: &str = "[data-test='lane-menu-capture'].unavailable";
+/// The three answers to what a lane records, and the marks on them - on the
+/// settings page now, as three wrapping `Toggle`s rather than a segmented
+/// row, so greyed reads `.disabled` where a `Block`-based control would have
+/// read `.unavailable`.
+const CAPTURE: &str = "[data-test='config-track-capture']";
+const CAPTURE_ON: &str = "[data-test='config-track-capture'].active";
+const CAPTURE_OFF: &str = "[data-test='config-track-capture'].disabled";
 
 /// Keep the audio take's identity and growth across a MIDI capture change.
 async fn audio_survives_midi_toggle(driver: &mut TestDriver, separate: bool) -> Result<()> {
@@ -5727,16 +5753,16 @@ async fn audio_survives_midi_toggle(driver: &mut TestDriver, separate: bool) -> 
         .attr("data-len")
         .await?
         .parse()?;
-    driver
-        .context_press_nth(LANE_HEAD, usize::from(separate))
-        .await?;
     if separate {
+        driver.context_press_nth(LANE_HEAD, 1).await?;
         driver.press_nth("[data-test='lane-menu-arm']", 0).await?;
+        driver.close_menu().await?;
     } else {
+        let head = driver.find_one_by(LANE_HEAD).await?;
+        open_lane_settings(driver, &head).await?;
         driver.press_nth(CAPTURE, 1).await?;
         driver.wait_texts(CAPTURE_ON, ["Audio"]).await?;
     }
-    driver.close_menu().await?;
     driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
     audio_take_keeps_growing(driver, &original, before).await?;
     driver.wait_count(TAKE, 2).await?;
@@ -5753,10 +5779,10 @@ async fn audio_survives_midi_toggle(driver: &mut TestDriver, separate: bool) -> 
                 .attr("data-len")
                 .await?
                 .parse()?;
-            driver.context_press_nth(LANE_HEAD, 0).await?;
+            let head = driver.find_one_by(LANE_HEAD).await?;
+            open_lane_settings(driver, &head).await?;
             driver.press_nth(CAPTURE, choice).await?;
             driver.wait_texts(CAPTURE_ON, [text]).await?;
-            driver.close_menu().await?;
             driver
                 .wait_count(&format!("{TAKE}.recording"), active)
                 .await?;
@@ -5817,7 +5843,8 @@ pub async fn a_lane_offers_every_kind_and_disables_what_its_tap_cannot_give(
 ) -> Result<()> {
     one_lane(driver).await?;
 
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
     driver.wait_count(CAPTURE, 3).await?;
 
     driver.wait_count(CAPTURE_OFF, 2).await?;
@@ -5830,7 +5857,10 @@ pub async fn a_lane_offers_every_kind_and_disables_what_its_tap_cannot_give(
         "a kind is offered with nothing said about it: {said:?}"
     );
 
-    driver.snapshot("lane-menu-capture").await?;
+    driver.snapshot("track-settings-capture").await?;
+
+    driver.set_window_size(2400, 1000).await?;
+    driver.snapshot("track-settings-capture-wide").await?;
 
     Ok(())
 }
@@ -5854,7 +5884,8 @@ pub async fn a_bus_lane_capture_picker_changes_and_restores_every_kind(
     driver.wait_count("menu", 0).await?;
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
     driver.wait_count(CAPTURE, 3).await?;
     driver.wait_count(CAPTURE_OFF, 0).await?;
     driver.wait_texts(CAPTURE_ON, ["Both"]).await?;
@@ -5874,7 +5905,8 @@ pub async fn a_bus_lane_capture_picker_changes_and_restores_every_kind(
         // selection which was set locally by the button press.
         driver.reload().await?;
         driver.open_window(TRACKS_ENTRY).await?;
-        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+        let head = driver.find_one_by(LANE_HEAD).await?;
+        open_lane_settings(driver, &head).await?;
         driver.wait_texts(CAPTURE_ON, [text]).await?;
         driver.wait_count(CAPTURE_OFF, 0).await?;
         lane_formats(driver, audio, midi).await?;
@@ -5890,7 +5922,8 @@ pub async fn a_bus_lane_capture_picker_changes_and_restores_every_kind(
     driver.reload().await?;
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
     driver.wait_texts(CAPTURE_ON, ["MIDI"]).await?;
     driver.wait_count(CAPTURE_OFF, 0).await?;
     lane_formats(driver, false, true).await?;
@@ -5908,7 +5941,8 @@ pub async fn a_bus_lane_capture_picker_changes_and_restores_every_kind(
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     driver.find_one_by(MENU_SOURCE).await?.click().await?;
     driver.press_nth("[data-test='track-pick']", 0).await?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
     driver.wait_texts(CAPTURE_ON, ["MIDI"]).await?;
     driver.wait_count(CAPTURE_OFF, 2).await?;
     lane_formats(driver, false, true).await?;
@@ -5927,8 +5961,13 @@ pub async fn a_lane_draws_a_take_of_each_kind(
 
     let wav = session.write_wav("both.wav", 44_100, 44_100)?;
 
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .find_one_by(CONFIG_TRACK_IMPORT)
+        .await?
+        .click()
+        .await?;
 
     driver
         .find_one_by(IMPORT_FILE)
@@ -6042,8 +6081,13 @@ pub async fn a_double_click_opens_the_midi_take_without_adding_a_note(
 ) -> Result<()> {
     import_midi(driver, session).await?;
     let second = session.write_midi("second.lmid", SEEDED_NOTES as u8)?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .find_one_by(CONFIG_TRACK_IMPORT)
+        .await?
+        .click()
+        .await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?
@@ -7066,8 +7110,13 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
 ) -> Result<()> {
     import_midi(driver, session).await?;
     let second = session.write_midi("second.lmid", SEEDED_NOTES as u8)?;
-    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .find_one_by(CONFIG_TRACK_IMPORT)
+        .await?
+        .click()
+        .await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?
@@ -8045,8 +8094,13 @@ pub async fn quantize_undo_and_redo_cover_every_take(
             .map(|(at, data)| (*at, livemix::testing::MIDI_1_0, &data[..]))
             .collect::<Vec<_>>();
         std::fs::write(&path, livemix::testing::midi_take(48_000, &messages)?)?;
-        driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-        driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
+        let head = driver.find_one_by(LANE_HEAD).await?;
+        open_lane_settings(driver, &head).await?;
+        driver
+            .find_one_by(CONFIG_TRACK_IMPORT)
+            .await?
+            .click()
+            .await?;
         driver
             .find_one_by(IMPORT_FILE)
             .await?
