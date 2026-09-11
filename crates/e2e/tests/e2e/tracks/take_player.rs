@@ -659,7 +659,8 @@ pub async fn a_take_players_bus_is_switched_and_remembered_for_the_session(
 /// own. So the moment it opens there are two menus up, one nested in the
 /// other, and `close_menu` has to bring both down: a press that dismisses
 /// only the one it lands on strands the other, and every test that opens a
-/// menu from inside a menu ends holding it.
+/// menu from inside a menu ends holding it. Only the select's menu carries a
+/// catcher, which is why one is counted where two menus are.
 #[tracing::instrument(skip_all)]
 pub async fn a_menu_opened_inside_a_menu_is_closed_with_it(
     driver: &mut TestDriver,
@@ -677,8 +678,6 @@ pub async fn a_menu_opened_inside_a_menu_is_closed_with_it(
     driver.wait_count(PLAYER_BUS, 1).await?;
     driver.wait_count(MENU, 1).await?;
 
-    // The select's menu stands inside the player's own, which carries no
-    // catcher of its own -- so the select's is the only one this opens.
     driver.find_one_by(PLAYER_BUS).await?.click().await?;
     driver.wait_count(MENU, 2).await?;
     driver.wait_count(CATCHER, 1).await?;
