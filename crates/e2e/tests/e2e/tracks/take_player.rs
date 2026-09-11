@@ -573,3 +573,74 @@ pub async fn a_takes_menu_player_draws_a_waveform_you_can_scrub(
 
     Ok(())
 }
+
+/// **Picking a different bus in the open player moves it there, and the
+/// choice outlives that one player.** Closing it and opening it again --
+/// same take, in this case, since the point is the player's own memory and
+/// not the take's -- comes back on the bus chosen last, not back on
+/// whatever the take would have defaulted to on its own.
+#[tracing::instrument(skip_all)]
+pub async fn a_take_players_bus_is_switched_and_remembered_for_the_session(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
+    const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+    // Scoped under `menu`: `data-test='select-option'` is not unique to a
+    // Select's own rows -- ChoiceBar's always-on-page grid-spacing row reuses
+    // it too, and an unscoped selector picks those up as well.
+    const BUS_OPTION: &str = "menu [data-test='select-option']";
+    const BUS_OPTION_OTHER: &str = "menu [data-test='select-option']:not(.active)";
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.raise_tab("Mixer").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_BUS).await?.click().await?;
+    driver.wait_count(BUS_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.raise_tab("Tracks").await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_BUS, 1).await?;
+
+    let first = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+
+    driver.find_one_by(PLAYER_BUS).await?.click().await?;
+    driver.wait_count(BUS_OPTION, 2).await?;
+    driver.find_one_by(BUS_OPTION_OTHER).await?.click().await?;
+
+    driver
+        .wait_until("the player's bus reading to change", async || {
+            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != first)
+        })
+        .await?;
+
+    let switched = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    ensure!(
+        switched != first,
+        "picking the other bus did not change the player's reading"
+    );
+
+    driver.close_menu().await?;
+    driver.wait_count(PLAYER_BUS, 0).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_BUS, 1).await?;
+
+    let reopened = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    ensure!(
+        reopened == switched,
+        "reopening the player forgot the bus chosen last time: was \
+         {switched:?}, now {reopened:?}"
+    );
+
+    driver.close_menu().await?;
+
+    Ok(())
+}

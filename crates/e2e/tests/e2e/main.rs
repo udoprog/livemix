@@ -421,6 +421,7 @@ e2e::harness! {
         panning_the_timeline_moves_it_by_what_the_wheel_gave,
         the_tracks_view_survives_reload_and_is_shared_on_tab_open,
         a_take_player_feeds_a_bus_without_starting_transport(internal_audio),
+        a_take_players_bus_is_switched_and_remembered_for_the_session,
         a_live_take_player_follows_recording_and_stops_at_its_final_frame(internal_audio),
         a_takes_menu_play_follows_a_take_that_is_still_recording(internal_audio),
         a_takes_menu_player_draws_a_waveform_you_can_scrub(internal_audio),
