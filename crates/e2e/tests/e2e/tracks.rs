@@ -8807,3 +8807,51 @@ pub async fn the_library_lists_an_imported_recording(
 
     Ok(())
 }
+
+/// **The library's own Import brings a file in as a recording alone**, the
+/// opposite of [`import_take_at`]: the same upload and storage, but nothing
+/// is laid on any lane. A lane exists here so a take landing on it, wrongly,
+/// would be seen.
+#[tracing::instrument(skip_all)]
+pub async fn the_librarys_import_creates_no_take(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_WINDOW: &str = "[data-window='library']";
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const LIBRARY_NAME: &str = "[data-test='library-name']";
+    const LIBRARY_IMPORT: &str = "[data-test='library-import']";
+    const LIBRARY_IMPORT_FILE: &str = "[data-test='library-import-file']";
+
+    one_lane(driver).await?;
+    driver.wait_count(TAKE, 0).await?;
+
+    let wav = session.write_wav("library-import.wav", 44_100, 44_100)?;
+
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+
+    driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(LIBRARY_IMPORT_FILE)
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    let name = driver.find_one_by(LIBRARY_NAME).await?;
+    ensure!(
+        !name.attr("placeholder").await?.is_empty(),
+        "the imported row does not name the file it holds"
+    );
+
+    driver.snapshot("library-import").await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(TAKE, 0).await?;
+
+    Ok(())
+}
