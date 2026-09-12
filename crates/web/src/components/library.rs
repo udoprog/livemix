@@ -168,6 +168,9 @@ impl Library {
         let id = recording.recording_id;
         let uses = self.uses(&recording.uses);
 
+        let playable =
+            !recording.signal.is_midi() && recording_player_target(&self.global, id).is_some();
+
         let onname = link.callback(move |name| Msg::SetName(id, name));
         let onfolder = link.callback(move |folder| Msg::SetFolder(id, folder));
 
@@ -215,7 +218,7 @@ impl Library {
                 </span>
 
                 <span class="actions entity-actions">
-                    if recording_player_target(&self.global, id).is_some() {
+                    if playable {
                         <button
                             type="button"
                             class="entity-action"
