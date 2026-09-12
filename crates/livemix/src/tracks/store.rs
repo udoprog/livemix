@@ -413,6 +413,15 @@ fn capture(
 /// of [`capture`]; the other is [`capture_notes`], and a lane capturing both
 /// runs the two in turn against two takes that share nothing but a lane and a
 /// playhead.
+///
+/// Also where a take too close to the WAV format's 4 GiB ceiling is closed out
+/// and a fresh one opened in its place -- see [`file::max_take_frames`] --
+/// checked once per call against the take already on the lane, before this
+/// call's own frames are added to it. That is enough for every frame that
+/// reaches a take the ordinary way, one ring-bounded drain at a time, but not
+/// for the unbounded run of silence the backdating below can write in a single
+/// call if a take falls far enough behind the playhead first; closing that gap
+/// too would need the write to roll over mid-call, which nothing here does.
 #[allow(clippy::too_many_arguments)]
 fn capture_audio(
     state: &crate::shared::SharedState<'_>,
@@ -431,6 +440,23 @@ fn capture_audio(
         .writing_audio
         .as_ref()
         .is_some_and(|take| take.generation != transport.generation);
+
+    if let Some(take) = lane.writing_audio.as_ref()
+        && matches!(take.writing, Writing::Audio { .. })
+        && take.frames >= file::max_take_frames(lane.formats.capture.channels)
+    {
+        tracing::error!(
+            stem = %take.stem,
+            frames = take.frames,
+            "A take reached the WAV format's size limit; closing it and \
+             starting a new one on the same lane rather than let its header \
+             wrap and corrupt the audio on read-back"
+        );
+
+        if let Some(recording) = lane.writing_audio.take() {
+            finish_take(state, files, recording);
+        }
+    }
 
     if capturing && lane.writing_audio.is_none() {
         let at = transport
@@ -2062,6 +2088,137 @@ mod tests {
             "{} holds {size} bytes, which is less than the {audio} written",
             wav.display()
         );
+
+        Ok(())
+    }
+
+    /// **A take closes and a new one opens before the WAV format's 4 GiB
+    /// ceiling wraps its header, instead of silently corrupting on
+    /// read-back.** Reproduces the bug on a fresh, real fixture on disk
+    /// (never the live desk) by driving an actual recording past
+    /// [`file::max_take_frames`] the ordinary way, one ring-bounded drain at
+    /// a time, the same path a multi-hour take on the live desk went through.
+    ///
+    /// Writes past the WAV format's real limit, so this is slow (tens of
+    /// seconds) and needs a few GiB of scratch disk; run it explicitly.
+    #[tokio::test]
+    #[ignore = "writes several GiB to confirm the WAV 4 GiB take-size limit; not part of the routine sweep"]
+    async fn a_take_past_the_wav_limit_rolls_to_a_new_file() -> anyhow::Result<()> {
+        let base = std::env::var_os("CARGO_TARGET_TMPDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let dir = tempfile::Builder::new()
+            .prefix("livemix-wav-limit-fixture")
+            .tempdir_in(base)?;
+
+        let config = Config::new();
+        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Disk))?;
+        let state = shared.shared();
+
+        state.set_tracks_directory(dir.path().to_path_buf());
+
+        let bus_id = *config.buses.keys().next().expect("a default bus");
+        let target = TrackTarget::Bus { id: bus_id };
+
+        let track_id = state
+            .add_track(Some(target), Insertion::PostFader)
+            .expect("a track on the default bus");
+
+        state.set_track_arm(track_id, true);
+        state.set_strip_record(target, true);
+
+        shared.exchange().provision(track_id, stereo());
+
+        let mut producer = shared.exchange().claim_audio(track_id).capture;
+        let producer = producer.as_mut().expect("the audio side's end");
+
+        state.transport().set_running(true, true);
+
+        let mut store = Store::new(shared.clone());
+        store.begin().await?;
+
+        let channels = 2u8;
+        let limit = file::max_take_frames(channels);
+
+        // One ring's worth per push -- the size a real capture ring ever
+        // drains in one call, at RING_SECONDS.
+        const CHUNK: usize = RING_SECONDS * 48_000;
+        let left = vec![0.25f32; CHUNK];
+        let right = vec![-0.25f32; CHUNK];
+
+        let mut written = 0u64;
+
+        // Past the limit, and a little further so the new take holds more
+        // than an empty header.
+        while written <= limit + CHUNK as u64 * 4 {
+            assert!(producer.write(&[&left, &right], CHUNK), "the ring took it");
+            written += CHUNK as u64;
+            store.work().await?;
+        }
+
+        state.transport().set_running(false, false);
+        store.work().await?;
+
+        let files = state.track_files();
+
+        let mut wavs = files
+            .storage()
+            .list(files.directory())?
+            .into_iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "wav"))
+            .collect::<Vec<_>>();
+        wavs.sort();
+
+        assert_eq!(
+            wavs.len(),
+            2,
+            "one take past the limit should become two files, not one \
+             wrapped one: {wavs:?}"
+        );
+
+        for wav in &wavs {
+            let real_bytes = std::fs::metadata(&wav)?.len();
+
+            let mut reader = file::open(files.storage(), wav)?;
+            let declared_frames = u64::from(reader.duration());
+            let declared_bytes = declared_frames * u64::from(channels) * 4;
+
+            assert!(
+                declared_bytes <= real_bytes,
+                "{wav:?} declares {declared_bytes} bytes of audio but only \
+                 has {real_bytes} on disk -- exactly the silent wrap this \
+                 guard exists to prevent"
+            );
+
+            assert!(
+                declared_frames <= limit + CHUNK as u64,
+                "{wav:?} holds {declared_frames} frames, past the point it \
+                 should have rolled over"
+            );
+
+            let mut buf = vec![0.0f32; 4_096 * usize::from(channels)];
+            let mut read_frames = 0u64;
+
+            loop {
+                let read = file::read_frames(
+                    &mut reader,
+                    read_frames,
+                    api::SampleFormat::Float32,
+                    &mut buf,
+                )?;
+
+                if read == 0 {
+                    break;
+                }
+
+                read_frames += read as u64;
+            }
+
+            assert_eq!(
+                read_frames, declared_frames,
+                "{wav:?} read back short of its own declared length"
+            );
+        }
 
         Ok(())
     }

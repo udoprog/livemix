@@ -450,6 +450,25 @@ pub(crate) fn spec(rate: u32, channels: u8) -> hound::WavSpec {
     }
 }
 
+/// How many bytes of audio a take's WAV is let hold before it is closed out and
+/// a fresh one started in its place.
+///
+/// RIFF/WAVE stores the RIFF and data chunk sizes as unsigned 32-bit integers,
+/// so a take whose raw audio passes 4 GiB wraps those fields silently -- hound
+/// does not error, and it does not fall back to a 64-bit-capable container
+/// (RF64/BW64). The margin below the true `u32::MAX` ceiling is generous
+/// headroom for the header itself and for however much a single drain of the
+/// capture ring adds in one pass, so the take that trips this closes with a
+/// valid, fully readable header rather than a wrapped one.
+const WAV_SAFE_DATA_BYTES: u64 = u32::MAX as u64 - 64 * 1024 * 1024;
+
+/// The most frames of `channels`-wide, 32-bit-float audio one take's WAV is let
+/// hold; see [`WAV_SAFE_DATA_BYTES`].
+pub(crate) fn max_take_frames(channels: u8) -> u64 {
+    let bytes_per_frame = u64::from(channels.max(1)) * 4;
+    WAV_SAFE_DATA_BYTES / bytes_per_frame
+}
+
 /// Open a fresh take for writing.
 pub(crate) fn create(
     storage: &dyn Storage,
@@ -665,7 +684,8 @@ mod tests {
     use api::RecordingId;
 
     use super::{
-        LIVE_MAX_BUCKETS, PEAK_LEVELS, PeakWriter, Peaks, civil_from_days, level_for, stem,
+        LIVE_MAX_BUCKETS, PEAK_LEVELS, PeakWriter, Peaks, civil_from_days, level_for,
+        max_take_frames, stem,
     };
 
     /// **A take that does not fit is folded, not restrided.**
@@ -685,6 +705,43 @@ mod tests {
         let mut out = [0.0f32; 2];
         super::fold_block(&from, &mut out, 3, 2);
         assert_eq!(out, [4.0, 2.0]);
+    }
+
+    /// **A take is closed out with enough room to spare that no ordinary
+    /// write can carry it past the WAV format's real 4 GiB ceiling.** The
+    /// margin has to survive both the header bytes hound adds on top of
+    /// declared audio, and a ring's worth of frames arriving after the take
+    /// is already found to be at its limit; a few seconds of stereo audio at
+    /// 48 kHz is nowhere near either.
+    #[test]
+    fn a_take_is_capped_well_short_of_the_true_wav_ceiling() {
+        for channels in [1u8, 2, 8] {
+            let frames = max_take_frames(channels);
+            let bytes = frames * u64::from(channels) * 4;
+
+            assert!(
+                bytes < u64::from(u32::MAX),
+                "{channels} channels: {bytes} bytes should stay under the \
+                 true u32 ceiling"
+            );
+
+            let margin = u64::from(u32::MAX) - bytes;
+
+            assert!(
+                margin > 48_000 * 10 * u64::from(channels) * 4,
+                "{channels} channels: only {margin} bytes of margin, not \
+                 even ten seconds of headroom"
+            );
+        }
+
+        // The stereo case the live take that found this bug was: about
+        // three hours at 48 kHz, not the few minutes hound's wrapped header
+        // reported.
+        let hours = max_take_frames(2) as f64 / 48_000.0 / 3600.0;
+        assert!(
+            (3.0..3.2).contains(&hours),
+            "stereo at 48 kHz capped at {hours} hours, expected close to 3.1"
+        );
     }
 
     #[test]
