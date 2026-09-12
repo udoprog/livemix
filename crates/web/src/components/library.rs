@@ -96,13 +96,22 @@ impl Library {
     }
 
     /// The track names using one recording, for the reader who wants to know
-    /// where it still plays.
+    /// where it still plays. A track with no name of its own still counts --
+    /// naming it is a separate decision from whether it plays this recording.
     fn uses(&self, uses: &[api::LibraryUse]) -> String {
         let tracks = self.global.tracks().borrow();
+        let untitled = self.l10n.text("library-untitled-track");
 
         let mut names = uses
             .iter()
-            .filter_map(|u| tracks.get(&u.track_id).map(|t| t.name.clone()))
+            .filter_map(|u| tracks.get(&u.track_id))
+            .map(|t| {
+                if t.name.is_empty() {
+                    untitled.to_string()
+                } else {
+                    t.name.clone()
+                }
+            })
             .collect::<Vec<_>>();
 
         names.sort_unstable();
@@ -166,7 +175,7 @@ impl Library {
                 </span>
 
                 <span class="entity-cell" data-test="library-uses">
-                    if uses.is_empty() {
+                    if recording.uses.is_empty() {
                         {self.l10n.text("library-unused")}
                     } else {
                         {uses}

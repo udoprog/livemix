@@ -5849,4 +5849,36 @@ mod tests {
             "only the playback tap moved"
         );
     }
+
+    /// **The library says which track a recording still plays on**, the
+    /// thing the browser cannot work out on its own: it only ever learns of a
+    /// recording reactively, through the snippet that names it.
+    #[test]
+    fn the_library_names_the_track_a_recording_still_plays_on() {
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config, Arc::new(crate::storage::Memory::new())).unwrap();
+        let state = shared.shared();
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+
+        let imported = crate::tracks::import::Imported {
+            rate: RATE,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 100,
+            signal: api::Signal::Audio,
+        };
+
+        let id = RecordingId::random();
+        assert!(
+            state
+                .import_recording(id, track_id, 0, &imported, 1)
+                .is_some()
+        );
+
+        let library = state.library_recordings();
+        assert_eq!(library.len(), 1, "{library:?}");
+        assert_eq!(library[0].uses[0].track_id, track_id);
+        assert_eq!(library[0].uses.len(), 1, "{:?}", library[0].uses);
+    }
 }

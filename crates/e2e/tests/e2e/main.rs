@@ -543,6 +543,7 @@ e2e::harness! {
         audio_capture_survives_disabling_midi_capture(internal_audio),
         a_held_key_is_on_the_take_before_it_is_let_go(internal_audio),
         a_key_records_nothing_unless_every_gate_is_open(internal_audio),
+        the_library_lists_an_imported_recording,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

@@ -8724,3 +8724,76 @@ pub async fn the_roll_stands_in_the_same_column_as_the_timeline(
     driver.set_window_size(1600, 1000).await?;
     Ok(())
 }
+
+/// **The library window lists an imported take's recording separately from
+/// the take on the timeline**, since several takes can share one recording
+/// after a split and the library browses recordings rather than the
+/// timeline's own list. Renaming a recording and filing it under a folder are
+/// checked here too, in the same window the recording appeared in.
+#[tracing::instrument(skip_all)]
+pub async fn the_library_lists_an_imported_recording(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_WINDOW: &str = "[data-window='library']";
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const LIBRARY_NAME: &str = "[data-test='library-name']";
+    const LIBRARY_FOLDER: &str = "[data-test='library-folder']";
+    const LIBRARY_UNUSED: &str = "Not used";
+
+    import_take(driver, session).await?;
+
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    let name = driver.find_one_by(LIBRARY_NAME).await?;
+    ensure!(
+        !name.attr("placeholder").await?.is_empty(),
+        "the library's one row does not name the file it holds"
+    );
+
+    let uses = driver
+        .find_one_by("[data-test='library-uses']")
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        uses != LIBRARY_UNUSED,
+        "the library does not say the imported take still plays this recording"
+    );
+
+    name.send_keys("Guitar take\u{e007}").await?;
+    driver
+        .wait_until("the rename to take", async || {
+            Ok(name.value().await? == "Guitar take")
+        })
+        .await?;
+
+    let folder = driver.find_one_by(LIBRARY_FOLDER).await?;
+    folder.send_keys("Session one\u{e007}").await?;
+    driver
+        .wait_until("the folder to take", async || {
+            Ok(folder.value().await? == "Session one")
+        })
+        .await?;
+
+    driver.reload().await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    let name = driver.find_one_by(LIBRARY_NAME).await?;
+    ensure!(
+        name.value().await? == "Guitar take",
+        "the recording's name did not survive a reload"
+    );
+
+    let folder = driver.find_one_by(LIBRARY_FOLDER).await?;
+    ensure!(
+        folder.value().await? == "Session one",
+        "the recording's folder did not survive a reload"
+    );
+
+    Ok(())
+}
