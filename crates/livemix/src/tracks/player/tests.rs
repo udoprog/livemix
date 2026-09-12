@@ -150,6 +150,38 @@ fn take_player_reaches_each_bus_through_its_real_mix() {
 }
 
 #[test]
+fn take_player_reaches_an_output_port_through_its_own_chain() {
+    // Mono ports only: a multi-channel port's `OutputPort` sits at the slot
+    // of its first channel, so a stereo port after another does not sit at
+    // the same index this loop counts in -- mono keeps slot and index the
+    // same, which is all this test is about.
+    for selected in 0..2 {
+        let player = loaded(&[0.25, 0.5, 0.75, 0.125], 1);
+        let mut rig = Rig::builder()
+            .rate(48_000)
+            .duration(4)
+            .output(Kind::Mono)
+            .output(Kind::Mono)
+            .build();
+        rig.mixer.outputs[selected].take_player = Some(player.attach());
+        rig.mixer.refresh_feeds();
+        assert!(rig.mixer.outputs[selected].carries.audio);
+        player.command(Command::Play);
+        rig.cycle().unwrap();
+        // `published` reads what a negotiated, acquired hardware buffer
+        // received, which nothing here routes into -- this port has no send
+        // and no direct out, so its own chain is what `normal_output` reads
+        // straight off instead.
+        assert_eq!(rig.normal_output(selected, 0), [0.25, 0.5, 0.75, 0.125]);
+        assert!(rig.normal_output(1 - selected, 0).iter().all(|&v| v == 0.0));
+        assert!(
+            !rig.mixer.transport.playing,
+            "player started the track transport"
+        );
+    }
+}
+
+#[test]
 fn take_player_uses_bus_gain_mute_and_natural_channel_mapping() {
     let player = loaded(&vec![0.5; 48_000], 1);
     let mut rig = Rig::builder()
