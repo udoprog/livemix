@@ -43,6 +43,11 @@ tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["fmt"] }
 tokio = { version = "1.45", features = ["full", "net"] }
 axum = { version = "0.8", features = ["json", "ws", "tokio", "http1", "http2"] }
+# Streaming a long export's file straight into the response body, instead of
+# holding the whole rendered take in memory to send it; see `web::export`.
+bytes = "1.10"
+futures-core = "0.3.31"
+tokio-util = { version = "0.7.19", default-features = false, features = ["io"] }
 # `storage` for the waveform sidecar beside each recording: compact and
 # positional, and only this build ever reads one back. The same choice, for the
 # same reason, as the timing history in the cache.

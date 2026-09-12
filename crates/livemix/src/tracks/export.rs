@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use api::{SnippetId, TrackId};
 
 use crate::shared::Shared;
+use crate::storage::Storage;
 
 use super::{file, wav};
 
@@ -44,8 +45,57 @@ impl std::fmt::Display for MidiTakeUnsupported {
 
 impl std::error::Error for MidiTakeUnsupported {}
 
-/// Render one track's whole timeline into a WAV.
+/// Render one track's whole timeline into a WAV, held entirely in memory.
+/// [`render_to_file`] is the same render written straight to real storage
+/// instead, which is what a long export must use -- see the module docs.
 pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Rendered>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+
+    let Some(name) = render_into(shared, track_id, &mut cursor)? else {
+        return Ok(None);
+    };
+
+    Ok(Some(Rendered {
+        name,
+        bytes: cursor.into_inner(),
+    }))
+}
+
+/// Render one track's whole timeline straight into a file `storage` creates at
+/// `path`, rather than in memory -- so a take long enough to be gigabytes of
+/// audio is never one resident allocation on a machine also running a live
+/// audio desk. Removes `path` again on anything other than a rendered file --
+/// nothing to render, or a refusal -- so a caller that does not get a name
+/// back finds nothing left behind.
+pub(crate) fn render_to_file(
+    shared: &Shared,
+    track_id: TrackId,
+    storage: &dyn Storage,
+    path: &Path,
+) -> Result<Option<String>> {
+    let mut sink = storage
+        .create(path)
+        .with_context(|| format!("Creating {}", path.display()))?;
+
+    let result = render_into(shared, track_id, &mut sink);
+    drop(sink);
+
+    if !matches!(result, Ok(Some(_))) {
+        let _ = storage.remove(path);
+    }
+
+    result
+}
+
+/// The render loop shared by [`render`] and [`render_to_file`]: write one
+/// track's whole timeline into `sink`, whatever `sink` is, and answer the name
+/// it should be saved under -- or `None` where the track has nothing to
+/// render.
+fn render_into<S: Write + Seek>(
+    shared: &Shared,
+    track_id: TrackId,
+    sink: &mut S,
+) -> Result<Option<String>> {
     let state = shared.shared();
     let files = state.track_files();
 
@@ -122,10 +172,8 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
         return Ok(None);
     }
 
-    let mut cursor = std::io::Cursor::new(Vec::new());
-
     {
-        let mut writer = wav::Writer::new(&mut cursor, file::spec(rate, channels))
+        let mut writer = wav::Writer::new(&mut *sink, file::spec(rate, channels))
             .context("Opening the rendered take")?;
 
         let width = usize::from(channels);
@@ -185,14 +233,55 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
         writer.finalize().context("Finishing the rendered take")?;
     }
 
+    Ok(Some(format!("{name}.{}", file::WAV)))
+}
+
+/// One take, as the stretch of the recording it plays, held entirely in
+/// memory. [`take_to_file`] is the same render written straight to real
+/// storage instead.
+pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rendered>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+
+    let Some(name) = take_into(shared, snippet_id, &mut cursor)? else {
+        return Ok(None);
+    };
+
     Ok(Some(Rendered {
-        name: format!("{name}.{}", file::WAV),
+        name,
         bytes: cursor.into_inner(),
     }))
 }
 
-/// One take, as the stretch of the recording it plays.
-pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rendered>> {
+/// One take, as the stretch of the recording it plays, written straight into
+/// a file `storage` creates at `path` rather than into memory -- see
+/// [`render_to_file`], its counterpart for a whole track, including for what
+/// happens to `path` when there is nothing to render.
+pub(crate) fn take_to_file(
+    shared: &Shared,
+    snippet_id: SnippetId,
+    storage: &dyn Storage,
+    path: &Path,
+) -> Result<Option<String>> {
+    let mut sink = storage
+        .create(path)
+        .with_context(|| format!("Creating {}", path.display()))?;
+
+    let result = take_into(shared, snippet_id, &mut sink);
+    drop(sink);
+
+    if !matches!(result, Ok(Some(_))) {
+        let _ = storage.remove(path);
+    }
+
+    result
+}
+
+/// The render loop shared by [`take`] and [`take_to_file`].
+fn take_into<S: Write + Seek>(
+    shared: &Shared,
+    snippet_id: SnippetId,
+    sink: &mut S,
+) -> Result<Option<String>> {
     let state = shared.shared();
     let files = state.track_files();
 
@@ -228,10 +317,8 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
         }
     };
 
-    let mut cursor = std::io::Cursor::new(Vec::new());
-
     {
-        let mut writer = wav::Writer::new(&mut cursor, file::spec(rate, channels.max(1)))
+        let mut writer = wav::Writer::new(&mut *sink, file::spec(rate, channels.max(1)))
             .context("Opening the exported take")?;
 
         const BLOCK: u64 = 4096;
@@ -260,10 +347,7 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
         writer.finalize().context("Finishing the exported take")?;
     }
 
-    Ok(Some(Rendered {
-        name: format!("{name}.{}", file::WAV),
-        bytes: cursor.into_inner(),
-    }))
+    Ok(Some(format!("{name}.{}", file::WAV)))
 }
 
 /// Bundle several rendered tracks into a stored zip.
@@ -347,6 +431,20 @@ fn crc32(bytes: &[u8]) -> u32 {
     }
 
     !crc
+}
+
+/// A name for one export's scratch file on real storage -- unique enough that
+/// two exports arriving at once never collide, and prefixed with a dot so a
+/// directory listing does not show it as a take. Nobody sees this name: the
+/// file it names is streamed out and removed again before the request that
+/// asked for it returns.
+pub(crate) fn temp_export_name() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+
+    format!(".export-{}-{n}.tmp", file::now_millis())
 }
 
 /// A track's name, as a filename.
@@ -463,5 +561,42 @@ mod tests {
     fn an_absolute_override_is_not_within_it() {
         let dir = Path::new("/tracks");
         assert!(!within(dir, &dir.join("/etc/passwd")));
+    }
+
+    /// **A file-backed render leaves nothing behind when there is nothing to
+    /// render** -- the scratch file `render_to_file` creates up front, before
+    /// it knows that, must not survive an answer of `None`. This is what a
+    /// long export actually relies on now that it writes to real storage
+    /// instead of a `Vec<u8>`: see 5e7edfd8.
+    #[test]
+    fn a_file_backed_render_of_nothing_leaves_no_file_behind() -> anyhow::Result<()> {
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        use super::render_to_file;
+        use crate::storage::{Memory, Storage};
+
+        let config = crate::config::Config::new();
+        let memory = Arc::new(Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone())?;
+
+        shared
+            .shared()
+            .set_tracks_directory(PathBuf::from("/takes"));
+
+        let scratch = Path::new("/takes/.export-test.tmp");
+
+        let result = render_to_file(&shared, api::TrackId::new(1), &*memory, scratch)?;
+
+        assert!(
+            result.is_none(),
+            "a track nobody created has nothing to render"
+        );
+        assert!(
+            memory.open(scratch).is_err(),
+            "the scratch file created up front must be cleaned up, not left behind"
+        );
+
+        Ok(())
     }
 }

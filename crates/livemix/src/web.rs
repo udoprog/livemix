@@ -1,7 +1,9 @@
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context as PollContext, Poll};
 
 use anyhow::Result;
 use axum::Router;
@@ -10,6 +12,8 @@ use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::serve::ListenerExt;
+use bytes::Bytes;
+use futures_core::Stream;
 use musli_web::api::ChannelId;
 use musli_web::axum08;
 use musli_web::ws;
@@ -241,6 +245,24 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
 
     let shared = state.shared.clone();
 
+    // A selection naming exactly one thing is what a "long export" means in
+    // practice -- one whole lane, or one long take -- and is the shape that
+    // used to render entirely into one `Vec<u8>` before anything was sent: a
+    // three-hour stereo take is a single ~4.4 GiB allocation on a machine
+    // that is also running a live audio desk (5e7edfd8). Render it straight
+    // to a file and stream the response from there instead. A selection of
+    // several still bundles through `gather`/`zip` below, in memory, as
+    // before -- each member of a bundle is one lane or take a person chose
+    // deliberately, not the accidental multi-hour case this guards against.
+    if query.tracks.len() + query.snippets.len() == 1 {
+        return export_one(
+            shared,
+            query.tracks.first().copied(),
+            query.snippets.first().copied(),
+        )
+        .await;
+    }
+
     let (mut rendered, refused) = match blocking::spawn("track-export", move || {
         gather(&shared, &query.tracks, &query.snippets)
     })
@@ -297,6 +319,121 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
             tracing::error!("Export failed: {error}");
             (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response()
         }
+    }
+}
+
+/// Render the single track or take named by `track_id`/`snippet_id` to a
+/// scratch file on real storage, then stream that file back as the response
+/// body -- so its whole audio is never resident in memory at once, on either
+/// side of the render. The caller has already checked that exactly one of the
+/// two is `Some`.
+async fn export_one(
+    shared: Shared,
+    track_id: Option<api::TrackId>,
+    snippet_id: Option<api::SnippetId>,
+) -> Response {
+    use axum::http::{StatusCode, header};
+
+    let outcome = blocking::spawn("track-export", move || {
+        let state = shared.shared();
+        let files = state.track_files();
+        let storage = files.storage();
+        let path = files
+            .directory()
+            .join(crate::tracks::export::temp_export_name());
+
+        let rendered = if let Some(track_id) = track_id {
+            crate::tracks::export::render_to_file(&shared, track_id, storage, &path)
+        } else if let Some(snippet_id) = snippet_id {
+            crate::tracks::export::take_to_file(&shared, snippet_id, storage, &path)
+        } else {
+            return Ok(None);
+        };
+
+        match rendered {
+            Ok(Some(name)) => Ok(Some((name, path))),
+            Ok(None) => Ok(None),
+            Err(error) => Err(match (track_id, snippet_id) {
+                (Some(track_id), _) => Refused::of(track_id, &error),
+                (_, Some(snippet_id)) => Refused::of(snippet_id, &error),
+                (None, None) => Refused::Hidden,
+            }),
+        }
+    })
+    .await;
+
+    let (name, path) = match outcome {
+        Ok(Ok(Some(pair))) => pair,
+        Ok(Ok(None)) => return (StatusCode::NO_CONTENT, "nothing recorded").into_response(),
+        Ok(Err(Refused::Told(said))) => return (StatusCode::BAD_REQUEST, said).into_response(),
+        Ok(Err(Refused::Hidden)) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
+        }
+        Err(error) => {
+            tracing::error!("Export failed: {error}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
+        }
+    };
+
+    let file = match tokio::fs::File::open(&path).await {
+        Ok(file) => file,
+        Err(error) => {
+            tracing::error!(
+                ?path,
+                ?error,
+                "Export failed to reopen its own rendered file"
+            );
+            let _ = std::fs::remove_file(&path);
+            return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
+        }
+    };
+
+    let body = axum::body::Body::from_stream(ExportStream {
+        inner: tokio_util::io::ReaderStream::new(file),
+        path: Some(path),
+    });
+
+    (
+        [
+            (header::CONTENT_TYPE, String::from("audio/wav")),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// A rendered export's bytes, read off disk a block at a time rather than held
+/// in memory whole, with the scratch file behind it removed once nothing will
+/// read it again -- on an ordinary finish, on a refusal further downstream, or
+/// on the client hanging up mid-download, since all three drop this the same
+/// way.
+struct ExportStream {
+    inner: tokio_util::io::ReaderStream<tokio::fs::File>,
+    path: Option<PathBuf>,
+}
+
+impl Drop for ExportStream {
+    fn drop(&mut self) {
+        let Some(path) = self.path.take() else {
+            return;
+        };
+
+        blocking::spawn("track-export-cleanup", move || {
+            let _ = std::fs::remove_file(&path);
+        });
+    }
+}
+
+impl Stream for ExportStream {
+    type Item = std::io::Result<Bytes>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut PollContext<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        Pin::new(&mut this.inner).poll_next(cx)
     }
 }
 
