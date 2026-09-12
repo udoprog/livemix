@@ -125,6 +125,8 @@ pub(crate) enum Message {
     PlayingTake,
     #[display("Opening a take's folder")]
     RevealingTake,
+    #[display("Rebuilding a take's waveform")]
+    RebuildingPeaks,
 }
 
 impl Message {
@@ -157,6 +159,7 @@ impl Message {
             Message::PlayingNote => "err-playing-note",
             Message::PlayingTake => "err-playing-take",
             Message::RevealingTake => "err-revealing-take",
+            Message::RebuildingPeaks => "err-rebuilding-peaks",
         }
     }
 }

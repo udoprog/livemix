@@ -5148,6 +5148,52 @@ impl Global {
         self.send(Message::RevealingTake, api::RevealRetiredTakesRequest);
     }
 
+    /// Ask the server to recompute one take's waveform from its audio,
+    /// discarding whatever summary it already had. The reply can be a long
+    /// time coming -- a rebuild reads the whole file before answering -- so
+    /// this is a request/reply the caller waits on rather than a fire-and-
+    /// forget `send`.
+    pub(crate) fn rebuild_peaks(
+        &self,
+        recording_id: api::RecordingId,
+        on_done: Callback<api::RebuildPeaksResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RebuildPeaksRequest { recording_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::RebuildPeaksResponse>())
+                        {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::RebuildingPeaks, error)),
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Ask for whatever the server has logged since `after`.
     pub(crate) fn logs(&self, after: u64, on_logs: Callback<api::LogsResponse>) {
         self.when_open(move |state| {

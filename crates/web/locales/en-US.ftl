@@ -2107,6 +2107,7 @@ err-playing-note = Playing a note
 err-playing-take = Playing a take
 err-reading-midi = Reading MIDI traffic
 err-revealing-take = Opening a take's folder
+err-rebuilding-peaks = Rebuilding a take's waveform
 tracks-snap = Snap to grid lines, take edges and the playhead
 tracks-grid = Grid
 tracks-grid-none-hint = Snap to take edges and the playhead only
@@ -2167,6 +2168,11 @@ tracks-playhead-to-end = Put the playhead where this take ends
 tracks-playhead-to-end-label = End
 tracks-take-play = Play this take
 tracks-take-play-label = Play
+tracks-take-rebuild-peaks = Rebuild this take's waveform from its audio. A long take can take a while; the waveform redraws once it is done.
+tracks-take-rebuild-peaks-recording = Stop recording before rebuilding this take's waveform.
+tracks-take-rebuild-peaks-running = Already rebuilding this take's waveform.
+tracks-take-rebuild-peaks-label = Rebuild
+tracks-take-rebuild-refused = Could not rebuild this take's waveform.
 # The small player a take opens: play, pause and restart, independent of the
 # main transport.
 tracks-take-player = Take player

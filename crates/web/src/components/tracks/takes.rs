@@ -495,6 +495,34 @@ impl Tracks {
             ));
         }
 
+        if recording.is_some_and(|r| !r.signal.is_midi()) {
+            let recording_id = snippet.recording_id();
+            let rebuilding = self.rebuilding_peaks.contains(&recording_id);
+
+            heard.push(
+                menu_block(
+                    "source",
+                    "take-rebuild-peaks",
+                    self.l10n
+                        .text(if snippet.recording {
+                            "tracks-take-rebuild-peaks-recording"
+                        } else if rebuilding {
+                            "tracks-take-rebuild-peaks-running"
+                        } else {
+                            "tracks-take-rebuild-peaks"
+                        })
+                        .to_string(),
+                    self.l10n
+                        .text("tracks-take-rebuild-peaks-label")
+                        .to_string(),
+                    icon("arrow-path"),
+                    None,
+                    link.callback(move |_: MouseEvent| Msg::RebuildPeaks(recording_id)),
+                )
+                .unavailable(snippet.recording || rebuilding),
+            );
+        }
+
         html! {
             <ContextMenu
                 icon="map-pin"

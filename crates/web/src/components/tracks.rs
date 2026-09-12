@@ -1004,6 +1004,8 @@ pub(crate) enum Msg {
     EditNotes(TrackId),
     EditTakeNotes(SnippetId),
     PlayTake(SnippetId),
+    RebuildPeaks(api::RecordingId),
+    PeaksRebuilt(api::RecordingId, api::RebuildPeaksResponse),
     EditorSeam(Seamed),
     Quantize,
     QuantizeWhat(bool),
@@ -1056,6 +1058,10 @@ pub(crate) struct Tracks {
     note_paint: Option<notes::NotePaint>,
     key_note: Option<notes::KeyNote>,
     selected: HashSet<SnippetId>,
+    /// Recordings a rebuild-waveform request is outstanding for, so the
+    /// take's own menu can say so if it is reopened before the (possibly
+    /// hours-long) reply arrives.
+    rebuilding_peaks: HashSet<api::RecordingId>,
     drag: Option<Drag>,
     clipboard: Vec<(SnippetId, u64, usize)>,
     track: Option<TrackId>,
@@ -1192,6 +1198,7 @@ impl Component for Tracks {
             note_paint: None,
             key_note: None,
             selected: HashSet::new(),
+            rebuilding_peaks: HashSet::new(),
             drag: None,
             picking: None,
             menu_lane: None,
@@ -2436,6 +2443,60 @@ impl Component for Tracks {
                 // standing on top of it would swallow every click into it.
                 self.menu = None;
                 self.open_windows.play(snippet_id);
+                true
+            }
+            Msg::RebuildPeaks(recording_id) => {
+                self.menu = None;
+
+                if !self.rebuilding_peaks.insert(recording_id) {
+                    return false;
+                }
+
+                let link = ctx.link().clone();
+                self.global.rebuild_peaks(
+                    recording_id,
+                    link.callback(move |response| Msg::PeaksRebuilt(recording_id, response)),
+                );
+
+                true
+            }
+            Msg::PeaksRebuilt(recording_id, response) => {
+                self.rebuilding_peaks.remove(&recording_id);
+
+                if !response.rebuilt {
+                    self.errors.emit(Error::new(
+                        Message::RebuildingPeaks,
+                        self.l10n.text("tracks-take-rebuild-refused"),
+                    ));
+                    return true;
+                }
+
+                // Nothing about the snippet or its ask changed -- only what
+                // the file holds under it -- so `want_peaks` would otherwise
+                // see the same ask it already drew and skip re-asking. Forget
+                // what was drawn for every part sharing this recording so it
+                // re-fetches the rebuilt summary instead of the one already
+                // in hand.
+                let keys: Vec<_> = self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .values()
+                    .flat_map(|t| t.snippets.values())
+                    .filter(|s| s.recording_id() == recording_id)
+                    .flat_map(|s| (0..s.parts.len()).map(move |at| (s.id, at)))
+                    .collect();
+
+                for key in keys {
+                    self.drawn.remove(&key);
+                    self.peaks.remove(&key);
+                    self.asking.remove(&key);
+                    self.asking_since.remove(&key);
+                    self.retried.remove(&key);
+                }
+
+                self.want_peaks(ctx);
+
                 true
             }
             Msg::EditorSeam(seamed) => self.editor_seam(seamed),
