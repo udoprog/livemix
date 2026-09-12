@@ -4109,6 +4109,51 @@ mod tests {
         Ok(())
     }
 
+    /// **A recording's library name and folder survive a restart**, the same
+    /// way its file and format already do: both are rows in the same
+    /// `recording_config` table, keyed by the same [`ConfigField`]s.
+    #[tokio::test]
+    async fn a_recordings_library_name_and_folder_persist() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
+        state.name_recording(recording_id, "take.wav".to_string());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        state.set_recording_config(
+            recording_id,
+            api::ConfigField::Name.key(),
+            api::Value::from("Guitar take".to_string()),
+        );
+        state.set_recording_config(
+            recording_id,
+            api::ConfigField::Folder.key(),
+            api::Value::from("Session one".to_string()),
+        );
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let recording = &reloaded.recordings[&recording_id];
+
+        assert_eq!(recording.name, "Guitar take");
+        assert_eq!(recording.folder, "Session one");
+
+        Ok(())
+    }
+
     /// **A take dragged to another lane stays there across a restart.**
     #[tokio::test]
     async fn a_take_moved_between_lanes_is_written_to_the_new_one() -> Result<()> {
