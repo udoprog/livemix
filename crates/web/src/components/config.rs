@@ -11,10 +11,10 @@ use yew::prelude::*;
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding, Flow,
-    Format, KindSelect, LayoutEditor, MidiFormat, MixView, Note, Number, NumberField, Point,
-    ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig,
-    TapSelect, TemplateView, Toggle, Wired, capture_offers, channel_name, controllers,
-    feed_choices, form, nodes, point_has_audio, tap_width,
+    Format, KindSelect, LayoutEditor, MidiFormat, MixView, NameField, Note, Number, NumberField,
+    Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select, StripKey,
+    StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, capture_offers, channel_name,
+    controllers, feed_choices, form, nodes, point_has_audio, tap_width,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
@@ -74,8 +74,7 @@ pub(crate) enum Msg {
     ToggleSolo,
     ToggleAnalyze,
     ToggleRecord,
-    EditName(String),
-    CommitName,
+    CommitName(String),
     SetKind(Kind),
     SetChannel(api::Channel),
     SetStyle(Style),
@@ -138,7 +137,6 @@ pub(crate) struct Config {
     root: NodeRef,
     size: SizeWatch,
     narrow: bool,
-    name: Option<String>,
     import_input: NodeRef,
 }
 
@@ -194,16 +192,11 @@ impl Component for Config {
             root: NodeRef::default(),
             size: SizeWatch::new(),
             narrow: false,
-            name: None,
             import_input: NodeRef::default(),
         }
     }
 
-    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        if ctx.props().target != old.target {
-            self.name = None;
-        }
-
+    fn changed(&mut self, _: &Context<Self>, _: &Self::Properties) -> bool {
         true
     }
 
@@ -237,13 +230,7 @@ impl Component for Config {
                 );
                 false
             }
-            Msg::Changed => {
-                if self.name.is_some() && self.name == self.identity(ctx).map(|id| id.name) {
-                    self.name = None;
-                }
-
-                true
-            }
+            Msg::Changed => true,
             Msg::SetMeter(meter) => {
                 match ctx.props().target {
                     ConfigTarget::Port(port_id) => self.global.set_port_meter(port_id, meter),
@@ -360,13 +347,8 @@ impl Component for Config {
 
                 false
             }
-            Msg::EditName(name) => {
-                self.name = Some(name);
-                false
-            }
-            Msg::CommitName => {
-                self.commit_name(ctx);
-                self.name = None;
+            Msg::CommitName(name) => {
+                self.commit_name(ctx, name);
                 false
             }
             Msg::SetKind(kind) => {
@@ -809,7 +791,7 @@ impl Component for Config {
         let identity = self.identity(ctx);
 
         let identity_fields = identity.clone().map(|id| {
-            let name = self.name.clone().unwrap_or(id.name);
+            let name = id.name;
 
             let published = match ctx.props().target {
                 ConfigTarget::Node(id) => nodes::held(&self.global, id).map(|held| held.node),
@@ -820,18 +802,7 @@ impl Component for Config {
                 .is_some()
                 .then(|| html! { <Help text={self.l10n.text("config-node-name-hint")} /> });
 
-            let oninput = ctx.link().callback(|e: InputEvent| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-                Msg::EditName(input.value())
-            });
-
-            let onblur = ctx.link().callback(|_: FocusEvent| Msg::CommitName);
-
-            let onkeydown = ctx.link().batch_callback(|e: KeyboardEvent| {
-                e.key()
-                    .eq_ignore_ascii_case("enter")
-                    .then_some(Msg::CommitName)
-            });
+            let oncommit = ctx.link().callback(Msg::CommitName);
 
             let onkind = ctx.link().callback(Msg::SetKind);
 
@@ -976,15 +947,12 @@ impl Component for Config {
                         "config-name",
                         name_hint,
                         html! {
-                            <input
-                                class="input-text"
-                                data-test="config-name"
-                                type="text"
-                                value={name}
+                            <NameField
+                                key={format!("{:?}", ctx.props().target)}
+                                test="config-name"
+                                {name}
                                 placeholder={published.clone()}
-                                {oninput}
-                                {onblur}
-                                {onkeydown} />
+                                {oncommit} />
                         },
                         None,
                     )}
@@ -2241,12 +2209,8 @@ impl Config {
         }
     }
 
-    /// Commit whatever the name field holds, if it says anything new.
-    fn commit_name(&mut self, ctx: &Context<Self>) {
-        let Some(name) = self.name.clone() else {
-            return;
-        };
-
+    /// Commit what the name field was left holding.
+    fn commit_name(&mut self, ctx: &Context<Self>, name: String) {
         if let ConfigTarget::Node(id) = ctx.props().target {
             nodes::set_name(&self.global, id, &name);
             return;

@@ -243,6 +243,9 @@ pub(crate) use self::number_field::{Number, NumberField};
 mod value_field;
 pub(crate) use self::value_field::ValueField;
 
+mod name_field;
+pub(crate) use self::name_field::NameField;
+
 mod number_select;
 pub(crate) use self::number_select::NumberSelect;
 
